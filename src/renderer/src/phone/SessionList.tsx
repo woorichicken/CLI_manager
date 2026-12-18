@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
-import { countStates, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter } from './sessionListLines'
+import { countStates, foldTreeLines, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter, type TreeBranch } from './sessionListLines'
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
 import { PhoneRowAnswers } from './PhoneRowAnswers'
@@ -42,23 +42,50 @@ let savedFilter: ListFilter | null = null
  * Storage can throw (a private window) or hold anything: then nothing is folded.
  */
 const FOLDED_KEY = 'phone-session-folders-collapsed'
-function readFolded(): Set<string> {
+const TREE_FOLDED_KEY = 'phone-session-tree-collapsed'
+function readFolded(key = FOLDED_KEY): Set<string> {
     try {
-        const saved: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]')
+        const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
         return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [])
     } catch {
         return new Set()
     }
 }
-function keepFolded(folded: ReadonlySet<string>): void {
+function keepFolded(folded: ReadonlySet<string>, key = FOLDED_KEY): void {
     try {
-        localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded]))
+        localStorage.setItem(key, JSON.stringify([...folded]))
     } catch {
         // not kept: the next visit starts unfolded
     }
 }
 /** how far a Tree row moves right per level */
 const TREE_INDENT_PX = 14
+
+const BRANCH_PARTS = [
+    { state: 'waiting', label: 'waiting' },
+    { state: 'error', label: 'error' },
+    { state: 'done', label: 'done' }
+] as const
+
+function BranchCount({ sessionId, branch }: { sessionId: string; branch: TreeBranch }) {
+    const parts = BRANCH_PARTS.filter((part) => branch[part.state] > 0)
+    const worded = parts.length === 1
+    return (
+        <span
+            className="phone-tree-count"
+            data-tree-hidden-count={sessionId}
+            data-tone={parts[0]?.state}
+            aria-label={[`${branch.count} folded`, ...parts.map((part) => `${branch[part.state]} ${part.label}`)].join(', ')}
+        >
+            +{branch.count}
+            {parts.map((part) => (
+                <span key={part.state} className={`phone-tree-count-${part.state}`} data-tree-part={part.state}>
+                    {worded ? ` · ${branch[part.state]} ${part.label}` : ` · ${branch[part.state]}`}
+                </span>
+            ))}
+        </span>
+    )
+}
 
 export function SessionList({
     data,
@@ -115,6 +142,20 @@ export function SessionList({
             return next
         })
     }, [])
+    const [treeFolded, setTreeFolded] = useState<ReadonlySet<string>>(() => readFolded(TREE_FOLDED_KEY))
+    const knownIds = data?.sessions
+    const toggleTreeFolded = useCallback(
+        (id: string) => {
+            setTreeFolded((before) => {
+                const present = new Set((knownIds ?? []).map((session) => session.id))
+                const next = new Set([...before].filter((saved) => present.has(saved)))
+                if (!next.delete(id)) next.add(id)
+                keepFolded(next, TREE_FOLDED_KEY)
+                return next
+            })
+        },
+        [knownIds]
+    )
     // the Mac's «Show Session Tree» off: no tree comes, and the list is List whatever was picked
     const treeShown = layout === 'tree' && !!data?.tree
     // a search over the list (1b92a570): the head's magnifier opens a box; empty box = the whole list
@@ -129,7 +170,8 @@ export function SessionList({
     // the summary hides while the search box is open (as on the Mac, even before a word is typed), and its filter
     // waits until the box closes — a filter the line no longer shows would hide rows without saying why
     const shownFilter = searching ? null : filter
-    const lines = found ?? (data ? (treeShown ? treeLines(data, shownFilter) : null) ?? listLines(data, folded, shownFilter) : [])
+    const treeShownLines = data && treeShown ? treeLines(data, shownFilter) : null
+    const lines = found ?? (treeShownLines ? foldTreeLines(treeShownLines, treeFolded, activeId) : data ? listLines(data, folded, shownFilter) : [])
     // nothing in that state (not: all of it inside folded folders — their headings still say so)
     const filteredEmpty = !!data && !!shownFilter && !listedSessions(data).some((session) => session.state === shownFilter)
     // the parts List heads now (session folders and «No folder»): what fold-all folds. Counted from the headings drawn,
@@ -261,15 +303,32 @@ export function SessionList({
                 }
                 if (line.kind === 'divider') return <div key={line.key} role="separator" className="phone-list-divider" data-testid="phone-pinned-divider" />
                 const renaming = line.session.id === renamingId
+                const branch = line.branch
                 return (
                     <div
                         key={line.key}
                         className="phone-row-wrap"
                         data-tree-depth={line.depth}
+                        data-tree-holds-active={branch?.holdsActive ? line.session.id : undefined}
                         style={line.depth ? { paddingLeft: line.depth * TREE_INDENT_PX } : undefined}
                     >
+                        {branch && (
+                            <button
+                                type="button"
+                                className="phone-tree-fold"
+                                data-testid="phone-tree-fold"
+                                data-session-id={line.session.id}
+                                aria-expanded={!branch.collapsed}
+                                aria-label={branch.collapsed ? `Expand ${line.session.name}` : `Collapse ${line.session.name}`}
+                                onClick={() => toggleTreeFolded(line.session.id)}
+                            >
+                                {branch.collapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                            </button>
+                        )}
+                        {branch === null && <span className="phone-tree-fold-space" aria-hidden="true" />}
                         <SessionRow
                             session={line.session}
+                            badge={branch?.collapsed ? <BranchCount sessionId={line.session.id} branch={branch} /> : undefined}
                             logo={line.session.templateId ? data?.templateLogos?.[line.session.templateId] : undefined}
                             active={line.session.id === activeId}
                             renaming={renaming}

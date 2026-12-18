@@ -16,6 +16,8 @@ export interface MapLayout {
     width: number
     height: number
     more: { above: number; below: number; beside: number }
+    pillWidth: number
+    flow: 'down' | 'right'
 }
 
 export const MAP_PILL_WIDTH = 150
@@ -25,6 +27,11 @@ export const MAP_MARGIN = 24
 export const AROUND_MAX_PER_ROW = 2
 export const AROUND_MAX_BESIDE = 2
 export const AROUND_MAX_BELOW_ROWS = 2
+export const FOREST_PILL_WIDTH = 124
+export const FOREST_LEVEL_GAP = 24
+export const FOREST_ROW_STEP = 60
+export const FOREST_TREE_GAP = 20
+export const FOREST_MARGIN = 12
 
 const columnStep = MAP_PILL_WIDTH + MAP_COLUMN_GAP
 
@@ -73,7 +80,9 @@ export function aroundLayout(centerId: string, related: PhoneRelatedResponse, wi
             above: related.above.length - parents.length,
             beside: related.beside.length - beside.length,
             below: related.below.length - shownChildren.length
-        }
+        },
+        pillWidth: MAP_PILL_WIDTH,
+        flow: 'down'
     }
 }
 
@@ -90,45 +99,58 @@ export function forestLayout(rows: ReadonlyArray<{ id: string; depth: number }>,
     }
     const nodes: MapNode[] = []
     const edges: MapEdge[] = []
-    let slot = 0
+    const levelStep = FOREST_PILL_WIDTH + FOREST_LEVEL_GAP
+    const top = FOREST_MARGIN + 22
+    let nextY = top
     let deepest = 0
     const place = (id: string, depth: number): number => {
         deepest = Math.max(deepest, depth)
         const kids = children.get(id) ?? []
-        const xs = kids.map((kid) => {
+        const ys = kids.map((kid) => {
             edges.push({ from: id, to: kid })
             return place(kid, depth + 1)
         })
-        const x = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : MAP_MARGIN + MAP_PILL_WIDTH / 2 + slot++ * columnStep
-        nodes.push({ id, x, y: MAP_MARGIN + 20 + depth * MAP_ROW_GAP, role: 'tree' })
-        return x
+        let y: number
+        if (ys.length) y = (ys[0] + ys[ys.length - 1]) / 2
+        else {
+            y = nextY
+            nextY += FOREST_ROW_STEP
+        }
+        nodes.push({ id, x: FOREST_MARGIN + FOREST_PILL_WIDTH / 2 + depth * levelStep, y, role: 'tree' })
+        return y
     }
-    for (const root of roots) place(root, 0)
-    const looseTop = MAP_MARGIN + 20 + (rows.length ? deepest + 1 : 0) * MAP_ROW_GAP
-    const perRow = Math.max(1, Math.floor((Math.max(minWidth, slot * columnStep) - MAP_MARGIN * 2 + MAP_COLUMN_GAP) / columnStep))
-    unlinked.forEach((id, i) => {
-        nodes.push({ id, x: MAP_MARGIN + MAP_PILL_WIDTH / 2 + (i % perRow) * columnStep, y: looseTop + Math.floor(i / perRow) * (MAP_ROW_GAP * 0.6), role: 'tree' })
+    roots.forEach((root, i) => {
+        if (i > 0) nextY += FOREST_TREE_GAP
+        place(root, 0)
     })
-    const rightmost = nodes.reduce((max, node) => Math.max(max, node.x), 0)
+    const treeWidth = rows.length ? FOREST_MARGIN * 2 + FOREST_PILL_WIDTH + deepest * levelStep : 0
+    const width = Math.max(minWidth, treeWidth)
+    const looseStep = FOREST_PILL_WIDTH + MAP_COLUMN_GAP
+    const perRow = Math.max(1, Math.floor((width - FOREST_MARGIN * 2 + MAP_COLUMN_GAP) / looseStep))
+    const looseTop = rows.length ? nextY + FOREST_TREE_GAP : top
+    unlinked.forEach((id, i) => {
+        nodes.push({ id, x: FOREST_MARGIN + FOREST_PILL_WIDTH / 2 + (i % perRow) * looseStep, y: looseTop + Math.floor(i / perRow) * FOREST_ROW_STEP, role: 'tree' })
+    })
     const lowest = nodes.reduce((max, node) => Math.max(max, node.y), 0)
     return {
         nodes,
         edges,
-        width: Math.max(minWidth, rightmost + MAP_PILL_WIDTH / 2 + MAP_MARGIN),
-        height: lowest + MAP_MARGIN + 30,
-        more: { above: 0, below: 0, beside: 0 }
+        width,
+        height: lowest + FOREST_MARGIN + 30,
+        more: { above: 0, below: 0, beside: 0 },
+        pillWidth: FOREST_PILL_WIDTH,
+        flow: 'right'
     }
 }
 
 export const MAP_ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5] as const
 
 export function nextMapZoom(current: number, direction: 1 | -1): number {
-    const index = MAP_ZOOM_STEPS.findIndex((step) => step >= current - 0.001)
-    const at = index === -1 ? MAP_ZOOM_STEPS.length - 1 : index
-    return MAP_ZOOM_STEPS[Math.min(MAP_ZOOM_STEPS.length - 1, Math.max(0, at + direction))]
+    const next = direction === 1 ? MAP_ZOOM_STEPS.find((step) => step > current + 0.001) : [...MAP_ZOOM_STEPS].reverse().find((step) => step < current - 0.001)
+    return next ?? (direction === 1 ? MAP_ZOOM_STEPS[MAP_ZOOM_STEPS.length - 1] : MAP_ZOOM_STEPS[0])
 }
 
 export function fitMapZoom(layoutWidth: number, viewportWidth: number): number {
-    const fit = viewportWidth / layoutWidth
-    return [...MAP_ZOOM_STEPS].reverse().find((step) => step <= Math.min(1, fit)) ?? MAP_ZOOM_STEPS[0]
+    const fit = Math.floor((viewportWidth / layoutWidth) * 100) / 100
+    return Math.min(1, Math.max(MAP_ZOOM_STEPS[0], fit))
 }
