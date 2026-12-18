@@ -32,7 +32,10 @@
       "node-pty",
       "esbuild",
       "@vscode/ripgrep"
-    ]
+    ],
+    "patchedDependencies": {
+      "node-pty@1.0.0": "patches/node-pty@1.0.0.patch"
+    }
   },
   "keywords": [],
   "author": "",
