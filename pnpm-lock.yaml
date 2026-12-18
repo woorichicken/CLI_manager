@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  node-pty@1.0.0:
+    hash: 7caaltuujekmshmfxborq655j4
+    path: patches/node-pty@1.0.0.patch
+
 importers:
 
   .:
@@ -52,7 +57,7 @@ importers:
         version: 0.554.0(react@19.2.0)
       node-pty:
         specifier: ^1.0.0
-        version: 1.0.0
+        version: 1.0.0(patch_hash=7caaltuujekmshmfxborq655j4)
       react-syntax-highlighter:
         specifier: ^16.1.0
         version: 16.1.0(react@19.2.0)
@@ -4661,7 +4666,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  node-pty@1.0.0:
+  node-pty@1.0.0(patch_hash=7caaltuujekmshmfxborq655j4):
     dependencies:
       nan: 2.23.1
 
