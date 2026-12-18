@@ -191,7 +191,7 @@ test.describe('T570 bots', () => {
         await expect(h.bots.wake('Bad', 'x', 'api', { client: 't570' })).rejects.toMatchObject({ status: 400, code: 'bad_name' })
     })
 
-    test('wake: no session → one opens in its home with the preamble ahead of the prompt; two wakes at once open one', async () => {
+    test('wake: no session → one opens in its home, a new conversation owing the preamble (put in front of the prompt where it is typed); two wakes at once open one', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops', command: 'codex' })
         const [first, second] = await Promise.all([
@@ -201,7 +201,7 @@ test.describe('T570 bots', () => {
         expect(first).toEqual({ status: 'opened', sessionId: 's-open-1', promptSent: true })
         expect(second).toEqual({ status: 'typed', sessionId: 's-open-1', promptSent: true })
         expect(h.opened).toEqual([{
-            path: path.join(h.root, 'ops'), command: 'codex', name: 'ops', prompt: withBotPreamble('ops', 'morning round'), bot: 'ops', client: 'autocron', guard: {}
+            path: path.join(h.root, 'ops'), command: 'codex', name: 'ops', prompt: 'morning round', bot: 'ops', preamble: true, client: 'autocron', guard: {}
         }])
         expect(h.sent).toEqual([{ sessionId: 's-open-1', text: 'and this' }])
 
@@ -212,6 +212,7 @@ test.describe('T570 bots', () => {
         h2.sessions.splice(0)
         h2.openResult.value = { terminalStarted: false, promptSent: false }
         await expect(h2.bots.wake('slow', 'hi', 'api', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'not_started' })
+        expect(h2.closed).toEqual(['s-open-2'])
     })
 
     test('wake: its last conversation (session.json) is resumed with the prompt alone; an agent the app cannot resume starts fresh', async () => {
@@ -221,12 +222,13 @@ test.describe('T570 bots', () => {
         expect(await h.bots.wake('ops', 'continue', 'api', { client: 't570' })).toEqual({ status: 'resumed', sessionId: 's-open-1', promptSent: true })
         expect(h.resumed).toEqual([['claude', CONVERSATION, 'cldy']])
         expect(h.opened[0]).toMatchObject({ command: `cldy --resume ${CONVERSATION}`, prompt: 'continue', bot: 'ops' })
+        expect(h.opened[0].preamble).toBeUndefined()
 
         const h2 = harness()
         createBotHome(h2.root, { name: 'ag' })
         writeBotSession(path.join(h2.root, 'ag'), { agent: 'agy', conversationId: CONVERSATION, at: 1 })
         expect((await h2.bots.wake('ag', 'go', 'api', { client: 't570' })).status).toBe('opened')
-        expect(h2.opened[0].prompt).toBe(withBotPreamble('ag', 'go'))
+        expect(h2.opened[0]).toMatchObject({ prompt: 'go', preamble: true })
     })
 
     test('wake: a bot session whose shell has exited is closed (its conversation kept) and the bot resumed in a new one', async () => {
@@ -357,7 +359,7 @@ test.describe('T570 bots', () => {
         expect(h.opened).toEqual([])
         const wake = await started.done
         expect(wake).toMatchObject({ status: 'opened', sessionId: 's-open-1', note: null })
-        expect(h.opened[0].prompt).toBe(withBotPreamble('ops', '[Item #1 «Pick a venue» answered] B, the one by the sea'))
+        expect(h.opened[0]).toMatchObject({ prompt: '[Item #1 «Pick a venue» answered] B, the one by the sea', preamble: true })
         expect(api.getChecklist(id).items[0].answer).toMatchObject({ text: 'B,\nthe one by the sea', wake: { status: 'opened', sessionId: 's-open-1' } })
         expect(api.getChecklist(id).items[0].status).toBe('working')
 
