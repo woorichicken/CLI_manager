@@ -103,6 +103,14 @@ function agentBrowserPath(): string | null {
     }
 }
 
+/** agent-browser 0.8.4 neither reads AGENT_BROWSER_CDP nor lists it in --help, and launches a browser of its own; 0.45.1 does both. */
+function agentBrowserWithoutCdpEnv(binary: string): string | null {
+    const help = spawnSync(binary, ['--help'], { encoding: 'utf-8', timeout: 20_000 })
+    if (/\bAGENT_BROWSER_CDP\b/.test(`${help.stdout}${help.stderr}`)) return null
+    const version = spawnSync(binary, ['--version'], { encoding: 'utf-8', timeout: 20_000 }).stdout?.trim() || 'this agent-browser'
+    return `${version} does not read AGENT_BROWSER_CDP — it would launch its own browser`
+}
+
 async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
     fs.mkdirSync(SHOTS, { recursive: true })
@@ -364,6 +372,8 @@ test.describe('T487 Browser tab CDP', () => {
     test('agent-browser drives the tab through the endpoint (as Orca hands it AGENT_BROWSER_CDP)', async () => {
         const binary = agentBrowserPath()
         test.skip(!binary, 'agent-browser is not on PATH')
+        const tooOld = agentBrowserWithoutCdpEnv(binary!)
+        test.skip(tooOld !== null, tooOld ?? '')
         test.setTimeout(150_000)
         server = await startServer()
         const apiHome = temp('climanager-t487-api-')

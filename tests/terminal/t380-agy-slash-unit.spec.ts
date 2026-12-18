@@ -125,7 +125,7 @@ test.describe('T380 agy `/` list', () => {
             remote: { cwd, cliToolName: 'agy', remoteHost: 'fakehost', cliSessionId: '00000000-0000-4000-8000-000000000381' },
             shell: { cwd }
         }
-        const service = new ConversationService({ session: (id: string) => sessions[id] ?? null, listCommands: list } as never)
+        const service = new ConversationService({ session: (id: string) => sessions[id] ?? null, listCommands: list, mirror: {} } as never)
         const names = (await service.commandsFor('agy')).map((command: ChatCommand) => command.name)
         expect(names).toContain('help')
         expect(names).toContain('pitch-deck')
