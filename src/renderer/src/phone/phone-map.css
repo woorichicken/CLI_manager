@@ -126,7 +126,7 @@ html[data-phone-theme='light'] .phone-map-edges path {
 .phone-map-zoom {
     position: absolute;
     right: 14px;
-    bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
     gap: 6px;

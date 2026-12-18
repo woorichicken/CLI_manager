@@ -1693,9 +1693,15 @@ body.phone-body #root {
 .phone-app[data-tabbar='shown'] .phone-list {
     padding-bottom: 12px;
 }
-.phone-app[data-tabbar='shown'] .phone-session-body .chat-view,
-.phone-app[data-tabbar='shown'] .phone-term-input {
+.phone-narrow[data-tabbar='shown'] .phone-session-body .chat-view,
+.phone-narrow[data-tabbar='shown'] .phone-term-input {
     padding-bottom: 0;
+}
+.phone-narrow[data-tabbar='shown'] .phone-dock-list {
+    padding-bottom: 12px;
+}
+.phone-narrow[data-tabbar='shown'] .phone-map-zoom {
+    bottom: 14px;
 }
 .phone-narrow[data-drawer='open'] .phone-tabbar {
     right: auto;

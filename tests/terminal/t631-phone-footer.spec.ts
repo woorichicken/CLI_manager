@@ -12,6 +12,9 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  *     list screen (a history entry — Back is the session), Board opens over the session above the bar (cb0c5a9d).
  *  3. The keyboard up (Chrome shrinks the page to 416): the bar goes and the chat box keeps its place; down, it is back.
  *  4. The drawer: the bar is the drawer's width and the drawer ends above it.
+ *  r2 (review ①–③): the rules that give the bar the home indicator's inset (no padding of their own under it) reach
+ *  only what ends on the bar — on a narrow phone the chat box, the key bar, the Board's list and the Map's zoom; on a
+ *  wide screen the bar is under the sidebar only, so the session beside it, the Board and the Map keep theirs.
  * Fails on the code before it: a floating pill, no bar on a session. `T631_SHOTS=<dir>` + `T631_LABEL` save captures,
  * `T631_BEFORE=1` only captures (for the old build under CLIMANAGER_TEST_APP_ROOT).
  */
@@ -67,24 +70,24 @@ async function launch(): Promise<{ app: ElectronApplication; port: number }> {
     return { app, port: (await page.evaluate(() => window.api.getPhoneState())).port ?? 0 }
 }
 
-async function metrics(cdp: CDPSession, height: number): Promise<void> {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+async function metrics(cdp: CDPSession, height: number, width = 390): Promise<void> {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
 }
 
-async function openPhone(app: ElectronApplication, url: string): Promise<{ phone: Page; cdp: CDPSession }> {
+async function openPhone(app: ElectronApplication, url: string, size = { width: 390, height: 844 }): Promise<{ phone: Page; cdp: CDPSession }> {
     const opened = app.waitForEvent('window')
     await app.evaluate(({ BrowserWindow, session }, o) => {
         const jar = session.fromPartition(o.partition)
         jar.webRequest.onBeforeSendHeaders((details, callback) => {
             callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
         })
-        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
+        const win = new BrowserWindow({ width: o.width, height: o.height, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
         void win.loadURL(o.url)
-    }, { url, partition: 't631-phone', owner: OWNER })
+    }, { url, partition: 't631-phone', owner: OWNER, ...size })
     const phone = await opened
     await phone.waitForLoadState('domcontentloaded')
     const cdp = await phone.context().newCDPSession(phone)
-    await metrics(cdp, 844)
+    await metrics(cdp, size.height, size.width)
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
     await phone.reload()
     await phone.waitForLoadState('domcontentloaded')
@@ -120,6 +123,18 @@ const onTop = (page: Page, selector: string) =>
         return !!hit && (el === hit || el.contains(hit))
     })
 const BAR = '[data-testid="phone-tabbar"]'
+/** the page's rules keyed on the bar (`data-tabbar`) that set `property` and reach the element: their selectors */
+const barRules = (page: Page, selector: string, property: string) =>
+    page.locator(selector).first().evaluate((el, prop) => {
+        const hits: string[] = []
+        for (const sheet of Array.from(document.styleSheets)) {
+            for (const rule of Array.from(sheet.cssRules)) {
+                if (!(rule instanceof CSSStyleRule) || !rule.selectorText.includes('data-tabbar')) continue
+                if (rule.style.getPropertyValue(prop) && el.matches(rule.selectorText)) hits.push(rule.selectorText)
+            }
+        }
+        return hits
+    }, property)
 const row = (id: string) => `[data-testid="phone-session-row"][data-session-id="${id}"]`
 const sessionParam = (page: Page) => page.evaluate(() => new URLSearchParams(window.location.search).get('session'))
 
@@ -182,6 +197,7 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     expect((await rect(phone, '[data-testid="chat-composer"]')).bottom, 'the chat box sits above the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
     expect((await rect(phone, '.phone-main')).bottom, 'the session ends at the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
     expect(await onTop(phone, '[data-testid="chat-composer"]')).toBe(true)
+    expect(await barRules(phone, '.phone-session-body .chat-view', 'padding-bottom'), 'the chat leaves the inset to the bar').not.toEqual([])
     await shot(phone, 'cb0c5a9d-session')
 
     const entries = await phone.evaluate(() => window.history.length)
@@ -200,7 +216,14 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     await expect(phone.getByTestId('phone-board-entry')).toHaveAttribute('aria-current', 'page')
     expect((await rect(phone, '[data-testid="phone-board-panel"]')).bottom, 'the Board ends at the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
     expect(await onTop(phone, BAR)).toBe(true)
+    expect(await barRules(phone, '[data-testid="phone-board-list"]', 'padding-bottom'), 'the Board list leaves the inset to the bar').not.toEqual([])
     await shot(phone, 'cb0c5a9d-board')
+    await tap(cdp, phone, '[data-testid="phone-tab-map"]')
+    await expect(phone.getByTestId('phone-map-panel')).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-map-mode-all"]')
+    await expect(phone.getByTestId('phone-map-zoom-level')).toBeVisible()
+    expect(await barRules(phone, '.phone-map-zoom', 'bottom'), 'the Map zoom leaves the inset to the bar').not.toEqual([])
+    expect((await rect(phone, '.phone-map-zoom')).bottom).toBeLessThanOrEqual(sessionBar.top)
     await tap(cdp, phone, '[data-testid="phone-tab-list"]')
     await expect.poll(() => sessionParam(phone)).toBeNull()
     await expect(phone.getByTestId('phone-board-panel')).toHaveCount(0)
@@ -238,4 +261,36 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     expect(drawer.bottom, 'the drawer ends at the bar').toBeLessThanOrEqual(drawerBar.top + 0.5)
     expect(await onTop(phone, BAR)).toBe(true)
     await shot(phone, 'cb0c5a9d-drawer')
+})
+
+test('T631 r2 wide: the bar under the sidebar only — the session, the Board and the Map keep the inset', async () => {
+    test.skip(BEFORE, 'captures only')
+    test.setTimeout(180_000)
+    const { app, port } = await launch()
+    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/?session=${CHAT_ID}&view=chat`, { width: 1024, height: 768 })
+    await expect(phone.getByTestId('phone-app')).toHaveClass(/phone-wide/, { timeout: 20_000 })
+    await expect(phone.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 })
+    const bar = await rect(phone, BAR)
+    expect(bar.left).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(bar.width - 300), 'the sidebar\'s width').toBeLessThanOrEqual(1)
+    expect(Math.abs(bar.bottom - 768)).toBeLessThanOrEqual(1)
+    expect((await rect(phone, '.phone-list')).bottom, 'the list ends at the bar').toBeLessThanOrEqual(bar.top + 0.5)
+    expect((await rect(phone, '.phone-main')).bottom, 'the session beside it runs to the bottom').toBeGreaterThanOrEqual(767)
+    expect(await barRules(phone, '.phone-session-body .chat-view', 'padding-bottom'), 'the chat keeps its inset').toEqual([])
+    await shot(phone, 'cb0c5a9d-wide-session')
+    await tap(cdp, phone, '[data-testid="phone-lens-terminal"]')
+    await expect(phone.getByTestId('phone-terminal-type')).toBeVisible({ timeout: 20_000 })
+    await tap(cdp, phone, '[data-testid="phone-terminal-type"]')
+    await expect(phone.getByTestId('phone-key-bar')).toBeVisible()
+    expect(await barRules(phone, '[data-testid="phone-key-bar"]', 'padding-bottom'), 'the key bar keeps its inset').toEqual([])
+    await tap(cdp, phone, '[data-testid="phone-board-entry"]')
+    await expect(phone.getByTestId('phone-board-panel')).toBeVisible()
+    expect((await rect(phone, '[data-testid="phone-board-panel"]')).bottom, 'the Board runs to the bottom').toBeGreaterThanOrEqual(767)
+    expect(await barRules(phone, '[data-testid="phone-board-list"]', 'padding-bottom'), 'the Board list keeps its inset').toEqual([])
+    await tap(cdp, phone, '[data-testid="phone-tab-map"]')
+    await expect(phone.getByTestId('phone-map-panel')).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-map-mode-all"]')
+    await expect(phone.getByTestId('phone-map-zoom-level')).toBeVisible()
+    expect(await barRules(phone, '.phone-map-zoom', 'bottom'), 'the Map zoom keeps its inset').toEqual([])
+    await shot(phone, 'cb0c5a9d-wide-map')
 })
