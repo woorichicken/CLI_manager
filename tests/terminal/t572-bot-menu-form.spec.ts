@@ -60,11 +60,18 @@ test.describe('T572 bot menu and form', () => {
         makeBot(home, 'scout')
         makeBot(home, 'keeper')
         fs.mkdirSync(path.join(home, 'bots', 'not-a-bot'))
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-a', name: 'T572 A', bot: 'scout' }, { id: 's-b', name: 'T572 B' }] }], {
+        ctx = await launchAppWithWorkspaces([
+            { id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-b', name: 'T572 B' }, { id: 's-old', name: 'T572 old mark', bot: 'scout' }] },
+            { id: 'ws-scout', name: 'scout', path: path.join(home, 'bots', 'scout'), sessions: [{ id: 's-a', name: 'T572 A', bot: 'scout' }] }
+        ], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: home, ...fake.env }
         })
         const { page, userDataDir } = ctx
+        // a mark from before a bot was one session, outside the bot's home: taken off at start, the session kept
+        await expect.poll(() => stored(userDataDir, 's-old')?.bot ?? null, { timeout: 15_000 }).toBeNull()
+        expect(stored(userDataDir, 's-old')).toBeTruthy()
+        expect(stored(userDataDir, 's-a')?.bot).toBe('scout')
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
         const api = apiFor(home)
         await expectFakeAgents(api, 's-b', fake.bin)
