@@ -36,6 +36,7 @@ import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/comp
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 import { stripBotPreamble } from './botPreamble'
+import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -222,6 +223,8 @@ export interface ConversationMirror {
 
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
+    /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
+    remoteBotName?(id: string): string | undefined
     reader: TranscriptReader
     mirror: ConversationMirror
     hasTerminal(id: string): boolean
@@ -494,7 +497,8 @@ export class ConversationService {
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
             // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
             const briefed = stripThreadBrief(marked)
-            const all = info.bot ? stripBotPreamble(briefed, info.bot) : briefed
+            const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
+            const all = botName ? stripBotPreamble(briefed, botName) : briefed
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -831,6 +835,10 @@ export class ConversationService {
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
             } catch (error) {
+                if ((error as { code?: string }).code === OUTCOME_UNKNOWN_CODE) {
+                    this.bump(sessionId, entry)
+                    return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
+                }
                 return rejection(error)
             } finally {
                 entry.sending = false
@@ -1082,7 +1090,8 @@ export class ConversationService {
         } catch (error) {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
             // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
-            if ((error as { code?: string }).code === 'remote_disconnected') {
+            const code = (error as { code?: string }).code
+            if (code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
                 this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
             } else {
                 entry.queue.splice(Math.min(index, entry.queue.length), 0, message)

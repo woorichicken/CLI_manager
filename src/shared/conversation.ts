@@ -370,7 +370,8 @@ export function terminalCommand(text: string, commands: ChatCommand[]): string |
 }
 
 export type ChatSendResult =
-    | { status: 'sent' }
+    /** `notice`: sent, but how it went is not known (another Mac's answer was lost) — say it, keep no draft to send twice. */
+    | { status: 'sent'; notice?: string }
     /** the agent was working: main sends it when the turn ends */
     | { status: 'queued' }
     /**
