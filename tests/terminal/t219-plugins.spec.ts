@@ -14,6 +14,8 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  - install from a folder: the folder picker (main's dialog, replaced) → the approval dialog with its warnings → kept;
  *    still no process until the global switch is on, then exactly one
  *  - Chat `@`: the plugin's group sits between Sessions and Files; picking a row puts its text in the box, sends nothing
+ *  - a plugin's own trigger (`mentions.trigger: "&"`): `&` opens a menu of that plugin's rows only, no files or sessions;
+ *    the same character inside prose (`A & B`) opens nothing; the `@` menu no longer lists it
  *  - the panel: header button → split pane → the page lists the todos through the bridge; it cannot reach `window.api`
  *    and its origin is opaque
  *  - GitHub: `owner/repo` from a local repository (test mode only) → pinned commit, copy without `.git`; a new commit
@@ -117,7 +119,7 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     // its server is TypeScript: the app's executable as Node strips the types
     fs.renameSync(path.join(repo, 'server.js'), path.join(repo, 'server.ts'))
     fs.writeFileSync(path.join(repo, 'server.ts'), fs.readFileSync(path.join(repo, 'server.ts'), 'utf8').replace('const todos = [', 'const todos: { id: string; label: string; detail: string | null }[] = ['))
-    Object.assign(manifest, { id: 'gh-todos', name: 'GH Todos', server: 'server.ts', mentions: { title: 'GH Todos' }, panel: null, network: ['api.todoist.com'] })
+    Object.assign(manifest, { id: 'gh-todos', name: 'GH Todos', server: 'server.ts', mentions: { title: 'GH Todos', trigger: '&' }, panel: null, network: ['api.todoist.com'] })
     fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
     git(repo, 'init', '-q', '-b', 'main')
     git(repo, 'add', '-A')
@@ -267,16 +269,36 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     expect(firstPlugin).toBeGreaterThanOrEqual(0)
     expect(firstPlugin).toBeLessThan(firstFile)
     expect(rows.lastIndexOf('session:')).toBeLessThan(firstPlugin)
-    expect(rows.filter((entry) => entry.startsWith('plugin:')).map((entry) => entry.slice('plugin:'.length))).toEqual(['hello-todos', 'hello-todos', 'gh-todos', 'gh-todos'])
+    expect(rows.filter((entry) => entry.startsWith('plugin:')).map((entry) => entry.slice('plugin:'.length))).toEqual(['hello-todos', 'hello-todos'])
     const groups = await menu.getByTestId('chat-complete-group').allTextContents()
-    expect(groups.indexOf('Todos')).toBeLessThan(groups.indexOf('GH Todos'))
-    expect(groups.indexOf('GH Todos')).toBeLessThan(groups.indexOf('Files'))
+    expect(groups.indexOf('Todos')).toBeLessThan(groups.indexOf('Files'))
+    expect(groups).not.toContain('GH Todos')
     await shot(page, 't219-4-at-menu')
     await menu.locator('[data-plugin-mention="hello-todos"]').filter({ hasText: 'Review the plugin PR' }).click()
     await expect(composer).toHaveValue('[todo t2] Review the plugin PR ')
     // nothing was sent
     await page.waitForTimeout(800)
     expect(fs.readFileSync(transcript, 'utf8')).not.toContain('Review the plugin PR')
+    await composer.fill('')
+
+    // ---- a plugin's own trigger: `&` lists gh-todos alone -------------------------------------
+    await composer.focus()
+    await page.keyboard.type('&re')
+    await expect(menu.locator('[data-plugin-mention="gh-todos"]').first()).toBeVisible({ timeout: 10_000 })
+    await expect(menu).toHaveAttribute('aria-label', 'Plugins')
+    const ampRows = await menu.locator('[data-testid="chat-complete-row"]').evaluateAll((list) =>
+        list.map((item) => `${item.getAttribute('data-kind')}:${item.getAttribute('data-plugin-mention') ?? ''}`)
+    )
+    expect(ampRows).toEqual(['plugin:gh-todos', 'plugin:gh-todos'])
+    expect(await menu.getByTestId('chat-complete-group').allTextContents()).toEqual(['GH Todos'])
+    await shot(page, 't219-4b-amp-menu')
+    await page.keyboard.press('Enter')
+    await expect(composer).toHaveValue('[todo t1] Write the release notes ')
+    await composer.fill('')
+    await composer.focus()
+    await page.keyboard.type('Tom & Jerry')
+    await page.waitForTimeout(800)
+    await expect(menu).toHaveCount(0)
     await composer.fill('')
 
     // ---- the panel: header button → split pane → its page through the bridge ------------

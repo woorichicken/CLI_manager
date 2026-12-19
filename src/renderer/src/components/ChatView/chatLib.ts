@@ -574,7 +574,22 @@ export function returnedPromptTurns(turns: ConversationTurn[], returned: string 
  * What the composer's menu is completing: a `/command` (or Codex `$skill`) at a line's start, a skill after
  * a space mid-line (`inline` — c21d4b5a · 574c78e4), or an `@file`.
  */
-export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean } | { kind: 'file'; query: string; start: number }
+export type Trigger =
+    | { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean }
+    | { kind: 'file'; query: string; start: number }
+    | { kind: 'plugin'; char: string; query: string; start: number }
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** A plugin's own menu (`mentions.trigger`): its character at the start or after a space, like `@`. */
+function pluginTrigger(before: string, caret: number, chars: readonly string[]): Trigger | null {
+    for (const char of chars) {
+        const c = escapeRegExp(char)
+        const found = new RegExp(`(?:^|\\s)${c}([^\\s${c}"]*)$`).exec(before)
+        if (found) return { kind: 'plugin', char, query: found[1], start: caret - found[1].length - 1 }
+    }
+    return null
+}
 
 /**
  * `builtinsAtStartOnly` (Antigravity CLI 1.5.25, 75c9209c): agy runs a built-in (`/help`) only opening the message,
@@ -582,8 +597,10 @@ export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: 
  * SKILL.md; measured 2026-12-07). So offset 0 completes everything and any other `/` after whitespace skills only —
  * unlike Claude, whose `/` opening a later line lists the built-ins too.
  */
-export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false): Trigger | null {
+export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false, pluginChars: readonly string[] = []): Trigger | null {
     const before = text.slice(0, caret)
+    const plugin = pluginTrigger(before, caret, pluginChars)
+    if (plugin) return plugin
     if (builtinsAtStartOnly) {
         const opening = /^\/([\w:.-]*)$/.exec(before)
         if (opening) return { kind: 'slash', prefix: '/', query: opening[1], start: 0 }
