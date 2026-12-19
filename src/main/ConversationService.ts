@@ -37,6 +37,7 @@ import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLi
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
+import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -1231,7 +1232,7 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return new Set()
             if (read.changed) this.bump(sessionId, entry)
-            return mentionedPaths(read.turns, remoteCwd, '~')
+            return new Set([...mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)].map(tidyHostPath))
         } catch (error) {
             console.error('[conversation] remote mentions failed', sessionId, error)
             return new Set()

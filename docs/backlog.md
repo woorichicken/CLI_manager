@@ -31,6 +31,11 @@ Any session may append to `## Open`
 
 ## Open
 
+### 원격 Chat — 호스트 HTML 문서를 열면 옆 그림·데이터가 안 따라온다
+
+- 관찰 (2026-12-19, remote-chat-home-1219) — june 데몬 세션 Chat 의 `~/Downloads/_batches/june-feedback-1218/review/CLImanger/index.html`(1.4MB)은 이제 복사돼 앱 미리보기로 열리지만, 그 문서가 부르는 `shots/*.png`(52개 · 2.6MB)·`reported/`(16MB)는 호스트에 남아 그림 칸이 비어 보인다. `RemoteFiles` 는 결정 0026 대로 대화가 이름 댄 파일 하나만 복사한다.
+- 트리거 — 원격 세션이 만든 리뷰·보고 HTML 을 이 맥에서 보려는 일이 다시 생길 때. 문서 폴더의 옆 파일까지 복사할지(0013 이 로컬 문서에 허락한 종류·64MB 안)는 0026 을 고치는 결정이라 사람이 정한다.
+
 ### 시험 — 워크스페이스 경로를 안 준 시드는 저장소 루트라 워크트리마다 터미널이 뜬다
 
 - 관찰 (2026-12-18, release-153-blockers) — `tests/terminal/helpers.ts` 의 `launchAppWithWorkspaces` 는 `path` 가 없으면 `REPO_ROOT` 를 쓴다. 맥북 주 체크아웃엔 git 워크트리가 99개라 시험 앱 하나가 pty 약 100개를 연다. 앱 둘을 띄우는 T421·T481 이 pty 한도(511)에 닿아 실패했고, 두 스펙은 임시 폴더를 주게 고쳤다(#406).
