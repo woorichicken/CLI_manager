@@ -69,7 +69,7 @@ export function PluginInstallDialog({ preview, busy, error, onApprove, onCancel 
                     <div className="text-xs text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
                         <span>Server: {manifest.server ?? 'none'}</span>
                         <span>Panel: {manifest.panel ? manifest.panel.title : 'none'}</span>
-                        <span>@ menu: {manifest.mentions ? manifest.mentions.title : 'none'}</span>
+                        <span>Chat menu: {manifest.mentions ? `${manifest.mentions.trigger} ${manifest.mentions.title}` : 'none'}</span>
                     </div>
                     {preview.diff !== null && (
                         <div>

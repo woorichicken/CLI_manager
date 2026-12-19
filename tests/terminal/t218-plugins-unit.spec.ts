@@ -9,6 +9,7 @@ import { PluginManager, PLUGINS_STORE_KEY, readMentionItems } from '../../src/ma
 import { PluginPanelTokens, PLUGIN_PANEL_BRIDGE, pluginPanelBase, pluginPanelContentSecurityPolicy, servePluginPanel } from '../../src/main/plugins/pluginPanel'
 import { PluginServer, RestartBudget } from '../../src/main/plugins/PluginServer'
 import { PLUGIN_MENTION_TIMEOUT_MS, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX } from '../../src/shared/plugins'
+import { PLUGIN_MENTION_TRIGGERS, pluginMentionTriggerError } from '../../src/shared/plugins'
 
 /**
  * T218 — plugins in main (decision 0016), Electron-free:
@@ -83,7 +84,7 @@ test.describe('T218 manifest', () => {
                 requiresApp: '>=1.0.0',
                 server: 'server.js',
                 panel: { title: 'Todos', entry: 'panel/index.html' },
-                mentions: { title: 'Todos' },
+                mentions: { title: 'Todos', trigger: '@' },
                 network: [],
                 feedback: null
             }
@@ -98,6 +99,28 @@ test.describe('T218 manifest', () => {
         expect('error' in parsePluginManifest(JSON.stringify({ ...base, panel: { entry: 'panel.js' } }))).toBe(true)
         expect('error' in parsePluginManifest(JSON.stringify({ ...base, mentions: { title: 'x' } }))).toBe(true) // no server
         expect(pluginRelativePath('./a/b.js')).toBe('a/b.js')
+    })
+
+    test('mentions.trigger: @ when absent, one of the free characters, never one an agent or the app already uses', () => {
+        const base = { id: 'abc', name: 'A', version: '1.0.0', server: 'server.js' }
+        const read = (trigger: unknown) => parsePluginManifest(JSON.stringify({ ...base, mentions: { title: 'T', trigger } }))
+        for (const trigger of PLUGIN_MENTION_TRIGGERS) expect(read(trigger)).toMatchObject({ manifest: { mentions: { title: 'T', trigger } } })
+        expect(read('@')).toMatchObject({ manifest: { mentions: { trigger: '@' } } })
+        expect(read(null)).toMatchObject({ manifest: { mentions: { trigger: '@' } } })
+        const taken: Record<string, string> = {
+            '/': 'commands and skills in Claude Code, Codex and agy',
+            '!': 'shell mode in Claude Code, Codex and agy',
+            '?': 'the shortcut help in Claude Code, Codex and agy',
+            $: 'Codex skills',
+            ':': 'emoji shortcodes in Claude Code',
+            '#': 'pull request numbers and Markdown headings'
+        }
+        for (const [trigger, reason] of Object.entries(taken)) {
+            expect(read(trigger)).toEqual({ error: `"mentions.trigger" "${trigger}" is taken: ${reason}. Use one of & % + = ^ ; |, or leave "trigger" out for the @ menu` })
+        }
+        for (const trigger of ['', '&&', 'a', 7, '한']) expect('error' in read(trigger)).toBe(true)
+        expect(pluginMentionTriggerError('a')).toBe('"mentions.trigger" "a" is not one the app opens a menu for. Use one of & % + = ^ ; |, or leave "trigger" out for the @ menu')
+        expect(pluginMentionTriggerError('&&')).toBe('"mentions.trigger" must be one character. Use one of & % + = ^ ; |, or leave "trigger" out for the @ menu')
     })
 
     test('ids, names and versions', () => {
@@ -383,6 +406,30 @@ test.describe('T218 manager', () => {
         // off again: every process stops
         await m.setGlobal(false)
         expect(await m.call('hello-todos', 'todos.list', null)).toMatchObject({ ok: false })
+        m.stopAll()
+    })
+
+    test('a plugin with its own trigger answers only that menu; the triggers list names it once while it is on', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        await m.start()
+        await installFolder(m, copyPlugin(path.join(root, 'a')))
+        for (const id of ['amp-one', 'amp-two']) {
+            await installFolder(m, copyPlugin(path.join(root, id), (manifest) => {
+                manifest.id = id
+                manifest.mentions = { title: id, trigger: '&' }
+            }))
+        }
+        expect(m.mentionTriggers()).toEqual([])
+        await m.setGlobal(true)
+        expect(m.mentionTriggers()).toEqual(['&'])
+        expect((await m.mentions('re', null)).map((group) => group.pluginId)).toEqual(['hello-todos'])
+        expect((await m.mentions('re', null, '&')).map((group) => group.pluginId)).toEqual(['amp-one', 'amp-two'])
+        expect(await m.mentions('re', null, '^')).toEqual([])
+        expect((await m.overview()).plugins.map((plugin) => plugin.mentions?.trigger)).toEqual(['@', '&', '&'])
+        await m.setEnabled('amp-one', false)
+        await m.setEnabled('amp-two', false)
+        expect(m.mentionTriggers()).toEqual([])
         m.stopAll()
     })
 

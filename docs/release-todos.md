@@ -29,6 +29,13 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Teach the plugin tools `mentions.trigger`** (branch `feat/plugin-mention-trigger-1219`)
+  - **Waits for**: the release that carries it — `GET /v1/plugins` answers `mentions: { title, trigger }` (an older app answers `{ title }` only).
+  - **Do**: `~/skills/macbook-cc/climanager-plugin/scripts/manifest.mjs` copies the new `mentions.trigger` rule and its refusals (its
+    `manifest.test.mjs` compares against `src/main/plugins/pluginManifest.ts`); the skill's SKILL.md table names `trigger` (앱 1.55+);
+    the public page `climanager.solhun.com/docs/plugins` gets the «Triggers» table from `docs/architecture/plugins.md`.
+  - **Not before**: an older app ignores `trigger` and puts the plugin in the `@` menu — a plugin written for `&` would look broken.
+
 - **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
   - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
   - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.

@@ -414,7 +414,8 @@ declare global {
             checkPluginUpdate: (id: string) => Promise<PluginPreviewResult>
             approvePluginInstall: (token: string) => Promise<PluginActionResult>
             cancelPluginInstall: (token: string) => Promise<void>
-            pluginMentions: (query: string, sessionId: string) => Promise<PluginMentionGroup[]>
+            pluginMentions: (query: string, sessionId: string, trigger?: string) => Promise<PluginMentionGroup[]>
+            pluginMentionTriggers: () => Promise<string[]>
             openPluginPanel: (id: string) => Promise<PluginPanelOpenResult>
             parsePluginGithub: (spec: string) => Promise<{ repo: string; ref: string | null } | null>
             callPlugin: (id: string, method: string, params: unknown) => Promise<PluginCallResult>

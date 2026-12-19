@@ -112,7 +112,9 @@ export const electronChatTransport: ChatTransport = {
         const viewedIds = await window.api.getRecentSessions().catch(() => [] as string[])
         return sessionMentionsFor({ relations, sessionId, workspaces, viewedIds, query })
     },
-    listPluginMentions: (sessionId, query) => window.api.pluginMentions(query, sessionId),
+    listPluginMentions: (sessionId, query, trigger) => window.api.pluginMentions(query, sessionId, trigger),
+    listPluginTriggers: () => window.api.pluginMentionTriggers(),
+    onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode) {
         if (fileOpener) fileOpener(path, line, sessionId, mode)
         else void window.api.openChatPath(path, sessionId)

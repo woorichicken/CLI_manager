@@ -21,6 +21,7 @@ import {
     PLUGIN_FEEDBACK_LOG_LINES,
     PLUGIN_LOG_LINE_MAX,
     PLUGIN_LOG_LINES,
+    PLUGIN_MENTION_DEFAULT_TRIGGER,
     PLUGIN_MENTION_TEXT_MAX,
     PLUGIN_MENTION_TIMEOUT_MS,
     PLUGIN_MENTIONS_MAX,
@@ -273,15 +274,16 @@ export class PluginManager {
     }
 
     /**
-     * The `@` menu groups, in install order, after the app's own. Each plugin gets `PLUGIN_MENTION_TIMEOUT_MS`; one that is
-     * slow, throws or answers in another shape is skipped for this keystroke.
+     * The groups of the menu `trigger` opens, in install order, after the app's own. Each plugin gets
+     * `PLUGIN_MENTION_TIMEOUT_MS`; one that is slow, throws or answers in another shape is skipped for this keystroke.
      */
-    async mentions(query: string, session: { id: string; name: string; cwd: string } | null): Promise<PluginMentionGroup[]> {
+    async mentions(query: string, session: { id: string; name: string; cwd: string } | null, trigger: string = PLUGIN_MENTION_DEFAULT_TRIGGER): Promise<PluginMentionGroup[]> {
         if (!this.stored.enabled) return []
         const asks = this.stored.list.map(async (record): Promise<PluginMentionGroup | null> => {
             const live = this.live.get(record.id)
-            const title = live?.manifest?.mentions?.title
-            if (!title || !live?.server?.running) return null
+            const mentions = live?.manifest?.mentions
+            if (!mentions || mentions.trigger !== trigger || !live?.server?.running) return null
+            const title = mentions.title
             try {
                 const answer = await live.server.call('mentions.search', { query: query.slice(0, 200), session }, PLUGIN_MENTION_TIMEOUT_MS)
                 const items = readMentionItems(answer)
@@ -291,6 +293,13 @@ export class PluginManager {
             }
         })
         return (await Promise.all(asks)).filter((group): group is PluginMentionGroup => group !== null)
+    }
+
+    /** The characters other than `@` that open a turned-on plugin's Chat menu, in install order, each once. */
+    mentionTriggers(): string[] {
+        if (!this.stored.enabled) return []
+        const triggers = this.stored.list.filter((record) => record.enabled).map((record) => this.live.get(record.id)?.manifest?.mentions?.trigger)
+        return [...new Set(triggers.filter((trigger): trigger is string => !!trigger && trigger !== PLUGIN_MENTION_DEFAULT_TRIGGER))]
     }
 
     /** A panel's `window.climanager.call`: only to the plugin the frame belongs to (the caller says which, from the frame). */
