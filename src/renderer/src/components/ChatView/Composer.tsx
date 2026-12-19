@@ -964,7 +964,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         onChange={(event) => {
                             setDraft(event.target.value)
                             setCaret(event.target.selectionStart)
-                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly)) setMenuPick(null)
+                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly, pluginChars)) setMenuPick(null)
                             if (notice?.tone === 'error') setNotice(null)
                         }}
                         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
