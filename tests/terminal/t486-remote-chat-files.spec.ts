@@ -51,8 +51,12 @@ test.describe('T486 in the app', () => {
         fs.writeFileSync(path.join(proj, 'notes', 'report.md'), '# Host report\n\nREMOTE-NOTE-475 lives on the host.\n')
         fs.writeFileSync(path.join(proj, 'notes', 'unnamed.md'), 'never named\n')
         fs.writeFileSync(path.join(box.home, '.ssh', 'id_rsa'), 'FAKE-KEY-475\n')
+        fs.mkdirSync(path.join(box.home, 'secrets'), { recursive: true })
+        fs.writeFileSync(path.join(box.home, 'secrets', 'server.pem'), 'FAKE-KEY-475\n')
         fs.symlinkSync(path.join(box.home, '.ssh', 'id_rsa'), path.join(proj, 'docs', 'key.md'))
         fs.writeFileSync(path.join(proj, 'docs', 'swap.md'), 'SWAP-PLAIN-475\n')
+        fs.mkdirSync(path.join(box.home, 'review'), { recursive: true })
+        fs.writeFileSync(path.join(box.home, 'review', 'index.html'), '<!doctype html><title>Host review</title><p>REMOTE-HTML-703</p>\n')
         fs.symlinkSync(path.join(box.home, '.ssh', 'id_rsa'), path.join(proj, 'docs', 'key2.md'))
         // the host's realpath/readlink, logged; `swap-after-check` turns docs/swap.md into a link to the key right after
         // the probe checked it (its last realpath is $HOME's); `no-resolve` makes both fail for docs/key2.md
@@ -96,7 +100,7 @@ test.describe('T486 in the app', () => {
         await page.getByTestId('view-toggle-chat').click()
         const view = page.locator('[data-testid="chat-view"][data-session-id="s-t486-remote"]:visible')
         await expect(view).toBeVisible()
-        await view.getByTestId('chat-composer').fill('please read notes/report.md, docs/key.md, docs/swap.md and docs/key2.md')
+        await view.getByTestId('chat-composer').fill('please read notes/report.md, docs/key.md, docs/swap.md, docs/key2.md, ~/review/index.html and ~/secrets/server.pem')
         await view.getByTestId('chat-composer').press('Enter')
         const report = view.locator('.chat-file-link', { hasText: 'notes/report.md' }).first()
         await expect(report).toBeVisible({ timeout: 20_000 })
@@ -119,6 +123,19 @@ test.describe('T486 in the app', () => {
         await preview.locator('button').filter({ has: page.locator('svg.lucide-x') }).first().click()
         await expect(preview).toHaveCount(0)
 
+        // a `~/…` path the chat names opens too (T703: the named list dropped every `~/…` link)
+        await view.locator('.chat-file-link', { hasText: '~/review/index.html' }).first().click()
+        await expect(preview).toHaveAttribute('data-path', /index\.html$/, { timeout: 20_000 })
+        await expect(preview.getByTestId('html-doc-frame')).toBeVisible()
+        await expect(page.frameLocator('[data-testid="html-doc-frame"]').locator('p')).toHaveText('REMOTE-HTML-703', { timeout: 15_000 })
+        const html = await preview.getAttribute('data-path')
+        expect(html?.startsWith(path.join(userDataDir, 'remote-files', 's-t486-remote'))).toBe(true)
+        expect(html?.endsWith('index.html')).toBe(true)
+        expect(fs.readFileSync(html!, 'utf8')).toContain('REMOTE-HTML-703')
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 't486-remote-html.png') })
+        await preview.locator('button').filter({ has: page.locator('svg.lucide-x') }).first().click()
+        await expect(preview).toHaveCount(0)
+
         await view.locator('.chat-file-link', { hasText: 'docs/key.md' }).first().click()
         await expect(view.locator('[data-remote-file-notice]')).toContainText('protected list', { timeout: 15_000 })
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 't486-protected.png') })
@@ -131,6 +148,11 @@ test.describe('T486 in the app', () => {
                 if (fs.statSync(full).isFile()) expect(fs.readFileSync(full, 'utf8')).not.toContain('FAKE-KEY-475')
             }
         }
+        noKeyCopied()
+
+        // a key named straight as `~/…` reaches the protected list now that `~/…` paths count as named
+        const directKey = await page.evaluate(() => window.api.fetchRemoteChatFile('s-t486-remote', '~/secrets/server.pem'))
+        expect(directKey).toMatchObject({ status: 'refused', reason: 'protected' })
         noKeyCopied()
 
         // a file swapped for a link to the key between the check and the copy is not copied
