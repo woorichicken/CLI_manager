@@ -31,6 +31,11 @@ Any session may append to `## Open`
 
 ## Open
 
+### T234 「a Map tab in front keeps the Chat keys」가 origin/main 에서도 흔들린다
+
+- 관찰 (2026-12-20, fb-1220 bots r2) — origin/main 빌드에서 `--repeat-each=10` 4/10 실패, fb-1220-bots 브랜치는 0/10(전체 묶음에서 한 번 실패). 제품 결함인지 시험 대기 문제인지는 아직 안 가렸다.
+- 트리거 — T234 가 CI·머지 게이트에서 다시 빨간불일 때. 실패한 판의 단언 줄과 그때 키보드가 어디 있었는지(`document.activeElement`)부터 본다.
+
 ### 원격 Chat — 호스트 HTML 문서를 열면 옆 그림·데이터가 안 따라온다
 
 - 관찰 (2026-12-19, remote-chat-home-1219) — june 데몬 세션 Chat 의 `~/Downloads/_batches/june-feedback-1218/review/CLImanger/index.html`(1.4MB)은 이제 복사돼 앱 미리보기로 열리지만, 그 문서가 부르는 `shots/*.png`(52개 · 2.6MB)·`reported/`(16MB)는 호스트에 남아 그림 칸이 비어 보인다. `RemoteFiles` 는 결정 0026 대로 대화가 이름 댄 파일 하나만 복사한다.
