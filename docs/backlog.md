@@ -11,7 +11,10 @@ last-reviewed: 2026-09-30
 Work that was **seen in this repository**, with evidence, and deliberately left undone. Not a
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
-Any session may append to `## Open`
+Any session may append to `## Open` without running a curation skill.
+
+## Open
+
 ### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
 
 - **Discovered**: 맥미니(macmini-1)에 Remote hosts 「June」(`macmini-june`, runsCliManager)을 넣은 뒤 June 데몬의 셸 넷 중 하나(`event` — June 자기 세션)만 맥미니 사이드바 「June」 폴더에 떴다. 나머지 셋(리디자인 팀장 · CLI 피드백 june · 스탠드업 이름표 목업)은 다른 맥(맥북)이 연 세션이라 June 에서 「From other Macs」에 있고, 맥미니엔 안 보인다. 사람: 「가능하면 작업하던 거 전부 보였으면 좋겠는데 일단 백로그로」.
@@ -27,9 +30,6 @@ Any session may append to `## Open`
 - **Evidence**: 그 셸들은 호스트 앱 자기 세션(`remote.runsIn: cli-manager`, 0024 조각 3b `HostSessions`)이고 cwd 가 그 맥의 워크트리 폴더다. 호스트 앱이 워크트리를 발견해 워크스페이스를 만들 때 기본 세션 「Main」을 같이 연다 — `src/main/index.ts:1869`(워크트리 스캔) · `:2916`(워크트리 만들기) · `:2747`(add-workspace) · `:1720`(Home). 그 맥 쪽에서 셸을 아무도 안 써도, 3b 가 호스트 자기 pty 를 전부 이 맥 사이드바에 같은 id 로 띄우고 관계가 없으니 Tree 의 「Not in a tree」에 쌓인다.
 - **Why deferred**: 고칠 곳이 둘로 갈린다 — (a) 워크트리 발견·API 등록 때 기본 「Main」 셸을 만들지 않기(사람이 그 폴더를 열 때만), (b) 3b 가 띄우는 호스트 세션을 거르기(빈 셸·한 번도 입력 없는 셸은 안 띄움, 또는 호스트 폴더 아래 접기). 어느 쪽이 맞는지는 사람이 그 맥 앱에서 직접 쓰는 방식에 달렸다.
 - **Trigger**: 다음에 사이드바에 원격 「Main」 셸이 다시 5개 넘게 보일 때, 또는 0024 3b 를 다시 만질 때.
- without running a curation skill.
-
-## Open
 
 ### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
 
