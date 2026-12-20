@@ -102,6 +102,22 @@ no version and reads like a failed deploy.
 Test failures inside the gate now leave their full output at `/tmp/release-tests-<ts>.log`, named in
 the failure message.
 
+## Releasing from june (macmini-june, measured 2026-12-19~20)
+
+The 1.55.0 release ran on june over ssh. Four things differ from the MacBook path:
+
+- **Secrets come from a wrapper.** `~/.local/bin/clim-release-env` reads every value from the 1Password
+  `Agents` vault (`--vault Agents`) through the service account and unlocks a temp signing keychain.
+  Run the build, publish **and `post-release.cjs`** through it — `post-release` without the wrapper fails
+  with R2 and `DATABASE_URL` missing.
+- **june's default pnpm is 9.** Install with `npx pnpm@10 install --frozen-lockfile`.
+- **Never put a second pnpm shim in front of `~/.local/bin/pnpm`.** That one is the remote-job-runner
+  `pnpm-shim` and finds the real pnpm by scanning `PATH`; a shim ahead of it is found again and the two
+  exec each other forever (a build hung 1h17m). The electron-builder shim `/tmp/clim-pnpm-shim/pnpm`
+  (unsets `CSC_LINK`, which fails `set-key-partition-list` over ssh) drops its own folder from `PATH`
+  before `exec` — keep it that way and reuse it.
+- **Read the `EXIT` line in the log**, not the exit code of a detached wrapper.
+
 ## Feedback widget
 
 The packaged app shows the feedback-kit widget only on a Mac where someone entered the password

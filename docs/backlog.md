@@ -31,6 +31,16 @@ Any session may append to `## Open`
 
 ## Open
 
+### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
+
+- 관찰 — june 에서 T102·T296·T3·T400·T409·T58 이 실패하고 T234 는 간헐(위 T234 항목). 같은 판이 맥북에서는 통과했다. 1.55.0 은 `--skip-tests` 로 빌드했다.
+- 트리거 — 다음 릴리즈를 june 에서 시험까지 돌려 낼 때. 한 개씩 june·맥북에서 같은 판으로 돌려 환경 차이(화면 크기·폰트·셸 PATH·pnpm 9)인지 제품 결함인지부터 가른다.
+
+### pnpm 심이 둘 겹치면 서로 exec 해 멈춘다 (2026-12-19 실측)
+
+- 관찰 — june 릴리즈 빌드가 1h17m 멈췄다. `~/.local/bin/pnpm`(remote-job-runner pnpm-shim)은 PATH 를 훑어 진짜 pnpm 을 찾는데, PATH 앞에 둔 다른 심을 다시 찾아 둘이 서로를 부른다. 지금은 `/tmp/clim-pnpm-shim/pnpm` 이 자기 폴더를 PATH 에서 빼서 피한다(운영 문서 「Releasing from june」).
+- 트리거 — remote-job-runner `pnpm-shim.sh` 를 다시 만질 때. 고칠 곳은 그 스크립트가 자기·다른 심을 건너뛰는 것(실행 파일이 심이면 다음 후보로) — 스킬 저장소 쪽이다.
+
 ### T234 「a Map tab in front keeps the Chat keys」가 origin/main 에서도 흔들린다
 
 - 관찰 (2026-12-20, fb-1220 bots r2) — origin/main 빌드에서 `--repeat-each=10` 4/10 실패, fb-1220-bots 브랜치는 0/10(전체 묶음에서 한 번 실패). 제품 결함인지 시험 대기 문제인지는 아직 안 가렸다.
