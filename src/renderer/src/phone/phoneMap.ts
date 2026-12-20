@@ -27,7 +27,7 @@ export const MAP_MARGIN = 24
 export const AROUND_MAX_PER_ROW = 2
 export const AROUND_MAX_BESIDE = 2
 export const AROUND_MAX_BELOW_ROWS = 2
-export const FOREST_PILL_WIDTH = 124
+export const FOREST_PILL_WIDTH = 176
 export const FOREST_LEVEL_GAP = 24
 export const FOREST_ROW_STEP = 60
 export const FOREST_TREE_GAP = 20
@@ -144,6 +144,7 @@ export function forestLayout(rows: ReadonlyArray<{ id: string; depth: number }>,
 }
 
 export const MAP_ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5] as const
+export const MAP_FIT_MIN_ZOOM = 0.8
 
 export function nextMapZoom(current: number, direction: 1 | -1): number {
     const next = direction === 1 ? MAP_ZOOM_STEPS.find((step) => step > current + 0.001) : [...MAP_ZOOM_STEPS].reverse().find((step) => step < current - 0.001)
@@ -152,5 +153,5 @@ export function nextMapZoom(current: number, direction: 1 | -1): number {
 
 export function fitMapZoom(layoutWidth: number, viewportWidth: number): number {
     const fit = Math.floor((viewportWidth / layoutWidth) * 100) / 100
-    return Math.min(1, Math.max(MAP_ZOOM_STEPS[0], fit))
+    return Math.min(1, Math.max(MAP_FIT_MIN_ZOOM, fit))
 }
