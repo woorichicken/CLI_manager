@@ -7,6 +7,8 @@ export const DRAGGED_MAX_SHARE = 0.7
 export const BOTS_HEIGHT_KEY = 'sidebar-bots-height'
 const KEY_STEP = 16
 const ROW_FALLBACK_PX = 36
+/** The list above keeps a row's worth of room however tall the section is dragged. */
+const LIST_RESERVE_PX = 48
 
 export interface BotsHeightMetrics {
     /** The heading and one row. */
@@ -69,7 +71,7 @@ function measure(section: HTMLElement, content: HTMLElement): BotsHeightMetrics 
             fixedOthers += child.getBoundingClientRect().height
         }
     }
-    return { min, max: botsMaxHeight(parent?.clientHeight ?? 0, fixedOthers, min), natural: Math.max(min, natural) }
+    return { min, max: botsMaxHeight(parent?.clientHeight ?? 0, fixedOthers + LIST_RESERVE_PX, min), natural: Math.max(min, natural) }
 }
 
 function sameMetrics(a: BotsHeightMetrics | null, b: BotsHeightMetrics): boolean {

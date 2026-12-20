@@ -198,5 +198,7 @@ test('T732 r2 with the Playground on, the tallest Bots section leaves the Playgr
     expect(button.y + button.height, 'New Playground stays inside the panel').toBeLessThanOrEqual(panel.bottom + 1)
     expect(button.y + button.height).toBeLessThanOrEqual(800)
     expect((await section.boundingBox())!.height).toBeGreaterThan(100)
+    const list = (await page.getByTestId('sidebar-workspace-list').boundingBox())!
+    expect(list.height, 'the list above keeps a row').toBeGreaterThanOrEqual(40)
     await shot(page, 'playground-max')
 })
