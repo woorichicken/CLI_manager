@@ -17,6 +17,7 @@ export function PluginInstallRequests() {
         const off = window.api.onPluginInstallRequest((next) => {
             if (open.current && open.current !== next.token) void window.api.cancelPluginInstall(open.current)
             setError(null)
+            setBusy(false)
             setPreview(next)
         })
         return () => {
@@ -31,10 +32,13 @@ export function PluginInstallRequests() {
         setPreview(null)
     }
     const approve = (): void => {
+        const token = preview.token
         setBusy(true)
         void window.api
-            .approvePluginInstall(preview.token)
+            .approvePluginInstall(token)
             .then((result) => {
+                // a newer request may have replaced this dialog meanwhile: leave that one open
+                if (open.current !== token) return
                 if (result.status === 'ok') setPreview(null)
                 else setError(result.message)
             })
