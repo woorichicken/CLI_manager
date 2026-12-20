@@ -16,9 +16,8 @@ import { PreviewMark } from '../PreviewMark'
 import { SidebarBotMenu } from './SidebarBotMenu'
 import { SidebarBotRow } from './SidebarBotRow'
 import { SidebarRemoteBotRow } from './SidebarRemoteBotRow'
+import { useBotsSectionHeight } from './useBotsSectionHeight'
 
-/** The section grows with its rows up to this share of the sidebar, then scrolls inside. */
-const MAX_HEIGHT = '40%'
 /** A Chat just shown mounts a moment later: its input box is asked for the keys this often, this many times. */
 const CHAT_FOCUS_RETRY_MS = 100
 const CHAT_FOCUS_TRIES = 30
@@ -72,6 +71,8 @@ interface SidebarBotsProps {
  */
 export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
+    const contentRef = useRef<HTMLDivElement>(null)
+    const sizing = useBotsSectionHeight(sectionRef, contentRef)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
     const items = useMemo(() => botItems(checklists), [checklists])
@@ -193,9 +194,21 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
         <div
             ref={sectionRef}
             data-sidebar-bots
-            className="border-t border-white/10 flex flex-col flex-shrink-0 overflow-y-auto"
-            style={{ maxHeight: MAX_HEIGHT }}
+            data-resized={sizing.resized ? 'true' : undefined}
+            data-dragging={sizing.dragging ? 'true' : undefined}
+            className="border-t border-white/10 relative flex flex-col"
+            style={sizing.style}
         >
+            <div
+                data-sidebar-bots-resize
+                {...sizing.handleProps}
+                aria-label="Resize the Bots section"
+                tabIndex={0}
+                title="Drag to resize · double-click to reset"
+                className={`absolute -top-0.5 left-0 right-0 h-1.5 cursor-row-resize z-50 outline-none transition-colors hover:bg-blue-500/50 focus-visible:bg-blue-500/50 ${sizing.dragging ? 'bg-blue-500/50' : ''}`}
+                style={{ touchAction: 'none' }}
+            />
+            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-4 pt-3 pb-3 flex flex-col">
                 <div className="text-xs font-semibold text-gray-500 mb-2" data-sidebar-bots-heading>
                     {PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>BOTS</PreviewMark> : 'BOTS'}
@@ -292,6 +305,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                         <span>New bot</span>
                     </button>
                 )}
+            </div>
             </div>
             {menu && menuBot && (
                 <SidebarBotMenu

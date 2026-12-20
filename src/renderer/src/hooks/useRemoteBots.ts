@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type { RemoteBotHost } from '../../../shared/remoteBots'
 import type { TerminalSession } from '../../../shared/types'
 
@@ -76,20 +76,35 @@ export function reloadRemoteBots(): void {
  */
 export function useRemoteBots(active: boolean): RemoteBotHost[] {
     const snapshot = useSyncExternalStore(subscribe, () => known)
-    const activeRef = useRef(active)
-    activeRef.current = active
-    useEffect(() => {
-        if (!active) return
-        load()
-        const timer = setInterval(() => { if (windowInFront()) load() }, REMOTE_BOTS_REFRESH_MS)
-        const onFocus = (): void => { if (activeRef.current) load() }
-        window.addEventListener('focus', onFocus)
-        return () => {
-            clearInterval(timer)
-            window.removeEventListener('focus', onFocus)
-        }
-    }, [active])
+    useEffect(() => (active ? startRemoteBotsReading() : undefined), [active])
     return snapshot.hosts
+}
+
+let readers = 0
+let readTimer: ReturnType<typeof setInterval> | null = null
+const readOnFocus = (): void => load()
+
+/**
+ * One more place that shows other Macs' bots (the sidebar's section, the Map tab): they share one timer and one focus
+ * listener, each host being an ssh call. A new reader asks once now; the returned stop ends its share.
+ */
+export function startRemoteBotsReading(): () => void {
+    readers += 1
+    if (readers === 1) {
+        readTimer = setInterval(() => { if (windowInFront()) load() }, REMOTE_BOTS_REFRESH_MS)
+        window.addEventListener('focus', readOnFocus)
+    }
+    load()
+    let stopped = false
+    return () => {
+        if (stopped) return
+        stopped = true
+        readers -= 1
+        if (readers > 0) return
+        if (readTimer !== null) clearInterval(readTimer)
+        readTimer = null
+        window.removeEventListener('focus', readOnFocus)
+    }
 }
 
 /** Session ids that are a bot's on another Mac — the folders draw them in the Bots section only. */

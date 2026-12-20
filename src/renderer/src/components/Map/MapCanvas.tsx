@@ -40,6 +40,8 @@ export interface MapCanvasNotes {
     above?: { count: number; x: number; y: number } | null
     /** Top of the «Not in a tree» group (whole forest). */
     looseTop?: number | null
+    /** Top of the «Bots» band (whole forest). */
+    botsTop?: number | null
 }
 
 interface MapCanvasProps {
@@ -206,6 +208,11 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
             {notes?.looseTop != null && (
                 <div className="absolute text-[10px] uppercase tracking-wider text-gray-500" style={{ left: layout.nodes[0] ? 20 : 0, top: notes.looseTop - 18 }} data-map-loose-label>
                     Not in a tree
+                </div>
+            )}
+            {notes?.botsTop != null && (
+                <div className="absolute text-[10px] uppercase tracking-wider text-gray-500" style={{ left: 20, top: notes.botsTop - 18 }} data-map-bots-label>
+                    Bots
                 </div>
             )}
             {notes?.above && (

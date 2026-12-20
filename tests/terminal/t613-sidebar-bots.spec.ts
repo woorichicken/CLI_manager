@@ -277,7 +277,7 @@ test.describe('T613 sidebar Bots section', () => {
         // with the rows full, «+ New bot» brings its form into view: Create inside the section's scroll box
         await section.locator('[data-sidebar-bots-new]').click()
         await expect(section.locator('[data-bots-new-name]')).toBeFocused()
-        await expect.poll(() => section.evaluate((box) => {
+        await expect.poll(() => section.locator('[data-sidebar-bots-scroll]').evaluate((box) => {
             const outer = box.getBoundingClientRect()
             const create = box.querySelector('[data-bots-new-create]')!.getBoundingClientRect()
             return { scrolls: box.scrollHeight > box.clientHeight, inside: create.top >= outer.top - 1 && create.bottom <= outer.bottom + 1 }

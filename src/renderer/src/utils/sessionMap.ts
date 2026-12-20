@@ -67,6 +67,15 @@ export interface MapLayout {
 export interface ForestMapLayout extends MapLayout {
     /** Top of the sessions in no tree (for their label), or null when there are none. */
     looseTop: number | null
+    /** Top of the bots' band (for its label), or null when no bot session is drawn. */
+    botsTop: number | null
+}
+
+/** The whole forest's pairs with nothing above a bot's session: it stands in the Bots band, what it opened follows it. */
+export function withoutParentsOf(relations: SessionRelation[], bots: ReadonlySet<string>): SessionRelation[] {
+    if (bots.size === 0) return relations
+    const kept = relations.filter(relation => !bots.has(relation.to))
+    return kept.length === relations.length ? relations : kept
 }
 
 function edgeKindOf(kind: SessionRelationKind | undefined): MapEdgeKind {
@@ -82,7 +91,9 @@ function edgeKindOf(kind: SessionRelationKind | undefined): MapEdgeKind {
 export function forestMapLayout(
     rows: ReadonlyArray<{ id: string; depth: number }>,
     unlinked: readonly string[],
-    relations: readonly SessionRelation[]
+    relations: readonly SessionRelation[],
+    /** Bot sessions in the band's order: those that are roots or in no tree go to the Bots band, after the trees. */
+    bots: readonly string[] = []
 ): ForestMapLayout {
     const present = new Set<string>([...rows.map(row => row.id), ...unlinked])
     const split = splitTreeRelations([...relations], id => present.has(id))
@@ -123,13 +134,24 @@ export function forestMapLayout(
         nodes.push({ id, x, y, width: FOREST_NODE_WIDTH })
         return y
     }
-    for (const root of roots) place(root)
+    const rootSet = new Set(roots)
+    const unlinkedSet = new Set(unlinked)
+    const banded = new Set(bots.filter(id => rootSet.has(id) || unlinkedSet.has(id)))
+    for (const root of roots) if (!banded.has(root)) place(root)
 
+    let botsTop: number | null = null
+    if (banded.size > 0) {
+        if (nodes.length > 0) cursor += FOREST_LOOSE_GAP
+        botsTop = cursor - FOREST_NODE_HEIGHT / 2
+        for (const id of banded) place(id)
+    }
+
+    const loose = unlinked.filter(id => !banded.has(id))
     let looseTop: number | null = null
-    if (unlinked.length > 0) {
+    if (loose.length > 0) {
         if (nodes.length > 0) cursor += FOREST_LOOSE_GAP
         looseTop = cursor - FOREST_NODE_HEIGHT / 2
-        for (const id of unlinked) {
+        for (const id of loose) {
             nodes.push({ id, x: MAP_PADDING, y: cursor, width: FOREST_NODE_WIDTH })
             cursor += FOREST_ROW_STEP
         }
@@ -156,7 +178,8 @@ export function forestMapLayout(
         edges,
         width: MAP_PADDING * 2 + maxDepth * FOREST_COLUMN_STEP + FOREST_NODE_WIDTH,
         height: nodes.length === 0 ? 0 : cursor - FOREST_ROW_STEP + FOREST_NODE_HEIGHT / 2 + MAP_PADDING,
-        looseTop
+        looseTop,
+        botsTop
     }
 }
 
