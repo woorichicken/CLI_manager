@@ -9,7 +9,7 @@ import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotView } from '../shared/bots'
 import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -427,6 +427,7 @@ declare global {
             deletePluginFeedback: (id: string, feedbackId: string) => Promise<PluginActionResult>
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
+            onPluginInstallRequest: (callback: (preview: PluginInstallPreview) => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
             onPluginFrameShortcut: (callback: (press: import('../shared/shortcutKeys').KeyPress & { repeat: boolean }) => void) => () => void
         }

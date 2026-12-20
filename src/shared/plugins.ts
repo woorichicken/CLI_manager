@@ -255,6 +255,12 @@ export type PluginPreviewResult =
 
 export type PluginActionResult = { status: 'ok' } | { status: 'refused'; message: string }
 
+/** An agent's install request: the person's approval dialog is open (`ok`), or why it is not. */
+export type PluginInstallRequestResult =
+    | { status: 'ok'; preview: PluginInstallPreview }
+    | { status: 'refused'; message: string }
+    | { status: 'no_window'; message: string }
+
 export type PluginPanelOpenResult = { status: 'ok'; url: string; title: string } | { status: 'refused'; message: string }
 
 export type PluginCallResult = { ok: true; result: unknown } | { ok: false; error: string }

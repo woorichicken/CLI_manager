@@ -157,6 +157,11 @@ An agent reads and answers through the Control API: `GET /v1/plugins/:id/feedbac
 
 ## Install and update
 
+An agent can ask for an install over the Control API (`POST /v1/plugins/install` with `folder` or `repo`, MCP `plugin_install`):
+the app makes the same preview and opens the same approval dialog wherever the person is, saying an agent asked. The person still
+presses Install — there is no route that keeps a plugin without that click. `POST /v1/plugins/:id/restart` · `…/enable` ·
+`…/disable` (MCP `plugin_restart` · `plugin_set_enabled`) do what the row's Restart and switch do.
+
 | From | How | Kept at | Remove |
 |---|---|---|---|
 | a folder | Settings › Plugins › From a folder… | where it is (edits apply on Restart) | leaves the folder |
