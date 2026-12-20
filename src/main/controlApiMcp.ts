@@ -345,6 +345,34 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'plugin_install',
+        description: "Ask the person to install a plugin: opens CLI Manager's install dialog (warnings, network, file list) for a folder or a GitHub repository. Nothing is installed until the person presses Install there — tell them to look at the app, then poll list_plugins. Give exactly one of folder or repo.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                folder: { type: 'string', description: 'Absolute path of a folder with climanager-plugin.json (used in place).' },
+                repo: { type: 'string', description: 'owner/repo, owner/repo@<commit or branch>, or a github.com link (pinned to one commit).' }
+            }
+        }
+    },
+    {
+        name: 'plugin_restart',
+        description: 'Stop and start an installed plugin again — a folder plugin picks up its edits. Answers the plugin as list_plugins shows it; an error when it could not start (its reason).',
+        inputSchema: { type: 'object', properties: { plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' } }, required: ['plugin_id'] }
+    },
+    {
+        name: 'plugin_set_enabled',
+        description: "Turn an installed plugin's own switch on or off (Settings › Plugins). It runs only while the global Plugins switch is on too.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                enabled: { type: 'boolean', description: 'true to turn it on, false to turn it off.' }
+            },
+            required: ['plugin_id', 'enabled']
+        }
+    },
+    {
         name: 'list_agent_conversations',
         description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
@@ -1128,6 +1156,15 @@ async function callTool(
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':
             return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
+        case 'plugin_install':
+            return JSON.stringify(await service.requestPluginInstall({ folder: str(args, 'folder'), repo: str(args, 'repo') }), null, 1)
+        case 'plugin_restart':
+            return JSON.stringify(await service.restartPlugin(str(args, 'plugin_id', true)!), null, 1)
+        case 'plugin_set_enabled': {
+            const enabled = bool(args, 'enabled')
+            if (enabled === undefined) throw new InvalidParams('enabled is required')
+            return JSON.stringify(await service.setPluginEnabled(str(args, 'plugin_id', true)!, enabled), null, 1)
+        }
         case 'plugin_feedback_list':
             return JSON.stringify(await service.listPluginFeedback(str(args, 'plugin_id', true)!, { open: args.open_only === true }), null, 1)
         case 'plugin_feedback_working':

@@ -14,7 +14,7 @@ import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotView } from '../shared/bots'
 import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -653,6 +653,12 @@ const api = {
         const listener = () => callback()
         ipcRenderer.on('plugins-changed', listener)
         return () => ipcRenderer.removeListener('plugins-changed', listener)
+    },
+    /** an agent asked to install a plugin (POST /v1/plugins/install): show the approval dialog */
+    onPluginInstallRequest: (callback: (preview: PluginInstallPreview) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, preview: PluginInstallPreview) => callback(preview)
+        ipcRenderer.on('plugins-install-request', listener)
+        return () => ipcRenderer.removeListener('plugins-install-request', listener)
     },
     /** ⌘W pressed inside a plugin's frame — main kept it from closing the window */
     onPluginFrameCloseKey: (callback: () => void) => {

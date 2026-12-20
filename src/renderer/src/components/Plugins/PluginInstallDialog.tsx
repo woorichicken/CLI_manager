@@ -7,6 +7,8 @@ interface PluginInstallDialogProps {
     error: string | null
     onApprove: () => void
     onCancel: () => void
+    /** an agent asked for this through the Control API (POST /v1/plugins/install) */
+    askedByAgent?: boolean
 }
 
 const sizeOf = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
@@ -19,7 +21,7 @@ const sourceLine = (preview: PluginInstallPreview): string =>
  * counts them — review 11-29), the files — and on an update,
  * the diff from the commit the person has. Nothing is kept until Install / Update.
  */
-export function PluginInstallDialog({ preview, busy, error, onApprove, onCancel }: PluginInstallDialogProps) {
+export function PluginInstallDialog({ preview, busy, error, onApprove, onCancel, askedByAgent = false }: PluginInstallDialogProps) {
     const { manifest } = preview
     const update = preview.kind === 'update'
     return (
@@ -46,6 +48,11 @@ export function PluginInstallDialog({ preview, busy, error, onApprove, onCancel 
                         {preview.previousCommit && <> · from {preview.previousCommit.slice(0, 12)}</>}
                     </p>
                     {manifest.description && <p className="mt-2 text-xs text-gray-300">{manifest.description}</p>}
+                    {askedByAgent && (
+                        <p className="mt-2 text-xs text-violet-200" data-testid="plugin-install-asked-by-agent">
+                            An agent asked to {update ? 'update' : 'install'} this. Nothing is kept unless you press {update ? 'Update' : 'Install'}.
+                        </p>
+                    )}
                 </div>
                 <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3">
                     {/* review 11-29 P-1: one line that says how many warnings there are; opening it shows them */}

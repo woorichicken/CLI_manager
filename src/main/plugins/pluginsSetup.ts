@@ -36,7 +36,12 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
         installer,
         appVersion: app.getVersion(),
         dataRoot: path.join(userData, 'plugin-data'),
-        onChange: broadcast
+        onChange: broadcast,
+        onInstallRequest: (preview) => {
+            const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())
+            for (const win of windows) win.webContents.send('plugins-install-request', preview)
+            return windows.length > 0
+        }
     })
 
     protocol.handle(PLUGIN_SCHEME, (request) => servePluginPanel(request.url, request.method, manager.panelTokens))

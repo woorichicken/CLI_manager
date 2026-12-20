@@ -44,6 +44,11 @@ class Created {
 }
 const created = (value: unknown): Created => new Created(value)
 
+class Accepted {
+    constructor(readonly value: unknown) {}
+}
+const accepted = (value: unknown): Accepted => new Accepted(value)
+
 const OPEN_FILTER_WORDS = new Set(['1', 'true', '0', 'false'])
 
 function route(method: string, template: string, handler: JsonHandler): Route {
@@ -349,6 +354,7 @@ export class ControlApiServer {
                     caller
                 })
                 if (result instanceof Created) return send(201, result.value)
+                if (result instanceof Accepted) return send(202, result.value)
                 return send(200, result ?? { ok: true })
             }
 
@@ -462,6 +468,10 @@ export class ControlApiServer {
             route('POST', '/v1/browser/tabs/:tab/name', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'name', name: body.name }, caller, client)),
             route('DELETE', '/v1/browser/tabs/:tab/claim', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'release' }, caller, client)),
             route('DELETE', '/v1/browser/tabs/:tab', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'close' }, caller, client)),
+            route('POST', '/v1/plugins/install', async ({ body }) => accepted(await service.requestPluginInstall(body))),
+            route('POST', '/v1/plugins/:id/restart', ({ params }) => service.restartPlugin(params.id)),
+            route('POST', '/v1/plugins/:id/enable', ({ params }) => service.setPluginEnabled(params.id, true)),
+            route('POST', '/v1/plugins/:id/disable', ({ params }) => service.setPluginEnabled(params.id, false)),
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
                 service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
             ),

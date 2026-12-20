@@ -6,6 +6,8 @@ import type {
     PluginFeedbackItem,
     PluginFeedbackList,
     PluginFeedbackResult,
+    PluginInstallPreview,
+    PluginInstallRequestResult,
     PluginManifest,
     PluginMentionGroup,
     PluginMentionItem,
@@ -67,6 +69,8 @@ export interface PluginManagerOptions {
     dataRoot: string
     feedbackRoot?: string
     onChange: () => void
+    /** Shows the install dialog for a preview an agent asked for; false when no window could show it. */
+    onInstallRequest?: (preview: PluginInstallPreview) => boolean
     spawner?: Spawner
     now?: () => number
 }
@@ -205,6 +209,25 @@ export class PluginManager {
 
     previewGithub(spec: unknown): Promise<PluginPreviewResult> {
         return this.options.installer.previewGithub(spec, this.stored.list)
+    }
+
+    /**
+     * An agent's install (POST /v1/plugins/install): the same preview the person's From a folder… / GitHub field makes,
+     * shown in the same approval dialog. Nothing is kept until the person presses Install there.
+     */
+    async requestInstall(source: { folder?: unknown; repo?: unknown }): Promise<PluginInstallRequestResult> {
+        const hasFolder = source.folder !== undefined && source.folder !== null
+        const hasRepo = source.repo !== undefined && source.repo !== null
+        if (hasFolder === hasRepo) return { status: 'refused', message: 'Give "folder" (an absolute path) or "repo" (owner/repo), not both' }
+        if (hasFolder && (typeof source.folder !== 'string' || !path.isAbsolute(source.folder))) return { status: 'refused', message: '"folder" must be an absolute path' }
+        const answer = hasFolder ? await this.previewFolder(source.folder) : await this.previewGithub(source.repo)
+        if (answer.status === 'refused') return answer
+        if (answer.status === 'up_to_date') return { status: 'refused', message: 'Already installed and up to date' }
+        if (!this.options.onInstallRequest?.(answer.preview)) {
+            await this.cancel(answer.preview.token)
+            return { status: 'no_window', message: 'No CLI Manager window is open to ask the person' }
+        }
+        return { status: 'ok', preview: answer.preview }
     }
 
     async checkUpdate(id: string): Promise<PluginPreviewResult> {

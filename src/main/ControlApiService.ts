@@ -21,7 +21,7 @@ import type { LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
-import { PLUGIN_LOG_LINES, type PluginFeedbackItem, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
+import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
@@ -269,11 +269,22 @@ export interface ApiPlugin {
     state: PluginState
     reason: string | null
     panel: { title: string } | null
-    mentions: { title: string } | null
+    mentions: { title: string; trigger: string } | null
     network: string[]
     logCount: number
     /** panel feedback: on for this plugin, and how many are not done yet */
     feedback: { enabled: boolean; open: number }
+}
+
+/** POST /v1/plugins/install: the person's approval dialog is open for this plugin. */
+export interface ApiPluginInstallRequest {
+    status: 'awaiting_approval'
+    id: string
+    name: string
+    version: string
+    kind: 'install' | 'update'
+    source: PluginSource
+    warnings: string[]
 }
 
 export interface ApiPluginsList {
@@ -321,6 +332,9 @@ export interface ControlApiPlugins {
     feedbackCapturePath(id: string, feedbackId: string): string | null
     markFeedbackWorking(id: string, feedbackId: string, by: string): PluginFeedbackItem
     markFeedbackDone(id: string, feedbackId: string, by: string, note: unknown): PluginFeedbackItem
+    restart(id: string): Promise<PluginActionResult>
+    setEnabled(id: string, enabled: boolean): Promise<PluginActionResult>
+    requestInstall(source: { folder?: unknown; repo?: unknown }): Promise<PluginInstallRequestResult>
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -973,6 +987,36 @@ export class ControlApiService {
 
     async markPluginFeedbackDone(id: string, feedbackId: string, note: unknown, client: string, caller?: string): Promise<ApiPluginFeedback> {
         return this.changePluginFeedback(id, (manager) => manager.markFeedbackDone(id, feedbackId, this.feedbackSigner(client, caller), note))
+    }
+
+    /** Opens the person's install dialog for a folder or a GitHub repository; nothing is installed until they approve. */
+    async requestPluginInstall(body: Record<string, unknown>): Promise<ApiPluginInstallRequest> {
+        const manager = this.pluginManager()
+        const answer = await manager.requestInstall({ folder: body.folder, repo: body.repo })
+        if (answer.status === 'refused') throw new ControlApiError(400, 'install_refused', answer.message)
+        if (answer.status === 'no_window') throw new ControlApiError(409, 'no_window', answer.message)
+        const { manifest, kind, source, warnings } = answer.preview
+        return { status: 'awaiting_approval', id: manifest.id, name: manifest.name, version: manifest.version, kind, source, warnings }
+    }
+
+    /** Stops and starts an installed plugin again (a folder plugin picks up its edits). */
+    async restartPlugin(id: string): Promise<ApiPlugin> {
+        return this.changePlugin(id, (manager) => manager.restart(id))
+    }
+
+    async setPluginEnabled(id: string, enabled: boolean): Promise<ApiPlugin> {
+        return this.changePlugin(id, (manager) => manager.setEnabled(id, enabled))
+    }
+
+    private async changePlugin(id: string, change: (manager: ControlApiPlugins) => Promise<PluginActionResult>): Promise<ApiPlugin> {
+        const manager = this.pluginManager()
+        if (!(await manager.statusById(id))) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        const result = await change(manager)
+        const status = await manager.statusById(id)
+        if (!status) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        if (result.status === 'refused') throw new ControlApiError(409, 'plugin_refused', result.message)
+        const { log, ...rest } = status
+        return { ...rest, logCount: log.length }
     }
 
     private pluginManager(): ControlApiPlugins {
