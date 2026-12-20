@@ -9,7 +9,8 @@ import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import { formatAgo } from '../../utils/board'
-import { aroundMapLayout, AROUND_NODE_HEIGHT, FOREST_NODE_HEIGHT, forestMapLayout } from '../../utils/sessionMap'
+import { aroundMapLayout, AROUND_NODE_HEIGHT, FOREST_NODE_HEIGHT, forestMapLayout, withoutParentsOf } from '../../utils/sessionMap'
+import { remoteBotOfSession, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { storeRelationFilter, storedRelationFilter, storedRelatedOrder, storeRelatedOrder, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
 import { RelatedList } from '../RelatedSessions/RelatedList'
 import { MapCanvas } from './MapCanvas'
@@ -101,8 +102,18 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const listed = withoutThreadSessions(workspaces, unlisted)
         return orderForAllSessions(sessionsInSidebarOrder(listed, folders, showWorktrees, showPlayground), [])
     }, [relations, workspaces, folders, showWorktrees, showPlayground])
+    const remoteBotMarks = useRemoteBotSessionIds()
+    const botIds = useMemo(() => {
+        const bots: Array<{ id: string; name: string }> = []
+        for (const { session } of listedEntries) {
+            const name = session.bot ?? remoteBotOfSession(remoteBotMarks, session)?.name
+            if (name) bots.push({ id: session.id, name })
+        }
+        return bots.sort((a, b) => a.name.localeCompare(b.name)).map(bot => bot.id)
+    }, [listedEntries, remoteBotMarks])
+    const forestRelations = useMemo(() => withoutParentsOf(relations, new Set(botIds)), [relations, botIds])
     const { hide } = useMapHidden()
-    const hidden = useMemo(() => hiddenSessionIds(hide, workspaces, listedEntries, relations), [hide, workspaces, listedEntries, relations])
+    const hidden = useMemo(() => hiddenSessionIds(hide, workspaces, listedEntries, forestRelations), [hide, workspaces, listedEntries, forestRelations])
     const entries = useMemo(
         () => (hidden.size === 0 ? listedEntries : listedEntries.filter(entry => !hidden.has(entry.session.id))),
         [listedEntries, hidden]
@@ -164,13 +175,15 @@ export function MapPage(props: MapPageProps): React.ReactElement {
 
     const forest = useMemo(() => {
         if (around) return null
-        const grown = sessionForestFor(mapRelations, entries)
+        const relationsHere = withoutParentsOf(mapRelations, new Set(botIds))
+        const grown = sessionForestFor(relationsHere, entries)
         return forestMapLayout(
             grown.rows.map(row => ({ id: row.session.id, depth: row.depth })),
             grown.unlinked.map(entry => entry.session.id),
-            mapRelations
+            relationsHere,
+            botIds
         )
-    }, [around, mapRelations, entries])
+    }, [around, mapRelations, entries, botIds])
 
     // Around › Map fits the page's width: measured, not guessed
     const bodyRef = useRef<HTMLDivElement>(null)
@@ -548,7 +561,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                                 {...canvasHandlers}
                             />
                         ) : forest && forest.nodes.length > 0 ? (
-                            <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop }} {...canvasHandlers} />
+                            <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop, botsTop: forest.botsTop }} {...canvasHandlers} />
                         ) : (
                             <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                         )}

@@ -17,8 +17,31 @@ import { SidebarBotMenu } from './SidebarBotMenu'
 import { SidebarBotRow } from './SidebarBotRow'
 import { SidebarRemoteBotRow } from './SidebarRemoteBotRow'
 
-/** The section grows with its rows up to this share of the sidebar, then scrolls inside. */
+/** Until dragged the section grows with its rows up to this share of the sidebar, then scrolls inside. */
 const MAX_HEIGHT = '40%'
+/** Dragged by its top edge (report b72e10db): up to this share of the sidebar, down to its heading and one row. */
+const DRAGGED_MAX_SHARE = 0.7
+export const BOTS_HEIGHT_KEY = 'sidebar-bots-height'
+const KEY_STEP = 16
+const ROW_FALLBACK_PX = 36
+
+function savedHeight(): number | null {
+    try {
+        const value = Number(window.localStorage.getItem(BOTS_HEIGHT_KEY))
+        return Number.isFinite(value) && value > 0 ? value : null
+    } catch {
+        return null
+    }
+}
+
+function saveHeight(height: number | null): void {
+    try {
+        if (height === null) window.localStorage.removeItem(BOTS_HEIGHT_KEY)
+        else window.localStorage.setItem(BOTS_HEIGHT_KEY, String(Math.round(height)))
+    } catch {
+        // a blocked storage only loses the height for the next start
+    }
+}
 /** A Chat just shown mounts a moment later: its input box is asked for the keys this often, this many times. */
 const CHAT_FOCUS_RETRY_MS = 100
 const CHAT_FOCUS_TRIES = 30
@@ -72,6 +95,9 @@ interface SidebarBotsProps {
  */
 export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
+    const contentRef = useRef<HTMLDivElement>(null)
+    const [height, setHeight] = useState<number | null>(savedHeight)
+    const [dragging, setDragging] = useState(false)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
     const items = useMemo(() => botItems(checklists), [checklists])
@@ -186,6 +212,60 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
         setFocusName(null)
     }, [focusName, shown])
 
+    const limits = (): { min: number; max: number } => {
+        const content = contentRef.current
+        const heading = content?.querySelector<HTMLElement>('[data-sidebar-bots-heading]')
+        const row = content?.querySelector<HTMLElement>('[data-sidebar-bot-row], [data-sidebar-bots-new]')
+        const pad = content ? Number.parseFloat(getComputedStyle(content.firstElementChild ?? content).paddingTop) || 0 : 0
+        const headingSpace = heading ? heading.getBoundingClientRect().height + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) : 0
+        const min = Math.ceil(2 * pad + headingSpace + (row?.getBoundingClientRect().height ?? ROW_FALLBACK_PX) + 1)
+        const sidebar = sectionRef.current?.parentElement?.clientHeight ?? 0
+        return { min, max: Math.max(min, Math.floor(sidebar * DRAGGED_MAX_SHARE)) }
+    }
+    const resizeTo = (next: number): number => {
+        const { min, max } = limits()
+        const clamped = Math.round(Math.max(min, Math.min(max, next)))
+        setHeight(clamped)
+        return clamped
+    }
+    const shownHeight = (): number => sectionRef.current?.getBoundingClientRect().height ?? 0
+    const startDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        const handle = event.currentTarget
+        const startY = event.clientY
+        const startHeight = shownHeight()
+        handle.setPointerCapture(event.pointerId)
+        setDragging(true)
+        let last: number | null = null
+        const move = (moved: PointerEvent): void => { last = resizeTo(startHeight + startY - moved.clientY) }
+        const end = (): void => {
+            handle.removeEventListener('pointermove', move)
+            handle.removeEventListener('pointerup', end)
+            handle.removeEventListener('pointercancel', end)
+            setDragging(false)
+            if (last !== null) saveHeight(last)
+        }
+        handle.addEventListener('pointermove', move)
+        handle.addEventListener('pointerup', end)
+        handle.addEventListener('pointercancel', end)
+    }
+    const resetHeight = (): void => {
+        setHeight(null)
+        saveHeight(null)
+    }
+    const resizeByKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+        const step = event.key === 'ArrowUp' ? KEY_STEP : event.key === 'ArrowDown' ? -KEY_STEP : 0
+        let next: number | null = null
+        if (event.key === 'Home') next = limits().max
+        else if (event.key === 'End') next = limits().min
+        else if (step) next = shownHeight() + step
+        if (next === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        saveHeight(resizeTo(next))
+    }
+
     const menuBot = menu ? (bots ?? []).find((bot) => bot.name === menu.name) ?? null : null
     const menuOwn = menuBot ? botOwnSession(menuBot, allWorkspaces) : null
 
@@ -193,9 +273,26 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
         <div
             ref={sectionRef}
             data-sidebar-bots
-            className="border-t border-white/10 flex flex-col flex-shrink-0 overflow-y-auto"
-            style={{ maxHeight: MAX_HEIGHT }}
+            data-resized={height === null ? undefined : 'true'}
+            data-dragging={dragging ? 'true' : undefined}
+            className="border-t border-white/10 relative flex flex-col flex-shrink-0"
+            style={height === null ? { maxHeight: MAX_HEIGHT } : { height, maxHeight: `${DRAGGED_MAX_SHARE * 100}%` }}
         >
+            <div
+                data-sidebar-bots-resize
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize the Bots section"
+                aria-valuenow={height ?? undefined}
+                tabIndex={0}
+                title="Drag to resize · double-click to reset"
+                onPointerDown={startDrag}
+                onDoubleClick={resetHeight}
+                onKeyDown={resizeByKey}
+                className={`absolute -top-0.5 left-0 right-0 h-1.5 cursor-row-resize z-50 outline-none transition-colors hover:bg-blue-500/50 focus-visible:bg-blue-500/50 ${dragging ? 'bg-blue-500/50' : ''}`}
+                style={{ touchAction: 'none' }}
+            />
+            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-4 pt-3 pb-3 flex flex-col">
                 <div className="text-xs font-semibold text-gray-500 mb-2" data-sidebar-bots-heading>
                     {PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>BOTS</PreviewMark> : 'BOTS'}
@@ -292,6 +389,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                         <span>New bot</span>
                     </button>
                 )}
+            </div>
             </div>
             {menu && menuBot && (
                 <SidebarBotMenu
