@@ -10,7 +10,7 @@ import { sessionForestFor, sessionTreeFor, unlistedSessionIds, withoutThreadSess
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import { formatAgo } from '../../utils/board'
 import { aroundMapLayout, AROUND_NODE_HEIGHT, FOREST_NODE_HEIGHT, forestMapLayout, withoutParentsOf } from '../../utils/sessionMap'
-import { remoteBotOfSession, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
+import { remoteBotOfSession, useRemoteBots, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { storeRelationFilter, storedRelationFilter, storedRelatedOrder, storeRelatedOrder, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
 import { RelatedList } from '../RelatedSessions/RelatedList'
 import { MapCanvas } from './MapCanvas'
@@ -102,6 +102,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const listed = withoutThreadSessions(workspaces, unlisted)
         return orderForAllSessions(sessionsInSidebarOrder(listed, folders, showWorktrees, showPlayground), [])
     }, [relations, workspaces, folders, showWorktrees, showPlayground])
+    useRemoteBots(active)
     const remoteBotMarks = useRemoteBotSessionIds()
     const botIds = useMemo(() => {
         const bots: Array<{ id: string; name: string }> = []
@@ -113,7 +114,10 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     }, [listedEntries, remoteBotMarks])
     const forestRelations = useMemo(() => withoutParentsOf(relations, new Set(botIds)), [relations, botIds])
     const { hide } = useMapHidden()
-    const hidden = useMemo(() => hiddenSessionIds(hide, workspaces, listedEntries, forestRelations), [hide, workspaces, listedEntries, forestRelations])
+    // The tree on screen says what a branch is: All draws the bots apart, Around draws them under who opened them.
+    const aroundId = scope.around
+    const drawnRelations = aroundId ? relations : forestRelations
+    const hidden = useMemo(() => hiddenSessionIds(hide, workspaces, listedEntries, drawnRelations), [hide, workspaces, listedEntries, drawnRelations])
     const entries = useMemo(
         () => (hidden.size === 0 ? listedEntries : listedEntries.filter(entry => !hidden.has(entry.session.id))),
         [listedEntries, hidden]
@@ -154,13 +158,14 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     const hiddenCount = countHidden(hidden, hide, listedEntries, around)
     const shownWorkspaces = useMemo(() => withoutHiddenSessions(workspaces, hidden, around), [workspaces, hidden, around])
     const mapRelations = useMemo(() => {
-        if (hidden.size === 0) return relations
+        const base = around ? relations : forestRelations
+        if (hidden.size === 0) return base
         const present = new Set<string>()
         for (const workspace of workspaces) for (const session of workspace.sessions ?? []) present.add(session.id)
         const bridged = new Set(hidden)
         if (around) bridged.delete(around)
-        return bridgedRelations(relations, bridged, present)
-    }, [relations, workspaces, hidden, around])
+        return bridgedRelations(base, bridged, present)
+    }, [relations, forestRelations, workspaces, hidden, around])
     const tree = useMemo(
         () => (around ? sessionTreeFor(mapRelations, around, shownWorkspaces, order, recentIds) : null),
         [mapRelations, around, shownWorkspaces, order, recentIds]
@@ -175,12 +180,11 @@ export function MapPage(props: MapPageProps): React.ReactElement {
 
     const forest = useMemo(() => {
         if (around) return null
-        const relationsHere = withoutParentsOf(mapRelations, new Set(botIds))
-        const grown = sessionForestFor(relationsHere, entries)
+        const grown = sessionForestFor(mapRelations, entries)
         return forestMapLayout(
             grown.rows.map(row => ({ id: row.session.id, depth: row.depth })),
             grown.unlinked.map(entry => entry.session.id),
-            relationsHere,
+            mapRelations,
             botIds
         )
     }, [around, mapRelations, entries, botIds])
@@ -497,7 +501,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         if (!id) return
         event.preventDefault()
         setHoverId(null)
-        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id, inMap: id !== around })
+        const below = hiddenSessionIds({ projects: [], branches: [id], sessions: [] }, workspaces, listedEntries, drawnRelations).size - 1
+        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id, inMap: id !== around, mapBranchBelow: Math.max(0, below) })
     }
 
     return (

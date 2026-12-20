@@ -169,7 +169,42 @@ test('T731 Map › All sessions draws the bots in their own band', async () => {
     await expect(label).toBeVisible()
     await expect(pill(page, EVENT)).toBeVisible()
 
+    // r2: «This branch (+N)» counts the tree on screen, and hides that many
+    const branchCount = async (id: string): Promise<number> => {
+        await pill(page, id).click({ button: 'right' })
+        await sessionMenu(page).getByTestId('session-menu-hide-in-map').hover()
+        const text = await page.locator('[data-testid="session-menu-hide-in-map-submenu"] [data-hide-in-map="branch"]').innerText()
+        await page.keyboard.press('Escape')
+        await expect(sessionMenu(page)).toHaveCount(0)
+        await expect(map(page)).toBeVisible()
+        return Number(/\+(\d+)/.exec(text)?.[1] ?? 0)
+    }
+    const pillCount = () => map(page).locator('[data-map-node]').count()
+    expect(await branchCount(LEAD), 'All: the lead\'s branch is its two workers, not the bot').toBe(2)
+    const before = await pillCount()
+    await hideFromPill(page, LEAD, 'branch')
+    await expect.poll(pillCount).toBe(before - 3)
+    await expect(pill(page, EVENT)).toBeVisible()
+    await map(page).locator('[data-map-show-all]').click()
+    await expect.poll(pillCount).toBe(before)
+
+    // r2: a bot with children hidden alone — its children stand alone, not under the lead it was opened by
+    await hideFromPill(page, EVENT, 'session')
+    await expect(pill(page, EVENT)).toHaveCount(0)
+    const keys = await map(page).locator('[data-map-edge]').evaluateAll(els => els.map(el => el.getAttribute('data-map-edge')))
+    expect(keys.filter(key => key?.endsWith(`>${INSTA}`) || key?.endsWith(`>${WEB}`))).toEqual([])
+    expect((await box(page, INSTA)).x).toBeCloseTo((await box(page, LEAD)).x, 0)
+    expect((await box(page, WEB)).x).toBeCloseTo((await box(page, LEAD)).x, 0)
+    await map(page).locator('[data-map-show-all]').click()
+    await expect(pill(page, EVENT)).toBeVisible()
+
     // Around is as before: the lead is still above the bot
     await openMapAround(page, EVENT)
     await expect(map(page).locator('[data-related-list]')).toContainText('공모전 팀장')
+
+    // r2: Around › Map draws the bot under the lead, so its branch there counts what the bot opened
+    await openMapAround(page, LEAD)
+    await map(page).locator('[data-map-view-option="map"]').click()
+    await expect(pill(page, EVENT)).toBeVisible()
+    expect(await branchCount(EVENT), 'Around: the bot\'s branch is what it opened').toBe(2)
 })
