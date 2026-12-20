@@ -313,6 +313,11 @@ export interface ConversationSnapshot {
     agent: ChatAgent | null
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
+    /**
+     * The agent has drawn its input line (Claude's box, Codex's `›`): it is up, whether or not its conversation file
+     * exists yet — a `--fork-session` child writes none until its first message (fb-1220 2025aa5c)
+     */
+    inputShown?: boolean
     /** the last `limit` turns, oldest first */
     turns: ConversationTurn[]
     /** turns the file holds in all (after a /clear: since it) */
