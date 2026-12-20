@@ -1152,6 +1152,7 @@ const cronService: CronService = new CronService({
         exists: (name) => botService.exists(name),
         tidy: {
             print: (name) => botService.tidyDraftPrint(name),
+            prompt: (name) => botService.tidyPrompt(name),
             state: (name, since, before) => botService.tidyRunState(name, since, before),
             apply: (name, input) => botService.tidyMemory(name, input)
         }

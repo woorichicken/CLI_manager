@@ -144,6 +144,8 @@ export interface CronServiceDeps {
         /** A tidy task (BotService): the draft file before the wake, where the tidy-up stands since, applying the draft. */
         tidy?: {
             print(name: string): BotTidyDraftPrint | null
+            /** What to type: BOT_TIDY_PROMPT with this run's limit and the last refusal (botTidyPrompt). Absent: BOT_TIDY_PROMPT. */
+            prompt?(name: string): string
             state(name: string, since: number, before: BotTidyDraftPrint | null): TidyRunState
             /** Applies exactly the draft file `expect` describes; `proceed` false (asked under the lock) is 409 cancelled. */
             apply(name: string, input: { expect: BotTidyDraftPrint; proceed: () => boolean }): Promise<BotTidyResult>
@@ -428,7 +430,8 @@ export class CronService {
             if (!bots.tidy) return { status: 'failed', note: 'tidy-ups are not available in this build' }
             tidyStart.before = bots.tidy.print(job.bot)
         }
-        const woke = await bots.wake(job.bot, job.task === 'tidy' ? BOT_TIDY_PROMPT : job.prompt)
+        const prompt = job.task === 'tidy' ? (bots.tidy?.prompt?.(job.bot) ?? BOT_TIDY_PROMPT) : job.prompt
+        const woke = await bots.wake(job.bot, prompt)
         if (!woke.promptSent) return { status: 'failed', sessionId: woke.sessionId, note: woke.note ?? 'the prompt was not sent' }
         const how = woke.status === 'typed' ? 'typed into its session' : woke.status === 'resumed' ? 'resumed its last conversation' : 'opened a session'
         const said = woke.note ? `${how} — ${woke.note}` : how

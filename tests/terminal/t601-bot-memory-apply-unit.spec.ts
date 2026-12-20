@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { botMemoryView, botTidyDraftPrint, takeTidyLock, tidyBotMemory, tidyRunState, undoBotMemoryTidy } from '../../src/main/botMemory'
+import { botMemoryView, botTidyDraftPrint, botTidyRequest, takeTidyLock, tidyBotMemory, tidyRunState, undoBotMemoryTidy } from '../../src/main/botMemory'
 import { createBotHome } from '../../src/main/botHomes'
 import { EventEmitter } from 'events'
 import { BotService, type BotServiceDeps } from '../../src/main/BotService'
@@ -11,7 +11,7 @@ import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../s
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
-import { BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_PROMPT, BOT_TIDY_READD_MS, type BotTidyDraftPrint } from '../../src/shared/botMemoryTidy'
+import { BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_PROMPT, BOT_TIDY_READD_MS, botTidyPrompt, type BotTidyDraftPrint } from '../../src/shared/botMemoryTidy'
 import type { TidyRunState } from '../../src/main/CronService'
 import type { BotTidyResult } from '../../src/main/botMemory'
 
@@ -161,6 +161,19 @@ test.describe('T601 bot memory apply and undo', () => {
         expect(read(home, 'MEMORY.md')).toBe(edited)
         expect(read(home, 'memory/archive.md')).toBe(archive)
         expect(logLines(home).map((entry) => entry.kind)).toEqual(['apply'])
+    })
+
+    test('bots-care 12-21 — the home\'s tidy request carries its MEMORY.md numbers and the newest refusal, gone after a tidy-up', () => {
+        const home = makeBot()
+        expect(botTidyRequest(home)).toBe(botTidyPrompt(MEMORY))
+        expect(botTidyRequest(home)).toContain('MEMORY.md has 10 list lines, 10 with a date')
+        writeDraft(home, { ...DRAFT, retire: [...DRAFT.retire, 'Call me Hun — no honorifics.'] })
+        expect(codeOf(() => tidyBotMemory(home, { now: NOW }))).toBe('400 person_line')
+        expect(botTidyRequest(home)).toBe(botTidyPrompt(MEMORY, botMemoryView(home).lastRefusal))
+        expect(botTidyRequest(home)).toContain('The last draft was refused (person_line): ')
+        writeDraft(home, DRAFT)
+        tidyBotMemory(home, { now: NOW + 10 })
+        expect(botTidyRequest(home)).not.toContain('was refused')
     })
 
     test('a refused draft is logged and shown; no draft is 404; a draft that is not JSON is bad_draft', () => {
@@ -417,6 +430,7 @@ test.describe('T601 Autocron tidy task', () => {
             notes,
             wakeFails: false,
             before: null as BotTidyDraftPrint | null,
+            prompt: null as ((name: string) => string) | null,
             state: (): TidyRunState => ({ draft: PRINT }),
             apply: async (_input: { expect: BotTidyDraftPrint; proceed: () => boolean }): Promise<BotTidyResult> => ({ dry: false, applied: true, id: 'x', linesBefore: 12, linesAfter: 11, kept: 7, merged: { groups: 1, lines: 2 }, retired: ['- a'], added: ['- b'], warnings: [], draftFrom: 'file' }),
             service: undefined as unknown as CronService
@@ -440,7 +454,12 @@ test.describe('T601 Autocron tidy task', () => {
                     return { status: 'typed', sessionId: 's-bot', promptSent: true }
                 },
                 exists: (name) => name === 'scout',
-                tidy: { print: () => h.before, state: () => h.state(), apply: (_name, input) => h.apply(input) }
+                tidy: {
+                    print: () => h.before,
+                    state: () => h.state(),
+                    apply: (_name, input) => h.apply(input),
+                    prompt: (name: string) => (h.prompt ? h.prompt(name) : BOT_TIDY_PROMPT)
+                }
             }
         })
         return h
@@ -452,6 +471,13 @@ test.describe('T601 Autocron tidy task', () => {
         await expect.poll(() => h.store.runs()[0]?.note ?? '', { timeout: 5_000 }).not.toContain('waiting for its draft')
         return h.store.runs().find((r) => r.id === run.id)!
     }
+
+    test('bots-care 12-21 — a tidy run types the bot\'s own request when the build gives one', async () => {
+        const h = tidyHarness()
+        h.prompt = (name) => `${BOT_TIDY_PROMPT} This time: for ${name}.`
+        await runAndSettle(h)
+        expect(h.woken).toEqual([`scout:${BOT_TIDY_PROMPT} This time: for scout.`])
+    })
 
     test('review 1+5 — the app waits for the draft and applies it; the run says what came of it (tidied, refused, no draft), the API off or not', async () => {
         const h = tidyHarness()

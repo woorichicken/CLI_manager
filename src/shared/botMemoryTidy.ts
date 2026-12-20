@@ -397,6 +397,7 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
     }
 
     const facts = lines.filter((line) => factText(line) !== null).length
+    const allowed = botTidyRemovable(facts)
     const retired: string[] = []
     const mergedAway: string[] = []
     const out: string[] = []
@@ -420,7 +421,6 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
         }
     }
     const linesGone = retired.length + mergedAway.length - draft.merge.length
-    const allowed = Math.max(Math.ceil(facts / BOT_TIDY_REMOVE_SHARE), facts - BOT_TIDY_TARGET_LINES)
     if (linesGone > allowed) {
         return refuse(
             'too_many_removed',
@@ -471,3 +471,36 @@ export const BOT_TIDY_PROMPT =
     "lines without a date are your owner's — leave them out, they stay. Retire work state (done, in progress, next): " +
     'it belongs in checklist items. Never write a secret. Write the file once, then stop: do not edit MEMORY.md and do not apply ' +
     'the draft — CLI Manager checks it and writes MEMORY.md itself.'
+
+/** How many lines one tidy-up may take out of a MEMORY.md with `facts` list lines (checkBotTidyDraft's too_many_removed). */
+export function botTidyRemovable(facts: number): number {
+    return Math.max(Math.ceil(facts / BOT_TIDY_REMOVE_SHARE), facts - BOT_TIDY_TARGET_LINES)
+}
+
+/** How much of the last refusal a tidy request repeats — a person_line refusal quotes the whole line. */
+export const BOT_TIDY_REFUSAL_SHOWN = 400
+
+/** The numbers a tidy run tells the bot: list lines, dated lines (the bot's), and how many may go this time. */
+export function botTidyLimits(memory: string): { facts: number; dated: number; removable: number } {
+    const { lines } = splitLines(memory)
+    const facts = lines.filter((line) => factText(line) !== null).length
+    const dated = lines.filter((line) => isBotLine(line)).length
+    return { facts, dated, removable: Math.min(dated, botTidyRemovable(facts)) }
+}
+
+/**
+ * BOT_TIDY_PROMPT with what the bot cannot see on its own: this run's limit, and why the last draft was refused — a
+ * bot that is not told writes the same refused draft every night. Still one line.
+ */
+export function botTidyPrompt(memory: string, lastRefusal?: { code: string; message: string } | null): string {
+    const { facts, dated, removable } = botTidyLimits(memory)
+    const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+    const parts = [
+        BOT_TIDY_PROMPT,
+        `This time: MEMORY.md has ${facts} list lines, ${dated} with a date — take out at most ${removable} (retire + merge.from − one per merge); leave the rest for the next tidy-up.`,
+        'Before you retire an open task or a deadline, make sure it is a checklist item, or it is lost.',
+        'New lines you write in MEMORY.md start with YYYY-MM-DD — a line without a date is never tidied.'
+    ]
+    if (lastRefusal) parts.push(`The last draft was refused (${oneLine(lastRefusal.code)}): ${oneLine(lastRefusal.message).slice(0, BOT_TIDY_REFUSAL_SHOWN)}`)
+    return parts.join(' ')
+}

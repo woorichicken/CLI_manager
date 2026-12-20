@@ -3,6 +3,10 @@ import {
     BOT_TIDY_MAX_NEW,
     BOT_TIDY_PROMPT,
     BOT_TIDY_READD_MS,
+    BOT_TIDY_REFUSAL_SHOWN,
+    botTidyLimits,
+    botTidyPrompt,
+    botTidyRemovable,
     BOT_TIDY_TARGET_LINES,
     checkBotTidyDraft,
     readBotTidyDraft,
@@ -200,6 +204,37 @@ test.describe('T600 bot memory tidy-up check', () => {
         expect(BOT_TIDY_PROMPT).not.toMatch(/\bclim /)
         expect(BOT_TIDY_PROMPT).toContain('do not edit MEMORY.md and do not apply the draft')
         expect(BOT_TIDY_PROMPT).toContain('CLI Manager checks it and writes MEMORY.md itself')
+    })
+
+    test('bots-care 12-21 — the tidy request names this run\'s limit, the same one the check uses, and the last refusal', () => {
+        const dated = Array.from({ length: 18 }, (_, i) => `- 2026-12-${String(i + 1).padStart(2, '0')} Event fact ${i + 1}`)
+        const event = ['# Memory', '', 'Owner note: decisions live elsewhere.', '', ...dated, ''].join('\n')
+        expect(botTidyLimits(event)).toEqual({ facts: 18, dated: 18, removable: botTidyRemovable(18) })
+        const removable = botTidyLimits(event).removable
+        const keys = dated.map((line) => line.slice(2))
+        const takeOut = (n: number) => check(event, draft({ keep: keys.slice(n), retire: keys.slice(0, n) }))
+        expect(takeOut(removable).ok).toBe(true)
+        expect(refusal(takeOut(removable + 1))).toBe('too_many_removed')
+
+        const prompt = botTidyPrompt(event)
+        expect(prompt.startsWith(BOT_TIDY_PROMPT)).toBe(true)
+        expect(prompt).not.toMatch(/[\r\n]/)
+        expect(prompt).not.toMatch(/\bclim /)
+        expect(prompt).toContain(`MEMORY.md has 18 list lines, 18 with a date — take out at most ${removable} `)
+        expect(prompt).toContain('make sure it is a checklist item')
+        expect(prompt).toContain('start with YYYY-MM-DD')
+        expect(prompt).not.toContain('was refused')
+
+        const owners = Array.from({ length: 11 }, (_, i) => `- Owner rule ${i + 1}`)
+        const mostlyOwner = ['# MEMORY', ...owners, '- 2026-12-19 Moved here', '- 2026-12-20 One lesson', ''].join('\n')
+        expect(botTidyLimits(mostlyOwner)).toEqual({ facts: 13, dated: 2, removable: Math.min(2, botTidyRemovable(13)) })
+        expect(botTidyLimits('')).toEqual({ facts: 0, dated: 0, removable: 0 })
+
+        const message = `The draft takes out 10 of 18 lines; at most 4.\n${'x'.repeat(BOT_TIDY_REFUSAL_SHOWN * 2)}`
+        const refused = botTidyPrompt(event, { code: 'too_many_removed', message })
+        expect(refused).not.toMatch(/[\r\n]/)
+        expect(refused).toContain('The last draft was refused (too_many_removed): The draft takes out 10 of 18 lines; at most 4. x')
+        expect(refused.length - prompt.length).toBeLessThan(BOT_TIDY_REFUSAL_SHOWN + 80)
     })
 
     test('review 4 — every draft line is checked for secrets (keep and retire too); a merge with other fields is refused', () => {
