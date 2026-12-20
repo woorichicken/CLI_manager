@@ -1,13 +1,14 @@
 import { test, expect } from '@playwright/test'
 import type { PhoneRelatedResponse } from '../../src/shared/phone'
-import { aroundLayout, fitMapZoom, FOREST_LEVEL_GAP, FOREST_MARGIN, FOREST_PILL_WIDTH, forestLayout, MAP_PILL_WIDTH, nextMapZoom } from '../../src/renderer/src/phone/phoneMap'
+import { aroundLayout, fitMapZoom, FOREST_LEVEL_GAP, FOREST_MARGIN, FOREST_PILL_WIDTH, forestLayout, MAP_FIT_MIN_ZOOM, MAP_PILL_WIDTH, nextMapZoom } from '../../src/renderer/src/phone/phoneMap'
 
 /**
  * T499 — the phone Map's layouts (mobile-ux-1217), no Electron.
  *  Around: the nearest opener above, its other sessions beside, the ones this one opened below, two to a row,
  *  what does not fit counted. All (7bf143b5): the sidebar tree left to right — a level per column, siblings stacked, a
  *  parent level with the middle of its children, the next tree under it, loose sessions after; as wide as its levels,
- *  not its sibling count. No two pills overlap. Zoom steps, and a fit that fills the width.
+ *  not its sibling count. No two pills overlap. Zoom steps, and a fit that fills the width down to a floor (fb-1220
+ *  4741101f — below it the map scrolls sideways).
  */
 
 const row = (id: string, indent = 0) => ({ id, name: id, workspaceName: 'w', kind: 'opened' as const, indent })
@@ -78,14 +79,16 @@ test('T499 all: the tree left to right, siblings stacked, parents level with the
     expect(layout.edges.find((edge) => edge.to === 'other')).toBeUndefined()
     expect(pillsOverlap(layout.nodes, FOREST_PILL_WIDTH)).toBe(false)
     expect(layout.width).toBe(FOREST_MARGIN * 2 + 3 * FOREST_PILL_WIDTH + 2 * FOREST_LEVEL_GAP)
-    expect(fitMapZoom(layout.width, 390) * layout.width).toBeLessThanOrEqual(390)
+    // fb-1220 4741101f: three columns no longer squeeze into 390 — it opens at the floor and scrolls sideways
+    expect(fitMapZoom(layout.width, 390)).toBe(MAP_FIT_MIN_ZOOM)
+    expect(fitMapZoom(layout.width, 390) * layout.width).toBeGreaterThan(390)
     for (const node of layout.nodes) expect(node.x + FOREST_PILL_WIDTH / 2).toBeLessThanOrEqual(layout.width)
 })
 
 test('T499 all: many siblings make it taller, not wider', () => {
     const rows = [{ id: 'lead', depth: 0 }, ...Array.from({ length: 12 }, (_, i) => ({ id: `w${i}`, depth: 1 }))]
     const layout = forestLayout(rows, [], 390)
-    expect(layout.width).toBe(390)
+    expect(layout.width).toBe(Math.max(390, FOREST_MARGIN * 2 + 2 * FOREST_PILL_WIDTH + FOREST_LEVEL_GAP))
     expect(new Set(layout.nodes.filter((node) => node.id !== 'lead').map((node) => node.x)).size).toBe(1)
     expect(layout.height).toBeGreaterThan(12 * 44)
     expect(pillsOverlap(layout.nodes, FOREST_PILL_WIDTH)).toBe(false)
@@ -97,9 +100,10 @@ test('T499 zoom: steps, ends, and the fit for a wide tree', () => {
     expect(nextMapZoom(0.5, -1)).toBe(0.5)
     expect(nextMapZoom(1.5, 1)).toBe(1.5)
     expect(fitMapZoom(300, 390)).toBe(1)
-    expect(fitMapZoom(1000, 390)).toBe(0.5)
-    expect(fitMapZoom(560, 390)).toBe(0.69)
-    expect(fitMapZoom(560, 390) * 560).toBeLessThanOrEqual(390)
+    expect(fitMapZoom(1000, 390)).toBe(MAP_FIT_MIN_ZOOM)
+    expect(fitMapZoom(450, 390)).toBe(0.86)
+    expect(fitMapZoom(450, 390) * 450).toBeLessThanOrEqual(390)
+    expect(fitMapZoom(560, 390)).toBe(MAP_FIT_MIN_ZOOM)
     expect(nextMapZoom(0.69, 1)).toBe(0.8)
     expect(nextMapZoom(0.69, -1)).toBe(0.67)
 })

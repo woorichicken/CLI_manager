@@ -28,6 +28,8 @@ export interface PageSessionMenuRequest {
     y: number
     sessionId: string
     inMap?: boolean
+    /** What «This branch» hides besides the session, counted on the tree the Map draws now. */
+    mapBranchBelow?: number
 }
 
 /** Opens the session menu at the pointer. Called from the Board and the Map; the App's host draws it. */
@@ -85,7 +87,7 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
     const mapProject = menu?.inMap && menuOwner ? projectOf(workspaces, menuOwner.workspace.id) ?? menuOwner.workspace : null
     const hideOptions = menu && mapProject && menuOwner ? {
         projectName: mapProject.name,
-        below: Math.max(0, hiddenSessionIds({ projects: [], branches: [menuOwner.session.id], sessions: [] }, workspaces, orderForAllSessions(listed, []), relations).size - 1),
+        below: menu.mapBranchBelow ?? Math.max(0, hiddenSessionIds({ projects: [], branches: [menuOwner.session.id], sessions: [] }, workspaces, orderForAllSessions(listed, []), relations).size - 1),
         onHide: (unit: 'project' | 'branch' | 'session') => hideInMap(unit, unit === 'project' ? mapProject.id : menuOwner.session.id)
     } : undefined
     const renameOwner = renaming ? find(renaming.sessionId) : null

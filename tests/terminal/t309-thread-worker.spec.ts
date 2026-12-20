@@ -53,6 +53,7 @@ interface StoredSession {
     id: string
     name: string
     role?: string
+    cliSessionId?: string
 }
 const readConfig = (): { workspaces: { sessions: StoredSession[] }[] } => JSON.parse(fs.readFileSync(path.join(result!.userDataDir, 'config.json'), 'utf8'))
 const forks = (): StoredSession[] => readConfig().workspaces.flatMap((w) => w.sessions).filter((s) => s.name.endsWith(' · thread'))
@@ -82,6 +83,13 @@ async function forkAgain(page: Page, reply: Locator, n: number): Promise<StoredS
     return made
 }
 
+/**
+ * The thread's own conversation is linked (its registry id read). The pane's empty state no longer waits for it: it
+ * shows once the child's input box is drawn (fb-1220 2025aa5c), which can be before the 10 s registry read.
+ */
+const linked = (id: string): Promise<void> =>
+    expect.poll(() => forks().find((session) => session.id === id)?.cliSessionId ?? null, { timeout: 30_000 }).not.toBeNull()
+
 /** The chip (or its list, once there are several) opens that thread beside the parent. */
 async function openThread(page: Page, reply: Locator, panel: Locator, id: string): Promise<void> {
     await reply.getByTestId('chat-thread-chip').click()
@@ -89,6 +97,7 @@ async function openThread(page: Page, reply: Locator, panel: Locator, id: string
     if (await list.isVisible().catch(() => false)) await list.locator(`[data-child-id="${id}"]`).click()
     await expect(panel).toHaveAttribute('data-session-id', id)
     await expect(panel.getByTestId('chat-thread-empty')).toBeVisible({ timeout: 20_000 })
+    await linked(id)
 }
 
 test('T309 Reply in thread: a work session whose first message carries the brief once', async () => {
@@ -140,6 +149,7 @@ test('T309 Reply in thread: a work session whose first message carries the brief
     await expect(panel).toHaveAttribute('data-session-id', child.id)
     const childChat = panel.getByTestId('chat-view')
     await expect(panel.getByTestId('chat-thread-empty')).toBeVisible({ timeout: 20_000 })
+    await linked(child.id)
     const box = panel.getByPlaceholder('Reply in thread…')
 
     // the first message: the brief, then the words — once

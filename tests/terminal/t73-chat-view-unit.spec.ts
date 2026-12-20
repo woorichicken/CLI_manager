@@ -593,6 +593,15 @@ test.describe('T73 r2 attachments and the composer helpers', () => {
         expect(activeTrigger('$sk', 3, true)).toMatchObject({ kind: 'slash', prefix: '$', query: 'sk' })
         expect(activeTrigger('look at @src/ma', 15, false)).toEqual({ kind: 'file', query: 'src/ma', start: 8 })
         expect(activeTrigger('mail a@b', 8, false)).toBeNull()
+        // a plugin's own character (mentions.trigger): at the start or after a space, like `@`; prose with it stays prose
+        expect(activeTrigger('&rel', 4, false, false, ['&'])).toEqual({ kind: 'plugin', char: '&', query: 'rel', start: 0 })
+        expect(activeTrigger('see ^ab', 7, false, false, ['&', '^'])).toEqual({ kind: 'plugin', char: '^', query: 'ab', start: 4 })
+        expect(activeTrigger('A & B', 5, false, false, ['&'])).toBeNull()
+        expect(activeTrigger('a&b', 3, false, false, ['&'])).toBeNull()
+        expect(activeTrigger('&rel', 4, false)).toBeNull()
+        expect(activeTrigger('look at @src/ma', 15, false, false, ['&'])).toEqual({ kind: 'file', query: 'src/ma', start: 8 })
+        expect(activeTrigger('/rev', 4, false, true, ['&'])).toMatchObject({ kind: 'slash', query: 'rev' })
+        expect(activeTrigger('|x', 2, false, false, ['|'])).toEqual({ kind: 'plugin', char: '|', query: 'x', start: 0 })
         expect(fileMention('/tmp/a.png')).toBe('@/tmp/a.png')
         expect(fileMention('/w/x/My Docs/a.png')).toBe('@"/w/x/My Docs/a.png"')
 

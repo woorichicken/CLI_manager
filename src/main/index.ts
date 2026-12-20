@@ -21,6 +21,7 @@ import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts } from './HostSessions'
+import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -113,7 +114,7 @@ import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
-import { RemoteControlApi } from './RemoteControlApi'
+import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -931,6 +932,9 @@ const controlApiService: ControlApiService = new ControlApiService({
             // its pty is in the host's daemon (decision 0024): ended there, through its client
             terminalManager.endRemoteSession(sessionId)
             remoteSessions.noteExited(sessionId)
+            // its Chat copy goes too: a host session shown here again under the same id (slice 3b, a bot's press) finds
+            // its conversation afresh — a kept copy made the next look see nothing new, and the Chat never came back
+            remoteTranscripts.forget(sessionId)
         } else if (remote) {
             remoteSessions.end(sessionId, remote)
             remoteTranscripts.forget(sessionId)
@@ -969,6 +973,9 @@ const foreignSessions = new ForeignSessions({
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
     },
+    relateOpener: (openerId, sessionId) => {
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
+    },
     onEnabled: (enabled) => {
         terminalManager.setDaemonHostsOthers(enabled)
         // two apps on one daemon would both take these over (followup8 #8)
@@ -1001,9 +1008,41 @@ const hostSessions = new HostSessions({
     },
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
+    },
+    relateOpener: (openerId, sessionId) => {
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     }
 })
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
+// The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
+// opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
+const remoteBots = new RemoteBots({
+    hosts: () => hostSessionsHosts(remoteHostStore.list()),
+    call: async (host, request) => {
+        const answer = await remoteControlApi.forward(host.target, host.name, {
+            method: request.method,
+            path: request.path,
+            client: REMOTE_BOTS_CLIENT,
+            ...(request.body !== undefined ? { body: Buffer.from(JSON.stringify(request.body)), contentType: 'application/json' } : {})
+        })
+        return { status: answer.status, body: answer.body }
+    },
+    apiOn: () => controlApiServer.state().running,
+    show: async (host, sessionId, waitMs) => {
+        const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
+        const deadline = Date.now() + waitMs
+        hostSessions.reveal(host.target, sessionId)
+        let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+        while (!shown() && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 250))
+            if (Date.now() >= nextLook) {
+                nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+                void hostSessions.tick()
+            }
+        }
+        return shown()
+    }
+})
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
@@ -1309,7 +1348,24 @@ const conversationService: ConversationService = new ConversationService({
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed, agent, options) => controlApiService.typeForChat(id, text, allowed, agent, options),
+    remoteBotName: (id) => {
+        const remote = sessionById(id)?.remote
+        return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined
+    },
+    type: async (id, text, allowed, agent, options) => {
+        // another Mac's bot on a new conversation (decision 0027, 2026-12-19): its first message goes through that
+        // Mac's wake, so its BotService puts the preamble in front and keeps the conversation as the bot's last
+        const remote = sessionById(id)?.remote
+        const owed = remote?.hostOwned ? remoteBots.owedPreamble(remote.host, id) : null
+        if (!owed) return controlApiService.typeForChat(id, text, allowed, agent, options)
+        if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+        try {
+            return await remoteBots.sendOwed(owed, id, text)
+        } catch (error) {
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
+    },
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
@@ -4866,6 +4922,9 @@ app.whenReady().then(async () => {
         }
         return answered
     })
+    // Bots on other Macs (Remote hosts that run CLI Manager): their list, and a press that opens one there.
+    ipcMain.handle('list-remote-bots', () => remoteBots.list())
+    ipcMain.handle('open-remote-bot', (_e, hostId: unknown, name: unknown) => remoteBots.open(hostId, name))
     ipcMain.handle('list-bots', () => {
         try {
             return controlApiService.listBots()

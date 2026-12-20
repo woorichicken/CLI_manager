@@ -1365,8 +1365,10 @@ export interface SessionRelation {
     /**
      * `'api'`: a `manual` pair the relation edit API added (decision 0020). Tells it apart from a pair the
      * person dragged in, which is stored the same way — the API may take apart only what the API made.
+     * `'other-mac'`: an `opened` pair read from another Mac's pty (`meta.openedBy`, decision 0024). Taken apart
+     * through the API it stays, `dismissed`, so the next look does not bring it back; the API may add it again.
      */
-    source?: 'api'
+    source?: 'api' | 'other-mac'
     /**
      * Moved up from a reply thread's pair when the session between them closed: the anchor is gone, but the API still
      * may not take it apart (`409 reply_thread`) — it did not make it.

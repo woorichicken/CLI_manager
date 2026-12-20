@@ -313,6 +313,11 @@ export interface ConversationSnapshot {
     agent: ChatAgent | null
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
+    /**
+     * The agent has drawn its input line (Claude's box, Codex's `›`): it is up, whether or not its conversation file
+     * exists yet — a `--fork-session` child writes none until its first message (fb-1220 2025aa5c)
+     */
+    inputShown?: boolean
     /** the last `limit` turns, oldest first */
     turns: ConversationTurn[]
     /** turns the file holds in all (after a /clear: since it) */
@@ -370,7 +375,8 @@ export function terminalCommand(text: string, commands: ChatCommand[]): string |
 }
 
 export type ChatSendResult =
-    | { status: 'sent' }
+    /** `notice`: sent, but how it went is not known (another Mac's answer was lost) — say it, keep no draft to send twice. */
+    | { status: 'sent'; notice?: string }
     /** the agent was working: main sends it when the turn ends */
     | { status: 'queued' }
     /**
@@ -664,7 +670,10 @@ export interface ChatTransport {
      * Plugins' `@` groups (decision 0016), in install order. Absent on the phone for now (backlog): the menu then has no
      * plugin rows. Each plugin answers within PLUGIN_MENTION_TIMEOUT_MS or is left out for that keystroke.
      */
-    listPluginMentions?(sessionId: string, query: string): Promise<PluginMentionGroup[]>
+    listPluginMentions?(sessionId: string, query: string, trigger?: string): Promise<PluginMentionGroup[]>
+    /** The characters besides `@` that open a plugin's menu (`mentions.trigger`), and a call when that set may change. */
+    listPluginTriggers?(): Promise<string[]>
+    onPluginTriggersChanged?(callback: () => void): () => void
     /**
      * Shows a file the chat names (absolute, or relative to the session's folder), at a line when given.
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.

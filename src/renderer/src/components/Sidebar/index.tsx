@@ -28,6 +28,8 @@ import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/
 import { useBots } from '../../hooks/useBots'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { SidebarBots } from './SidebarBots'
+import { remoteBotKey } from '../../../../shared/remoteBots'
+import { remoteBotOfSession, useRemoteBots, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
@@ -856,10 +858,15 @@ export function Sidebar({
     const threadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
     const onScreenKey = [activeSessionId ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
     const onScreenIds = useMemo(() => onScreenKey.split('\n').filter(Boolean), [onScreenKey])
-    const listedWorkspaces = useMemo(
-        () => withoutThreadSessions(workspaces, threadIds, onScreenKey.split('\n')),
-        [workspaces, threadIds, onScreenKey]
-    )
+    // The bots of other Macs (decision 0027, 2026-12-19) are read by the same rule as this Mac's (below); their sessions,
+    // shown here by slice 3b, are drawn among the folders in the Bots section only — All sessions keeps their rows.
+    const remoteBotSessions = useRemoteBotSessionIds()
+    const foldersDrawBotsOnly = showBots && viewMode === 'folders'
+    const listedWorkspaces = useMemo(() => {
+        const listed = withoutThreadSessions(workspaces, threadIds, onScreenKey.split('\n'))
+        if (!foldersDrawBotsOnly || remoteBotSessions.size === 0) return listed
+        return listed.map((w) => (w.sessions.some((s) => remoteBotOfSession(remoteBotSessions, s)) ? { ...w, sessions: w.sessions.filter((s) => !remoteBotOfSession(remoteBotSessions, s)) } : w))
+    }, [workspaces, threadIds, onScreenKey, foldersDrawBotsOnly, remoteBotSessions])
     // A drag in a workspace's list orders only the rows shown; the hidden threads keep their place at
     // the end, or the saved order (main keeps exactly the ids it is given) would drop them.
     const onReorderSessions = useCallback((workspaceId: string, ordered: TerminalSession[]) => {
@@ -874,6 +881,7 @@ export function Sidebar({
     // session's menu (Go to Folder) are up.
     const botsSectionOn = showBots
     const { bots, root: botsRoot, reload: reloadBots } = useBots(viewMode === 'folders' || botsSectionOn || searchOpen || sessionMenuOpen !== null)
+    const remoteBotHosts = useRemoteBots(botsSectionOn)
     const botHomes = useMemo(() => (bots ? botHomePaths(bots, workspaces) : NO_BOT_HOMES), [bots, workspaces])
     const notBotHome = (w: Workspace): boolean => !isBotHomeWorkspace(w, botHomes)
     // A drag orders the rows shown; a bot's home keeps its place among them, or the saved order would send it to the end.
@@ -1046,12 +1054,22 @@ export function Sidebar({
     const botPlaceOfWorkspace = (workspace: Workspace) => botPlaceOf(workspace, workspaces, bots ?? [], shownBotNames)
     // in a bot's home only the bot's own session is drawn (its row); the home's other sessions are in no folder
     const goToFolderShows = (workspace: Workspace | undefined, session: TerminalSession | undefined): boolean => {
+        // another Mac's bot: its row, while the section draws it
+        if (session && remoteBotOfSession(remoteBotSessions, session)) return showBots
         const place = workspace ? botPlaceOfWorkspace(workspace) : null
         return place === null || (place !== 'none' && session?.bot === place.bot)
     }
     const goToFolder = (workspaceId: string, sessionId: string) => {
         const workspace = workspaces.find(w => w.id === workspaceId)
         if (!workspace) return
+        const session = workspace.sessions.find(s => s.id === sessionId)
+        const remoteBot = session ? remoteBotOfSession(remoteBotSessions, session) : undefined
+        if (remoteBot) {
+            setBotOpenRequest({ name: remoteBotKey(remoteBot.hostId, remoteBot.name) })
+            closeSearch()
+            chooseView('folders')
+            return
+        }
         const botPlace = botPlaceOfWorkspace(workspace)
         if (botPlace === 'none') return
         if (botPlace) {
@@ -1948,6 +1966,7 @@ export function Sidebar({
                     <SidebarBots
                         bots={bots}
                         root={botsRoot}
+                        remoteHosts={remoteBotHosts}
                         workspaces={listedWorkspaces}
                         allWorkspaces={workspaces}
                         hiddenBots={hiddenBots}

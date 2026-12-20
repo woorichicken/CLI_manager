@@ -195,7 +195,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const [files, setFiles] = useState<string[]>([])
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
-    const [pluginMentions, setPluginMentions] = useState<{ query: string; groups: PluginMentionGroup[] }>({ query: '', groups: [] })
+    const [pluginMentions, setPluginMentions] = useState<{ char: string; query: string; groups: PluginMentionGroup[] }>({ char: '@', query: '', groups: [] })
+    const [pluginChars, setPluginChars] = useState<string[]>([])
     const [menuPick, setMenuPick] = useState<{ scope: string; key: string } | null>(null)
     const [menuDismissed, setMenuDismissed] = useState(false)
     const [dragging, setDragging] = useState(false)
@@ -373,7 +374,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     )
 
     // ---- completion menu -------------------------------------------------------------------
-    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex, builtinsAtStartOnly)
+    useEffect(() => {
+        if (!transport.listPluginTriggers) return
+        let live = true
+        const load = (): void => {
+            void transport
+                .listPluginTriggers!()
+                .then((chars) => live && setPluginChars((old) => (old.join('') === chars.join('') ? old : chars)))
+                .catch(() => live && setPluginChars([]))
+        }
+        load()
+        const stop = transport.onPluginTriggersChanged?.(load)
+        return () => {
+            live = false
+            stop?.()
+        }
+    }, [transport])
+    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex, builtinsAtStartOnly, pluginChars)
     // the menu needs the list, and so does telling which words in the draft are commands
     // once each: a list saved with the same phrase twice draws one chip (the chip is keyed by its text)
     const quickReplies = [...new Set((preferences.quickReplies ?? DEFAULT_QUICK_REPLIES).filter((reply) => reply.trim()))]
@@ -435,26 +452,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }, [fileQuery, sessionId, transport])
 
     // plugins' groups (decision 0016): asked after a short pause, each plugin cut off by main if it is slow
+    const pluginChar = trigger?.kind === 'plugin' ? trigger.char : trigger?.kind === 'file' ? '@' : null
+    const pluginQuery = trigger?.kind === 'plugin' || trigger?.kind === 'file' ? trigger.query : null
     useEffect(() => {
-        if (fileQuery === null || !transport.listPluginMentions) return
+        if (pluginChar === null || pluginQuery === null || !transport.listPluginMentions) return
         let live = true
         const timer = window.setTimeout(() => {
             void transport
-                .listPluginMentions!(sessionId, fileQuery)
-                .then((groups) => live && setPluginMentions({ query: fileQuery, groups }))
-                .catch(() => live && setPluginMentions({ query: fileQuery, groups: [] }))
+                .listPluginMentions!(sessionId, pluginQuery, pluginChar)
+                .then((groups) => live && setPluginMentions({ char: pluginChar, query: pluginQuery, groups }))
+                .catch(() => live && setPluginMentions({ char: pluginChar, query: pluginQuery, groups: [] }))
         }, FILE_SEARCH_DELAY_MS)
         return () => {
             live = false
             window.clearTimeout(timer)
         }
-    }, [fileQuery, sessionId, transport])
+    }, [pluginChar, pluginQuery, sessionId, transport])
 
     const usage = useMemo(readUsage, [trigger?.kind])
     const commandChoices = trigger?.kind === 'slash' && commands ? rankCommands(commands, trigger, usage) : []
     const shownSessions = trigger?.kind === 'file' && sessionMentions.query === trigger.query ? sessionMentions.rows : []
-    const shownPlugins = trigger?.kind === 'file' && pluginMentions.query === trigger.query ? pluginChoices(pluginMentions.groups) : []
-    const choices: MenuChoice[] = trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : []
+    const shownPlugins = pluginChar !== null && pluginMentions.char === pluginChar && pluginMentions.query === pluginQuery ? pluginChoices(pluginMentions.groups) : []
+    const choices: MenuChoice[] =
+        trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : trigger?.kind === 'plugin' ? shownPlugins : []
     // Only the command reads light blue, wherever it stands (85259f8e · 1fcd9008 · e833d0b9), and a session picked
     // with `@` (a9ed0f1c). A textarea has one colour, so its words go transparent and a copy underneath paints them.
     const pieces = useMemo(
@@ -557,6 +577,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         dictation.sent(dictated, taken?.text ?? outgoing)
+        if (result.status === 'sent' && result.notice) setNotice({ tone: 'error', text: result.notice })
         if (result.status === 'queued') {
             queueSeen.current = false
             setNotice({ tone: 'info', text: `${agentName} is working — it gets this when the turn ends.`, queued: true })
@@ -814,7 +835,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </p>
             )}
             {menuOpen && trigger && (
-                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : 'Sessions, plugins and files'} data-testid="chat-complete">
+                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : trigger.kind === 'plugin' ? 'Plugins' : 'Sessions, plugins and files'} data-testid="chat-complete">
                     {trigger.kind === 'slash' && commandNotice && (
                         <div className="chat-complete-group" role="note" data-testid="chat-complete-notice">
                             {commandNotice}
@@ -943,7 +964,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         onChange={(event) => {
                             setDraft(event.target.value)
                             setCaret(event.target.selectionStart)
-                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly)) setMenuPick(null)
+                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly, pluginChars)) setMenuPick(null)
                             if (notice?.tone === 'error') setNotice(null)
                         }}
                         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}

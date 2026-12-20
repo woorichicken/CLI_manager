@@ -13,6 +13,7 @@ import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotView } from '../shared/bots'
+import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -540,6 +541,8 @@ const api = {
         ipcRenderer.invoke('wake-bot', name, prompt),
     clearSessionBot: (sessionId: string): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('set-session-bot', sessionId, null),
+    listRemoteBots: (): Promise<RemoteBotHost[]> => ipcRenderer.invoke('list-remote-bots'),
+    openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
     openBot: (name: string): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot', name),
     undoBotMemoryTidy: (name: string): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => ipcRenderer.invoke('undo-bot-memory-tidy', name),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
@@ -634,7 +637,8 @@ const api = {
     checkPluginUpdate: (id: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-check-update', id),
     approvePluginInstall: (token: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-approve', token),
     cancelPluginInstall: (token: string): Promise<void> => ipcRenderer.invoke('plugins-cancel', token),
-    pluginMentions: (query: string, sessionId: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId),
+    pluginMentions: (query: string, sessionId: string, trigger?: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId, trigger),
+    pluginMentionTriggers: (): Promise<string[]> => ipcRenderer.invoke('plugins-mention-triggers'),
     openPluginPanel: (id: string): Promise<PluginPanelOpenResult> => ipcRenderer.invoke('plugins-open-panel', id),
     parsePluginGithub: (spec: string): Promise<{ repo: string; ref: string | null } | null> => ipcRenderer.invoke('plugins-parse-github', spec),
     callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),

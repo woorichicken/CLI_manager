@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, resizeMainWindow, type LaunchResult, APP_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, resizeMainWindow, chooseSidebarView, type LaunchResult, APP_ROOT } from './helpers'
 
 /**
  * T481 — the MacBook shows the Mini's own sessions (decision 0024, slice 3b, the person 2026-12-15). Two real apps on
@@ -27,16 +27,16 @@ function alive(pid: number): boolean {
     }
 }
 
-type Api = <T = any>(method: string, route: string, body?: unknown) => Promise<{ status: number; json: T }>
+type Api = <T = any>(method: string, route: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; json: T }>
 
 async function controlApi(home: string): Promise<Api> {
     const file = path.join(home, 'control-api.json')
     await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
     const discovery = JSON.parse(fs.readFileSync(file, 'utf-8')) as { url: string; token: string }
-    return async (method, route, body) => {
+    return async (method, route, body, headers) => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't481' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't481', ...headers },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -44,12 +44,13 @@ async function controlApi(home: string): Promise<Api> {
     }
 }
 
-const stored = (userDataDir: string): { sessions: any[]; folders: any[]; dismissed: unknown } => {
+const stored = (userDataDir: string): { sessions: any[]; folders: any[]; dismissed: unknown; relations: any[] } => {
     const config = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
     return {
         sessions: (config.workspaces as Array<{ sessions: any[] }>).flatMap((w) => w.sessions ?? []),
         folders: config.sessionFolders ?? [],
-        dismissed: config.hostSessions?.dismissed ?? null
+        dismissed: config.hostSessions?.dismissed ?? null,
+        relations: config.sessionRelations ?? []
     }
 }
 
@@ -154,6 +155,21 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         const macCopies = stored(mac.userDataDir).sessions.filter((s) => s.id === fromMacId)
         expect(macCopies).toHaveLength(1)
         expect(macCopies[0].remote?.hostOwned).toBeUndefined()
+
+        // ⑤b that session — a lead the MacBook runs on the Mini — opens a worker through the Mini's API (2026-12-18
+        // 「연 세션이 안보인다」): the MacBook shows the worker under the lead, not only in the host's folder
+        const worker = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: 'worker of the lead' }, { 'X-Caller-Session': fromMacId })
+        expect(worker.status, JSON.stringify(worker.json)).toBe(200)
+        const workerId = worker.json.session.id as string
+        await expect.poll(() => stored(mini.userDataDir).relations.some((r) => r.from === fromMacId && r.to === workerId), { timeout: 10_000 }).toBe(true)
+        await expect.poll(() => stored(mac.userDataDir).sessions.find((s) => s.id === workerId)?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
+        await expect.poll(() => stored(mac.userDataDir).relations.filter((r) => r.from === fromMacId && r.to === workerId && r.kind === 'opened' && !r.dismissed).length, { timeout: 10_000 }).toBe(1)
+        await chooseSidebarView(mac.page, 'tree')
+        const workerRow = mac.page.locator(`[data-testid="session-tree-rows"] [data-session-item="${workerId}"]`)
+        await expect(workerRow).toHaveAttribute('data-tree-depth', '1', { timeout: 10_000 })
+        await sleep(1_500)
+        expect(stored(mac.userDataDir).relations.filter((r) => r.to === workerId)).toHaveLength(1)
+        await chooseSidebarView(mac.page, 'folders')
 
         // ⑥ closing it on the MacBook only lets go: the Mini's shell runs on and it is not shown again
         expect((await macCall('DELETE', `/v1/sessions/${id}`)).status).toBe(200)

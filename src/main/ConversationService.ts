@@ -36,6 +36,8 @@ import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/comp
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 import { stripBotPreamble } from './botPreamble'
+import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
+import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -222,6 +224,8 @@ export interface ConversationMirror {
 
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
+    /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
+    remoteBotName?(id: string): string | undefined
     reader: TranscriptReader
     mirror: ConversationMirror
     hasTerminal(id: string): boolean
@@ -293,6 +297,8 @@ interface Watched {
     shownKey?: string
     shownChangedAt?: number
     working: boolean
+    /** ConversationSnapshot.inputShown */
+    inputShown?: boolean
     /** the terminal's program ended, and how (ConversationSnapshot.exited) */
     exited?: 'shell' | 'host' | 'resumable'
     /** the agent retries its API request inside the turn (ConversationSnapshot.retry), or null */
@@ -468,6 +474,7 @@ export class ConversationService {
             // `~/` in a remote session's chat is the host's home, not this Mac's
             ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
             working: entry.working,
+            ...(entry.inputShown ? { inputShown: true } : {}),
             ...(entry.exited ? { exited: entry.exited } : {}),
             ...(entry.retry ? { retry: entry.retry } : {}),
             prompt: entry.prompt,
@@ -494,7 +501,8 @@ export class ConversationService {
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
             // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
             const briefed = stripThreadBrief(marked)
-            const all = info.bot ? stripBotPreamble(briefed, info.bot) : briefed
+            const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
+            const all = botName ? stripBotPreamble(briefed, botName) : briefed
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -831,6 +839,10 @@ export class ConversationService {
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
             } catch (error) {
+                if ((error as { code?: string }).code === OUTCOME_UNKNOWN_CODE) {
+                    this.bump(sessionId, entry)
+                    return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
+                }
                 return rejection(error)
             } finally {
                 entry.sending = false
@@ -1082,7 +1094,8 @@ export class ConversationService {
         } catch (error) {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
             // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
-            if ((error as { code?: string }).code === 'remote_disconnected') {
+            const code = (error as { code?: string }).code
+            if (code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
                 this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
             } else {
                 entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
@@ -1222,7 +1235,7 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return new Set()
             if (read.changed) this.bump(sessionId, entry)
-            return mentionedPaths(read.turns, remoteCwd, '~')
+            return new Set([...mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)].map(tidyHostPath))
         } catch (error) {
             console.error('[conversation] remote mentions failed', sessionId, error)
             return new Set()
@@ -1781,6 +1794,7 @@ export class ConversationService {
         entry.prompt = exited || readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
         const asked = mirror.asksQuestion?.(sessionId)
         entry.working = !exited && entry.prompt === null && asked !== true && screenShowsBusy(screen)
+        entry.inputShown = !exited && reading !== null && this.agentInputShown(sessionId)
         entry.retry = entry.working ? screenRetry(screen) : null
         entry.screenMode = screenAgentMode(screen)
         entry.background = screenBackground(screen)
@@ -1799,7 +1813,7 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)

@@ -6,7 +6,7 @@ import { REPO_ROOT, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWor
 import { claudeProjectSlug } from '../../src/main/TranscriptReader'
 
 /**
- * T691 — phone bots (decision 0009 amendment 2026-12-18; the person: 「모바일에서 bot 사용이 어려운데 관련 개선」 ·
+ * T741 — phone bots (decision 0009 amendment 2026-12-18; the person: 「모바일에서 bot 사용이 어려운데 관련 개선」 ·
  * 「B: 보기+깨우기+답하기」). App + a 390 touch phone (CDP, scale 3, let in as the Mac's owner). Bots made over the
  * Control API, each behind its own `claude` that runs chat-mock; nothing of the person's bots or Claude is touched.
  *
@@ -22,14 +22,14 @@ import { claudeProjectSlug } from '../../src/main/TranscriptReader'
  * (questions and open); an item asked by hushed or by a plain session is 404 not_a_bot_question and stays unanswered.
  * Back closes the question sheet; with the keyboard up (416) the answer box, send and ✕ stay above it.
  *
- * T691_SHOTS=<dir> + T691_LABEL save the list (light and dark) and the question sheet before the checks;
- * T691_BEFORE=1 only takes the list's two captures (the old build has no group).
+ * T741_SHOTS=<dir> + T741_LABEL save the list (light and dark) and the question sheet before the checks;
+ * T741_BEFORE=1 only takes the list's two captures (the old build has no group).
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
-const OWNER = 'owner-t691@example.com'
-const SHOTS = process.env.T691_SHOTS ?? ''
-const LABEL = process.env.T691_LABEL ?? 'after'
+const OWNER = 'owner-t741@example.com'
+const SHOTS = process.env.T741_SHOTS ?? ''
+const LABEL = process.env.T741_LABEL ?? 'after'
 
 let ctx: LaunchResult | null = null
 const tempDirs: string[] = []
@@ -89,7 +89,7 @@ function apiFor(home: string) {
     return async (method: string, route: string, body?: unknown): Promise<{ status: number; json: any }> => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't691' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't741' },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -116,13 +116,13 @@ const fromPhone = (phone: Page, method: 'GET' | 'POST', route: string, body?: un
 const botRow = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"]`
 const needs = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"] ~ [data-testid="phone-bot-needs"]`
 
-test('T691 phone: the Bots group — rows, a tap talks (an asleep bot opened once), a question answered, a view-only device', async () => {
+test('T741 phone: the Bots group — rows, a tap talks (an asleep bot opened once), a question answered, a view-only device', async () => {
     test.setTimeout(300_000)
-    const home = tempDir('climanger-t691-home-')
-    const person = tempDir('climanger-t691-person-')
-    const claudeDir = tempDir('climanger-t691-claude-')
-    const bin = tempDir('climanger-t691-bin-')
-    const fake = fakeAgentShell(tempDir('climanger-t691-fake-'))
+    const home = tempDir('climanger-t741-home-')
+    const person = tempDir('climanger-t741-person-')
+    const claudeDir = tempDir('climanger-t741-claude-')
+    const bin = tempDir('climanger-t741-bin-')
+    const fake = fakeAgentShell(tempDir('climanger-t741-fake-'))
     const statusFile = path.join(home, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
     const agentFor = (bot: string): string => {
@@ -134,7 +134,7 @@ test('T691 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
         return agent
     }
 
-    ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T691WS', path: person, sessions: [{ id: 't691-person', name: 'Person' }] }], {
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T741WS', path: person, sessions: [{ id: 't741-person', name: 'Person' }] }], {
         settings: { controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false, hiddenBots: ['hushed'] },
         env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, ...fake.env }
     })
@@ -143,7 +143,7 @@ test('T691 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     await resizeMainWindow(app, 1280, 800)
     await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
     const api = apiFor(home)
-    await expectFakeAgents(api, 't691-person', fake.bin)
+    await expectFakeAgents(api, 't741-person', fake.bin)
     await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then((s) => s.running)), { timeout: 15_000 }).toBe(true)
     const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}`
 
@@ -152,12 +152,12 @@ test('T691 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     expect(woke.status).toBe(200)
     const awakeSession = woke.json.sessionId as string
     const list = await api('POST', '/v1/checklists', {
-        title: 'T691 trip',
+        title: 'T741 trip',
         items: [
             { text: 'Pick a colour', assignee: 'bot:sleepy' },
             { text: 'Pick a day', assignee: 'bot:awake' },
             { text: 'Hushed asks', assignee: 'bot:hushed' },
-            { text: 'A session asks', assignee: 'session:t691-person' }
+            { text: 'A session asks', assignee: 'session:t741-person' }
         ]
     })
     expect(list.status).toBe(201)
@@ -167,8 +167,8 @@ test('T691 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     expect((await api('POST', `/v1/checklists/${checklistId}/items/3`, { ask: { text: 'Hushed question?' } })).status).toBe(200)
     expect((await api('POST', `/v1/checklists/${checklistId}/items/4`, { ask: { text: 'Session question?' } })).status).toBe(200)
 
-    const { phone, cdp } = await openPhone(app, `${base}/`, 't691-phone')
-    if (process.env.T691_BEFORE === '1') {
+    const { phone, cdp } = await openPhone(app, `${base}/`, 't741-phone')
+    if (process.env.T741_BEFORE === '1') {
         await expect(phone.getByTestId('phone-session-list')).toBeVisible({ timeout: 15_000 })
         await shot(phone, 'list-light')
         await phone.evaluate(() => localStorage.setItem('phone-theme', 'dark'))
@@ -302,7 +302,7 @@ test('T691 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     await page.getByTestId('phone-pair-watch').click()
     const watchCode = (await page.getByTestId('phone-pair-code-mac').textContent())!.replace(/\D/g, '')
     await page.keyboard.press('Escape')
-    const { phone: watch, cdp: watchCdp } = await openPhone(app, `${base}/`, 't691-watch', false)
+    const { phone: watch, cdp: watchCdp } = await openPhone(app, `${base}/`, 't741-watch', false)
     await watch.getByTestId('phone-pair-code').fill(watchCode)
     await watch.getByTestId('phone-pair-submit').click()
     expect(await watch.evaluate(async () => (await (await fetch('/api/phone/me')).json()).role)).toBe('watch')

@@ -683,7 +683,7 @@ export function PhoneApp() {
             data-tabbar={tabbarShown ? 'shown' : 'hidden'}
             onTouchStart={(event) => {
                 const touch = event.touches[0]
-                edge.current = !wide && session && !dockPanelOpen && !boardOpen && !relatedOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
+                edge.current = !wide && session && !dockPanelOpen && !boardOpen && !mapOpen && !relatedOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
             }}
             onTouchMove={(event) => {
                 const start = edge.current

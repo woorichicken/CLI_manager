@@ -1,4 +1,4 @@
-import type { PluginManifest } from '../../shared/plugins'
+import { PLUGIN_MENTION_DEFAULT_TRIGGER, pluginMentionTriggerError, type PluginManifest } from '../../shared/plugins'
 
 /**
  * Reading `climanager-plugin.json` (decision 0016). The plugin is trusted code the person chose, but its manifest is
@@ -95,7 +95,14 @@ export function parsePluginManifest(raw: string): ManifestResult {
     if (obj.mentions !== undefined && obj.mentions !== null) {
         const m = obj.mentions as Record<string, unknown>
         if (!server) return { error: '"mentions" needs a "server" to answer them' }
-        mentions = { title: (m && typeof m === 'object' ? text(m.title, MAX_TITLE) : null) ?? name }
+        const given = m && typeof m === 'object' ? m : {}
+        let trigger = PLUGIN_MENTION_DEFAULT_TRIGGER
+        if (given.trigger !== undefined && given.trigger !== null) {
+            const problem = pluginMentionTriggerError(given.trigger)
+            if (problem) return { error: problem }
+            trigger = given.trigger as string
+        }
+        mentions = { title: text(given.title, MAX_TITLE) ?? name, trigger }
     }
 
     const network: string[] = []

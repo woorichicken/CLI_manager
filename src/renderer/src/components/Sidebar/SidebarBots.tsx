@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
+import { remoteBotKey, type RemoteBotHost } from '../../../../shared/remoteBots'
+import { reloadRemoteBots } from '../../hooks/useRemoteBots'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../../shared/preview'
 import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
@@ -13,14 +15,22 @@ import { NewBotForm } from '../Bots/NewBotForm'
 import { PreviewMark } from '../PreviewMark'
 import { SidebarBotMenu } from './SidebarBotMenu'
 import { SidebarBotRow } from './SidebarBotRow'
+import { SidebarRemoteBotRow } from './SidebarRemoteBotRow'
+import { useBotsSectionHeight } from './useBotsSectionHeight'
 
-/** The section grows with its rows up to this share of the sidebar, then scrolls inside. */
-const MAX_HEIGHT = '40%'
 /** A Chat just shown mounts a moment later: its input box is asked for the keys this often, this many times. */
 const CHAT_FOCUS_RETRY_MS = 100
 const CHAT_FOCUS_TRIES = 30
 /** How long Go to Folder marks the bot's row. */
 const REVEAL_MS = 1600
+
+function findSession(workspaces: Workspace[], sessionId: string): BotSessionEntry | null {
+    for (const workspace of workspaces) {
+        const session = (workspace.sessions ?? []).find((entry) => entry.id === sessionId)
+        if (session) return { workspace, session }
+    }
+    return null
+}
 
 function focusChatSoon(sessionId: string, tries = CHAT_FOCUS_TRIES): void {
     window.setTimeout(() => {
@@ -32,6 +42,8 @@ function focusChatSoon(sessionId: string, tries = CHAT_FOCUS_TRIES): void {
 interface SidebarBotsProps {
     bots: BotView[] | null
     root: string
+    /** The bots of the Remote hosts that run CLI Manager (decision 0027, 2026-12-19): rows under this Mac's. */
+    remoteHosts: readonly RemoteBotHost[]
     /** The workspaces the sidebar lists (threads and Autocron's background sessions out): the menu's count of a home's other sessions. */
     workspaces: Workspace[]
     /** Every workspace with every session: a bot's own session is found here even when it is hidden or a reply thread. */
@@ -57,8 +69,10 @@ interface SidebarBotsProps {
  * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, an amber count of what
  * waits on the person — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
  */
-export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
+export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
+    const contentRef = useRef<HTMLDivElement>(null)
+    const sizing = useBotsSectionHeight(sectionRef, contentRef)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
     const items = useMemo(() => botItems(checklists), [checklists])
@@ -83,22 +97,39 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
         focusChatSoon(entry.session.id)
     }, [onSelect])
 
-    const openBot = useCallback(async (name: string) => {
-        if (openingRef.current === name) return
+    // `key` is the row: a bot's name here, `<host id>/<name>` for one on another Mac (the same name can be both)
+    const openRow = useCallback(async (key: string, open: () => Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>) => {
+        if (openingRef.current === key) return
         noteScreenChoice()
         const choice = screenChoiceCount()
-        openingRef.current = name
-        setOpening(name)
+        openingRef.current = key
+        setOpening(key)
         setProblem(null)
-        const result = await window.api.openBot(name)
-        if (openingRef.current === name) {
+        const result = await open()
+        if (openingRef.current === key) {
             openingRef.current = null
             setOpening(null)
         }
         if (screenChoiceCount() !== choice) return
-        if (!result.ok) setProblem({ name, text: result.message })
+        if (!result.ok) setProblem({ name: key, text: result.message })
         else setPending({ sessionId: result.sessionId, choice })
     }, [])
+    const openBot = useCallback((name: string) => openRow(name, () => window.api.openBot(name)), [openRow])
+    // a bot on another Mac: its session here is slice 3b's — shown already, or opened there and waited for by main
+    const openRemoteBot = useCallback((host: RemoteBotHost, name: string, sessionId: string | null) => {
+        const here = sessionId ? findSession(allWorkspaces, sessionId) : null
+        if (here) {
+            noteScreenChoice()
+            setProblem(null)
+            talkIn(here)
+            return
+        }
+        void openRow(remoteBotKey(host.hostId, name), async () => {
+            const result = await window.api.openRemoteBot(host.hostId, name)
+            reloadRemoteBots()
+            return result
+        })
+    }, [allWorkspaces, openRow, talkIn])
 
     useEffect(() => {
         if (!pending) return
@@ -122,7 +153,7 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
         onOpenRequestDone()
         setRevealed(name)
         window.requestAnimationFrame(() => {
-            sectionRef.current?.querySelector<HTMLElement>(`[data-sidebar-bot="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest' })
+            sectionRef.current?.querySelector<HTMLElement>(`[data-sidebar-bot="${CSS.escape(name)}"], [data-sidebar-remote-bot="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest' })
         })
         if (revealTimer.current !== null) window.clearTimeout(revealTimer.current)
         revealTimer.current = window.setTimeout(() => setRevealed((current) => (current === name ? null : current)), REVEAL_MS)
@@ -163,9 +194,21 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
         <div
             ref={sectionRef}
             data-sidebar-bots
-            className="border-t border-white/10 flex flex-col flex-shrink-0 overflow-y-auto"
-            style={{ maxHeight: MAX_HEIGHT }}
+            data-resized={sizing.resized ? 'true' : undefined}
+            data-dragging={sizing.dragging ? 'true' : undefined}
+            className="border-t border-white/10 relative flex flex-col"
+            style={sizing.style}
         >
+            <div
+                data-sidebar-bots-resize
+                {...sizing.handleProps}
+                aria-label="Resize the Bots section"
+                tabIndex={0}
+                title="Drag to resize · double-click to reset"
+                className={`absolute -top-0.5 left-0 right-0 h-1.5 cursor-row-resize z-50 outline-none transition-colors hover:bg-blue-500/50 focus-visible:bg-blue-500/50 ${sizing.dragging ? 'bg-blue-500/50' : ''}`}
+                style={{ touchAction: 'none' }}
+            />
+            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-4 pt-3 pb-3 flex flex-col">
                 <div className="text-xs font-semibold text-gray-500 mb-2" data-sidebar-bots-heading>
                     {PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>BOTS</PreviewMark> : 'BOTS'}
@@ -199,6 +242,34 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
                             />
                         )
                     })}
+                    {remoteHosts.flatMap((host) => host.bots.map((bot) => {
+                        const key = remoteBotKey(host.hostId, bot.name)
+                        const here = bot.sessionId && findSession(allWorkspaces, bot.sessionId)?.session.remote?.host === host.host ? bot.sessionId : null
+                        return (
+                            <SidebarRemoteBotRow
+                                key={key}
+                                host={host}
+                                bot={bot}
+                                sessionId={here}
+                                active={here !== null && onScreenSessionIds.includes(here)}
+                                opening={opening === key}
+                                revealed={revealed === key}
+                                onOpen={() => openRemoteBot(host, bot.name, here)}
+                                problem={problem?.name === key ? problem.text : null}
+                                fontSize={fontSize}
+                            />
+                        )
+                    }))}
+                    {remoteHosts.some((host) => host.apiOff) && (
+                        <p className="px-2 text-[10.5px] text-gray-500" data-sidebar-remote-bots-api-off>
+                            Bots on other Macs are not read while this Mac&apos;s Control API is off.
+                        </p>
+                    )}
+                    {remoteHosts.filter((host) => !host.apiOff && host.problem && host.bots.length > 0).map((host) => (
+                        <p key={`problem-${host.hostId}`} className="px-2 text-[10.5px] text-gray-500 truncate" title={host.problem ?? undefined} data-sidebar-remote-bots-problem={host.hostId}>
+                            {host.hostName}: last list shown — {host.problem}
+                        </p>
+                    ))}
                     {hiddenHere > 0 && (
                         <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-gray-500" data-sidebar-bots-hidden={hiddenHere}>
                             <span>{hiddenHere} hidden —</span>
@@ -234,6 +305,7 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
                         <span>New bot</span>
                     </button>
                 )}
+            </div>
             </div>
             {menu && menuBot && (
                 <SidebarBotMenu

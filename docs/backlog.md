@@ -12,6 +12,15 @@ Work that was **seen in this repository**, with evidence, and deliberately left 
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
 Any session may append to `## Open`
+### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
+
+- **Discovered**: 맥미니(macmini-1)에 Remote hosts 「June」(`macmini-june`, runsCliManager)을 넣은 뒤 June 데몬의 셸 넷 중 하나(`event` — June 자기 세션)만 맥미니 사이드바 「June」 폴더에 떴다. 나머지 셋(리디자인 팀장 · CLI 피드백 june · 스탠드업 이름표 목업)은 다른 맥(맥북)이 연 세션이라 June 에서 「From other Macs」에 있고, 맥미니엔 안 보인다. 사람: 「가능하면 작업하던 거 전부 보였으면 좋겠는데 일단 백로그로」.
+- **Evidence**: `src/main/HostSessions.ts` `planHostSessions` 가 `t.hostOwn && !t.meta?.from` 만 띄운다 — 데몬은 다른 맥 손님에게 그 호스트 자기 pty 만 보여 준다(결정 0024 3b, T480 「원격 손님은 호스트 자기 pty 만」). 연 맥(`meta.from`)의 pty 는 그 맥 3a 몫이라 셋째 맥에는 길이 없다.
+- **Why deferred**: 셋째 맥이 남이 연 세션을 붙여 보면 같은 세션이 두 맥에 「주인 세션」으로 뜨고, 닫기·이름·resize·끝내기 권한을 누가 갖는지(연 맥 · 호스트 · 셋째 맥)를 다시 정해야 한다 — 결정 0024 고침이 먼저다.
+- **Trigger**: 맥이 셋 이상(맥북 · 맥미니 · June)인 채로 다른 맥이 연 세션을 다른 맥에서 이어 봐야 하는 일이 다시 생길 때.
+- **Fix direction**: 데몬 hello 에 새 feature(예 `all-sessions`)로 다른 맥 손님에게 `meta.from` 이 다른 맥인 pty 도 목록·attach·input 만 허용 → `HostSessions` 가 그것도 「<항목 이름>」 폴더에 읽기·입력 세션으로(닫기는 detach, kill·resize 거절 — 호스트 자기 세션과 같은 규칙), 연 맥 이름을 줄에 표지. T480·T481 에 셋째 맥 경우를 더한다.
+- **Owner**: 없음
+
 ### 원격 호스트의 「Main」 빈 셸이 사이드바 「Not in a tree」에 쌓인다 (2026-12-19 실측)
 
 - **Discovered**: 총괄 905f24a2 가 사람 요청(「not in tree 에 빈 터미널이 많다」)으로 셈 — macmini-june 4 · macmini-company 6, 전부 프롬프트만 뜬 「Main」/「Terminal」 셸. 팀장 a34daa55 가 호스트에서 닫음(`clim --on <host> close`).
@@ -21,6 +30,16 @@ Any session may append to `## Open`
  without running a curation skill.
 
 ## Open
+
+### T234 「a Map tab in front keeps the Chat keys」가 origin/main 에서도 흔들린다
+
+- 관찰 (2026-12-20, fb-1220 bots r2) — origin/main 빌드에서 `--repeat-each=10` 4/10 실패, fb-1220-bots 브랜치는 0/10(전체 묶음에서 한 번 실패). 제품 결함인지 시험 대기 문제인지는 아직 안 가렸다.
+- 트리거 — T234 가 CI·머지 게이트에서 다시 빨간불일 때. 실패한 판의 단언 줄과 그때 키보드가 어디 있었는지(`document.activeElement`)부터 본다.
+
+### 원격 Chat — 호스트 HTML 문서를 열면 옆 그림·데이터가 안 따라온다
+
+- 관찰 (2026-12-19, remote-chat-home-1219) — june 데몬 세션 Chat 의 `~/Downloads/_batches/june-feedback-1218/review/CLImanger/index.html`(1.4MB)은 이제 복사돼 앱 미리보기로 열리지만, 그 문서가 부르는 `shots/*.png`(52개 · 2.6MB)·`reported/`(16MB)는 호스트에 남아 그림 칸이 비어 보인다. `RemoteFiles` 는 결정 0026 대로 대화가 이름 댄 파일 하나만 복사한다.
+- 트리거 — 원격 세션이 만든 리뷰·보고 HTML 을 이 맥에서 보려는 일이 다시 생길 때. 문서 폴더의 옆 파일까지 복사할지(0013 이 로컬 문서에 허락한 종류·64MB 안)는 0026 을 고치는 결정이라 사람이 정한다.
 
 ### 시험 — 워크스페이스 경로를 안 준 시드는 저장소 루트라 워크트리마다 터미널이 뜬다
 
@@ -52,6 +71,14 @@ Any session may append to `## Open`
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
 - 트리거: 사람이 폰에서 작업 줄이 길어 못 읽겠다고 할 때.
 
+### 폰 ↔ Mac 격차 — 다른 맥의 봇이 폰 Bots 묶음에 없음 (Mac 짝: 결정 0027 「Bots on another Mac」)
+- Discovered: 2026-12-20 #415(폰 봇)를 main 에 합치며 — main 의 remote-bots-1219 가 Mac Bots 구역에 다른 맥 봇 줄(호스트 표지·누르면 그 맥에서 열어 3b 세션 Chat)을 더했다.
+- Evidence: 폰 Bots 묶음(`phone/PhoneBotsGroup.tsx`)은 이 맥 `BotService` 봇만 그린다 — `RemoteBots` 목록을 안 읽고, 3b 세션의 봇 표지(`useRemoteBotOf` 짝)도 폰 목록에 없다.
+- Why deferred: #415 범위는 이 맥 봇(결정 0009 고침 2026-12-18). 원격 봇 열기는 그 맥 `POST /v1/bots/:name/open` 을 부르는 길이라 0009 를 또 넓힌다.
+- Trigger: 폰에서 다른 맥 봇을 보거나 깨우고 싶다는 요청.
+- Fix direction: `/api/phone/sessions` 에 `RemoteBots` 마지막 목록(호스트 표지)을 싣고, 누름은 Mac `open-remote-bot` 과 같은 길 — 0009 에 한 줄 더 고친 뒤.
+- Owner: 없음
+
 ### 원격 API — 30초 제한이 그 맥의 긴 `wait` 를 자른다
 - Discovered: 2026-12-17 remote-api-forward-1217(PR 4) — 팀장 결정 「30초 그대로, 백로그 줄로만」.
 - Evidence: `RemoteControlApi.ts` `REMOTE_API_TIMEOUT_MS` 가 토큰 읽기까지 합쳐 호출 하나에 30초. `/v1/sessions/:id/wait` 는 그 맥에서 최대 10분(`MAX_WAIT_MS`)이라 30초 넘는 대기는 이 맥이 `504 remote_timeout` 으로 끊는다(그 맥의 대기는 소켓이 닫혀 같이 끝남).
@@ -65,6 +92,22 @@ Any session may append to `## Open`
 - Why deferred: 봇 1차 범위 밖 · 사람 손 종료(⌘Q·트레이 Quit)는 정상.
 - Trigger: `launchctl`·스크립트·업데이트 도구가 SIGTERM 으로 앱을 끄려다 남는 일, 또는 시험 정리에서 다시 걸릴 때.
 - Fix direction: main 에서 `process.on('SIGTERM')` → `app.quit()`(종료 경로를 그대로 타게), 시험 하나(격리 앱 SIGTERM → pid 사라짐·발견 파일 지워짐).
+- Owner: 없음
+
+### 다른 맥 봇 — Folders 의 ⌘[ ] 가 숨긴 줄을 밟음 (2026-12-19)
+
+- **Discovered**: remote-bots-1219 설계 검토.
+- **Evidence**: Folders 보기는 다른 맥 봇의 3b 세션 줄을 그리지 않고 Bots 구역 줄로만 두지만(`Sidebar/index.tsx` `foldersDrawBotsOnly`), App 의 ⌘[ ] 순서(`withBotHomesAsRows`)는 여전히 그 세션을 그 워크스페이스 목록에 넣는다. (같은 PR 의 첫 판에 있던 「새 대화 첫 말에 프리앰블 없음」은 팀장 결정으로 그 PR 에서 고쳤다 — 그 맥 `wake` 로 보냄, 결정 0027.)
+- **Why deferred**: 원격 봇 줄을 Bots 구역 한 칸으로 넣는 `botRowOfSession` 확장이 필요하다.
+- **Trigger**: Folders 에서 ⌘[ ] 가 보이지 않는 세션으로 갔다는 제보.
+- Owner: 없음
+
+### 다른 맥 봇 — 리뷰(12-19)에서 남긴 셋
+
+- **Discovered**: PR #420 독립 리뷰(팀장 a34daa55).
+- **Evidence**: ① 사이드바가 닫혀 있으면(Bots 구역이 안 보이면) 원격 목록을 안 읽어 그 맥이 연 새 대화의 `preambleOwed` 를 모른다 — 이 맥 누름으로 연 것(`opened`)만 안다(`RemoteBots.owedPreamble`). ② 그 맥 `wake` 의 거절 `details`(입력칸 초안)가 이 맥 Chat 의 「Clear and send」 초안(`draft`)으로 안 온다 — 거절 글만(`RemoteBots.sendOwed`). ③ 느린 호스트 하나가 목록을 4초 붙잡는 동안 다른 호스트 결과도 그만큼 늦고(`list` 가 `Promise.all` 을 기다림), 한 번도 읽힌 적 없는 실패 호스트는 줄도 이유도 안 보인다(문제 줄은 목록이 있을 때만).
+- **Why deferred**: 리뷰가 「막힘 없음」으로 남긴 항목 — 셋 다 기본 경로(사이드바를 연 채 깨어 있는 june 봇)를 막지 않는다.
+- **Trigger**: 사이드바를 닫은 채 원격 새 봇에 첫 말을 보냈다는 제보 · 원격 봇에서 「Clear and send」가 안 뜬다는 제보 · 호스트가 둘 이상이고 하나가 자주 꺼질 때.
 - Owner: 없음
 
 ### 봇 2차 — 바깥 창구 · 다른 봇 등록 · 봇 기억 동기화 · 봇마다 밤 정리
@@ -1567,6 +1610,15 @@ Any session may append to `## Open`
 - Why deferred: #362(같은 파일의 커서 경쟁) 범위 밖.
 - Trigger: 「`@`·`/` 메뉴에서 ↓ 가 안 먹고 첫 줄이 골라진다」 제보, 또는 Composer 를 다시 만질 때.
 - Fix direction: 그 초기화를 `useLayoutEffect` 로(#362 의 커서와 같은 계열) + 빠른 ↓ 탐침 시험.
+- Owner: 없음
+
+### 참고 — 세션 입력칸 음성 받아쓰기 (omher 사례, 2026-12-20 탐구)
+
+- Discovered: 탐구 세션 `~/.climanager/explore/items/261215-3028a17f.md` — omher(Hermes 데스크톱 앱, MIT `rlaope/oh-my-hermes`)가 채팅 입력칸 받아쓰기를 넣었다. 사람: 「잘 모르겠네, 백로그로 이런 것도 있다 정도로만」.
+- Evidence: `apps/omher/src/chat/voice/useVoiceMic.tsx` — 4초 뒤 첫 쉼(RMS<0.015 · 350ms)이나 최대 8초에 녹음을 잘라 한 번에 하나씩 STT 로 보내고, 결과를 커서 자리에 넣되 자동 전송은 하지 않는다(3분·20MB 상한). STT 는 omher 가 아니라 Hermes(로컬 faster-whisper · Groq·OpenAI 등)가 한다. 시연은 스레드 원글 40초 영상 1개(`threads.com/@rlaope/post/Dg4AdzHAuXo`).
+- Why deferred: 쓸지 정하지 않았다. 우리에겐 STT 뒷단이 없다(어디서 돌릴지 — 로컬 whisper · 스파크 · 클라우드 API — 가 먼저다).
+- Trigger: 세션·Chat 에 말로 지시하고 싶다는 요청이 나올 때.
+- Fix direction: 화면 쪽 자르기·삽입·한 번에 하나 로직은 MIT 라 참고 가능. 터미널에서는 글자를 PTY 에 쓰고 Enter 는 치지 않는다.
 - Owner: 없음
 
 ## Blocked

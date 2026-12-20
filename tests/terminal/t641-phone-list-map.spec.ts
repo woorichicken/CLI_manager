@@ -12,8 +12,8 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  *  bbc5ac84  Tree: a row with sessions under it folds and unfolds them (▸/▾), says `+N` while folded, and the phone keeps
  *            the folds across a reload. A folded row over the open session is marked (the Mac's holdsActive); «Not in a
  *            tree» rows line their dots up with the tree's.
- *  7bf143b5  Map › All runs left to right — a level per column, siblings stacked — and opens at a zoom that fits the width:
- *            no sideways scroll.
+ *  7bf143b5  Map › All runs left to right — a level per column, siblings stacked — and opens at a zoom that fits the width,
+ *            down to 80% (fb-1220 4741101f): past that it scrolls sideways.
  *  24b6f03b  the answer foot's icons sit closer: each a 44px target, none over another, the same step between all of them.
  * Fails on the code before it. `T641_SHOTS=<dir>` saves `<report id8>-<screen>-<T641_LABEL>.png` before the checks.
  */
@@ -259,7 +259,7 @@ test('T641 bbc5ac84: Tree rows fold their branch (▸/▾, +N) and the phone kee
     await expect(phone.locator(`[data-tree-hidden-count="${LEAD_A}"]`)).toHaveCount(0)
 })
 
-test('T641 7bf143b5: Map › All runs left to right and fits the width — no sideways scroll', async () => {
+test('T641 7bf143b5: Map › All runs left to right, at a fit no smaller than 80% (fb-1220)', async () => {
     test.setTimeout(120_000)
     const { app, port } = await launch()
     const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/`)
@@ -281,9 +281,11 @@ test('T641 7bf143b5: Map › All runs left to right and fits the width — no si
     expect.soft(helper.x, `siblings in one column ${detail}`).toBeCloseTo(worker.x, 0)
     expect.soft(helper.y, `siblings stacked ${detail}`).toBeGreaterThan(worker.y + 20)
     expect.soft(leadA.y, `a parent between its children ${detail}`).toBeCloseTo((worker.y + helper.y) / 2, 0)
+    // fb-1220 4741101f: the fit stops at 80% — three columns of wider pills scroll sideways instead of shrinking
     const canvas = await phone.getByTestId('phone-map-canvas').evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }))
-    expect.soft(canvas.scroll, `no sideways scroll ${JSON.stringify(canvas)}`).toBeLessThanOrEqual(canvas.client)
-    expect.soft(Math.max(chief.right, worker.right, helper.right), `inside the phone ${detail}`).toBeLessThanOrEqual(390)
+    await expect(phone.getByTestId('phone-map-zoom-level')).toHaveText('80%')
+    expect.soft(canvas.scroll, `sideways scroll past the phone ${JSON.stringify(canvas)}`).toBeGreaterThan(canvas.client)
+    expect.soft(chief.x, `the first column starts inside the phone ${detail}`).toBeGreaterThan(0)
 })
 
 test('T641 24b6f03b: the answer foot icons sit closer, each still a 44px target, none over another', async () => {

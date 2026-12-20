@@ -30,11 +30,17 @@ export interface RemoteFilesDeps {
 }
 
 /**
+ * The host's home as the chat's resolver and link list take it: `/~`, so `~/a` resolves to `/~/a`. The link list keeps
+ * only paths that start with `/` (chatMentions.ts addTarget).
+ */
+export const REMOTE_CHAT_HOME = '/~'
+
+/**
  * How a path in a remote chat is written down: against the host folder, `~` left for the host to expand. The chat's
  * resolver writes a `~/proj` folder as `/~/proj/…` (it knows absolute folders only): read back as `~/proj/…`.
  */
 export function remoteChatPath(raw: string, cwd: string | undefined): string {
-    return tidyHostPath(resolveChatPath(raw, cwd, '~'))
+    return tidyHostPath(resolveChatPath(raw, cwd, REMOTE_CHAT_HOME))
 }
 
 export function tidyHostPath(path: string): string {

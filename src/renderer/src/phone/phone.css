@@ -694,6 +694,11 @@ body.phone-body #root {
 .phone-header .phone-dot {
     margin-top: 0;
 }
+.phone-header .phone-menu-button {
+    width: 44px;
+    height: 44px;
+    margin: 0 -4px;
+}
 .phone-header-title {
     flex: 1;
     min-width: 0;

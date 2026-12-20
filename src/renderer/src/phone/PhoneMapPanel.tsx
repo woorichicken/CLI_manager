@@ -137,6 +137,7 @@ export function PhoneMapPanel({
     const drawn = layout ?? (mode === 'around' && !failed ? lastLayout.current : null)
     const shownZoom = mode === 'all' && layout ? (zoom ?? fitMapZoom(layout.width, width)) : 1
     const pinch = useRef<{ distance: number; zoom: number } | null>(null)
+    const eatNextClick = useRef(false)
     const spread = (touches: TouchList): number => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY)
     const centre = centreId ? byId.get(centreId) : undefined
 
@@ -170,6 +171,15 @@ export function PhoneMapPanel({
                 ref={canvas}
                 data-testid="phone-map-canvas"
                 data-mode={mode}
+                onPointerDownCapture={() => {
+                    eatNextClick.current = false
+                }}
+                onClickCapture={(event) => {
+                    if (!eatNextClick.current) return
+                    eatNextClick.current = false
+                    event.preventDefault()
+                    event.stopPropagation()
+                }}
                 onTouchStart={(event) => {
                     if (mode === 'all' && event.touches.length === 2) pinch.current = { distance: spread(event.touches), zoom: shownZoom }
                 }}
@@ -217,6 +227,7 @@ export function PhoneMapPanel({
                                             node.role === 'center'
                                                 ? null
                                                 : () => {
+                                                      eatNextClick.current = true
                                                       setCentreId(node.id)
                                                       setMode('around')
                                                   }
