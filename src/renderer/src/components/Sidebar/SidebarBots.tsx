@@ -153,7 +153,10 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
         const closed = itemsClosed.current
         itemsClosed.current = null
         if (closed?.byPointer && pressedAt !== null && closed.key === target.key && pressedAt >= closed.at && pressedAt - closed.at < TOGGLE_GUARD_MS) return
-        setItemsFor((current) => (current?.key === target.key ? null : target))
+        // beside the sidebar, not over its edge: the row's right is the section's inner padding
+        const right = Math.max(target.anchor.right, sectionRef.current?.getBoundingClientRect().right ?? 0)
+        const anchor = new DOMRect(target.anchor.x, target.anchor.y, right - target.anchor.x, target.anchor.height)
+        setItemsFor((current) => (current?.key === target.key ? null : { ...target, anchor }))
     }, [])
     const closeItems = useCallback(() => {
         setItemsFor((current) => {
@@ -371,7 +374,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                     onWake={() => setWaking(menuBot.name)}
                     onShowItems={() => {
                         const anchor = rowAnchor(`[data-sidebar-bot="${CSS.escape(menuBot.name)}"]`)
-                        if (anchor) setItemsFor({ key: menuBot.name, anchor, name: menuBot.name })
+                        if (anchor) toggleItems({ key: menuBot.name, anchor, name: menuBot.name })
                     }}
                     onEndSession={() => {
                         if (menuOwn) onRemoveSession(menuOwn.workspace.id, menuOwn.session.id)

@@ -118,6 +118,12 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
             await badge.click()
             await page.waitForTimeout(800)
             await shot(page, 'badge-pressed-1280')
+            await page.keyboard.press('Escape')
+            await resizeMainWindow(c.app, 390, 844)
+            await page.waitForTimeout(800)
+            await badge.click()
+            await page.waitForTimeout(800)
+            await shot(page, 'badge-pressed-390')
             return
         }
 
@@ -181,6 +187,7 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
         await expect(keeper).toBeVisible()
         await expect(keeper.locator('[data-bot-items-section="done"] [data-bot-item]')).toHaveCount(1)
         await expect(keeper.locator('[data-bot-items-section="needs-you"]')).toHaveCount(0)
+        await shot(page, 'done-only-1280')
         await page.keyboard.press('Escape')
 
         // ⑤ 390 wide: the list stays in the window
