@@ -133,6 +133,10 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
         const list = page.locator('[data-bot-items="scout"]')
         await expect(list).toBeVisible()
         await expect(badge).toHaveAttribute('aria-expanded', 'true')
+        // the keys are in the list: on the first quick reply, Tab reaches the next
+        await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? '')).toBe('Blue')
+        await page.keyboard.press('Tab')
+        await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? '')).toBe('Red')
         const rowBox = (await row('scout').locator('[data-sidebar-bot-row]').boundingBox())!
         const listBox = (await list.boundingBox())!
         expect(listBox.x).toBeGreaterThanOrEqual(rowBox.x + rowBox.width)

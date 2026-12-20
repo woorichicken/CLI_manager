@@ -196,7 +196,22 @@ test.describe('T742 a bot on another Mac: its items list here, answered there', 
         await sleep(2_000)
         expect(await reads(), 'no read of the items while the list is closed').toBe(closedReads)
 
-        // ④ a question asked again there shows on the next read; the Mini gone, the last list stays with why
+        // ④ 390 wide: the list opens in the window
+        await resizeMainWindow(mac.app, 390, 844)
+        await sleep(600)
+        await row.locator('[data-sidebar-bot-items-button]').click()
+        await expect(list).toBeVisible()
+        const narrow = (await list.boundingBox())!
+        expect(narrow.x).toBeGreaterThanOrEqual(0)
+        expect(narrow.x + narrow.width).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth))
+        await expect(list.locator('[data-bot-items-section="up-next"] [data-bot-item]').first()).toBeVisible({ timeout: 20_000 })
+        await shot(page, 'remote-list-390')
+        await page.keyboard.press('Escape')
+        await expect(list).toHaveCount(0)
+        await resizeMainWindow(mac.app, 1280, 800)
+        await sleep(600)
+
+        // ⑤ a question asked again there shows on the next read; the Mini gone, the last list stays with why
         expect((await miniCall('POST', `/v1/checklists/${listId}/items/3`, { ask: { text: 'Chocolate or vanilla?', replies: ['Chocolate', 'Vanilla'] } })).status).toBe(200)
         await row.locator('[data-sidebar-bot-items-button]').click()
         await expect(list.locator('[data-testid="checklist-item-ask-text"]')).toHaveText('Chocolate or vanilla?', { timeout: 20_000 })
@@ -206,15 +221,5 @@ test.describe('T742 a bot on another Mac: its items list here, answered there', 
         await expect(list.locator('[data-bot-items-problem]')).toContainText('Last list shown', { timeout: 30_000 })
         await expect(list.locator('[data-testid="checklist-item-ask-text"]')).toHaveText('Chocolate or vanilla?')
         await shot(page, 'remote-gone-1280')
-
-        // ⑤ 390 wide: the list stays in the window
-        await resizeMainWindow(mac.app, 390, 844)
-        await sleep(600)
-        const box390 = await list.boundingBox()
-        if (box390) {
-            expect(box390.x).toBeGreaterThanOrEqual(0)
-            expect(box390.x + box390.width).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth))
-        }
-        await shot(page, 'remote-list-390')
     })
 })

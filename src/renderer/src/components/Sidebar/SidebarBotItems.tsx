@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, ListChecks, X } from 'lucide-react'
 import clsx from 'clsx'
@@ -104,6 +104,14 @@ export function SidebarBotItems({ anchor, bot, host, items, problem, onAnswer, o
         setTop(Math.max(VIEWPORT_MARGIN_PX, Math.min(wantTop, window.innerHeight - height - VIEWPORT_MARGIN_PX)))
     })
     const empty = items !== null && items.length === 0
+    // the keys come into the list as it opens — on the first quick reply once there is one (Tab walks on from there)
+    const placedFocus = useRef(false)
+    useEffect(() => {
+        if (placedFocus.current || items === null) return
+        placedFocus.current = true
+        const target = ref.current?.querySelector<HTMLElement>('[data-testid="checklist-item-reply"], [data-testid="checklist-item-answer-input"]') ?? ref.current?.querySelector<HTMLElement>('[data-bot-items-close]')
+        target?.focus()
+    }, [items, ref])
 
     return createPortal(
         <div
