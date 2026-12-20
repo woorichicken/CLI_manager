@@ -44,6 +44,9 @@
  *   --copy-transcript     a fork copies the parent's records into a unique sibling transcript, retaining their timestamps
  *                         and UUIDs, then writes its own records there. Registers the child under the explicitly supplied
  *                         CLAUDE_CONFIG_DIR; --fresh-transcript also receives new records only (T117 thread panel).
+ *   --fork-file-on-first  with --copy-transcript: the child's file appears with its first record, not at start. Claude
+ *                         Code 2.1.353 registers a `--fork-session` child's new id at once and writes no file until the
+ *                         first message (fb-1220 2025aa5c, measured 25 s with none)
  *
  * Prompts:
  *   ASK       a permission question. The layout is copied from a real Claude Code 2.1.312 screen
@@ -103,7 +106,7 @@ const arg = (name, fallback) => {
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
 const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back', '--start-delay-ms'])
-const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder', '--registry'])
+const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder', '--registry', '--fork-file-on-first'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
     if (OWN_VALUE_FLAGS.has(process.argv[i])) i++
@@ -115,6 +118,8 @@ const FRESH_TRANSCRIPT = arg('--fresh-transcript')
 const SOURCE_TRANSCRIPT = arg('--transcript')
 const COPY_CHILD = process.argv.includes('--copy-transcript') && !PLAIN_RESUME
 const SESSION_ID = COPY_CHILD ? crypto.randomUUID() : 'mock'
+/** the copied records a --fork-file-on-first child writes with its first record */
+let pendingForkRecords = null
 const TRANSCRIPT = COPY_CHILD ? path.join(path.dirname(SOURCE_TRANSCRIPT), `${SESSION_ID}.jsonl`) : FRESH_TRANSCRIPT && !PLAIN_RESUME ? FRESH_TRANSCRIPT : SOURCE_TRANSCRIPT
 if (COPY_CHILD) {
     // Never default to the real agent directory: the test must explicitly supply its isolated registry.
@@ -122,7 +127,8 @@ if (COPY_CHILD) {
     const records = FORKED && fs.existsSync(SOURCE_TRANSCRIPT)
         ? fs.readFileSync(SOURCE_TRANSCRIPT, 'utf8').split('\n').filter(Boolean).map((line) => ({ ...JSON.parse(line), sessionId: SESSION_ID }))
         : []
-    fs.writeFileSync(TRANSCRIPT, records.map((entry) => JSON.stringify(entry) + '\n').join(''))
+    if (process.argv.includes('--fork-file-on-first')) pendingForkRecords = records
+    else fs.writeFileSync(TRANSCRIPT, records.map((entry) => JSON.stringify(entry) + '\n').join(''))
     const registryDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
     fs.mkdirSync(registryDir, { recursive: true })
     const registry = path.join(registryDir, `${process.pid}.json`)
@@ -193,6 +199,7 @@ if ((process.argv.includes('--continue') || COPY_CHILD || PLAIN_RESUME) && TRANS
     const lines = fs.readFileSync(TRANSCRIPT, 'utf8').split('\n').filter(Boolean)
     if (lines.length > 0) lastUuid = JSON.parse(lines[lines.length - 1]).uuid ?? null
 }
+if (pendingForkRecords && pendingForkRecords.length > 0) lastUuid = pendingForkRecords[pendingForkRecords.length - 1].uuid ?? null
 /** a panel only the terminal shows (bare /model, /config), closed by Esc */
 let panel = null
 /** text submitted while a turn works, sent when it ends */
@@ -206,6 +213,10 @@ const CLAUDE_NAMES = { opus: ['Opus 5.5', 'claude-opus-5-5'], sonnet: ['Sonnet 5
 
 function record(entry) {
     if (!TRANSCRIPT) return
+    if (pendingForkRecords) {
+        fs.writeFileSync(TRANSCRIPT, pendingForkRecords.map((copied) => JSON.stringify(copied) + '\n').join(''))
+        pendingForkRecords = null
+    }
     const line = JSON.stringify(entry) + '\n'
     fs.appendFileSync(TRANSCRIPT, line)
     if (COPY_CHILD && FRESH_TRANSCRIPT) fs.appendFileSync(FRESH_TRANSCRIPT, line)

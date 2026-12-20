@@ -24,7 +24,7 @@ import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -960,8 +960,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         {lead}
                         {snapshot === null ? (
                             <ReadingConversation />
-                        ) : embedded && (snapshot.unavailable === 'not-found' || snapshot.unavailable === 'no-conversation' || (!snapshot.unavailable && snapshot.turns.length === 0)) ? (
-                            snapshot.unavailable ? (
+                        ) : embedded && threadPaneWaiting(snapshot) !== null ? (
+                            threadPaneWaiting(snapshot) === 'starting' ? (
                                 <ThreadStarting earlierThreadReplies={earlierThreadReplies} onShowEarlier={showEarlier} />
                             ) : (
                             <div className="chat-empty" data-testid="chat-thread-empty">
@@ -1162,14 +1162,14 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
 }
 
 /**
- * How long a thread's panel says «starting» while its conversation is not there (2dcbc1c9). The forked agent writes
- * its conversation file once it is up; past this the panel falls back to the plain empty state, because an agent
- * that is ready but has not been written to may not have a file either.
+ * How long a thread's panel says «starting» while its agent is not seen up (2dcbc1c9). An agent whose input line is
+ * drawn ends it at once (threadPaneWaiting); past this the panel falls back to the plain empty state for one whose
+ * screen is not read.
  */
 const THREAD_STARTING_MS = 20_000
 
 /**
- * A thread whose session's agent has no conversation yet (`unavailable`: not linked or not found) — what a reply
+ * A thread whose session's agent is not up yet (no input line drawn, no conversation) — what a reply
  * thread looks like right after «Reply in thread», before the child agent is up. A spinner instead of «No replies
  * yet — write below», which reads as a ready, empty thread.
  */

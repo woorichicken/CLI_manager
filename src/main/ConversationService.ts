@@ -297,6 +297,8 @@ interface Watched {
     shownKey?: string
     shownChangedAt?: number
     working: boolean
+    /** ConversationSnapshot.inputShown */
+    inputShown?: boolean
     /** the terminal's program ended, and how (ConversationSnapshot.exited) */
     exited?: 'shell' | 'host' | 'resumable'
     /** the agent retries its API request inside the turn (ConversationSnapshot.retry), or null */
@@ -472,6 +474,7 @@ export class ConversationService {
             // `~/` in a remote session's chat is the host's home, not this Mac's
             ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
             working: entry.working,
+            ...(entry.inputShown ? { inputShown: true } : {}),
             ...(entry.exited ? { exited: entry.exited } : {}),
             ...(entry.retry ? { retry: entry.retry } : {}),
             prompt: entry.prompt,
@@ -1791,6 +1794,7 @@ export class ConversationService {
         entry.prompt = exited || readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
         const asked = mirror.asksQuestion?.(sessionId)
         entry.working = !exited && entry.prompt === null && asked !== true && screenShowsBusy(screen)
+        entry.inputShown = !exited && reading !== null && this.agentInputShown(sessionId)
         entry.retry = entry.working ? screenRetry(screen) : null
         entry.screenMode = screenAgentMode(screen)
         entry.background = screenBackground(screen)
@@ -1809,7 +1813,7 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)

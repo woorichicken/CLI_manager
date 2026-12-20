@@ -3,7 +3,7 @@
 // (lineDiff, verbatim), src/lib/userMessageFold.ts (verbatim), src/lib/modelName.ts (modelLabel, verbatim),
 // src/lib/todos.ts (todoSnapshot · todoCallSummary for Claude TodoWrite and Codex update_plan only — the
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
-import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationTurn, ToolPart } from '../../../../shared/conversation'
+import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
 
@@ -534,6 +534,18 @@ export function onlyLeftOutTurns(turns: ConversationTurn[], filters: TurnFilters
     if (turns.length === 0) return false
     const chipsOff = withFiltersOff(filters, CHAT_FILTERS)
     return !turns.some((turn, index) => turnShown(turn, index, chipsOff))
+}
+
+/**
+ * A reply thread's pane before its first reply: «starting» while the child's agent is not up, then the plain empty
+ * state. Up = its input line drawn, a turn running or a question on screen — a `--fork-session` Claude has no
+ * conversation file until its first message, so a missing file alone kept the spinner (fb-1220 2025aa5c).
+ * Null: the pane shows the turns, or a read failure.
+ */
+export function threadPaneWaiting(snapshot: Pick<ConversationSnapshot, 'unavailable' | 'turns' | 'inputShown' | 'working' | 'prompt'>): 'starting' | 'empty' | null {
+    if (snapshot.unavailable === 'read-failed') return null
+    if (!snapshot.unavailable) return snapshot.turns.length === 0 ? 'empty' : null
+    return snapshot.inputShown || snapshot.working || snapshot.prompt ? 'empty' : 'starting'
 }
 
 export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): FilteredOut | null {
