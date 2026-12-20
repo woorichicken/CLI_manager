@@ -130,10 +130,15 @@ export function splitTreeRelations(relations: SessionRelation[], present: (sessi
  * already sits below it in the tree. A drop like that is refused rather than stored.
  */
 export function wouldMakeLoop(relations: SessionRelation[], parentId: string, childId: string, workspaces: Workspace[]): boolean {
-    if (parentId === childId) return true
     const index = sessionIndex(workspaces)
+    return wouldMakeLoopAmong(relations, parentId, childId, id => index.has(id))
+}
+
+/** `wouldMakeLoop` over the sessions `present` says exist, for a caller that has their ids rather than the workspaces. */
+export function wouldMakeLoopAmong(relations: SessionRelation[], parentId: string, childId: string, present: (sessionId: string) => boolean): boolean {
+    if (parentId === childId) return true
     const parentsOf = new Map<string, string[]>()
-    for (const relation of splitTreeRelations(relations, id => index.has(id)).tree) {
+    for (const relation of splitTreeRelations(relations, present).tree) {
         parentsOf.set(relation.to, [...(parentsOf.get(relation.to) ?? []), relation.from])
     }
     const seen = new Set<string>([parentId])

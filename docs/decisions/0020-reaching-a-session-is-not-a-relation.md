@@ -99,6 +99,8 @@ who leads whom; taking the middle out must not cut the rest off.
   removal stands, and no loop or second pair appears.
 - **A hand-over (`DELETE /v1/sessions/:id?handTo=`) does not bridge**: the heir takes the closed session's place above
   and below, as before.
+- **A bot's session does not bridge either** (decision 0027 «A bot's relations follow the bot», 2026-12-20): what hung
+  under it is kept for the bot and put back under the bot's next session.
 - Every way of closing goes through the same `SessionRelations.forget` (the sidebar, ⌘W, a tab's End Session, the
   Board's and the Map's menus, End All, the API, the phone's End session, deleting a workspace), so all of them do this.
   Two automatic clean-ups drop sessions without it — a worktree removed outside the app, Home turned off in Settings —

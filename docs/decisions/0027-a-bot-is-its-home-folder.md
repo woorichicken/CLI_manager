@@ -95,6 +95,20 @@ the usual case, not the odd one. It showed only as a plain host session (0024 sl
 | Chat | A host session's Chat reads that Mac's transcript through the copy slice 3b's Remote Chat keeps (measured on the real event bot: its conversation found and an 0.9 MB copy kept current). Closing such a session here now drops the copy too, so shown again under the same id it finds its conversation afresh — before, a kept copy made the next look see nothing new and the Chat never came back |
 | This Mac's Control API off | No other Mac is asked and no token read into memory (decision 0005: switching the API off drops the hosts' tokens at once); the section says so in one line |
 
+## A bot's relations follow the bot (2026-12-20)
+
+A bot's session id changes every time the bot is opened again (a resume, a new conversation). The person related ten
+sessions under the june bot's contest session on the MacBook; when that session closed, `SessionRelations.forget`
+bridged its children to its parent — a bot's session has none — so they all floated up as roots, and the bot's next
+session never got them back. Pairs under a bot's session are the bot's, not that session's.
+
+| | |
+|---|---|
+| Which session is a bot's | Kept in the store under `botSessionRelations.sessions` (session id → bot key), written when it becomes known and read when the session closes — not worked out at close time: a remote bot's list is read only while the Bots section is on screen and is empty after a restart. The key is `bot:<name>` for this Mac's bot (`localBotKey`) and `<hostId>/<name>` for one on another Mac (`remoteBotKey`). Noted: this Mac — when `BotService` opens the bot's session and its terminal starts (`sessionStarted`; one that did not start is closed and notes nothing), and at start for each bot's own session; another Mac — on each read of that Mac's bots (`RemoteBots`) and a press, for a session shown here, and when slice 3b shows a session the last read named. Clear bot takes the note off |
+| A bot's session closes | Its tree children (the sidebar's tree, as the bridge reads it) are kept for the bot under `botSessionRelations.parked[<key>]` — kind, time and source as they were, an anchor turned into `fromReplyThread` as a bridge does — and are **not** bridged to its parent. Its other pairs go with it. When another session of the same bot is already here (that Mac's next session read before this one was dropped), the children go under it at once. A hand-over (`handTo`) keeps nothing: the heir takes the place. At most 200 pairs a bot |
+| Its next session | Noted as the bot's, the kept pairs go under it: same kind, time and source. Left out: a pair the two already have, a removed one too (the person's removal stands); a child that closed (it leaves the kept pairs when it closes, and start prunes the rest); one that would close a loop. The kept time means a hand-added parent the person gave a child while the bot slept still wins |
+| Known gap | A remote bot's session that closes here before this Mac ever read that Mac's bots (the Bots section never on screen) is not known as the bot's, and bridges as a plain session |
+
 ## Consequences
 
 - A bot moves, is backed up or is edited with ordinary file tools; deleting a bot is deleting its folder.
