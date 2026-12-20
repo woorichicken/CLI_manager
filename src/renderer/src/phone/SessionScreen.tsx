@@ -2,7 +2,7 @@ import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conv
 import { PhoneHostTag } from './SessionRow'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, MessageSquareText, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
+import { MessageSquareText, PanelLeft, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
 import { sendChatCommand } from '../components/ChatView/chatContext'
 import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
@@ -160,8 +160,8 @@ export function SessionScreen({
         <div className="phone-session" data-testid="phone-session" data-session-id={session.id} data-lens={view}>
             <header className="phone-header">
                 {showMenuButton && (
-                    <button type="button" className="phone-icon-button" aria-label="Sessions" data-testid="phone-menu-button" onClick={onMenu}>
-                        <ChevronLeft size={20} />
+                    <button type="button" className="phone-icon-button phone-menu-button" aria-label="Sessions" data-testid="phone-menu-button" onClick={onMenu}>
+                        <PanelLeft size={20} />
                         {menuBadge > 0 && (
                             <span className="phone-menu-badge" data-testid="phone-menu-badge" aria-label={`${menuBadge} waiting`}>
                                 {menuBadge}
