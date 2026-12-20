@@ -30,6 +30,7 @@ Any session may append to `## Open` without running a curation skill.
 - **Evidence**: 그 셸들은 호스트 앱 자기 세션(`remote.runsIn: cli-manager`, 0024 조각 3b `HostSessions`)이고 cwd 가 그 맥의 워크트리 폴더다. 호스트 앱이 워크트리를 발견해 워크스페이스를 만들 때 기본 세션 「Main」을 같이 연다 — `src/main/index.ts:1869`(워크트리 스캔) · `:2916`(워크트리 만들기) · `:2747`(add-workspace) · `:1720`(Home). 그 맥 쪽에서 셸을 아무도 안 써도, 3b 가 호스트 자기 pty 를 전부 이 맥 사이드바에 같은 id 로 띄우고 관계가 없으니 Tree 의 「Not in a tree」에 쌓인다.
 - **Why deferred**: 고칠 곳이 둘로 갈린다 — (a) 워크트리 발견·API 등록 때 기본 「Main」 셸을 만들지 않기(사람이 그 폴더를 열 때만), (b) 3b 가 띄우는 호스트 세션을 거르기(빈 셸·한 번도 입력 없는 셸은 안 띄움, 또는 호스트 폴더 아래 접기). 어느 쪽이 맞는지는 사람이 그 맥 앱에서 직접 쓰는 방식에 달렸다.
 - **Trigger**: 다음에 사이드바에 원격 「Main」 셸이 다시 5개 넘게 보일 때, 또는 0024 3b 를 다시 만질 때.
+- **2026-12-20 june 재실측**: june 앱이 12:37:12 에 시작하며 `syncWorktreeWorkspaces`(App.tsx 시작 1회)가 그 순간 있던 워크트리 6개를 「Main」 셸과 함께 가져왔다(config createdAt 6개 모두 12:37). API 로 연 워크트리(부모 없음)는 셸이 안 생긴다. 시험·CI 는 무관 — `CLIMANGER_TEST_USERDATA` 로 userData·pty 데몬 소켓이 따로다. 워크트리 폴더를 지운 뒤에도 셸은 다음 시작 전까지 남는다.
 
 ### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
 
