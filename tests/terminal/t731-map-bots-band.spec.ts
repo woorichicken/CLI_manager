@@ -19,6 +19,7 @@ import { closeApp, launchAppWithWorkspaces, openMapAround, resizeMainWindow, typ
 const SHOTS = process.env.T731_SHOTS ?? ''
 const LABEL = process.env.T731_LABEL ?? 'after'
 const BEFORE = process.env.T731_BEFORE === '1'
+const softly = expect.configure({ soft: true })
 
 const LEAD = 'm-lead'
 const WORK_A = 'm-work-a'
@@ -180,11 +181,11 @@ test('T731 Map › All sessions draws the bots in their own band', async () => {
         return Number(/\+(\d+)/.exec(text)?.[1] ?? 0)
     }
     const pillCount = () => map(page).locator('[data-map-node]').count()
-    expect(await branchCount(LEAD), 'All: the lead\'s branch is its two workers, not the bot').toBe(2)
+    expect.soft(await branchCount(LEAD), 'All: the lead\'s branch is its two workers, not the bot').toBe(2)
     const before = await pillCount()
     await hideFromPill(page, LEAD, 'branch')
-    await expect.poll(pillCount).toBe(before - 3)
-    await expect(pill(page, EVENT)).toBeVisible()
+    await softly.poll(pillCount, { timeout: 3_000 }).toBe(before - 3)
+    await softly(pill(page, EVENT)).toBeVisible({ timeout: 3_000 })
     await map(page).locator('[data-map-show-all]').click()
     await expect.poll(pillCount).toBe(before)
 
@@ -192,9 +193,9 @@ test('T731 Map › All sessions draws the bots in their own band', async () => {
     await hideFromPill(page, EVENT, 'session')
     await expect(pill(page, EVENT)).toHaveCount(0)
     const keys = await map(page).locator('[data-map-edge]').evaluateAll(els => els.map(el => el.getAttribute('data-map-edge')))
-    expect(keys.filter(key => key?.endsWith(`>${INSTA}`) || key?.endsWith(`>${WEB}`))).toEqual([])
-    expect((await box(page, INSTA)).x).toBeCloseTo((await box(page, LEAD)).x, 0)
-    expect((await box(page, WEB)).x).toBeCloseTo((await box(page, LEAD)).x, 0)
+    expect.soft(keys.filter(key => key?.endsWith(`>${INSTA}`) || key?.endsWith(`>${WEB}`))).toEqual([])
+    expect.soft((await box(page, INSTA)).x).toBeCloseTo((await box(page, LEAD)).x, 0)
+    expect.soft((await box(page, WEB)).x).toBeCloseTo((await box(page, LEAD)).x, 0)
     await map(page).locator('[data-map-show-all]').click()
     await expect(pill(page, EVENT)).toBeVisible()
 
@@ -206,5 +207,5 @@ test('T731 Map › All sessions draws the bots in their own band', async () => {
     await openMapAround(page, LEAD)
     await map(page).locator('[data-map-view-option="map"]').click()
     await expect(pill(page, EVENT)).toBeVisible()
-    expect(await branchCount(EVENT), 'Around: the bot\'s branch is what it opened').toBe(2)
+    expect.soft(await branchCount(EVENT), 'Around: the bot\'s branch is what it opened').toBe(2)
 })
