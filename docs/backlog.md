@@ -1618,6 +1618,15 @@ Any session may append to `## Open`
 - Fix direction: 그 초기화를 `useLayoutEffect` 로(#362 의 커서와 같은 계열) + 빠른 ↓ 탐침 시험.
 - Owner: 없음
 
+### 참고 — 세션 입력칸 음성 받아쓰기 (omher 사례, 2026-12-20 탐구)
+
+- Discovered: 탐구 세션 `~/.climanager/explore/items/261215-3028a17f.md` — omher(Hermes 데스크톱 앱, MIT `rlaope/oh-my-hermes`)가 채팅 입력칸 받아쓰기를 넣었다. 사람: 「잘 모르겠네, 백로그로 이런 것도 있다 정도로만」.
+- Evidence: `apps/omher/src/chat/voice/useVoiceMic.tsx` — 4초 뒤 첫 쉼(RMS<0.015 · 350ms)이나 최대 8초에 녹음을 잘라 한 번에 하나씩 STT 로 보내고, 결과를 커서 자리에 넣되 자동 전송은 하지 않는다(3분·20MB 상한). STT 는 omher 가 아니라 Hermes(로컬 faster-whisper · Groq·OpenAI 등)가 한다. 시연은 스레드 원글 40초 영상 1개(`threads.com/@rlaope/post/Dg4AdzHAuXo`).
+- Why deferred: 쓸지 정하지 않았다. 우리에겐 STT 뒷단이 없다(어디서 돌릴지 — 로컬 whisper · 스파크 · 클라우드 API — 가 먼저다).
+- Trigger: 세션·Chat 에 말로 지시하고 싶다는 요청이 나올 때.
+- Fix direction: 화면 쪽 자르기·삽입·한 번에 하나 로직은 MIT 라 참고 가능. 터미널에서는 글자를 PTY 에 쓰고 Enter 는 치지 않는다.
+- Owner: 없음
+
 ## Blocked
 
 없음.
