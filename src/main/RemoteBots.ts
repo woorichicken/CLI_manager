@@ -1,4 +1,5 @@
-import { isBotName } from '../shared/bots'
+import { ITEM_WORK_LIMITS, isBotName } from '../shared/bots'
+import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
 import type { HostSessionsHost } from './HostSessions'
 import { RemoteApiError } from './RemoteControlApi'
@@ -20,6 +21,8 @@ export const OUTCOME_UNKNOWN_CODE = 'outcome_unknown'
 const SENT_MAYBE_CODES: ReadonlySet<string> = new Set(['remote_timeout', 'remote_too_large'])
 /** The name the host sees in `X-Client-Name` (`bots@<this Mac>`). */
 export const REMOTE_BOTS_CLIENT = 'bots'
+
+const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export interface RemoteBotsCall {
     method: 'GET' | 'POST'
@@ -114,6 +117,9 @@ export class RemoteBots {
     /** Sessions whose first message went through the host's wake: owing no more, whatever a stale list says. */
     private readonly settled = new Set<string>()
     private readonly reading = new Map<string, Promise<void>>()
+    /** A bot's items list, by `<target>\n<name>` — the last answer kept while a read fails. */
+    private readonly itemLists = new Map<string, RemoteBotItems>()
+    private readonly itemReads = new Map<string, Promise<RemoteBotItems>>()
 
     constructor(private readonly deps: RemoteBotsDeps) {}
 
@@ -169,6 +175,76 @@ export class RemoteBots {
             ok: false,
             message: `${name} is open on ${host.name}, but its session does not run in CLI Manager's terminal host there, so it cannot be shown here — turn on Settings › Terminal › Keep Sessions Across Restarts on ${host.name}, then end the bot's session there once.`
         }
+    }
+
+    /**
+     * A bot's checklist items on its own Mac (`GET /v1/checklist-items?assignee=bot:<name>` — done ones too, the list
+     * keeps the last few). Asked only while the person has that bot's list open; one read a bot at a time, and a failed
+     * read keeps the last items with why.
+     */
+    async items(hostId: unknown, name: unknown): Promise<RemoteBotItems> {
+        const host = this.deps.hosts().find((entry) => entry.hostId === hostId)
+        if (!host) return { items: [], problem: 'That host is no longer on in Settings › Remote hosts, or does not run CLI Manager.', readAt: null }
+        if (!isBotName(name)) return { items: [], problem: 'Not a bot name.', readAt: null }
+        const key = `${host.target}\n${name}`
+        if (!this.deps.apiOn()) {
+            this.itemLists.delete(key)
+            return { items: [], problem: API_OFF, readAt: null }
+        }
+        const running = this.itemReads.get(key)
+        if (running) return running
+        const read = this.readItems(host, name, key).finally(() => this.itemReads.delete(key))
+        this.itemReads.set(key, read)
+        return read
+    }
+
+    private async readItems(host: HostSessionsHost, name: string, key: string): Promise<RemoteBotItems> {
+        const last = this.itemLists.get(key)
+        const failed = (problem: string): RemoteBotItems => {
+            const kept = { items: last?.items ?? [], problem, readAt: last?.readAt ?? null }
+            this.itemLists.set(key, kept)
+            return kept
+        }
+        try {
+            const answer = await this.deps.call(host, { method: 'GET', path: `/v1/checklist-items?assignee=${encodeURIComponent(`bot:${name}`)}` })
+            if (answer.status !== 200) return failed(`${host.name}: ${answerMessage(answer.body, answer.status).message}`)
+            const list = { items: parseRemoteBotItems(JSON.parse(answer.body.toString('utf-8')), name), problem: null, readAt: this.deps.now?.() ?? Date.now() }
+            this.itemLists.set(key, list)
+            return list
+        } catch (error) {
+            return failed(errorText(error))
+        }
+    }
+
+    /**
+     * Answers a bot's needs_you item on its own Mac (`POST /v1/checklists/:id/items/:item/answer`), which moves it back
+     * to working and wakes the bot there. The question's id goes with it: an item asked again meanwhile refuses the
+     * answer there. A timeout or a lost answer is «outcome unknown» — the list is read again before anything is resent.
+     */
+    async answer(hostId: unknown, name: unknown, checklistId: unknown, itemId: unknown, text: unknown, askId: unknown): Promise<RemoteBotAnswerResult> {
+        const host = this.deps.hosts().find((entry) => entry.hostId === hostId)
+        if (!host) return { ok: false, message: 'That host is no longer on in Settings › Remote hosts, or does not run CLI Manager.' }
+        if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
+        if (typeof checklistId !== 'string' || !ITEM_ID.test(checklistId) || typeof itemId !== 'string' || !ITEM_ID.test(itemId)) return { ok: false, message: 'Not an item.' }
+        if (typeof text !== 'string' || !text.trim()) return { ok: false, message: 'Write an answer first.' }
+        if (text.length > ITEM_WORK_LIMITS.answer) return { ok: false, message: `An answer is at most ${ITEM_WORK_LIMITS.answer} characters.` }
+        if (askId !== undefined && askId !== null && (typeof askId !== 'string' || !ITEM_ID.test(askId))) return { ok: false, message: 'Not a question id.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const unknown = (): RemoteBotAnswerResult => ({ ok: false, unknown: true, message: `No answer came back from ${host.name} — the answer may or may not have gone. The list is read again.` })
+        let answer: { status: number; body: Buffer }
+        try {
+            answer = await this.deps.call(host, {
+                method: 'POST',
+                path: `/v1/checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}/answer`,
+                body: { text: text.trim(), itemId, ...(typeof askId === 'string' ? { askId } : {}) }
+            })
+        } catch (error) {
+            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) return unknown()
+            return { ok: false, message: errorText(error) }
+        }
+        if (answer.status >= 500) return unknown()
+        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${answerMessage(answer.body, answer.status).message}` }
+        return { ok: true }
     }
 
     /** The bot on host `target` whose session `sessionId` is, as last read. */

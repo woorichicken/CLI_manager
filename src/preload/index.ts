@@ -14,6 +14,7 @@ import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotView } from '../shared/bots'
 import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
+import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -543,6 +544,9 @@ const api = {
         ipcRenderer.invoke('set-session-bot', sessionId, null),
     listRemoteBots: (): Promise<RemoteBotHost[]> => ipcRenderer.invoke('list-remote-bots'),
     openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
+    listRemoteBotItems: (hostId: string, name: string): Promise<RemoteBotItems> => ipcRenderer.invoke('list-remote-bot-items', hostId, name),
+    answerRemoteBotItem: (hostId: string, name: string, checklistId: string, itemId: string, text: string, askId?: string | null): Promise<RemoteBotAnswerResult> =>
+        ipcRenderer.invoke('answer-remote-bot-item', hostId, name, checklistId, itemId, text, askId ?? null),
     openBot: (name: string): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot', name),
     undoBotMemoryTidy: (name: string): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => ipcRenderer.invoke('undo-bot-memory-tidy', name),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),

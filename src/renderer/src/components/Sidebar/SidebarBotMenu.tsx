@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { EyeOff, FileText, FolderOpen, Power, Sunrise, Undo2 } from 'lucide-react'
+import { EyeOff, FileText, FolderOpen, ListChecks, Power, Sunrise, Undo2 } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { tidiedWords } from '../../utils/bots'
@@ -23,6 +23,8 @@ interface SidebarBotMenuProps {
     otherSessions: number
     onClose: () => void
     onWake: () => void
+    /** The bot's items list beside its row — reached here too when nothing is open (only done items). */
+    onShowItems: () => void
     /** Closes its session the sidebar's Delete way; its conversation stays in the home for the next press. */
     onEndSession: () => void
     /** Reads the bots folder again after an undo. */
@@ -35,7 +37,7 @@ interface SidebarBotMenuProps {
  * line of work), End session while it is awake, its home in Finder, its MEMORY.md, Undo of its last memory tidy-up, and
  * Remove from Sidebar — the row only; its home folder and sessions are not touched. Talking to it is the row's press.
  */
-export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, otherSessions, onClose, onWake, onEndSession, onReload, onRemoveFromSidebar }: SidebarBotMenuProps): React.ReactElement {
+export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, otherSessions, onClose, onWake, onShowItems, onEndSession, onReload, onRemoveFromSidebar }: SidebarBotMenuProps): React.ReactElement {
     const menuRef = useCloseOnOutside(onClose)
     const [message, setMessage] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
@@ -107,6 +109,9 @@ export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, othe
                 </div>
             )}
             <div className="border-t border-white/10 my-0.5" />
+            <button type="button" className={ROW} data-sidebar-bot-show-items onClick={() => { onClose(); onShowItems() }} title={`What ${bot.name} is asked, is doing and has done`}>
+                <ListChecks size={12} className="text-gray-400 shrink-0" /> Items…
+            </button>
             <button type="button" className={ROW} data-sidebar-bot-wake onClick={() => { onWake(); onClose() }} title={`Give ${bot.name} one line of work`}>
                 <Sunrise size={12} className="text-gray-400 shrink-0" /> Wake…
             </button>

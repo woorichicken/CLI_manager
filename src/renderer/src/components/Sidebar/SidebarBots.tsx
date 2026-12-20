@@ -6,13 +6,16 @@ import { reloadRemoteBots } from '../../hooks/useRemoteBots'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../../shared/preview'
 import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
+import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
+import { botItemsOf } from '../../../../shared/botItems'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
-import { botItems, botOwnSession, firstNeedsYouChecklist, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
+import { botItems, botOwnSession, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
 import { sendChatCommand } from '../ChatView/chatContext'
 import { noteScreenChoice, screenChoiceCount } from '../../utils/screenChoice'
 import { NewBotForm } from '../Bots/NewBotForm'
 import { PreviewMark } from '../PreviewMark'
+import { SidebarBotItems, type BotAnswer } from './SidebarBotItems'
 import { SidebarBotMenu } from './SidebarBotMenu'
 import { SidebarBotRow } from './SidebarBotRow'
 import { SidebarRemoteBotRow } from './SidebarRemoteBotRow'
@@ -23,6 +26,11 @@ const CHAT_FOCUS_RETRY_MS = 100
 const CHAT_FOCUS_TRIES = 30
 /** How long Go to Folder marks the bot's row. */
 const REVEAL_MS = 1600
+/** The list closes on a pointerdown outside it; a press on the count that closed it that way does not open it again. */
+const TOGGLE_GUARD_MS = 100
+
+/** The items list on screen: a bot of this Mac by name, or one on another Mac by host. */
+type ItemsTarget = { key: string; anchor: DOMRect; name: string; host?: RemoteBotHost }
 
 function findSession(workspaces: Workspace[], sessionId: string): BotSessionEntry | null {
     for (const workspace of workspaces) {
@@ -86,6 +94,16 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
     const [pending, setPending] = useState<{ sessionId: string; choice: number } | null>(null)
     const [revealed, setRevealed] = useState<string | null>(null)
     const revealTimer = useRef<number | null>(null)
+    const [itemsFor, setItemsFor] = useState<ItemsTarget | null>(null)
+    const itemsClosed = useRef<{ key: string; at: number; byPointer: boolean } | null>(null)
+    const lastPointerDown = useRef(0)
+    // registered before the list's own outside-press listener, so a close it makes can tell it came from a press
+    useEffect(() => {
+        const note = (): void => { lastPointerDown.current = Date.now() }
+        window.addEventListener('pointerdown', note, true)
+        return () => window.removeEventListener('pointerdown', note, true)
+    }, [])
+    const remoteItems = useRemoteBotItems(itemsFor?.host ? { hostId: itemsFor.host.hostId, name: itemsFor.name } : null)
 
     const shown = useMemo(() => sidebarBots(bots ?? [], hiddenBots), [bots, hiddenBots])
     const hiddenHere = (bots ?? []).filter((bot) => hiddenBots.includes(bot.name)).length
@@ -130,6 +148,38 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
             return result
         })
     }, [allWorkspaces, openRow, talkIn])
+
+    const toggleItems = useCallback((target: ItemsTarget, pressedAt: number | null = null) => {
+        const closed = itemsClosed.current
+        itemsClosed.current = null
+        if (closed?.byPointer && pressedAt !== null && closed.key === target.key && pressedAt >= closed.at && pressedAt - closed.at < TOGGLE_GUARD_MS) return
+        setItemsFor((current) => (current?.key === target.key ? null : target))
+    }, [])
+    const closeItems = useCallback(() => {
+        setItemsFor((current) => {
+            if (!current) return null
+            const at = Date.now()
+            itemsClosed.current = { key: current.key, at, byPointer: at - lastPointerDown.current < TOGGLE_GUARD_MS }
+            const selector = current.host ? `[data-sidebar-remote-bot="${CSS.escape(current.key)}"]` : `[data-sidebar-bot="${CSS.escape(current.key)}"]`
+            window.requestAnimationFrame(() => {
+                const at = sectionRef.current
+                ;(at?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-items-button]`) ?? at?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-row]`))?.focus()
+            })
+            return null
+        })
+    }, [])
+    const answerItem: BotAnswer = useCallback(async (item, text) => {
+        const target = itemsFor
+        if (!target?.host) return window.api.answerChecklistItem(item.checklistId, item.itemId, text, item.ask?.id ?? undefined)
+        const result = await window.api.answerRemoteBotItem(target.host.hostId, target.name, item.checklistId, item.itemId, text, item.ask?.id ?? null)
+        // answered there, or maybe: what that Mac now says decides — the count too
+        if (result.ok || result.unknown) {
+            remoteItems.reload()
+            reloadRemoteBots()
+        }
+        return result.ok ? result : { ok: false, message: result.message }
+    }, [itemsFor, remoteItems])
+    const rowAnchor = (selector: string): DOMRect | null => sectionRef.current?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-row]`)?.getBoundingClientRect() ?? null
 
     useEffect(() => {
         if (!pending) return
@@ -227,10 +277,9 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 onOpen={() => void openBot(bot.name)}
                                 problem={problem?.name === bot.name ? problem.text : null}
                                 needsYou={needsYouCount(items, bot.name)}
-                                onNeedsYou={() => {
-                                    const id = firstNeedsYouChecklist(checklists, bot.name)
-                                    if (id) requestShowChecklist(id)
-                                }}
+                                openItems={openItemCount(items, bot.name)}
+                                itemsOpen={itemsFor?.key === bot.name}
+                                onItems={(anchor, pressedAt) => toggleItems({ key: bot.name, anchor, name: bot.name }, pressedAt)}
                                 onContextMenu={(event) => {
                                     event.preventDefault()
                                     event.stopPropagation()
@@ -255,6 +304,8 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 opening={opening === key}
                                 revealed={revealed === key}
                                 onOpen={() => openRemoteBot(host, bot.name, here)}
+                                itemsOpen={itemsFor?.key === key}
+                                onItems={(anchor, pressedAt) => toggleItems({ key, anchor, name: bot.name, host }, pressedAt)}
                                 problem={problem?.name === key ? problem.text : null}
                                 fontSize={fontSize}
                             />
@@ -318,6 +369,10 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                     otherSessions={otherHomeSessions(menuBot, workspaces, showWorktrees).length}
                     onClose={() => setMenu(null)}
                     onWake={() => setWaking(menuBot.name)}
+                    onShowItems={() => {
+                        const anchor = rowAnchor(`[data-sidebar-bot="${CSS.escape(menuBot.name)}"]`)
+                        if (anchor) setItemsFor({ key: menuBot.name, anchor, name: menuBot.name })
+                    }}
                     onEndSession={() => {
                         if (menuOwn) onRemoveSession(menuOwn.workspace.id, menuOwn.session.id)
                     }}
@@ -327,6 +382,21 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                         setProblem(null)
                         void onHideBots([name], true).then((text) => setProblem(text ? { name, text } : null))
                     }}
+                />
+            )}
+            {itemsFor && (
+                <SidebarBotItems
+                    anchor={itemsFor.anchor}
+                    bot={itemsFor.name}
+                    host={itemsFor.host ? { host: itemsFor.host.host, hostName: itemsFor.host.hostName } : undefined}
+                    items={itemsFor.host ? remoteItems.list?.items ?? (remoteItems.list?.problem ? [] : null) : botItemsOf(checklists, itemsFor.name)}
+                    problem={itemsFor.host ? remoteItems.list?.problem ?? null : null}
+                    onAnswer={answerItem}
+                    onOpenChecklist={itemsFor.host ? undefined : (checklistId) => {
+                        closeItems()
+                        requestShowChecklist(checklistId)
+                    }}
+                    onClose={closeItems}
                 />
             )}
         </div>

@@ -8,13 +8,15 @@ interface ItemAskBoxProps {
     itemId: string
     ask: ChecklistItemAsk
     askedBy?: string
+    /** Where the answer goes; this Mac's checklist when not given (a bot on another Mac answers on that Mac). */
+    onAnswer?: (text: string) => Promise<{ ok: true } | { ok: false; message: string }>
 }
 
 /**
  * A needs_you item's question: the words, a button per quick reply, and a box for an answer in
  * the user's own words. Answering sends it to main, which moves the item back to working.
  */
-export function ItemAskBox({ checklistId, itemId, ask, askedBy }: ItemAskBoxProps) {
+export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer }: ItemAskBoxProps) {
     const [text, setText] = useState('')
     const [sending, setSending] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -22,7 +24,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy }: ItemAskBoxProp
     const answer = async (words: string): Promise<void> => {
         if (sending || !words.trim()) return
         setSending(true)
-        const result = await window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)
+        const result = onAnswer ? await onAnswer(words.trim()) : await window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)
         setSending(false)
         if (result.ok) setText('')
         else setError(result.message)

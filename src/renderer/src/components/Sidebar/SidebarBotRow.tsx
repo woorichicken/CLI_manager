@@ -17,7 +17,12 @@ interface SidebarBotRowProps {
     revealed: boolean
     onOpen: () => void
     needsYou: number
-    onNeedsYou: () => void
+    /** Its open items (planned · working · waiting · needs_you): the count shown when none waits on the person. */
+    openItems: number
+    /** Its items list is open: the count is drawn pressed. */
+    itemsOpen: boolean
+    /** The count's press: the bot's items list opens beside the row. */
+    onItems: (anchor: DOMRect, pressedAt: number | null) => void
     onContextMenu: (event: React.MouseEvent) => void
     /** Wake…'s one-line box under the row (from the right-click menu). */
     waking: boolean
@@ -46,11 +51,57 @@ export function BotState({ sessionId, opening }: { sessionId: string | null; ope
 }
 
 /**
+ * The count on a bot's row: amber while items wait on the person, grey with only open ones, none without. A press opens
+ * the bot's items list beside the row (decision 0027, 2026-12-20); the row's own press still talks to the bot.
+ */
+export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, where }: {
+    rowRef: React.RefObject<HTMLDivElement | null>
+    needsYou: number
+    openItems: number
+    pressed: boolean
+    /** `pressedAt`: when the pointer went down on it (Date.now), null from the keyboard. */
+    onPress: (anchor: DOMRect, pressedAt: number | null) => void
+    /** «on Mini» for a bot on another Mac. */
+    where?: string
+}): React.ReactElement | null {
+    const pressedAt = useRef<number | null>(null)
+    if (needsYou <= 0 && openItems <= 0) return null
+    const waiting = needsYou > 0
+    const label = waiting ? `${needsYou} waiting for you${where ? ` ${where}` : ''} — show items` : `${openItems} open item${openItems === 1 ? '' : 's'}${where ? ` ${where}` : ''} — show items`
+    return (
+        <button
+            type="button"
+            data-sidebar-bot-needs={waiting ? needsYou : undefined}
+            data-sidebar-bot-open-items={openItems}
+            data-sidebar-bot-items-button
+            aria-expanded={pressed}
+            aria-haspopup="dialog"
+            onPointerDown={() => { pressedAt.current = Date.now() }}
+            onClick={(event) => {
+                event.stopPropagation()
+                const row = rowRef.current ?? event.currentTarget
+                onPress(row.getBoundingClientRect(), event.detail > 0 ? pressedAt.current : null)
+                pressedAt.current = null
+            }}
+            onKeyDown={(event) => event.stopPropagation()}
+            title={label}
+            aria-label={label}
+            className={`shrink-0 min-w-[18px] h-[16px] px-1 rounded-full text-[10px] leading-[16px] text-center tabular-nums ${
+                waiting ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35' : 'bg-white/10 text-gray-400 hover:bg-white/20 hover:text-gray-200'
+            } ${pressed ? 'ring-1 ring-white/40' : ''}`}
+        >
+            {waiting ? needsYou : openItems}
+        </button>
+    )
+}
+
+/**
  * One bot in the sidebar's Bots section: a single row that is its session (2026-12-18 「봇 = 한 줄 대화」). A press shows
  * that session in Chat, opening it in the bot's home when the bot is asleep. Right-click for its menu. An amber count
- * says how many of its items wait on the person; a press on it opens the checklist with the first of them.
+ * says how many of its items wait on the person (grey: how many are open, none waiting); a press on it opens the bot's
+ * items list beside the row.
  */
-export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, onNeedsYou, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
+export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
@@ -110,21 +161,13 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                 <Bot size={16} className={sessionId ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
                 <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
                 <BotState sessionId={sessionId} opening={opening} />
-                {needsYou > 0 && (
-                    <button
-                        type="button"
-                        data-sidebar-bot-needs={needsYou}
-                        onClick={(event) => {
-                            event.stopPropagation()
-                            onNeedsYou()
-                        }}
-                        title={`${needsYou} waiting for you`}
-                        aria-label={`${needsYou} waiting for you`}
-                        className="shrink-0 min-w-[18px] h-[16px] px-1 rounded-full bg-amber-400/20 text-[10px] leading-[16px] text-amber-300 hover:bg-amber-400/35 tabular-nums"
-                    >
-                        {needsYou}
-                    </button>
-                )}
+                <BotItemsCount
+                    rowRef={rowRef}
+                    needsYou={needsYou}
+                    openItems={openItems}
+                    pressed={itemsOpen}
+                    onPress={onItems}
+                />
             </div>
             {waking && (
                 <div
