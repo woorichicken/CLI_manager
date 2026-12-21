@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
+import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
@@ -93,6 +94,13 @@ const api = {
         ipcRenderer.invoke('list-remote-tmux-sessions', host),
     getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionInfo>> => ipcRenderer.invoke('get-remote-session-states'),
     remoteRetryNow: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('remote-retry-now', sessionId),
+    getHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-get'),
+    retryHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-retry'),
+    onHostCatalog: (callback: (state: HostCatalogState) => void): (() => void) => {
+        const handler = (_: unknown, state: HostCatalogState): void => callback(state)
+        ipcRenderer.on('host-catalog-changed', handler)
+        return () => ipcRenderer.removeListener('host-catalog-changed', handler)
+    },
     remoteNetworkOnline: (): void => ipcRenderer.send('remote-network-online'),
     onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }) => void): (() => void) => {
         const handler = (_: unknown, data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }): void => callback(data)

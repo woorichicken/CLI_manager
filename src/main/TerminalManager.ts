@@ -668,14 +668,15 @@ export class TerminalManager {
     }
 
     /**
-     * A host's daemon's ptys, read through that host's one client (0024 slice 3b). Null when it does not answer, or when
+     * A host's daemon's ptys, read through that host's one client (0024 slice 3b). Throws when it does not answer; null when
      * its daemon is from before the `host-sessions` feature (it does not list the host's own ptys to another Mac).
      */
     async listRemoteDaemon(target: string): Promise<PtyDaemonTerminalInfo[] | null> {
         if (!this.remoteClientFactory) return null
         const client = this.remoteClient(target)
         const listed = await client.list()
-        return listed && client.features.includes('host-sessions') ? listed : null
+        if (listed === null) throw new Error(`the terminal daemon on ${target} did not answer`)
+        return client.features.includes('host-sessions') ? listed : null
     }
 
     /** Settings › Remote hosts «Sessions from other Macs»: on, the daemon is started now and kept connected. */
