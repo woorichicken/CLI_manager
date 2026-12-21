@@ -694,6 +694,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     broadcast(REMOTE_HOSTS_CHANNEL, hosts)
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
+    controlApiService.expireHostAiMarks()
 })
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
@@ -704,7 +705,9 @@ const remoteControlApi = new RemoteControlApi({
     sshBinary: remoteSshBinary,
     controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
     thisMac: os.hostname().replace(/\.local$/, ''),
-    liveDestinations: () => remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+    liveDestinations: () => controlApiServer.state().running
+        ? remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+        : []
 })
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
@@ -884,7 +887,6 @@ const controlApiService: ControlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
-    apiRunning: () => controlApiServer.state().running,
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
@@ -990,6 +992,7 @@ const hostSessions = new HostSessions({
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     list: (target) => terminalManager.listRemoteDaemon(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
+    expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, host) => {
         const input = {
@@ -3078,13 +3081,28 @@ app.whenReady().then(async () => {
         return true
     })
 
+    const sessionEditFailure = (sessionId: string, error: unknown): { error: string } => {
+        if (!(error instanceof ControlApiError)) throw error
+        const remote = sessionById(sessionId)?.remote
+        if (!remote?.hostOwned) return { error: error.message }
+        const label = hostSessionsHosts(remoteHostStore.list()).find(h => h.target === remote.host)?.name ?? remote.host
+        switch (error.code) {
+            case 'ssh_failed': return { error: `Could not reach ${label}. Check the SSH connection.` }
+            case 'remote_timeout': return { error: `${label} did not respond in time. Check the session there before retrying.` }
+            case 'remote_api_off': return { error: `Open CLI Manager and enable the Control API on ${label}.` }
+            case 'host_unavailable': return { error: `Enable ${label} in Settings → Remote hosts to edit this session.` }
+            case 'host_edit_failed': return { error: `${label} did not accept the change (HTTP ${error.status}).` }
+            case 'host_read_failed': return { error: `Could not verify the change on ${label}. Check the session there before retrying.` }
+            default: return { error: error.message }
+        }
+    }
+
     ipcMain.handle('rename-session', async (_, workspaceId: string, sessionId: string, newName: string) => {
         try {
             await controlApiService.renameSession(sessionId, newName, { workspaceId })
             return true
         } catch (error) {
-            if (error instanceof ControlApiError) return false
-            throw error
+            return sessionEditFailure(sessionId, error)
         }
     })
 
@@ -3172,8 +3190,7 @@ app.whenReady().then(async () => {
             const { role, tags } = await controlApiService.setSessionLabels(sessionId, change)
             return { role, tags }
         } catch (error) {
-            if (error instanceof ControlApiError) return null
-            throw error
+            return sessionEditFailure(sessionId, error)
         }
     })
 

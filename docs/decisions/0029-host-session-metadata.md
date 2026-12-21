@@ -26,16 +26,22 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
 
 - The daemon still decides which rows exist. On its ten-second poll, use one asynchronous Control
   API list per active host with live sessions. Accept only matching local-to-host records by
-  destination and ID. A failed or incomplete list leaves the last values in place. Only changed
+  destination and ID. Keep the last confirmed name, role and tags when the list is missing
+  or incomplete. Ignore a role unknown to this version and still take the other fields. Only changed
   rows reach the store and windows.
 - Forward a rename or a role/tag edit through [0005](0005-ai-control-api-local-http.md) to the
   enabled host. Read back the same ID after the host accepts the edit. Display its saved values,
   including normalization and cleared fields. Skip that ID in any list read overlapping the edit.
-  Reject a second hop. Never save an offline edit locally. A lost reply may mean the host saved it,
-  so the next poll reconciles the row.
+  Send edits for one session in order, including readback. An earlier failure leaves the next
+  edit free to proceed after checking the destination again. Reject a second hop. Explain a failed
+  edit in the window and never save it locally. A lost reply may mean the host saved it, so the
+  next poll reconciles the row.
 - [0006](0006-control-api-reaches-every-session.md) makes the AI mark visible to the person.
   Show a mark from either Mac. Keep the host's mark separate so a host release cannot cancel a
-  local wait and a local release cannot hide an AI still connected on the host.
+  local wait and a local release cannot hide an AI still connected on the host. Keep the time of
+  the last confirmation in memory. Clear unconfirmed host marks at startup, when a host is disabled
+  or removed, and on the first poll after 30 seconds without confirmation, even if the daemon
+  cannot answer. Only a fresh host record restores the mark.
 
 ## What stays local
 
@@ -47,12 +53,18 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
 
 ## Consequences
 
-Both Control APIs must be running for metadata sync. The host also needs an enabled CLI Manager
-entry on the viewer. Each edit costs two requests over ssh. The compact list omits memos and paths.
+The viewer needs an enabled CLI Manager host entry and SSH access to the host's Control API.
+The viewer's own listener only serves incoming calls. With that listener off, the app can still
+read and edit through SSH, but it reads the host credentials afresh for each request.
+
+Each host with live sessions costs one `ssh -W` request every ten seconds even when the window
+is in the background or the Bots section is hidden. Each edit costs two requests over SSH.
+The compact list omits memos and paths.
 Older hosts ignore the view parameter and return full session records. The viewer uses only the
 listed fields. No daemon restart or protocol change is needed.
 
-T481 exercises two Electron apps and a fake ssh connection. T590 covers a stale read and a disabled host.
+T481 exercises two Electron apps, SSH failures and each API switch. T590 covers stale reads,
+sequential edits, unfamiliar roles and host mark expiry. T691 counts bot list requests separately.
 
 ## Reversal
 

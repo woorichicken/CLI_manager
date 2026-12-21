@@ -11,7 +11,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
-import { applyHostMetadata, hostSessionsHosts, isHostMetadata, type HostMetadata, type HostSessionsHost } from './HostSessions'
+import { applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
@@ -604,7 +604,6 @@ export interface ControlApiDeps {
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     remoteInputRefusal?: (sessionId: string) => string | null
-    apiRunning?: () => boolean
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
@@ -1671,17 +1670,18 @@ export class ControlApiService {
     }
 
     private readonly metadataReads = new Map<string, Set<string>>()
-    private readonly metadataWrites = new Set<string>()
+    private readonly metadataWrites = new Map<string, Promise<ApiSession>>()
+    private readonly hostAiSeen = new Map<string, number>()
+    private checkedStoredHostMarks = false
 
     private metadataHost(target: string): HostSessionsHost | undefined {
-        if (!this.deps.apiRunning?.()) return undefined
         return hostSessionsHosts(this.deps.remoteHosts?.() ?? []).find(host => host.target === target)
     }
 
     async refreshHostMetadata(target: string): Promise<void> {
         const host = this.metadataHost(target)
         if (!host || this.metadataReads.has(target)) return
-        const skip = new Set(this.metadataWrites)
+        const skip = new Set(this.metadataWrites.keys())
         this.metadataReads.set(target, skip)
         try {
             const response = await this.forwardToHost(host.hostId, {
@@ -1697,15 +1697,41 @@ export class ControlApiService {
         }
     }
 
-    private mergeHostMetadata(target: string, rows: HostMetadata[]): void {
+    private mergeHostMetadata(target: string, rows: IncomingHostMetadata[]): void {
         const byId = new Map(rows.map(row => [row.id, row]))
+        const now = Date.now()
+        this.updateHostRows(session => {
+            if (session.remote?.host !== target) return false
+            const row = byId.get(session.id)
+            if (!row) return false
+            if (row.aiControlled) this.hostAiSeen.set(session.id, now)
+            else this.hostAiSeen.delete(session.id)
+            return applyHostMetadata(session, row)
+        })
+    }
+
+    expireHostAiMarks(now = Date.now()): void {
+        if (this.checkedStoredHostMarks && !this.hostAiSeen.size) return
+        this.checkedStoredHostMarks = true
+        const enabled = new Set(hostSessionsHosts(this.deps.remoteHosts?.() ?? []).map(host => host.target))
+        for (const [id, seen] of this.hostAiSeen) {
+            if (now - seen >= HOST_AI_MAX_AGE_MS) this.hostAiSeen.delete(id)
+        }
+        this.updateHostRows(session => {
+            if (!session.hostAiControl) return false
+            if (this.hostAiSeen.has(session.id) && session.remote && enabled.has(session.remote.host)) return false
+            this.hostAiSeen.delete(session.id)
+            delete session.hostAiControl
+            return true
+        })
+    }
+
+    private updateHostRows(update: (session: TerminalSession) => boolean): void {
         const workspaces = this.workspaces()
         const updates: ControlApiSessionEvent[] = []
         for (const workspace of workspaces) {
             for (const session of workspace.sessions) {
-                if (!session.remote?.hostOwned || session.remote.host !== target) continue
-                const row = byId.get(session.id)
-                if (!row || !applyHostMetadata(session, row)) continue
+                if (!session.remote?.hostOwned || !update(session)) continue
                 updates.push({ type: 'updated', workspaceId: workspace.id, sessionId: session.id, session: { ...session } })
             }
         }
@@ -1716,33 +1742,43 @@ export class ControlApiService {
 
     private async editHostSession(sessionId: string, target: string, action: 'rename' | 'labels', change: object, forwarded: boolean): Promise<ApiSession> {
         const host = this.metadataHost(target)
-        if (!host) throw new ControlApiError(409, 'host_unavailable', 'Enable the Control API and the remote CLI Manager host to edit this session.')
-        if (this.metadataWrites.has(sessionId)) throw new ControlApiError(409, 'edit_pending', 'Another edit to this session is in progress.')
-        const path = '/v1/sessions/' + encodeURIComponent(sessionId)
-        this.metadataWrites.add(sessionId)
-        this.metadataReads.get(target)?.add(sessionId)
-        try {
+        if (!host) throw new ControlApiError(409, 'host_unavailable', 'Enable the remote CLI Manager host to edit this session.')
+        if (forwarded) throw new ControlApiError(403, 'forwarded_call', 'A forwarded edit cannot be sent to another Mac.')
+        const save = async (): Promise<ApiSession> => {
+            const current = this.requireSession(sessionId).session.remote
+            if (!current?.hostOwned || current.host !== target || this.metadataHost(target)?.hostId !== host.hostId) {
+                throw new ControlApiError(409, 'host_changed', 'The host changed before the edit.')
+            }
+            const path = '/v1/sessions/' + encodeURIComponent(sessionId)
             const response = await this.forwardToHost(host.hostId, {
                 method: 'POST', path: path + '/' + action, body: Buffer.from(JSON.stringify(change)),
-                contentType: 'application/json', client: 'host-sessions', forwarded
+                contentType: 'application/json', client: 'host-sessions'
             })
             if (response.status !== 200) throw new ControlApiError(response.status >= 400 ? response.status : 502, 'host_edit_failed', 'The host did not confirm the edit.')
             if (this.metadataHost(target)?.hostId !== host.hostId) throw new ControlApiError(409, 'host_changed', 'The host changed during the edit.')
-            const read = await this.forwardToHost(host.hostId, { method: 'GET', path, client: 'host-sessions' })
             const unverified = new ControlApiError(502, 'host_read_failed', 'Could not verify the session after the edit. Check the host before retrying.')
             let row: unknown
             try {
+                const read = await this.forwardToHost(host.hostId, { method: 'GET', path, client: 'host-sessions' })
+                if (read.status !== 200) throw unverified
                 row = JSON.parse(read.body.toString())
             } catch {
                 throw unverified
             }
             const { remote } = this.requireSession(sessionId).session
-            if (read.status !== 200 || !isHostMetadata(row) || row.id !== sessionId) throw unverified
+            if (!isHostMetadata(row) || row.id !== sessionId) throw unverified
             if (!remote?.hostOwned || remote.host !== target || this.metadataHost(target)?.hostId !== host.hostId) throw unverified
             this.mergeHostMetadata(target, [row])
             return this.getSession(sessionId)
+        }
+        this.metadataReads.get(target)?.add(sessionId)
+        const previous = this.metadataWrites.get(sessionId)
+        const pending = previous ? previous.then(save, save) : save()
+        this.metadataWrites.set(sessionId, pending)
+        try {
+            return await pending
         } finally {
-            this.metadataWrites.delete(sessionId)
+            if (this.metadataWrites.get(sessionId) === pending) this.metadataWrites.delete(sessionId)
         }
     }
 

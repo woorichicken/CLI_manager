@@ -263,49 +263,122 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(calls.length).toBe(before)
     })
 
-    test('a late list cannot undo a confirmed edit or touch a different host, and a disabled entry stops edits', async () => {
+    function metadataService(sessions: object[], remoteApi: NonNullable<ControlApiDeps['remoteApi']>) {
         const host = { id: 'h', name: 'Mini', target: 'mini', enabled: true, runsCliManager: true, createdAt: 1 }
-        const remote = { host: host.target, hostOwned: true, via: 'daemon' }
-        const original = { id: 's1', name: 'Old', role: null, tags: [], remote: null, aiControlled: false, controlledBy: '', connectedAt: '' }
-        const sessions = [
-            { id: 's1', name: original.name, remote, memo: 'local note' },
-            { id: 's2', name: 'Other', remote: { ...remote, host: 'elsewhere' } }
-        ]
-        let workspaces = [{ id: 'ws', sessions }]
-        const requests: string[] = []
         const notifications: unknown[] = []
-        const delayed = Promise.withResolvers<void>()
+        let workspaces = [{ id: 'ws', sessions }]
         const service = new ControlApiService({
             store: {
-                get: () => structuredClone(workspaces),
+                get: (key: string) => key === 'workspaces' ? structuredClone(workspaces) : undefined,
                 set: (_key: string, next: typeof workspaces) => { workspaces = next }
             },
             terminals: { events: new EventEmitter(), hasTerminal: () => false },
             mirror: new Proxy({}, { get: () => () => false }),
             hookStatus: () => null,
             broadcast: (_channel: string, event: unknown) => notifications.push(event),
-            apiRunning: () => true,
             remoteHosts: () => [host],
-            remoteApi: async (_target: string, _name: string, request: RemoteApiRequest) => {
-                requests.push(request.method + ' ' + request.path)
-                const list = request.path.includes('?')
-                if (list) await delayed.promise
-                const body = list ? [original, { ...original, id: 's2' }] : { ...original, name: 'Saved by host' }
-                return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(body)) }
-            }
+            remoteApi
         } as unknown as ControlApiDeps)
+        return { host, service, notifications, stored: () => workspaces[0].sessions }
+    }
+
+    const remote = { host: 'mini', hostOwned: true, via: 'daemon' }
+
+    test('a late list cannot undo a confirmed edit or touch a different host, and a disabled entry stops edits', async () => {
+        const original = { id: 's1', name: 'Old', role: null, tags: [], remote: null, aiControlled: false, controlledBy: '', connectedAt: '' }
+        const sessions = [
+            { id: 's1', name: original.name, remote, memo: 'local note' },
+            { id: 's2', name: 'Other', remote: { ...remote, host: 'elsewhere' } }
+        ]
+        const requests: string[] = []
+        const delayed = Promise.withResolvers<void>()
+        const { service, host, stored, notifications } = metadataService(sessions, async (_target, _name, request) => {
+            requests.push(request.method + ' ' + request.path)
+            const list = request.path.includes('?')
+            if (list) await delayed.promise
+            const body = list ? [original, { ...original, id: 's2' }] : { ...original, name: 'Saved by host' }
+            return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(body)) }
+        })
         const poll = service.refreshHostMetadata(host.target)
         await service.refreshHostMetadata(host.target)
         const saved = await service.renameSession('s1', 'Requested')
         expect(saved.name).toBe('Saved by host')
         delayed.resolve()
         await poll
-        expect(workspaces[0].sessions).toEqual([{ ...sessions[0], name: saved.name }, sessions[1]])
+        expect(stored()).toEqual([{ ...sessions[0], name: saved.name }, sessions[1]])
         expect(notifications).toHaveLength(1)
         host.enabled = false
         await expect(service.renameSession('s1', 'Unconfirmed')).rejects.toMatchObject({ code: 'host_unavailable' })
         expect(requests).toEqual(['GET /v1/sessions?scope=all&view=host-metadata', 'POST /v1/sessions/s1/rename', 'GET /v1/sessions/s1'])
-        expect(workspaces[0].sessions[0].name).toBe(saved.name)
+        expect(stored()[0]).toMatchObject({ name: saved.name })
+    })
+
+    test('edits on one session wait for readback, even if the preceding request fails', async () => {
+        const row = { id: 's1', name: 'Before', role: null, tags: [], remote: null, aiControlled: false, controlledBy: '', connectedAt: '' }
+        const sessions = [{ id: 's1', name: row.name, remote }]
+        const requests: string[] = []
+        const read = Promise.withResolvers<void>()
+        const resume = Promise.withResolvers<void>()
+        const { service } = metadataService(sessions, async (_target, _name, request) => {
+            requests.push(request.method + ' ' + request.path)
+            if (request.method === 'POST') {
+                const change = JSON.parse(request.body!.toString())
+                if (change.name === 'Rejected') return { status: 409, headers: {}, body: Buffer.alloc(0) }
+                Object.assign(row, change)
+            } else {
+                read.resolve()
+                await resume.promise
+            }
+            return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(row)) }
+        })
+        const first = service.renameSession(row.id, 'After')
+        const second = service.setSessionLabels(row.id, { tags: ['next'] })
+        const results = Promise.all([first, second])
+        await read.promise
+        expect(requests).toEqual(['POST /v1/sessions/s1/rename', 'GET /v1/sessions/s1'])
+        resume.resolve()
+        const [renamed, labeled] = await results
+        expect(renamed).toMatchObject({ name: 'After', tags: [] })
+        expect(labeled).toMatchObject({ name: 'After', tags: ['next'] })
+        expect(requests.slice(2)).toEqual(['POST /v1/sessions/s1/labels', 'GET /v1/sessions/s1'])
+        const failed = service.renameSession(row.id, 'Rejected')
+        const next = service.setSessionLabels(row.id, { role: 'watch' })
+        await expect(failed).rejects.toMatchObject({ code: 'host_edit_failed' })
+        expect(await next).toMatchObject({ name: 'After', role: 'watch', tags: ['next'] })
+    })
+
+    test('host AI marks need fresh confirmation after restart, offline time or disabling the host', async () => {
+        const mark = { client: 'host', since: 1 }
+        const row = { id: 's1', name: 'Updated', role: 'future-role', tags: ['fresh'], remote: null, aiControlled: true, controlledBy: mark.client, connectedAt: new Date(mark.since).toISOString() }
+        const sessions = [
+            { id: 's1', name: 'Old', role: 'work', remote, hostAiControl: mark },
+            { id: 's2', name: 'Local AI', remote, hostAiControl: mark, aiControl: { client: 'viewer', since: 2 } }
+        ]
+        let online = true
+        const { service, host, stored } = metadataService(sessions, async () => {
+            if (!online) throw new RemoteApiError(502, 'ssh_failed', 'Offline')
+            return { status: 200, headers: {}, body: Buffer.from(JSON.stringify([row, { ...row, id: 's2' }])) }
+        })
+        const aiIds = () => service.listSessions().map(session => session.id).sort()
+        service.expireHostAiMarks()
+        expect(aiIds()).toEqual(['s2'])
+        await service.refreshHostMetadata(host.target)
+        expect(service.getSession('s1')).toMatchObject({ name: 'Updated', role: null, tags: ['fresh'], aiControlled: true })
+        online = false
+        await service.refreshHostMetadata(host.target)
+        service.expireHostAiMarks(Date.now() + 10_000)
+        expect(aiIds()).toEqual(['s1', 's2'])
+        service.expireHostAiMarks(Date.now() + 30_000)
+        expect(aiIds()).toEqual(['s2'])
+        expect(service.getSession('s2').controlledBy).toBe('viewer')
+        expect(service.getSession('s1')).toMatchObject({ name: 'Updated', tags: ['fresh'], aiControlled: false })
+        online = true
+        await service.refreshHostMetadata(host.target)
+        expect(aiIds()).toEqual(['s1', 's2'])
+        host.enabled = false
+        service.expireHostAiMarks()
+        expect(aiIds()).toEqual(['s2'])
+        expect(stored().every(session => !('hostAiControl' in session))).toBe(true)
     })
 
     test('GET through ssh -W: the host sees its own Host, the token, a client name — and the token is in no argv or log', async () => {

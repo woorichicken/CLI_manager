@@ -113,7 +113,7 @@ const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
-const SESSION_LINK_NOTICE_MS = 4000
+const SESSION_NOTICE_MS = 4000
 /** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
 const NO_SESSION_TABS: SessionTabEntry[] = []
 /** How long to keep trying to focus a terminal that is still being shown. */
@@ -181,7 +181,7 @@ function App() {
     }, [headerCompact])
 
     // What went wrong with the last session link clicked (closed or ambiguous session)
-    const [sessionLinkNotice, setSessionLinkNotice] = useState<string | null>(null)
+    const [sessionNotice, setSessionNotice] = useState<string | null>(null)
 
     // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. ⌘⇧L opens it
     // around the session on screen, as does the main header's Related button (decision 0017 — the Related dialog moved in there).
@@ -913,7 +913,7 @@ function App() {
     // One is shown the way a sidebar click shows it; several open side by side in split view.
     const showSessions = (refs: string[]) => {
         const resolution = resolveSessionLink(refs.map(ref => ref.toLowerCase()), workspaces)
-        setSessionLinkNotice(describeSessionLinkProblems(resolution))
+        setSessionNotice(describeSessionLinkProblems(resolution))
 
         const linked = resolution.sessions
         if (linked.length === 1) {
@@ -1124,10 +1124,10 @@ function App() {
     }
 
     useEffect(() => {
-        if (!sessionLinkNotice) return
-        const timer = setTimeout(() => setSessionLinkNotice(null), SESSION_LINK_NOTICE_MS)
+        if (!sessionNotice) return
+        const timer = setTimeout(() => setSessionNotice(null), SESSION_NOTICE_MS)
         return () => clearTimeout(timer)
-    }, [sessionLinkNotice])
+    }, [sessionNotice])
 
     const activeLiveSession = activeSession
         ? workspaces.find(w => w.id === activeWorkspace?.id)?.sessions.find(s => s.id === activeSession.id)
@@ -1528,8 +1528,12 @@ function App() {
         })
     }
 
-    const handleRenameSession = (workspaceId: string, sessionId: string, newName: string): Promise<boolean> =>
-        window.api.renameSession(workspaceId, sessionId, newName)
+    const handleRenameSession = useCallback(async (workspaceId: string, sessionId: string, newName: string): Promise<boolean> => {
+        const result = await window.api.renameSession(workspaceId, sessionId, newName)
+        if (result === true) return true
+        setSessionNotice(result.error)
+        return false
+    }, [])
 
     // A session renamed from outside the sidebar (the thread panel's name, b808043e): found by id.
     const workspacesForRename = useRef(workspaces)
@@ -1537,8 +1541,8 @@ function App() {
     const renameSessionById = useCallback(async (sessionId: string, newName: string): Promise<boolean> => {
         const owner = workspacesForRename.current.find(w => w.sessions.some(s => s.id === sessionId))
         if (!owner) return false
-        return window.api.renameSession(owner.id, sessionId, newName)
-    }, [])
+        return handleRenameSession(owner.id, sessionId, newName)
+    }, [handleRenameSession])
 
     // Debounce timers for reorder IPC saves
     // Prevents rapid electron-store writes during drag (onReorder fires every pointer move)
@@ -1639,8 +1643,14 @@ function App() {
 
     const labelSessions = useMemo(() => workspaces.flatMap(w => w.sessions), [workspaces])
     // Role and tags beside the name (decision 0015). The store answers with what it kept (normalized).
-    const handleSetSessionLabels = async (sessionId: string, change: { role?: SessionWorkRole | null; tags?: string[] }): Promise<boolean> => {
-        return (await window.api.setSessionLabels(sessionId, change)) !== null
+    const saveSessionLabels = async (sessionId: string, change: { role?: SessionWorkRole | null; tags?: string[] }): Promise<string | null> => {
+        const result = await window.api.setSessionLabels(sessionId, change)
+        return 'error' in result ? result.error : null
+    }
+    const handleSetSessionLabels = async (...args: Parameters<typeof saveSessionLabels>): Promise<boolean> => {
+        const error = await saveSessionLabels(...args)
+        if (error) setSessionNotice(error)
+        return !error
     }
 
     // Folder handlers
@@ -2331,7 +2341,7 @@ function App() {
             )}
 
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
-            <SessionLabelsHost sessions={labelSessions} onSave={handleSetSessionLabels} />
+            <SessionLabelsHost sessions={labelSessions} onSave={saveSessionLabels} />
             {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
             <PageSessionMenuHost
                 workspaces={workspaces}
@@ -3149,12 +3159,13 @@ function App() {
                                 )}
                             </div>
                         )}
-                        {sessionLinkNotice && (
+                        {sessionNotice && (
                             <div
+                                role="alert"
                                 data-testid="session-link-notice"
                                 className="absolute left-1/2 -translate-x-1/2 bottom-4 z-50 max-w-[80%] px-3 py-1.5 rounded border border-white/10 bg-[#1e1e20] shadow-xl text-xs text-amber-200 pointer-events-none"
                             >
-                                {sessionLinkNotice}
+                                {sessionNotice}
                             </div>
                         )}
                     </div>

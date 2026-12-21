@@ -90,7 +90,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         const pidFile = path.join(mini.userDataDir, 'pty-daemon', 'daemon.pid')
         await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
         pids.push(Number(fs.readFileSync(pidFile, 'utf8').split('\n')[0]))
-        const miniCall = await controlApi(miniApi)
+        let miniCall = await controlApi(miniApi)
         const miniTail = async (id: string): Promise<string> => (await miniCall('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
 
         // ① the Mini's Control API opens a session (as a session running on the Mini does): it runs in the Mini's daemon
@@ -116,7 +116,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         apps.push(mac)
         // two windows of different sizes: the MacBook's view never resizes the Mini's pty
         await resizeMainWindow(mac.app, 1500, 900)
-        const macCall = await controlApi(macApi)
+        let macCall = await controlApi(macApi)
         const macTail = async (sid: string): Promise<string> => (await macCall('GET', `/v1/sessions/${sid}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
 
         // ② the MacBook shows it: same id, the Mini's name, in the host's folder, without claiming local AI control
@@ -175,7 +175,50 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini-host\n')
         expect((await macCall('POST', route + '/rename', { name: 'Offline edit' })).status).toBeGreaterThanOrEqual(400)
         expect((await macCall('GET', route)).json.name).toBe(fromSidebar)
+
+        const offlineName = await editName()
+        await offlineName.fill('Offline rename')
+        await offlineName.press('Enter')
+        const unreachable = 'Could not reach Mini.'
+        await expect.soft(mac.page.getByRole('alert').filter({ hasText: unreachable })).toBeVisible()
+        await expect(row).toContainText(fromSidebar)
+        await row.click({ button: 'right' })
+        await mac.page.getByTestId('session-menu-edit-tags').click()
+        const labels = mac.page.locator('[data-session-labels-dialog]')
+        await labels.locator('[data-labels-role="work"]').click()
+        await labels.locator('[data-labels-tag-input]').fill('offline')
+        await labels.locator('[data-labels-save]').click()
+        await expect(labels.getByRole('alert').filter({ hasText: unreachable })).toBeVisible()
+        await mac.page.keyboard.press('Escape')
+        await expect(labels).toHaveCount(0)
+        for (const call of [macCall, miniCall]) {
+            expect((await call('GET', route)).json).toMatchObject({ name: fromSidebar, role: null, tags: [] })
+        }
         fs.unlinkSync(path.join(box.root, 'fail-hosts'))
+
+        const setApi = async (app: LaunchResult, enabled: boolean) => {
+            const state = await app.page.evaluate(enabled => window.api.setControlApi({ enabled, port: 0, aiFolderName: '' }), enabled)
+            expect(state.running).toBe(enabled)
+        }
+        await setApi(mini, false)
+        const apiOff = await editName()
+        await apiOff.fill('Host API is off')
+        await apiOff.press('Enter')
+        await expect(mac.page.getByRole('alert').filter({ hasText: 'enable the Control API on Mini' })).toBeVisible()
+        await expect(row).toContainText(fromSidebar)
+        await setApi(mini, true)
+        miniCall = await controlApi(miniApi)
+
+        await setApi(mac, false)
+        expect((await miniCall('POST', route + '/rename', { name: 'Viewer API off' })).status).toBe(200)
+        await expect(row).toContainText('Viewer API off', { timeout: 8000 })
+        const withoutApi = await editName()
+        await withoutApi.fill('SSH from the viewer')
+        await withoutApi.press('Enter')
+        await expect(row).toContainText('SSH from the viewer')
+        expect((await miniCall('GET', route)).json.name).toBe('SSH from the viewer')
+        await setApi(mac, true)
+        macCall = await controlApi(macApi)
 
         // ③ read and type: the Mini's shell gets the MacBook's line
         await expect.poll(() => macTail(id), { timeout: 15_000 }).toContain(`MINI-PID=${shellPid}`)
