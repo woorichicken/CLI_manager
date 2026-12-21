@@ -684,6 +684,14 @@ Changing the folder setting does not restart the server (waits in flight would b
 All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels the session owner
 (default `api`; MCP calls default to `mcp`). Errors: `{ "error": { "code", "message" } }`.
 
+Set `refuseDraft: true` to leave an existing draft untouched. The check defaults to off and
+`force: true` skips it. When a draft blocks input, the response depends on the route.
+
+- `POST /v1/sessions/:id/input` (`text`) returns `409 input_busy`.
+- `POST /v1/sessions` (`prompt`) returns HTTP 200 with the newly opened `session`, `promptSent: false`
+  and `promptRefused: { status: 409, code: "input_busy", message }`. The session stays open.
+  Use `session.id` to send the prompt once the draft is clear.
+
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
 | GET | `/v1/health` | | `{ ok, app, version }` |
@@ -691,7 +699,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
-| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
+| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptRefused?, note? }` |
 | GET | `/v1/sessions/:id` | | session |
 | GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled, claudeAccount, addedBy, runsCliManager }] }` — Settings › Remote hosts, no ssh run. `addedBy`: `api` or `user`. `runsCliManager`: new sessions there live in its CLI Manager (decision 0024), not its tmux |
 | POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |

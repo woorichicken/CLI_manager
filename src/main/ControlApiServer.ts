@@ -422,6 +422,7 @@ export class ControlApiServer {
                     command: optionalString(body, 'command'),
                     name: optionalString(body, 'name'),
                     prompt: optionalString(body, 'prompt'),
+                    refuseDraft: optionalBoolean(body, 'refuseDraft') && !optionalBoolean(body, 'force'),
                     focus: optionalBoolean(body, 'focus'),
                     folder: optionalString(body, 'folder'),
                     sessionFolder: optionalString(body, 'sessionFolder'),
@@ -503,6 +504,7 @@ export class ControlApiServer {
                     submit: optionalBoolean(body, 'submit'),
                     keys: keys as string[] | undefined,
                     force: optionalBoolean(body, 'force'),
+                    refuseDraft: optionalBoolean(body, 'refuseDraft'),
                     client,
                     caller
                 })

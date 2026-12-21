@@ -16,6 +16,7 @@ import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { newSessionOpensInChat } from '../shared/agentCommand'
+import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import type { LoopTypeResult } from './CronService'
@@ -383,6 +384,7 @@ export interface OpenSessionInput {
     name?: string
     focus?: boolean
     prompt?: string
+    refuseDraft?: boolean
     folder?: string
     sessionFolder?: string
     ephemeral?: boolean
@@ -417,7 +419,7 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** Set only with promptGuard: the refusal that kept the first message from being typed. */
+    /** When promptGuard or refuseDraft blocks the first prompt, the session stays open. */
     promptRefused?: { status: number; code: string; message: string }
 }
 
@@ -428,7 +430,7 @@ export interface SendInputInput {
     force?: boolean
     client?: string
     caller?: string
-    /** Internal (bots): refuse with 409 input_busy while the input box holds text — the Chat's and notices' rule. */
+    /** Refuse text with 409 input_busy while the input box holds a draft, unless forced. */
     refuseDraft?: boolean
     requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
@@ -1237,9 +1239,14 @@ export class ControlApiService {
                 let submitted = false
                 let refused: string | undefined
                 try {
-                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, caller, ...(input.promptGuard ?? {}), ...(input.bot ? { botPreamble: true } : {}) })
+                    submitted = await this.typeAndSubmit(session.id, {
+                        text: input.prompt, submit: true, caller,
+                        refuseDraft: input.refuseDraft,
+                        ...input.promptGuard,
+                        ...(input.bot ? { botPreamble: true } : {})
+                    })
                 } catch (error) {
-                    if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
+                    if (!(input.promptGuard || input.refuseDraft) || !(error instanceof ControlApiError)) throw error
                     refused = `${error.code}: ${error.message}`
                     result.promptRefused = { status: error.status, code: error.code, message: error.message }
                 }
@@ -1500,8 +1507,10 @@ export class ControlApiService {
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
     private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
         if (input.refuseDraft) {
-            const box = this.promptBox(sessionId, agent)
-            const tool = agent ?? this.findSession(sessionId)?.session.cliToolName
+            const session = this.findSession(sessionId)?.session
+            const tool = agent ?? session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
+                ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
+            const box = this.promptBox(sessionId, tool)
             if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
                 throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
             }
