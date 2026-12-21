@@ -1,3 +1,4 @@
+import os from 'os'
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
@@ -3113,7 +3114,7 @@ export class ControlApiService {
                     from: session.fromOtherMac?.from ?? null,
                     state: this.stateOf(session.id, DEFAULT_QUIET_MS),
                     awaitingInput: this.deps.mirror.showsAwaitingInput(session.id) || hook?.awaitingInput === true,
-                    lastLine: summary.text ? maskWords(summary.text) : '',
+                    lastLine: summary.text ? maskSecretLines([summary.text], { joinLines: false, homeDir: os.homedir(), username: os.userInfo().username }).lines[0] ?? '' : '',
                     lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
                     bot: session.bot ?? null
                 }

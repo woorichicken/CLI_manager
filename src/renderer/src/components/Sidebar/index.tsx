@@ -28,6 +28,7 @@ import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/
 import { useBots } from '../../hooks/useBots'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { SidebarBots } from './SidebarBots'
+import { SidebarHostCatalog } from './SidebarHostCatalog'
 import { remoteBotKey } from '../../../../shared/remoteBots'
 import { remoteBotOfSession, useRemoteBots, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
@@ -1961,6 +1962,8 @@ export function Sidebar({
                     </Reorder.Group>
                 </div>
                 )}
+
+                <SidebarHostCatalog fontSize={fontSize} />
 
                 {botsSectionOn && onHideBots && (
                     <SidebarBots

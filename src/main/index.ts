@@ -857,6 +857,11 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         return
     }
 }
+/** Why input meant for a remote session must not go now: its host does not answer (0030), or its pipe is down. */
+const remoteRefusal = (sessionId: string): string | null => {
+    const remote = sessionById(sessionId)?.remote
+    return (remote ? hostCatalog.inputRefusal(remote.host) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+}
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -889,7 +894,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
-    remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
+    remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
@@ -1033,7 +1038,8 @@ const hostCatalog = new HostCatalog({
         const answer = await remoteControlApi.forward(host.target, host.name, { method: 'GET', path: requestPath, client })
         return { status: answer.status, body: answer.body }
     },
-    visible: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized(),
+    // the headless test window is never shown: it counts as showing
+    visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     hereIds: () => new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id))),
     dismissed: (target) => hostSessions.settings().dismissed[target] ?? [],
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
@@ -1390,7 +1396,7 @@ const conversationService: ConversationService = new ConversationService({
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
-    inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
+    inputRefusal: (id) => remoteRefusal(id),
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote
         return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined

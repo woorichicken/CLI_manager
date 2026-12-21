@@ -1,6 +1,8 @@
 import { Server } from 'lucide-react'
 import { remoteHostLabel, type RemoteConnectionState } from '../../../shared/remoteSession'
 import { useRemoteSessionState } from '../hooks/useRemoteSessionStates'
+import { useHostReach } from '../hooks/useHostCatalog'
+import { asOfWords, cannotReachWords } from '../../../shared/hostCatalog'
 
 interface RemoteHostMarkProps {
     host: string
@@ -33,6 +35,8 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; icon: string; dot
 export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false }: RemoteHostMarkProps) {
     const label = remoteHostLabel(host)
     const state = useRemoteSessionState(sessionId)
+    const reach = useHostReach(host)
+    if (reach?.unreachable) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} />
     const look = STATE_LOOK[state ?? 'connected']
     const title = `Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
     if (iconOnly) {
@@ -60,6 +64,42 @@ export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly
         >
             {look.dot && <span aria-hidden className={`w-1.5 h-1.5 rounded-full shrink-0 ${look.dot}`} />}
             {label}
+        </span>
+    )
+}
+
+/** A host that answers neither on its daemon nor on its API (decision 0030): grey, «as of» its last answer. */
+function UnreachableHostMark({ hostName, asOf, target, compact, iconOnly }: { hostName: string; asOf: number | null; target: string; compact: boolean; iconOnly: boolean }) {
+    const words = cannotReachWords(hostName, asOf)
+    if (iconOnly) {
+        return (
+            <span
+                data-session-host={target}
+                data-remote-state="unreachable"
+                data-host-unreachable="true"
+                data-icon-only="true"
+                role="img"
+                aria-label={words}
+                title={words}
+                className="relative shrink-0 inline-flex items-center justify-center w-4 h-4 text-gray-500"
+            >
+                <Server size={12} aria-hidden />
+                <span aria-hidden className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-gray-400" />
+            </span>
+        )
+    }
+    return (
+        <span
+            data-session-host={target}
+            data-remote-state="unreachable"
+            data-host-unreachable="true"
+            title={`${words} — its sessions are shown as they were then, read only`}
+            aria-label={words}
+            className={`shrink-0 max-w-[96px] truncate rounded border border-dashed border-gray-500/50 bg-gray-500/10 text-gray-400 inline-flex items-center gap-1 ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
+        >
+            <span aria-hidden className="w-1.5 h-1.5 rounded-full shrink-0 border border-gray-400" />
+            <span className="truncate">{remoteHostLabel(hostName)}</span>
+            <span className="sr-only">{asOf !== null ? ` · as of ${asOfWords(asOf)}` : ' · offline'}</span>
         </span>
     )
 }

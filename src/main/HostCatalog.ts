@@ -3,6 +3,7 @@ import path from 'path'
 import { maskSecretLines } from './maskSecrets'
 import {
     HOST_CATALOG_POLL_MS,
+    cannotReachWords,
     catalogOnlyRows,
     hostUnreachable,
     readHostCatalogCopy,
@@ -207,6 +208,13 @@ export class HostCatalog {
                 }
             })
         }
+    }
+
+    /** Why typing into a session on this host must wait (decision 0030), or null while it answers. */
+    inputRefusal(target: string): string | null {
+        const host = this.state().hosts.find((h) => h.target === target)
+        if (!host?.unreachable) return null
+        return `${cannotReachWords(host.name, host.asOf)}. The session runs there; this Mac shows its last screen, read only — try again once ${host.name} answers.`
     }
 
     /** Sends the state when it differs from the last sent (sessions here or dismissals may have changed too). */

@@ -19,6 +19,7 @@ import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
 import { useRemoteBotOf } from '../../hooks/useRemoteBots'
+import { useHostReach } from '../../hooks/useHostCatalog'
 
 // Session status colors (claude-squad 방식)
 const SESSION_STATUS_COLORS: Record<SessionStatus, string> = {
@@ -293,6 +294,7 @@ export function SessionItem({
     treeGuide
 }: SessionItemProps) {
     const remoteBot = useRemoteBotOf(session)
+    const hostReach = useHostReach(session.remote?.host)
     const nameAtEditStart = useRef<string | null>(null)
     const [previewLines, setPreviewLines] = useState<string[] | null>(null)
     const [showPreview, setShowPreview] = useState(false)
@@ -621,7 +623,11 @@ export function SessionItem({
                             })
                         }
                     }}
-                    className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
+                    data-host-unreachable={hostReach?.unreachable ? 'true' : undefined}
+                    className={clsx(
+                        'flex items-center gap-2 flex-1 min-w-0 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400',
+                        hostReach?.unreachable && 'opacity-60'
+                    )}
                 >
                     {selection ? (
                         // Same 14px slot as the icon, so names do not shift when the box appears.
