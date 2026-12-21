@@ -50,7 +50,8 @@ import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
-import { SessionRelations, SESSION_RELATIONS_CHANNEL } from './SessionRelations'
+import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
+import { remoteBotKey } from '../shared/remoteBots'
 import { allChatThreads, chatThreadParentIds, chatThreadsFor, pollChatThreadChanges, ReplyCounter } from './chatThreads'
 import { SessionFolders } from './SessionFolders'
 import { RecentSessions } from './RecentSessions'
@@ -1005,6 +1006,9 @@ const hostSessions = new HostSessions({
             if ((error as { code?: string })?.code !== 'ambiguous_folder') throw error
             return controlApiService.openSession(input)
         })
+        // a bot's session there, shown again under a new id: what hung under its last one comes back under it
+        const bot = remoteBots.botOf(host.target, info.id)
+        if (bot) noteRemoteBotSession(host, bot, info.id)
     },
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
@@ -1028,6 +1032,7 @@ const remoteBots = new RemoteBots({
         return { status: answer.status, body: answer.body }
     },
     apiOn: () => controlApiServer.state().running,
+    noteBotSession: (host, name, sessionId) => noteRemoteBotSession(host, name, sessionId),
     show: async (host, sessionId, waitMs) => {
         const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
         const deadline = Date.now() + waitMs
@@ -1083,6 +1088,15 @@ function bringMainWindowForward(): void {
 // ---------------------------------------------------------------------------
 function storedWorkspaces(): Workspace[] {
     return (store.get('workspaces') as Workspace[] | undefined) ?? []
+}
+function presentSessionIds(): Set<string> {
+    return new Set(storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
+}
+/** Bot `name` on `host` has session `sessionId` there and it is shown here: pairs under it follow the bot (decision 0027). */
+function noteRemoteBotSession(host: { target: string; hostId: string }, name: string, sessionId: string): void {
+    const present = presentSessionIds()
+    if (!present.has(sessionId) || sessionById(sessionId)?.remote?.host !== host.target) return
+    sessionRelations.noteBotSession(sessionId, remoteBotKey(host.hostId, name), present)
 }
 const botService: BotService = new BotService({
     root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
@@ -1140,7 +1154,13 @@ const botService: BotService = new BotService({
     },
     resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
     homeWorkspacePaths: (home) => botHomeWorkspaceFinder(storedWorkspaces())(home),
-    assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
+    assign: (sessionId, bot) => {
+        controlApiService.assignSessionBot(sessionId, bot)
+        if (bot === null) sessionRelations.unnoteBotSession(sessionId)
+    },
+    sessionStarted: (bot, sessionId) => {
+        sessionRelations.noteBotSession(sessionId, localBotKey(bot), presentSessionIds())
+    },
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
     ensureWindow: () => ensureMainWindowForCron()
@@ -2243,7 +2263,11 @@ app.whenReady().then(async () => {
     // The first window never waits for an interactive profile. Resume-specific checks await this separately.
     void ensureShellAliases()
     validateCliSessionIds()
-    void botService.releaseStrayMarks()
+    // each bot's own session noted, so what hangs under it follows the bot when it closes (decision 0027, 2026-12-20)
+    void botService.releaseStrayMarks().then(() => {
+        const present = presentSessionIds()
+        for (const { bot, sessionId } of botService.ownSessions()) sessionRelations.noteBotSession(sessionId, localBotKey(bot), present)
+    })
     for (const ws of (store.get('workspaces') as Workspace[])) {
         for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
     }

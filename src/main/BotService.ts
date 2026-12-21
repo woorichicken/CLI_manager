@@ -79,6 +79,11 @@ export interface BotServiceDeps {
     close(sessionId: string): void
     /** The folders of the registered top-level workspaces at `home` — the same folder through a link too (samePlace). */
     homeWorkspacePaths?(home: string): string[]
+    /**
+     * The bot's session opened in its home and its terminal started — what hung under the bot's last session is put back
+     * under this one (SessionRelations.noteBotSession, decision 0027 2026-12-20).
+     */
+    sessionStarted?(bot: string, sessionId: string): void
     /** New sessions are spawned by the main window, so it has to exist (Autocron's ensureMainWindow). */
     ensureWindow?(): Promise<void>
     now?(): number
@@ -236,6 +241,12 @@ export class BotService {
             console.log(`[bots] ${session.id} was marked for ${bot} outside its home — the mark is taken off`)
             this.deps.assign(session.id, null)
         }
+    }
+
+    /** Each bot's own session now (one marked for it in its home), as `isOwnSession` tells them. */
+    ownSessions(): Array<{ bot: string; sessionId: string }> {
+        const root = this.deps.root()
+        return this.deps.sessions().filter((s) => this.isOwnSession(s, root)).map((s) => ({ bot: s.bot!, sessionId: s.id }))
     }
 
     private memoryOrNull(home: string): BotMemoryView | null {
@@ -523,6 +534,7 @@ export class BotService {
             this.deps.close(opened.sessionId)
             throw new ControlApiError(409, 'not_started', `The session for ${bot} did not start its terminal, so it was closed. Open the bot again.`)
         }
+        this.deps.sessionStarted?.(bot, opened.sessionId)
         return { opened, resumed: resumable }
     }
 }

@@ -42,6 +42,11 @@ export interface RemoteBotsDeps {
      * rows say why.
      */
     apiOn(): boolean
+    /**
+     * Bot `name` on `host` has the session `sessionId` there (a read, a press) — so pairs under it follow the bot when it
+     * closes here (SessionRelations.noteBotSession, decision 0027 2026-12-20). Called for every read; idempotent.
+     */
+    noteBotSession?(host: HostSessionsHost, name: string, sessionId: string): void
     now?(): number
 }
 
@@ -156,7 +161,10 @@ export class RemoteBots {
             this.openedOwing.set(sessionId, { target: host.target, name })
             this.settled.delete(sessionId)
         }
-        if (await this.deps.show(host, sessionId, showMs)) return { ok: true, sessionId, status }
+        if (await this.deps.show(host, sessionId, showMs)) {
+            this.deps.noteBotSession?.(host, name, sessionId)
+            return { ok: true, sessionId, status }
+        }
         return {
             ok: false,
             message: `${name} is open on ${host.name}, but its session does not run in CLI Manager's terminal host there, so it cannot be shown here — turn on Settings › Terminal › Keep Sessions Across Restarts on ${host.name}, then end the bot's session there once.`
@@ -237,7 +245,11 @@ export class RemoteBots {
         try {
             const answer = await this.deps.call(host, { method: 'GET', path: '/v1/bots' })
             if (answer.status === 200) {
-                keep(parseRemoteBots(JSON.parse(answer.body.toString('utf-8'))), null, false)
+                const bots = parseRemoteBots(JSON.parse(answer.body.toString('utf-8')))
+                keep(bots, null, false)
+                if (this.deps.hosts().some((entry) => entry.target === host.target)) {
+                    for (const bot of bots) if (bot.sessionId) this.deps.noteBotSession?.(host, bot.name, bot.sessionId)
+                }
                 return
             }
             const { code, message } = answerMessage(answer.body, answer.status)

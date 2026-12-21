@@ -11,6 +11,8 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
  * terminals in its daemon and holds the bot; the «MacBook» has the Mini as a Remote hosts entry that runs CLI Manager.
  * The MacBook reads the Mini's bots over its Control API (a fake ssh whose `-W` reaches the Mini's port) and its daemon
  * through the bridge (slice 3b). A press on the row opens the bot on the Mini and shows its session here in Chat.
+ * ⑥ (2026-12-20): a MacBook session related under the bot's session comes back under the bot's next session after the
+ * Mini ends that session — kept for the bot (`h-mini/event`) meanwhile.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -230,6 +232,25 @@ test.describe('T691 a bot on another Mac in the Bots section', () => {
         const afterComeback = forwards()
         await sleep(12_000)
         expect(forwards(), 'no ssh -W every few seconds while the window is away').toBe(afterComeback)
+
+        // ⑥ a session here related under the bot's session follows the bot (decision 0027, 2026-12-20): the bot's session
+        // ends on the Mini, the pair is kept for the bot while it sleeps, and comes back under its next session
+        const macPairs = (): string[] => ((JSON.parse(fs.readFileSync(path.join(mac.userDataDir, 'config.json'), 'utf8')).sessionRelations ?? []) as any[])
+            .filter((r) => !r.dismissed).map((r) => `${r.from}>${r.to}`)
+        const parkedHere = (): string[] => (JSON.parse(fs.readFileSync(path.join(mac.userDataDir, 'config.json'), 'utf8')).botSessionRelations?.parked?.['h-mini/event'] ?? []).map((p: any) => p.to)
+        expect((await macCall('POST', `/v1/sessions/${sessionId}/relations`, { child: 'mac-own' })).status).toBe(201)
+        expect((await miniCall('DELETE', `/v1/sessions/${sessionId}`)).status).toBe(200)
+        await expect.poll(() => storedSessions(mac.userDataDir).some((s) => s.id === sessionId), { timeout: 20_000 }).toBe(false)
+        await expect.poll(macPairs, { timeout: 5_000 }).toEqual([])
+        await expect.poll(parkedHere, { timeout: 5_000 }).toEqual(['mac-own'])
+        await row.locator('[data-sidebar-bot-row]').click()
+        const botSessionThere = async (): Promise<string> => (await miniCall('GET', '/v1/bots')).json.bots.find((b: any) => b.name === 'event')?.sessionId ?? ''
+        await expect.poll(async () => { const id = await botSessionThere(); return id !== '' && id !== sessionId }, { timeout: 30_000 }).toBe(true)
+        const nextId = await botSessionThere()
+        await expect.poll(() => storedSessions(mac.userDataDir).some((s) => s.id === nextId), { timeout: 30_000 }).toBe(true)
+        await expect.poll(macPairs, { timeout: 15_000 }).toEqual([`${nextId}>mac-own`])
+        // the app writes the pair and then the emptied kept list — two writes this test may read between
+        await expect.poll(parkedHere, { timeout: 5_000 }).toEqual([])
 
         // the narrow window: the row and its host mark stay readable
         await resizeMainWindow(mac.app, 390, 844)
