@@ -15,6 +15,19 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+### 맥이 전부 꺼져도 폰으로 보기 — Cloudflare 릴레이 (2026-12-21 사람 결정: 백로그)
+
+- 결정 — 결정 0030 「Every Mac shows every Mac's sessions」: 맥끼리 목록 사본을 나눠 갖는다. 별도 서버·릴레이는 두지 않는다. 오르카(stablyai/orca)는 tailnet 밖 폰을 위해 릴레이를 쓴다.
+- 왜 미룸 — 사본 방식은 맥 하나만 켜져 있어도 모두 보인다. 릴레이는 폰과 맥 말고 제3자(Cloudflare)가 연결에 끼는 일이라 결정 0009 「제3자를 끼우는 길은 따로 결정」이 먼저다.
+- 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
+- 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
+
+### 폰 — 다른 맥 세션 목록·「Can't reach」 표지 (Mac 짝: 결정 0030)
+
+- 관찰 — 0030 은 Mac 사이드바에만 다른 맥 목록 사본·끊김 표지를 그린다. 폰 목록은 그 폰이 붙은 맥의 세션뿐이다(0009).
+- 트리거 — 0030 조각 1~3 이 릴리즈된 뒤, 폰에서 꺼진 맥의 세션을 찾다 못 찾는 일이 생길 때.
+- 방향 — `/api/phone/sessions` 에 호스트별 사본 줄(읽기만)과 `hostReach` 를 싣고 폰 목록 줄에 같은 표지. 폰 「Mac order」(0024 조각 4)와 겹치는 부분을 먼저 정한다.
+
 - **원격 Chat의 Python 없는 호스트 회귀 시험** — PR #442 이후 가짜 SSH 호스트 시험은 Python 경로를 탄다. 다음에 `src/main/RemoteTranscripts.ts`의 `remoteSyncScript`를 바꿀 때 Xcode CLT가 없어 `/usr/bin/python3`만 보이고 실행은 실패하는 맥과 Python이 아예 없는 호스트를 T761에서 모사해 Claude 대화가 sh 경로로 계속 동기화되는지 확인한다.
 
 ### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
@@ -25,6 +38,7 @@ Any session may append to `## Open` without running a curation skill.
 - **Trigger**: 맥이 셋 이상(맥북 · 맥미니 · June)인 채로 다른 맥이 연 세션을 다른 맥에서 이어 봐야 하는 일이 다시 생길 때.
 - **Fix direction**: 데몬 hello 에 새 feature(예 `all-sessions`)로 다른 맥 손님에게 `meta.from` 이 다른 맥인 pty 도 목록·attach·input 만 허용 → `HostSessions` 가 그것도 「<항목 이름>」 폴더에 읽기·입력 세션으로(닫기는 detach, kill·resize 거절 — 호스트 자기 세션과 같은 규칙), 연 맥 이름을 줄에 표지. T480·T481 에 셋째 맥 경우를 더한다.
 - **Owner**: 없음
+- **2026-12-21 사람 결정(결정 0030)**: 붙지 못해도 보이게는 한다 — 호스트 목록 사본에만 있는 세션은 읽기만 하는 「목록 줄」로 뜬다(0030 조각 3). 위 fix direction(붙기·입력)은 그대로 남는다.
 
 ### 원격 호스트의 「Main」 빈 셸이 사이드바 「Not in a tree」에 쌓인다 (2026-12-19 실측)
 
