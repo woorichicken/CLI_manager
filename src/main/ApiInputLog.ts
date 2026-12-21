@@ -20,6 +20,7 @@ export interface ApiInputEntry {
     h: string
     literalHash?: string
     claudeHash?: string
+    claudeNoTabsHash?: string
     /** when it was typed (ms) */
     at: number
     /** the session that sent it (X-Caller-Session), and its name then */
@@ -64,6 +65,10 @@ function wordForms(text: string) {
 
 export function normaliseWords(text: string): string {
     return wordForms(text).words
+}
+
+function escapeClaudeTags(text: string): string {
+    return text.replace(/<(?!\\)(?=\s*\/?\s*\\?pasted[-_]content(?![\w-]))/gi, '<\\')
 }
 
 /**
@@ -147,7 +152,10 @@ export function markApiTurns(
     pending.forEach((entry, at) => {
         if (agent === 'claude' || !entry.literalHash) indexHash(entry.h, at)
         if (entry.literalHash) indexHash(entry.literalHash, at)
-        if (agent === 'claude' && entry.claudeHash) indexHash(entry.claudeHash, at)
+        if (agent === 'claude') {
+            if (entry.claudeHash) indexHash(entry.claudeHash, at)
+            if (entry.claudeNoTabsHash) indexHash(entry.claudeNoTabsHash, at)
+        }
     })
     const used = new Set<number>()
     // a turn no entry could take is not hashed at all: before the oldest send, or past the newest send's window
@@ -193,7 +201,7 @@ export class ApiInputLog {
                 const optionalText = (value: unknown): boolean => value === undefined || typeof value === 'string'
                 const entries = list.filter((entry): entry is ApiInputEntry =>
                     typeof entry?.h === 'string' && typeof entry?.at === 'number' && Number.isFinite(entry.at) &&
-                    optionalText(entry.literalHash) && optionalText(entry.claudeHash) &&
+                    optionalText(entry.literalHash) && optionalText(entry.claudeHash) && optionalText(entry.claudeNoTabsHash) &&
                     optionalText(entry.from) && optionalText(entry.fromName) && optionalText(entry.client)).slice(-MAX_PER_SESSION)
                 if (entries.length > 0) this.sessions.set(sessionId, entries)
             }
@@ -206,11 +214,16 @@ export class ApiInputLog {
     note(sessionId: string, text: string, origin: ApiInputOrigin = {}, at: number = this.now()): void {
         const { literal, words } = wordForms(text)
         if (!words) return
-        const claudeWords = words.replace(/<(?!\\)(?=\s*\/?\s*\\?pasted[-_]content(?![\w-]))/gi, '<\\')
+        const claudeWords = escapeClaudeTags(words)
+        // Claude Code can drop tabs before checking tag boundaries in a single line (W29 N13).
+        const noTabs = text.includes('\t') && !text.includes('\n')
+            ? escapeClaudeTags(normaliseWords(text.replace(/\t/g, '')))
+            : claudeWords
         const entry: ApiInputEntry = {
             h: hashWords(words),
             ...(words !== literal ? { literalHash: hashWords(literal) } : {}),
             ...(claudeWords !== words ? { claudeHash: hashWords(claudeWords) } : {}),
+            ...(noTabs !== claudeWords && noTabs !== words ? { claudeNoTabsHash: hashWords(noTabs) } : {}),
             at,
             ...(origin.callerId && origin.callerId !== sessionId ? { from: origin.callerId } : {}),
             ...(origin.callerName && origin.callerId !== sessionId ? { fromName: origin.callerName.slice(0, 120) } : {}),

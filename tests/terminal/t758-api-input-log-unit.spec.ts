@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { readFileSync, writeFileSync } from 'fs'
 import { test, expect } from '@playwright/test'
-import { ApiInputLog, inputHash, MATCH_WINDOW_MS, turnHashCount } from '../../src/main/ApiInputLog'
+import { ApiInputLog, CLOCK_SKEW_MS, inputHash, MATCH_WINDOW_MS, turnHashCount } from '../../src/main/ApiInputLog'
 import { ConversationService } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
@@ -127,6 +127,94 @@ test.describe('T758 API input attribution for equal-length messages', () => {
     })
 })
 
+test.describe('T758 W34 tab attribution', () => {
+    const tagged = 'W34-L-CL ok만 답해. 한탭:\tA1|B1 여러탭:\t\t\tA3|B3 태그<pasted_content\tid=1> 끝'
+    for (const [id, sent, recorded, client] of [
+        ['T', 'W34-T-CL ok만. 대상: <a\tb>', 'W34-T-CL ok만. 대상: <ab>', 'clim'],
+        ['V', 'W34-V-CL ok만 답해. 여러탭 a\t\t\tb 끝', 'W34-V-CL ok만 답해. 여러탭 ab 끝', 'clim'],
+        ['U', 'W34-U-CL ok만. 대상: <a\tb>', 'W34-U-CL ok만. 대상: <ab>', 'w34-direct'],
+        ['L', tagged, 'W34-L-CL ok만 답해. 한탭:    A1|B1 여러탭:            A3|B3 태그<\\pasted_content    id=1> 끝', 'clim']
+    ]) {
+        test('Claude ' + id, () => {
+            const log = new ApiInputLog(null, () => base)
+            log.note('S', sent, { client })
+            const turns = parseClaudeTranscript(JSON.stringify({
+                type: 'user', timestamp: iso(base), message: { role: 'user', content: recorded }
+            }))
+            expect(log.mark('S', turns, undefined, 'claude').map(turn => turn.via)).toEqual([{ kind: 'api', client }])
+        })
+    }
+
+    test('Claude S multiline four-space expansion still matches the original hash alone', () => {
+        const sent = 'W34-S-CL ok만 답하고 아무 도구도 쓰지 마세요. CAPTCHA·보안문자 자동 입력 금지.\n한탭:\tA1|B1\n여러탭:\t\t\tA3|B3\n\t줄앞탭 들여쓰기 L1\n\t\t줄앞탭두개 L2\n끝 W34-S-CL'
+        const recorded = 'W34-S-CL ok만 답하고 아무 도구도 쓰지 마세요. CAPTCHA·보안문자 자동 입력 금지.\n한탭:    A1|B1\n여러탭:            A3|B3\n    줄앞탭 들여쓰기 L1\n        줄앞탭두개 L2\n끝 W34-S-CL'
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', sent)
+        expect(log.entries('S')[0].h).toBe(inputHash(recorded))
+        expect(labels(log.mark('S', [user(recorded, iso(base))], undefined, 'claude'))).toEqual(['api'])
+    })
+
+    test('synthetic L drops tabs before checking the tag and survives reload', ({}, testInfo) => {
+        const file = testInfo.outputPath('api-inputs.json')
+        const log = new ApiInputLog(file, () => base)
+        log.note('S', tagged)
+        log.flush()
+        const escaped = 'W34-L-CL ok만 답해. 한탭:A1|B1 여러탭:A3|B3 태그<\\pasted_contentid=1> 끝'
+        const turns = [tagged.replace(/\t/g, ''), escaped, tagged].map(text => user(text, iso(base)))
+        const again = new ApiInputLog(file)
+        expect(labels(again.mark('S', turns, undefined, 'claude'))).toEqual(['api', '-', '-'])
+        expect(labels(again.mark('S', [turns[1]], undefined, 'claude'))).toEqual(['-'])
+    })
+
+    test('S3 multiline tabs do not create a hash that takes a human turn', () => {
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', 'col1\tcol2\nrow')
+        expect(log.entries('S')[0].claudeNoTabsHash).toBeUndefined()
+        const turns = ['col1col2\nrow', 'col1    col2\nrow'].map(text => user(text, iso(base)))
+        expect(labels(log.mark('S', turns, undefined, 'claude'))).toEqual(['-', 'api'])
+    })
+
+    test('Codex T and an unspecified agent only take the original tabbed message', () => {
+        const sent = 'W34-T-CX ok만. 대상: <a\tb>'
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', sent)
+        const turns = [user('W34-T-CX ok만. 대상: <ab>', iso(base)), user(sent, iso(base))]
+        expect(labels(log.mark('S', turns, undefined, 'codex'))).toEqual(['-', 'api'])
+        expect(labels(log.mark('S', turns))).toEqual(['-', 'api'])
+    })
+
+    test('a v1 entry cannot recover missing tabs from folded spaces or load a malformed tab hash', ({}, testInfo) => {
+        const file = testInfo.outputPath('api-inputs.json')
+        const entry = { h: inputHash('a\tb'), at: base }
+        writeFileSync(file, JSON.stringify({ version: 1, sessions: { S: [entry, { ...entry, claudeNoTabsHash: [] }] } }))
+        const log = new ApiInputLog(file)
+        expect(log.entries('S')).toEqual([entry])
+        expect(labels(log.mark('S', [user('ab', iso(base)), user('a b', iso(base))], undefined, 'claude'))).toEqual(['-', 'api'])
+    })
+
+    test('ordinary spaces stay significant and two matching callers are consumed in send order', () => {
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', 'ab c', { callerName: 'Second' }, base + 1)
+        log.note('S', 'a\tb c', { callerName: 'First' })
+        const turns = ['abc', 'ab c', 'ab c', 'ab c'].map(text => user(text, iso(base + 2)))
+        expect(log.mark('S', turns, undefined, 'claude').map(turn => turn.via?.from))
+            .toEqual([undefined, 'First', 'Second', undefined])
+    })
+
+    test('only the first identical turn in the target session and time window takes the caller label', () => {
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', 'a\tb c', { callerId: 'lead', client: 'clim' })
+        const read = (id: string, offset: number) => log.mark(id, ['abc', 'ab c', 'ab c'].map(text =>
+            user(text, iso(base + offset))), caller => caller === 'lead' ? 'Lead' : undefined, 'claude')
+        const via = [undefined, { kind: 'api', from: 'Lead', client: 'clim' }, undefined]
+        expect(read('S', -CLOCK_SKEW_MS).map(turn => turn.via)).toEqual(via)
+        expect(read('S', MATCH_WINDOW_MS).map(turn => turn.via)).toEqual(via)
+        expect(labels(read('S', -CLOCK_SKEW_MS - 1))).toEqual(['-', '-', '-'])
+        expect(labels(read('S', MATCH_WINDOW_MS + 1))).toEqual(['-', '-', '-'])
+        expect(labels(read('other', 0))).toEqual(['-', '-', '-'])
+    })
+})
+
 test.describe('T758 API input attribution when a transcript changes the text', () => {
     for (const [name, sent, recorded] of [
         ['final continuation', 'reply once \\', 'reply once'],
@@ -166,6 +254,7 @@ test.describe('T758 API input attribution when a transcript changes the text', (
         ['N10', '<pasted-content>', '<\\pasted-content>'],
         ['N11', '`<pasted_content>`', '`<\\pasted_content>`'],
         ['N12', '<\\\\pasted_content>'],
+        ['N13', 'E18-N13 ok만 답해. 대상: <pasted_content\tid=1>', 'E18-N13 ok만 답해. 대상: <pasted_contentid=1>'],
         ['N19', '</\\pasted_content>', '<\\/\\pasted_content>']
     ]) {
         test('W29 Claude tag ' + id, () => {
