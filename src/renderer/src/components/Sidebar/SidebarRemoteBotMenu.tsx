@@ -33,7 +33,7 @@ type MemoryRead = { state: 'reading' } | { state: 'read'; memory: BotMemoryView 
 /**
  * A bot row of another Mac's (decision 0027, 2026-12-22): the menu this Mac's bot rows have, through that Mac's
  * Control API — Items…, Wake…, Bot settings…, Go to session, View memory… (read only), Undo last tidy-up and Remove
- * from Sidebar. Its memory summary is read there when the menu opens; what cannot be done is off, the reason in its tooltip.
+ * from Sidebar. Its memory summary (not the notes' text) is read there when the menu opens; what cannot be done is off, the reason in its tooltip.
  */
 export function SidebarRemoteBotMenu({ x, y, host, bot, sessionId, onClose, onShowItems, onWake, onGoToSession, onRemoveFromSidebar }: SidebarRemoteBotMenuProps): React.ReactElement {
     const menuRef = useCloseOnOutside(onClose)
@@ -54,9 +54,9 @@ export function SidebarRemoteBotMenu({ x, y, host, bot, sessionId, onClose, onSh
             setMemory({ state: 'failed', why: host.problem ?? "This Mac's Control API is off." })
             return () => undefined
         }
-        void window.api.remoteBotDetails(host.hostId, bot.name).then((read) => {
+        void window.api.remoteBotMemory(host.hostId, bot.name).then((read) => {
             if (cancelled) return
-            setMemory(read.memory ? { state: 'read', memory: read.memory } : { state: 'failed', why: read.problems.memory ?? read.problems.details ?? `${host.hostName} did not answer.` })
+            setMemory(read.memory ? { state: 'read', memory: read.memory } : { state: 'failed', why: read.problem ?? `${host.hostName} did not answer.` })
         }).catch(() => { if (!cancelled) setMemory({ state: 'failed', why: `${host.hostName} did not answer.` }) })
         return () => { cancelled = true }
     }

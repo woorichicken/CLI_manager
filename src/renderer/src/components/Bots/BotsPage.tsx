@@ -228,7 +228,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                         }}
                     />
                 ) : bot && actions ? (
-                    <BotDetail bot={bot} actions={actions} section={section} />
+                    <BotDetail key={bot.key} bot={bot} actions={actions} section={section} />
                 ) : (
                     <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
                         <Bot size={32} className="text-gray-600" />

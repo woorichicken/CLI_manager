@@ -1,3 +1,4 @@
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
@@ -544,6 +545,7 @@ const api = {
         ipcRenderer.invoke('set-session-bot', sessionId, null),
     listRemoteBots: (): Promise<RemoteBotHost[]> => ipcRenderer.invoke('list-remote-bots'),
     remoteBotDetails: (hostId: string, name: string): Promise<RemoteBotDetails> => ipcRenderer.invoke('remote-bot-details', hostId, name),
+    remoteBotMemory: (hostId: string, name: string): Promise<{ memory: BotMemoryView | null; problem: string | null }> => ipcRenderer.invoke('remote-bot-memory', hostId, name),
     wakeRemoteBot: (hostId: string, name: string, prompt: string): Promise<RemoteBotActionResult> => ipcRenderer.invoke('wake-remote-bot', hostId, name, prompt),
     undoRemoteBotMemoryTidy: (hostId: string, name: string): Promise<RemoteBotActionResult> => ipcRenderer.invoke('undo-remote-bot-memory-tidy', hostId, name),
     remoteBotCron: (hostId: string, cronId: string, action: 'run' | 'pause' | 'resume'): Promise<RemoteBotActionResult> => ipcRenderer.invoke('remote-bot-cron', hostId, cronId, action),

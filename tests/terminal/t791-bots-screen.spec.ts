@@ -13,7 +13,7 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, resizeMainW
  * «never ran», and the Webhooks place (empty). Run now → the last run «ran» and the bot awake; Pause → paused in
  * config.json, Resume → on again. «New job that wakes scout» opens the Autocron form as a bot job for scout with a
  * prompt filled in → Save → two jobs, both in config.json. Wake… on the screen wakes keeper. View ▾ › Bots opens the tab
- * too; Esc sends it back.
+ * too; Esc sends it back. Review ③: a Wake or Run now still out on one bot leaves the next bot's buttons free.
  *
  * Fails on the code before this change: the bot menu has no «Bot settings…» and View ▾ no Bots row.
  *
@@ -215,5 +215,31 @@ test.describe('T791 bot screen', () => {
         await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="bots"]').click()
         await expect(tab).toHaveAttribute('data-active', 'true')
         await expect(page.locator('[data-page-tab="app:bots"]')).toHaveCount(1)
+
+        // review ③: a Wake or a Run now still out on one bot does not hold the next bot's buttons
+        expect((await api('POST', '/v1/crons', { name: 'Keeper nightly', schedule: '0 22 * * *', mode: 'bot', bot: 'keeper', prompt: 'Night.' })).status).toBe(201)
+        await expect(keeper.locator('[data-bot-cron]')).toHaveCount(1, { timeout: 10_000 })
+        await c.app.evaluate(({ ipcMain }, channels) => {
+            const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+            for (const channel of channels) {
+                const handler = handlers.get(channel)
+                if (!handler) throw new Error(`no handler for ${channel}`)
+                handlers.set(channel, async (...a: unknown[]) => {
+                    await new Promise((resolve) => setTimeout(resolve, 10_000))
+                    return handler(...a)
+                })
+            }
+        }, ['wake-bot', 'cron-run'])
+        await keeper.locator('[data-bot-wake-input]').fill('a slow line')
+        await keeper.locator('[data-bot-wake-send]').click()
+        await expect(keeper.locator('[data-bot-wake-send]')).toContainText('Waking')
+        await page.locator('[data-bots-page-row="scout"]').click()
+        await expect(detail.locator('[data-bot-wake-send]')).not.toContainText('Waking', { timeout: 2000 })
+        await expect(detail.locator('[data-bot-talk]')).toBeEnabled({ timeout: 2000 })
+        await detail.locator('[data-bot-cron-run]').first().click()
+        await expect(detail.locator('[data-bot-cron-run]').first()).toContainText('Starting')
+        await page.locator('[data-bots-page-row="keeper"]').click()
+        await expect(keeper.locator('[data-bot-cron-run]')).toBeEnabled({ timeout: 2000 })
+        await expect(keeper.locator('[data-bot-cron-run]')).not.toContainText('Starting', { timeout: 2000 })
     })
 })

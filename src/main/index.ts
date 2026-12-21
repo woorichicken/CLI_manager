@@ -4957,6 +4957,7 @@ app.whenReady().then(async () => {
     )
     // The bot screen (app tab app:bots): another Mac's bot read there, and Wake… · Undo · a job's Run now / Pause / Resume there.
     ipcMain.handle('remote-bot-details', (_e, hostId: unknown, name: unknown) => remoteBots.details(hostId, name))
+    ipcMain.handle('remote-bot-memory', (_e, hostId: unknown, name: unknown) => remoteBots.memory(hostId, name))
     ipcMain.handle('wake-remote-bot', (_e, hostId: unknown, name: unknown, prompt: unknown) => remoteBots.wake(hostId, name, prompt))
     ipcMain.handle('undo-remote-bot-memory-tidy', (_e, hostId: unknown, name: unknown) => remoteBots.undoTidy(hostId, name))
     ipcMain.handle('remote-bot-cron', (_e, hostId: unknown, cronId: unknown, action: unknown) => remoteBots.cronAction(hostId, cronId, action))

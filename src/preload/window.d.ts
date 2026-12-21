@@ -8,6 +8,7 @@ import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotDetails, BotView } from '../shared/bots'
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
@@ -347,6 +348,7 @@ declare global {
             /** The bots of each Remote host that runs CLI Manager — read over its Control API, the last answer kept. */
             listRemoteBots: () => Promise<RemoteBotHost[]>
             remoteBotDetails: (hostId: string, name: string) => Promise<RemoteBotDetails>
+            remoteBotMemory: (hostId: string, name: string) => Promise<{ memory: BotMemoryView | null; problem: string | null }>
             wakeRemoteBot: (hostId: string, name: string, prompt: string) => Promise<RemoteBotActionResult>
             undoRemoteBotMemoryTidy: (hostId: string, name: string) => Promise<RemoteBotActionResult>
             remoteBotCron: (hostId: string, cronId: string, action: 'run' | 'pause' | 'resume') => Promise<RemoteBotActionResult>

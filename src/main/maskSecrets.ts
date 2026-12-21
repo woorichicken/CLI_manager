@@ -24,20 +24,33 @@ const VENDOR_TOKENS: RegExp[] = [
     /\blin_api_[A-Za-z0-9]{20,}/g, // Linear
     /\bsbp_[A-Za-z0-9]{20,}/g, // Supabase personal token
     /\bdp_[a-z]+_[A-Za-z0-9_-]{8,}/g, // Lasso Run keys (dp_ingest_…)
-    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g // JWT
+    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWT
+    /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g, // Telegram bot token
+    /\bvcp_[A-Za-z0-9]{20,}/g, // Vercel
+    /\bhttps:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[^\s"'<>)]+/g, // Slack webhook URL
+    // Cloudflare API tokens have no prefix: 40 token characters with upper case, lower case and a digit (a git id is lower-case hex)
+    /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,39}[A-Z])(?=[A-Za-z0-9_-]{0,39}[a-z])(?=[A-Za-z0-9_-]{0,39}\d)[A-Za-z0-9_-]{40}(?![A-Za-z0-9_-])/g
 ]
 
 /**
  * `NAME=value`, `name: value`, `"name": "value"` where the name says it is secret.
  * Group 1 is the name, 2 the separator (quotes included), 3 the value.
  */
-const SECRET_NAME_WORDS = String.raw`password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential`
+const SECRET_NAME_WORDS = String.raw`password|passwd|passphrase|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential`
+/** The separator: `:` or `=` (a markdown `**` around the name included), or ` is ` in a sentence («the password is …»). */
+const SECRET_SEPARATOR = String.raw`(\**["']?(?:\s*[:=]\s*|\s+is\s+)\**["']?)`
 const SECRET_ASSIGNMENT = new RegExp(
-    String.raw`\b([A-Za-z0-9_.-]*(?:${SECRET_NAME_WORDS})s?[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"',;]{4,})`,
+    String.raw`\b([A-Za-z0-9_.-]*(?:${SECRET_NAME_WORDS})s?[A-Za-z0-9_.-]*)${SECRET_SEPARATOR}([^\s"',;*]{4,})`,
     'gi'
 )
+/** Korean names (`비번: …`, `비밀번호는 …`, `암호 = …`): no `\b` — a Hangul letter is no word character to it. */
+const KOREAN_SECRET_NAMES = String.raw`비밀번호|비번|암호|패스워드|토큰|시크릿|API\s?키|api\s?키|액세스\s?키`
+const KOREAN_SECRET_ASSIGNMENT = new RegExp(
+    String.raw`(${KOREAN_SECRET_NAMES})(\**["']?\s*(?:[:=]|은|는|이|가)\s*\**["']?)([^\s"',;*]{4,})`,
+    'g'
+)
 /** A line without one of these words cannot match SECRET_ASSIGNMENT, whose scan is quadratic on a long line of name characters. */
-const SECRET_NAME_WORD = new RegExp(SECRET_NAME_WORDS, 'i')
+const SECRET_NAME_WORD = new RegExp(`${SECRET_NAME_WORDS}|${KOREAN_SECRET_NAMES}`, 'i')
 
 /** `Authorization: Bearer …` and the like. Case-sensitive so prose ("basic usage") is left alone. */
 const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{12,}/g
@@ -145,11 +158,12 @@ function maskLine(line: string, options: MaskOptions): { text: string; masked: n
         })
     }
     if (SECRET_NAME_WORD.test(text)) {
-        text = text.replace(SECRET_ASSIGNMENT, (match, name: string, separator: string, value: string) => {
-            if (value === MASK) return match
+        const hide = (match: string, name: string, separator: string, value: string): string => {
+            if (value === MASK || value.startsWith(MASK)) return match
             masked++
             return `${name}${separator}${MASK}`
-        })
+        }
+        text = text.replace(SECRET_ASSIGNMENT, hide).replace(KOREAN_SECRET_ASSIGNMENT, hide)
     }
     text = text.replace(AUTH_SCHEME, (_match, scheme: string, space: string) => {
         masked++

@@ -12,7 +12,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
  * whose `-W` reaches the Mini's Control API port.
  *
  * Right-click on the remote row → the menu (Items…, Wake…, Bot settings…, Go to session, View memory…, Undo last
- * tidy-up, Remove from Sidebar), its memory line read on the Mini, Undo off with its reason. Bot settings… → the Bots
+ * tidy-up, Remove from Sidebar), its memory line read on the Mini (the summary only — review ④), Undo off with its reason. Bot settings… → the Bots
  * tab on `event` «on Mini»: MEMORY.md and SOUL.md read there, the Mini's job in words; Edit and New off with the reason;
  * Run now → the Mini's job ran; Pause / Resume → the Mini's job off and on. Wake… from the menu → the bot wakes on the
  * Mini. Remove from Sidebar → no row, `hiddenBots: ['h-mini/event']`; Show brings it back.
@@ -151,8 +151,23 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await shot(mac, 'remote-bot-menu', openMenu, closeMenu)
         if (BEFORE) return
 
-        // ① the right-click menu, through the Mini's API
+        // ① the right-click menu, through the Mini's API — its memory line is the summary only (review ④): the bot screen's
+        // read (SOUL and MEMORY's text) is not asked for
+        await mac.app.evaluate(({ ipcMain }) => {
+            const g = globalThis as unknown as { __t792: Record<string, number> }
+            g.__t792 = {}
+            const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+            for (const channel of ['remote-bot-details', 'remote-bot-memory']) {
+                const handler = handlers.get(channel)
+                if (!handler) continue
+                handlers.set(channel, (...a: unknown[]) => {
+                    g.__t792[channel] = (g.__t792[channel] ?? 0) + 1
+                    return handler(...a)
+                })
+            }
+        })
         await openMenu(page)
+        expect(await mac.app.evaluate(() => (globalThis as unknown as { __t792: Record<string, number> }).__t792['remote-bot-details'] ?? 0)).toBe(0)
         await expect(menu).toBeVisible()
         await expect(menu.locator('button')).toHaveText(['Items…', 'Wake…', 'Bot settings…', 'Go to session', 'View memory…', 'Undo last tidy-up', 'Remove from Sidebar'])
         await expect(menu.locator('[data-sidebar-remote-bot-memory]')).toHaveText('Memory: 2 lines · never tidied')

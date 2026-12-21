@@ -406,6 +406,21 @@ export class RemoteBots {
         return { memory, details: shown, crons: crons.ok ? parseRemoteBotCrons(crons.body, name) : null, problems, readAt: now }
     }
 
+    /**
+     * A row menu's memory line: one read of that Mac's `GET /v1/bots/:name/memory` — the summary only (lines, the last
+     * tidy-up, whether Undo can), not SOUL.md or MEMORY.md's text the bot screen reads.
+     */
+    async memory(hostId: unknown, name: unknown): Promise<{ memory: BotMemoryView | null; problem: string | null }> {
+        const host = this.hostOf(hostId)
+        if (!host) return { memory: null, problem: NO_HOST }
+        if (!isBotName(name)) return { memory: null, problem: 'Not a bot name.' }
+        if (!this.deps.apiOn()) return { memory: null, problem: API_OFF }
+        const read = await this.readJson(host, `/v1/bots/${encodeURIComponent(name)}/memory`, `${host.name} runs an older CLI Manager.`)
+        if (!read.ok) return { memory: null, problem: read.problem }
+        const memory = parseRemoteBotMemory(read.body)
+        return memory ? { memory, problem: null } : { memory: null, problem: `${host.name} answered something else.` }
+    }
+
     /** A POST to that Mac's API whose JSON answer is not needed: ok, or the refusal there in words. */
     private async post(host: HostSessionsHost, path: string, body?: unknown): Promise<{ ok: true; body: Buffer } | { ok: false; message: string }> {
         try {

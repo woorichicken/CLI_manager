@@ -10,6 +10,7 @@ import { applySettingsPatch } from '../../src/main/settingsApi'
 import { RemoteApiError } from '../../src/main/RemoteControlApi'
 import type { HostSessionsHost } from '../../src/main/HostSessions'
 import type { UserSettings } from '../../src/shared/types'
+import { maskSecretLines } from '../../src/main/maskSecrets'
 
 /**
  * T790 — the bot screen (app tab `app:bots`, decision 0027 2026-12-22), Electron-less: a schedule in words, a bot's
@@ -17,8 +18,12 @@ import type { UserSettings } from '../../src/shared/types'
  * here, Wake… · Undo · a job's Run now / Pause / Resume sent there, and `hiddenBots` taking `<host id>/<name>` for a
  * bot on another Mac.
  *
+ * Review (12-22, the lead): what the bot screen sends to another Mac is masked first — Korean names, `name is value`,
+ * a name with a space and markdown, Telegram · Vercel · Cloudflare tokens, Slack webhook URLs — and masked before it is
+ * cut, so a token cut at the end shows no piece of it; a row's menu reads the memory summary only.
+ *
  * Fails on the code before this change: describeSchedule, readBotDetails, isHiddenBotEntry and RemoteBots.details …
- * do not exist, and the Settings API refuses `h-mini/event` in `hiddenBots`.
+ * do not exist, and the Settings API refuses `h-mini/event` in `hiddenBots`. The review's three tests fail on 59f98568.
  */
 
 const mini: HostSessionsHost = { target: 'macmini-june', hostId: 'h-mini', name: 'Mac mini' }
@@ -198,5 +203,61 @@ test.describe('T790 bot screen (unit)', () => {
         expect(await remote.cronAction('h-mini', 'c1;rm', 'run')).toEqual({ ok: false, message: 'Not a job.' })
         expect(await remote.cronAction('h-mini', 'c1', 'delete')).toEqual({ ok: false, message: 'Not an action.' })
         expect(calls).toHaveLength(5)
+    })
+
+    test('review ①: secrets the bot screen could send are masked — each case', () => {
+        const piece = (...parts: string[]): string => parts.join('')
+        const cases: Array<[string, string]> = [
+            [`SFTP 비번: ${piece('Abcd', '1234', '!xy')}`, piece('Abcd', '1234', '!xy')],
+            [`비밀번호는 ${piece('hunter', '2222', 'zz')}`, piece('hunter', '2222', 'zz')],
+            [`서버 암호 = ${piece('Qw3r', 'ty99', 'Zx')}`, piece('Qw3r', 'ty99', 'Zx')],
+            [`**API key**: ${piece('abcdEFGH', '12345678')}`, piece('abcdEFGH', '12345678')],
+            [`- access key: ${piece('ZYXW', 'vuts', '9876')}`, piece('ZYXW', 'vuts', '9876')],
+            [`the password is ${piece('hunter', '2222', 'qq')}`, piece('hunter', '2222', 'qq')],
+            [`bot ${piece('123456789', ':', 'AAH4Qp9xZk3vYb7LmN2oPq8RsT5uVw1XyZa')}`, piece('AAH4Qp9xZk3vYb7LmN2oPq8RsT5uVw1XyZa')],
+            [`token ${piece('vcp', '_', 'Ab12Cd34Ef56Gh78Ij90Kl12')}`, piece('Ab12Cd34Ef56Gh78Ij90Kl12')],
+            [`cf ${piece('Xy9_Ab12-Cd34Ef56Gh', '78Ij90Kl12Mn34Op56QrS')}`, piece('Xy9_Ab12-Cd34Ef56Gh', '78Ij90Kl12Mn34Op56QrS')],
+            [`hook ${piece('https://hooks.slack.com/services/', 'T0000ABCD/B0000EFGH/', 'xyzXYZ0123456789abcdABCD')}`, piece('B0000EFGH/', 'xyzXYZ0123456789abcdABCD')]
+        ]
+        for (const [line, secret] of cases) {
+            const masked = maskSecretLines([line], { joinLines: false }).lines[0]
+            expect(masked, line.split(':')[0]).not.toContain(secret)
+            expect(masked, line).toContain('[REDACTED]')
+        }
+        // left alone: a git commit id, a word after a name with no value form, a plain sentence
+        const sha = 'a'.repeat(20) + '0123456789abcdef0123'
+        for (const plain of [`commit ${sha}`, 'the token works now', '비밀번호를 바꿨다']) {
+            expect(maskSecretLines([plain], { joinLines: false }).lines[0], plain).toBe(plain)
+        }
+    })
+
+    test('review ②: masked before it is cut — a token across the cut shows no piece', () => {
+        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t790-cut-')))
+        try {
+            const home = path.join(root, 'scout')
+            fs.mkdirSync(home)
+            const token = ['ghp', 'Q7w8E9r0T1y2U3i4O5p6A7s8D9f0G1h2J3k4'].join('_')
+            fs.writeFileSync(path.join(home, 'SOUL.md'), 'soul\n')
+            // the cut falls 15 characters into the token: «ghp_Q7w8E9r0T1y» alone matches no pattern
+            fs.writeFileSync(path.join(home, 'MEMORY.md'), `${'m'.repeat(BOT_TEXT_SHOWN_MAX - 16)} ${token} tail\n`)
+            const shown = readBotDetails(root, 'scout').memory
+            expect(shown?.truncated).toBe(true)
+            expect(shown?.text.length).toBeLessThanOrEqual(BOT_TEXT_SHOWN_MAX)
+            expect(shown?.text).not.toContain(token.slice(0, 10))
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    test('review ④: a row menu\'s memory line is one read of the summary — no SOUL or MEMORY text', async () => {
+        const { remote, calls } = remoteWith(async (_method, route) => json(200, route.endsWith('/memory') ? { memory: { lines: 4, canUndo: true } } : {}))
+        const read = await remote.memory('h-mini', 'event')
+        expect(calls).toEqual(['macmini-june GET /v1/bots/event/memory'])
+        expect(read).toEqual({ memory: { lines: 4, tidiedAt: null, canUndo: true, changedSinceTidy: false, lastRefusal: null }, problem: null })
+        const failing = remoteWith(async () => json(404, { error: { code: 'bot_not_found', message: 'No bot "event".' } }))
+        expect(await failing.remote.memory('h-mini', 'event')).toEqual({ memory: null, problem: 'Mac mini: No bot "event".' })
+        const off = remoteWith(async () => json(200, {}), false)
+        expect((await off.remote.memory('h-mini', 'event')).problem).toContain('Control API is off')
+        expect(off.calls).toEqual([])
     })
 })

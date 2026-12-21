@@ -489,8 +489,9 @@ export function writeBotSession(home: string, record: BotSessionRecord): void {
 const UTF8_MAX_BYTES = 4
 
 /**
- * A home file as the bot screen shows it: a plain file only (a link is not followed), the first BOT_TEXT_SHOWN_MAX
- * characters, secrets masked line by line (the screen is read from other Macs too). Null when missing or not plain.
+ * A home file as the bot screen shows it: a plain file only (a link is not followed), secrets masked line by line (the
+ * screen is read from other Macs too) — masked before it is cut, so a secret across the cut shows no piece of it —
+ * then the first BOT_TEXT_SHOWN_MAX characters. Null when missing or not plain.
  */
 export function readBotText(home: string, file: string): BotTextFile | null {
     const path = join(home, file)
@@ -502,11 +503,13 @@ export function readBotText(home: string, file: string): BotTextFile | null {
     try {
         fd = openSync(path, 'r')
         const read = readSync(fd, buffer, 0, want, 0)
-        const raw = buffer.subarray(0, read).toString('utf-8')
-        const shown = Array.from(raw).slice(0, BOT_TEXT_SHOWN_MAX).join('')
-        const truncated = size > read || shown.length < raw.length
-        const text = maskSecretLines(shown.split('\n'), { joinLines: false, homeDir: homedir() }).lines.join('\n')
-        return { text, truncated }
+        const cutByRead = size > read
+        const lines = buffer.subarray(0, read).toString('utf-8').split('\n')
+        // the read stopped inside a line: that piece is left out, it could be half a secret
+        if (cutByRead && lines.length > 1) lines.pop()
+        const masked = maskSecretLines(lines, { joinLines: false, homeDir: homedir() }).lines.join('\n')
+        const chars = Array.from(masked)
+        return { text: chars.slice(0, BOT_TEXT_SHOWN_MAX).join(''), truncated: cutByRead || chars.length > BOT_TEXT_SHOWN_MAX }
     } catch {
         return null
     } finally {
