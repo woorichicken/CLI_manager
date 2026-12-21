@@ -70,26 +70,25 @@ export function inputHash(text: string): string {
     return createHash('sha256').update(normaliseWords(text)).digest('hex').slice(0, 32)
 }
 
-/**
- * A turn's hash, once. The reader's snapshot is a fresh copy on every read (structuredClone), so the key is the turn's
- * time and its words' length, not the object. Bounded: cleared past TURN_HASH_CACHE_MAX keys.
- */
 const TURN_HASH_CACHE_MAX = 20_000
-const turnHashes = new Map<string, string | null>()
+const MAX_CACHED_WORDS_LENGTH = 128
+const turnHashes = new Map<string, string>()
 let hashesComputed = 0
 /** How many turn hashes were computed (tests: a turn outside every entry's window is not hashed). */
 export function turnHashCount(): number {
     return hashesComputed
 }
-function turnHash(turn: ConversationTurn, ts: string): string | null {
+function turnHash(turn: ConversationTurn): string | null {
     const words = turnWords(turn)
-    const key = `${ts}\0${words.length}`
-    let hash = turnHashes.get(key)
-    if (hash === undefined) {
-        hashesComputed++
-        hash = normaliseWords(words) ? inputHash(words) : null
+    if (!words.trim()) return null
+    const cacheable = words.length <= MAX_CACHED_WORDS_LENGTH
+    const cached = cacheable ? turnHashes.get(words) : undefined
+    if (cached !== undefined) return cached
+    hashesComputed++
+    const hash = inputHash(words)
+    if (cacheable) {
         if (turnHashes.size >= TURN_HASH_CACHE_MAX) turnHashes.clear()
-        turnHashes.set(key, hash)
+        turnHashes.set(words, hash)
     }
     return hash
 }
@@ -131,7 +130,7 @@ export function markApiTurns(turns: ConversationTurn[], entries: readonly ApiInp
         if (turn.role !== 'user' || turn.ts === null || used.size === pending.length) continue
         const ts = Date.parse(turn.ts)
         if (!Number.isFinite(ts) || ts < earliest || ts > latest) continue
-        const hash = turnHash(turn, turn.ts)
+        const hash = turnHash(turn)
         if (hash === null) continue
         const match = byHash.get(hash)?.find((at) => !used.has(at) && pending[at].at <= ts + CLOCK_SKEW_MS && ts - pending[at].at <= MATCH_WINDOW_MS)
         if (match === undefined) continue
