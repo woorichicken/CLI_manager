@@ -106,6 +106,36 @@ test.describe('T25 Codex session locator', () => {
         } finally { f.cleanup() }
     })
 
+    test('a lone Codex held up at launch takes the conversation it starts eleven minutes later', async () => {
+        const f = fixture()
+        try {
+            f.watch('held')
+            writeRollout(f.home, IDS[1], f.folder, f.started + 11 * 60_000, { subagent: { thread_spawn: { depth: 1 } } })
+            writeRollout(f.home, IDS[0], f.folder, f.started + 11 * 60_000 + 10_000)
+            await expect.poll(() => f.found.held, { timeout: 800 }).toBe(IDS[0])
+        } finally { f.cleanup() }
+    })
+
+    test('a late conversation stays unassigned when two Codex processes were started in that folder', async () => {
+        const f = fixture()
+        try {
+            f.watch('a'); f.watch('b', f.started, 101)
+            writeRollout(f.home, IDS[0], f.folder, f.started + 11 * 60_000)
+            await new Promise((resolve) => setTimeout(resolve, 200))
+            expect(f.found).toEqual({})
+        } finally { f.cleanup() }
+    })
+
+    test('a conversation started after the late window is not taken by an older Codex', async () => {
+        const f = fixture()
+        try {
+            f.watch('old')
+            writeRollout(f.home, IDS[0], f.folder, f.started + 16 * 60_000)
+            await new Promise((resolve) => setTimeout(resolve, 200))
+            expect(f.found).toEqual({})
+        } finally { f.cleanup() }
+    })
+
     test('the process holding a candidate wins even when starts are ambiguous', async () => {
         const f = fixture()
         const file = writeRollout(f.home, IDS[0], f.folder, f.started + 3_000)
@@ -270,7 +300,7 @@ test.describe('T25 Codex session locator', () => {
         } finally { stop(); f.cleanup() }
     })
 
-    for (const [label, offset] of [['older than the lower window', -2_001], ['newer than the upper window', 30_001], ['other working directory', 1_000]] as const) {
+    for (const [label, offset] of [['older than the lower window', -2_001], ['newer than the late window', 15 * 60_000 + 1], ['other working directory', 1_000]] as const) {
         test(`the locator rejects ${label}`, async () => {
             const f = fixture()
             try {

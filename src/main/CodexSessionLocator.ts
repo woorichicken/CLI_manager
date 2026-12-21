@@ -27,6 +27,8 @@ const FLAGS_WITH_VALUE = new Set(['-c', '--config', '-m', '--model', '-p', '--pr
 /** Rollouts can be written a little before our clock reading of "started". */
 const START_SLACK_MS = 2_000
 const START_WINDOW_MS = 30_000
+/** A Codex held up before its first write (a macOS consent dialog) starts its conversation minutes after its process. */
+const LATE_START_WINDOW_MS = 15 * 60 * 1000
 const AMBIGUITY_MS = 10_000
 const POLL_MS = 10_000
 /** Unconfirmed launches have a bounded discovery window; confirmed PIDs are watched until exit. */
@@ -357,7 +359,16 @@ export class CodexSessionLocator {
 
     private matches(meta: RolloutMeta, watch: Watch): boolean {
         if (watch.shellPid !== undefined && !watch.process) return false
-        return meta.cwd === watch.cwd && meta.startedAt >= watch.startedAt - START_SLACK_MS && meta.startedAt <= watch.startedAt + START_WINDOW_MS
+        if (meta.cwd !== watch.cwd || meta.startedAt < watch.startedAt - START_SLACK_MS) return false
+        if (meta.startedAt <= watch.startedAt + START_WINDOW_MS) return true
+        return meta.startedAt <= watch.startedAt + LATE_START_WINDOW_MS && this.onlyStartIn(watch)
+    }
+
+    /** A late file can be told apart only when one confirmed Codex was started in that folder. */
+    private onlyStartIn(watch: Watch): boolean {
+        if (!watch.process) return false
+        return [...this.watches.values()].every((other) => other === watch || other.cwd !== watch.cwd)
+            && this.starts.every((start) => start === watch.start || start.cwd !== watch.cwd)
     }
 
     private async poll(): Promise<void> {
