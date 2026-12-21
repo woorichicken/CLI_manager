@@ -751,10 +751,17 @@ export class ControlApiService {
 
     async readOutput(
         sessionId: string,
-        options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string } = {}
+        options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string; controlledOnly?: boolean } = {}
     ): Promise<ApiOutput> {
-        const { workspace, session } = this.markAiControlled(sessionId, options.client)
+        // A watcher must never reconnect a session the user released, even during a flush.
+        const controlled = () => {
+            const found = this.requireSession(sessionId)
+            if (!found.session.aiControl) throw new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.')
+            return found
+        }
+        const initial = options.controlledOnly ? controlled() : this.markAiControlled(sessionId, options.client)
         await this.deps.mirror.flush(sessionId)
+        const { workspace, session } = options.controlledOnly ? controlled() : initial
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -2084,6 +2091,22 @@ export class ControlApiService {
     releaseSession(sessionId: string): void {
         this.requireSession(sessionId)
         this.clearAiControl(sessionId)
+    }
+
+    closeOwnedWork(sessionId: string, caller?: string): { ok: true } {
+        const target = this.findSession(sessionId)
+        const current = target && this.describe(target.workspace, target.session)
+        if (
+            !caller || caller === sessionId || !this.findSession(caller) ||
+            !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
+            !current || current.openedBy !== caller || !current.aiControlled ||
+            current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
+            current.awaitingInput !== false || current.memoPages.some(page => page.trim())
+        ) {
+            throw new ControlApiError(409, 'unsafe_close', 'Only idle work opened by the live caller with no bot, pending question or memo can be closed here.')
+        }
+        this.closeSession(sessionId)
+        return { ok: true }
     }
 
     closeSession(sessionId: string, handTo?: string): { handedOver: number } {

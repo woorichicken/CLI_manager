@@ -447,7 +447,11 @@ export class ControlApiServer {
                 if (mode !== undefined && mode !== 'screen' && mode !== 'tail') {
                     throw new ControlApiError(400, 'bad_request', 'mode must be "screen" or "tail"')
                 }
-                return service.readOutput(params.id, { mode, lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
+                const controlledOnly = query.get('controlledOnly')
+                if (controlledOnly !== null && controlledOnly !== '1') {
+                    throw new ControlApiError(400, 'bad_request', 'controlledOnly must be 1 when present.')
+                }
+                return service.readOutput(params.id, { mode, controlledOnly: controlledOnly === '1', lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
             }),
             route('GET', '/v1/sessions/:id/turns', ({ params, query, client, caller }) =>
                 service.readTurns(params.id, { limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
@@ -552,6 +556,7 @@ export class ControlApiServer {
                 service.releaseSession(params.id)
                 return { ok: true }
             }),
+            route('POST', '/v1/sessions/:id/close-owned-work', ({ params, caller }) => service.closeOwnedWork(params.id, caller)),
             route('DELETE', '/v1/sessions/:id', ({ params, query }) => {
                 const handTo = query.get('handTo') ?? undefined
                 return { ok: true, ...service.closeSession(params.id, handTo) }
