@@ -69,7 +69,7 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -1915,6 +1915,13 @@ export class ControlApiService {
 
     openBot(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
         return this.botService().open(name, origin)
+    }
+
+    /** `GET /v1/bots/:name` — the bot's list row and what its screen shows: the wake command, SOUL.md and MEMORY.md. */
+    botDetails(name: string): { bot: BotView; details: BotDetails } {
+        const bots = this.botService()
+        const details = bots.details(name)
+        return { bot: bots.view(details.name), details }
     }
 
     botMemory(name: string): { memory: BotMemoryView } {

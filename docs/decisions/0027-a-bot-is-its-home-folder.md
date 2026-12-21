@@ -1,9 +1,9 @@
 ---
-description: When changing what a bot is, where bots show in the app (the sidebar's Bots section), where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), a bot's items list beside its row (this Mac's or another Mac's), or when tempted to keep a bot list or a bot's memory in the app's store
+description: When changing what a bot is, where bots show in the app (the sidebar's Bots section, the Bots tab — a bot's detail), where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), a bot's items list beside its row (this Mac's or another Mac's), or when tempted to keep a bot list or a bot's memory in the app's store
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-20
+last-reviewed: 2026-12-22
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -65,7 +65,7 @@ The person, after seeing the app's screens (2026-12-18 00:12): 「지금 보면 
 | Settings | `showBots` (unset: on) and `hiddenBots` (bot names, at most 64) — both open to `PATCH /v1/settings`. `showPlayground` unset now reads as **off**; a saved value is kept. With `showBots` off there is no section and a home is drawn nowhere in the folders. Remove from Sidebar holds the same 64 and no repeats; over it the row says why |
 | Its height (2026-12-20, fb-1220 b72e10db) | As tall as its rows up to 40% of the sidebar; its top edge drags it from its heading and one row up to 70%, the list above giving way, both scrolling inside. Never more than the room the sidebar's other fixed parts (the Playground, the footer) leave, and never taller than its rows when bots went. Kept in the window (`sidebar-bots-height`), a double-click gives back the default, ↑ ↓ on the focused edge |
 | The Map (2026-12-20, fb-1220 d703e9e8) | Map › All sessions draws the bot sessions in a «Bots» band of their own, by name, between the trees and «Not in a tree». A bot is never a child there: the pair into it is left out, what it opened follows it, the tree it was in just has one child less. A bot asleep has no session and no pill. Hide in Map reads the tree on screen: in All a branch, its «+N» and a hidden session's bridge leave the bots apart; in Around (drawn as before) the bot hangs under who opened it; a saved Focus branch resolves on whichever is shown. Other Macs' bots are read while the Map is in front too, on the same timer as the sidebar's section. Around, the sidebar and the Board are as before |
-| Gone | The Bots tab (`app:bots`), its header button and View ▾ row. Its Needs you list and its cards' «Up next» came back on 2026-12-20 as a bot's items list beside its row (below) |
+| Gone | The Bots tab (`app:bots`), its header button and View ▾ row. Its Needs you list and its cards' «Up next» came back on 2026-12-20 as a bot's items list beside its row (below). The tab came back on 2026-12-22 as a bot's detail — the sidebar stays where a bot is talked to (below) |
 
 ## A bot is one row you talk to; one bot, one session (PR 7, 2026-12-18)
 
@@ -123,6 +123,22 @@ showed the number and nothing to answer it with.
 | This Mac's bots | Read from the window's checklists — nothing new is asked of main. An answer goes the checklist panel's way (`answerChecklistItem` with the question's id), so it moves the item back to working and tells the bot (Answers, above). A line opens its checklist in the header panel |
 | A bot on another Mac | Read from that Mac: `GET /v1/checklist-items?assignee=bot:<name>` through `RemoteControlApi` (done ones too — the list keeps the last few), each item checked again here (ids, states, lengths, at most 500). Only while its list is open: once as it opens, then as the bots are (every 20 s while the window is in front, and on focus); a closed list asks nothing. One read a bot at a time; a failed read keeps the last items with why. With this Mac's Control API off nothing is asked. An answer goes to that Mac's `POST /v1/checklists/:id/items/:item/answer` with the item and question ids — that Mac moves the item and wakes its bot; a question asked again there meanwhile refuses the answer, and its words show under the box. A timeout or a lost answer is «may or may not have gone»: the list and the count are read again before anything is resent. A line there opens nothing (that Mac's checklists are not here) |
 | Not yet | The phone (`docs/backlog.md`) |
+
+## A bot's detail is a tab; the sidebar stays (2026-12-22)
+
+The person (2026-12-22 00:xx): 「Loop 혹은 설정처럼 봇 관련 설정 볼수 있는 화면이 필요하고 + 크론 화면 당연히 필요하고
+… + bot 이 외부에 있을때, 우클릭이 안되는데」. PR 6 had moved the Bots tab into the sidebar (above): a row per bot is
+where a bot is talked to, and that stays. What a bot holds — the notes, the jobs that wake it — had no place larger than
+a menu. The PR 3 tab's code is not in the history (#404 was squashed), so the tab was written again.
+
+| | |
+|---|---|
+| The tab | `app:bots`, an app page tab like Loop and Notices: every bot down the left — this Mac's, then each Remote host that runs CLI Manager — and one on the right. Reached from a row's right-click **Bot settings…** (this Mac's and another Mac's), **View memory…** on another Mac's row, and View ▾ › **Bots →** (Preview, no default key). Not saved, like every page tab; Esc sends it back |
+| What it shows | Talk (the row's press: its session in Chat), a Wake… line, what a wake starts (`bot.json`'s command or the default), its home, its open items, the Autocron jobs that wake it, MEMORY.md (lines, the last tidy-up, the last refused draft, Undo) and SOUL.md — read only, up to 32,000 characters each, secrets masked, a link not followed — and a Webhooks place (empty until webhooks land, 0029) |
+| Its jobs | The bot jobs (`mode: bot`) for that bot: the schedule in words (`describeSchedule` — «Weekdays at 09:00», else «Cron <expression>»), the next run or paused, the last run with its note (why it failed), the job's own stop reason. Run now · Pause / Resume · Edit (the Loop tab's Autocron form), and **New job that wakes it** (a prompt filled in: look at your open items) or **New tidy-up job**. Read every 5 s while the tab is in front and after each action — main sends `cron-state` to the Loop tab only |
+| Another Mac's bot | Read there when it is picked (and Refresh): `GET /v1/bots/:name` (new: the row and the home's text, masked there) and `GET /v1/crons`, down to that bot's jobs, each field checked again here. An older app there has no `GET /v1/bots/:name`: the memory summary from `GET /v1/bots/:name/memory`, «update it to see this here». Wake…, Undo and a job's Run now · Pause · Resume are that Mac's routes; Edit and New are off («made and edited there») |
+| Another Mac's row menu | The row swallowed the right-click (`SidebarRemoteBotRow`). Now the same menu as this Mac's, through that Mac's API: Items…, Wake… (its one-line box under the row), Bot settings…, Go to session (the row's press), View memory… (the tab, read only), Undo last tidy-up (off with the reason until that Mac's memory summary — read as the menu opens — says it can) and Remove from Sidebar. With this Mac's Control API off, Wake… and Go to session are off and say why |
+| Remove from Sidebar there | `hiddenBots` also takes `<host id>/<name>` (`isHiddenBotEntry`): the same name can live on both Macs, hiding one leaves the other. «N hidden — Show» and Settings › Sidebar count and put back both |
 
 ## Consequences
 

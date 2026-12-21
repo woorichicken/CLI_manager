@@ -533,6 +533,7 @@ export class ControlApiServer {
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
             route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
             route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
+            route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
             route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
             route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
                 const dry = query.get('dry')

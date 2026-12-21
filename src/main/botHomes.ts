@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto'
-import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
+import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, isAbsolute, join, relative, sep } from 'path'
 import {
@@ -10,12 +10,16 @@ import {
     BOT_SESSION_FILE,
     BOT_SOUL_FILE,
     BOT_SOUL_MAX,
+    BOT_TEXT_SHOWN_MAX,
     botCommandProgram,
     isBotsFolder,
     isBotCommand,
     isBotName,
-    type BotSessionRecord
+    type BotDetails,
+    type BotSessionRecord,
+    type BotTextFile
 } from '../shared/bots'
+import { maskSecretLines } from './maskSecrets'
 
 const PRIVATE_DIR_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
@@ -478,5 +482,48 @@ export function writeBotSession(home: string, record: BotSessionRecord): void {
         renameSync(temp, file)
     } finally {
         rmSync(temp, { force: true })
+    }
+}
+
+/** A UTF-8 character is at most this many bytes: reading this many per shown character can only cut the end. */
+const UTF8_MAX_BYTES = 4
+
+/**
+ * A home file as the bot screen shows it: a plain file only (a link is not followed), the first BOT_TEXT_SHOWN_MAX
+ * characters, secrets masked line by line (the screen is read from other Macs too). Null when missing or not plain.
+ */
+export function readBotText(home: string, file: string): BotTextFile | null {
+    const path = join(home, file)
+    if (!isPlainFile(path)) return null
+    const size = lstatSync(path).size
+    const want = Math.min(size, BOT_TEXT_SHOWN_MAX * UTF8_MAX_BYTES)
+    const buffer = Buffer.alloc(want)
+    let fd: number | null = null
+    try {
+        fd = openSync(path, 'r')
+        const read = readSync(fd, buffer, 0, want, 0)
+        const raw = buffer.subarray(0, read).toString('utf-8')
+        const shown = Array.from(raw).slice(0, BOT_TEXT_SHOWN_MAX).join('')
+        const truncated = size > read || shown.length < raw.length
+        const text = maskSecretLines(shown.split('\n'), { joinLines: false, homeDir: homedir() }).lines.join('\n')
+        return { text, truncated }
+    } catch {
+        return null
+    } finally {
+        if (fd !== null) closeSync(fd)
+    }
+}
+
+/** What the bot screen shows of a bot's home beyond its row: the command a wake starts, SOUL.md and MEMORY.md. */
+export function readBotDetails(root: string, name: string): BotDetails {
+    const home = botHome(root, name)
+    const configured = readBotConfigCommand(home)
+    return {
+        name,
+        home,
+        command: configured ?? BOT_DEFAULT_COMMAND,
+        commandFromConfig: configured !== undefined,
+        soul: readBotText(home, BOT_SOUL_FILE),
+        memory: readBotText(home, BOT_MEMORY_FILE)
     }
 }

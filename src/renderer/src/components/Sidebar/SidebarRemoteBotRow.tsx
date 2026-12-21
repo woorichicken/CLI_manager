@@ -1,9 +1,10 @@
-import React, { useRef } from 'react'
+import React, { useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
 import type { RemoteBotHost, RemoteBotView } from '../../../../shared/remoteBots'
 import { remoteBotKey } from '../../../../shared/remoteBots'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { BotItemsCount, BotState } from './SidebarBotRow'
+import { SidebarBotWakeForm } from './SidebarBotWakeForm'
 
 interface SidebarRemoteBotRowProps {
     host: RemoteBotHost
@@ -20,15 +21,22 @@ interface SidebarRemoteBotRowProps {
     onItems: (anchor: DOMRect, pressedAt: number | null) => void
     fontSize: number
     problem?: string | null
+    /** Right-click: the bot menu, through that Mac's Control API (SidebarRemoteBotMenu). */
+    onContextMenu: (event: React.MouseEvent) => void
+    /** Wake…'s one-line box under the row (from the right-click menu). */
+    waking: boolean
+    onWakeDone: () => void
 }
 
 /**
  * A bot that lives on another Mac (decision 0027, 2026-12-19): the same one row as this Mac's bots, with its host's
  * mark. A press shows its session in Chat — opened on its own Mac first when asleep there. Its menu, memory and items
- * are that Mac's: the row has no menu; its count opens the bot's items list, read from that Mac and answered there.
+ * are that Mac's, reached through its Control API (2026-12-22: the row had no menu); its count opens the bot's items
+ * list, read from that Mac and answered there.
  */
-export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, fontSize, problem }: SidebarRemoteBotRowProps): React.ReactElement {
+export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
+    const [message, setMessage] = useState<string | null>(null)
     const elsewhere = !sessionId && bot.sessionId !== null
     const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : 'asleep'
     const title = sessionId
@@ -58,7 +66,7 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                         onOpen()
                     }
                 }}
-                onContextMenu={(event) => event.preventDefault()}
+                onContextMenu={onContextMenu}
                 title={title}
                 className={`group flex items-center gap-2 py-1.5 px-2 rounded cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 min-w-0 ${
                     active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
@@ -72,6 +80,23 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                     : <BotState sessionId={sessionId} opening={opening} />}
                 <BotItemsCount rowRef={rowRef} needsYou={bot.needsYou} openItems={bot.openItems} pressed={itemsOpen} onPress={onItems} where={`on ${host.hostName}`} />
             </div>
+            {waking && (
+                <SidebarBotWakeForm
+                    name={bot.name}
+                    where={`on ${host.hostName}`}
+                    send={async (prompt) => {
+                        setMessage(null)
+                        const result = await window.api.wakeRemoteBot(host.hostId, bot.name, prompt)
+                        return result.ok ? { ok: true, note: result.message } : result
+                    }}
+                    onClose={(note) => {
+                        setMessage(note)
+                        onWakeDone()
+                        window.requestAnimationFrame(() => rowRef.current?.focus())
+                    }}
+                />
+            )}
+            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )

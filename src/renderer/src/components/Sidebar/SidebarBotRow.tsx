@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react'
 import { Bot, Moon } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
-import { wakePromptProblem } from '../../utils/bots'
+import { SidebarBotWakeForm } from './SidebarBotWakeForm'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from './SessionItem'
 
 interface SidebarBotRowProps {
@@ -103,31 +103,12 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
  */
 export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
-    const [prompt, setPrompt] = useState('')
-    const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
 
-    const closeWake = (): void => {
-        setPrompt('')
+    const closeWake = (note: string | null): void => {
+        setMessage(note)
         onWakeDone()
         window.requestAnimationFrame(() => rowRef.current?.focus())
-    }
-    const wake = async (): Promise<void> => {
-        const why = wakePromptProblem(prompt)
-        if (why || busy) {
-            setMessage(why)
-            return
-        }
-        setBusy(true)
-        setMessage(null)
-        const result = await window.api.wakeBot(bot.name, prompt.trim())
-        setBusy(false)
-        if (result.ok) {
-            setMessage(result.note ?? null)
-            closeWake()
-        } else {
-            setMessage(result.message)
-        }
     }
 
     return (
@@ -170,41 +151,14 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                 />
             </div>
             {waking && (
-                <div
-                    className="ml-6 mr-1 my-0.5 flex items-center gap-1"
-                    data-sidebar-bot-wake-form
-                    onKeyDown={(event) => {
-                        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-                        event.preventDefault()
-                        event.stopPropagation()
-                        closeWake()
+                <SidebarBotWakeForm
+                    name={bot.name}
+                    send={async (prompt) => {
+                        setMessage(null)
+                        return window.api.wakeBot(bot.name, prompt)
                     }}
-                >
-                    <input
-                        autoFocus
-                        data-sidebar-bot-wake-input
-                        value={prompt}
-                        onChange={(event) => { setPrompt(event.target.value); setMessage(null) }}
-                        onKeyDown={(event) => {
-                            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                                event.preventDefault()
-                                void wake()
-                            }
-                        }}
-                        placeholder={`What should ${bot.name} do?`}
-                        aria-label={`What should ${bot.name} do?`}
-                        className="flex-1 min-w-0 h-6 rounded bg-black/30 px-1.5 text-[11px] text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-blue-400/50"
-                    />
-                    <button
-                        type="button"
-                        data-sidebar-bot-wake-send
-                        disabled={busy || wakePromptProblem(prompt) !== null}
-                        onClick={() => void wake()}
-                        className="shrink-0 h-6 px-2 rounded border border-white/10 text-[11px] text-gray-300 hover:bg-white/10 disabled:opacity-40"
-                    >
-                        {busy ? 'Waking…' : 'Wake'}
-                    </button>
-                </div>
+                    onClose={closeWake}
+                />
             )}
             {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}

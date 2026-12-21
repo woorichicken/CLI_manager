@@ -64,7 +64,7 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import { botsRoot } from './botHomes'
-import { botResumeCommand } from '../shared/bots'
+import { botResumeCommand, type BotDetails } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -4955,6 +4955,18 @@ app.whenReady().then(async () => {
     ipcMain.handle('answer-remote-bot-item', (_e, hostId: unknown, name: unknown, checklistId: unknown, itemId: unknown, text: unknown, askId: unknown) =>
         remoteBots.answer(hostId, name, checklistId, itemId, text, askId)
     )
+    // The bot screen (app tab app:bots): another Mac's bot read there, and Wake… · Undo · a job's Run now / Pause / Resume there.
+    ipcMain.handle('remote-bot-details', (_e, hostId: unknown, name: unknown) => remoteBots.details(hostId, name))
+    ipcMain.handle('wake-remote-bot', (_e, hostId: unknown, name: unknown, prompt: unknown) => remoteBots.wake(hostId, name, prompt))
+    ipcMain.handle('undo-remote-bot-memory-tidy', (_e, hostId: unknown, name: unknown) => remoteBots.undoTidy(hostId, name))
+    ipcMain.handle('remote-bot-cron', (_e, hostId: unknown, cronId: unknown, action: unknown) => remoteBots.cronAction(hostId, cronId, action))
+    ipcMain.handle('bot-details', (_e, name: unknown): { ok: true; details: BotDetails } | { ok: false; message: string } => {
+        try {
+            return { ok: true, details: controlApiService.botDetails(String(name)).details }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     ipcMain.handle('list-bots', () => {
         try {
             return controlApiService.listBots()

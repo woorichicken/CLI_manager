@@ -1,0 +1,242 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Bot } from 'lucide-react'
+import type { Workspace } from '../../../../shared/types'
+import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
+import { usePageTabFocus } from '../../hooks/usePageTabFocus'
+import { usePageTabEscape } from '../../hooks/usePageTabEscape'
+import { useBots } from '../../hooks/useBots'
+import { reloadRemoteBots, useRemoteBots } from '../../hooks/useRemoteBots'
+import { setSessionViewMode } from '../../hooks/useSessionViewMode'
+import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
+import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
+import { BotDetail, type BotScreenActions } from './BotDetail'
+import type { BotCronAction } from './BotCronSection'
+import { cronsWaking, reloadLocalCrons, useBotScreen, useLocalCrons } from './useBotScreen'
+
+interface BotsPageProps {
+    /** In front of the sessions; behind, the page reads nothing. */
+    active: boolean
+    workspaces: Workspace[]
+    onShowSession: (sessionId: string) => void
+    onBack: () => void
+}
+
+/** The line a new wake job starts with: the bot looks at its own items — it can be changed before saving. */
+export function wakeJobPrompt(name: string): string {
+    return `Look at your open items (clim items --bot ${name}) and work on the next one.`
+}
+
+const ROW = 'w-full text-left px-3 py-1.5 flex items-center gap-2 text-sm rounded transition-colors'
+
+function BotListRow({ name, sub, awake, needsYou, selected, onPick, testKey }: { name: string; sub?: string; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
+    return (
+        <button type="button" className={`${ROW} ${selected ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
+            <Bot size={14} className={awake ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
+            <span className="truncate flex-1 min-w-0">{name}</span>
+            {sub && <span className="shrink-0 text-[10.5px] text-gray-500 truncate max-w-[90px]">{sub}</span>}
+            {needsYou > 0 && <span className="shrink-0 text-[10.5px] text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
+        </button>
+    )
+}
+
+/**
+ * The bot screen (app tab `app:bots`, decision 0027 2026-12-22): every bot — this Mac's and other Macs' — down the left;
+ * the picked one on the right with what a wake starts, its notes, its items, the Autocron jobs that wake it and its
+ * webhooks. The sidebar's Bots section stays where a bot is talked to; this is where one is looked after.
+ */
+export function BotsPage({ active, workspaces, onShowSession, onBack }: BotsPageProps): React.ReactElement {
+    const root = useRef<HTMLDivElement>(null)
+    usePageTabFocus(root, active)
+    usePageTabEscape(root, active, onBack)
+    return (
+        <div
+            ref={root}
+            tabIndex={-1}
+            data-bots-page
+            data-active={active ? 'true' : undefined}
+            aria-hidden={!active}
+            className={`absolute inset-0 z-[60] flex overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+        >
+            <BotsBody active={active} workspaces={workspaces} onShowSession={onShowSession} />
+        </div>
+    )
+}
+
+function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'onBack'>): React.ReactElement {
+    const { bots, root } = useBots(active)
+    const hosts = useRemoteBots(active)
+    const allCrons = useLocalCrons(active)
+    // a row's request that opened the tab is taken as the page is first drawn — before «the first bot» is picked
+    const [first] = useState(() => takeBotsPageRequest())
+    const [target, setTarget] = useState<BotsPageTarget | null>(first?.target ?? null)
+    const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
+    const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults } | null>(null)
+    const [pendingSession, setPendingSession] = useState<string | null>(null)
+    const { bot, refresh } = useBotScreen(target, active, bots, hosts)
+
+    // a row's «Bot settings…» / «View memory…»: the bot it named, the part it asked for
+    useEffect(() => {
+        const take = (): void => {
+            const request = takeBotsPageRequest()
+            if (!request) return
+            setTarget(request.target)
+            setEditing(null)
+            setSection({ name: request.section, at: Date.now() })
+        }
+        window.addEventListener(BOTS_PAGE_REQUEST_EVENT, take)
+        return () => window.removeEventListener(BOTS_PAGE_REQUEST_EVENT, take)
+    }, [])
+
+    // nothing picked yet: the first bot
+    useEffect(() => {
+        if (target) return
+        const first = bots?.[0]
+        if (first) setTarget({ name: first.name })
+        else {
+            const host = hosts.find((entry) => entry.bots.length > 0)
+            if (host) setTarget({ hostId: host.hostId, name: host.bots[0].name })
+        }
+    }, [target, bots, hosts])
+
+    // Talk opened a session that the window lists a moment later
+    useEffect(() => {
+        if (!pendingSession) return
+        if (!workspaces.some((workspace) => (workspace.sessions ?? []).some((session) => session.id === pendingSession))) return
+        setPendingSession(null)
+        onShowSession(pendingSession)
+    }, [pendingSession, workspaces, onShowSession])
+
+    const talkTo = useCallback((sessionId: string) => {
+        setSessionViewMode(sessionId, 'chat')
+        setPendingSession(sessionId)
+    }, [])
+
+    const actions = useMemo<BotScreenActions | null>(() => {
+        if (!target) return null
+        const remote = target.hostId
+        const cronAction = async (cron: BotCronView, action: BotCronAction): Promise<string | null> => {
+            if (remote) {
+                const result = await window.api.remoteBotCron(remote, cron.id, action)
+                refresh()
+                return result.ok ? null : result.message
+            }
+            const result = action === 'run' ? await window.api.runCron(cron.id) : await window.api.updateCron(cron.id, { enabled: action === 'resume' })
+            reloadLocalCrons()
+            return result.success ? null : result.error ?? 'Could not do that.'
+        }
+        return {
+            onTalk: async () => {
+                const result = remote ? await window.api.openRemoteBot(remote, target.name) : await window.api.openBot(target.name)
+                if (!result.ok) return result.message
+                if (remote) reloadRemoteBots()
+                talkTo(result.sessionId)
+                return null
+            },
+            onWake: async (prompt) => {
+                if (remote) {
+                    const result = await window.api.wakeRemoteBot(remote, target.name, prompt)
+                    refresh()
+                    return result.ok ? { ok: true, message: result.message ?? 'Woken.' } : { ok: false, message: result.message }
+                }
+                const result = await window.api.wakeBot(target.name, prompt)
+                return result.ok ? { ok: true, message: result.note ?? `Woke ${target.name} (${result.status}).` } : { ok: false, message: result.message }
+            },
+            onUndo: async () => {
+                const result = remote ? await window.api.undoRemoteBotMemoryTidy(remote, target.name) : await window.api.undoBotMemoryTidy(target.name)
+                refresh()
+                if (!result.ok) return result.message
+                return 'lines' in result ? `Undone — ${result.lines} lines.` : result.message ?? 'Undone.'
+            },
+            onCronAction: cronAction,
+            ...(remote ? {} : {
+                onEditCron: (cron: BotCronView) => setEditing({ cronId: cron.id }),
+                onNewCron: (task: 'prompt' | 'tidy') => setEditing({
+                    defaults: task === 'tidy'
+                        ? { name: `Tidy ${target.name}'s memory`, mode: 'bot', bot: target.name, task: 'tidy' }
+                        : { name: `Wake ${target.name}`, mode: 'bot', bot: target.name, task: 'prompt', prompt: wakeJobPrompt(target.name) }
+                }),
+                onRevealHome: () => { if (bot?.details?.home) void window.api.revealInFinder(bot.details.home) },
+                onOpenMemoryFile: () => { if (bot?.details?.home) void window.api.openChatPath(`${bot.details.home}/MEMORY.md`) }
+            }),
+            onRefresh: refresh
+        }
+    }, [target, refresh, talkTo, bot?.details?.home])
+
+    const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
+    const selectedKey = target ? botsPageKey(target) : null
+    const remoteHosts = hosts.filter((host: RemoteBotHost) => host.bots.length > 0 || host.problem)
+
+    return (
+        <>
+            <div className="w-44 lg:w-56 shrink-0 border-r border-white/10 bg-black/30 flex flex-col overflow-hidden" data-bots-page-list>
+                <div className="flex-1 overflow-y-auto p-2 space-y-3">
+                    <div>
+                        <p className="px-3 pb-1 text-[10.5px] uppercase tracking-wide text-gray-500">This Mac</p>
+                        {bots === null && <p className="px-3 text-xs text-gray-600">Reading…</p>}
+                        {bots?.length === 0 && <p className="px-3 text-xs text-gray-500" title={root || undefined}>None yet — «+ New bot» in the sidebar makes one.</p>}
+                        {(bots ?? []).map((entry) => (
+                            <BotListRow
+                                key={entry.name}
+                                testKey={entry.name}
+                                name={entry.name}
+                                awake={entry.sessionId !== null}
+                                needsYou={entry.needsYou}
+                                selected={selectedKey === entry.name}
+                                sub={(() => {
+                                    const count = cronsWaking(allCrons, entry.name)?.length ?? 0
+                                    return count > 0 ? `${count} job${count === 1 ? '' : 's'}` : undefined
+                                })()}
+                                onPick={() => { setTarget({ name: entry.name }); setEditing(null); setSection(null) }}
+                            />
+                        ))}
+                    </div>
+                    {remoteHosts.map((host) => (
+                        <div key={host.hostId} data-bots-page-host={host.hostId}>
+                            <p className="px-3 pb-1 text-[10.5px] uppercase tracking-wide text-gray-500 truncate" title={host.problem ?? undefined}>{host.hostName}</p>
+                            {host.problem && <p className="px-3 pb-1 text-[10.5px] text-gray-500 truncate" title={host.problem}>{host.problem}</p>}
+                            {host.bots.map((entry) => {
+                                const rowKey = `${host.hostId}/${entry.name}`
+                                return (
+                                    <BotListRow
+                                        key={rowKey}
+                                        testKey={rowKey}
+                                        name={entry.name}
+                                        awake={entry.sessionId !== null}
+                                        needsYou={entry.needsYou}
+                                        selected={selectedKey === rowKey}
+                                        onPick={() => { setTarget({ hostId: host.hostId, name: entry.name }); setEditing(null); setSection(null) }}
+                                    />
+                                )
+                            })}
+                        </div>
+                    ))}
+                </div>
+            </div>
+            <div className="flex-1 min-w-0 flex flex-col">
+                {editing && target && !target.hostId ? (
+                    <CronForm
+                        key={editing.cronId ?? 'new'}
+                        initial={editingCron}
+                        defaults={editing.defaults}
+                        loopProjects={[]}
+                        onCancel={() => setEditing(null)}
+                        onSaved={(cron, runNow) => {
+                            setEditing(null)
+                            reloadLocalCrons()
+                            if (runNow) void window.api.runCron(cron.id).then(reloadLocalCrons)
+                            setSection({ name: 'crons', at: Date.now() })
+                        }}
+                    />
+                ) : bot && actions ? (
+                    <BotDetail bot={bot} actions={actions} section={section} />
+                ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
+                        <Bot size={32} className="text-gray-600" />
+                        <p className="text-sm text-gray-400">No bot picked</p>
+                        <p className="text-xs text-gray-600 max-w-xs">A bot is a folder with a SOUL.md and a MEMORY.md. Make one with «+ New bot» in the sidebar.</p>
+                    </div>
+                )}
+            </div>
+        </>
+    )
+}

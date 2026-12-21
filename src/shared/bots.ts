@@ -16,6 +16,20 @@ export function isBotName(value: unknown): value is string {
     return typeof value === 'string' && BOT_NAME_PATTERN.test(value) && !RESERVED_BOT_NAMES.has(value)
 }
 
+/** A Remote hosts entry's id (a UUID, or a test's short name) — the part before the slash of a hidden remote bot. */
+const HOST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+/**
+ * An entry of Settings `hiddenBots`: a bot of this Mac by name, or one on another Mac by `<host id>/<name>` (the
+ * sidebar's remote row key, remoteBotKey) — the same name can live on both, and hiding one leaves the other.
+ */
+export function isHiddenBotEntry(value: unknown): value is string {
+    if (isBotName(value)) return true
+    if (typeof value !== 'string') return false
+    const slash = value.indexOf('/')
+    return slash > 0 && HOST_ID_PATTERN.test(value.slice(0, slash)) && isBotName(value.slice(slash + 1))
+}
+
 /** The six states of a checklist item, the same words as Orca's bot items. */
 export const ITEM_STATES = ['planned', 'working', 'waiting', 'needs_you', 'done', 'canceled'] as const
 export type ItemState = (typeof ITEM_STATES)[number]
@@ -101,6 +115,31 @@ export const BOT_CONFIG_FILE = 'bot.json'
 /** The bot's last conversation, kept with the bot (the machine it lives on), not in the app's store. */
 export const BOT_SESSION_FILE = '.climanager/session.json'
 export const BOT_DEFAULT_COMMAND = 'claude'
+
+/** The bot screen shows SOUL.md and MEMORY.md up to this many characters (the rest is cut and says so). */
+export const BOT_TEXT_SHOWN_MAX = 32_000
+
+/** A home file as the bot screen shows it: read only, secrets masked, cut at BOT_TEXT_SHOWN_MAX. */
+export interface BotTextFile {
+    text: string
+    truncated: boolean
+}
+
+/**
+ * What the bot screen (app tab `app:bots`) shows of a bot beyond its list row: what a wake starts and its two notes,
+ * read only. Over the Control API as `GET /v1/bots/:name` (another Mac's bot screen reads it there). A file that is
+ * missing or not a plain file (a link) is null.
+ */
+export interface BotDetails {
+    name: string
+    home: string
+    /** What a wake starts in the home: bot.json's `command`, else BOT_DEFAULT_COMMAND. */
+    command: string
+    /** bot.json names the command (false: the default). */
+    commandFromConfig: boolean
+    soul: BotTextFile | null
+    memory: BotTextFile | null
+}
 export const BOT_COMMAND_MAX = 200
 export const BOTS_FOLDER_MAX = 1000
 

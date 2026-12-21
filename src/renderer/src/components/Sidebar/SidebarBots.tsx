@@ -19,6 +19,7 @@ import { SidebarBotItems, type BotAnswer } from './SidebarBotItems'
 import { SidebarBotMenu } from './SidebarBotMenu'
 import { SidebarBotRow } from './SidebarBotRow'
 import { SidebarRemoteBotRow } from './SidebarRemoteBotRow'
+import { SidebarRemoteBotMenu } from './SidebarRemoteBotMenu'
 import { useBotsSectionHeight } from './useBotsSectionHeight'
 
 /** A Chat just shown mounts a moment later: its input box is asked for the keys this often, this many times. */
@@ -87,6 +88,8 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
     const [creating, setCreating] = useState(false)
     const [waking, setWaking] = useState<string | null>(null)
     const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null)
+    /** Another Mac's bot row's menu: its key `<host id>/<name>`. */
+    const [remoteMenu, setRemoteMenu] = useState<{ key: string; x: number; y: number } | null>(null)
     const [focusName, setFocusName] = useState<string | null>(null)
     const [problem, setProblem] = useState<{ name: string; text: string } | null>(null)
     const [opening, setOpening] = useState<string | null>(null)
@@ -107,6 +110,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
 
     const shown = useMemo(() => sidebarBots(bots ?? [], hiddenBots), [bots, hiddenBots])
     const hiddenHere = (bots ?? []).filter((bot) => hiddenBots.includes(bot.name)).length
+        + remoteHosts.reduce((count, host) => count + host.bots.filter((bot) => hiddenBots.includes(remoteBotKey(host.hostId, bot.name))).length, 0)
 
     // the session on screen in Chat, the keys in its input box — even one the person last left on the terminal
     const talkIn = useCallback((entry: BotSessionEntry) => {
@@ -241,6 +245,16 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
     }, [focusName, shown])
 
     const menuBot = menu ? (bots ?? []).find((bot) => bot.name === menu.name) ?? null : null
+    const remoteMenuTarget = useMemo(() => {
+        if (!remoteMenu) return null
+        for (const host of remoteHosts) {
+            const bot = host.bots.find((entry) => remoteBotKey(host.hostId, entry.name) === remoteMenu.key)
+            if (!bot) continue
+            const here = bot.sessionId && findSession(allWorkspaces, bot.sessionId)?.session.remote?.host === host.host ? bot.sessionId : null
+            return { host, bot, here }
+        }
+        return null
+    }, [remoteMenu, remoteHosts, allWorkspaces])
     const menuOwn = menuBot ? botOwnSession(menuBot, allWorkspaces) : null
 
     return (
@@ -286,6 +300,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 onContextMenu={(event) => {
                                     event.preventDefault()
                                     event.stopPropagation()
+                                    setRemoteMenu(null)
                                     setMenu({ name: bot.name, x: event.clientX, y: event.clientY })
                                 }}
                                 waking={waking === bot.name}
@@ -294,7 +309,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                             />
                         )
                     })}
-                    {remoteHosts.flatMap((host) => host.bots.map((bot) => {
+                    {remoteHosts.flatMap((host) => host.bots.filter((bot) => !hiddenBots.includes(remoteBotKey(host.hostId, bot.name))).map((bot) => {
                         const key = remoteBotKey(host.hostId, bot.name)
                         const here = bot.sessionId && findSession(allWorkspaces, bot.sessionId)?.session.remote?.host === host.host ? bot.sessionId : null
                         return (
@@ -311,6 +326,14 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 onItems={(anchor, pressedAt) => toggleItems({ key, anchor, name: bot.name, host }, pressedAt)}
                                 problem={problem?.name === key ? problem.text : null}
                                 fontSize={fontSize}
+                                onContextMenu={(event) => {
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                    setMenu(null)
+                                    setRemoteMenu({ key, x: event.clientX, y: event.clientY })
+                                }}
+                                waking={waking === key}
+                                onWakeDone={() => setWaking(null)}
                             />
                         )
                     }))}
@@ -384,6 +407,28 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                         const name = menuBot.name
                         setProblem(null)
                         void onHideBots([name], true).then((text) => setProblem(text ? { name, text } : null))
+                    }}
+                />
+            )}
+            {remoteMenu && remoteMenuTarget && (
+                <SidebarRemoteBotMenu
+                    x={remoteMenu.x}
+                    y={remoteMenu.y}
+                    host={remoteMenuTarget.host}
+                    bot={remoteMenuTarget.bot}
+                    sessionId={remoteMenuTarget.here}
+                    onClose={() => setRemoteMenu(null)}
+                    onShowItems={() => {
+                        const { host, bot } = remoteMenuTarget
+                        const anchor = rowAnchor(`[data-sidebar-remote-bot="${CSS.escape(remoteMenu.key)}"]`)
+                        if (anchor) toggleItems({ key: remoteMenu.key, anchor, name: bot.name, host })
+                    }}
+                    onWake={() => setWaking(remoteMenu.key)}
+                    onGoToSession={() => openRemoteBot(remoteMenuTarget.host, remoteMenuTarget.bot.name, remoteMenuTarget.here)}
+                    onRemoveFromSidebar={() => {
+                        const key = remoteMenu.key
+                        setProblem(null)
+                        void onHideBots([key], true).then((text) => setProblem(text ? { name: key, text } : null))
                     }}
                 />
             )}

@@ -1,0 +1,126 @@
+import React, { useState } from 'react'
+import { CalendarClock, Pause, Pencil, Play, Plus, Sparkles } from 'lucide-react'
+import type { BotCronView } from '../../../../shared/remoteBots'
+import { describeSchedule } from '../../../../shared/cron'
+import { formatWhen } from '../LoopDashboard/AutocronPanel'
+
+export type BotCronAction = 'run' | 'pause' | 'resume'
+
+interface BotCronSectionProps {
+    bot: string
+    /** Null while the first read is out. */
+    crons: BotCronView[] | null
+    /** Why the jobs could not be read (another Mac's API), else null. */
+    problem: string | null
+    onAction: (cron: BotCronView, action: BotCronAction) => Promise<string | null>
+    /** This Mac's jobs only: edit opens the Autocron form here. Absent with `editWhy` saying why. */
+    onEdit?: (cron: BotCronView) => void
+    /** «New job that wakes it» (a prompt job) and «New tidy-up job» — this Mac's bots only. */
+    onNew?: (task: 'prompt' | 'tidy') => void
+    /** Why Edit and New are off (another Mac's jobs are edited there). */
+    editWhy?: string
+}
+
+const BUTTON = 'inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 disabled:hover:text-gray-300 disabled:hover:border-white/10 whitespace-nowrap'
+
+/** The grey words of a job's next run: paused, waiting for the Control API, or when. */
+function nextWords(cron: BotCronView): string {
+    if (!cron.enabled) return 'paused'
+    if (cron.apiOff) return 'waits for the Control API'
+    return cron.nextRunAt ? `next ${formatWhen(cron.nextRunAt)}` : 'no next run'
+}
+
+function LastRun({ cron }: { cron: BotCronView }): React.ReactElement {
+    const run = cron.lastRun
+    if (!run) return <span className="text-gray-600" data-bot-cron-last="never">never ran</span>
+    const color = run.status === 'started' ? 'text-green-400' : run.status === 'missed' ? 'text-amber-400' : 'text-red-400'
+    const word = run.status === 'started' ? (run.trigger === 'caught-up' ? 'caught up' : 'ran') : run.status
+    return (
+        <span className="min-w-0 break-words" data-bot-cron-last={run.status}>
+            <span className={color}>{word}</span>
+            <span className="text-gray-500"> {formatWhen(run.at)}{run.trigger === 'manual' ? ' · manual' : ''}</span>
+            {run.note && <span className="text-gray-400" data-bot-cron-note> — {run.note}</span>}
+        </span>
+    )
+}
+
+/**
+ * The Autocron jobs that wake one bot (decision 0027, 2026-12-22), on the bot screen: the schedule in words, the next
+ * run, the last result and why it failed — with Run now, Pause / Resume and Edit, and a new job made for this bot.
+ */
+export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, editWhy }: BotCronSectionProps): React.ReactElement {
+    const [busy, setBusy] = useState<string | null>(null)
+    const [messages, setMessages] = useState<Record<string, string>>({})
+    const act = async (cron: BotCronView, action: BotCronAction): Promise<void> => {
+        setBusy(`${cron.id}:${action}`)
+        const failed = await onAction(cron, action)
+        setBusy(null)
+        setMessages((current) => {
+            const next = { ...current }
+            if (failed) next[cron.id] = failed
+            else delete next[cron.id]
+            return next
+        })
+    }
+    return (
+        <section data-bot-section="crons" className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[11px] uppercase tracking-wide text-gray-500">Autocron</h3>
+                <div className="flex flex-wrap gap-1.5" title={onNew ? undefined : editWhy}>
+                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => onNew?.('prompt')} data-bot-cron-new="prompt">
+                        <Plus size={11} /> New job that wakes {bot}
+                    </button>
+                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => onNew?.('tidy')} data-bot-cron-new="tidy">
+                        <Sparkles size={11} /> New tidy-up job
+                    </button>
+                </div>
+            </div>
+            {problem && <p className="text-xs text-amber-300" data-bot-cron-problem>{problem}</p>}
+            {crons === null && !problem && <p className="text-xs text-gray-600">Reading…</p>}
+            {crons !== null && crons.length === 0 && (
+                <p className="text-xs text-gray-500" data-bot-cron-empty>No Autocron job wakes {bot}. A job wakes it on a schedule with a line of work, or asks it to tidy its memory.</p>
+            )}
+            {crons !== null && crons.length > 0 && (
+                <div className="divide-y divide-white/5 border-y border-white/5" data-bot-crons>
+                    {crons.map((cron) => {
+                        const why = cron.stoppedReason ?? cron.problem
+                        return (
+                            <div key={cron.id} className="py-2 space-y-1 text-xs" data-bot-cron={cron.id} data-enabled={cron.enabled ? 'true' : 'false'}>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                    <CalendarClock size={12} className={cron.enabled ? 'text-purple-400 shrink-0' : 'text-gray-600 shrink-0'} />
+                                    <span className={`truncate ${cron.enabled ? 'text-gray-200' : 'text-gray-500'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
+                                    {cron.task === 'tidy' && <span className="shrink-0 text-[10px] text-gray-500 border border-white/10 rounded px-1">tidy-up</span>}
+                                </div>
+                                <div className="pl-[18px] text-gray-300" title={cron.schedule} data-bot-cron-words>
+                                    {describeSchedule(cron.schedule)} <span className="text-gray-600 font-mono whitespace-nowrap">({cron.schedule})</span>
+                                </div>
+                                <div className="pl-[18px] flex flex-wrap gap-x-3 gap-y-0.5">
+                                    <span className={cron.enabled && cron.apiOff ? 'text-amber-400' : 'text-gray-500'} data-bot-cron-next>{nextWords(cron)}</span>
+                                    <LastRun cron={cron} />
+                                </div>
+                                {cron.task !== 'tidy' && cron.prompt && (
+                                    <p className="pl-[18px] text-gray-500 font-mono truncate" title={cron.prompt}>{cron.prompt}</p>
+                                )}
+                                {why && <p className="pl-[18px] text-red-400" data-bot-cron-why>{why}</p>}
+                                <div className="pl-[18px] pt-0.5 flex flex-wrap gap-1.5">
+                                    <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void act(cron, 'run')} data-bot-cron-run>
+                                        <Play size={11} /> {busy === `${cron.id}:run` ? 'Starting…' : 'Run now'}
+                                    </button>
+                                    <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void act(cron, cron.enabled ? 'pause' : 'resume')} data-bot-cron-toggle>
+                                        {cron.enabled ? <><Pause size={11} /> Pause</> : <><Play size={11} /> Resume</>}
+                                    </button>
+                                    <span title={onEdit ? undefined : editWhy}>
+                                        <button type="button" className={BUTTON} disabled={!onEdit} onClick={() => onEdit?.(cron)} data-bot-cron-edit>
+                                            <Pencil size={11} /> Edit
+                                        </button>
+                                    </span>
+                                </div>
+                                {messages[cron.id] && <p className="pl-[18px] text-amber-300" role="alert" data-bot-cron-message>{messages[cron.id]}</p>}
+                            </div>
+                        )
+                    })}
+                </div>
+            )}
+        </section>
+    )
+}

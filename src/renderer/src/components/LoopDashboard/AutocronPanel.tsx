@@ -25,7 +25,7 @@ const PRESETS: Array<{ label: string; schedule: string }> = [
 const PRIMARY_BUTTON = 'px-3 py-1.5 rounded bg-purple-500/80 hover:bg-purple-500 text-xs text-white disabled:opacity-50'
 const SECONDARY_BUTTON = 'px-3 py-1.5 rounded border border-white/15 text-xs text-gray-300 hover:text-white disabled:opacity-50'
 
-const MISSED_LABELS: Record<MissedPolicy, string> = {
+export const MISSED_LABELS: Record<MissedPolicy, string> = {
     once: 'Run once when back',
     skip: 'Skip to the next time',
     notify: 'Do not run — notify me'
@@ -50,7 +50,7 @@ function useCrons() {
     return state
 }
 
-function formatWhen(ms: number | null | undefined): string {
+export function formatWhen(ms: number | null | undefined): string {
     if (!ms) return '—'
     const d = new Date(ms)
     const sameDay = d.toDateString() === new Date().toDateString()
@@ -79,25 +79,35 @@ function RunStatus({ run }: { run: CronRun | null }) {
 // Edit form
 // -------------------------------------------------------
 
+/** A new job's first values — the bot screen's «New job that wakes it» starts as a bot job for that bot. */
+export interface CronFormDefaults {
+    name?: string
+    mode?: 'new' | 'attach' | 'bot'
+    bot?: string
+    task?: 'prompt' | 'tidy'
+    prompt?: string
+}
+
 interface FormProps {
     initial?: CronView
+    defaults?: CronFormDefaults
     loopProjects: LoopProject[]
     onCancel: () => void
     /** `runNow`: the person chose «Save & run now» — the detail view runs the job once */
     onSaved: (cron: CronView, runNow: boolean) => void
 }
 
-function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
-    const [name, setName] = useState(initial?.name ?? '')
-    const [mode, setMode] = useState(initial?.mode ?? 'new')
+export function CronForm({ initial, defaults, loopProjects, onCancel, onSaved }: FormProps) {
+    const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
+    const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
     const [agentKind, setAgentKind] = useState<'command' | 'template'>(initial?.template ? 'template' : 'command')
     const [agent, setAgent] = useState(initial?.agent ?? 'claude')
     const [template, setTemplate] = useState(initial?.template ?? '')
     const [cwd, setCwd] = useState(initial?.cwd ?? '')
     const [loopProjectId, setLoopProjectId] = useState(initial?.loopProjectId ?? loopProjects[0]?.id ?? '')
-    const [bot, setBot] = useState(initial?.bot ?? '')
-    const [task, setTask] = useState<'prompt' | 'tidy'>(initial?.task === 'tidy' ? 'tidy' : 'prompt')
-    const [prompt, setPrompt] = useState(initial?.prompt ?? '')
+    const [bot, setBot] = useState(initial?.bot ?? defaults?.bot ?? '')
+    const [task, setTask] = useState<'prompt' | 'tidy'>(initial ? (initial.task === 'tidy' ? 'tidy' : 'prompt') : defaults?.task ?? 'prompt')
+    const [prompt, setPrompt] = useState(initial?.prompt ?? defaults?.prompt ?? '')
     const [schedule, setSchedule] = useState(initial?.schedule ?? '0 8 * * *')
     const [policy, setPolicy] = useState<MissedPolicy>(initial?.missed.policy ?? DEFAULT_MISSED.policy)
     const [withinHours, setWithinHours] = useState(String((initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes) / 60))

@@ -41,6 +41,11 @@ export function browserTabOfPage(pageId: string | null | undefined): string | nu
 
 /** Session notices (decision 0025): post one, and see which sessions have it. */
 export const NOTICES_TAB_ID = 'app:notices'
+/**
+ * The bot screen (decision 0027, 2026-12-22): one bot at a time — what a wake starts, its notes, its items, the
+ * Autocron jobs that wake it — for this Mac's bots and other Macs'. The sidebar's Bots section stays the way to talk.
+ */
+export const BOTS_TAB_ID = 'app:bots'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
@@ -49,9 +54,9 @@ export function isAppPageTab(id: string): boolean {
     return id.startsWith('app:')
 }
 
-const APP_PAGE_TAB_IDS: ReadonlySet<string> = new Set([BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID])
+const APP_PAGE_TAB_IDS: ReadonlySet<string> = new Set([BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID])
 
-/** An app page this build draws: a request for any other `app:` id (an older build's, like `app:bots`) opens no blank tab. */
+/** An app page this build draws: a request for any other `app:` id (an older or newer build's) opens no blank tab. */
 export function isKnownAppPage(id: string): boolean {
     return APP_PAGE_TAB_IDS.has(id) || (id.startsWith(BROWSER_PAGE_PREFIX) && id.length > BROWSER_PAGE_PREFIX.length)
 }

@@ -7,7 +7,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow 
 /**
  * T362 — decision 0022: a small «PREVIEW» above the name of each little-used feature. Marks only, no switch.
  *
- * Mac: View ▾ › Board · Map; the folder + menu › Antigravity · OpenCode; Settings list › Remote hosts · Plugins;
+ * Mac: View ▾ › Board · Map · Bots; the folder + menu › Antigravity · OpenCode; Settings list › Remote hosts · Plugins;
  * Settings › Plugins › Browse. Their neighbours (Folders · List · Tree, Claude Code · Codex, Phone · Agents ·
  * Sidebar) carry none. For each mark: the word is drawn (`::before` content PREVIEW, violet 7.5px) above the name and
  * starts on the name's left edge, the row's text is still the name alone, and the name is not cut.
@@ -107,6 +107,7 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await shot(page, 'mac-view-menu')
     await expectMark(viewList.locator('[data-view-tab="board"]'), 'Board')
     await expectMark(viewList.locator('[data-view-tab="map"]'), 'Map')
+    await expectMark(viewList.locator('[data-view-tab="bots"]'), 'Bots')
     await expect(viewList.locator('[data-view-option] [data-preview-mark]')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(viewList).toHaveCount(0)
