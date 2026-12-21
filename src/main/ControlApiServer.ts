@@ -29,6 +29,7 @@ interface RequestContext {
     params: Record<string, string>
     client: string
     signal: AbortSignal
+    forwarded: boolean
     caller?: string
 }
 
@@ -351,6 +352,7 @@ export class ControlApiServer {
                     params,
                     client: sanitizeClient(req.headers['x-client-name'], 'api'),
                     signal: abort.signal,
+                    forwarded,
                     caller
                 })
                 if (result instanceof Created) return send(201, result.value)
@@ -403,6 +405,7 @@ export class ControlApiServer {
                 if (scope !== undefined && scope !== 'ai' && scope !== 'all') {
                     throw new ControlApiError(400, 'bad_request', 'scope must be "ai" or "all"')
                 }
+                if (scope === 'all' && query.get('view') === 'host-metadata') return service.listHostMetadata()
                 const role = query.get('role')
                 return service.listSessions({
                     scope,
@@ -511,16 +514,16 @@ export class ControlApiServer {
                 })
             ),
             route('POST', '/v1/sessions/:id/focus', ({ params, client, caller }) => service.focusSession(params.id, client, caller)),
-            route('POST', '/v1/sessions/:id/rename', ({ params, body }) => {
+            route('POST', '/v1/sessions/:id/rename', ({ params, body, forwarded }) => {
                 const name = optionalString(body, 'name')
                 if (name === undefined) throw new ControlApiError(400, 'bad_request', 'name is required')
-                return service.renameSession(params.id, name)
+                return service.renameSession(params.id, name, { forwarded })
             }),
-            route('POST', '/v1/sessions/:id/labels', ({ params, body }) => {
+            route('POST', '/v1/sessions/:id/labels', ({ params, body, forwarded }) => {
                 if (body.role === undefined && body.tags === undefined) {
                     throw new ControlApiError(400, 'bad_request', 'Give role, tags or both.')
                 }
-                return service.setSessionLabels(params.id, { role: body.role, tags: body.tags })
+                return service.setSessionLabels(params.id, { role: body.role, tags: body.tags }, forwarded)
             }),
             route('POST', '/v1/sessions/:id/bot', ({ params, body }) => {
                 if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')

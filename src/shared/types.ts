@@ -102,6 +102,7 @@ export interface TerminalSession {
      * wait in flight (the sidebar's Disconnect AI item was removed 2026-11-28).
      */
     aiControl?: AiControlInfo
+    hostAiControl?: AiControlInfo
     /**
      * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
@@ -1115,6 +1116,20 @@ export interface DiffSummary {
 // sessions in CLI Manager, type into them and read what they print — so the
 // work happens in a terminal the user can watch and step into, instead of in
 // a headless `claude -p` run nobody sees.
+
+export function visibleAiControl(session: TerminalSession): AiControlInfo | undefined {
+    return session.aiControl ?? (session.remote?.hostOwned ? session.hostAiControl : undefined)
+}
+
+export function aiControlTitle(session: TerminalSession): string | undefined {
+    const host = session.remote?.hostOwned && session.hostAiControl
+    if (host && session.remote) {
+        const local = session.aiControl ? ` and ${session.aiControl.client} here` : ''
+        return `AI connected — driven by ${host.client} on ${session.remote.host}${local}.`
+    }
+    if (session.aiControl) return `AI connected — driven by ${session.aiControl.client}. Turn the AI Control API off in Settings to end its access.`
+    return undefined
+}
 
 export interface AiControlInfo {
     /** Who is driving the session, e.g. 'mcp' or a client-supplied name. */

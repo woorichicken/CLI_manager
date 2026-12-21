@@ -1,3 +1,5 @@
+import { applySessionLabels, isSessionWorkRole } from '../shared/sessionLabels'
+import type { ApiSession } from './ControlApiService'
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
 import type { TerminalSession, Workspace } from '../shared/types'
@@ -68,6 +70,34 @@ export function planHostSessions(input: {
     }
 }
 
+export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'>
+
+export function isHostMetadata(value: unknown): value is HostMetadata {
+    if (!value || typeof value !== 'object') return false
+    const row = value as Partial<HostMetadata>
+    return row.remote === null && typeof row.id === 'string' && ID.test(row.id)
+        && typeof row.name === 'string' && !!row.name.trim()
+        && (row.role === null || isSessionWorkRole(row.role))
+        && Array.isArray(row.tags) && row.tags.every(tag => typeof tag === 'string')
+        && typeof row.aiControlled === 'boolean' && typeof row.controlledBy === 'string'
+        && typeof row.connectedAt === 'string' && (!row.aiControlled || Number.isFinite(Date.parse(row.connectedAt)))
+}
+
+export function applyHostMetadata(session: TerminalSession, row: HostMetadata): boolean {
+    let changed = applySessionLabels(session, row)
+    if (session.name !== row.name) {
+        session.name = row.name
+        changed = true
+    }
+    const mark = row.aiControlled ? { client: row.controlledBy, since: Date.parse(row.connectedAt) } : undefined
+    if (session.hostAiControl?.client !== mark?.client || session.hostAiControl?.since !== mark?.since) {
+        if (mark) session.hostAiControl = mark
+        else delete session.hostAiControl
+        changed = true
+    }
+    return changed
+}
+
 export interface HostSessionsDeps {
     store: { get(key: string): unknown; set(key: string, value: unknown): void }
     hosts(): HostSessionsHost[]
@@ -80,6 +110,7 @@ export interface HostSessionsDeps {
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
+    refreshMetadata?(host: HostSessionsHost): void
     pollMs?: number
 }
 
@@ -174,6 +205,7 @@ export class HostSessions {
                     await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
                 }
                 this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
+                if (live.some(t => t.hostOwn && !t.meta?.from && !t.exited)) this.deps.refreshMetadata?.(host)
             }
         } catch (error) {
             console.warn('[host-sessions] look-around failed:', error)

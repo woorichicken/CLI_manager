@@ -15,7 +15,7 @@ import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
-import { botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
+import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
@@ -59,7 +59,7 @@ export interface PhoneSetupDeps {
     /** `aswap list --json`; tests hand a fake. Absent: the user's login shell */
     agentSwapRun?: AgentSwapRun
     /** the Control API's rename: the sidebar follows at once. Returns the name kept, null for no such session */
-    renameSession?(sessionId: string, name: string): string | null
+    renameSession?(sessionId: string, name: string): string | null | Promise<string | null>
     /** the memo written from the phone (ControlApiService.setSessionMemo): false for no such session */
     writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
@@ -221,7 +221,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             else if (logo && session.templateId) {
                 icon = 'logo'
                 templateLogos[session.templateId] = logo
-            } else if (session.aiControl) icon = 'ai'
+            } else if (visibleAiControl(session)) icon = 'ai'
             return {
                 id: session.id,
                 name: session.name,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
-import { isSessionWorkRole, type SessionWorkRole } from '../../shared/sessionLabels'
+import type { SessionWorkRole } from '../../shared/sessionLabels'
 import { Sidebar } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
 import { TerminalView, requestOpenTerminalPath, requestTerminalPage } from './components/TerminalView'
@@ -12,7 +12,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
@@ -1132,7 +1132,7 @@ function App() {
     const activeLiveSession = activeSession
         ? workspaces.find(w => w.id === activeWorkspace?.id)?.sessions.find(s => s.id === activeSession.id)
         : undefined
-    const activeAiControl = activeLiveSession?.aiControl
+    const activeAiTitle = activeLiveSession && aiControlTitle(activeLiveSession)
 
     // One history for the window: in split view it follows the active pane, whose header shows ‹ › when wide.
     const sessionHistory = useSessionHistory(
@@ -1528,37 +1528,16 @@ function App() {
         })
     }
 
-    const handleRenameSession = async (workspaceId: string, sessionId: string, newName: string): Promise<boolean> => {
-        const success = await window.api.renameSession(workspaceId, sessionId, newName)
-        if (success) {
-            setWorkspaces(prev => prev.map(w => {
-                if (w.id === workspaceId) {
-                    return {
-                        ...w,
-                        sessions: w.sessions.map(s =>
-                            s.id === sessionId ? { ...s, name: newName } : s
-                        )
-                    }
-                }
-                return w
-            }))
-        }
-        return success
-    }
+    const handleRenameSession = (workspaceId: string, sessionId: string, newName: string): Promise<boolean> =>
+        window.api.renameSession(workspaceId, sessionId, newName)
+
     // A session renamed from outside the sidebar (the thread panel's name, b808043e): found by id.
     const workspacesForRename = useRef(workspaces)
     workspacesForRename.current = workspaces
     const renameSessionById = useCallback(async (sessionId: string, newName: string): Promise<boolean> => {
         const owner = workspacesForRename.current.find(w => w.sessions.some(s => s.id === sessionId))
         if (!owner) return false
-        const success = await window.api.renameSession(owner.id, sessionId, newName)
-        if (success) {
-            setWorkspaces(prev => prev.map(w => w.id !== owner.id ? w : {
-                ...w,
-                sessions: w.sessions.map(s => s.id === sessionId ? { ...s, name: newName } : s)
-            }))
-        }
-        return success
+        return window.api.renameSession(owner.id, sessionId, newName)
     }, [])
 
     // Debounce timers for reorder IPC saves
@@ -1661,18 +1640,7 @@ function App() {
     const labelSessions = useMemo(() => workspaces.flatMap(w => w.sessions), [workspaces])
     // Role and tags beside the name (decision 0015). The store answers with what it kept (normalized).
     const handleSetSessionLabels = async (sessionId: string, change: { role?: SessionWorkRole | null; tags?: string[] }): Promise<boolean> => {
-        const saved = await window.api.setSessionLabels(sessionId, change)
-        if (!saved) return false
-        const role = isSessionWorkRole(saved.role) ? saved.role : undefined
-        setWorkspaces(prev => prev.map(w => !w.sessions.some(s => s.id === sessionId) ? w : {
-            ...w,
-            sessions: w.sessions.map(s => {
-                if (s.id !== sessionId) return s
-                const { role: _role, tags: _tags, ...rest } = s
-                return { ...rest, ...(role ? { role } : {}), ...(saved.tags.length ? { tags: saved.tags } : {}) }
-            })
-        }))
-        return true
+        return (await window.api.setSessionLabels(sessionId, change)) !== null
     }
 
     // Folder handlers
@@ -2500,10 +2468,10 @@ function App() {
                             </span>
                         ))}
                         {/* Read the live session, not activeSession: that object is not refreshed when the AI flag changes */}
-                        {!splitLayout && activeAiControl && activeSession && showHeaderButton('aiBadge') && (
+                        {!splitLayout && activeAiTitle && activeSession && showHeaderButton('aiBadge') && (
                             <span
                                 className="flex items-center justify-center w-6 h-6 shrink-0 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300"
-                                title={`AI connected — driven by ${activeAiControl.client}. Turn the AI Control API off in Settings to end its access.`}
+                                title={activeAiTitle}
                                 aria-label="AI connected"
                                 data-ai-badge={activeSession.id}
                             >
@@ -3130,7 +3098,7 @@ function App() {
                                             <RemoteConnectionBar sessionId={session.id} host={session.remote.host} />
                                         )}
                                         {/* AI Control API: a green edge marks a terminal something else may type into */}
-                                        {session.aiControl && isVisible && !isInGridView && (
+                                        {visibleAiControl(session) && isVisible && !isInGridView && (
                                             <div className="absolute top-0 left-0 right-0 h-0.5 bg-emerald-500/70 z-30 pointer-events-none" />
                                         )}
                                     </div>

@@ -1181,10 +1181,10 @@ async function callTool(
         case 'focus_session':
             return JSON.stringify(service.focusSession(str(args, 'session_id', true)!, client, caller), null, 1)
         case 'rename_session':
-            return JSON.stringify(service.renameSession(str(args, 'session_id', true)!, str(args, 'name', true)!), null, 1)
+            return JSON.stringify(await service.renameSession(str(args, 'session_id', true)!, str(args, 'name', true)!, { forwarded }), null, 1)
         case 'set_session_labels': {
             if (args.role === undefined && args.tags === undefined) throw new InvalidParams('Give role, tags or both.')
-            return JSON.stringify(service.setSessionLabels(str(args, 'session_id', true)!, { role: args.role, tags: args.tags }), null, 1)
+            return JSON.stringify(await service.setSessionLabels(str(args, 'session_id', true)!, { role: args.role, tags: args.tags }, forwarded), null, 1)
         }
         case 'release_session':
             service.releaseSession(str(args, 'session_id', true)!)

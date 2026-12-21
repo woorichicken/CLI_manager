@@ -263,6 +263,51 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(calls.length).toBe(before)
     })
 
+    test('a late list cannot undo a confirmed edit or touch a different host, and a disabled entry stops edits', async () => {
+        const host = { id: 'h', name: 'Mini', target: 'mini', enabled: true, runsCliManager: true, createdAt: 1 }
+        const remote = { host: host.target, hostOwned: true, via: 'daemon' }
+        const original = { id: 's1', name: 'Old', role: null, tags: [], remote: null, aiControlled: false, controlledBy: '', connectedAt: '' }
+        const sessions = [
+            { id: 's1', name: original.name, remote, memo: 'local note' },
+            { id: 's2', name: 'Other', remote: { ...remote, host: 'elsewhere' } }
+        ]
+        let workspaces = [{ id: 'ws', sessions }]
+        const requests: string[] = []
+        const notifications: unknown[] = []
+        const delayed = Promise.withResolvers<void>()
+        const service = new ControlApiService({
+            store: {
+                get: () => structuredClone(workspaces),
+                set: (_key: string, next: typeof workspaces) => { workspaces = next }
+            },
+            terminals: { events: new EventEmitter(), hasTerminal: () => false },
+            mirror: new Proxy({}, { get: () => () => false }),
+            hookStatus: () => null,
+            broadcast: (_channel: string, event: unknown) => notifications.push(event),
+            apiRunning: () => true,
+            remoteHosts: () => [host],
+            remoteApi: async (_target: string, _name: string, request: RemoteApiRequest) => {
+                requests.push(request.method + ' ' + request.path)
+                const list = request.path.includes('?')
+                if (list) await delayed.promise
+                const body = list ? [original, { ...original, id: 's2' }] : { ...original, name: 'Saved by host' }
+                return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(body)) }
+            }
+        } as unknown as ControlApiDeps)
+        const poll = service.refreshHostMetadata(host.target)
+        await service.refreshHostMetadata(host.target)
+        const saved = await service.renameSession('s1', 'Requested')
+        expect(saved.name).toBe('Saved by host')
+        delayed.resolve()
+        await poll
+        expect(workspaces[0].sessions).toEqual([{ ...sessions[0], name: saved.name }, sessions[1]])
+        expect(notifications).toHaveLength(1)
+        host.enabled = false
+        await expect(service.renameSession('s1', 'Unconfirmed')).rejects.toMatchObject({ code: 'host_unavailable' })
+        expect(requests).toEqual(['GET /v1/sessions?scope=all&view=host-metadata', 'POST /v1/sessions/s1/rename', 'GET /v1/sessions/s1'])
+        expect(workspaces[0].sessions[0].name).toBe(saved.name)
+    })
+
     test('GET through ssh -W: the host sees its own Host, the token, a client name — and the token is in no argv or log', async () => {
         const fake = box()
         const host = await api()
