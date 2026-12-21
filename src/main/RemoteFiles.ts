@@ -101,7 +101,7 @@ export class RemoteFiles {
             return { status: 'rejected', reason: 'too_large', message: `Files are limited to ${MAX_ATTACH_BYTES / 1024 / 1024} MB.` }
         }
         const sentinel = `CLIM-RU-${randomBytes(6).toString('hex')}`
-        const answer = await this.ssh(session.host, uploadScript(attachmentFileName(name), sentinel), 64 * 1024, COPY_TIMEOUT_MS, bytes)
+        const answer = await this.ssh(session.host, uploadScript(attachmentFileName(name), sentinel, bytes.byteLength), 64 * 1024, COPY_TIMEOUT_MS, bytes)
         const lines = answer && afterSentinel(answer, sentinel)?.toString('utf-8').split('\n')
         if (!lines || lines[0] !== 'ok' || !lines[1]?.startsWith('/')) {
             return { status: 'rejected', reason: 'unreadable', message: `Could not copy the file to ${session.host}.` }
@@ -165,14 +165,18 @@ function attachmentFileName(name: string): string {
     return `${Date.now()}-${randomBytes(4).toString('hex')}${SAFE_EXTENSION.test(extension) && extension !== name.toLowerCase() ? `.${extension}` : ''}`
 }
 
-/** Writes stdin to a new file under the host's attachments folder and answers its absolute path. */
-function uploadScript(fileName: string, sentinel: string): string {
+/**
+ * Writes stdin to a new file under the host's attachments folder and answers its absolute path. A login profile that
+ * reads stdin takes bytes before `cat` sees them, so a file of another size is removed and refused.
+ */
+function uploadScript(fileName: string, sentinel: string, size: number): string {
     return [
         'umask 077',
         `d="$HOME/.climanager/chat-attachments/$(date +%Y-%m-%d)"`,
         'mkdir -p "$d" || exit 3',
         `f="$d/"${shQuote(fileName)}`,
-        'cat > "$f" || exit 4',
+        'cat > "$f" || { rm -f "$f"; exit 4; }',
+        `[ "$(wc -c < "$f" | tr -d ' ')" = ${size} ] || { rm -f "$f"; exit 5; }`,
         `printf '%s\\n' ${shQuote(sentinel)}`,
         `printf 'ok\\n%s\\n' "$f"`
     ].join('\n')

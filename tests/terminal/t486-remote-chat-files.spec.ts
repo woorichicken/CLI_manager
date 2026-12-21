@@ -52,6 +52,13 @@ test.describe('T486 attaching in a remote chat', () => {
             expect(fs.statSync(path.dirname(hostPath)).mode & 0o777).toBe(0o700)
 
             expect((await files.upload('local-1', 'a.png', bytes)).status).toBe('rejected')
+            const loginShell = path.join(box.bin, 'fakeshell')
+            const honestShell = fs.readFileSync(loginShell, 'utf-8')
+            fs.writeFileSync(loginShell, honestShell.replace('shift; exec', 'shift; dd bs=1 count=1 of=/dev/null 2>/dev/null; exec'))
+            const eaten = await files.upload('remote-1', 'b.png', bytes)
+            expect(eaten).toMatchObject({ status: 'rejected', reason: 'unreadable' })
+            expect(fs.readdirSync(path.dirname(hostPath))).toEqual([path.basename(hostPath)])
+            fs.writeFileSync(loginShell, honestShell)
             fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'june\n')
             const unreachable = await files.upload('remote-1', 'a.png', bytes)
             expect(unreachable).toMatchObject({ status: 'rejected', reason: 'unreadable' })
