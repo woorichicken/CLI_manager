@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
-import { writeFileSync } from 'fs'
+import { readFileSync, writeFileSync } from 'fs'
 import { test, expect } from '@playwright/test'
-import { ApiInputLog, MATCH_WINDOW_MS, turnHashCount } from '../../src/main/ApiInputLog'
+import { ApiInputLog, inputHash, MATCH_WINDOW_MS, turnHashCount } from '../../src/main/ApiInputLog'
 import { ConversationService } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
@@ -145,6 +145,131 @@ test.describe('T758 API input attribution when a transcript changes the text', (
             expect(labels(log.mark('S', [user(recorded, iso(base))], undefined, 'claude'))).toEqual(['api'])
         })
     }
+
+    for (const [id, sent, recorded = sent] of [
+        ['M01', '<pasted_content>', '<\\pasted_content>'],
+        ['M02', '</pasted_content>', '<\\/pasted_content>'],
+        ['M03', '<pasted_content id="1">', '<\\pasted_content id="1">'],
+        ['M04', '<\\pasted_content>'],
+        ['M05', '<\\/pasted_content>'],
+        ['M06', '<\\pasted_content id="1">'],
+        ['M07', '<system-reminder>x</system-reminder>'],
+        ['M16', '<pasted_content>a</pasted_content> 그리고 <pasted_content>b</pasted_content>', '<\\pasted_content>a<\\/pasted_content> 그리고 <\\pasted_content>b<\\/pasted_content>'],
+        ['M22', '<PASTED_CONTENT>', '<\\PASTED_CONTENT>'],
+        ['M23', '<pasted_contentx>'],
+        ['M24', '<pasted_content/>', '<\\pasted_content/>'],
+        ['M25', '< pasted_content>', '<\\ pasted_content>'],
+        ['N03', '끝에 <pasted_content', '끝에 <\\pasted_content'],
+        ['N04', '<pasted_content-x>'],
+        ['N05', '<pasted_content_x>'],
+        ['N08', '<<pasted_content>', '<<\\pasted_content>'],
+        ['N10', '<pasted-content>', '<\\pasted-content>'],
+        ['N11', '`<pasted_content>`', '`<\\pasted_content>`'],
+        ['N12', '<\\\\pasted_content>'],
+        ['N19', '</\\pasted_content>', '<\\/\\pasted_content>']
+    ]) {
+        test('W29 Claude tag ' + id, () => {
+            const log = new ApiInputLog(null, () => base)
+            log.note('S', sent)
+            const turns = parseClaudeTranscript(JSON.stringify({
+                type: 'user', timestamp: iso(base), message: { role: 'user', content: recorded }
+            }))
+            expect(labels(log.mark('S', turns, undefined, 'claude'))).toEqual(['api'])
+            if (sent === recorded) expect(log.entries('S')).toEqual([{ h: inputHash(sent), at: base }])
+        })
+    }
+
+    test('the escaped hash follows NFC and continuation handling and survives a v1 reload', ({}, testInfo) => {
+        const file = testInfo.outputPath('api-inputs.json')
+        const log = new ApiInputLog(file, () => base)
+        const sent = '한글 <pasted_content>'
+        const recorded = '한글 <\\pasted_content>'
+        log.note('S', sent.normalize('NFD') + '\\')
+        log.flush()
+        const saved = JSON.parse(readFileSync(file, 'utf8'))
+        expect(saved.version).toBe(1)
+        expect(saved.sessions.S).toEqual([{
+            h: inputHash(sent), literalHash: createHash('sha256').update(sent + '\\').digest('hex').slice(0, 32),
+            claudeHash: inputHash(recorded), at: base
+        }])
+        const again = new ApiInputLog(file)
+        expect(labels(again.mark('S', [user(recorded, iso(base)), user(sent, iso(base))], undefined, 'claude'))).toEqual(['api', '-'])
+    })
+
+    test('v1 entries without a Claude hash never unescape the recorded text', ({}, testInfo) => {
+        const file = testInfo.outputPath('api-inputs.json')
+        const sent = '<pasted_content>'
+        const entry = { h: inputHash(sent), at: base }
+        writeFileSync(file, JSON.stringify({ version: 1, sessions: { S: [entry, { ...entry, claudeHash: [] }] } }))
+        const log = new ApiInputLog(file)
+        expect(log.entries('S')).toEqual([entry])
+        expect(labels(log.mark('S', [user('<\\pasted_content>', iso(base)), user(sent, iso(base))], undefined, 'claude'))).toEqual(['-', 'api'])
+    })
+
+    test('equal-length escaped tags stay distinct on cold and warm reads and consume one entry', () => {
+        const log = new ApiInputLog(null, () => base)
+        const sent = 'cache <pasted_content>'
+        const escaped = 'cache <\\pasted_content>'
+        const turns = ['cache <\\pasted-content>', escaped, sent].map(text => user(text, iso(base)))
+        log.note('S', sent)
+        const before = turnHashCount()
+        expect(labels(log.mark('S', structuredClone(turns), undefined, 'claude'))).toEqual(['-', 'api', '-'])
+        expect(turnHashCount() - before).toBe(2)
+        const warm = turnHashCount()
+        expect(labels(log.mark('S', structuredClone(turns), undefined, 'claude'))).toEqual(['-', 'api', '-'])
+        expect(turnHashCount()).toBe(warm)
+        expect(labels(log.mark('S', structuredClone(turns), undefined, 'codex'))).toEqual(['-', '-', 'api'])
+    })
+
+    test('Codex keeps the original tag and a literal backslash belongs to the person in either order', () => {
+        const log = new ApiInputLog(null, () => base)
+        const sent = '<pasted_content>'
+        log.note('S', sent)
+        const turns = parseCodexTranscript([sent, '<\\pasted_content>'].map(message => JSON.stringify({
+            type: 'event_msg', timestamp: iso(base), payload: { type: 'user_message', message, kind: 'plain' }
+        })).join('\n'))
+        expect(labels(log.mark('S', turns, undefined, 'codex'))).toEqual(['api', '-'])
+        expect(labels(log.mark('S', [turns[1], turns[0]], undefined, 'codex'))).toEqual(['-', 'api'])
+        expect(labels(log.mark('S', [turns[1]], undefined, 'codex'))).toEqual(['-'])
+    })
+
+    test('an unknown agent only matches the original tag', () => {
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', '<pasted_content>')
+        const turns = [user('<\\pasted_content>', iso(base)), user('<pasted_content>', iso(base))]
+        expect(labels(log.mark('S', turns))).toEqual(['-', 'api'])
+    })
+
+    test('conversation and thread reads both use the session agent for escaped tags', async () => {
+        const log = new ApiInputLog(null, () => base)
+        const reader = new TranscriptReader({ claudeConfigDir: () => '', codexHome: () => '' })
+        reader.read = () => ({ turns: [user('<\\pasted_content>', iso(base))], changed: false, truncated: false, meta: null })
+        const reads: string[][] = []
+        const service = new ConversationService({
+            session: id => ({ cwd: '/', cliSessionId: id, cliToolName: id }),
+            reader,
+            mirror: {
+                screen: () => [], flush: async () => {}, lastOutputAt: () => 0, hasExited: () => false,
+                showsAwaitingInput: () => false, inputBox: () => null, codexInput: () => null
+            },
+            hasTerminal: () => false,
+            writeInput: () => undefined,
+            type: async () => true,
+            onChange: () => undefined,
+            markApiTurns: (id, turns, agent) => {
+                const marked = log.mark(id, turns, undefined, agent)
+                reads.push(labels(marked))
+                return marked
+            }
+        })
+        for (const id of ['claude', 'codex']) {
+            log.note(id, '<pasted_content>')
+            await service.getConversation(id)
+            service.threadReplies(id, base)
+            service.forget(id)
+        }
+        expect(reads).toEqual([['api'], ['api'], ['-'], ['-']])
+    })
 
     test('different text and literal backslashes cannot take the API turn on a cold or warm read', () => {
         for (const [sent, other, recorded] of [
