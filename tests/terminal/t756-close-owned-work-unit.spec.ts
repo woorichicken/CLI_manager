@@ -30,6 +30,7 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null,
             hasExited: (id: string) => id === live.exited,
             lastOutputAt: () => 0,
+            lastScreenChangeAt: () => 0,
             showsBusy: () => live.busy,
             showsIdleInputBox: () => false,
             showsAwaitingInput: (_id: string, purpose?: string) => live.question || (live.guardOnly && purpose !== 'status'),

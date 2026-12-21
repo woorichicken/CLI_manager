@@ -129,6 +129,9 @@ interface Mirror {
     term: HeadlessTerminal
     serializer: SerializeAddon
     lastOutputAt: number
+    lastScreenChangeAt: number
+    screenText: string
+    parsedCount: number
     /** how many output chunks arrived: two in the same millisecond still differ (lastOutputAt does not) */
     outputCount: number
     exited: boolean
@@ -209,7 +212,12 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.lastOutputAt = this.now()
             mirror.outputCount++
-            mirror.term.write(data, this.parsedListeners.size > 0 ? () => this.notifyParsed(id) : undefined)
+            mirror.term.write(data, () => {
+                if (this.mirrors.get(id) !== mirror) return
+                if (this.refreshScreenText(id, mirror)) mirror.lastScreenChangeAt = this.now()
+                mirror.parsedCount++
+                this.notifyParsed(id)
+            })
         })
         terminals.events.on('exited', (id) => {
             const mirror = this.mirrors.get(id)
@@ -234,7 +242,12 @@ export class TerminalMirror {
         const serializer = new SerializeAddon()
         term.loadAddon(serializer)
         const eraseStats = new EraseStatsWindow()
-        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false }
+        const mirror: Mirror = {
+            term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0,
+            lastScreenChangeAt: 0, screenText: '', exited: false,
+            partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false
+        }
+        term.onResize(() => this.refreshScreenText(id, mirror))
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
         term.parser.registerCsiHandler({ final: 'A' }, (params) => {
@@ -292,6 +305,7 @@ export class TerminalMirror {
                 // input box); writing the marker there would overwrite it.
                 // A full clear (with scrollOnEraseInDisplay) moves everything into scrollback.
                 mirror.term.write(cursorBelowContent(mirror.term) + marker + '\x1b[2J\x1b[H', () => {
+                    this.refreshScreenText(id, mirror)
                     mirror.seeding = false
                     mirror.eraseStats.reset()
                     resolve()
@@ -317,6 +331,7 @@ export class TerminalMirror {
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
+                this.refreshScreenText(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
                 resolve()
@@ -354,7 +369,10 @@ export class TerminalMirror {
 
     /** Cmd+K cleared the terminal on screen; history must not bring it back. */
     clear(id: string): void {
-        this.mirrors.get(id)?.term.clear()
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return
+        mirror.term.clear()
+        this.refreshScreenText(id, mirror)
     }
 
     /** True when output printed before the mirror was attached is missing from it. */
@@ -375,6 +393,20 @@ export class TerminalMirror {
 
     lastOutputAt(id: string): number {
         return this.mirrors.get(id)?.lastOutputAt ?? 0
+    }
+
+    /** Null for incomplete screens, including writes that xterm has yet to parse. */
+    lastScreenChangeAt(id: string): number | null {
+        const mirror = this.mirrors.get(id)
+        if (!mirror || mirror.partial || mirror.seeding || mirror.parsedCount !== mirror.outputCount) return null
+        return mirror.lastScreenChangeAt
+    }
+
+    private refreshScreenText(id: string, mirror: Mirror): boolean {
+        const text = this.screen(id).join('\n')
+        if (text === mirror.screenText) return false
+        mirror.screenText = text
+        return true
     }
 
     /** Output chunks so far — a change test that two chunks in one millisecond do not fool. */

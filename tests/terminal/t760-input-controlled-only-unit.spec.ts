@@ -66,7 +66,7 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
             inputBox: box,
             opencodeInput: box,
             hasExited: () => false,
-            lastOutputAt: () => 0,
+            lastOutputAt: () => 0, lastScreenChangeAt: () => 0,
             showsBusy: () => false,
             showsIdleInputBox: () => false,
             showsAwaitingInput: () => false,

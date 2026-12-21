@@ -3260,7 +3260,8 @@ export class ControlApiService {
         if (this.deps.mirror.hasExited(sessionId)) return 'exited'
         if (!this.deps.terminals.hasTerminal(sessionId)) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
-        const recentOutput = Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs
+        const lastActivity = this.deps.mirror.lastScreenChangeAt(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)
+        const recentOutput = Date.now() - lastActivity < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
         if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
