@@ -615,6 +615,17 @@ The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists o
 host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
 `aiControlled`, `controlledBy` and `connectedAt`. It has no search or label filters.
 
+### Another Mac's session list (catalog)
+
+`GET /v1/sessions?scope=all&view=catalog` lists the sessions that **run on this Mac** — its own and
+those another Mac opened here (0024 slice 3a), not ones that run elsewhere — for another Mac to keep a
+copy of ([0030](../decisions/0030-every-mac-shows-every-macs-sessions.md)). Each row has `id`, `name`,
+`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy`, `from` (the Mac that opened
+it here, or null), `state`, `awaitingInput`, `lastLine` (masked: secrets, this Mac's home and account
+name), `lastOutputAt` (ms, 0 = never) and `bot`. No memo, no path, no command. Reading it marks
+nothing. A host older than this view ignores `view` and returns the full records; the reader takes the
+same fields from them (no last line).
+
 ## Workspace registration
 
 Opening a session in a folder that is not a workspace yet registers it. Without care those pile up

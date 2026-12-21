@@ -8,7 +8,7 @@ last-reviewed: 2026-12-22
 
 # 0030. Every Mac shows every Mac's sessions; a Mac it cannot reach is shown as of its last answer
 
-**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); being built on `feat/host-catalog-1222`, not released.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
+**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); slices 1–3 and the Board/Map mark of 4 built on `feat/host-catalog-1222` (2026-12-22), not released, not tried on a real pair.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
 
 ## Context
 
@@ -70,10 +70,21 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 | # | Slice | Proves |
 |---|---|---|
 | 0 | This record, the relay in the backlog | — |
-| 1 | List copy: the host's `view=catalog`, the reader, the file | unit: read, save (0600, masked), kept on failure |
-| 2 | A host that does not answer: dimmed rows, the mark, the band with Retry | unit: time words, when to dim · two apps: quit the host → rows stay with «Can't reach» · as of · Retry; start it → cleared |
-| 3 | List rows for sessions the daemon cannot give | two apps: a host session held by its app shows as a list row |
-| 4 | The same marks on Board and Map; the phone later (backlog) | — |
+| 1 ✓ | List copy: the host's `view=catalog`, the reader (`HostCatalog`), the file | T770: read, save (0600, masked), kept on failure, read back at start |
+| 2 ✓ | A host that does not answer: dimmed rows, the grey host mark, the band with Retry, input refused | T770: time words, when it counts as unreachable · T771: the Mini frozen (SIGSTOP, as asleep) → rows stay, «Can't reach Mini · as of …», Retry; resumed → cleared, same sessions |
+| 3 ✓ | List rows («OTHER MACS») for sessions the daemon cannot give | T771: a Mini session held by its app (its daemon switch off) is a list row, not a session here |
+| 4 ½ | The same mark on Board and Map (they draw the sidebar's host mark — T771 checks the Board card); the phone later (backlog) | — |
+
+### Built (2026-12-22)
+
+- **Unreachable** = the host's daemon did not answer (`HostSessions` now tells a throw from a daemon too old to list)
+  and its API did not either (or was not asked: no window showing). The Mini's app closed with its daemon running is
+  reachable (its sessions work); its daemon switch off with its app running is reachable (the API answers).
+- The list is asked only while a window shows (Retry asks anyway); the daemon look keeps its 10 s as before. An
+  unchanged list is written again at most once a minute — enough for «as of» after a restart.
+- The row mark keeps the host's width (the session name is not squeezed); «as of» is in its title and on the host's
+  line in «OTHER MACS». The session band is the same place as the dropped-connection band (0018).
+- List rows leave out the host's bots (the Bots section shows them) and sessions the person closed here.
 
 ## Not known yet
 
