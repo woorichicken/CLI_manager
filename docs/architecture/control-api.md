@@ -614,8 +614,11 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 
-`awaitingInput: true` — the bottom 15 lines of the screen show a question (permission prompt,
-folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. Answer with keys.
+`awaitingInput: true` — the last 15 nonblank screen lines show a question (permission prompt,
+folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. A newly drawn
+question can also be `busy`. While Codex shows its progress row above its composer, session status
+ignores approval text above that row. The text input guard still checks all 15 lines and can refuse
+input with `409 awaiting_input`. Inspect the screen before answering a live question with keys.
 
 `suggestion` (on output and wait results) — text shown **dim** in an otherwise empty input box: Claude
 Code's next-prompt suggestion or placeholder. It also appears in `lines`, but nobody typed it; don't

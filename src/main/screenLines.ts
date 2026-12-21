@@ -139,12 +139,24 @@ function codexComposer(rows: readonly string[], box: { top: number; bottom: numb
 
 function codexComposerShowsBusy(rows: readonly string[], composer: { top: number; bottom: number }): boolean {
     if (rows.slice(composer.bottom + 1).some(isBusyRow)) return true
-    for (let row = composer.top - 1; row >= 0; row--) {
+    return codexStatusRowAbove(rows, composer.top) >= 0
+}
+
+function codexStatusRowAbove(rows: readonly string[], top: number): number {
+    for (let row = top - 1; row >= 0; row--) {
         const text = rows[row]
         if (text.trim() === '' || /^\s/.test(text) || CODEX_QUEUED_HEADER.test(text)) continue
-        return CODEX_STATUS_ROW.test(text)
+        return CODEX_STATUS_ROW.test(text) ? row : -1
     }
-    return false
+    return -1
+}
+
+export function codexWorkingRow(rows: readonly string[]): number {
+    const box = promptBox(rows)
+    if (box) return CODEX_PROMPT_ROW.test(box.first) ? codexStatusRowAbove(rows, box.top) : -1
+    const composer = codexComposer(rows, null)
+    if (!composer || rows.slice(composer.top).filter(row => row.trim() !== '').length > CODEX_PROMPT_NEAR_BOTTOM) return -1
+    return codexStatusRowAbove(rows, composer.top)
 }
 
 /** One edge of an agent's input box. `trimmed` is a row with its edges' blanks removed. */

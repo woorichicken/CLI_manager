@@ -280,6 +280,16 @@ test.describe('T15 AI Control API', () => {
         const reconnected = await api<{ lines: string[] }>('POST', `/v1/sessions/${sessionId}/wait`, { timeoutMs: 30_000 })
         expect(reconnected.json.lines.join('\n')).toContain('after reconnect')
 
+        const shell = `/v1/sessions/${USER_SESSION_ID}`
+        const pastApproval = "printf 'Yes, proceed\\n• Working (6s • esc to interrupt)\\n› Ask Codex to do anything\\n'; read -r reply"
+        expect((await api('POST', `${shell}/input`, { text: pastApproval })).status).toBe(200)
+        await expect.poll(async () => (await api<{ lines: string[] }>('GET', `${shell}/output`)).json.lines)
+            .toContain('› Ask Codex to do anything')
+        expect((await api<ApiSession>('GET', shell)).json).toMatchObject({ state: 'busy', awaitingInput: false })
+        const guarded = await api<{ error: { code: string } }>('POST', `${shell}/input`, { text: 'a new task' })
+        expect(guarded.status).toBe(409)
+        expect(guarded.json.error.code).toBe('awaiting_input')
+
         // --- Close works on a session the user opened ----------------------
         expect((await api('DELETE', `/v1/sessions/${USER_SESSION_ID}`)).status).toBe(200)
         await expect(userRow).toHaveCount(0, { timeout: 5_000 })

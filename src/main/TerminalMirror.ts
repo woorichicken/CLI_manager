@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -764,10 +764,14 @@ export class TerminalMirror {
      * the input would be, while one that was already answered and scrolled up
      * is history.
      */
-    showsAwaitingInput(id: string): boolean {
+    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard'): boolean {
         const lines = this.screen(id)
         const region = questionRegion(lines)
-        return showsQuestion(region) || codexQuestion(lines, region) !== null
+        if (codexQuestion(lines, region) !== null) return true
+        if (!showsQuestion(region)) return false
+        if (purpose === 'guard') return true
+        const working = codexWorkingRow(lines)
+        return working < 0 || showsQuestion(questionRegion(lines.slice(working)))
     }
 
     /**

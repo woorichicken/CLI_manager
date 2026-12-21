@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'fs'
 import { gunzipSync } from 'zlib'
 import { join } from 'path'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { isBusyRow, isInputBoxRule, screenShowsBusy } from '../../src/main/screenLines'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
@@ -197,6 +198,75 @@ test('T501 a live Codex request_user_input confirms progress, a quoted prompt do
     expect(mirror.screenStatus('s1').question).toBeNull()
     await show(['tab to add notes | enter to submit all | esc to interrupt'])
     expect(mirror.screenStatus('s1').question).toBeNull()
+})
+
+function sessionStatusApi(mirror: TerminalMirror, hookStatus: () => { awaitingInput: boolean } | null = () => null): ControlApiService {
+    return new ControlApiService({
+        store: { get: () => [{ id: 'ws', sessions: [{ id: 's1', name: 'Codex' }] }] },
+        terminals: { events: new EventEmitter(), hasTerminal: () => true },
+        mirror,
+        hookStatus
+    } as unknown as ControlApiDeps)
+}
+
+test('T501 Control API ignores past approval text above a working Codex composer and keeps the input guard', async () => {
+    const { mirror, show } = await mirrorShowing([])
+    let hookQuestion = false
+    const api = sessionStatusApi(mirror, () => hookQuestion ? { awaitingInput: true } : null)
+    const denied = '• The write was denied by the sandbox.'
+    const spinner = '• Working (6s • esc to interrupt)'
+    const working = [spinner, '', ...codexBox]
+    await show([denied, ...working])
+    expect(api.getSession('s1')).toMatchObject({ state: 'busy', awaitingInput: false })
+
+    for (const quote of ['Would you like to make the following edits?', 'Would you like to run the following command?', 'Yes, proceed', 'Press enter to confirm or esc to cancel']) {
+        for (const composer of [working, [spinner, '› draft', '  ? for shortcuts']]) {
+            await show([quote, denied, ...composer])
+            expect(mirror.screenStatus('s1')).toEqual({ busy: true, question: null })
+            expect(mirror.showsAwaitingInput('s1')).toBe(true)
+            const expected = { state: 'busy', awaitingInput: false }
+            expect(api.listSessions({ scope: 'all' })[0], quote).toMatchObject(expected)
+            expect((await api.peekSessions(['s1']))[0], quote).toMatchObject(expected)
+        }
+    }
+    hookQuestion = true
+    expect(api.getSession('s1')).toMatchObject({ state: 'busy', awaitingInput: true })
+})
+
+test('T501 approval text above recorded Codex work with a queue or wrapped footer is history', async () => {
+    const { mirror, show } = await mirrorShowing([])
+    const api = sessionStatusApi(mirror)
+    for (const name of ['working.txt', 'working-queued.txt', 'working-queued-44cols.txt', 'working-background.txt']) {
+        const rows = codex178(name)
+        const spinner = rows.findIndex(row => row.includes('Working ('))
+        expect(spinner, name).toBeGreaterThan(0)
+        rows.splice(spinner, 0, '  Yes, proceed')
+        await show(rows)
+        expect(mirror.showsAwaitingInput('s1'), name).toBe(true)
+        expect(api.getSession('s1'), name).toMatchObject({ state: 'busy', awaitingInput: false })
+    }
+})
+
+test('T501 fresh Codex approvals, trust and question cards still wait even when the API reports busy', async () => {
+    const { mirror, show } = await mirrorShowing([])
+    const api = sessionStatusApi(mirror)
+    for (const name of ['exec-approval', 'patch-approval', 'trust', 'question-q1', 'question-q2', 'question-single']) {
+        await show(prompts(`codex-0.166-${name}.txt`))
+        expect(api.getSession('s1'), name).toMatchObject({ state: 'busy', awaitingInput: true })
+        expect(mirror.showsAwaitingInput('s1'), name).toBe(true)
+    }
+    const spinner = '• Working (6s • esc to interrupt)'
+    for (const rows of [
+        [spinner, '› 1. Yes, proceed', '  2. No', '  Press enter to confirm or esc to cancel'],
+        ['Would you like to make the following edits?', spinner, RULE, '› 1. Allow', '  2. Deny', RULE],
+        [spinner, '  Would you like to run the following command?', ...codexBox],
+        [spinner, ...codexBox, '  Would you like to run the following command?'],
+        ['Would you like to run the following command?', spinner],
+        ['Would you like to run the following command?', ...codexBox]
+    ]) {
+        await show(rows)
+        expect(api.getSession('s1')).toMatchObject({ state: 'busy', awaitingInput: true })
+    }
 })
 
 test('T501 Control API detects live Codex questions without hooks, including the next page', async () => {
