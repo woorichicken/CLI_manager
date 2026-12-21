@@ -4943,6 +4943,10 @@ app.whenReady().then(async () => {
     // Bots on other Macs (Remote hosts that run CLI Manager): their list, and a press that opens one there.
     ipcMain.handle('list-remote-bots', () => remoteBots.list())
     ipcMain.handle('open-remote-bot', (_e, hostId: unknown, name: unknown) => remoteBots.open(hostId, name))
+    ipcMain.handle('list-remote-bot-items', (_e, hostId: unknown, name: unknown) => remoteBots.items(hostId, name))
+    ipcMain.handle('answer-remote-bot-item', (_e, hostId: unknown, name: unknown, checklistId: unknown, itemId: unknown, text: unknown, askId: unknown) =>
+        remoteBots.answer(hostId, name, checklistId, itemId, text, askId)
+    )
     ipcMain.handle('list-bots', () => {
         try {
             return controlApiService.listBots()

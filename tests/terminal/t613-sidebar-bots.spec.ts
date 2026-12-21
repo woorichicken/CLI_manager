@@ -12,8 +12,8 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * The first screen has no Playground (off unless turned on) and a «BOTS» heading with «+ New bot». New bot → the form
  * → the row, with the keys on it. Two bots over the API: scribe woken (awake), triage asleep (a moon, «Asleep — click to
  * talk»). A bot's home workspace is in no folder and not in the list; a row is the bot's session — nothing opens under it
- * (PR 7); no «Bots» workspace folder is made. A question on triage's item → an amber «1» on its row → a press opens the
- * checklist panel on that checklist. Right-click: the info lines, Wake…, End session while awake, Home folder, Open
+ * (PR 7); no «Bots» workspace folder is made. A question on triage's item → an amber «1» on its row → a press opens
+ * triage's items list, whose row opens the checklist panel on that checklist. Right-click: the info lines, Items…, Wake…, End session while awake, Home folder, Open
  * MEMORY.md, Undo (off, with its reason), Remove from Sidebar — no New session or Go to session. Wake… with one line →
  * triage awake. Plain sessions made in triage's home (the API) are drawn nowhere in the folders. Remove from Sidebar →
  * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No Bots tab, header button or View ▾ row, and an old
@@ -185,17 +185,24 @@ test.describe('T613 sidebar Bots section', () => {
         // a row is the bot's session (PR 7): nothing opens under it
         await expect(section.locator('[data-session-item]')).toHaveCount(0)
 
-        // a question on triage's item: the amber count, and a press opens the checklist panel on that checklist
+        // a question on triage's item: the amber count; a press opens triage's items list (decision 0027, 2026-12-20), and
+        // a row there opens the checklist panel on that checklist
         const made = await api('POST', '/v1/checklists', { title: 'T613 questions', items: [{ text: 'Close it?', assignee: 'bot:triage' }, { text: 'Notes', assignee: 'bot:scribe' }] })
         const checklistId = made.json.checklist.id as string
         await api('POST', '/v1/checklists', { title: 'T613 other', items: ['unrelated'] })
         expect((await api('POST', `/v1/checklists/${checklistId}/items/1`, { ask: { text: 'Close it?', replies: ['Yes'] } })).status).toBe(200)
         const badge = row('triage').locator('[data-sidebar-bot-needs]')
         await expect(badge).toHaveText('1', { timeout: 10_000 })
-        await expect(badge).toHaveAttribute('title', '1 waiting for you')
+        await expect(badge).toHaveAttribute('title', '1 waiting for you — show items')
         await expect(row('scribe').locator('[data-sidebar-bot-needs]')).toHaveCount(0)
+        await expect(row('scribe').locator('[data-sidebar-bot-open-items="1"]')).toHaveText('1')
         await shot(page, 'rows')
         await badge.click()
+        const itemsList = page.locator('[data-bot-items="triage"]')
+        await expect(itemsList).toBeVisible()
+        await expect(itemsList.locator('[data-bot-items-section="needs-you"] [data-testid="checklist-item-ask-text"]')).toHaveText('Close it?')
+        await itemsList.locator('[data-bot-items-section="needs-you"] [data-bot-item]').click()
+        await expect(itemsList).toHaveCount(0)
         await expect(page.getByTestId('checklist-panel')).toBeVisible()
         await expect(page.getByTestId('checklist-title')).toHaveText('T613 questions')
         await expect.poll(() => page.evaluate(() => localStorage.getItem('checklists-last-viewed'))).toBe(checklistId)
@@ -211,7 +218,7 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(menu.locator('[data-sidebar-bot-menu-items]')).toHaveText('1 open · 1 needs you')
         await expect(menu.locator('[data-bot-memory-summary]')).toContainText('Memory:')
         await expect(menu.locator('[data-bot-memory-summary]')).toContainText('never tidied')
-        for (const item of ['[data-sidebar-bot-wake]', '[data-sidebar-bot-home]', '[data-sidebar-bot-memory-open]', '[data-bot-memory-undo]', '[data-sidebar-bot-remove]']) {
+        for (const item of ['[data-sidebar-bot-show-items]', '[data-sidebar-bot-wake]', '[data-sidebar-bot-home]', '[data-sidebar-bot-memory-open]', '[data-bot-memory-undo]', '[data-sidebar-bot-remove]']) {
             await expect(menu.locator(item), item).toHaveCount(1)
         }
         for (const gone of ['[data-sidebar-bot-go]', '[data-sidebar-bot-new-session]', '[data-sidebar-bot-end]']) await expect(menu.locator(gone), gone).toHaveCount(0)

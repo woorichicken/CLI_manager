@@ -9,6 +9,7 @@ import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotView } from '../shared/bots'
 import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
+import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -347,6 +348,10 @@ declare global {
             listRemoteBots: () => Promise<RemoteBotHost[]>
             /** Opens a bot on its own Mac; resolves once its session shows here (slice 3b), or says why not. */
             openRemoteBot: (hostId: string, name: string) => Promise<RemoteBotOpenResult>
+            /** A bot's checklist items on its own Mac (read only while its list is open); the last answer kept when a read fails. */
+            listRemoteBotItems: (hostId: string, name: string) => Promise<RemoteBotItems>
+            /** Answers a bot's needs_you item on its own Mac — that Mac moves it back to working and wakes the bot. */
+            answerRemoteBotItem: (hostId: string, name: string, checklistId: string, itemId: string, text: string, askId?: string | null) => Promise<RemoteBotAnswerResult>
             /** The bot's session, opened in its home when it has none (nothing typed). */
             openBot: (name: string) => Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }>
             undoBotMemoryTidy: (name: string) => Promise<{ ok: true; lines: number } | { ok: false; message: string }>
