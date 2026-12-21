@@ -96,8 +96,9 @@ needs ssh access and, to survive a dropped connection, tmux.
   - Over the terminal and the Chat, `RemoteConnectionBar` shows since when, the next try and Retry now (mosh's
     «Last contact», VS Code's countdown); its seconds tick in that component alone. The phone keeps its host tag's
     colour only — Retry now there is in the backlog.
-- **Chat (2nd stage ②)** uses one multiplexed ssh request per connected host every 1.5 s
-  (`ControlMaster`, socket under `/tmp/climanager-ssh-<uid>`). [0028](0028-remote-chat-transcripts.md)
+- **Chat (2nd stage ②)** polls each connected host every 1.5 s and fetches changed OpenCode
+  snapshots separately over the same connection (`ControlMaster`, socket under
+  `/tmp/climanager-ssh-<uid>`). [0028](0028-remote-chat-transcripts.md)
   describes how the active tmux pane or daemon shell identifies a conversation. For Claude,
   `RemoteTranscripts` still reads the PID registry (`~/.claude/sessions/<pid>.json`, measured 2.1.334)
   and appends new bytes from `~/.claude/projects/*/<id>.jsonl` to a copy in `userData/remote-transcripts`

@@ -15,6 +15,8 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **원격 Chat의 Python 없는 호스트 회귀 시험** — PR #442 이후 가짜 SSH 호스트 시험은 Python 경로를 탄다. 다음에 `src/main/RemoteTranscripts.ts`의 `remoteSyncScript`를 바꿀 때 Xcode CLT가 없어 `/usr/bin/python3`만 보이고 실행은 실패하는 맥과 Python이 아예 없는 호스트를 T761에서 모사해 Claude 대화가 sh 경로로 계속 동기화되는지 확인한다.
+
 ### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
 
 - **Discovered**: 맥미니(macmini-1)에 Remote hosts 「June」(`macmini-june`, runsCliManager)을 넣은 뒤 June 데몬의 셸 넷 중 하나(`event` — June 자기 세션)만 맥미니 사이드바 「June」 폴더에 떴다. 나머지 셋(리디자인 팀장 · CLI 피드백 june · 스탠드업 이름표 목업)은 다른 맥(맥북)이 연 세션이라 June 에서 「From other Macs」에 있고, 맥미니엔 안 보인다. 사람: 「가능하면 작업하던 거 전부 보였으면 좋겠는데 일단 백로그로」.

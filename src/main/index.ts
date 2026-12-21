@@ -769,8 +769,6 @@ terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | n
     if (session?.remote) remoteSessions.adopt(id, ptyPidOf(id), held)
 })
 
-// Remote Chat (0018 ②): each host's agent conversation and transcript growth, copied here for the
-// Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
 const remoteTranscripts = new RemoteTranscripts({
     sessions: () => {
         const states = remoteSessions.states()

@@ -17,7 +17,7 @@ SQLite database, and a running answer may change in place in the WAL.
 
 ## Decision
 
-Keep one SSH request per connected host. Start at the active tmux pane PID or the
+Poll each connected host with one shared SSH request. Start at the active tmux pane PID or the
 [host daemon](0024-host-keeps-serving-what-runs-on-it.md) shell PID. Walk its
 children in breadth-first order, staying in the foreground group when known.
 Use Claude's registry, a Codex process's open
@@ -36,6 +36,9 @@ The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <cou
 and carries exactly `count` bytes. The version is a file inode for logs and a
 signature of row counts, update times and undo state for OpenCode. JSONL logs
 travel in 4 MiB chunks. OpenCode snapshots are limited to 10,000 rows and 64 MiB.
+An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
+in one separate SSH request per host at a time so a slow transfer or timeout
+cannot hold up the next poll for Claude, Codex or agy. Keep the previous copy until the transfer succeeds.
 Changing agent, conversation or rollout file starts a fresh copy. The reader
 uses the terminal's own copy even if a local conversation has the same ID.
 Keep the link under `remote.conversation` so local resume stays off.

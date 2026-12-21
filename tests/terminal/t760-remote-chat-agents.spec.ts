@@ -5,13 +5,13 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { closeApp, launchAppWithWorkspaces, REPO_ROOT, waitForBufferText, writeToTerminal, type LaunchResult } from './helpers'
 
 const agents = [
-    { agent: 'codex', id: '019ccdee-5e3c-7000-8000-000000000760', ready: 'OpenAI Codex (mock)' },
-    { agent: 'agy', id: '7a12b3cd-0000-4000-8000-000000000760', ready: 'Antigravity CLI (mock)' },
-    { agent: 'opencode', id: 'ses_t760opencode000000000000', ready: 'OpenCode (mock)' }
+    { agent: 'codex', id: '019ccdee-5e3c-7000-8000-000000000760', ready: 'OpenAI Codex (mock)', folder: 'project' },
+    { agent: 'agy', id: '7a12b3cd-0000-4000-8000-000000000760', ready: 'Antigravity CLI (mock)', folder: 'project' },
+    { agent: 'opencode', id: 'ses_t760opencode000000000000', ready: 'OpenCode (mock)', folder: '한글 작업' }
 ] as const
 
-function installAgent(box: Sandbox, { agent, id }: typeof agents[number]): void {
-    const project = path.join(box.home, 'project')
+function installAgent(box: Sandbox, { agent, id, folder }: typeof agents[number]): void {
+    const project = path.join(box.home, folder)
     fs.mkdirSync(project)
     if (fs.existsSync('/usr/sbin/lsof')) fs.symlinkSync('/usr/sbin/lsof', path.join(box.bin, 'lsof'))
     const launcher = [`#!${process.execPath}`]
@@ -48,7 +48,7 @@ for (const example of agents) {
             const localHome = path.join(box.root, 'local')
             fs.mkdirSync(localHome)
             const sid = `t760-${agent}`
-            const remote = { host: 'fakehost', cwd: '~/project', command: agent }
+            const remote = { host: 'fakehost', cwd: `~/${example.folder}`, command: agent }
             app = await launchAppWithWorkspaces(
                 [{ id: 'ws-t760', name: 'T760 project', path: localHome, sessions: [{ id: sid, name: `T760 ${agent}`, remote }] }],
                 {
@@ -56,6 +56,7 @@ for (const example of agents) {
                     env: {
                         HOME: localHome, ZDOTDIR: localHome, CLIMANAGER_HOME: path.join(localHome, '.climanager'),
                         CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'),
+                        LC_ALL: 'C',
                         CODEX_HOME: '', ANTIGRAVITY_APP_DATA_DIR: '', OPENCODE_DB: '', XDG_DATA_HOME: '', OPENCODE_MOCK_VERSION: '1'
                     }
                 }
@@ -67,7 +68,7 @@ for (const example of agents) {
             }
             await page.locator(`[data-session-item="${sid}"]`).first().click()
             await waitForBufferText(page, sid, ready, 20_000)
-            const first = `remote ${agent} first`
+            const first = agent === 'opencode' ? '한글 제목' : `remote ${agent} first`
             const second = `remote ${agent} second`
             await writeToTerminal(page, sid, first + '\r')
             await waitForBufferText(page, sid, `ANSWER[1]: ${first}`, 10_000)

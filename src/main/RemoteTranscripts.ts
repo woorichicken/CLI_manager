@@ -26,6 +26,7 @@ export interface RemoteSyncRow {
     agent?: Agent
     version?: string
     title?: string
+    fetchSnapshot?: boolean
     /** A session in the host's terminal daemon (decision 0024): its shell's pid on the host, read instead of a tmux pane. */
     pid?: number
     /** the conversation the copy holds, '-' for none */
@@ -167,7 +168,8 @@ interface Copy {
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
     private readonly held = new Map<string, string>()
-    private readonly busyHosts = new Set<string>()
+    private readonly pendingProbes = new Map<string, Set<string>>()
+    private readonly pendingSnapshots = new Map<string, Set<string>>()
     private timer: NodeJS.Timeout | null = null
 
     constructor(private readonly deps: RemoteTranscriptsDeps) {}
@@ -204,12 +206,13 @@ export class RemoteTranscripts {
 
     /** The session was ended: its copy goes with it. */
     forget(sessionId: string): void {
+        for (const pending of this.pendingProbes.values()) pending.delete(sessionId)
+        for (const pending of this.pendingSnapshots.values()) pending.delete(sessionId)
         this.copies.delete(sessionId)
         this.remember(sessionId, null)
         rmSync(this.copyPath(sessionId), { force: true })
     }
 
-    /** One round: every host with connected sessions, at most one ssh per host at a time. */
     async tick(): Promise<void> {
         const byHost = new Map<string, RemoteTranscriptSession[]>()
         for (const session of this.deps.sessions()) {
@@ -221,30 +224,41 @@ export class RemoteTranscripts {
         await Promise.all([...byHost].map(([host, sessions]) => this.syncHost(host, sessions)))
     }
 
-    private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
-        if (this.busyHosts.has(host)) return
-        this.busyHosts.add(host)
+    private async request(host: string, rows: RemoteSyncRow[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
+        if (!rows.length || pending.has(host)) return []
+        const wanted = new Set(rows.map(row => row.sessionId))
+        pending.set(host, wanted)
         try {
-            const rows: RemoteSyncRow[] = []
-            for (const session of sessions) {
-                const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
-                if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
-                const copy = this.copies.get(session.sessionId)
-                rows.push({
-                    sessionId: session.sessionId, tmux, pid: session.pid,
-                    title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
-                    agent: copy?.agent ?? undefined, version: copy?.version,
-                    known: copy?.conversation ?? '-', offset: copy?.offset ?? 0
-                })
-            }
-            if (rows.length === 0) return
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
             const output = await this.run(host, remoteSyncScript(rows, sentinel))
-            if (!output) return
-            for (const frame of parseRemoteSync(output, sentinel, new Set(rows.map((row) => row.sessionId)))) this.apply(frame)
+            return output ? parseRemoteSync(output, sentinel, wanted) : []
         } finally {
-            this.busyHosts.delete(host)
+            pending.delete(host)
         }
+    }
+
+    private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
+        const rows: RemoteSyncRow[] = []
+        for (const session of sessions) {
+            if (this.pendingSnapshots.get(host)?.has(session.sessionId)) continue
+            const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
+            if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
+            const copy = this.copies.get(session.sessionId)
+            rows.push({
+                sessionId: session.sessionId, tmux, pid: session.pid,
+                title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
+                agent: copy?.agent ?? undefined, version: copy?.version,
+                known: copy?.conversation ?? '-', offset: copy?.offset ?? 0
+            })
+        }
+        const changed = new Set<string>()
+        for (const frame of await this.request(host, rows, this.pendingProbes)) {
+            if (frame.agent === 'opencode' && frame.size === 0) changed.add(frame.sessionId)
+            else this.apply(frame)
+        }
+        if (!changed.size) return
+        const snapshots = rows.filter(row => changed.has(row.sessionId)).map(row => ({ ...row, fetchSnapshot: true }))
+        for (const frame of await this.request(host, snapshots, this.pendingSnapshots)) this.apply(frame)
     }
 
     private apply(frame: RemoteSyncFrame): void {

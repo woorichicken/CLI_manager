@@ -15,15 +15,17 @@ foreground = {}
 opened = collections.defaultdict(list)
 folders = {}
 
-def command(args, check=True):
-    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+def command(args, check=True, env=None):
+    return subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           timeout=5, check=check).stdout.decode('utf-8', 'replace').splitlines()
 
 def pane(row):
     if row.get('pid'):
         return row['pid']
     tmux = row['tmux']
-    args = ['tmux'] if tmux['socket'] == 'default' else ['tmux', '-L', '${REMOTE_TMUX_SOCKET}']
+    args = ['tmux', '-u']
+    if tmux['socket'] != 'default':
+        args += ['-L', '${REMOTE_TMUX_SOCKET}']
     target = '=' + tmux['name']
     lines = command(args + ['list-panes', '-t', target, '-F', '#{pane_active} #{pane_pid} #{pane_title}'])
     if len(lines) == 1 and lines[0].isdigit():
@@ -72,7 +74,8 @@ def descriptors(pids):
                         opened[pid].append(Path(os.readlink(fd)))
         return
     pid = fd = None
-    for line in command([lsof, '-nP', '-p', ','.join(map(str, pids)), '-Ffn'], check=False):
+    env = dict(os.environ, LC_ALL='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8')
+    for line in command([lsof, '-nP', '-p', ','.join(map(str, pids)), '-Ffn'], check=False, env=env):
         if line.startswith('p'):
             pid = int(line[1:])
         elif line.startswith('f'):
@@ -169,6 +172,8 @@ def snapshot(row, pid):
             return key, version, None
         if sum(s[0] for s in stats) > ${MAX_SESSION_ROWS}:
             return
+        if not row.get('fetchSnapshot'):
+            return key, version, b''
         size = sum(db.execute('SELECT coalesce(sum(length(CAST(data AS BLOB))),0) FROM ' + source + ' WHERE session_id=?', (key,)).fetchone()[0]
                    for source in [messages, parts] if source in tables)
         if size > ${MAX_SESSION_BYTES}:
@@ -213,6 +218,8 @@ def copy(row):
                 continue
             result = snapshot(row, pid)
             if not result:
+                if any(program(commands[child]) == agent for child in children[pid]):
+                    continue
                 return frame(row)
             key, version, data = result
             if data is None:
