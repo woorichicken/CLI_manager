@@ -599,6 +599,22 @@ read from its id or its label in any case; anything else is `400 bad_role` and n
 are normalized: one line, no leading `#`, ≤32 characters, ≤8 per session, case duplicates dropped
 (first spelling kept) — a tag is never refused, one that normalizes to nothing is dropped.
 
+### Host-owned sessions on another Mac
+
+For sessions shown from a host's own daemon (0024 slice 3b), `rename` and `labels` write to the
+host and read back its record. Edits to the same session run in order through readback. The response
+describes the row here. The host API must be on. Local UI edits work over SSH even with this Mac's
+API off. A second hop returns `403 forwarded_call`. A failed write or readback keeps the last
+confirmed values here.
+The normal ten-second poll also updates the row after a host edit. `aiControlled` and the default
+list include either Mac's AI mark. `release` clears only this Mac's mark. The viewer drops a host
+mark on restart, when the host is disabled, or at the first poll after 30 seconds without confirmation.
+Folders and relation edits remain local. See [0029](../decisions/0029-host-session-metadata.md).
+
+The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists only sessions the
+host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
+`aiControlled`, `controlledBy` and `connectedAt`. It has no search or label filters.
+
 ## Workspace registration
 
 Opening a session in a folder that is not a workspace yet registers it. Without care those pile up

@@ -1,6 +1,6 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Bot, GripVertical, Search, LayoutGrid, GitBranch, Settings, X } from 'lucide-react'
-import { TerminalSession, Workspace } from '../../../shared/types'
+import { aiControlTitle, TerminalSession, Workspace } from '../../../shared/types'
 import { SessionBreadcrumb } from './SessionBreadcrumb'
 import { SessionViewToggle } from './SessionViewToggle'
 import { ParentSessionButton, SessionHistoryButtons } from './SessionNavButtons'
@@ -70,6 +70,7 @@ export function SplitTerminalHeader({
     parents = [],
     onShowSession
 }: SplitTerminalHeaderProps) {
+    const aiTitle = aiControlTitle(session)
     const [isDragOver, setIsDragOver] = useState(false)
     const headerRef = useRef<HTMLDivElement>(null)
     const [tight, setTight] = useState(false)
@@ -189,10 +190,10 @@ export function SplitTerminalHeader({
                     <SessionHistoryButtons history={history} onShow={onShowSession} />
                 )}
                 <SessionBreadcrumb segments={breadcrumb} fontSize={wide ? fontSize : undefined} />
-                {wide && session.aiControl && (
+                {wide && aiTitle && (
                     <span
                         className="flex items-center justify-center w-6 h-6 shrink-0 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300"
-                        title={`AI connected — driven by ${session.aiControl.client}. Turn the AI Control API off in Settings to end its access.`}
+                        title={aiTitle}
                         aria-label="AI connected"
                         data-ai-badge={session.id}
                     >

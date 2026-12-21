@@ -217,21 +217,21 @@ test.describe('T691 a bot on another Mac in the Bots section', () => {
         await expect(page.locator(`[data-testid="chat-view"][data-session-id="${sessionId}"]:visible`)).toBeVisible({ timeout: 30_000 })
         await expect(row).toHaveAttribute('data-state', 'awake', { timeout: 15_000 })
 
-        // the section off: no other Mac is asked
+        // with the section off, no bot list is requested
         expect((await macCall('PATCH', '/v1/settings', { showBots: false })).status).toBe(200)
         await expect(page.locator('[data-sidebar-bots]')).toHaveCount(0)
         await sleep(1_000)
-        const forwards = (): number => fs.readFileSync(box!.log, 'utf8').split('\n').filter((line) => line.startsWith('ssh-argv') && line.includes(' -W ')).length
-        const before = forwards()
+        const botReads = (): number => fs.readFileSync(box!.log, 'utf8').split('\n').filter((line) => line === 'api GET /v1/bots').length
+        const before = botReads()
         await sleep(6_000)
-        expect(forwards(), 'no ssh -W while the Bots section is off').toBe(before)
+        expect(botReads(), 'no bot list request while the Bots section is off').toBe(before)
         expect((await macCall('PATCH', '/v1/settings', { showBots: true })).status).toBe(200)
         await expect(row).toHaveCount(1, { timeout: 15_000 })
-        await expect.poll(forwards, { timeout: 15_000 }).toBeGreaterThan(before)
+        await expect.poll(botReads, { timeout: 15_000 }).toBeGreaterThan(before)
         // the window is not in front (a test window never has the focus): one read as the section came up, none after
-        const afterComeback = forwards()
+        const afterComeback = botReads()
         await sleep(12_000)
-        expect(forwards(), 'no ssh -W every few seconds while the window is away').toBe(afterComeback)
+        expect(botReads(), 'no bot list request every few seconds while the window is away').toBe(afterComeback)
 
         // ⑥ a session here related under the bot's session follows the bot (decision 0027, 2026-12-20): the bot's session
         // ends on the Mini, the pair is kept for the bot while it sleeps, and comes back under its next session

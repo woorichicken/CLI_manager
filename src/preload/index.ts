@@ -107,14 +107,14 @@ const api = {
     addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => ipcRenderer.invoke('add-worktree-workspace', parentWorkspaceId, branchName),
     removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
     removeSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('remove-session', workspaceId, sessionId),
-    renameSession: (workspaceId: string, sessionId: string, newName: string): Promise<boolean> => ipcRenderer.invoke('rename-session', workspaceId, sessionId, newName),
+    renameSession: (workspaceId: string, sessionId: string, newName: string): Promise<true | { error: string }> => ipcRenderer.invoke('rename-session', workspaceId, sessionId, newName),
     reorderSessions: (workspaceId: string, sessionIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-sessions', workspaceId, sessionIds),
     updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages),
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),
-    /** Sets a session's role and/or tags (decision 0015). Omitted keys stay; `role: null` clears. Null when refused. */
-    setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }): Promise<{ role: string | null; tags: string[] } | null> =>
+    /** Sets a session's role and/or tags (decision 0015). Omitted keys stay; `role: null` clears. Returns the reason when refused. */
+    setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }): Promise<{ role: string | null; tags: string[] } | { error: string }> =>
         ipcRenderer.invoke('set-session-labels', sessionId, change),
     getFolders: (): Promise<any[]> => ipcRenderer.invoke('get-folders'),
     createFolder: (name: string): Promise<any> => ipcRenderer.invoke('create-folder', name),

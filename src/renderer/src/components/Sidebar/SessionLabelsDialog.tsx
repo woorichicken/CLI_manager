@@ -22,8 +22,7 @@ interface SessionLabelsDialogProps {
     tags: string[]
     /** Tags in use across the app, most used first — offered so a batch is not spelt two ways. */
     knownTags: string[]
-    /** Resolves false when the app refused (the session is gone); the dialog stays open and says so. */
-    onSave: (role: SessionWorkRole | null, tags: string[]) => Promise<boolean>
+    onSave: (role: SessionWorkRole | null, tags: string[]) => Promise<string | null>
     onCancel: () => void
 }
 
@@ -37,7 +36,7 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
     const [tags, setTags] = useState<string[]>(initialTags)
     const [draft, setDraft] = useState('')
     const [saving, setSaving] = useState(false)
-    const [failed, setFailed] = useState(false)
+    const [failure, setFailure] = useState<string | null>(null)
     const inputRef = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
@@ -75,16 +74,14 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
         // A word still in the box counts — Save should not drop what the person just typed.
         const finalTags = commitDraft()
         setSaving(true)
-        setFailed(false)
-        let ok = false
+        setFailure(null)
         try {
-            ok = await onSave(role, finalTags)
+            setFailure(await onSave(role, finalTags))
         } catch {
-            ok = false
+            setFailure('Could not save the role and tags.')
         } finally {
             setSaving(false)
         }
-        if (!ok) setFailed(true)
     }
 
     return (
@@ -186,7 +183,7 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
                 </div>
 
                 <div className="flex items-center gap-2">
-                    {failed && <span className="text-[11px] text-red-400" role="alert" data-labels-error>Could not save — the session may have closed.</span>}
+                    {failure && <span className="text-[11px] text-red-400" role="alert" data-labels-error>{failure}</span>}
                     <button
                         onClick={onCancel}
                         className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
@@ -216,7 +213,7 @@ export function requestEditSessionLabels(sessionId: string): void {
 
 interface SessionLabelsHostProps {
     sessions: TerminalSession[]
-    onSave: (sessionId: string, change: { role: SessionWorkRole | null; tags: string[] }) => Promise<boolean>
+    onSave: (sessionId: string, change: { role: SessionWorkRole | null; tags: string[] }) => Promise<string | null>
 }
 
 /** Mounted once (in the sidebar); shows the editor for whichever menu asked. */
@@ -243,9 +240,9 @@ export function SessionLabelsHost({ sessions, onSave }: SessionLabelsHostProps) 
             knownTags={knownTags}
             onCancel={() => setSessionId(null)}
             onSave={async (role, tags) => {
-                const ok = await onSave(session.id, { role, tags })
-                if (ok) setSessionId(null)
-                return ok
+                const error = await onSave(session.id, { role, tags })
+                if (!error) setSessionId(null)
+                return error
             }}
         />
     )

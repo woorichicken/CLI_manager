@@ -48,13 +48,13 @@ declare global {
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
             removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
-            renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<boolean>
+            renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<true | { error: string }>
             reorderSessions: (workspaceId: string, sessionIds: string[]) => Promise<boolean>
             updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[]) => Promise<boolean>
             reorderWorkspaces: (workspaceIds: string[]) => Promise<boolean>
             togglePinWorkspace: (workspaceId: string) => Promise<boolean>
             togglePinSession: (workspaceId: string, sessionId: string) => Promise<boolean>
-            setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }) => Promise<{ role: string | null; tags: string[] } | null>
+            setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }) => Promise<{ role: string | null; tags: string[] } | { error: string }>
             getFolders: () => Promise<WorkspaceFolder[]>
             createFolder: (name: string) => Promise<WorkspaceFolder>
             renameFolder: (folderId: string, newName: string) => Promise<boolean>

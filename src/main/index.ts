@@ -1,5 +1,4 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor } from 'electron'
-import { applySessionLabels, parseSessionWorkRole } from '../shared/sessionLabels'
 import path, { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
@@ -695,6 +694,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     broadcast(REMOTE_HOSTS_CHANNEL, hosts)
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
+    controlApiService.expireHostAiMarks()
 })
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
@@ -705,7 +705,9 @@ const remoteControlApi = new RemoteControlApi({
     sshBinary: remoteSshBinary,
     controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
     thisMac: os.hostname().replace(/\.local$/, ''),
-    liveDestinations: () => remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+    liveDestinations: () => controlApiServer.state().running
+        ? remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+        : []
 })
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
@@ -989,6 +991,8 @@ const hostSessions = new HostSessions({
     store,
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     list: (target) => terminalManager.listRemoteDaemon(target),
+    refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
+    expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, host) => {
         const input = {
@@ -3077,23 +3081,29 @@ app.whenReady().then(async () => {
         return true
     })
 
-    ipcMain.handle('rename-session', (_, workspaceId: string, sessionId: string, newName: string) => {
-        const workspaces = store.get('workspaces') as Workspace[]
-        const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
+    const sessionEditFailure = (sessionId: string, error: unknown): { error: string } => {
+        if (!(error instanceof ControlApiError)) throw error
+        const remote = sessionById(sessionId)?.remote
+        if (!remote?.hostOwned) return { error: error.message }
+        const label = hostSessionsHosts(remoteHostStore.list()).find(h => h.target === remote.host)?.name ?? remote.host
+        switch (error.code) {
+            case 'ssh_failed': return { error: `Could not reach ${label}. Check the SSH connection.` }
+            case 'remote_timeout': return { error: `${label} did not respond in time. Check the session there before retrying.` }
+            case 'remote_api_off': return { error: `Open CLI Manager and enable the Control API on ${label}.` }
+            case 'host_unavailable': return { error: `Enable ${label} in Settings → Remote hosts to edit this session.` }
+            case 'host_edit_failed': return { error: `${label} did not accept the change (HTTP ${error.status}).` }
+            case 'host_read_failed': return { error: `Could not verify the change on ${label}. Check the session there before retrying.` }
+            default: return { error: error.message }
+        }
+    }
 
-        if (!workspace) return false
-
-        const session = workspace.sessions.find(s => s.id === sessionId)
-        if (!session) return false
-
-        session.name = newName
-
-        // Update store
-        store.set('workspaces', workspaces.map(w =>
-            w.id === workspaceId ? workspace : w
-        ))
-
-        return true
+    ipcMain.handle('rename-session', async (_, workspaceId: string, sessionId: string, newName: string) => {
+        try {
+            await controlApiService.renameSession(sessionId, newName, { workspaceId })
+            return true
+        } catch (error) {
+            return sessionEditFailure(sessionId, error)
+        }
     })
 
     // Save session memo. `morePages` (pages 2..n) is left as stored when the caller does not send it.
@@ -3175,14 +3185,13 @@ app.whenReady().then(async () => {
     })
 
     // Role and tags beside the name (decision 0015). A label change: no AI mark, no relation.
-    ipcMain.handle('set-session-labels', (_, sessionId: string, change: { role?: unknown; tags?: unknown }) => {
-        const role = change.role === undefined ? undefined : parseSessionWorkRole(change.role)
-        if (role === 'invalid') return null
-        const workspaces = store.get('workspaces') as Workspace[]
-        const session = workspaces.flatMap(w => w.sessions).find(s => s.id === sessionId)
-        if (!session) return null
-        if (applySessionLabels(session, { role, tags: change.tags })) store.set('workspaces', workspaces)
-        return { role: session.role ?? null, tags: session.tags ?? [] }
+    ipcMain.handle('set-session-labels', async (_, sessionId: string, change: { role?: unknown; tags?: unknown }) => {
+        try {
+            const { role, tags } = await controlApiService.setSessionLabels(sessionId, change)
+            return { role, tags }
+        } catch (error) {
+            return sessionEditFailure(sessionId, error)
+        }
     })
 
     ipcMain.handle('toggle-pin-workspace', (_, workspaceId: string) => {
@@ -5400,9 +5409,9 @@ app.whenReady().then(async () => {
             : process.env.CLIMANGER_TEST_USERDATA
               ? { agentSwapRun: () => Promise.reject(new Error('agent-swap is not asked in tests')) }
               : {}),
-        renameSession: (id, name) => {
+        renameSession: async (id, name) => {
             try {
-                return controlApiService.renameSession(id, name).name
+                return (await controlApiService.renameSession(id, name)).name
             } catch (error) {
                 if (error instanceof ControlApiError && error.status === 404) return null
                 throw error

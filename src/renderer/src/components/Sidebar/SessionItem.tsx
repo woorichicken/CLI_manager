@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { Terminal, Trash2, GripVertical, Bot, BotMessageSquare, Pin, ChevronDown, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
 import { Reorder, useDragControls, AnimatePresence, motion } from 'framer-motion'
-import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
+import { aiControlTitle, TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { TreeBranchCount } from './TreeBranchCount'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
@@ -293,7 +293,7 @@ export function SessionItem({
     treeGuide
 }: SessionItemProps) {
     const remoteBot = useRemoteBotOf(session)
-    const [tempName, setTempName] = useState(session.name)
+    const nameAtEditStart = useRef<string | null>(null)
     const [previewLines, setPreviewLines] = useState<string[] | null>(null)
     const [showPreview, setShowPreview] = useState(false)
     const inputRef = useRef<HTMLInputElement>(null)
@@ -302,7 +302,8 @@ export function SessionItem({
     const itemRef = useRef<HTMLDivElement>(null)
     const dragControls = useDragControls()
     const screenStatus = useSessionScreenStatus(session.id)
-    const role: SessionRole = session.aiControl ? 'ai' : 'user'
+    const aiTitle = aiControlTitle(session)
+    const role: SessionRole = aiTitle ? 'ai' : 'user'
     const templateLogo = useTemplateLogo(session.templateId)
     const labelsTitle = describeSessionLabels(session)
     const tagsText = session.tags?.length ? `#${session.tags[0]}${session.tags.length > 1 ? ` +${session.tags.length - 1}` : ''}` : ''
@@ -312,14 +313,14 @@ export function SessionItem({
         <span
             className="shrink-0 flex"
             data-work-role-icon={session.role}
-            title={[labelsTitle, session.aiControl ? `Driven by AI (${session.aiControl.client})` : ''].filter(Boolean).join(' — ')}
+            title={[labelsTitle, aiTitle].filter(Boolean).join(' — ')}
         >
             <SessionRoleIcon role={session.role} />
         </span>
     ) : templateLogo ? (
         <span
             className="shrink-0 flex"
-            title={session.aiControl ? `Driven by AI (${session.aiControl.client}) — turn the AI Control API off in Settings to end its access` : undefined}
+            title={aiTitle}
         >
             <img
                 src={templateLogo}
@@ -329,10 +330,10 @@ export function SessionItem({
                 className="w-[14px] h-[14px] object-contain"
             />
         </span>
-    ) : session.aiControl ? (
+    ) : aiTitle ? (
         <span
             className="shrink-0 flex"
-            title={`Driven by AI (${session.aiControl.client}) — turn the AI Control API off in Settings to end its access`}
+            title={aiTitle}
         >
             <Bot size={14} className="text-emerald-400" />
         </span>
@@ -355,6 +356,7 @@ export function SessionItem({
 
     React.useEffect(() => {
         if (isRenaming && inputRef.current) {
+            nameAtEditStart.current = inputRef.current.value
             inputRef.current.focus()
             inputRef.current.select()
         }
@@ -418,12 +420,12 @@ export function SessionItem({
     }, [showPreview])
 
     const handleRenameSubmit = () => {
-        if (tempName.trim() && tempName !== session.name) {
-            onRename(workspace.id, session.id, tempName.trim())
-        } else {
-            setTempName(session.name)
-            onRenameCancel()
-        }
+        const original = nameAtEditStart.current
+        if (original === null) return
+        nameAtEditStart.current = null
+        const name = inputRef.current?.value.trim()
+        if (name && name !== original.trim() && name !== session.name) onRename(workspace.id, session.id, name)
+        else onRenameCancel()
     }
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -433,7 +435,7 @@ export function SessionItem({
             // most often a hidden one (2436e3ba: the keyboard fell to the body)
             returnFocusToSession()
         } else if (e.key === 'Escape') {
-            setTempName(session.name)
+            nameAtEditStart.current = null
             onRenameCancel()
             returnFocusToSession()
         }
@@ -646,8 +648,7 @@ export function SessionItem({
                         <input
                             ref={inputRef}
                             type="text"
-                            value={tempName}
-                            onChange={(e) => setTempName(e.target.value)}
+                            defaultValue={session.name}
                             onBlur={handleRenameSubmit}
                             onKeyDown={handleKeyDown}
                             className="flex-1 bg-black/50 border border-blue-500/50 rounded px-1 py-0.5 text-xs text-white focus:outline-none min-w-0"

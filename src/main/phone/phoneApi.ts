@@ -123,7 +123,7 @@ export interface PhoneApiDeps {
      * The sidebar name, as the Control API renames (0a4bdfff): the name the Mac kept, or null for no
      * such session. Absent: no rename route.
      */
-    renameSession?(sessionId: string, name: string): string | null
+    renameSession?(sessionId: string, name: string): string | null | Promise<string | null>
     /**
      * Ends the session on the Mac as the Control API's close does (f683eafe r2): true when it was
      * closed, false for no such session. `by` names the phone for the Mac's notice. Absent: no end route.
@@ -366,7 +366,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, 400, { error: 'empty_name', message: 'A session needs a name.' })
             return
         }
-        const kept = sessionId === null ? null : deps.renameSession(sessionId, name)
+        const kept = sessionId === null ? null : await deps.renameSession(sessionId, name)
         if (sessionId === null || kept === null) {
             send(res, 404, { error: 'unknown_session' })
             return

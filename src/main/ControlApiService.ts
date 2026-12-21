@@ -11,6 +11,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
+import { applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
@@ -36,6 +37,7 @@ import {
     InboxRequest,
     LoopState,
     UsageSnapshot,
+    visibleAiControl,
     ControlApiSessionEvent,
     DEFAULT_CONTROL_API,
     OrchestratorInfo,
@@ -727,7 +729,7 @@ export class ControlApiService {
         const needle = input.query?.trim().toLowerCase()
         return this.workspaces()
             .flatMap((workspace) => workspace.sessions.map((session) => ({ workspace, session })))
-            .filter(({ session }) => input.scope === 'all' || session.aiControl)
+            .filter(({ session }) => input.scope === 'all' || visibleAiControl(session))
             .filter(({ session }) => matchesSessionLabels(session, { role: input.role, tag: input.tag }))
             .filter(({ workspace, session }) =>
                 !needle ||
@@ -1667,7 +1669,120 @@ export class ControlApiService {
         return this.workspaces().flatMap((w) => (w.sessions ?? []).filter((s) => s.hidden).map((s) => s.id))
     }
 
-    renameSession(sessionId: string, name: string): ApiSession {
+    private readonly metadataReads = new Map<string, Set<string>>()
+    private readonly metadataWrites = new Map<string, Promise<ApiSession>>()
+    private readonly hostAiSeen = new Map<string, number>()
+    private checkedStoredHostMarks = false
+
+    private metadataHost(target: string): HostSessionsHost | undefined {
+        return hostSessionsHosts(this.deps.remoteHosts?.() ?? []).find(host => host.target === target)
+    }
+
+    async refreshHostMetadata(target: string): Promise<void> {
+        const host = this.metadataHost(target)
+        if (!host || this.metadataReads.has(target)) return
+        const skip = new Set(this.metadataWrites.keys())
+        this.metadataReads.set(target, skip)
+        try {
+            const response = await this.forwardToHost(host.hostId, {
+                method: 'GET', path: '/v1/sessions?scope=all&view=host-metadata', client: 'host-sessions'
+            })
+            if (response.status !== 200 || this.metadataHost(target)?.hostId !== host.hostId) return
+            const rows: unknown = JSON.parse(response.body.toString())
+            if (Array.isArray(rows)) this.mergeHostMetadata(target, rows.filter(isHostMetadata).filter(row => !skip.has(row.id)))
+        } catch {
+            return
+        } finally {
+            this.metadataReads.delete(target)
+        }
+    }
+
+    private mergeHostMetadata(target: string, rows: IncomingHostMetadata[]): void {
+        const byId = new Map(rows.map(row => [row.id, row]))
+        const now = Date.now()
+        this.updateHostRows(session => {
+            if (session.remote?.host !== target) return false
+            const row = byId.get(session.id)
+            if (!row) return false
+            if (row.aiControlled) this.hostAiSeen.set(session.id, now)
+            else this.hostAiSeen.delete(session.id)
+            return applyHostMetadata(session, row)
+        })
+    }
+
+    expireHostAiMarks(now = Date.now()): void {
+        if (this.checkedStoredHostMarks && !this.hostAiSeen.size) return
+        this.checkedStoredHostMarks = true
+        const enabled = new Set(hostSessionsHosts(this.deps.remoteHosts?.() ?? []).map(host => host.target))
+        for (const [id, seen] of this.hostAiSeen) {
+            if (now - seen >= HOST_AI_MAX_AGE_MS) this.hostAiSeen.delete(id)
+        }
+        this.updateHostRows(session => {
+            if (!session.hostAiControl) return false
+            if (this.hostAiSeen.has(session.id) && session.remote && enabled.has(session.remote.host)) return false
+            this.hostAiSeen.delete(session.id)
+            delete session.hostAiControl
+            return true
+        })
+    }
+
+    private updateHostRows(update: (session: TerminalSession) => boolean): void {
+        const workspaces = this.workspaces()
+        const updates: ControlApiSessionEvent[] = []
+        for (const workspace of workspaces) {
+            for (const session of workspace.sessions) {
+                if (!session.remote?.hostOwned || !update(session)) continue
+                updates.push({ type: 'updated', workspaceId: workspace.id, sessionId: session.id, session: { ...session } })
+            }
+        }
+        if (!updates.length) return
+        this.deps.store.set('workspaces', workspaces)
+        for (const update of updates) this.emit(update)
+    }
+
+    private async editHostSession(sessionId: string, target: string, action: 'rename' | 'labels', change: object, forwarded: boolean): Promise<ApiSession> {
+        const host = this.metadataHost(target)
+        if (!host) throw new ControlApiError(409, 'host_unavailable', 'Enable the remote CLI Manager host to edit this session.')
+        if (forwarded) throw new ControlApiError(403, 'forwarded_call', 'A forwarded edit cannot be sent to another Mac.')
+        const save = async (): Promise<ApiSession> => {
+            const current = this.requireSession(sessionId).session.remote
+            if (!current?.hostOwned || current.host !== target || this.metadataHost(target)?.hostId !== host.hostId) {
+                throw new ControlApiError(409, 'host_changed', 'The host changed before the edit.')
+            }
+            const path = '/v1/sessions/' + encodeURIComponent(sessionId)
+            const response = await this.forwardToHost(host.hostId, {
+                method: 'POST', path: path + '/' + action, body: Buffer.from(JSON.stringify(change)),
+                contentType: 'application/json', client: 'host-sessions'
+            })
+            if (response.status !== 200) throw new ControlApiError(response.status >= 400 ? response.status : 502, 'host_edit_failed', 'The host did not confirm the edit.')
+            if (this.metadataHost(target)?.hostId !== host.hostId) throw new ControlApiError(409, 'host_changed', 'The host changed during the edit.')
+            const unverified = new ControlApiError(502, 'host_read_failed', 'Could not verify the session after the edit. Check the host before retrying.')
+            let row: unknown
+            try {
+                const read = await this.forwardToHost(host.hostId, { method: 'GET', path, client: 'host-sessions' })
+                if (read.status !== 200) throw unverified
+                row = JSON.parse(read.body.toString())
+            } catch {
+                throw unverified
+            }
+            const { remote } = this.requireSession(sessionId).session
+            if (!isHostMetadata(row) || row.id !== sessionId) throw unverified
+            if (!remote?.hostOwned || remote.host !== target || this.metadataHost(target)?.hostId !== host.hostId) throw unverified
+            this.mergeHostMetadata(target, [row])
+            return this.getSession(sessionId)
+        }
+        this.metadataReads.get(target)?.add(sessionId)
+        const previous = this.metadataWrites.get(sessionId)
+        const pending = previous ? previous.then(save, save) : save()
+        this.metadataWrites.set(sessionId, pending)
+        try {
+            return await pending
+        } finally {
+            if (this.metadataWrites.get(sessionId) === pending) this.metadataWrites.delete(sessionId)
+        }
+    }
+
+    async renameSession(sessionId: string, name: string, options: { forwarded?: boolean; workspaceId?: string } = {}): Promise<ApiSession> {
         const trimmed = name.trim().slice(0, MAX_NAME_LENGTH)
         if (!trimmed) throw new ControlApiError(400, 'bad_request', 'name must not be empty.')
 
@@ -1675,7 +1790,9 @@ export class ControlApiService {
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
             if (!session) continue
-            session.name = trimmed
+            if (options.workspaceId !== undefined && workspace.id !== options.workspaceId) break
+            if (session.remote?.hostOwned) return this.editHostSession(sessionId, session.remote.host, 'rename', { name: trimmed }, !!options.forwarded)
+            session.name = options.workspaceId === undefined ? trimmed : name
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
             return this.describe(workspace, session)
@@ -1712,7 +1829,7 @@ export class ControlApiService {
         return false
     }
 
-    setSessionLabels(sessionId: string, change: { role?: unknown; tags?: unknown }): ApiSession {
+    async setSessionLabels(sessionId: string, change: { role?: unknown; tags?: unknown }, forwarded = false): Promise<ApiSession> {
         const role = change.role === undefined ? undefined : this.checkRole(change.role)
         if (change.tags !== undefined && !Array.isArray(change.tags)) {
             throw new ControlApiError(400, 'bad_request', 'tags must be an array of strings.')
@@ -1721,6 +1838,7 @@ export class ControlApiService {
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
             if (!session) continue
+            if (session.remote?.hostOwned) return this.editHostSession(sessionId, session.remote.host, 'labels', { role, tags: change.tags }, forwarded)
             if (applySessionLabels(session, { role, tags: change.tags })) {
                 this.deps.store.set('workspaces', workspaces)
                 this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
@@ -2842,7 +2960,7 @@ export class ControlApiService {
             kind: w.isHome ? 'home' : w.isPlayground ? 'playground' : w.parentWorkspaceId ? 'worktree' : 'folder',
             ...(w.branchName ? { branchName: w.branchName } : {}),
             sessionCount: w.sessions?.length ?? 0,
-            aiSessionCount: (w.sessions ?? []).filter((s) => s.aiControl).length,
+            aiSessionCount: (w.sessions ?? []).filter(visibleAiControl).length,
             folder: folder ? { id: folder.id, name: folder.name } : null,
             registeredBy: w.aiRegistration ? 'ai' : 'user',
             registeredByClient: w.aiRegistration?.client ?? '',
@@ -2976,20 +3094,33 @@ export class ControlApiService {
         return 'idle'
     }
 
-    private describe(workspace: Workspace, session: TerminalSession): ApiSession {
-        const hook = this.deps.hookStatus(session.id)
+    listHostMetadata(): HostMetadata[] {
+        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote && !s.fromOtherMac).map(s => ({ ...this.metadata(s), remote: null })))
+    }
+
+    private metadata(session: TerminalSession): Omit<HostMetadata, 'remote'> {
+        const mark = visibleAiControl(session)
         return {
             id: session.id,
             name: session.name,
+            role: session.role ?? null,
+            tags: session.tags ?? [],
+            aiControlled: !!mark,
+            controlledBy: mark?.client ?? '',
+            connectedAt: mark ? new Date(mark.since).toISOString() : ''
+        }
+    }
+
+    private describe(workspace: Workspace, session: TerminalSession): ApiSession {
+        const hook = this.deps.hookStatus(session.id)
+        return {
+            ...this.metadata(session),
             workspaceId: workspace.id,
             workspaceName: workspace.name,
             cwd: session.cwd,
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session.id, DEFAULT_QUIET_MS),
             awaitingInput: this.deps.mirror.showsAwaitingInput(session.id) || hook?.awaitingInput === true,
-            aiControlled: session.aiControl !== undefined,
-            controlledBy: session.aiControl?.client ?? '',
-            connectedAt: session.aiControl ? new Date(session.aiControl.since).toISOString() : '',
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
             orchestrator: this.describeOrchestrator(session.id),
@@ -2999,8 +3130,6 @@ export class ControlApiService {
                 ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux' }
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
-            role: session.role ?? null,
-            tags: session.tags ?? [],
             bot: session.bot ?? null
         }
     }

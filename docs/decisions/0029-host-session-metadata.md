@@ -1,0 +1,72 @@
+---
+description: When renaming a host-owned session from another Mac, changing its role or tags, or deciding which Mac supplies its AI mark, folder and parent
+authority: Ownership and synchronization of session metadata for the host's own terminals shown on another Mac
+status: active
+owner: maintainer
+last-reviewed: 2026-12-21
+---
+
+# 0029. The host app owns the name, role and tags of its own sessions
+
+## Context
+
+[0018](0018-remote-sessions-over-ssh-and-tmux.md) gives the Mac that starts ssh a local session
+record. [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b gives two apps a view of the
+same session ID. The host can keep working when the viewer goes away. Its daemon remembers the
+name at spawn, while its app accepts later edits. Reading the daemon again cannot recover those edits.
+
+On two Macs running 1.56.0 a test session had different names, roles and tags after edits on
+opposite Macs. The viewer showed a user session even though the host showed an AI session.
+Writing both stores independently would leave two answers after a dropped connection.
+
+## Decision
+
+For a row with `remote.hostOwned`, use the owning app's record. Keep ordinary local sessions,
+ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existing paths.
+
+- The daemon still decides which rows exist. On its ten-second poll, use one asynchronous Control
+  API list per active host with live sessions. Accept only matching local-to-host records by
+  destination and ID. Keep the last confirmed name, role and tags when the list is missing
+  or incomplete. Ignore a role unknown to this version and still take the other fields. Only changed
+  rows reach the store and windows.
+- Forward a rename or a role/tag edit through [0005](0005-ai-control-api-local-http.md) to the
+  enabled host. Read back the same ID after the host accepts the edit. Display its saved values,
+  including normalization and cleared fields. Skip that ID in any list read overlapping the edit.
+  Send edits for one session in order, including readback. An earlier failure leaves the next
+  edit free to proceed after checking the destination again. Reject a second hop. Explain a failed
+  edit in the window and never save it locally. A lost reply may mean the host saved it, so the
+  next poll reconciles the row.
+- [0006](0006-control-api-reaches-every-session.md) makes the AI mark visible to the person.
+  Show a mark from either Mac. Keep the host's mark separate so a host release cannot cancel a
+  local wait and a local release cannot hide an AI still connected on the host. Keep the time of
+  the last confirmation in memory. Clear unconfirmed host marks at startup, when a host is disabled
+  or removed, and on the first poll after 30 seconds without confirmation, even if the daemon
+  cannot answer. Only a fresh host record restores the mark.
+
+## What stays local
+
+| Observed on the pair | Reason |
+| --- | --- |
+| A custom session folder on the host appeared under the host's name on the viewer. | Folder IDs belong to each sidebar. Slice 3b groups by machine and preserves later local moves. |
+| The opener appeared on both Macs. A separate parent added with `--parent` appeared only on the host. | [0020](0020-reaching-a-session-is-not-a-relation.md) and 0024 carry the opener once when both endpoints exist. Copying later edges would undo local dismissals and could create cycles. |
+| Closing on the host removed the viewer's row on the next daemon poll. | Closing on the viewer detaches and dismisses the row. The host alone ends its terminal. |
+
+## Consequences
+
+The viewer needs an enabled CLI Manager host entry and SSH access to the host's Control API.
+The viewer's own listener only serves incoming calls. With that listener off, the app can still
+read and edit through SSH, but it reads the host credentials afresh for each request.
+
+Each host with live sessions costs one `ssh -W` request every ten seconds even when the window
+is in the background or the Bots section is hidden. Each edit costs two requests over SSH.
+The compact list omits memos and paths.
+Older hosts ignore the view parameter and return full session records. The viewer uses only the
+listed fields. No daemon restart or protocol change is needed.
+
+T481 exercises two Electron apps, SSH failures and each API switch. T590 covers stale reads,
+sequential edits, unfamiliar roles and host mark expiry. T691 counts bot list requests separately.
+
+## Reversal
+
+Revisit this choice if a host must accept edits while its app is closed. The daemon would need
+durable, versioned metadata and an edit protocol that the host app also uses.

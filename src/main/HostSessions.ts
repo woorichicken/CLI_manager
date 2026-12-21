@@ -1,9 +1,12 @@
+import { applySessionLabels, isSessionWorkRole } from '../shared/sessionLabels'
+import type { ApiSession } from './ControlApiService'
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
 import type { TerminalSession, Workspace } from '../shared/types'
 import { openersToRelate } from './SessionRelations'
 
 export const HOST_SESSIONS_POLL_MS = 10_000
+export const HOST_AI_MAX_AGE_MS = 3 * HOST_SESSIONS_POLL_MS
 /** Dismissed ids kept at most per host — older ones go first (their ptys ended long ago). */
 const MAX_DISMISSED = 200
 const ID = /^[A-Za-z0-9-]{1,64}$/
@@ -68,6 +71,36 @@ export function planHostSessions(input: {
     }
 }
 
+export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'>
+
+export type IncomingHostMetadata = Omit<HostMetadata, 'role'> & { role: string | null }
+
+export function isHostMetadata(value: unknown): value is IncomingHostMetadata {
+    if (!value || typeof value !== 'object') return false
+    const row = value as Partial<IncomingHostMetadata>
+    return row.remote === null && typeof row.id === 'string' && ID.test(row.id)
+        && typeof row.name === 'string' && !!row.name.trim()
+        && (row.role === null || typeof row.role === 'string')
+        && Array.isArray(row.tags) && row.tags.every(tag => typeof tag === 'string')
+        && typeof row.aiControlled === 'boolean' && typeof row.controlledBy === 'string'
+        && typeof row.connectedAt === 'string' && (!row.aiControlled || Number.isFinite(Date.parse(row.connectedAt)))
+}
+
+export function applyHostMetadata(session: TerminalSession, row: IncomingHostMetadata): boolean {
+    let changed = applySessionLabels(session, { role: isSessionWorkRole(row.role) ? row.role : null, tags: row.tags })
+    if (session.name !== row.name) {
+        session.name = row.name
+        changed = true
+    }
+    const mark = row.aiControlled ? { client: row.controlledBy, since: Date.parse(row.connectedAt) } : undefined
+    if (session.hostAiControl?.client !== mark?.client || session.hostAiControl?.since !== mark?.since) {
+        if (mark) session.hostAiControl = mark
+        else delete session.hostAiControl
+        changed = true
+    }
+    return changed
+}
+
 export interface HostSessionsDeps {
     store: { get(key: string): unknown; set(key: string, value: unknown): void }
     hosts(): HostSessionsHost[]
@@ -80,6 +113,8 @@ export interface HostSessionsDeps {
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
+    refreshMetadata?(host: HostSessionsHost): void
+    expireHostAiMarks?(): void
     pollMs?: number
 }
 
@@ -141,6 +176,7 @@ export class HostSessions {
     }
 
     async tick(): Promise<void> {
+        this.deps.expireHostAiMarks?.()
         if (this.ticking) {
             this.again = true
             return
@@ -174,6 +210,7 @@ export class HostSessions {
                     await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
                 }
                 this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
+                if (live.some(t => t.hostOwn && !t.meta?.from && !t.exited)) this.deps.refreshMetadata?.(host)
             }
         } catch (error) {
             console.warn('[host-sessions] look-around failed:', error)

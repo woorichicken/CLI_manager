@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
+import { sandbox } from './fixtures/fake-ssh-host'
 import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, resizeMainWindow, chooseSidebarView, type LaunchResult, APP_ROOT } from './helpers'
@@ -76,8 +77,10 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
 
     test('a session the Mini opened shows on the MacBook under the same id; read, type, let go, ended on the Mini', async () => {
         test.setTimeout(300_000)
-        const miniHome = temp('climanager-t481-mini-home-')
-        const miniApi = temp('climanager-t481-mini-api-')
+        const box = sandbox({ tmux: false, apiForward: true })
+        temps.push(box.root)
+        const miniHome = box.home
+        const miniApi = path.join(box.home, '.climanager')
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t481-mini-ws-'), name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini seed' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: miniHome, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
@@ -87,7 +90,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         const pidFile = path.join(mini.userDataDir, 'pty-daemon', 'daemon.pid')
         await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
         pids.push(Number(fs.readFileSync(pidFile, 'utf8').split('\n')[0]))
-        const miniCall = await controlApi(miniApi)
+        let miniCall = await controlApi(miniApi)
         const miniTail = async (id: string): Promise<string> => (await miniCall('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
 
         // ① the Mini's Control API opens a session (as a session running on the Mini does): it runs in the Mini's daemon
@@ -107,24 +110,115 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         const bridge = `HOME=${q(miniHome)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
         const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t481-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_REMOTE_BRIDGE: bridge, CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
+            env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_TEST_REMOTE_BRIDGE: bridge, CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
         })
         apps.push(mac)
         // two windows of different sizes: the MacBook's view never resizes the Mini's pty
         await resizeMainWindow(mac.app, 1500, 900)
-        const macCall = await controlApi(macApi)
+        let macCall = await controlApi(macApi)
         const macTail = async (sid: string): Promise<string> => (await macCall('GET', `/v1/sessions/${sid}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
 
-        // ② the MacBook shows it: same id, the Mini's name, in the host's folder, never with the AI mark
+        // ② the MacBook shows it: same id, the Mini's name, in the host's folder, without claiming local AI control
         await expect.poll(() => stored(mac.userDataDir).sessions.find((s) => s.id === id)?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
         const shown = stored(mac.userDataDir).sessions.find((s) => s.id === id)
         expect(shown.name).toBe('감량 L1')
         expect(shown.aiControl).toBeUndefined()
         expect(shown.remote).toMatchObject({ host: 'mini-host', hostId: 'h-mini', via: 'daemon', hostOwned: true })
         expect(stored(mac.userDataDir).folders.find((f: any) => f.id === shown.sessionFolderId)?.name).toBe('Mini')
-        // the sidebar shows it under that folder
-        await mac.page.locator(`[data-session-id="${id}"]`).first().waitFor({ state: 'attached', timeout: 15_000 }).catch(() => undefined)
+        const route = `/v1/sessions/${id}`
+        const row = mac.page.locator(`[data-session-item="${id}"]`).first()
+        await chooseSidebarView(mac.page, 'list')
+        const hostName = 'Updated on Mini'
+        expect((await miniCall('POST', route + '/rename', { name: hostName })).status).toBe(200)
+        expect((await miniCall('POST', route + '/labels', { role: 'work', tags: ['#batch'] })).status).toBe(200)
+        await expect.poll(async () => (await macCall('GET', route)).json, { timeout: 8000 }).toMatchObject({
+            name: hostName, role: 'work', tags: ['batch'], aiControlled: true, sessionFolder: { name: 'Mini' }
+        })
+        await expect(row).toContainText(hostName)
+        await expect(row).toHaveAttribute('data-session-role', 'ai')
+        await expect(row).toHaveAttribute('data-session-tags', 'batch')
+        const filtered = await macCall('GET', '/v1/sessions?role=work&tag=batch')
+        expect(filtered.json.map((s: { id: string }) => s.id)).toContain(id)
+        const viewerName = 'Updated on MacBook'
+        expect((await macCall('POST', route + '/rename', { name: viewerName })).status).toBe(200)
+        expect((await miniCall('GET', route)).json.name).toBe(viewerName)
+        expect((await macCall('POST', route + '/labels', { tags: ['#next', 'NEXT'] })).status).toBe(200)
+        expect(stored(mini.userDataDir).sessions.find(s => s.id === id)).toMatchObject({ name: viewerName, role: 'work', tags: ['next'] })
+        expect(stored(mac.userDataDir).sessions.find(s => s.id === id)).toMatchObject({ name: viewerName, role: 'work', tags: ['next'] })
+        expect((await macCall('POST', route + '/rename', { name: 'No second hop' }, { 'X-Climanager-Forwarded': '1' })).status).toBe(403)
+
+        const editName = async () => {
+            await row.click({ button: 'right' })
+            await mac.page.locator('[data-sidebar-menu="session"]').getByText('Rename', { exact: true }).click()
+            return row.locator('input[type="text"]')
+        }
+        const untouched = await editName()
+        await expect(untouched).toHaveValue(viewerName)
+        const whileEditing = 'Changed while editing'
+        expect((await miniCall('POST', route + '/rename', { name: whileEditing })).status).toBe(200)
+        await expect.poll(async () => (await macCall('GET', route)).json.name).toBe(whileEditing)
+        await untouched.press('Enter')
+        await expect(row).toContainText(whileEditing)
+        const fromSidebar = 'Edited in sidebar'
+        const field = await editName()
+        await expect(field).toHaveValue(whileEditing)
+        await field.fill(fromSidebar)
+        await field.press('Enter')
+        await expect(row).toContainText(fromSidebar)
+        expect((await miniCall('GET', route)).json.name).toBe(fromSidebar)
+        expect(await mac.page.evaluate(id => window.api.setSessionLabels(id, { role: null, tags: [] }), id)).toEqual({ role: null, tags: [] })
+        expect((await miniCall('GET', route)).json).toMatchObject({ role: null, tags: [] })
+        expect((await miniCall('POST', route + '/release')).status).toBe(200)
+        await expect(row).toHaveAttribute('data-session-role', 'user', { timeout: 8000 })
+        expect(stored(mac.userDataDir).sessions.find(s => s.id === id).aiControl).toBeUndefined()
+        fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini-host\n')
+        expect((await macCall('POST', route + '/rename', { name: 'Offline edit' })).status).toBeGreaterThanOrEqual(400)
+        expect((await macCall('GET', route)).json.name).toBe(fromSidebar)
+
+        const offlineName = await editName()
+        await offlineName.fill('Offline rename')
+        await offlineName.press('Enter')
+        const unreachable = 'Could not reach Mini.'
+        await expect.soft(mac.page.getByRole('alert').filter({ hasText: unreachable })).toBeVisible()
+        await expect(row).toContainText(fromSidebar)
+        await row.click({ button: 'right' })
+        await mac.page.getByTestId('session-menu-edit-tags').click()
+        const labels = mac.page.locator('[data-session-labels-dialog]')
+        await labels.locator('[data-labels-role="work"]').click()
+        await labels.locator('[data-labels-tag-input]').fill('offline')
+        await labels.locator('[data-labels-save]').click()
+        await expect(labels.getByRole('alert').filter({ hasText: unreachable })).toBeVisible()
+        await mac.page.keyboard.press('Escape')
+        await expect(labels).toHaveCount(0)
+        for (const call of [macCall, miniCall]) {
+            expect((await call('GET', route)).json).toMatchObject({ name: fromSidebar, role: null, tags: [] })
+        }
+        fs.unlinkSync(path.join(box.root, 'fail-hosts'))
+
+        const setApi = async (app: LaunchResult, enabled: boolean) => {
+            const state = await app.page.evaluate(enabled => window.api.setControlApi({ enabled, port: 0, aiFolderName: '' }), enabled)
+            expect(state.running).toBe(enabled)
+        }
+        await setApi(mini, false)
+        const apiOff = await editName()
+        await apiOff.fill('Host API is off')
+        await apiOff.press('Enter')
+        await expect(mac.page.getByRole('alert').filter({ hasText: 'enable the Control API on Mini' })).toBeVisible()
+        await expect(row).toContainText(fromSidebar)
+        await setApi(mini, true)
+        miniCall = await controlApi(miniApi)
+
+        await setApi(mac, false)
+        expect((await miniCall('POST', route + '/rename', { name: 'Viewer API off' })).status).toBe(200)
+        await expect(row).toContainText('Viewer API off', { timeout: 8000 })
+        const withoutApi = await editName()
+        await withoutApi.fill('SSH from the viewer')
+        await withoutApi.press('Enter')
+        await expect(row).toContainText('SSH from the viewer')
+        expect((await miniCall('GET', route)).json.name).toBe('SSH from the viewer')
+        await setApi(mac, true)
+        macCall = await controlApi(macApi)
 
         // ③ read and type: the Mini's shell gets the MacBook's line
         await expect.poll(() => macTail(id), { timeout: 15_000 }).toContain(`MINI-PID=${shellPid}`)
