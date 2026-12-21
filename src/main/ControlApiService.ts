@@ -69,7 +69,9 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import type { BotWebhooks } from './BotWebhooks'
+import type { BotWebhook, BotWebhookState } from '../shared/botWebhooks'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -404,7 +406,7 @@ export interface OpenSessionInput {
     /** Internal (BotService): a new conversation opened with nothing typed — TerminalSession.botPreamble. */
     botPreamble?: boolean
     /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
-    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>
+    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted' | 'requireForeground'>
 }
 
 export interface OpenSessionResult {
@@ -428,6 +430,7 @@ export interface SendInputInput {
     caller?: string
     /** Internal (bots): refuse with 409 input_busy while the input box holds text — the Chat's and notices' rule. */
     refuseDraft?: boolean
+    requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
     /**
@@ -624,6 +627,7 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
+    botWebhooks?: () => BotWebhooks
     /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
     bots?: () => BotService | null
     /** A bot session's conversation already holds the person's words (ConversationService.holdsPersonWords). */
@@ -1432,6 +1436,12 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
+                    if (input.requireForeground) {
+                        const group = await this.deps.terminals.foregroundProgram(sessionId)
+                        if (!group || !/^[1-9]\d*$/.test(group)) {
+                            throw new ControlApiError(409, 'no_foreground', 'Cannot confirm a program is running in the bot session.')
+                        }
+                    }
                     if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
@@ -1895,6 +1905,25 @@ export class ControlApiService {
         }
     }
 
+    private webhooks(): BotWebhooks {
+        if (!this.deps.botWebhooks) throw new ControlApiError(503, 'unavailable', 'Webhooks are not available in this build.')
+        return this.deps.botWebhooks()
+    }
+
+    botWebhooks(): BotWebhookState {
+        return this.webhooks().view()
+    }
+
+    listBotWebhooks(bot: string): { hooks: BotWebhook[] } {
+        if (!isBotName(bot)) throw new ControlApiError(400, 'bad_name', 'Expected a bot name.')
+        return { hooks: this.botWebhooks().hooks.filter(h => h.bot === bot) }
+    }
+
+    async changeBotWebhooks(input: Record<string, unknown>): Promise<BotWebhookState> {
+        await this.webhooks().change(input)
+        return this.botWebhooks()
+    }
+
     private botService(): BotService {
         const bots = this.deps.bots?.()
         if (!bots) throw new ControlApiError(503, 'unavailable', 'Bots are not available in this build.')
@@ -2272,6 +2301,7 @@ export class ControlApiService {
         const valueOf: Record<string, () => unknown> = {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
+            botWebhooks: () => this.botWebhooks(),
             remoteHosts: () => this.listRemoteHosts()
         }
         return SETTINGS_ELSEWHERE.map((entry) => {

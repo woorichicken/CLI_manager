@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import type { BotWebhookChange, BotWebhookState } from '../../shared/botWebhooks'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, PortInfo, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource } from '../../shared/types'
 
@@ -41,6 +42,9 @@ declare global {
 
             // Settings
             getSettings: () => Promise<UserSettings>
+            getBotWebhooks: () => Promise<BotWebhookState>
+            changeBotWebhooks: (change: BotWebhookChange) => Promise<BotWebhookState & { secret?: string }>
+            onBotWebhooksChanged: (callback: () => void) => () => void
             saveSettings: (settings: UserSettings) => Promise<boolean>
             onSettingsChanged: (callback: (event: import('../../shared/types').SettingsChangedEvent) => void) => () => void
             ptyDaemonKeptCount: () => Promise<number | null>

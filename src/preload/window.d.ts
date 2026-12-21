@@ -32,6 +32,9 @@ declare global {
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
             onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void
+            getBotWebhooks: () => Promise<import('../shared/botWebhooks').BotWebhookState>
+            changeBotWebhooks: (change: import('../shared/botWebhooks').BotWebhookChange) => Promise<import('../shared/botWebhooks').BotWebhookState & { secret?: string }>
+            onBotWebhooksChanged: (callback: () => void) => () => void
             getLocalClaudeAccount: () => Promise<import('../shared/localClaudeAccount').LocalClaudeAccountView>
             setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }) => Promise<{ ok: true; view: import('../shared/localClaudeAccount').LocalClaudeAccountView } | { ok: false }>
             onLocalClaudeAccountChanged: (callback: (view: import('../shared/localClaudeAccount').LocalClaudeAccountView) => void) => () => void

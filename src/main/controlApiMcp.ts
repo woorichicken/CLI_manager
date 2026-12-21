@@ -523,7 +523,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'get_settings',
         description:
-            "This Mac's CLI Manager settings (the Settings window): each key's saved value (null: the app's default applies), whether the API may change it (`keys[key].access` open · locked · read-only, with the reason), and the settings that have routes of their own (`elsewhere`: remote hosts, «Sessions from other Macs», the Claude account on this Mac). Holds no secret.",
+            "This Mac's CLI Manager settings (the Settings window): each key's saved value (null: the app's default applies), whether the API may change it (`keys[key].access` open · locked · read-only, with the reason), and the settings that have routes of their own (`elsewhere`: remote hosts, «Sessions from other Macs», the Claude account on this Mac, bot webhooks). Holds no secret.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -752,6 +752,23 @@ const TOOLS: ToolDefinition[] = [
                 ask_id: { type: 'string', description: 'The question id you read (ask.id). Sent: refused (ask_changed) when the question changed since.' }
             },
             required: ['checklist', 'item', 'text']
+        }
+    },
+    {
+        name: 'bot_webhooks',
+        description: 'Read local webhooks (optional bot filter). To change, use configure with enabled and port, create with name, bot and auth, or rotate/delete with id. Secrets never appear here. Rotate in Settings > Bots to obtain a new secret.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', enum: ['configure', 'create', 'rotate', 'delete'] },
+                enabled: { type: 'boolean' },
+                port: { type: 'integer', minimum: 1024, maximum: 65535 },
+                name: { type: 'string', maxLength: 48 },
+                bot: { type: 'string' },
+                auth: { type: 'string', enum: ['github', 'header'] },
+                id: { type: 'string' }
+            },
+            additionalProperties: false
         }
     },
     {
@@ -1372,6 +1389,11 @@ async function callTool(
             service.answerChecklistItem(ref, args.item, str(args, 'text', true), client, { itemId, askId: str(args, 'ask_id') })
             const { wake } = service.startWakeAfterAnswer(ref, itemId ?? args.item, client, caller)
             return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
+        }
+        case 'bot_webhooks': {
+            if (args.action !== undefined) return JSON.stringify(await service.changeBotWebhooks(args), null, 1)
+            const bot = str(args, 'bot')
+            return JSON.stringify(bot === undefined ? service.botWebhooks() : service.listBotWebhooks(bot), null, 1)
         }
         case 'bot_list':
             return JSON.stringify(service.listBots(), null, 1)

@@ -7,7 +7,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow 
 /**
  * T362 — decision 0022: a small «PREVIEW» above the name of each little-used feature. Marks only, no switch.
  *
- * Mac: View ▾ › Board · Map · Bots; the folder + menu › Antigravity · OpenCode; Settings list › Remote hosts · Plugins;
+ * Mac: View ▾ › Board · Map · Bots; the folder + menu › Antigravity · OpenCode; Settings list › Remote hosts · Plugins · Bots;
  * Settings › Plugins › Browse. Their neighbours (Folders · List · Tree, Claude Code · Codex, Phone · Agents ·
  * Sidebar) carry none. For each mark: the word is drawn (`::before` content PREVIEW, violet 7.5px) above the name and
  * starts on the name's left edge, the row's text is still the name alone, and the name is not cut.
@@ -90,7 +90,7 @@ async function expectMark(row: Locator, name: string): Promise<void> {
     expect(f.cut, `${name} is cut`).toBe(false)
 }
 
-test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote hosts · Plugins, Browse — and nowhere else there', async () => {
+test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote hosts · Plugins · Bots, Browse — and nowhere else there', async () => {
     test.setTimeout(150_000)
     result = await launchAppWithWorkspaces(
         [{ id: 'ws-t362', name: 'T362 project', path: tempDir('climanger-t362-ws-'), sessions: [{ id: SESSION, name: 'T362 one' }] }],
@@ -131,9 +131,9 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await expect(page.getByTestId('settings-category-general')).toBeVisible()
     await expectMark(page.getByTestId('settings-category-remote-hosts'), 'Remote hosts')
     await expectMark(page.getByTestId('settings-category-plugins'), 'Plugins')
+    await expectMark(page.getByTestId('settings-category-bots'), 'Bots')
     for (const id of ['phone', 'agents', 'sidebar', 'general']) await expect(page.locator(`[data-testid="settings-category-${id}"] [data-preview-mark]`)).toHaveCount(0)
-    // only those two in the whole list — no separate Preview group (review round 5)
-    await expect(page.locator('[data-testid^="settings-category-"] [data-preview-mark]')).toHaveCount(2)
+    await expect(page.locator('[data-testid^="settings-category-"] [data-preview-mark]')).toHaveCount(3)
     await page.getByTestId('settings-category-plugins').click()
     const browse = page.getByTestId('plugin-browse')
     await expect(browse).toBeVisible()

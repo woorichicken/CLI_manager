@@ -529,6 +529,9 @@ export class ControlApiServer {
                 if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')
                 return service.setSessionBot(params.id, body.bot)
             }),
+            route('GET', '/v1/webhooks', () => service.botWebhooks()),
+            route('POST', '/v1/webhooks', ({ body }) => service.changeBotWebhooks(body)),
+            route('GET', '/v1/bots/:name/webhooks', ({ params }) => service.listBotWebhooks(params.name)),
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
             route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
