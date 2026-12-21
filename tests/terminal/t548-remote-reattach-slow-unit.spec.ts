@@ -34,16 +34,29 @@ const fakeWindow = { isDestroyed: () => false, webContents: { send: (channel: st
 type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
 const moduleWithLoad = Module as unknown as { _load: Loader }
 const realLoad = moduleWithLoad._load
-moduleWithLoad._load = function (request, parent, isMain) {
-    if (request === 'node-pty') return {}
-    if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [fakeWindow] } }
-    return realLoad.call(this, request, parent, isMain)
-}
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
-moduleWithLoad._load = realLoad
+// Other daemon specs in the same worker cache a manager bound to an empty
+// BrowserWindow list. Load this spec's manager with its own window, then restore it.
+const { TerminalManager, TerminalMirror } = (() => {
+    const key = require.resolve('../../src/main/TerminalManager')
+    const previous = require.cache[key]
+    delete require.cache[key]
+    try {
+        moduleWithLoad._load = function (request, parent, isMain) {
+            if (request === 'node-pty') return {}
+            if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [fakeWindow] } }
+            return realLoad.call(this, request, parent, isMain)
+        }
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
+        return { TerminalManager, TerminalMirror }
+    } finally {
+        moduleWithLoad._load = realLoad
+        if (previous) require.cache[key] = previous
+        else delete require.cache[key]
+    }
+})()
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
