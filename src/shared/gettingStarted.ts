@@ -34,13 +34,33 @@ const AGENT_SKILL_DIRS: Record<AgentCli, readonly string[]> = {
     opencode: ['.agents/skills', '.config/opencode/skills']
 }
 
-export function skillInstallPaths(home: string): string[] {
-    const dirs = [...new Set(Object.values(AGENT_SKILL_DIRS).flat())]
-    return dirs.map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
+export type SkillInstallEnv = Readonly<Record<string, string | undefined>>
+
+function cleanEnvDir(value: string | undefined): string | null {
+    const trimmed = value?.trim().replace(/\/+$/, '')
+    return trimmed ? trimmed : null
 }
 
-export function skillInstallPathsFor(agent: AgentCli, home: string): string[] {
-    return AGENT_SKILL_DIRS[agent].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
+export function skillInstallPaths(home: string, env?: SkillInstallEnv): string[] {
+    const paths = [...new Set(Object.values(AGENT_SKILL_DIRS).flat())].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
+    const claudeDir = cleanEnvDir(env?.CLAUDE_CONFIG_DIR)
+    if (claudeDir) paths.push(`${claudeDir}/skills/${SKILL_NAME}/SKILL.md`)
+    const codexHome = cleanEnvDir(env?.CODEX_HOME)
+    if (codexHome) paths.push(`${codexHome}/skills/${SKILL_NAME}/SKILL.md`)
+    return [...new Set(paths)]
+}
+
+export function skillInstallPathsFor(agent: AgentCli, home: string, env?: SkillInstallEnv): string[] {
+    const paths = AGENT_SKILL_DIRS[agent].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
+    if (agent === 'claude') {
+        const claudeDir = cleanEnvDir(env?.CLAUDE_CONFIG_DIR)
+        if (claudeDir) paths.push(`${claudeDir}/skills/${SKILL_NAME}/SKILL.md`)
+    }
+    if (agent === 'codex') {
+        const codexHome = cleanEnvDir(env?.CODEX_HOME)
+        if (codexHome) paths.push(`${codexHome}/skills/${SKILL_NAME}/SKILL.md`)
+    }
+    return [...new Set(paths)]
 }
 
 export const CONTROL_API_WARNING = 'Turning it on starts a server on this Mac only (127.0.0.1, token-protected). An agent can then open, read and type into sessions here — including ones you opened.'
