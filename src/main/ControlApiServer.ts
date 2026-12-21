@@ -88,6 +88,14 @@ function optionalNumber(value: unknown, key: string): number | undefined {
     return n
 }
 
+function controlledOnly(query: URLSearchParams): boolean {
+    const value = query.get('controlledOnly')
+    if (value !== null && value !== '1') {
+        throw new ControlApiError(400, 'bad_request', 'controlledOnly must be 1 when present.')
+    }
+    return value === '1'
+}
+
 function optionalBoolean(body: Record<string, unknown>, key: string): boolean | undefined {
     const value = body[key]
     if (value === undefined || value === null) return undefined
@@ -448,14 +456,10 @@ export class ControlApiServer {
                 if (mode !== undefined && mode !== 'screen' && mode !== 'tail') {
                     throw new ControlApiError(400, 'bad_request', 'mode must be "screen" or "tail"')
                 }
-                const controlledOnly = query.get('controlledOnly')
-                if (controlledOnly !== null && controlledOnly !== '1') {
-                    throw new ControlApiError(400, 'bad_request', 'controlledOnly must be 1 when present.')
-                }
-                return service.readOutput(params.id, { mode, controlledOnly: controlledOnly === '1', lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
+                return service.readOutput(params.id, { mode, controlledOnly: controlledOnly(query), lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
             }),
             route('GET', '/v1/sessions/:id/turns', ({ params, query, client, caller }) =>
-                service.readTurns(params.id, { limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
+                service.readTurns(params.id, { controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),

@@ -762,15 +762,9 @@ export class ControlApiService {
         sessionId: string,
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string; controlledOnly?: boolean } = {}
     ): Promise<ApiOutput> {
-        // A watcher must never reconnect a session the user released, even during a flush.
-        const controlled = () => {
-            const found = this.requireSession(sessionId)
-            if (!found.session.aiControl) throw new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.')
-            return found
-        }
-        const initial = options.controlledOnly ? controlled() : this.markAiControlled(sessionId, options.client)
+        const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
         await this.deps.mirror.flush(sessionId)
-        const { workspace, session } = options.controlledOnly ? controlled() : initial
+        const { workspace, session } = options.controlledOnly ? this.controlled(sessionId) : initial
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -788,14 +782,15 @@ export class ControlApiService {
         }
     }
 
-    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string } = {}): Promise<ApiTurns> {
+    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
         const read = this.deps.conversationSnapshot
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
-        const { workspace, session } = this.markAiControlled(sessionId, options.client)
+        const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
+        const { workspace, session } = options.controlledOnly ? this.controlled(sessionId) : initial
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
             throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
         }
@@ -3116,6 +3111,13 @@ export class ControlApiService {
             if (session) return { workspace, session }
         }
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+    }
+
+    // Watchers check before and after each async read without reconnecting a released session.
+    private controlled(sessionId: string): { workspace: Workspace; session: TerminalSession } {
+        const found = this.requireSession(sessionId)
+        if (!found.session.aiControl) throw new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.')
+        return found
     }
 
     private markAiControlled(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
