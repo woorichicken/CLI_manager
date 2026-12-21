@@ -25,7 +25,7 @@ function rowState(row: HostCatalogRow): { dot: string; words: string } {
 
 function whyNotHere(row: HostCatalogRow, hostName: string): string {
     if (row.from) return `Opened on ${hostName} by ${row.from} — open it on ${row.from}, or in CLI Manager on ${hostName}.`
-    return `Held by CLI Manager on ${hostName}, outside its terminal daemon — open it there. (Turning on «Keep Sessions Across Restarts» there lets this Mac join new ones.)`
+    return `Held by CLI Manager on ${hostName}, outside its terminal daemon — open it there.`
 }
 
 /**

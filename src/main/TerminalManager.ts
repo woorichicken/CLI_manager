@@ -192,6 +192,9 @@ interface PendingOutput {
     timer: NodeJS.Timeout | null
 }
 
+/** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
+const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
+
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
     // Output buffer for terminal preview (stores last N lines per terminal)
@@ -675,6 +678,8 @@ export class TerminalManager {
         if (!this.remoteClientFactory) return null
         const client = this.remoteClient(target)
         const listed = await client.list()
+        // the bridge answered for the host and refused (no daemon, too old, no app): the host is there, it cannot list
+        if (listed === null && BRIDGE_ANSWERED.test(client.lastListError ?? '')) return null
         if (listed === null) throw new Error(`the terminal daemon on ${target} did not answer`)
         return client.features.includes('host-sessions') ? listed : null
     }

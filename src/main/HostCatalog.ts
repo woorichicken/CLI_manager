@@ -25,8 +25,16 @@ interface HostEntry {
     copy: HostCatalogCopy | null
     savedAt: number
     daemon: DaemonLook | 'unknown'
+    daemonAt: number
     daemonOkAt: number | null
     catalog: 'ok' | 'down' | 'unknown'
+    catalogAt: number
+}
+
+/** A session here, as far as this class needs it. */
+export interface HostCatalogSessionHere {
+    id: string
+    remote?: { host: string; via?: string }
 }
 
 export interface HostCatalogDeps {
@@ -35,11 +43,22 @@ export interface HostCatalogDeps {
     call(host: HostSessionsHost, path: string, client: string): Promise<{ status: number; body: Buffer }>
     /** A window shows: only then is the host's API asked (decision 0030 — one ssh request per host per look). */
     visible(): boolean
-    hereIds(): ReadonlySet<string>
+    sessionsHere(): HostCatalogSessionHere[]
     dismissed(target: string): string[]
     onChange(state: HostCatalogState): void
     pollMs?: number
     now?: () => number
+}
+
+/** Three looks: a verdict is kept through two that did not run (window hidden, a slow ssh). */
+const HOST_CATALOG_STALE_MS = 3 * HOST_CATALOG_POLL_MS + 5_000
+
+function removeQuietly(file: string): void {
+    try {
+        fs.rmSync(file, { force: true })
+    } catch (error) {
+        console.warn('[host-catalog] could not remove', file, error)
+    }
 }
 
 const maskLine = (line: string): string => maskSecretLines([line], { joinLines: false }).lines[0] ?? ''
@@ -82,12 +101,21 @@ export class HostCatalog {
         } catch {
             names = []
         }
+        try {
+            this.loadFiles(names, hosts)
+        } catch (error) {
+            console.warn('[host-catalog] could not read the kept copies:', error)
+        }
+        this.emit()
+    }
+
+    private loadFiles(names: string[], hosts: Map<string, HostSessionsHost>): void {
         for (const name of names) {
             const hostId = name.endsWith('.json') ? name.slice(0, -'.json'.length) : ''
             if (!HOST_ID.test(hostId)) continue
             const file = path.join(this.deps.dir, name)
             if (!hosts.has(hostId)) {
-                fs.rmSync(file, { force: true })
+                removeQuietly(file)
                 continue
             }
             try {
@@ -97,25 +125,26 @@ export class HostCatalog {
                 continue
             }
         }
-        this.emit()
     }
 
     /** HostSessions looked at the host's daemon. */
     noteDaemon(hostId: string, look: DaemonLook): void {
         const entry = this.entry(hostId)
         entry.daemon = look
-        if (look === 'ok') entry.daemonOkAt = this.now()
+        entry.daemonAt = this.now()
+        if (look === 'ok') entry.daemonOkAt = entry.daemonAt
         this.emit()
     }
 
-    /** Ask every host now, a window showing or not (Retry). */
-    retry(): Promise<void> {
-        return this.tick(true)
+    /** Ask every host now, a window showing or not (Retry) — after a look under way, which may predate the press. */
+    async retry(): Promise<void> {
+        if (this.ticking) await this.ticking
+        await this.tick(true)
     }
 
     tick(force = false): Promise<void> {
         if (this.ticking) return this.ticking
-        this.ticking = this.look(force).finally(() => {
+        this.ticking = this.look(force).catch((error) => console.warn('[host-catalog] look failed:', error)).finally(() => {
             this.ticking = null
         })
         return this.ticking
@@ -133,28 +162,35 @@ export class HostCatalog {
     private async read(host: HostSessionsHost): Promise<void> {
         if (!HOST_ID.test(host.hostId)) return
         const entry = this.entry(host.hostId)
+        const failed = (): void => {
+            entry.catalog = 'down'
+            entry.catalogAt = this.now()
+        }
         let answer: { status: number; body: Buffer }
         try {
             answer = await this.deps.call(host, HOST_CATALOG_PATH, HOST_CATALOG_CLIENT)
         } catch {
-            entry.catalog = 'down'
+            failed()
             return
         }
         if (answer.status !== 200) {
-            entry.catalog = 'down'
+            failed()
             return
         }
         let rows
         try {
             rows = readHostCatalogRows(JSON.parse(answer.body.toString('utf8')), maskLine)
         } catch {
-            entry.catalog = 'down'
+            failed()
             return
         }
+        // removed from Remote hosts while asked: its copy is not written back
+        if (this.entries.get(host.hostId) !== entry) return
         const now = this.now()
         const changed = JSON.stringify(entry.copy?.sessions ?? null) !== JSON.stringify(rows)
         entry.copy = { readAt: now, sessions: rows }
         entry.catalog = 'ok'
+        entry.catalogAt = now
         if (changed || now - entry.savedAt >= HOST_CATALOG_SAVE_MS) {
             this.save(host.hostId, entry.copy)
             entry.savedAt = now
@@ -179,21 +215,26 @@ export class HostCatalog {
         for (const hostId of [...this.entries.keys()]) {
             if (hostIds.has(hostId)) continue
             this.entries.delete(hostId)
-            fs.rmSync(path.join(this.deps.dir, `${hostId}.json`), { force: true })
+            removeQuietly(path.join(this.deps.dir, `${hostId}.json`))
         }
     }
 
     private entry(hostId: string): HostEntry {
         let entry = this.entries.get(hostId)
         if (!entry) {
-            entry = { copy: null, savedAt: 0, daemon: 'unknown', daemonOkAt: null, catalog: 'unknown' }
+            entry = { copy: null, savedAt: 0, daemon: 'unknown', daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0 }
             this.entries.set(hostId, entry)
         }
         return entry
     }
 
     state(): HostCatalogState {
-        const here = this.deps.hereIds()
+        const sessions = this.deps.sessionsHere()
+        const here = new Set(sessions.map((session) => session.id))
+        const now = this.now()
+        // a verdict older than a few looks (no window asking the API, a daemon look stuck) says nothing any more
+        const fresh = <T extends string>(value: T | 'unknown', at: number): T | 'unknown' =>
+            now - at > HOST_CATALOG_STALE_MS ? 'unknown' : value
         return {
             hosts: this.deps.hosts().filter((host) => HOST_ID.test(host.hostId)).map((host) => {
                 const entry = this.entries.get(host.hostId)
@@ -202,18 +243,19 @@ export class HostCatalog {
                     hostId: host.hostId,
                     target: host.target,
                     name: host.name,
-                    unreachable: entry ? hostUnreachable(entry.daemon, entry.catalog) : false,
+                    unreachable: entry ? hostUnreachable(fresh(entry.daemon, entry.daemonAt), fresh(entry.catalog, entry.catalogAt)) : false,
                     asOf: times.length ? Math.max(...times) : null,
-                    rows: catalogOnlyRows(entry?.copy ?? null, here, this.deps.dismissed(host.target))
+                    rows: catalogOnlyRows(entry?.copy ?? null, here, this.deps.dismissed(host.target)),
+                    sessionIds: sessions.filter((session) => session.remote?.host === host.target && session.remote.via === 'daemon').map((session) => session.id)
                 }
             })
         }
     }
 
     /** Why typing into a session on this host must wait (decision 0030), or null while it answers. */
-    inputRefusal(target: string): string | null {
+    inputRefusal(target: string, sessionId: string): string | null {
         const host = this.state().hosts.find((h) => h.target === target)
-        if (!host?.unreachable) return null
+        if (!host?.unreachable || !host.sessionIds.includes(sessionId)) return null
         return `${cannotReachWords(host.name, host.asOf)}. The session runs there; this Mac shows its last screen, read only — try again once ${host.name} answers.`
     }
 

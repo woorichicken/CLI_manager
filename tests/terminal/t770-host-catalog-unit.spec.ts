@@ -85,6 +85,8 @@ test.describe('T770 host catalog rows', () => {
         expect(hostUnreachable('unsupported', 'down')).toBe(true)
         expect(hostUnreachable('unsupported', 'unknown')).toBe(false)
         expect(hostUnreachable('unknown', 'unknown')).toBe(false)
+        // review: the first daemon look still under way, the host's app closed — not a verdict yet
+        expect(hostUnreachable('unknown', 'down')).toBe(false)
     })
 
     test('as-of words: the time today, then yesterday, the weekday, the date', () => {
@@ -104,7 +106,7 @@ test.describe('T770 host catalog rows', () => {
 })
 
 test.describe('T770 HostCatalog', () => {
-    function make(options: { dir?: string; visible?: boolean; here?: string[]; hosts?: HostSessionsHost[] } = {}) {
+    function make(options: { dir?: string; visible?: boolean; here?: Array<string | { id: string; remote: { host: string; via?: string } }>; hosts?: HostSessionsHost[] } = {}) {
         const dir = options.dir ?? path.join(tempDir(), 'host-catalog')
         const calls: string[] = []
         let answer: () => Promise<{ status: number; body: Buffer }> = async () => ({
@@ -122,7 +124,7 @@ test.describe('T770 HostCatalog', () => {
                 return answer()
             },
             visible: () => visible,
-            hereIds: () => new Set(options.here ?? []),
+            sessionsHere: () => (options.here ?? []).map((entry) => (typeof entry === 'string' ? { id: entry } : entry)),
             dismissed: () => [],
             onChange: (state) => sent.push(state),
             now: () => now
@@ -212,6 +214,78 @@ test.describe('T770 HostCatalog', () => {
         t.setNow(1_061_000)
         await t.catalog.tick()
         expect(JSON.parse(fs.readFileSync(file, 'utf8')).readAt).toBe(1_061_000)
+    })
+})
+
+test.describe('T770 review fixes', () => {
+    test('only sessions in the host\'s daemon are greyed and refused; an ssh + tmux one to the same Mac is not', async () => {
+        const dir = path.join(tempDir(), 'host-catalog')
+        let now = 1_000_000
+        const catalog = new HostCatalog({
+            dir,
+            hosts: () => [HOST],
+            call: async () => ({ status: 409, body: Buffer.from('{}') }),
+            visible: () => true,
+            sessionsHere: () => [
+                { id: 'daemon-1', remote: { host: 'mini', via: 'daemon' } },
+                { id: 'tmux-1', remote: { host: 'mini' } },
+                { id: 'local-1' }
+            ],
+            dismissed: () => [],
+            onChange: () => {},
+            now: () => now
+        })
+        await catalog.tick()
+        catalog.noteDaemon('h-mini', 'down')
+        expect(catalog.state().hosts[0]).toMatchObject({ unreachable: true, sessionIds: ['daemon-1'] })
+        expect(catalog.inputRefusal('mini', 'daemon-1')).toContain("Can't reach Mac mini")
+        expect(catalog.inputRefusal('mini', 'tmux-1')).toBeNull()
+        expect(catalog.inputRefusal('other', 'local-1')).toBeNull()
+        // a verdict nobody renewed for over three looks says nothing any more
+        now += 60_000
+        expect(catalog.state().hosts[0].unreachable).toBe(false)
+    })
+
+    test('a kept copy that cannot be removed or read does not throw out of start or a look', async () => {
+        const dir = path.join(tempDir(), 'host-catalog')
+        fs.mkdirSync(path.join(dir, 'h-gone.json'), { recursive: true })
+        fs.writeFileSync(path.join(dir, 'h-gone.json', 'inside'), 'x')
+        const catalog = new HostCatalog({
+            dir,
+            hosts: () => [],
+            call: async () => ({ status: 200, body: Buffer.from('[]') }),
+            visible: () => true,
+            sessionsHere: () => [],
+            dismissed: () => [],
+            onChange: () => {}
+        })
+        expect(() => catalog.load()).not.toThrow()
+        await expect(catalog.tick()).resolves.toBeUndefined()
+    })
+
+    test('a host removed while it was being asked: its copy is not written back', async () => {
+        const dir = path.join(tempDir(), 'host-catalog')
+        let hosts = [HOST]
+        let release: () => void = () => {}
+        const catalog = new HostCatalog({
+            dir,
+            hosts: () => hosts,
+            call: () => new Promise((resolve) => {
+                release = () => resolve({ status: 200, body: Buffer.from(JSON.stringify([catalogRow('a1')])) })
+            }),
+            visible: () => true,
+            sessionsHere: () => [],
+            dismissed: () => [],
+            onChange: () => {}
+        })
+        const first = catalog.tick()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        hosts = []
+        const second = catalog.retry()
+        release()
+        await first
+        await second
+        expect(fs.existsSync(path.join(dir, 'h-mini.json'))).toBe(false)
     })
 })
 

@@ -84,7 +84,11 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
   unchanged list is written again at most once a minute — enough for «as of» after a restart.
 - The row mark keeps the host's width (the session name is not squeezed); «as of» is in its title and on the host's
   line in «OTHER MACS». The session band is the same place as the dropped-connection band (0018).
-- List rows leave out the host's bots (the Bots section shows them) and sessions the person closed here.
+- List rows leave out the host's bots (the Bots section shows them), its hidden Autocron sessions and sessions the
+  person closed here.
+- Review (2026-12-22): only sessions in the host's daemon are greyed and refused — an ssh + tmux session (0018) to the
+  same Mac keeps its own connection marks; a bridge that answers and refuses (no daemon, too old, no app) means the host
+  is there; a daemon not looked at yet gives no verdict; a verdict not renewed for three looks is dropped.
 
 ## Not known yet
 

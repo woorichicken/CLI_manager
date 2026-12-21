@@ -1,7 +1,7 @@
 import { Server } from 'lucide-react'
 import { remoteHostLabel, type RemoteConnectionState } from '../../../shared/remoteSession'
 import { useRemoteSessionState } from '../hooks/useRemoteSessionStates'
-import { useHostReach } from '../hooks/useHostCatalog'
+import { useUnreachableHostOf } from '../hooks/useHostCatalog'
 import { asOfWords, cannotReachWords } from '../../../shared/hostCatalog'
 
 interface RemoteHostMarkProps {
@@ -35,8 +35,8 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; icon: string; dot
 export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false }: RemoteHostMarkProps) {
     const label = remoteHostLabel(host)
     const state = useRemoteSessionState(sessionId)
-    const reach = useHostReach(host)
-    if (reach?.unreachable) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} />
+    const reach = useUnreachableHostOf(host, sessionId)
+    if (reach) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} />
     const look = STATE_LOOK[state ?? 'connected']
     const title = `Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
     if (iconOnly) {

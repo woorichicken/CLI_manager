@@ -3099,7 +3099,7 @@ export class ControlApiService {
     /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
     listCatalog(): HostCatalogRow[] {
         return this.workspaces().flatMap((workspace) => workspace.sessions
-            .filter((session) => !session.remote)
+            .filter((session) => !session.remote && !session.hidden)
             .map((session) => {
                 const summary = this.deps.mirror.summary(session.id)
                 const hook = this.deps.hookStatus(session.id)

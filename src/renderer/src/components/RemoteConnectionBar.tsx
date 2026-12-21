@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { remoteHostLabel } from '../../../shared/remoteSession'
 import { useRemoteConnectionInfo } from '../hooks/useRemoteSessionStates'
-import { retryHostCatalog, useHostReach } from '../hooks/useHostCatalog'
+import { retryHostCatalog, useUnreachableHostOf } from '../hooks/useHostCatalog'
 import { cannotReachWords } from '../../../shared/hostCatalog'
 
 /** How often the bar's own clock ticks while it shows (only then — the app does not re-render for it). */
@@ -32,8 +32,8 @@ function ago(ms: number): string {
  * tick in this component alone.
  */
 export function RemoteConnectionBar({ sessionId, host }: RemoteConnectionBarProps) {
-    const reach = useHostReach(host)
-    if (reach?.unreachable) return <HostUnreachableBar hostName={reach.name} asOf={reach.asOf} />
+    const reach = useUnreachableHostOf(host, sessionId)
+    if (reach) return <HostUnreachableBar hostName={reach.name} asOf={reach.asOf} />
     return <ConnectionBar sessionId={sessionId} host={host} />
 }
 

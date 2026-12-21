@@ -50,3 +50,12 @@ export function useHostCatalogHosts(): HostReachView[] {
 export function useHostReach(target: string | undefined): HostReachView | undefined {
     return useSyncExternalStore(subscribe, () => (target ? byTarget.get(target) : undefined))
 }
+
+/**
+ * The host of a session that runs in that host's daemon (0024), while the host does not answer — undefined otherwise.
+ * An ssh + tmux session (0018) to the same Mac keeps its own connection marks.
+ */
+export function useUnreachableHostOf(target: string | undefined, sessionId: string | undefined): HostReachView | undefined {
+    const reach = useHostReach(target)
+    return reach?.unreachable && sessionId && reach.sessionIds.includes(sessionId) ? reach : undefined
+}

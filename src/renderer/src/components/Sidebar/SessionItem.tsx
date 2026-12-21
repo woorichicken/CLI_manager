@@ -19,7 +19,7 @@ import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
 import { useRemoteBotOf } from '../../hooks/useRemoteBots'
-import { useHostReach } from '../../hooks/useHostCatalog'
+import { useUnreachableHostOf } from '../../hooks/useHostCatalog'
 
 // Session status colors (claude-squad 방식)
 const SESSION_STATUS_COLORS: Record<SessionStatus, string> = {
@@ -294,7 +294,7 @@ export function SessionItem({
     treeGuide
 }: SessionItemProps) {
     const remoteBot = useRemoteBotOf(session)
-    const hostReach = useHostReach(session.remote?.host)
+    const hostReach = useUnreachableHostOf(session.remote?.host, session.id)
     const nameAtEditStart = useRef<string | null>(null)
     const [previewLines, setPreviewLines] = useState<string[] | null>(null)
     const [showPreview, setShowPreview] = useState(false)

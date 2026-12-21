@@ -44,6 +44,8 @@ export interface HostReachView {
     asOf: number | null
     /** Its sessions this Mac has no session for: list rows, read only. */
     rows: HostCatalogRow[]
+    /** Sessions here that run in that host's daemon (0024): the ones its being unreachable greys out. */
+    sessionIds: string[]
 }
 
 export interface HostCatalogState {
@@ -132,7 +134,8 @@ export function catalogOnlyRows(copy: HostCatalogCopy | null, hereIds: ReadonlyS
 export function hostUnreachable(daemon: 'ok' | 'down' | 'unsupported' | 'unknown', catalog: 'ok' | 'down' | 'unknown'): boolean {
     if (daemon === 'ok' || catalog === 'ok') return false
     if (daemon === 'down') return true
-    return catalog === 'down'
+    // a daemon not asked yet (the first look still under way): not a verdict
+    return daemon === 'unsupported' && catalog === 'down'
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000

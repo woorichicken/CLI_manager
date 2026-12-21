@@ -860,7 +860,7 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 /** Why input meant for a remote session must not go now: its host does not answer (0030), or its pipe is down. */
 const remoteRefusal = (sessionId: string): string | null => {
     const remote = sessionById(sessionId)?.remote
-    return (remote ? hostCatalog.inputRefusal(remote.host) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+    return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
@@ -1040,7 +1040,7 @@ const hostCatalog = new HostCatalog({
     },
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
-    hereIds: () => new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id))),
+    sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
     dismissed: (target) => hostSessions.settings().dismissed[target] ?? [],
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
