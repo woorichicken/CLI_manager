@@ -1434,14 +1434,20 @@ export class ControlApiService {
             }
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
+                let target: string | null = null
+                const checkBot = async (): Promise<void> => {
+                    const { session } = this.requireSession(sessionId)
+                    const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
+                    if (!current || (target && target !== current)) {
+                        throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
+                    }
+                    target = current
+                    stillAllowed()
+                    this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
+                }
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    if (input.requireForeground) {
-                        const group = await this.deps.terminals.foregroundProgram(sessionId)
-                        if (!group || !/^[1-9]\d*$/.test(group)) {
-                            throw new ControlApiError(409, 'no_foreground', 'Cannot confirm a program is running in the bot session.')
-                        }
-                    }
+                    if (input.requireForeground) await checkBot()
                     if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
@@ -1449,9 +1455,11 @@ export class ControlApiService {
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
-                    stillAllowed()
+                    const beforeEnter = input.requireForeground ? checkBot : stillAllowed
+                    if (input.requireForeground) await checkBot()
+                    else stillAllowed()
                     this.write(sessionId, '\r')
-                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
+                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, beforeEnter, placeholdersBefore, agent)
                 }
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
@@ -1509,7 +1517,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, beforeEnter: () => void = () => undefined,
+        sessionId: string, text: string, beforeEnter: () => void | Promise<void> = () => undefined,
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1557,7 +1565,8 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            beforeEnter()
+            const check = beforeEnter()
+            if (check) await check
             this.write(sessionId, '\r')
         }
         return goneTwice()
@@ -1573,7 +1582,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        beforeEnter: () => void
+        beforeEnter: () => void | Promise<void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -1602,7 +1611,8 @@ export class ControlApiService {
             if (taken || !drawn) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            beforeEnter()
+            const check = beforeEnter()
+            if (check) await check
             this.write(sessionId, '\r')
         }
         return !holds(await input())

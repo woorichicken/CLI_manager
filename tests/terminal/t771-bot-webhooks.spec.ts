@@ -50,7 +50,8 @@ test('T771 Settings › Bots starts a separate listener and only a signed delive
         const transcript = path.join(root, 'transcript.jsonl')
         const fake = fakeAgentShell(root)
         const agent = path.join(root, 'claude')
-        fs.writeFileSync(agent, `#!/bin/sh\nexec node "${MOCK}" --transcript "${transcript}" --work-ms 300 "$@"\n`, { mode: 0o755 })
+        fs.copyFileSync(MOCK, agent + '.js')
+        fs.writeFileSync(agent, `#!/bin/sh\nexec node "${agent}.js" --transcript "${transcript}" --work-ms 300 "$@"\n`, { mode: 0o755 })
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T771WS', path: root, sessions: [{ id: 't771-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 }, keepSessionsAcrossRestarts: false },
             env: {
@@ -139,6 +140,12 @@ test('T771 Settings › Bots starts a separate listener and only a signed delive
         await expect.poll(output, { timeout: 15_000 }).toMatch(/[%$#]\s*$/m)
         expect(deliver(endpoint, 'shell-alone', secret)).toBe(409)
         expect(await output()).not.toContain('shell-alone')
+
+        const replacement = await api('POST', `/v1/sessions/${session}/input`, { text: 'echo ready-for-cat && /bin/cat' })
+        expect(replacement.status).toBe(200)
+        await expect.poll(output).toMatch(/^ready-for-cat\s*$/m)
+        expect(deliver(endpoint, 'replaced-agent', secret)).toBe(409)
+        expect(await output()).not.toContain('replaced-agent')
 
         const mcp = async (args: Record<string, unknown>) => {
             const response = await fetch(mcpUrl, {

@@ -37,8 +37,10 @@ to learn a usable key. Someone with local file access as this user can still rea
 secrets. The existing Control API can drive shells, so protecting its token remains critical.
 
 The server sends a labeled, single-line JSON string or a path to a private file through
-[BotService.wake](0027-a-bot-is-its-home-folder.md). Only a running foreground program may receive
-the prompt. A waiting question, draft, missing program or superseded wake can block it. Turning the
+[BotService.wake](0027-a-bot-is-its-home-folder.md). Check the foreground program before typing and require the same PID and start time
+before each Enter. Accept the expected Claude or Codex process, or for a custom launcher a recognized
+agent or the named executable. This can reject wrappers, and process names cannot authenticate a
+program. A foreground change after the check can still race the write. A waiting question, draft, missing program or superseded wake can block it. Turning the
 server off, deleting the hook or rotating its secret invalidates queued deliveries before typing.
 A prompt already typed cannot be recalled.
 
