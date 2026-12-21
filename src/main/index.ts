@@ -1919,14 +1919,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
                 id: uuidv4(),
                 name: branchName,
                 path: worktreePath,
-                sessions: [
-                    {
-                        id: uuidv4(),
-                        name: 'Main',
-                        cwd: worktreePath,
-                        type: 'regular'
-                    }
-                ],
+                sessions: [],
                 createdAt: Date.now(),
                 parentWorkspaceId: parent.id,
                 branchName
