@@ -466,8 +466,10 @@ The dedicated delivery port accepts only `POST /hooks/<id>` without a query or O
 send `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of raw body>` using the displayed secret as text.
 For `header`, send `X-Webhook-Secret`. A response contains no payload. 202 means prompt submitted,
 401 invalid or missing credentials, 403 browser origin, 404 unknown route, 405 wrong method,
-409 unavailable target or prompt refused, 413 body too large, 429 rate limited, 503 delivery error,
-507 file capacity reached. A bot's eventual answer is outside this protocol.
+409 unavailable target or prompt refused, 413 body too large, 429 rate limited, 503 delivery error.
+Each hook counts authentication failures and authenticated deliveries independently over a rolling
+minute. Failure 61 and delivery 11 return 429. The shared store evicts the oldest body at 128
+files to accept a new one. A bot's eventual answer is outside this protocol.
 
 ## Autocron
 

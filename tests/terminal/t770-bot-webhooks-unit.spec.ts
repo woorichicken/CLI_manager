@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { createHmac } from 'crypto'
+import { EventEmitter } from 'events'
 import fs from 'fs'
 import net from 'net'
 import http from 'http'
 import os from 'os'
 import path from 'path'
 import { BotWebhooks } from '../../src/main/BotWebhooks'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { applySettingsPatch } from '../../src/main/settingsApi'
 
 const create = { action: 'create', bot: 'build', name: 'CI', auth: 'github' }
@@ -165,4 +167,85 @@ test('T770 invalid saved settings stay off and are never overwritten', async () 
         restored.stop()
         close()
     }
+})
+
+test('T770 a signed file delivery evicts the oldest body at capacity without touching unrelated files', async () => {
+    const { hooks, options, enable, origin, calls, close } = await fixture()
+    try {
+        await hooks.change(enable)
+        const { secret, hooks: [hook] } = await hooks.change(create)
+        const files = Array.from({ length: 128 }, (_, i) => path.join(options.dir, 'body-' + i.toString(16).padStart(32, '0') + '.txt'))
+        for (const file of files) fs.writeFileSync(file, 'retained')
+        const oldest = files[87]
+        const earlier = new Date(Date.now() - 60_000)
+        fs.utimesSync(oldest, earlier, earlier)
+        const other = path.join(options.dir, 'body-other.txt')
+        fs.writeFileSync(other, 'untouched')
+        fs.utimesSync(other, new Date(0), new Date(0))
+        const body = 'x'.repeat(6000)
+        const response = await fetch(origin + '/hooks/' + hook.id, { method: 'POST', body, headers: sign(secret!, body) })
+        expect(response.status).toBe(202)
+        expect(fs.existsSync(oldest)).toBe(false)
+        expect(files.filter(file => fs.existsSync(file))).toHaveLength(127)
+        expect(fs.readFileSync(other, 'utf8')).toBe('untouched')
+        expect(fs.readFileSync(JSON.parse(calls[0].split('file: ')[1]), 'utf8')).toBe(body)
+        expect(fs.readdirSync(options.dir).filter(f => /^body-[0-9a-f]{32}\.txt$/.test(f))).toHaveLength(128)
+    } finally { close() }
+})
+
+test('T770 failed authentication never consumes the signed delivery budget', async () => {
+    const { hooks, enable, origin, calls, close } = await fixture()
+    try {
+        await hooks.change(enable)
+        const { secret, hooks: [hook] } = await hooks.change(create)
+        const body = 'build'
+        const post = (key?: string) => fetch(origin + '/hooks/' + hook.id, {
+            method: 'POST', body, headers: key ? sign(key, body) : {}
+        }).then(r => r.status)
+        for (let i = 0; i < 60; i++) expect(await post(i % 2 ? 'wrong' : undefined)).toBe(401)
+        expect(await post()).toBe(429)
+        expect(calls).toHaveLength(0)
+        for (let i = 0; i < hook.perMinute; i++) expect(await post(secret!)).toBe(202)
+        expect(await post(secret!)).toBe(429)
+        expect(calls).toHaveLength(hook.perMinute)
+    } finally { close() }
+})
+
+test('T770 a bot exiting during the last mirror flush receives no webhook bytes', async () => {
+    let flushes = 0
+    const written: string[] = []
+    const session = { id: 'bot', initialCommand: 'claude', aiControl: { client: 'webhook' } }
+    const service = new ControlApiService({
+        store: { get: () => [{ sessions: [session] }] },
+        terminals: {
+            events: new EventEmitter(),
+            hasTerminal: () => true,
+            foregroundBotProcess: async () => flushes < 3 ? '42:10' : null,
+            writeInput: (_id: string, text: string) => written.push(text)
+        },
+        mirror: {
+            attach: () => {},
+            hasExited: () => false,
+            showsAwaitingInput: () => false,
+            inputBox: () => null,
+            flush: async () => { flushes++ }
+        }
+    } as unknown as ControlApiDeps)
+    const send = service.sendInput('bot', { text: 'webhook body', requireForeground: true, refuseDraft: true })
+    await expect(send).rejects.toMatchObject({ status: 409, code: 'no_foreground' })
+    expect(written).toEqual([])
+})
+
+test('T770 inline Unicode format controls are escaped and round-trip as JSON', async () => {
+    const { hooks, enable, origin, calls, close } = await fixture()
+    try {
+        await hooks.change(enable)
+        const { secret, hooks: [hook] } = await hooks.change(create)
+        const body = 'start\u202e\u2066\u2067\u2068\u2069\u200b\u{e0001}한글🙂'
+        const response = await fetch(origin + '/hooks/' + hook.id, { method: 'POST', body, headers: sign(secret!, body) })
+        expect(response.status).toBe(202)
+        expect(calls[0]).not.toMatch(/\p{Cf}/u)
+        expect(calls[0]).toContain('\\u202e\\u2066\\u2067\\u2068\\u2069')
+        expect(JSON.parse(calls[0].slice(calls[0].indexOf('"')))).toBe(body)
+    } finally { close() }
 })

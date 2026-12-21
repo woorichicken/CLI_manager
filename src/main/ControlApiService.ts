@@ -1447,8 +1447,8 @@ export class ControlApiService {
                 }
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    if (input.requireForeground) await checkBot()
                     if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
+                    if (input.requireForeground) await checkBot()
                     stillAllowed()
                     this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
                     this.write(sessionId, this.encodeText(sessionId, text))

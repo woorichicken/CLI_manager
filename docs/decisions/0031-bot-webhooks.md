@@ -37,8 +37,10 @@ to learn a usable key. Someone with local file access as this user can still rea
 secrets. The existing Control API can drive shells, so protecting its token remains critical.
 
 The server sends a labeled, single-line JSON string or a path to a private file through
-[BotService.wake](0027-a-bot-is-its-home-folder.md). Check the foreground program before typing and require the same PID and start time
-before each Enter. Accept the expected Claude or Codex process, or for a custom launcher a recognized
+[BotService.wake](0027-a-bot-is-its-home-folder.md). Escape Unicode format characters, including
+directional overrides, in text typed into the terminal. Keep file contents byte-for-byte.
+Check the foreground program after the last mirror flush, immediately before typing.
+Require the same PID and start time before each Enter. Accept the expected Claude or Codex process, or for a custom launcher a recognized
 agent or the named executable. This can reject wrappers, and process names cannot authenticate a
 program. A foreground change after the check can still race the write. A waiting question, draft, missing program or superseded wake can block it. Turning the
 server off, deleting the hook or rotating its secret invalidates queued deliveries before typing.
@@ -49,12 +51,16 @@ A prompt already typed cannot be recalled.
 - **Prompt injection remains possible.** A signed event can carry an outsider's comment or a
   misleading file. The label and escaped terminal controls help distinguish data. They cannot
   guarantee how the model will act. Use a low-privilege bot and avoid unreviewed side effects.
-- Limit each hook to 60 attempts and 10 authenticated deliveries per rolling minute in memory.
+- Count authentication failures and authenticated deliveries separately per hook in memory.
+  In a rolling minute the first 60 authentication failures return 401, further failures return
+  429. Valid requests still have their own limit of 10 deliveries. Authentication still runs
+  on each in-bounds request, even when the failure limit has been reached.
   The app accepts at most 64 hooks and 256 KiB per request. Signed retries can deliver twice.
   No persistent queue, deduplication or automatic retry. A disconnected sender may miss the response.
 - Bodies over 4 KiB and non-UTF-8 bytes stay in private `body-<random>.txt` files alongside the
-  settings. At 128 retained files the receiver refuses more files. Clean up after 24 hours at
-  startup, hourly while running and before another file. Conversation transcripts may outlive these
+  settings. At 128 files across all hooks, remove the oldest by modification time to make room.
+  Files expire after 24 hours and can disappear sooner, even before a busy bot reads them.
+  Check expiry at startup, hourly and before another file. Conversation transcripts may outlive these
   files and may contain message text or information the bot read.
 - Roll back by stopping any manual forwarding, switching off the receiver and removing hooks in
   Settings. Reverting the code leaves the private directory on disk. After shutdown its owner can
