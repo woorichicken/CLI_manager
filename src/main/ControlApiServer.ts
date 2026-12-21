@@ -6,7 +6,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
-import { CRON_MADE_IN_WINDOW, type CronService } from './CronService'
+import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
@@ -109,6 +109,20 @@ function testRunWithoutIsolatedHome(): boolean {
 
 function cronOwnerOf(client: string): string {
     return client === CRON_MADE_IN_WINDOW ? 'api' : client
+}
+
+function cronExpectation(value: unknown): CronRunExpectation {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new ControlApiError(400, 'bad_request', 'expect must be an object.')
+    }
+    const { updatedAt, bot, lastRunId, sessionId, controlledBy, connectedAt } = value as Record<string, unknown>
+    if (typeof updatedAt !== 'number' || !Number.isSafeInteger(updatedAt) || updatedAt < 0 ||
+        typeof bot !== 'string' || !bot.trim() || typeof lastRunId !== 'string' || !lastRunId.trim() ||
+        typeof sessionId !== 'string' || !sessionId.trim() || typeof controlledBy !== 'string' || !controlledBy.trim() ||
+        typeof connectedAt !== 'string' || !Number.isFinite(Date.parse(connectedAt)) || new Date(connectedAt).toISOString() !== connectedAt) {
+        throw new ControlApiError(400, 'bad_request', 'expect requires updatedAt (milliseconds), bot, lastRunId, sessionId, controlledBy and connectedAt (ISO).')
+    }
+    return { updatedAt, bot, lastRunId, sessionId, controlledBy, connectedAt }
 }
 
 export interface ControlApiServerOptions {
@@ -401,7 +415,9 @@ export class ControlApiServer {
     private buildRoutes(): Route[] {
         const service = this.options.service
         return [
-            route('GET', '/v1/health', () => ({ ok: true, app: 'CLI Manager', version: this.options.appVersion })),
+            route('GET', '/v1/health', () => ({
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect']
+            })),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
             route('DELETE', '/v1/workspaces/:id', ({ params }) => {
                 service.unregisterWorkspace(params.id)
@@ -722,9 +738,10 @@ export class ControlApiServer {
             if (!this.options.crons) throw new ControlApiError(404, 'not_found', 'Autocron is not available in this build.')
             return this.options.crons
         }
+        const missingJob = (ref: string) => new ControlApiError(404, 'cron_not_found', `No autocron job "${ref}".`)
         const job = (decodedRef: string) => {
             const found = crons().get(decodedRef)
-            if (!found) throw new ControlApiError(404, 'cron_not_found', `No autocron job "${decodedRef}".`)
+            if (!found) throw missingJob(decodedRef)
             return found
         }
         const checked = <T>(result: ({ ok: true } & T) | { ok: false; message: string }): T => {
@@ -750,7 +767,21 @@ export class ControlApiServer {
             route('POST', '/v1/crons/:cron', ({ params, body }) => ({ cron: checked(crons().update(job(params.cron).id, input(body))).cron })),
             route('DELETE', '/v1/crons/:cron', ({ params }) => ({ removed: crons().remove(job(params.cron).id) })),
             route('GET', '/v1/crons/:cron/runs', ({ params }) => ({ runs: crons().runs(job(params.cron).id) ?? [] })),
-            route('POST', '/v1/crons/:cron/run', async ({ params }) => ({ run: await crons().runNow(job(params.cron).id) })),
+            route('POST', '/v1/crons/:cron/run', async ({ params, body }) => {
+                if (!('expect' in body)) return { run: await crons().runNow(job(params.cron).id) }
+                const expected = cronExpectation(body.expect)
+                try {
+                    const run = await crons().runExpected(params.cron, expected, (prompt, checkJob) =>
+                        this.options.service.sendExpectedCron(expected, prompt, checkJob))
+                    if (!run) throw missingJob(params.cron)
+                    return { run }
+                } catch (error) {
+                    if (error instanceof CronChangedError) {
+                        throw new ControlApiError(409, 'cron_changed', error.message, error.typed ? { typed: true } : undefined)
+                    }
+                    throw error
+                }
+            }),
             route('POST', '/v1/crons/:cron/pause', ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron })),
             route('POST', '/v1/crons/:cron/resume', ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron }))
         ]

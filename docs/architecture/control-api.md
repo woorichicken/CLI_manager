@@ -505,11 +505,40 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
 | GET | `/v1/crons/:cron/runs` | `{ runs }`, newest first |
-| POST | `/v1/crons/:cron/run` | Run now → `{ run }` (waits until the session is up and the prompt sent) |
+| POST | `/v1/crons/:cron/run` | Run now → `{ run }`. Optional `expect` restricts delivery to an observed lead session (below) |
 | POST | `/v1/crons/:cron/pause` · `/resume` | `enabled` false / true → `{ cron }` |
 
 Not in this version: MCP tools for crons (use REST), `script`/`remote` kinds (launchd jobs and cloud crons
 shown read-only), running on another machine when this Mac is off.
+
+### Conditional run of a bot prompt
+
+First check `GET /v1/health` on the target server. If `features` is missing or does not include
+`"cron-run-expect"`, **skip this cycle**. Do not send `expect` or fall back to an unconditional run.
+Older servers may ignore the request body and run the job anyway.
+
+Use the exact job **id** in `POST /v1/crons/:cron/run`. A name, prefix or unknown id at receipt returns
+`404 cron_not_found`. Copy the job's `updatedAt` (milliseconds),
+`bot`, `lastRun.id` and `lastRun.sessionId`, plus that session's `controlledBy` and `connectedAt` (UTC ISO string).
+All six fields are required together. A malformed or incomplete `expect` returns `400 bad_request`.
+
+```json
+{"expect":{"updatedAt":1797854400000,"bot":"keeper","lastRunId":"run-id","sessionId":"session-id","controlledBy":"autocron","connectedAt":"2026-12-21T11:59:59.000Z"}}
+```
+
+The job must be enabled, in `bot` mode with no tidy task, and its latest run must still be `started`
+on that bot's live, AI-controlled `lead` in its home workspace. The server checks the job, run, binding
+and control pair on receipt, before typing and before each Enter attempt. A mismatch or overlapping run
+returns `409 cron_changed`. The server never opens a replacement session.
+
+- Before the first text write, a mismatch leaves no input, run or notification. The error omits `typed`.
+- After the text write, a refusal returns `409` with `error.code: "cron_changed"` and `error.typed: true`.
+  The server records a `failed` run and sends a notification that the prompt was left in the input box
+  without submission. It sends no further keys. A person should check and clear the draft before the
+  client observes the job and session again. Deleting the job still removes its run history.
+
+Omitting `expect` keeps ordinary Run now behavior, including running a paused job. Scheduled runs are
+unchanged. Regression tests are in `t756-cron-run-expect-unit.spec.ts`.
 
 ## Queues
 
@@ -701,7 +730,7 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/v1/health` | | `{ ok, app, version }` |
+| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect"] }` |
 | GET | `/v1/workspaces` | `?query=` substring | workspaces with `kind`, session counts, `folder` (`{ id, name }` or `null`), `registeredBy` (`ai`\|`user`), `registeredByClient`, `ephemeral` |
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |

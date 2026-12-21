@@ -106,6 +106,23 @@ export interface OpenedSession {
     note?: string
 }
 
+export interface CronRunExpectation {
+    updatedAt: number
+    bot: string
+    lastRunId: string
+    sessionId: string
+    controlledBy: string
+    connectedAt: string
+}
+
+export class CronChangedError extends Error {
+    constructor(readonly typed = false) {
+        super(typed
+            ? 'The prompt was left in the input box and was not submitted. Clear it and check the job and session again.'
+            : 'The job, last run or controlled lead session changed.')
+    }
+}
+
 export interface CronServiceDeps {
     store: CronStore
     /** Opens a session the way the Control API does (ControlApiService.openSession). */
@@ -285,6 +302,44 @@ export class CronService {
         if (!job) return Promise.reject(new Error('no such job'))
         const now = this.now()
         return this.run(job, { plannedAt: now, trigger: 'manual', missedCount: 0 })
+    }
+
+    async runExpected(
+        id: string,
+        expected: CronRunExpectation,
+        send: (prompt: string, checkJob: () => void) => Promise<boolean>
+    ): Promise<CronRun | undefined> {
+        const job = this.deps.store.get(id)
+        if (job?.id !== id) return undefined
+        const checkJob = (current = this.deps.store.get(id)): void => {
+            const last = this.deps.store.lastRun(id)
+            if (!this.deps.apiOn() || current?.id !== id || current.enabled !== true || current.mode !== 'bot' || current.task !== undefined ||
+                current.bot !== expected.bot || current.updatedAt !== expected.updatedAt || last?.id !== expected.lastRunId ||
+                last.status !== 'started' || last.sessionId !== expected.sessionId || last.closedAt !== undefined) {
+                throw new CronChangedError()
+            }
+        }
+        if (this.inFlight.has(id)) throw new CronChangedError()
+        checkJob(job)
+        const base = { cronId: id, plannedAt: this.now(), trigger: 'manual' as const, missedCount: 0, sessionId: expected.sessionId }
+        this.inFlight.add(id)
+        try {
+            const submitted = await send(job.prompt, checkJob)
+            const run = this.deps.store.addRun({
+                ...base, at: this.now(), status: submitted ? 'started' : 'failed',
+                note: submitted ? 'typed into its session' : 'The prompt is in the input box but was not submitted. Press Enter there.'
+            })
+            if (!submitted) this.deps.notify(`Autocron failed: ${job.name}`, run.note ?? '')
+            return run
+        } catch (error) {
+            if (error instanceof CronChangedError && error.typed) {
+                this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note: error.message })
+                this.deps.notify(`Autocron failed: ${job.name}`, error.message)
+            }
+            throw error
+        } finally {
+            this.inFlight.delete(id)
+        }
     }
 
     /** A job made over the Control API, while the API is off. */

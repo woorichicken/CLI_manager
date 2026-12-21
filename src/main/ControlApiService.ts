@@ -19,7 +19,7 @@ import { newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import type { LoopTypeResult } from './CronService'
+import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
@@ -445,6 +445,7 @@ export interface SendInputInput {
     requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    checkCronTarget?: () => void
     /** Internal (a new session's first message): the control generation it belongs to — the one on receipt when absent. */
     generation?: number
     /**
@@ -1454,11 +1455,13 @@ export class ControlApiService {
         let written = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+            input.checkCronTarget?.()
             if (released()) {
                 this.requireSession(sessionId)
                 throw stoppedByRelease(written)
             }
         }
+        input.checkCronTarget?.()
         this.requireSession(sessionId)
         stillAllowed()
         const keys = (input.keys ?? []).map((key) => resolveKey(key))
@@ -1527,6 +1530,7 @@ export class ControlApiService {
             } else if (input.botPreamble && submit && input.otherwise !== undefined) {
                 text = input.otherwise
             }
+            let typed = false
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
@@ -1535,6 +1539,7 @@ export class ControlApiService {
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
                     write(this.encodeText(sessionId, text))
+                    typed = true
                 }
                 const pressEnter = async (): Promise<void> => {
                     if (text.length === 0) await refreshBeforeWrite()
@@ -1548,6 +1553,12 @@ export class ControlApiService {
                     await pressEnter()
                     if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
                 }
+            } catch (error) {
+                if (typed && input.checkCronTarget &&
+                    (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
+                    throw new CronChangedError(true)
+                }
+                throw error
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
             }
@@ -2037,6 +2048,30 @@ export class ControlApiService {
 
     wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
         return this.botService().wake(name, prompt, 'api', origin)
+    }
+
+    sendExpectedCron(expected: CronRunExpectation, prompt: string, checkJob: () => void): Promise<boolean> {
+        const { bot, sessionId, controlledBy, connectedAt } = expected
+        const checkLead = (): void => {
+            const session = this.findSession(sessionId)?.session
+            if (session?.bot !== bot || session.role !== 'lead' || session.aiControl?.client !== controlledBy ||
+                session.aiControl.since !== Date.parse(connectedAt) || !this.deps.terminals.hasTerminal(sessionId)) {
+                throw new CronChangedError()
+            }
+        }
+        checkLead()
+        return this.botService().sendToCurrentLead(bot, sessionId, async checkBinding => {
+            const checkCronTarget = (): void => {
+                checkJob()
+                checkBinding()
+                checkLead()
+            }
+            checkCronTarget()
+            const typedAt = Date.now()
+            const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, checkCronTarget })
+            if (submitted) this.deps.noteApiInput?.(sessionId, prompt, { client: 'autocron' }, typedAt)
+            return submitted
+        })
     }
 
     openBot(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {

@@ -7,7 +7,7 @@ import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRu
 import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
-import type { TidyRunState } from './CronService'
+import { CronChangedError, type TidyRunState } from './CronService'
 
 /** The parts of a stored session a bot needs. */
 export interface BotSessionInfo {
@@ -433,6 +433,16 @@ export class BotService {
         } catch (error) {
             console.warn(`[bots] could not keep ${session.bot}'s conversation:`, error)
         }
+    }
+
+    async sendToCurrentLead(bot: string, sessionId: string, send: (checkBinding: () => void) => Promise<boolean>): Promise<boolean> {
+        const checkBinding = (): void => {
+            if (!this.exists(bot) || this.sessionOf(bot)?.id !== sessionId || this.deps.exited(sessionId)) {
+                throw new CronChangedError()
+            }
+        }
+        checkBinding()
+        return this.onLane(bot, () => send(checkBinding))
     }
 
     /**

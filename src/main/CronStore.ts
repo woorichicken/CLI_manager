@@ -204,7 +204,7 @@ export class CronStore {
         if (!checked.ok) return checked
         // Only a new name is checked: pausing one of two old same-name jobs must still work.
         if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
-        const job: CronJob = { ...before, ...checked.job, updatedAt: now }
+        const job: CronJob = { ...before, ...checked.job, updatedAt: Math.max(now, before.updatedAt + 1) }
         if (!checked.job.task) delete job.task
         if (job.enabled) delete job.stoppedReason
         if (!before.enabled && job.enabled) job.failuresCountFrom = now
@@ -235,7 +235,7 @@ export class CronStore {
         const all = this.list()
         const index = all.findIndex((j) => j.id === id)
         if (index < 0) return null
-        const job: CronJob = { ...all[index], enabled: false, stoppedReason: reason, updatedAt: now }
+        const job: CronJob = { ...all[index], enabled: false, stoppedReason: reason, updatedAt: Math.max(now, all[index].updatedAt + 1) }
         const next = [...all]
         next[index] = job
         this.store.set(CRONS_KEY, next)
