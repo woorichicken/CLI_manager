@@ -15,6 +15,12 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+### 다른 맥 목록 사본 — 호스트마다 10초에 ssh 두 번 (2026-12-22 결정 0030 작업 중 발견)
+
+- 관찰 — `feat/host-catalog-1222` 의 `HostCatalog` 가 `GET /v1/sessions?scope=all&view=catalog` 를, 0029 의 `ControlApiService.refreshHostMetadata` 가 `…&view=host-metadata` 를 각각 10초마다 같은 호스트에 `ssh -W` 로 보낸다. catalog 줄은 host-metadata 필드(이름·역할·태그)를 거의 다 담는다(AI 표시 셋만 없음). catalog 는 창이 보일 때만 묻지만, 이 맥 Control API 가 꺼져 있어도 묻는다(RemoteBots 는 안 묻는다).
+- 근거 — `src/main/HostCatalog.ts` `read` · `src/main/ControlApiService.ts` `refreshHostMetadata`(호출 `HostSessions.tick`).
+- 트리거 — 호스트가 셋 이상이 되거나, ssh 요청 수가 체감될 때(맥미니 부하·배터리). 방향: catalog 보기에 AI 표시 셋을 더해 한 요청으로 합치고, 0029 의 겹침(쓰는 중인 id 건너뛰기) 규칙을 그 읽기에 옮긴다.
+
 ### 맥이 전부 꺼져도 폰으로 보기 — Cloudflare 릴레이 (2026-12-21 사람 결정: 백로그)
 
 - 결정 — 결정 0030 「Every Mac shows every Mac's sessions」: 맥끼리 목록 사본을 나눠 갖는다. 별도 서버·릴레이는 두지 않는다. 오르카(stablyai/orca)는 tailnet 밖 폰을 위해 릴레이를 쓴다.
@@ -51,6 +57,7 @@ Any session may append to `## Open` without running a curation skill.
 ### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
 
 - 관찰 — june 에서 T102·T296·T3·T400·T409·T58 이 실패하고 T234 는 간헐(위 T234 항목). 같은 판이 맥북에서는 통과했다. 1.55.0 은 `--skip-tests` 로 빌드했다.
+- 2026-12-22 — june 의 전역 pnpm 은 9.15 라 새 워크트리 `pnpm install --frozen-lockfile` 이 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`(patchedDependencies 해시)로 멈춘다. `npx -y pnpm@10.34.10 install --frozen-lockfile` 은 된다(CI 도 pnpm 10). 위 「pnpm 9」 차이의 한 근거.
 - 트리거 — 다음 릴리즈를 june 에서 시험까지 돌려 낼 때. 한 개씩 june·맥북에서 같은 판으로 돌려 환경 차이(화면 크기·폰트·셸 PATH·pnpm 9)인지 제품 결함인지부터 가른다.
 
 ### pnpm 심이 둘 겹치면 서로 exec 해 멈춘다 (2026-12-19 실측)
