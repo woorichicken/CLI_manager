@@ -3,7 +3,7 @@ import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
-import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
+import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
 import type { TidyRunState } from './CronService'
@@ -261,6 +261,11 @@ export class BotService {
     /** The bot's draft.json as it is now (null: none) — a tidy run notes it before the wake. */
     tidyDraftPrint(name: string): BotTidyDraftPrint | null {
         return botTidyDraftPrint(botHome(this.deps.root(), this.requireBot(name)))
+    }
+
+    /** What a tidy run types to the bot: the request, this run's limit and the last refusal. */
+    tidyPrompt(name: string): string {
+        return botTidyRequest(botHome(this.deps.root(), this.requireBot(name)))
     }
 
     /** Where a tidy run stands since it woke the bot (Autocron's tidy task). */

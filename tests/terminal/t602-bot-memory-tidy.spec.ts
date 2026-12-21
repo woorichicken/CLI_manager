@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab } from './helpers'
 import { createBotHome } from '../../src/main/botHomes'
+import { botTidyPrompt } from '../../src/shared/botMemoryTidy'
 
 /**
  * T602 — a bot tidies its memory in the app (PR 5 of the bots plan, 2026-12-17; decision 0027 «Tidying»). The bot's
@@ -116,6 +117,8 @@ test.describe('T602 bot memory tidy-up', () => {
         expect(prompt.startsWith(`You are ${BOT}, a bot in CLI Manager.`)).toBe(true)
         expect(prompt).toContain('[Memory tidy-up] Read MEMORY.md and write a tidy-up draft to .climanager/tidy/draft.json')
         expect(prompt).not.toContain('clim bot tidy')
+        expect(prompt).toContain(botTidyPrompt(MEMORY))
+        expect(prompt).toContain('take out at most ')
         const runs = async () => (await api<{ runs: Array<{ status: string; note?: string }> }>('GET', `/v1/crons/${encodeURIComponent('T602 night tidy')}/runs`)).json.runs
         await expect.poll(async () => (await runs())[0]?.note ?? '', { timeout: 60_000 }).toMatch(/^tidied: 12 → 12 lines/)
         expect((await runs())[0].status).toBe('started')

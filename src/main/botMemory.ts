@@ -26,6 +26,7 @@ import {
     BOT_TIDY_HISTORY_FOLDER,
     BOT_TIDY_LOCK_STALE_MS,
     BOT_TIDY_LOG_FILE,
+    botTidyPrompt,
     checkBotTidyDraft,
     countMemoryLines,
     readBotTidyDraft,
@@ -224,6 +225,11 @@ export function botMemoryView(home: string): BotMemoryView {
         changedSinceTidy: changed,
         lastRefusal: newest?.kind === 'refused' ? { at: newest.at, code: newest.code, message: newest.message } : null
     }
+}
+
+/** The tidy request for this home: BOT_TIDY_PROMPT with its MEMORY.md's limit and the newest refusal (botTidyPrompt). */
+export function botTidyRequest(home: string): string {
+    return botTidyPrompt(readMemory(home), botMemoryView(home).lastRefusal)
 }
 
 export function looksSecret(line: string): boolean {
