@@ -166,7 +166,7 @@ test.describe('T601 bot memory apply and undo', () => {
     test('bots-care 12-21 — the home\'s tidy request carries its MEMORY.md numbers and the newest refusal, gone after a tidy-up', () => {
         const home = makeBot()
         expect(botTidyRequest(home)).toBe(botTidyPrompt(MEMORY))
-        expect(botTidyRequest(home)).toContain('MEMORY.md has 10 list lines, 10 with a date')
+        expect(botTidyRequest(home)).toContain('MEMORY.md has 10 list lines, 10 of yours with a date')
         writeDraft(home, { ...DRAFT, retire: [...DRAFT.retire, 'Call me Hun — no honorifics.'] })
         expect(codeOf(() => tidyBotMemory(home, { now: NOW }))).toBe('400 person_line')
         expect(botTidyRequest(home)).toBe(botTidyPrompt(MEMORY, botMemoryView(home).lastRefusal))
@@ -174,6 +174,29 @@ test.describe('T601 bot memory apply and undo', () => {
         writeDraft(home, DRAFT)
         tidyBotMemory(home, { now: NOW + 10 })
         expect(botTidyRequest(home)).not.toContain('was refused')
+    })
+
+    test('bots-care 12-21 — the move to an owner section applies like any tidy-up: logged with its counts, the draft kept, undone byte for byte', () => {
+        const legacy = ['# MEMORY — scout', '', '- 사람 메모: 짧게 보고한다.', '- clim open 이름 21자 이상이면 종료 2.', '- 2026-12-20 같은 보고가 다시 올 수 있다', ''].join('\n')
+        const home = makeBot(legacy)
+        const move = {
+            keep: ['2026-12-20 같은 보고가 다시 올 수 있다'],
+            owner: ['사람 메모: 짧게 보고한다.'],
+            date: [{ from: 'clim open 이름 21자 이상이면 종료 2.', into: '2026-12-21 clim open 이름 21자 이상이면 종료 2. (추정)' }]
+        }
+        const dry = tidyBotMemory(home, { dry: true, draft: move, now: NOW })
+        expect(dry).toMatchObject({ dry: true, applied: false, dated: 1, owned: 1, linesBefore: 4, linesAfter: 6 })
+        expect(read(home, 'MEMORY.md')).toBe(legacy)
+        const done = tidyBotMemory(home, { draft: move, now: NOW })
+        expect(done).toMatchObject({ applied: true, dated: 1, owned: 1 })
+        expect(read(home, 'MEMORY.md')).toContain('## 주인\n- 사람 메모: 짧게 보고한다.\n\n## 기억')
+        expect(read(home, 'MEMORY.md')).toContain('- 2026-12-21 clim open 이름 21자 이상이면 종료 2. (추정)')
+        expect(fs.existsSync(path.join(home, 'memory/archive.md'))).toBe(false)
+        expect(logLines(home).at(-1)).toMatchObject({ kind: 'apply', dated: 1, owned: 1, retired: [], mergedAway: [] })
+        expect(JSON.parse(read(home, `.climanager/tidy/applied/${done.id}.json`))).toMatchObject({ owner: move.owner, date: move.date })
+        expect(read(home, `.climanager/tidy/history/${done.id}.md`)).toBe(legacy)
+        undoBotMemoryTidy(home, NOW + 1)
+        expect(read(home, 'MEMORY.md')).toBe(legacy)
     })
 
     test('a refused draft is logged and shown; no draft is 404; a draft that is not JSON is bad_draft', () => {
@@ -432,7 +455,7 @@ test.describe('T601 Autocron tidy task', () => {
             before: null as BotTidyDraftPrint | null,
             prompt: null as ((name: string) => string) | null,
             state: (): TidyRunState => ({ draft: PRINT }),
-            apply: async (_input: { expect: BotTidyDraftPrint; proceed: () => boolean }): Promise<BotTidyResult> => ({ dry: false, applied: true, id: 'x', linesBefore: 12, linesAfter: 11, kept: 7, merged: { groups: 1, lines: 2 }, retired: ['- a'], added: ['- b'], warnings: [], draftFrom: 'file' }),
+            apply: async (_input: { expect: BotTidyDraftPrint; proceed: () => boolean }): Promise<BotTidyResult> => ({ dry: false, applied: true, id: 'x', linesBefore: 12, linesAfter: 11, kept: 7, merged: { groups: 1, lines: 2 }, retired: ['- a'], added: ['- b'], dated: 0, owned: 0, warnings: [], draftFrom: 'file' }),
             service: undefined as unknown as CronService
         }
         h.service = new CronService({
@@ -471,6 +494,13 @@ test.describe('T601 Autocron tidy task', () => {
         await expect.poll(() => h.store.runs()[0]?.note ?? '', { timeout: 5_000 }).not.toContain('waiting for its draft')
         return h.store.runs().find((r) => r.id === run.id)!
     }
+
+    test('bots-care 12-21 — a move\'s run note counts the dated lines and the lines moved to the owner section', async () => {
+        const h = tidyHarness()
+        const base = await h.apply({ expect: PRINT, proceed: () => true })
+        h.apply = async () => ({ ...base, dated: 3, owned: 2 })
+        expect((await runAndSettle(h)).note).toBe('tidied: 12 → 11 lines (kept 7 · merged 2 · retired 1 · added 1 · dated 3 · to owner 2)')
+    })
 
     test('bots-care 12-21 — a tidy run types the bot\'s own request when the build gives one', async () => {
         const h = tidyHarness()

@@ -7,6 +7,8 @@ import {
     botTidyLimits,
     botTidyPrompt,
     botTidyRemovable,
+    hasOwnerSection,
+    memoryLineRoles,
     BOT_TIDY_TARGET_LINES,
     checkBotTidyDraft,
     readBotTidyDraft,
@@ -52,7 +54,7 @@ const DATED = [
 ]
 
 function draft(partial: Partial<BotTidyDraft>): BotTidyDraft {
-    return { keep: [], merge: [], retire: [], add: [], ...partial }
+    return { keep: [], merge: [], retire: [], add: [], date: [], owner: [], ...partial }
 }
 
 /** A draft for BASE: its filler lines kept, so a test speaks only of the four that matter. */
@@ -209,7 +211,7 @@ test.describe('T600 bot memory tidy-up check', () => {
     test('bots-care 12-21 — the tidy request names this run\'s limit, the same one the check uses, and the last refusal', () => {
         const dated = Array.from({ length: 18 }, (_, i) => `- 2026-12-${String(i + 1).padStart(2, '0')} Event fact ${i + 1}`)
         const event = ['# Memory', '', 'Owner note: decisions live elsewhere.', '', ...dated, ''].join('\n')
-        expect(botTidyLimits(event)).toEqual({ facts: 18, dated: 18, removable: botTidyRemovable(18) })
+        expect(botTidyLimits(event)).toEqual({ facts: 18, dated: 18, removable: botTidyRemovable(18), ownerSection: false, undated: 0 })
         const removable = botTidyLimits(event).removable
         const keys = dated.map((line) => line.slice(2))
         const takeOut = (n: number) => check(event, draft({ keep: keys.slice(n), retire: keys.slice(0, n) }))
@@ -220,15 +222,15 @@ test.describe('T600 bot memory tidy-up check', () => {
         expect(prompt.startsWith(BOT_TIDY_PROMPT)).toBe(true)
         expect(prompt).not.toMatch(/[\r\n]/)
         expect(prompt).not.toMatch(/\bclim /)
-        expect(prompt).toContain(`MEMORY.md has 18 list lines, 18 with a date — take out at most ${removable} `)
+        expect(prompt).toContain(`MEMORY.md has 18 list lines, 18 of yours with a date — take out at most ${removable} `)
         expect(prompt).toContain('make sure it is a checklist item')
         expect(prompt).toContain('start with YYYY-MM-DD')
         expect(prompt).not.toContain('was refused')
 
         const owners = Array.from({ length: 11 }, (_, i) => `- Owner rule ${i + 1}`)
         const mostlyOwner = ['# MEMORY', ...owners, '- 2026-12-19 Moved here', '- 2026-12-20 One lesson', ''].join('\n')
-        expect(botTidyLimits(mostlyOwner)).toEqual({ facts: 13, dated: 2, removable: Math.min(2, botTidyRemovable(13)) })
-        expect(botTidyLimits('')).toEqual({ facts: 0, dated: 0, removable: 0 })
+        expect(botTidyLimits(mostlyOwner)).toEqual({ facts: 13, dated: 2, removable: Math.min(2, botTidyRemovable(13)), ownerSection: false, undated: 0 })
+        expect(botTidyLimits('')).toEqual({ facts: 0, dated: 0, removable: 0, ownerSection: false, undated: 0 })
 
         const message = `The draft takes out 10 of 18 lines; at most 4.\n${'x'.repeat(BOT_TIDY_REFUSAL_SHOWN * 2)}`
         const refused = botTidyPrompt(event, { code: 'too_many_removed', message })
@@ -290,5 +292,154 @@ test.describe('T600 bot memory tidy-up check', () => {
             expect(refusal(check(mixed, draft({ keep: ['2026-12-01 Fact one'] })))).toBe('mixed_eol')
         }
         expect(refusal(check('Call me Hun\r\n- 2026-12-01 Fact one\r\n', draft({ keep: ['2026-12-01 Fact one'] })))).toBe('ok')
+    })
+})
+
+test.describe('T600 owner section and dating lines (bots-care 12-21)', () => {
+    const LEGACY = [
+        '# MEMORY — content',
+        '',
+        '- 사람 메모: 콘텐츠는 plan 단계에서 먼저 이야기한다.',
+        '- `clim open` 이름 21자 이상이면 종료 2.',
+        '- grep 에 특수문자 낱말은 grep -F.',
+        '- 2026-12-20 같은 보고가 다시 올 수 있다',
+        '- 2026-12-21 zsh 글롭은 find 로',
+        ''
+    ].join('\n')
+    const undated = ['사람 메모: 콘텐츠는 plan 단계에서 먼저 이야기한다.', '`clim open` 이름 21자 이상이면 종료 2.', 'grep 에 특수문자 낱말은 grep -F.']
+    const datedKeys = ['2026-12-20 같은 보고가 다시 올 수 있다', '2026-12-21 zsh 글롭은 find 로']
+
+    test('a file without an owner section and no date or owner in the draft is read as before: an undated line is the owner\'s', () => {
+        expect(hasOwnerSection(LEGACY)).toBe(false)
+        expect(refusal(check(LEGACY, draft({ keep: datedKeys })))).toBe('ok')
+        expect(refusal(check(LEGACY, draft({ keep: datedKeys.slice(1), retire: [undated[1], datedKeys[0]] })))).toBe('person_line')
+        expect(botTidyLimits(LEGACY)).toEqual({ facts: 5, dated: 2, removable: Math.min(2, botTidyRemovable(5)), ownerSection: false, undated: 0 })
+    })
+
+    test('the move: owner lines go to a new "## 주인" under the title, closed by a notes heading; the rest are dated where they stand, not counted as removed or new', () => {
+        const result = check(
+            LEGACY,
+            draft({
+                keep: datedKeys,
+                owner: [undated[0]],
+                date: [
+                    { from: undated[1], into: `2026-12-19 ${undated[1]}` },
+                    { from: undated[2], into: `2026-12-21 ${undated[2]} (추정)` }
+                ]
+            })
+        )
+        expect(refusal(result)).toBe('ok')
+        if (!result.ok) return
+        expect(result.plan.text).toBe(
+            [
+                '# MEMORY — content',
+                '',
+                '## 주인',
+                `- ${undated[0]}`,
+                '',
+                '## 기억',
+                '',
+                `- 2026-12-19 ${undated[1]}`,
+                `- 2026-12-21 ${undated[2]} (추정)`,
+                '- 2026-12-20 같은 보고가 다시 올 수 있다',
+                '- 2026-12-21 zsh 글롭은 find 로',
+                ''
+            ].join('\n')
+        )
+        expect(result.plan).toMatchObject({ dated: 2, owned: 1, retired: [], mergedAway: [], added: [] })
+        const after = result.plan.text
+        expect(hasOwnerSection(after)).toBe(true)
+        expect(botTidyLimits(after)).toMatchObject({ dated: 4, undated: 0, ownerSection: true })
+        const { roles } = memoryLineRoles(after.split('\n'))
+        expect(roles.filter((role) => role === 'owner')).toHaveLength(2)
+        const english = check('# Notes\n- Call me Hun\n- Likes tables\n', draft({ owner: ['Call me Hun'], date: [{ from: 'Likes tables', into: '2026-12-21 Likes tables (est.)' }] }))
+        expect(english.ok && english.plan.text).toBe('# Notes\n\n## Owner\n- Call me Hun\n\n## Notes\n- 2026-12-21 Likes tables (est.)\n')
+    })
+
+    test('the move must place every undated line: left out is unhandled, keep or retire is undated_left', () => {
+        const base = { keep: datedKeys, owner: [undated[0]], date: [{ from: undated[1], into: `2026-12-19 ${undated[1]}` }] }
+        expect(refusal(check(LEGACY, draft(base)))).toBe('unhandled')
+        expect(refusal(check(LEGACY, draft({ ...base, keep: [...datedKeys, undated[2]] })))).toBe('undated_left')
+        expect(refusal(check(LEGACY, draft({ ...base, retire: [undated[2]] })))).toBe('undated_left')
+        expect(refusal(check(LEGACY, draft({ ...base, owner: [undated[0], undated[2]] })))).toBe('ok')
+    })
+
+    test('a date entry keeps the words: other words, a long note, a false date or a line that already has one are bad_date', () => {
+        const rest = { keep: datedKeys, owner: [undated[0], undated[2]] }
+        const dating = (into: string, from = undated[1]) => refusal(check(LEGACY, draft({ ...rest, date: [{ from, into }] })))
+        expect(dating(`2026-12-19 ${undated[1]}`)).toBe('ok')
+        expect(dating(`2026-12-19 ${undated[1]} (추정)`)).toBe('ok')
+        expect(dating(`2026-12-19 clim open 이름은 짧게`)).toBe('bad_date')
+        expect(dating(`2026-12-19 ${undated[1]} (이건 아주 긴 메모라서 스무 자를 넘는 괄호 글입니다)`)).toBe('bad_date')
+        expect(dating(`2026-12-19 ${undated[1]} 그리고 더`)).toBe('bad_date')
+        expect(dating(`2026-02-30 ${undated[1]}`)).toBe('bad_date')
+        expect(dating(`${undated[1]}`)).toBe('bad_date')
+        expect(refusal(check(LEGACY, draft({ keep: datedKeys.slice(1), owner: undated, date: [{ from: datedKeys[0], into: datedKeys[0] }] })))).toBe('bad_date')
+        expect(refusal(check(LEGACY, draft({ ...rest, date: Array.from({ length: 1 }, () => ({ from: undated[1], into: `2026-12-19 ${undated[1]}` })), add: Array.from({ length: BOT_TIDY_MAX_NEW }, (_, i) => `2026-12-21 New ${i}`) })))).toBe('ok')
+    })
+
+    const SECTIONED = [
+        '# MEMORY — cli',
+        '',
+        '## 주인',
+        '- 주인: 정경훈. 짧게.',
+        '### 말투',
+        '- 반말 금지',
+        '',
+        '## 기억',
+        '- 1.55.0(12-19): 원격 Chat 링크',
+        '- 2026-12-20 새 워크트리에서는 install-app-deps',
+        '- 2026-12-21 아스트라 세션은 codex --model astra',
+        ''
+    ].join('\n')
+
+    test('with an owner section its lines (a ### heading inside too) are the owner\'s; every list line outside it is the bot\'s, dated or not', () => {
+        const mine = ['1.55.0(12-19): 원격 Chat 링크', '2026-12-20 새 워크트리에서는 install-app-deps', '2026-12-21 아스트라 세션은 codex --model astra']
+        expect(botTidyLimits(SECTIONED)).toMatchObject({ facts: 5, dated: 2, undated: 1, ownerSection: true })
+        expect(refusal(check(SECTIONED, draft({ keep: mine.slice(1) })))).toBe('unhandled')
+        expect(refusal(check(SECTIONED, draft({ keep: mine })))).toBe('ok')
+        const retireOwner = check(SECTIONED, draft({ keep: mine, retire: ['반말 금지'] }))
+        expect(refusal(retireOwner)).toBe('person_line')
+        expect(!retireOwner.ok && retireOwner.refusal.message).toContain('is in the owner section')
+        expect(refusal(check(SECTIONED, draft({ keep: mine.slice(1), retire: [mine[0]] })))).toBe('ok')
+        const moved = check(SECTIONED, draft({ keep: mine.slice(2), owner: [mine[1]], date: [{ from: mine[0], into: `2026-12-19 ${mine[0]}` }], add: ['2026-12-21 새 줄'] }))
+        expect(moved.ok && moved.plan.text).toBe(
+            [
+                '# MEMORY — cli',
+                '',
+                '## 주인',
+                '- 주인: 정경훈. 짧게.',
+                '### 말투',
+                '- 반말 금지',
+                '- 2026-12-20 새 워크트리에서는 install-app-deps',
+                '',
+                '## 기억',
+                '- 2026-12-21 새 줄',
+                '- 2026-12-19 1.55.0(12-19): 원격 Chat 링크',
+                '- 2026-12-21 아스트라 세션은 codex --model astra',
+                ''
+            ].join('\n')
+        )
+    })
+
+    test('the request for a sectioned file says whose lines are whose and how to date one; a legacy file keeps the old sentence', () => {
+        const sectioned = botTidyPrompt(SECTIONED)
+        expect(sectioned).not.toMatch(/[\r\n]/)
+        expect(sectioned).toContain('"## 주인"')
+        expect(sectioned).not.toContain("lines without a date are your owner's")
+        expect(sectioned).toContain('1 of your lines have no date — date them.')
+        expect(sectioned).toContain('"date"')
+        const legacy = botTidyPrompt(LEGACY)
+        expect(legacy.startsWith(BOT_TIDY_PROMPT)).toBe(true)
+        expect(legacy).toContain("lines without a date are your owner's")
+    })
+
+    test('read: date and owner are optional; a date entry is { from, into }, one line each', () => {
+        expect(readBotTidyDraft({ keep: [] }).ok && (readBotTidyDraft({ keep: [] }) as { draft: BotTidyDraft }).draft).toMatchObject({ date: [], owner: [] })
+        expect(readBotTidyDraft({ date: [{ from: 'a', into: '2026-12-21 a' }], owner: ['b'] }).ok).toBe(true)
+        expect(readBotTidyDraft({ date: ['a'] }).ok).toBe(false)
+        expect(readBotTidyDraft({ date: [{ from: 'a', into: 'x', note: 'y' }] }).ok).toBe(false)
+        expect(readBotTidyDraft({ date: [{ from: 'a\nb', into: '2026-12-21 a' }] }).ok).toBe(false)
+        expect(readBotTidyDraft({ owner: [1] }).ok).toBe(false)
     })
 })
