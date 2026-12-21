@@ -197,6 +197,9 @@ test.describe('T601 bot memory apply and undo', () => {
         expect(read(home, `.climanager/tidy/history/${done.id}.md`)).toBe(legacy)
         undoBotMemoryTidy(home, NOW + 1)
         expect(read(home, 'MEMORY.md')).toBe(legacy)
+        writeDraft(home, move)
+        expect(codeOf(() => tidyBotMemory(home, { now: NOW + 2 }))).toBe('400 move_not_allowed')
+        expect(read(home, 'MEMORY.md')).toBe(legacy)
     })
 
     test('a refused draft is logged and shown; no draft is 404; a draft that is not JSON is bad_draft', () => {

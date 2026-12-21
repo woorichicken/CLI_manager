@@ -638,7 +638,7 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
     const memory = readMemory(home)
     const read = readBotTidyDraft(raw)
     if (!read.ok) return refuseAndLog(read.refusal)
-    const checked = checkBotTidyDraft(memory, read.draft, { looksSecret, retired: retiredLines(readLog(home)), now })
+    const checked = checkBotTidyDraft(memory, read.draft, { looksSecret, retired: retiredLines(readLog(home)), now, moveAllowed: draftFrom === 'request' })
     if (!checked.ok) return refuseAndLog(checked.refusal)
     const plan = checked.plan
     return {

@@ -62,7 +62,7 @@ function forBase(partial: Partial<BotTidyDraft>): BotTidyDraft {
     return draft({ ...partial, keep: [...FILLER, ...(partial.keep ?? [])] })
 }
 
-const check = (text: string, d: BotTidyDraft, retired: { line: string; at: number }[] = []) => checkBotTidyDraft(text, d, { looksSecret, retired, now: NOW })
+const check = (text: string, d: BotTidyDraft, retired: { line: string; at: number }[] = [], moveAllowed = true) => checkBotTidyDraft(text, d, { looksSecret, retired, now: NOW, moveAllowed })
 
 function refusal(result: ReturnType<typeof check>): string {
     return result.ok ? 'ok' : result.refusal.code
@@ -354,6 +354,23 @@ test.describe('T600 owner section and dating lines (bots-care 12-21)', () => {
         expect(roles.filter((role) => role === 'owner')).toHaveLength(2)
         const english = check('# Notes\n- Call me Hun\n- Likes tables\n', draft({ owner: ['Call me Hun'], date: [{ from: 'Likes tables', into: '2026-12-21 Likes tables (est.)' }] }))
         expect(english.ok && english.plan.text).toBe('# Notes\n\n## Owner\n- Call me Hun\n\n## Notes\n- 2026-12-21 Likes tables (est.)\n')
+    })
+
+    test('only a draft handed in by a request may move lines: a tidy run\'s draft file may not date a legacy file\'s lines or move any into the section', () => {
+        const move = { keep: datedKeys, owner: [undated[0]], date: [{ from: undated[1], into: `2026-12-19 ${undated[1]}` }, { from: undated[2], into: `2026-12-19 ${undated[2]}` }] }
+        expect(refusal(check(LEGACY, draft(move)))).toBe('ok')
+        expect(refusal(check(LEGACY, draft(move), [], false))).toBe('move_not_allowed')
+        expect(refusal(check(LEGACY, draft({ keep: datedKeys, date: move.date.slice(0, 1) }), [], false))).toBe('move_not_allowed')
+        expect(refusal(check(LEGACY, draft({ keep: datedKeys }), [], false))).toBe('ok')
+        const sectioned = '# M\n\n## 주인\n- 짧게\n\n## 기억\n- clim open 21자\n- 2026-12-21 사실\n'
+        expect(refusal(check(sectioned, draft({ keep: ['2026-12-21 사실'], date: [{ from: 'clim open 21자', into: '2026-12-21 clim open 21자 (추정)' }] }), [], false))).toBe('ok')
+        expect(refusal(check(sectioned, draft({ keep: ['clim open 21자'], owner: ['2026-12-21 사실'] }), [], false))).toBe('move_not_allowed')
+    })
+
+    test('a dated line keeps its own spacing and bullet; only the date (and the note) is new', () => {
+        const spaced = '# M\n* two  spaces   here\n'
+        const result = check(spaced, draft({ date: [{ from: 'two spaces here', into: '2026-12-21 two spaces here (추정)' }] }))
+        expect(result.ok && result.plan.text).toBe('# M\n* 2026-12-21 two  spaces   here (추정)\n')
     })
 
     test('the move must place every undated line: left out is unhandled, keep or retire is undated_left', () => {
