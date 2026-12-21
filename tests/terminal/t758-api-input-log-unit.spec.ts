@@ -1,5 +1,7 @@
+import { createHash } from 'crypto'
+import { writeFileSync } from 'fs'
 import { test, expect } from '@playwright/test'
-import { ApiInputLog, turnHashCount } from '../../src/main/ApiInputLog'
+import { ApiInputLog, MATCH_WINDOW_MS, turnHashCount } from '../../src/main/ApiInputLog'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
 import { parseCodexTranscript } from '../../src/main/transcript/codexTranscript'
 import { shownThreadTurnCount, turnShown, userTurnWords } from '../../src/renderer/src/components/ChatView/chatLib'
@@ -120,5 +122,76 @@ test.describe('T758 API input attribution for equal-length messages', () => {
             expect(labels(log.mark('S', structuredClone(turns)))).toEqual(['-', 'api'])
             expect(turnHashCount() - before).toBe(turns.length)
         }
+    })
+})
+
+test.describe('T758 API input attribution when a transcript changes the text', () => {
+    for (const [name, sent, recorded] of [
+        ['final continuation', 'reply once \\', 'reply once'],
+        ['continuation before trailing whitespace', 'reply once\\ \t\r\n', 'reply once'],
+        ['composed Hangul', '👩‍💻🇰🇷 ' + '결합문자'.normalize('NFD') + ' é', '👩‍💻🇰🇷 결합문자 é'],
+        ['spacing and CRLF', '  first\t line\r\n\r\nsecond  ', 'first line\nsecond'],
+        ['whole paste', 'line one\r\nline two', '\n\n<pasted_content id="8d1c">\nline one\nline two\n</pasted_content id="8d1c">\n']
+    ]) {
+        test(name, () => {
+            const log = new ApiInputLog(null, () => base)
+            log.note('S', sent, { callerName: 'Lead' })
+            const turns = parseClaudeTranscript(JSON.stringify({
+                type: 'user', timestamp: iso(base), message: { role: 'user', content: recorded }
+            }))
+            expect(log.mark('S', turns).map(turn => turn.via)).toEqual([{ kind: 'api', from: 'Lead' }])
+            expect(labels(log.mark('S', [user(recorded, iso(base))]))).toEqual(['api'])
+        })
+    }
+
+    test('different text and literal backslashes cannot take the API turn on a cold or warm read', () => {
+        for (const [sent, other, recorded] of [
+            ['\\', ' ', '\\'],
+            ['check', 'check\\', 'check'],
+            ['check\\', 'check\\\\', 'check'],
+            ['check\\\\', 'check', 'check\\\\'],
+            ['line \\\nnext', 'line next', 'line \\\nnext'],
+            ['한글'.normalize('NFD'), '한길', '한글'],
+            ['keep ①', 'keep 1', 'keep ①']
+        ]) {
+            const log = new ApiInputLog(null, () => base)
+            log.note('S', sent)
+            const turns = [other, recorded, recorded].map(text => user(text, iso(base)))
+            for (let i = 0; i < 2; i++) {
+                expect(labels(log.mark('S', structuredClone(turns))), sent).toEqual(['-', 'api', '-'])
+            }
+        }
+    })
+
+    test('a Codex record can keep the final backslash across a restart', ({}, testInfo) => {
+        const file = testInfo.outputPath('api-inputs.json')
+        const log = new ApiInputLog(file, () => base)
+        log.note('S', 'literal\\')
+        log.flush()
+        const turns = parseCodexTranscript(JSON.stringify({
+            type: 'event_msg', timestamp: iso(base), payload: { type: 'user_message', message: 'literal\\', kind: 'plain' }
+        }))
+        const again = new ApiInputLog(file)
+        expect(labels(again.mark('S', [...turns, user('literal', iso(base))]))).toEqual(['api', '-'])
+        expect(labels(again.mark('S', [user('literal', iso(base))]))).toEqual(['api'])
+    })
+
+    test('v1 hashes still match unchanged records using the send-to-turn time window', ({}, testInfo) => {
+        const file = testInfo.outputPath('api-inputs.json')
+        const texts = ['ordinary', 'literal\\', '한글'.normalize('NFD')]
+        const entries = texts.map(text => ({
+            h: createHash('sha256').update(text).digest('hex').slice(0, 32), at: base, fromName: 'Old'
+        }))
+        writeFileSync(file, JSON.stringify({ version: 1, sessions: { S: entries } }))
+        const log = new ApiInputLog(file)
+        const read = (at: number) => labels(log.mark('S', texts.map(text => user(text, iso(at)))))
+        expect(read(base + MATCH_WINDOW_MS)).toEqual(['api', 'api', 'api'])
+        expect(read(base + MATCH_WINDOW_MS + 1)).toEqual(['-', '-', '-'])
+
+        log.note('S', '한글', { callerName: 'New' }, base + 1)
+        log.flush()
+        const again = new ApiInputLog(file)
+        const turns = [user('한글'.normalize('NFD'), iso(base + 2)), user('한글', iso(base + 3))]
+        expect(again.mark('S', turns).map(turn => turn.via?.from)).toEqual(['Old', 'New'])
     })
 })
