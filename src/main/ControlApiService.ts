@@ -428,6 +428,7 @@ export interface SendInputInput {
     submit?: boolean
     keys?: string[]
     force?: boolean
+    controlledOnly?: true
     client?: string
     caller?: string
     /** Refuse text with 409 input_busy while the input box holds a draft, unless forced. */
@@ -1334,7 +1335,8 @@ export class ControlApiService {
     }
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        this.markAiControlled(sessionId, input.client)
+        if (input.controlledOnly) this.controlled(sessionId)
+        else this.markAiControlled(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
@@ -1436,7 +1438,8 @@ export class ControlApiService {
         }
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
-        const write = (data: string): void => {
+        const write = (data: string, submittingText = false): void => {
+            if (input.controlledOnly && !submittingText) this.controlled(sessionId)
             if (this.write(sessionId, data)) this.noteWorkInput(sessionId, input.caller)
         }
         let target: string | null = null
@@ -1481,7 +1484,7 @@ export class ControlApiService {
                     else if (input.requireForeground) await checkBot()
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write('\r')
+                    write('\r', text.length > 0)
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
@@ -3113,7 +3116,6 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    // Watchers check before and after each async read without reconnecting a released session.
     private controlled(sessionId: string): { workspace: Workspace; session: TerminalSession } {
         const found = this.requireSession(sessionId)
         if (!found.session.aiControl) throw new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.')

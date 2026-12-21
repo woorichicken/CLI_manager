@@ -499,6 +499,9 @@ export class ControlApiServer {
                 service.markPluginFeedbackDone(params.id, params.fid, body.note, client, caller)
             ),
             route('POST', '/v1/sessions/:id/input', ({ params, body, client, caller }) => {
+                if (body.controlledOnly !== undefined && body.controlledOnly !== true) {
+                    throw new ControlApiError(400, 'bad_request', 'controlledOnly must be true when present.')
+                }
                 const keys = body.keys
                 if (keys !== undefined && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string'))) {
                     throw new ControlApiError(400, 'bad_request', 'keys must be an array of strings')
@@ -508,6 +511,7 @@ export class ControlApiServer {
                     submit: optionalBoolean(body, 'submit'),
                     keys: keys as string[] | undefined,
                     force: optionalBoolean(body, 'force'),
+                    controlledOnly: body.controlledOnly,
                     refuseDraft: optionalBoolean(body, 'refuseDraft'),
                     client,
                     caller
