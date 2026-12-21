@@ -1,0 +1,90 @@
+---
+description: When changing which other Macs' sessions this Mac lists, what it keeps of another Mac's session list, how a Mac that does not answer is shown, or who may end, rename or relate a session that runs on another Mac
+authority: Rationale for each Mac keeping a copy of the other Macs' session lists — no server — and for showing a Mac it cannot reach as of its last answer, read only
+status: proposed
+owner: maintainer
+last-reviewed: 2026-12-22
+---
+
+# 0030. Every Mac shows every Mac's sessions; a Mac it cannot reach is shown as of its last answer
+
+**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); being built on `feat/host-catalog-1222`, not released.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
+
+## Context
+
+The note: «If I run the server on the MacBook and the MacBook goes off, the Mac mini can't be used either … even when a
+session can't be used, all of them should be visible on one screen. Watching only the sessions of the Mac mini is odd —
+I need to see everything to check on it.»
+
+What one Mac lists of another today (0024 slice 3b):
+
+| Session on the host | Listed on this Mac? |
+|---|---|
+| The host's own, in its terminal daemon | yes — read from the daemon every 10 s, in a session folder named after the host |
+| The host's own, held by its app (the host's «Keep Sessions Across Restarts» off) | no — the daemon does not have it |
+| Opened on the host by a third Mac (`meta.from`) | no — the daemon shows a guest only the host's own ptys (T480); backlog 12-19 |
+| Any of them while the host does not answer | the rows stay but say nothing; nothing marks the host as gone |
+
+## Options considered
+
+| Option | Why not (or why) |
+|---|---|
+| A server the Macs report to (a Mac picked as main, or a hosted one) | One more thing to keep on; the note's problem moves to it. Rejected for now — see the relay below |
+| A relay on Cloudflare (Orca's way for a phone off the tailnet) | Needed only when every Mac is off or a person has no Tailscale. **Backlog**, with those triggers |
+| **Each Mac keeps a copy of the others' lists** (chosen) | No new service: each app already reaches each host's Control API over ssh (0005, 2026-12-17). A Mac that stops answering leaves its last copy behind |
+
+Orca (stablyai/orca, MIT) was read for behaviour, not code: its phone lists the worktrees of every paired host in one
+view, marks a host that dropped on its rows, shows that host's last list with «Can't reach {host}» · «As of {time}» ·
+Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.tsx`, `offline-as-of-time.ts`,
+`host-list-snapshot-loader.ts`, `docs/site/content/docs/mobile.mdx`).
+
+## Decided with the person (2026-12-21)
+
+| Question | Answer |
+|---|---|
+| Server or copies | **Copies.** Each Mac keeps the last session list of each Remote host that runs CLI Manager; no separate server |
+| A relay (Cloudflare) | **Backlog.** Trigger: the phone must see sessions while every Mac is off, or someone without Tailscale must connect |
+| Other Macs' sessions in one list | **Mixed in, as Orca does:** every connected host's sessions in the one list; each row marks its host, and a host that dropped is visible on its rows |
+| A Mac that is off | **View only:** its last list and last screen, «Can't reach <host> · As of <time>» and Retry. No other Mac takes its sessions over |
+| Ending, renaming, relating | **Only the Mac that holds the session** (Orca: «the paired desktop remains the source of truth») — 0029 already forwards a rename or a role/tag edit to the host; ending and relations stay there |
+
+## Decision (proposed)
+
+1. **A list copy per host.** For each enabled Remote host that runs CLI Manager, this Mac reads the host's sessions
+   through 0005's forwarding (`GET /v1/sessions?scope=all&view=catalog`) every 10 s while a window is visible, and keeps
+   `userData/host-catalog/<hostId>.json` (0600, folder 0700): `{ readAt, sessions[] }`. A row holds the id, name, project,
+   session folder, role, tags, opener, state, last activity and last line — the last line masked (`maskSecrets`) on the
+   host and again here. No token, no memo, no path beyond the project name. A failed read keeps the last copy.
+2. **A host that does not answer is shown, not dropped.** When neither the host's daemon nor its Control API answers, the
+   host's rows stay, dimmed, with «Can't reach <host> · as of <time>» (Orca's time words: the time alone today, then
+   «Yesterday», the weekday within a week, then the date). Opening such a session shows its last screen read only, under
+   the same band with Retry; input is refused as for a dropped connection today (`remote_disconnected`).
+3. **A session the daemon cannot give is a list row.** A session in the host's copy that is not a session here — held by
+   the host's app, or opened there by a third Mac — is a read-only row: name, state, last line; pressing it says to open
+   it on that Mac. Attaching to a third Mac's session stays in the backlog (daemon feature `all-sessions`).
+4. **Ownership does not move.** A copy never becomes a session here; ending, relations and the session folder stay with
+   the host (0029 keeps forwarding name, role and tags).
+
+## Slices
+
+| # | Slice | Proves |
+|---|---|---|
+| 0 | This record, the relay in the backlog | — |
+| 1 | List copy: the host's `view=catalog`, the reader, the file | unit: read, save (0600, masked), kept on failure |
+| 2 | A host that does not answer: dimmed rows, the mark, the band with Retry | unit: time words, when to dim · two apps: quit the host → rows stay with «Can't reach» · as of · Retry; start it → cleared |
+| 3 | List rows for sessions the daemon cannot give | two apps: a host session held by its app shows as a list row |
+| 4 | The same marks on Board and Map; the phone later (backlog) | — |
+
+## Not known yet
+
+- Whether the person wants the host's session folder in Folders view to go and its sessions mixed in there too (All
+  sessions and Tree already mix them).
+- Whether a memo belongs in the copy (left out: memos are the person's notes, and the copy sits on another Mac).
+- The phone: its list is this Mac's; another Mac's copy is not offered to it yet.
+
+## Reversal
+
+- Wrong if the person wants another Mac's sessions usable (not only visible) while their Mac is off — that needs the
+  session itself elsewhere (the relay, or a move between Macs — backlog «실행 중인 세션을 다른 맥으로 옮기기»).
+- Wrong if three or more Macs make ssh reads every 10 s too heavy — then one Mac collects for the others (the server
+  option above).

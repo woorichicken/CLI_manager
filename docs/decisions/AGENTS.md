@@ -51,6 +51,7 @@ know X".
 | [0027](0027-a-bot-is-its-home-folder.md) | A bot is its home folder (SOUL.md, MEMORY.md, its last conversation); the app keeps only which session is a bot's; one wake path — its session, a resume, or a new conversation with the preamble | proposed |
 | [0028](0028-remote-chat-transcripts.md) | Remote Chat copies one conversation from the active terminal, including a session-only snapshot for OpenCode | active |
 | [0029](0029-host-session-metadata.md) | The host app owns the name, role and tags of its own sessions | active |
+| [0030](0030-every-mac-shows-every-macs-sessions.md) | Every Mac keeps a copy of the other Macs' session lists (no server); a Mac it cannot reach is shown as of its last answer, read only; only the holding Mac ends, renames or relates | proposed |
 
 ## Template
 
