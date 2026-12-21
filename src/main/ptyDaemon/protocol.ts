@@ -26,8 +26,9 @@ export const PTY_DAEMON_PROTOCOL = 3
  * Meanings added without a protocol bump (a daemon of the same protocol outlives an app update, so a client asks for them
  * instead of assuming): `meta` on spawn and list, and `shutdown { keepForeign }` (decision 0024). Sent in the hello.
  * `host-sessions` (0024 slice 3b): another Mac lists, reads and types into the host's own ptys (`hostOwn` in its list).
+ * `mouse-encoding`: an attach snapshot carries the mouse encoding (SGR ?1006h) as well as the tracking mode.
  */
-export const PTY_DAEMON_FEATURES = ['meta', 'foreign', 'host-sessions'] as const
+export const PTY_DAEMON_FEATURES = ['meta', 'foreign', 'host-sessions', 'mouse-encoding'] as const
 
 /**
  * What a daemon needs for another Mac to open sessions in it at all — the bridge refuses one without these. Later

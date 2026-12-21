@@ -27,6 +27,8 @@ interface TermDebugState {
     atBottom: boolean
     /** Text of the first visible row — detects content drifting under a "stable" viewport */
     topLine: string
+    bufferType: 'normal' | 'alternate'
+    mouseTracking: string
 }
 
 const registry = new Map<string, Terminal>()
@@ -51,7 +53,9 @@ function snapshot(term: Terminal): TermDebugState {
         rows: term.rows,
         cols: term.cols,
         atBottom: buffer.viewportY >= buffer.baseY,
-        topLine: buffer.getLine(buffer.viewportY)?.translateToString(true) ?? ''
+        topLine: buffer.getLine(buffer.viewportY)?.translateToString(true) ?? '',
+        bufferType: buffer.type,
+        mouseTracking: term.modes.mouseTrackingMode
     }
 }
 
