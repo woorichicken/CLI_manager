@@ -15,6 +15,8 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **원격 Chat의 Python 없는 호스트 회귀 시험** — PR #442 이후 가짜 SSH 호스트 시험은 Python 경로를 탄다. 다음에 `src/main/RemoteTranscripts.ts`의 `remoteSyncScript`를 바꿀 때 Xcode CLT가 없어 `/usr/bin/python3`만 보이고 실행은 실패하는 맥과 Python이 아예 없는 호스트를 T761에서 모사해 Claude 대화가 sh 경로로 계속 동기화되는지 확인한다.
+
 ### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
 
 - **Discovered**: 맥미니(macmini-1)에 Remote hosts 「June」(`macmini-june`, runsCliManager)을 넣은 뒤 June 데몬의 셸 넷 중 하나(`event` — June 자기 세션)만 맥미니 사이드바 「June」 폴더에 떴다. 나머지 셋(리디자인 팀장 · CLI 피드백 june · 스탠드업 이름표 목업)은 다른 맥(맥북)이 연 세션이라 June 에서 「From other Macs」에 있고, 맥미니엔 안 보인다. 사람: 「가능하면 작업하던 거 전부 보였으면 좋겠는데 일단 백로그로」.
@@ -543,12 +545,12 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 띠는 All sessions 와 같은 `SidebarStatusSummary` · 거르기는 워크스페이스 묶음 안에서 상태가 맞는 세션만.
 - Owner: 없음
 
-### 원격 세션 2단계 남은 것 — Codex 등 다른 에이전트의 원격 Chat · 호스트 tmux 가 사라진 뒤 resume (결정 0018 ②)
-- Discovered: 2026-12-02 2단계 ②(Claude 원격 Chat — 호스트의 대화 id·기록을 ssh 로 복사해 읽음)를 만들며.
-- Evidence: `RemoteTranscripts` 는 Claude 레지스트리(`~/.claude/sessions/<pid>.json`)와 `projects/*/<id>.jsonl` 만 본다. Codex(rollout)·agy·OpenCode(SQLite)는 원격에서 Chat 이 없다. 호스트가 재부팅돼 tmux 가 사라지면 런처는 처음 명령을 새로 띄운다 — 저장된 `remote.conversation` 으로 `--resume` 하지 않는다. 호스트에 `CLAUDE_CONFIG_DIR` 이 다르면 못 찾는다.
-- 사람 2026-12-06: 다른 에이전트 원격 Chat 은 백로그로 둔다. Chat 화면(GUI) 자체도 넓힐 곳이 많아 보인다 — 범위는 아직 정하지 않았다(따로 목록을 만들 때 이 항목과 함께 본다). 끝난 원격 세션 다시 붙이기(아래 「작은 남은 것들」 「Reconnect」)도 백로그 — 로컬 Claude 는 `--resume` 이 있지만 원격은 tmux 가 살아 있는 동안만 이어진다.
-- Trigger: 원격에서 Codex 를 돌리기 시작할 때 · 호스트 재부팅 뒤 대화가 끊긴 제보.
-- Fix direction: 에이전트별 「호스트에서 찾기」 스크립트를 `remoteSyncScript` 옆에 더한다(Codex 는 rollout 머리 줄). resume 은 tmux 세션이 없을 때만 런처가 `<명령> --resume <id>` 로.
+### 원격 세션 2단계 남은 것 — 호스트 tmux 가 사라진 뒤 resume (결정 0018 ②)
+- Discovered: 2026-12-02 원격 Chat 작업. 12-06 사람 결정으로 끝난 원격 세션 다시 붙이기는 백로그에 남겼다.
+- Evidence: 호스트가 재부팅돼 tmux 가 사라지면 런처는 처음 명령을 새로 띄운다. 저장된 `remote.conversation` 으로 대화를 재개하지 않는다.
+- Update 2026-12-21: Codex·agy·OpenCode 원격 Chat은 [0028](decisions/0028-remote-chat-transcripts.md)과 T760·T761에서 다뤘다. Codex 기록이 여러 파일로 나뉘면 현재 열린 조각만 읽는다. 이전 턴이 필요해지면 호스트에서 `history_base` 경계를 확인해 이어 읽어야 한다.
+- Trigger: 호스트 재부팅 뒤 대화가 끊긴 제보.
+- Fix direction: `src/shared/remoteSession.ts` 런처에서 tmux 세션이 없을 때만 에이전트별 재개 명령을 검토한다. 아래 「작은 남은 것들」의 Reconnect와 함께 본다.
 - Owner: 없음
 
 ### 원격 세션 — 작은 남은 것들 (결정 0018 1단계)

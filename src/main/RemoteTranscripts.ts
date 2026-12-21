@@ -3,18 +3,11 @@ import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, r
 import { join } from 'path'
 import type { RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
+import { remoteTranscriptProbe } from './remoteTranscriptProbe'
+import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
+import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
 
-/**
- * Remote Chat (decision 0018, 2nd stage ②): the agent on the host writes its transcript there, the
- * Chat reads files on this Mac. Every tick, one ssh per host (multiplexed, so it is a channel on an
- * open connection, not a new login) asks for each of that host's sessions: which Claude conversation
- * runs in its tmux pane (the pane's process tree → `~/.claude/sessions/<pid>.json`, Claude's own
- * registry), and the bytes its transcript grew by. They are appended to a copy here
- * (`<dir>/<session id>.jsonl`, 0600) that the TranscriptReader reads like any transcript.
- *
- * The answer is framed: a sentinel line first (a login profile may print before it), then for each
- * session `@@ <session id> <conversation id|-> <size> <offset> <count>` and exactly `count` bytes.
- */
+type Agent = RemoteConversation['agent']
 
 /** How many transcript bytes one tick brings per session: a long conversation catches up over a few ticks. */
 export const REMOTE_SYNC_CHUNK_BYTES = 4 * 1024 * 1024
@@ -23,13 +16,17 @@ export const REMOTE_SYNC_TICK_MS = 1_500
 /** One tick's ssh gives up after this — a host that stops answering must not hold the next tick. */
 const REMOTE_SYNC_TIMEOUT_MS = 20_000
 
-const UUID = /^[0-9a-fA-F-]{36}$/
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** a session id we put into the script and a file name: the app makes uuids, anything else stays out */
 const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
 
 export interface RemoteSyncRow {
     sessionId: string
     tmux: RemoteTmuxRef
+    agent?: Agent
+    version?: string
+    title?: string
+    fetchSnapshot?: boolean
     /** A session in the host's terminal daemon (decision 0024): its shell's pid on the host, read instead of a tmux pane. */
     pid?: number
     /** the conversation the copy holds, '-' for none */
@@ -41,22 +38,19 @@ export interface RemoteSyncRow {
 export interface RemoteSyncFrame {
     sessionId: string
     conversation: string | null
+    agent: Agent | null
+    version?: string
     size: number
     offset: number
     bytes: Buffer
 }
 
-/**
- * The script the host's login shell runs (POSIX sh, macOS and Linux): for each row, the Claude
- * conversation under its tmux pane — the shallowest process with a registry file — and its
- * transcript's growth since `offset`. A different conversation, or a file shorter than the offset
- * (rewritten), sends from the start. Paths are globbed there, never built here: Claude's folder
- * name for a path is made from the host's own path (`/tmp` is `/private/tmp` on a Mac).
- */
 export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES): string {
+    const request = shQuote(JSON.stringify([rows, chunk]))
     const lines = [
         `printf '%s\\n' ${shQuote(sentinel)}`,
-        'procs=$(ps -A -o pid= -o ppid= 2>/dev/null)',
+        `if command -v python3 >/dev/null 2>&1; then python3 -I -c ${shQuote(remoteTranscriptProbe)} ${request} && exit 0; fi`,
+        'procs=$(ps -A -o pid= -o ppid= 2>/dev/null) || exit 1',
         'conv_of() {',
         // breadth-first under the pane: children before grandchildren, so the agent closest to the shell wins
         '  for p in $(printf \'%s\\n\' "$procs" | awk -v r="$1" \'{ c[$2] = c[$2] " " $1 } END { q = r; out = ""; while (q != "") { n = split(q, a, " "); q = ""; for (i = 1; i <= n; i++) { out = out " " a[i]; q = q c[a[i]] } } print out }\'); do',
@@ -74,14 +68,14 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  if [ "$socket" = pid ]; then pane=$name; else pane=$(tm "$socket" list-panes -t "=$name" -F \'#{pane_pid}\' 2>/dev/null | head -n 1); fi',
         '  conv=""',
         '  [ -n "$pane" ] && conv=$(conv_of "$pane")',
-        '  if [ -z "$conv" ]; then printf \'@@ %s - 0 0 0\\n\' "$sid"; return; fi',
+        '  if [ -z "$conv" ]; then printf \'@@ %s - - 0 0 0\\n\' "$sid"; return; fi',
         '  file=$(ls "$HOME"/.claude/projects/*/"$conv".jsonl 2>/dev/null | head -n 1)',
-        '  if [ -z "$file" ]; then printf \'@@ %s %s 0 0 0\\n\' "$sid" "$conv"; return; fi',
+        '  if [ -z "$file" ]; then printf \'@@ %s claude %s 0 0 0\\n\' "$sid" "$conv"; return; fi',
         '  [ "$conv" = "$known" ] || off=0',
         '  size=$(wc -c < "$file" | tr -d \' \')',
         '  [ "$size" -lt "$off" ] && off=0',
         `  n=$((size - off)); [ "$n" -gt ${chunk} ] && n=${chunk}`,
-        '  printf \'@@ %s %s %s %s %s\\n\' "$sid" "$conv" "$size" "$off" "$n"',
+        '  printf \'@@ %s claude %s %s %s %s\\n\' "$sid" "$conv" "$size" "$off" "$n"',
         '  [ "$n" -gt 0 ] && tail -c +$((off + 1)) "$file" | head -c "$n"',
         '  return 0',
         '}'
@@ -118,18 +112,24 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
     while (at < output.length) {
         const newline = output.indexOf(0x0a, at)
         if (newline < 0) break
-        const header = /^@@ (\S+) (\S+) (\d+) (\d+) (\d+)$/.exec(output.subarray(at, newline).toString('utf8'))
+        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?$/.exec(output.subarray(at, newline).toString('utf8'))
         if (!header) break
-        const count = Number(header[5])
+        const [, sessionId, kind, id, total, startAt, length, version] = header
+        const size = Number(total)
+        const offset = Number(startAt)
+        const count = Number(length)
         const end = newline + 1 + count
-        if (end > output.length) break
-        const conversation = header[2] === '-' ? null : header[2]
-        if (conversation !== null && !UUID.test(conversation)) break
+        const conversation = id === '-' ? null : id
+        const agent = conversation ? (kind ?? 'claude') as Agent : null
+        if (conversation && (kind === '-' || !(agent === 'opencode' ? OPENCODE_SESSION_ID : UUID).test(id))) break
+        if (!conversation && (size || offset || count || (kind && kind !== '-'))) break
+        if (!Number.isSafeInteger(size) || offset + count > size || end > output.length) break
+        if (agent === 'opencode' ? size > MAX_SESSION_BYTES || (count !== 0 && count !== size) : count > REMOTE_SYNC_CHUNK_BYTES) break
         at = end
         // `wanted`: the sessions asked about. A host's other frames are skipped without being kept, and
         // a session answers once — a flood of frames cannot grow this list (review)
-        if (wanted && (!wanted.has(header[1]) || frames.some((frame) => frame.sessionId === header[1]))) continue
-        frames.push({ sessionId: header[1], conversation, size: Number(header[3]), offset: Number(header[4]), bytes: output.subarray(newline + 1, end) })
+        if (wanted && (!wanted.has(sessionId) || frames.some((frame) => frame.sessionId === sessionId))) continue
+        frames.push({ sessionId, agent, conversation, version, size, offset, bytes: output.subarray(newline + 1, end) })
         if (wanted && frames.length === wanted.size) break
     }
     return frames
@@ -138,6 +138,7 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
 export interface RemoteTranscriptSession {
     sessionId: string
     target: RemoteTarget
+    title?: string | null
     /** In the host's terminal daemon: the shell's pid there (decision 0024). */
     pid?: number
 }
@@ -157,17 +158,18 @@ export interface RemoteTranscriptsDeps {
 }
 
 interface Copy {
+    agent: Agent | null
+    version?: string
     conversation: string | null
     offset: number
-    /** a session with no conversation yet waits a tick between asks; one that has one is asked every tick */
 }
 
-/** Copies remote transcripts to this Mac, one tick at a time (see the file comment). */
+/** Copies remote transcripts to this Mac, one tick at a time (decision 0028). */
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
-    /** conversation id → the stored remote session holding it (RemoteTranscripts.remember) */
     private readonly held = new Map<string, string>()
-    private readonly busyHosts = new Set<string>()
+    private readonly pendingProbes = new Map<string, Set<string>>()
+    private readonly pendingSnapshots = new Map<string, Set<string>>()
     private timer: NodeJS.Timeout | null = null
 
     constructor(private readonly deps: RemoteTranscriptsDeps) {}
@@ -183,34 +185,34 @@ export class RemoteTranscripts {
         this.timer = null
     }
 
-    /**
-     * The copy the Chat reads for this conversation id, or undefined when no remote session holds it. A
-     * conversation a stored session holds but this run has not copied yet answers too (its copy is missing
-     * for now): never the same id's transcript on this Mac (review). Asked on every Claude `locate`, local
-     * ones included — a map, not a read of the store.
-     */
-    fileFor(conversationId: string): string | undefined {
+    fileFor(conversationId: string, key?: string): string | undefined {
+        if (key !== undefined) {
+            const linked = this.copies.get(key)?.conversation ?? this.held.get(key)
+            return linked === conversationId ? this.copyPath(key) : undefined
+        }
         for (const [sessionId, copy] of this.copies) {
             if (copy.conversation === conversationId) return this.copyPath(sessionId)
         }
-        const held = this.held.get(conversationId)
-        return held === undefined ? undefined : this.copyPath(held)
+        for (const [sessionId, id] of this.held) {
+            if (id === conversationId) return this.copyPath(sessionId)
+        }
+        return undefined
     }
 
-    /** What a stored session holds (at start, and whenever it changes or the session goes): conversation id → session. */
     remember(sessionId: string, conversationId: string | null): void {
-        for (const [id, owner] of this.held) if (owner === sessionId) this.held.delete(id)
-        if (conversationId) this.held.set(conversationId, sessionId)
+        if (conversationId) this.held.set(sessionId, conversationId)
+        else this.held.delete(sessionId)
     }
 
     /** The session was ended: its copy goes with it. */
     forget(sessionId: string): void {
+        for (const pending of this.pendingProbes.values()) pending.delete(sessionId)
+        for (const pending of this.pendingSnapshots.values()) pending.delete(sessionId)
         this.copies.delete(sessionId)
         this.remember(sessionId, null)
         rmSync(this.copyPath(sessionId), { force: true })
     }
 
-    /** One round: every host with connected sessions, at most one ssh per host at a time. */
     async tick(): Promise<void> {
         const byHost = new Map<string, RemoteTranscriptSession[]>()
         for (const session of this.deps.sessions()) {
@@ -222,42 +224,52 @@ export class RemoteTranscripts {
         await Promise.all([...byHost].map(([host, sessions]) => this.syncHost(host, sessions)))
     }
 
-    private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
-        if (this.busyHosts.has(host)) return
-        this.busyHosts.add(host)
+    private async request(host: string, rows: RemoteSyncRow[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
+        if (!rows.length || pending.has(host)) return []
+        const wanted = new Set(rows.map(row => row.sessionId))
+        pending.set(host, wanted)
         try {
-            const rows: RemoteSyncRow[] = []
-            for (const session of sessions) {
-                const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
-                if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
-                const copy = this.copies.get(session.sessionId)
-                rows.push({ sessionId: session.sessionId, tmux, ...(session.pid ? { pid: session.pid } : {}), known: copy?.conversation ?? '-', offset: copy?.conversation ? copy.offset : 0 })
-            }
-            if (rows.length === 0) return
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
             const output = await this.run(host, remoteSyncScript(rows, sentinel))
-            if (!output) return
-            for (const frame of parseRemoteSync(output, sentinel, new Set(rows.map((row) => row.sessionId)))) this.apply(frame)
+            return output ? parseRemoteSync(output, sentinel, wanted) : []
         } finally {
-            this.busyHosts.delete(host)
+            pending.delete(host)
         }
     }
 
-    private apply(frame: RemoteSyncFrame): void {
-        const copy = this.copies.get(frame.sessionId) ?? { conversation: null, offset: 0 }
-        if (frame.conversation !== copy.conversation) {
-            copy.conversation = frame.conversation
-            copy.offset = 0
-            this.copies.set(frame.sessionId, copy)
-            this.write(frame.sessionId, 0, Buffer.alloc(0))
-            this.deps.onConversation(frame.sessionId, frame.conversation ? { agent: 'claude', id: frame.conversation } : null)
+    private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
+        const rows: RemoteSyncRow[] = []
+        for (const session of sessions) {
+            if (this.pendingSnapshots.get(host)?.has(session.sessionId)) continue
+            const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
+            if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
+            const copy = this.copies.get(session.sessionId)
+            rows.push({
+                sessionId: session.sessionId, tmux, pid: session.pid,
+                title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
+                agent: copy?.agent ?? undefined, version: copy?.version,
+                known: copy?.conversation ?? '-', offset: copy?.offset ?? 0
+            })
         }
-        this.copies.set(frame.sessionId, copy)
-        if (frame.conversation === null) return
-        // the host restarted from 0 (a rewritten file), or we are where it continued from
-        if (frame.offset !== copy.offset && frame.offset !== 0) return
-        this.write(frame.sessionId, frame.offset, frame.bytes)
-        copy.offset = frame.offset + frame.bytes.length
+        const changed = new Set<string>()
+        for (const frame of await this.request(host, rows, this.pendingProbes)) {
+            if (frame.agent === 'opencode' && frame.size === 0) changed.add(frame.sessionId)
+            else this.apply(frame)
+        }
+        if (!changed.size) return
+        const snapshots = rows.filter(row => changed.has(row.sessionId)).map(row => ({ ...row, fetchSnapshot: true }))
+        for (const frame of await this.request(host, snapshots, this.pendingSnapshots)) this.apply(frame)
+    }
+
+    private apply(frame: RemoteSyncFrame): void {
+        const { sessionId, conversation, agent, version, offset, bytes } = frame
+        const previous = this.copies.get(sessionId)
+        const changed = previous ? previous.conversation !== conversation || previous.agent !== agent
+            : Boolean(conversation || this.held.has(sessionId))
+        if (offset && (changed || previous?.offset !== offset || previous.version !== version)) return
+        if (changed || bytes.length > 0 || (previous && previous.offset !== offset)) this.write(sessionId, offset, bytes)
+        this.copies.set(sessionId, { conversation, agent, version, offset: offset + bytes.length })
+        if (changed) this.deps.onConversation(sessionId, conversation && agent ? { agent, id: conversation } : null)
     }
 
     /** Writes `bytes` at `offset`, cutting the copy there first (0 = start over). 0600 in a 0700 folder. */

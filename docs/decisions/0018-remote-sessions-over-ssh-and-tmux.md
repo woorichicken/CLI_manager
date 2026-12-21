@@ -96,15 +96,16 @@ needs ssh access and, to survive a dropped connection, tmux.
   - Over the terminal and the Chat, `RemoteConnectionBar` shows since when, the next try and Retry now (mosh's
     «Last contact», VS Code's countdown); its seconds tick in that component alone. The phone keeps its host tag's
     colour only — Retry now there is in the backlog.
-- **Chat (2nd stage ②):** `RemoteTranscripts` asks each host, every 1.5 s while one of its sessions is connected, over
-  one multiplexed ssh (`ControlMaster`, socket under `/tmp/climanager-ssh-<uid>` — a unix socket path is ≤ 104 bytes):
-  which Claude conversation runs under the session's tmux pane (the pane's process tree → Claude's registry
-  `~/.claude/sessions/<pid>.json`, measured 2.1.334) and how much its transcript grew (`~/.claude/projects/*/<id>.jsonl`,
-  globbed there — the folder name is the host's path). The bytes are appended to a copy in `userData/remote-transcripts`
+- **Chat (2nd stage ②)** polls each connected host every 1.5 s and fetches changed OpenCode
+  snapshots separately over the same connection (`ControlMaster`, socket under
+  `/tmp/climanager-ssh-<uid>`). [0028](0028-remote-chat-transcripts.md)
+  describes how the active tmux pane or daemon shell identifies a conversation. For Claude,
+  `RemoteTranscripts` still reads the PID registry (`~/.claude/sessions/<pid>.json`, measured 2.1.334)
+  and appends new bytes from `~/.claude/projects/*/<id>.jsonl` to a copy in `userData/remote-transcripts`
   (0600, removed with the session) that `TranscriptReader` reads through `pinnedFile`. The answer is framed after a
   sentinel line, because a login profile may print first. The conversation is stored as `remote.conversation`, never
   `cliSessionId` — that field switches on local-only paths (startup validation, resume, Reply in thread, Connect to agent
-  conversation). In a remote Chat, Reply in thread, attachments, `@` files, this Mac's skills in `/`, file links and the
+  conversation). In a remote Chat, Reply in thread, attachments, `@` files, this Mac's skills in `/` and the
   phone's file reads (0010) are off: each would act on this Mac or read a same-named file here.
 - **Host skills in `/` (2026-12-04, T300):** `/` lists the host's own skills and command files instead — this Mac's are not
   the host's (the macmini had 256 skills to the Mac's 260, a different set). `RemoteCommands` reads them there with the
@@ -140,8 +141,8 @@ needs ssh access and, to survive a dropped connection, tmux.
 - Everything that reads the screen works unchanged — the host's screen passes through this Mac: the mirror, status dots,
   Control API read/wait/input (T237 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
 - Chat reaches the host for Claude (2nd stage ②; T237 runs it against real Claude on the Mac mini with
-  `REAL_REMOTE_CLAUDE`). Still this Mac only: Codex/agy/OpenCode chats on a host, resume after the host's tmux is gone,
-  hooks, file links and Finder/editor opening (paths are the host's).
+  `REAL_REMOTE_CLAUDE`) and for Codex, agy and OpenCode (T760 and T761, [0028](0028-remote-chat-transcripts.md)).
+  A lost tmux session still cannot resume the agent. Host files follow [0026](0026-browser-tab-in-its-own-partition.md).
 - Output that tmux redraws instead of scrolling (a fast burst) reaches the app's scrollback only as the final screen; tmux
   keeps the full history on the host.
 - The daemon split stays deferred. It becomes worth it when hooks, Chat and resume on hosts are all wanted at once, or for

@@ -769,8 +769,6 @@ terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | n
     if (session?.remote) remoteSessions.adopt(id, ptyPidOf(id), held)
 })
 
-// Remote Chat (0018 ②): each host's Claude conversation and transcript growth, copied here for the
-// Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
 const remoteTranscripts = new RemoteTranscripts({
     sessions: () => {
         const states = remoteSessions.states()
@@ -779,10 +777,11 @@ const remoteTranscripts = new RemoteTranscripts({
             .flatMap((w) => w.sessions ?? [])
             .filter((s) => s.remote && states[s.id] === 'connected')
             .flatMap((s) => {
-                if (s.remote!.via !== 'daemon') return [{ sessionId: s.id, target: s.remote! }]
+                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id) }
+                if (s.remote!.via !== 'daemon') return [row]
                 // in the host's daemon: the pty's pid is the shell there (decision 0024)
                 const pid = terminalManager.remotePtyPid(s.id)
-                return pid ? [{ sessionId: s.id, target: s.remote!, pid }] : []
+                return pid ? [{ ...row, pid }] : []
             })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
@@ -844,7 +843,7 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
     for (const ws of workspaces) {
         const session = ws.sessions?.find((s) => s.id === sessionId)
         if (!session?.remote) continue
-        if ((session.remote.conversation?.id ?? null) === (conversation?.id ?? null)) return
+        if (session.remote.conversation?.id === conversation?.id && session.remote.conversation?.agent === conversation?.agent) return
         if (conversation) session.remote.conversation = conversation
         else delete session.remote.conversation
         remoteTranscripts.remember(sessionId, conversation?.id ?? null)
@@ -1350,7 +1349,7 @@ const conversationService: ConversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
+    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome, agyHome }),
     remoteCommands: {
         read: (id) => {
