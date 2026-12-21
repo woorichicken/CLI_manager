@@ -6,7 +6,7 @@ owner: maintainer
 last-reviewed: 2026-12-22
 ---
 
-# 0030. A webhook can wake one explicitly chosen local bot
+# 0031. A webhook can wake one explicitly chosen local bot
 
 ## Context
 

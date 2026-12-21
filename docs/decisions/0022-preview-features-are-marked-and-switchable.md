@@ -41,7 +41,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Remote sessions (0018 · 0021) | Settings list › Remote hosts |
   | Plugins, Browse (0016 · 0019) | Settings list › Plugins; Settings › Plugins › the Browse heading |
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
-  | [Bot webhooks](0030-bot-webhooks.md) | Settings list › Bots |
+  | [Bot webhooks](0031-bot-webhooks.md) | Settings list › Bots |
   | Bots (0027) | The sidebar's «BOTS» heading (`PREVIEW_SIDEBAR_SECTIONS`), Settings › Sidebar «Show Bots», and View ▾ › Bots → (the bot detail tab, back on 2026-12-22 — `PREVIEW_TAB_PAGES`) |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |

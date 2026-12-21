@@ -443,7 +443,7 @@ one at a time on the bot's lane.
 ## Bot webhooks
 
 Management uses the authenticated Control API. `GET /v1/settings` lists `botWebhooks` in `elsewhere`.
-A generic settings patch for that key returns `400 other_route`. See [the decision](../decisions/0030-bot-webhooks.md).
+A generic settings patch for that key returns `400 other_route`. See [the decision](../decisions/0031-bot-webhooks.md).
 
 - `GET /v1/webhooks` returns `{ enabled, port, listening, error?, bots, hooks }`. A bind failure leaves
   the requested settings saved with `listening: false` and a reason. Check this before forwarding.
