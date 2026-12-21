@@ -103,7 +103,7 @@ declare global {
             resizeTerminal: (id: string, cols: number, rows: number) => Promise<void>
             killTerminal: (id: string) => Promise<void>
             hasRunningProcess: (id: string) => Promise<boolean>
-            writeTerminal: (id: string, data: string) => void
+            writeTerminal: (id: string, data: string, source?: 'startup') => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
             onTerminalRedraw: (id: string, callback: () => void) => () => void
 

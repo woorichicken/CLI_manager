@@ -914,6 +914,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
+    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked

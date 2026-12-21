@@ -16,13 +16,14 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { absent: '', exited: '', busy: false, question: false, hookQuestion: false }
+    const live = { absent: '', exited: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
     let onFlush = () => {}
     const service = new ControlApiService({
         store,
         terminals: {
             events: new EventEmitter(),
             hasTerminal: (id: string) => id !== live.absent,
+            writeInput: () => true,
             killTerminal: (id: string) => killed.push(id)
         },
         mirror: {
@@ -31,10 +32,12 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             lastOutputAt: () => 0,
             showsBusy: () => live.busy,
             showsIdleInputBox: () => false,
-            showsAwaitingInput: () => live.question,
+            showsAwaitingInput: (_id: string, purpose?: string) => live.question || (live.guardOnly && purpose !== 'status'),
+            asksQuestion: () => live.question,
             isPartial: () => false
         },
         hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
+        hasOtherApiInput: () => live.otherInput,
         relations: { recordOpened() {}, forget() {} },
         broadcast() {}
     } as unknown as ControlApiDeps)
@@ -66,7 +69,7 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         await refused('lead', 'missing')
         for (const patch of [
             { absent: 'lead' }, { exited: 'lead' }, { absent: id }, { exited: id },
-            { busy: true }, { question: true }, { hookQuestion: true }
+            { busy: true }, { question: true }, { hookQuestion: true }, { guardOnly: true }, { otherInput: true }
         ]) {
             const saved = { ...live }
             Object.assign(live, patch)
@@ -95,6 +98,10 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         expect(sessions()[targetIndex].aiControl).toBeUndefined()
         sessions()[targetIndex] = target
 
+        live.question = true
+        await expect(service.sendInput(id, { caller: 'other', text: 'blocked' })).rejects.toMatchObject({ code: 'awaiting_input' })
+        live.question = false
+        await service.sendInput(id, { caller: 'lead', keys: ['enter'] })
         const closed = await request(id, 'lead')
         expect(closed.status).toBe(200)
         expect(await closed.json()).toEqual({ ok: true })
@@ -107,6 +114,30 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         const deleted = await request(legacy, '', 'DELETE')
         expect(await deleted.json()).toEqual({ ok: true, handedOver: 0 })
         expect(killed).toEqual([id, legacy])
+
+        const interventions = [
+            (work: string) => service.sendInput(work, { caller: 'other', client: 'test', keys: ['enter'] }),
+            (work: string) => service.sendInput(work, { client: 'test', text: 'no caller' }),
+            (work: string) => service.sendInput(work, { caller: 'other', text: 'draft', submit: false }),
+            (work: string) => service.typeForChat(work, 'chat'),
+            (work: string) => { service.releaseSession(work); return service.readOutput(work, { caller: 'lead' }) }
+        ]
+        for (const intervene of interventions) {
+            const work = await open()
+            expect((await request(work, 'lead', 'GET')).status).toBe(200)
+            await intervene(work)
+            await service.sendInput(work, { caller: 'lead', keys: ['enter'] })
+            expect(service.getSession(work)).toMatchObject({ state: 'idle', openedBy: 'lead', aiControlled: true })
+            expect((await request(work, 'lead')).status).toBe(409)
+            expect(killed).not.toContain(work)
+            expect((await request(work, '', 'DELETE')).status).toBe(200)
+        }
+
+        const pending = await open()
+        const typing = service.sendInput(pending, { caller: 'lead', text: 'still typing' })
+        expect(() => service.closeOwnedWork(pending, 'lead')).toThrow(/Only idle work/)
+        await typing
+        expect((await request(pending, 'lead')).status).toBe(200)
     } finally {
         await server.stop()
         if (previousHome === undefined) delete process.env.CLIMANAGER_HOME

@@ -606,6 +606,7 @@ export interface ControlApiDeps {
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
+    hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     remoteInputRefusal?: (sessionId: string) => string | null
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -692,7 +693,7 @@ export class ControlApiService {
     }
 
     private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
-    private readonly openedBy = new Map<string, string>()
+    private readonly openedBy = new Map<string, { caller: string; intervened: boolean }>()
     private sweepTimer: NodeJS.Timeout | null = null
 
     async listAgentConversations(sessionId: string): Promise<AgentConversationList> {
@@ -714,6 +715,12 @@ export class ControlApiService {
 
     constructor(private readonly deps: ControlApiDeps) {
         deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
+        deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
+    }
+
+    private noteWorkInput(sessionId: string, caller?: string): void {
+        const opened = this.openedBy.get(sessionId)
+        if (opened && opened.caller !== caller) opened.intervened = true
     }
 
     listWorkspaces(query?: string): ApiWorkspace[] {
@@ -1230,7 +1237,7 @@ export class ControlApiService {
                 let submitted = false
                 let refused: string | undefined
                 try {
-                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, ...(input.promptGuard ?? {}), ...(input.bot ? { botPreamble: true } : {}) })
+                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, caller, ...(input.promptGuard ?? {}), ...(input.bot ? { botPreamble: true } : {}) })
                 } catch (error) {
                     if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
                     refused = `${error.code}: ${error.message}`
@@ -1427,6 +1434,9 @@ export class ControlApiService {
         }
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
+        const write = (data: string): void => {
+            if (this.write(sessionId, data)) this.noteWorkInput(sessionId, input.caller)
+        }
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1458,14 +1468,14 @@ export class ControlApiService {
                     if (input.requireForeground) await checkBot()
                     stillAllowed()
                     this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
-                    this.write(sessionId, this.encodeText(sessionId, text))
+                    write(this.encodeText(sessionId, text))
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
                     const beforeEnter = input.requireForeground ? checkBot : stillAllowed
                     if (input.requireForeground) await checkBot()
-                    else stillAllowed()
-                    this.write(sessionId, '\r')
+                    stillAllowed()
+                    write('\r')
                     if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, beforeEnter, placeholdersBefore, agent)
                 }
             } finally {
@@ -1479,7 +1489,7 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
-            this.write(sessionId, key)
+            write(key)
         }
 
         return submitted
@@ -1499,11 +1509,12 @@ export class ControlApiService {
         }
     }
 
-    private write(sessionId: string, data: string): void {
+    private write(sessionId: string, data: string): boolean {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
-        this.deps.terminals.writeInput(sessionId, data)
+        const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
+        return written !== false
     }
 
     private async settleAfterEscape(sessionId: string): Promise<void> {
@@ -2065,7 +2076,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, refuseDraft: true, stillWanted })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
@@ -2101,9 +2112,11 @@ export class ControlApiService {
             !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
             !current || current.openedBy !== caller || !current.aiControlled ||
             current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
-            current.awaitingInput !== false || current.memoPages.some(page => page.trim())
+            current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
+            this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
+            this.deps.hasOtherApiInput?.(sessionId, caller)
         ) {
-            throw new ControlApiError(409, 'unsafe_close', 'Only idle work opened by the live caller with no bot, pending question or memo can be closed here.')
+            throw new ControlApiError(409, 'unsafe_close', 'Only idle work opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
         }
         this.closeSession(sessionId)
         return { ok: true }
@@ -2880,6 +2893,7 @@ export class ControlApiService {
         for (const workspace of workspaces) {
             const session = workspace.sessions?.find((s) => s.id === sessionId)
             if (!session?.aiControl) continue
+            this.noteWorkInput(sessionId)
             delete session.aiControl
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
@@ -2933,7 +2947,7 @@ export class ControlApiService {
         const master = this.orchestrators.get(callerId)
         if (master) master.lastSeen = now
         else this.orchestrators.set(callerId, { since: now, lastSeen: now, client })
-        this.openedBy.set(openedId, callerId)
+        this.openedBy.set(openedId, { caller: callerId, intervened: false })
         this.startSweep()
     }
 
@@ -2951,7 +2965,7 @@ export class ControlApiService {
 
     private openedCount(masterId: string): number {
         let count = 0
-        for (const owner of this.openedBy.values()) if (owner === masterId) count++
+        for (const owner of this.openedBy.values()) if (owner.caller === masterId) count++
         return count
     }
 
@@ -3207,7 +3221,7 @@ export class ControlApiService {
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
             orchestrator: this.describeOrchestrator(session.id),
-            openedBy: this.openedBy.get(session.id) ?? null,
+            openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
                 ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux' }

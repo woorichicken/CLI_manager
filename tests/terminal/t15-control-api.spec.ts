@@ -85,12 +85,13 @@ test.describe('T15 AI Control API', () => {
         const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as Discovery
         expect(discovery.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
 
-        const api = async <T = unknown>(method: string, route: string, body?: unknown): Promise<{ status: number; json: T }> => {
+        const api = async <T = unknown>(method: string, route: string, body?: unknown, caller?: string): Promise<{ status: number; json: T }> => {
             const res = await fetch(discovery.url + route, {
                 method,
                 headers: {
                     Authorization: `Bearer ${discovery.token}`,
                     'Content-Type': 'application/json',
+                    ...(caller ? { 'X-Caller-Session': caller } : {}),
                     'X-Client-Name': 't15'
                 },
                 body: body === undefined ? undefined : JSON.stringify(body)
@@ -279,6 +280,35 @@ test.describe('T15 AI Control API', () => {
         await api('POST', `/v1/sessions/${sessionId}/input`, { text: 'after reconnect' })
         const reconnected = await api<{ lines: string[] }>('POST', `/v1/sessions/${sessionId}/wait`, { timeoutMs: 30_000 })
         expect(reconnected.json.lines.join('\n')).toContain('after reconnect')
+
+        for (const source of ['owner', 'other', 'terminal']) {
+            const work = await api<{ session: ApiSession }>('POST', '/v1/sessions', {
+                path: aiFolder, name: 'T15WORK', command: 'echo BOOT-$((7*6))', role: 'work'
+            }, USER_SESSION_ID)
+            const id = work.json.session.id
+            const route = `/v1/sessions/${id}`
+            const idle = async (printed: string) => {
+                await expect.poll(async () => (await api<{ lines: string[] }>('GET', `${route}/output`, undefined, USER_SESSION_ID)).json.lines.join('\n')).toContain(printed)
+                const result = await api<{ session: ApiSession; lines: string[] }>('POST', `${route}/wait`, { timeoutMs: 10_000 }, USER_SESSION_ID)
+                expect(result.json.lines.join('\n')).toContain(printed)
+                expect(result.json.session).toMatchObject({ openedBy: USER_SESSION_ID, state: 'idle', awaitingInput: false })
+            }
+            await idle('BOOT-42')
+            if (source === 'terminal') {
+                await page.evaluate(s => window.api.writeTerminal(s, 'echo NEXT-$((6*9))\r'), id)
+            } else {
+                const caller = source === 'other' ? sessionId : USER_SESSION_ID
+                expect((await api('POST', `${route}/input`, { text: 'echo NEXT-$((6*9))' }, caller)).status).toBe(200)
+            }
+            await idle('NEXT-54')
+            const close = await api('POST', `${route}/close-owned-work`, {}, USER_SESSION_ID)
+            expect.soft(close.status, source).toBe(source === 'owner' ? 200 : 409)
+            if (source !== 'owner' && close.status === 409) {
+                expect(close.json).toMatchObject({ error: { code: 'unsafe_close' } })
+                expect((await api('GET', route)).status).toBe(200)
+                expect((await api('DELETE', route)).status).toBe(200)
+            }
+        }
 
         const shell = `/v1/sessions/${USER_SESSION_ID}`
         const pastApproval = "printf 'Yes, proceed\\n• Working (6s • esc to interrupt)\\n› Ask Codex to do anything\\n'; read -r reply"
