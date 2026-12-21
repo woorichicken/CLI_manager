@@ -56,15 +56,39 @@ export function readSavedCursor(terminal: SnapshotTerminal): SavedCursor | null 
 }
 
 /**
- * The full snapshot a view lays down before live output: the addon's history and modes, then the cursor state the
- * addon leaves out. With `excludeModes` (a disk copy, an ended pty's screen under a new shell) it is the addon's
- * output alone — that copy becomes history above a new program, which must not inherit the old cursor or margins.
+ * The full snapshot a view lays down before live output: the addon's history and modes, then the mouse encoding and
+ * the cursor state the addon leaves out. With `excludeModes` (a disk copy, an ended pty's screen under a new shell) it
+ * is the addon's output alone — that copy becomes history above a new program, which must not inherit the old cursor
+ * or margins.
  */
 export function serializeTerminal(serializer: SnapshotSerializer, terminal: SnapshotTerminal, opts: SnapshotSerializeOptions = {}): string {
     const serialized = serializer.serialize(opts)
     if (serialized.length === 0 || opts.excludeModes) return serialized
     const fullSnapshot = !(opts.excludeAltBuffer && terminal.buffer.active.type === 'alternate')
-    return serialized + cursorRestore(serializer, terminal, readSavedCursor(terminal), fullSnapshot)
+    return serialized + mouseEncodingRestore(terminal) + cursorRestore(serializer, terminal, readSavedCursor(terminal), fullSnapshot)
+}
+
+/**
+ * The addon writes the mouse tracking mode (?1000/1002/1003) but not its encoding. Codex 0.178 asks for SGR (?1006h)
+ * and drops the default encoding's wheel reports, so a view attached from a snapshot could not scroll it.
+ */
+export function mouseEncodingRestore(terminal: SnapshotTerminal): string {
+    // xterm keeps the encoding private: _core.coreMouseService.activeEncoding in @xterm/headless 6.0.
+    const encoding = (terminal as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } })._core?.coreMouseService?.activeEncoding
+    if (encoding === 'SGR') return '\x1b[?1006h'
+    if (encoding === 'SGR_PIXELS') return '\x1b[?1016h'
+    return ''
+}
+
+const MOUSE_TRACKING_ON = /\x1b\[\?100[0-3]h/
+const MOUSE_SGR_ON = /\x1b\[\?10(06|16)h/
+
+/**
+ * A snapshot that turns mouse tracking on without naming an encoding came from a serializer that drops it (a daemon
+ * started by an earlier update). The program that asked for the mouse almost certainly asked for SGR too.
+ */
+export function withGuessedMouseEncoding(snapshot: string): string {
+    return MOUSE_TRACKING_ON.test(snapshot) && !MOUSE_SGR_ON.test(snapshot) ? snapshot + '\x1b[?1006h' : snapshot
 }
 
 function cursorRestore(serializer: SnapshotSerializer, terminal: SnapshotTerminal, saved: SavedCursor | null, fullSnapshot: boolean): string {

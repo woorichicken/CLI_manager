@@ -13,6 +13,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { checkSocketFolder, PtyDaemonEndpointError } from './socketFolder'
+import { withGuessedMouseEncoding } from '../../shared/terminalSnapshot'
 import { execFileSync, spawn } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import {
@@ -658,7 +659,13 @@ export class PtyDaemonClient {
         }
         ;(p as { pid: number }).pid = reply.attach.pid
         p.gen = reply.attach.gen
-        return { pty: p, attach: reply.attach }
+        return { pty: p, attach: this.attachFromDaemon(reply.attach) }
+    }
+
+    /** A daemon from before `mouse-encoding` leaves the mouse encoding out of its snapshot. */
+    private attachFromDaemon(attach: PtyDaemonAttach): PtyDaemonAttach {
+        if (this.features.includes('mouse-encoding')) return attach
+        return { ...attach, snapshot: withGuessedMouseEncoding(attach.snapshot) }
     }
 
     /**
@@ -1157,7 +1164,7 @@ export class PtyDaemonClient {
                     return
                 }
                 p.resizedSinceAttach = false
-                if (p.onReattached) await p.onReattached(reply.attach)
+                if (p.onReattached) await p.onReattached(this.attachFromDaemon(reply.attach))
                 else p.confirmAttached()
                 // A size the daemon never confirmed: dropped with the connection, or written into one that was dying.
                 const wanted = p.unsentSize ?? p.requestedSize

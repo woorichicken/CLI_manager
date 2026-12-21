@@ -81,6 +81,9 @@ export interface TermState {
     atBottom: boolean
     /** Text of the first visible row — detects content drifting under a "stable" viewport */
     topLine: string
+    bufferType: 'normal' | 'alternate'
+    /** xterm's `modes.mouseTrackingMode`: none · x10 · vt200 · drag · any. */
+    mouseTracking: string
 }
 
 export interface LaunchResult {
@@ -110,6 +113,8 @@ export interface LaunchOptions {
     /** Another Electron binary (a copy with fuses flipped — T485) and switches before the main script. */
     executablePath?: string
     electronArgs?: string[]
+    /** Another checkout's built app to launch instead of APP_ROOT (T762 starts a daemon with an older build). */
+    appRoot?: string
 }
 
 /** Production recognizes agent executables, so mocks use the same executable names. */
@@ -213,7 +218,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
     fs.writeFileSync(path.join(userDataDir, 'config.json'), JSON.stringify(config))
 
     const app = await electron.launch({
-        args: [...(options.electronArgs ?? []), path.join(APP_ROOT, 'out/main/index.js')],
+        args: [...(options.electronArgs ?? []), path.join(options.appRoot ?? APP_ROOT, 'out/main/index.js')],
         ...(options.executablePath ? { executablePath: options.executablePath } : {}),
         ...appLocale(),
         env: {

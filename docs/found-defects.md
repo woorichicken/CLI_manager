@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 터미널 — 기본(X10) 인코딩 마우스 보고가 프로그램에 안 간다
+- Date: 2026-12-21
+- Where: `src/renderer/src/components/TerminalView.tsx` 는 `term.onData` 만 pty 로 보낸다. xterm 6 은 SGR(?1006h) 없이 마우스를 켠 프로그램의 보고를 `triggerBinaryEvent` → `onBinary` 로 낸다(`CoreMouseService.triggerMouseEvent`).
+- What: ?1000h/?1003h 만 켜고 인코딩을 안 정한 프로그램(옛 ncurses 앱 등)은 클릭·휠이 아무것도 안 받는다. codex-scroll-1221 은 이 길에 빠진 원인(스냅숏이 ?1006h 를 빠뜨림)을 고쳤고, 처음부터 X10 을 쓰는 프로그램은 그대로다.
+- Surfaced by: codex-scroll-1221 T762 — 옛 빌드에서 다시 붙은 뷰의 휠·움직임 보고가 0건.
+- Fix direction: `onBinary` 를 pty 로 보내되 바이트 그대로 — `writeTerminal` 은 문자열을 UTF-8 로 써서 128 이상 좌표가 두 바이트가 된다. IPC·데몬·원격 브리지·폰 입력이 바이트를 실어야 한다.
+
 ### 🐛 Browser 탭 CDP — Playwright `connectOverCDP` 가 `Browser.setDownloadBehavior` 거절에서 연결 자체가 실패한다
 - Date: 2026-12-18
 - Where: `src/main/browser/cdp/cdpProxy.ts` `REFUSED_CDP_METHODS`(12-17 보안 리뷰) ↔ [`decisions/0026`](decisions/0026-browser-tab-in-its-own-partition.md) 「— or Playwright `connectOverCDP`」.
