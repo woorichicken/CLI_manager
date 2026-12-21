@@ -62,6 +62,7 @@ export const electronChatTransport: ChatTransport = {
     discardQueued: (sessionId, id) => window.api.discardQueuedChat(sessionId, id),
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
+    fetchRemoteFile: (sessionId, path) => window.api.fetchRemoteChatFile(sessionId, path),
     takeTerminalDraft: (sessionId, returned) => window.api.takeTerminalDraft(sessionId, returned),
     interrupt: (sessionId) => window.api.interruptChat(sessionId),
     fork: (sessionId, request) => window.api.forkChat(sessionId, request),
@@ -111,7 +112,9 @@ export const electronChatTransport: ChatTransport = {
         const viewedIds = await window.api.getRecentSessions().catch(() => [] as string[])
         return sessionMentionsFor({ relations, sessionId, workspaces, viewedIds, query })
     },
-    listPluginMentions: (sessionId, query) => window.api.pluginMentions(query, sessionId),
+    listPluginMentions: (sessionId, query, trigger) => window.api.pluginMentions(query, sessionId, trigger),
+    listPluginTriggers: () => window.api.pluginMentionTriggers(),
+    onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode) {
         if (fileOpener) fileOpener(path, line, sessionId, mode)
         else void window.api.openChatPath(path, sessionId)

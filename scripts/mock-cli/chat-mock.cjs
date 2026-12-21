@@ -31,14 +31,22 @@
  *                         over the whole run, so a later send goes through once N are spent
  *   --drop-enters N       (any agent) the next N Enters pressed on a typed message do nothing — the message stays in the
  *                         box unsent — a lost Enter, which a send must press again (T305: Codex's `›` was not rechecked)
+ *   --give-back N         (any agent) the next N messages end without an answer 300ms after Enter and the words go back
+ *                         into the input box — OpenCode 2.5.1 after a turn its provider refused (QA 12-17 e901c83a);
+ *                         printed as `GAVE BACK[n]`
  *   --continue            new records follow the transcript's last entry (a resumed session), so its history stays on the branch
  *   --show-args           print the start's own arguments (`ARGS: --resume <id> --fork-session`) — what the app typed after
  *                         the saved command (T117 Fork)
  *   --fresh-transcript <file>  a start that is not a plain resume (`--fork-session`, Codex `fork`, no `--resume`) writes its
  *                         records here instead of --transcript: a fork is a new conversation, the parent's file stays as it was
+ *   --registry            a plain resume (`--resume <id>`) registers <id> in CLAUDE_CONFIG_DIR/sessions as Claude Code does, so the
+ *                         app finds the resumed conversation (a resumed bot, T615)
  *   --copy-transcript     a fork copies the parent's records into a unique sibling transcript, retaining their timestamps
  *                         and UUIDs, then writes its own records there. Registers the child under the explicitly supplied
  *                         CLAUDE_CONFIG_DIR; --fresh-transcript also receives new records only (T117 thread panel).
+ *   --fork-file-on-first  with --copy-transcript: the child's file appears with its first record, not at start. Claude
+ *                         Code 2.1.353 registers a `--fork-session` child's new id at once and writes no file until the
+ *                         first message (fb-1220 2025aa5c, measured 25 s with none)
  *
  * Prompts:
  *   ASK       a permission question. The layout is copied from a real Claude Code 2.1.312 screen
@@ -97,8 +105,8 @@ const arg = (name, fallback) => {
     return index > 0 ? process.argv[index + 1] : fallback
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
-const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters'])
-const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder'])
+const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back', '--start-delay-ms'])
+const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder', '--registry', '--fork-file-on-first'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
     if (OWN_VALUE_FLAGS.has(process.argv[i])) i++
@@ -110,6 +118,8 @@ const FRESH_TRANSCRIPT = arg('--fresh-transcript')
 const SOURCE_TRANSCRIPT = arg('--transcript')
 const COPY_CHILD = process.argv.includes('--copy-transcript') && !PLAIN_RESUME
 const SESSION_ID = COPY_CHILD ? crypto.randomUUID() : 'mock'
+/** the copied records a --fork-file-on-first child writes with its first record */
+let pendingForkRecords = null
 const TRANSCRIPT = COPY_CHILD ? path.join(path.dirname(SOURCE_TRANSCRIPT), `${SESSION_ID}.jsonl`) : FRESH_TRANSCRIPT && !PLAIN_RESUME ? FRESH_TRANSCRIPT : SOURCE_TRANSCRIPT
 if (COPY_CHILD) {
     // Never default to the real agent directory: the test must explicitly supply its isolated registry.
@@ -117,11 +127,21 @@ if (COPY_CHILD) {
     const records = FORKED && fs.existsSync(SOURCE_TRANSCRIPT)
         ? fs.readFileSync(SOURCE_TRANSCRIPT, 'utf8').split('\n').filter(Boolean).map((line) => ({ ...JSON.parse(line), sessionId: SESSION_ID }))
         : []
-    fs.writeFileSync(TRANSCRIPT, records.map((entry) => JSON.stringify(entry) + '\n').join(''))
+    if (process.argv.includes('--fork-file-on-first')) pendingForkRecords = records
+    else fs.writeFileSync(TRANSCRIPT, records.map((entry) => JSON.stringify(entry) + '\n').join(''))
     const registryDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
     fs.mkdirSync(registryDir, { recursive: true })
     const registry = path.join(registryDir, `${process.pid}.json`)
     fs.writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: SESSION_ID, startedAt: Date.now(), kind: 'interactive' }))
+    process.on('exit', () => { try { fs.unlinkSync(registry) } catch {} })
+}
+if (process.argv.includes('--registry') && PLAIN_RESUME && START_ARGS[0] !== 'resume') {
+    if (!process.env.CLAUDE_CONFIG_DIR) throw new Error('--registry requires an isolated CLAUDE_CONFIG_DIR')
+    const resumed = START_ARGS[START_ARGS.indexOf('--resume') + 1]
+    const registryDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
+    fs.mkdirSync(registryDir, { recursive: true })
+    const registry = path.join(registryDir, `${process.pid}.json`)
+    fs.writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: resumed, startedAt: Date.now(), kind: 'interactive' }))
     process.on('exit', () => { try { fs.unlinkSync(registry) } catch {} })
 }
 const AGENT = arg('--agent', 'claude')
@@ -143,6 +163,9 @@ const WRAP_BOX = process.argv.includes('--wrap-box') && AGENT !== 'codex'
 let enterLosses = Number(arg('--lose-enters', '0'))
 /** Enters still to drop on any typed message (--drop-enters) */
 let enterDrops = Number(arg('--drop-enters', '0'))
+/** Messages still to give back unanswered (--give-back) */
+let giveBacks = Number(arg('--give-back', '0'))
+const GIVE_BACK_MS = 300
 /** placeholder → the pasted words it stands for */
 const pastes = new Map()
 const PASTE_FOLD_CHARS = 800
@@ -156,7 +179,14 @@ const cols = () => Math.max(40, Math.min(process.stdout.columns || 100, 200))
 const rows = () => Math.max(12, process.stdout.rows || 30)
 
 let history = [] // lines above the input area
-let input = ''
+/** CHAT_MOCK_DRAFT_FILE: when that file exists, the input box starts holding its text, as if someone left it there */
+let input = (() => {
+    try {
+        return process.env.CHAT_MOCK_DRAFT_FILE ? fs.readFileSync(process.env.CHAT_MOCK_DRAFT_FILE, 'utf8').trim() : ''
+    } catch {
+        return ''
+    }
+})()
 let inPaste = false
 let pasteBuffer = ''
 let submitted = 0
@@ -169,6 +199,7 @@ if ((process.argv.includes('--continue') || COPY_CHILD || PLAIN_RESUME) && TRANS
     const lines = fs.readFileSync(TRANSCRIPT, 'utf8').split('\n').filter(Boolean)
     if (lines.length > 0) lastUuid = JSON.parse(lines[lines.length - 1]).uuid ?? null
 }
+if (pendingForkRecords && pendingForkRecords.length > 0) lastUuid = pendingForkRecords[pendingForkRecords.length - 1].uuid ?? null
 /** a panel only the terminal shows (bare /model, /config), closed by Esc */
 let panel = null
 /** text submitted while a turn works, sent when it ends */
@@ -182,6 +213,10 @@ const CLAUDE_NAMES = { opus: ['Opus 5.5', 'claude-opus-5-5'], sonnet: ['Sonnet 5
 
 function record(entry) {
     if (!TRANSCRIPT) return
+    if (pendingForkRecords) {
+        fs.writeFileSync(TRANSCRIPT, pendingForkRecords.map((copied) => JSON.stringify(copied) + '\n').join(''))
+        pendingForkRecords = null
+    }
     const line = JSON.stringify(entry) + '\n'
     fs.appendFileSync(TRANSCRIPT, line)
     if (COPY_CHILD && FRESH_TRANSCRIPT) fs.appendFileSync(FRESH_TRANSCRIPT, line)
@@ -354,7 +389,7 @@ function boxLines() {
         : SPINNER_318 && AGENT !== 'codex'
           ? [`${glyph === '∗' ? '✶' : glyph} Galloping… (${seconds}s · ↓ ${12 * (spinner + 1)} tokens)`]
           : [`${glyph} Working… (${AGENT === 'codex' ? 'Esc' : 'esc'} to interrupt)`]
-    if (AGENT === 'codex') return [...status, `› ${input}`, '  ? for shortcuts']
+    if (AGENT === 'codex') return [...status, `› ${input || '\x1b[2mAsk Codex to do anything\x1b[22m'}`, '  ? for shortcuts']
     const typed = WRAP_BOX && input ? boxRows(input).map((row, at) => `${at === 0 ? '❯' : ' '} ${row.text}`) : [`❯ ${input || suggestionRow()}`]
     return [...status, topRule(), ...typed, rule(), ...(MODE_ROW === 'none' ? [] : [`  ${MODE_ROW}`])]
 }
@@ -397,6 +432,9 @@ function draw() {
     const top = history.slice(-room)
     // Home + erase below: redraws in place without pushing the screen into scrollback. The suggestion row carries escapes and is fitted already.
     out('\x1b[H\x1b[J' + [...top, ...bottom].map((line) => (line.includes('\x1b[') ? line : line.slice(0, cols()))).join('\r\n'))
+    // Codex keeps its cursor in the composer, after what is typed — not on the hint row under it
+    const composer = AGENT === 'codex' && !menu && !panel ? bottom.findIndex((line) => line.startsWith('› ')) : -1
+    if (composer >= 0) out(`\x1b[${top.length + composer + 1};${Math.min(cols(), 3 + input.length)}H`)
 }
 
 function say(line) {
@@ -886,6 +924,16 @@ function handleKey(key) {
             return draw()
         }
         submit(text)
+        if (giveBacks > 0) {
+            giveBacks--
+            const n = submitted
+            setTimeout(() => {
+                if (busy) endWork()
+                say(`GAVE BACK[${n}]: ${text}`)
+                if (!input) input = text
+                draw()
+            }, GIVE_BACK_MS)
+        }
         return draw()
     }
     // Tab in the empty box takes the suggestion, as Claude Code does
@@ -947,13 +995,24 @@ function feed(chunk) {
     }
 }
 
-process.stdin.setRawMode?.(true)
-process.stdin.setEncoding('utf8')
-// Bracketed paste, as Claude Code and Codex ask for it.
-out('\x1b[?2004h')
-say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
-if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
-say('')
-draw()
-process.stdin.on('data', feed)
-process.stdout.on('resize', draw)
+/** --start-delay-ms N: the program is up but takes N ms before its terminal leaves line mode and its screen is drawn — an agent being restored */
+const startDelayAt = process.argv.indexOf('--start-delay-ms')
+const START_DELAY_MS = startDelayAt >= 0 ? Number(process.argv[startDelayAt + 1]) : 0
+function start() {
+    process.stdin.setRawMode?.(true)
+    process.stdin.setEncoding('utf8')
+    // Bracketed paste, as Claude Code and Codex ask for it.
+    out('\x1b[?2004h')
+    say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
+    if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
+    say('')
+    draw()
+    process.stdin.on('data', feed)
+    process.stdout.on('resize', draw)
+}
+if (START_DELAY_MS > 0) {
+    // T507 needs the agent to own the terminal, before it has drawn even one row.
+    const signal = process.env.CHAT_MOCK_STARTING_FILE
+    if (signal) fs.writeFileSync(signal, String(process.pid), { flag: 'wx' })
+    setTimeout(start, START_DELAY_MS)
+} else start()

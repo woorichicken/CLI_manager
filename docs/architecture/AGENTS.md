@@ -100,9 +100,9 @@ rules stay in the root; this file is the inventory.
 - 자동 등록: 에이전트가 `X-Caller-Session` 을 붙여 세션을 **열 때**(`opened`)와 fork(부모 → 새 세션 `opened`)뿐이다. **입력·대화 연결·fork 를 부른 쪽·읽기·대기·포커스는 관계를 만들지 않는다**([`../decisions/0020`](../decisions/0020-reaching-a-session-is-not-a-relation.md) — 그 전엔 첫 입력이 `connected` 를 남겨 입력만 한 총괄이 팀장의 Tree 부모가 됐다. 읽기는 fb-1117 에서 먼저 뺐다). 모두 AI 표시(`aiControl`)만 붙는다. 이미 연 적 없는 세션을 맡으면 에이전트가 **관계 API**(`POST /v1/sessions/:id/relations` `{ child }` · `DELETE …/relations/:other` · MCP `add_session_relation`·`remove_session_relation`)로 말한다 — 손 끌기와 같은 `manual`(부모 먼저), 고리 409, 사람이 뺀 짝 409 `removed_by_user`, API 의 DELETE 는 API 가 만든 짝(API 열기 `opened`·옛 `connected`·`source: 'api'`)만 표지 없이 지운다 — 손으로 넣은 짝 409 `added_by_user`·답 스레드 409 `reply_thread`(0007 원칙)(`SessionRelations.addFromApi`·`deleteFromApi`). 0020 전에 생긴 `connected`·읽기 짝은 그대로 둔다(× 로 뺀다). 터미널 출력(링크 글자)으로는 등록하지 않는다
 - Fork 관계는 선택 필드 `anchor: { turnTs: string | null, turnIndex?: number }`로 부모 답 위치를 저장한다. 옛 관계는 anchor 없이 그대로 읽는다. 손으로 빼면 dismissed 표지만 남기고 anchor도 지우며, 어느 쪽이 닫혀도 관계와 함께 사라진다.
 - 손으로 추가·빼기. 뺀 쌍은 표시(`dismissed`)를 남겨 관계 API 가 다시 넣지 못하게 하고(409 `removed_by_user`), 손으로 다시 넣으면 풀린다
-- 모달은 **관계만** 보인다(1.20 에서 Recent·All 탭을 뺐다 — 제보 c17aa9c4 · 모든 세션 목록은 사이드바 All sessions 에 있다). 탭 자리에는 Sort 만 남고, 관계가 하나도 없으면 그 줄도 없다. 「Recently viewed」 정렬은 그대로 `getRecentSessions` 를 읽는다. 관계 나무는 `sessionTreeFor`(`relatedSessions.ts`)가 `from` 을 부모로 삼아(`opened`·`connected` 둘 다) 위(나를 연 쪽, 여러 겹 · 뿌리가 맨 위)·옆(같은 부모가 연 형제)·아래(내가 연 것, 손자까지 들여쓰기)를 한 나무로 그린다. 방향 없는 `manual` 은 나무 밖 「Added by hand」. 고리는 한 번 놓은 세션을 건너뛰어 끊고(아래 → 위 → 옆 순으로 놓음), 깊이는 `MAX_TREE_DEPTH = 6`. 중간 세션이 닫히면 그 아래는 안 보인다(알려진 한계). 구역 속성 `data-related-tree="up|side|down|manual"` 에 옛 묶음 이름 `data-related-group="toHere|side|fromHere|manual"` 을 함께 둔다 — T35 가 그걸로 본다. 줄 끝 「#」는 세션 ID 복사
+- 모달은 **관계만** 보인다(1.20 에서 Recent·All 탭을 뺐다 — 제보 c17aa9c4 · 모든 세션 목록은 사이드바 All sessions 에 있다). 탭 자리에는 Sort 만 남고, 관계가 하나도 없으면 그 줄도 없다. 「Recently viewed」 정렬은 그대로 `getRecentSessions` 를 읽는다. 관계 나무는 `sessionTreeFor`(`relatedSessions.ts`)가 `from` 을 부모로 삼아(`opened`·`connected` 둘 다) 위(나를 연 쪽, 여러 겹 · 뿌리가 맨 위)·옆(같은 부모가 연 형제)·아래(내가 연 것, 손자까지 들여쓰기)를 한 나무로 그린다. 방향 없는 `manual` 은 나무 밖 「Added by hand」. 고리는 한 번 놓은 세션을 건너뛰어 끊고(아래 → 위 → 옆 순으로 놓음), 깊이는 `MAX_TREE_DEPTH = 6`. 중간 세션이 닫히면 그 아래는 그 위로 이어진다(fb-1212 39d95d19 — 아래 「닫히면」). 구역 속성 `data-related-tree="up|side|down|manual"` 에 옛 묶음 이름 `data-related-group="toHere|side|fromHere|manual"` 을 함께 둔다 — T35 가 그걸로 본다. 줄 끝 「#」는 세션 ID 복사
 - 모달(묶음 이름은 위와 같음): 「Opened from this session」 / 「Opened this session」 / 「Added by hand」 · 상태(Working/Waiting for you/Idle — main 의 화면 사본 기준) · 마지막 줄(길면 **앞을** 잘라 끝 — 보통 지금 폴더 — 이 보인다) · 메모 · role 이 `talk` 이면 「Talk」 배지(role 이 없을 때만 옛 `대화:` 이름 — T289). 누르면 사이드바 클릭과 같게 이동. 「Open side by side」는 **지금 세션을 첫 칸**에 두고 고른 세션(최대 3)을 뒤에 — 세션 링크와 같은 경로
-- 어느 쪽이든 세션이 닫히면(API·사이드바·워크스페이스 삭제) 그 관계는 저장소에서도 지워진다. 시작 때 없는 세션을 가리키는 관계를 정리한다
+- 어느 쪽이든 세션이 닫히면(사이드바 Delete·⌘W·탭 End Session·Board/Map 메뉴·End All·API close·폰 End·워크스페이스 삭제 — 모두 `ControlApiService.closeSession`/`forgetSession` → `SessionRelations.forget`) 그 세션의 관계는 저장소에서 지워지고, **나무에서 그 아래 있던 세션은 그 위로 이어진다**(1 → 2 → 3 에서 2 를 닫으면 1 → 3 — fb-1212 39d95d19, [`0020`](../decisions/0020-reaching-a-session-is-not-a-relation.md) 고침 2026-12-12). 나무는 사이드바 Tree 규칙(`splitTreeRelations` — 손 부모가 연 세션을 이김·뺀 짝 제외·지금 있는 세션만), 잇기는 Map 숨기기(`bridgedRelations`)처럼 모든 나무 부모 × 모든 나무 자식. 새 짝은 원래 자식 짝을 옮긴 것(kind·at·source 그대로, anchor 버림 — 답 스레드였던 세션은 보통 세션이 된다). 둘 사이에 기록이 있으면(뺀 짝·반대 방향 포함) 그대로 둔다 — 고리·중복이 안 생긴다. `DELETE …?handTo=` 로 넘긴 닫기는 잇지 않는다(넘겨받은 세션이 자리를 대신한다). 시작 때 없는 세션을 가리키는 관계를 정리한다
 - 코드: `src/main/SessionRelations.ts`(저장) · `ControlApiService`(자동 등록·관계 API `addRelation`·`removeRelation`·`peekSessions`) · `src/renderer/src/utils/relatedSessions.ts`(묶음·나무 계산) · `components/RelatedSessions/`(`RelationTree.tsx` = 관계 탭)
 - **끌어서 넣기**(1.20, 제보 269168e4): 사이드바 세션 줄을 다른 세션 줄 위에 놓으면 둘을 Related 에 넣는다 — 창의 손으로 추가와 같은 `add-session-relation` 이라 × 로 뺀 쌍도 사람이 끌어 넣으면 되살아난다(관계 API 는 못 살린다). 폴더 보기·All sessions·검색 결과의 줄이 모두 같다(`SessionItem`). 놓을 줄에 초록 테두리 + 「Relate」, 놓은 뒤 사이드바 아래 「Related: A ↔ B」/「Already related: …」. 자기 줄 위에서는 아무것도 안 뜬다. 끄는 id 는 `Sidebar/sessionDrop.tsx` 컨텍스트로 준다 — dragover 는 끌기 데이터를 못 읽는다. Control API 경로는 그대로(928ba6b5)
 
@@ -214,7 +214,7 @@ rules stay in the root; this file is the inventory.
   상태 점·질문 줄) · `/api/phone/chat/<id>/<conversation|send|answer|interrupt|cancel-queued|discard-queued|send-queued-now|attach|image|tool-output|commands>`
   · WS `/api/phone/chat/<id>/events`(revision) · WS `/api/phone/terminal?session=<id>` · `POST /api/phone/push/<subscribe|unsubscribe|test>`
   · `GET /api/phone/file?session=<id>&path=<절대 경로>`(무엇을 어떻게 그릴지) · `GET /api/phone/file/raw?…[&download=1]`(바이트)
-  · `POST /api/phone/rename/<id>`(사이드바 이름, 0a4bdfff) · `POST /api/phone/end/<id>`(세션 끝내기 — `ControlApiService.closeSession`, Mac 사이드바 아래 「Ended from phone (<기기>): <세션>」, f683eafe r2) · `POST /api/phone/pin/<id>` `{ pinned }`(Pin to Top/Unpin — 토글 아닌 설정, `ControlApiService.setSessionPinned`) · `POST /api/phone/folder/<id>` `{ folderId | null }`(세션 폴더로 옮기기·빼기 — main 이 id 로만 확인 후 Control API `moveSessionToFolder`, 없는 폴더 404 `unknown_folder`; 둘 다 drive 만, 결정 0009 고침 2026-12-03).
+  · `POST /api/phone/rename/<id>`(사이드바 이름, 0a4bdfff) · `POST /api/phone/end/<id>`(세션 끝내기 — `ControlApiService.closeSession`, Mac 사이드바 아래 「Ended from phone (<기기>): <세션>」, f683eafe r2) · `POST /api/phone/pin/<id>` `{ pinned }`(Pin to Top/Unpin — 토글 아닌 설정, `ControlApiService.setSessionPinned`) · `POST /api/phone/folder/<id>` `{ folderId | null }`(세션 폴더로 옮기기·빼기 — main 이 id 로만 확인 후 Control API `moveSessionToFolder`, 없는 폴더 404 `unknown_folder`; 둘 다 drive 만, 결정 0009 고침 2026-12-03). · 봇(결정 0009 고침 2026-12-18): 세션 목록 응답의 `bots`(Mac 사이드바 Bots 구역의 봇·그 봇 세션·상태·needs_you 수) · `GET /api/phone/bots/<name>/questions`(그 봇의 needs_you 질문, 가림, watch 도) · `POST /api/phone/bots/<name>/open`(`BotService.open` — 그 봇 집의 그 봇 세션만, 세션 id 답) · `POST /api/phone/checklist-items/answer` `{ checklistId, itemId, askId?, text }`(체크리스트 패널 답 + 담당 봇에 알림, 봇 일감만 — 아니면 404 `not_a_bot_question`; 열기·답 drive 만).
   만들기·크기 바꾸기 경로는 없다 · drive 만 이름 바꾸기·끝내기(결정 0009 2026-11-23 개정). 치는 경로는 `drive` 만, 그리고 세션 사건 기록에 `phone-input`(무엇을 했는지만, 글은 안 남김)
 - **Dock**(`phoneDock.ts` · `PhoneDockPanel.tsx`): 목록 원본은 Chrome 확장이다. main 이 `dock.sock` 에 고정 바이트 `{"cmd":"list","v":1}\n` 만 보내 받은 행을 **받은 순서 그대로** 넘기고, 폰도 정렬 코드가 없다(확장의 `src/lib/dockList.js` 를 사이드패널과 `list` 가 같이 쓴다). 폰 입력은 소켓에 안 간다, `open` 은 절대 안 보낸다(새로고침·`at` 변경으로 순서가 바뀐다). `status`: `live` · `chrome_off`(ENOENT·ECONNREFUSED) · `outdated`(2.5초 무응답·`ok:false`·프로토콜 다름, 30초 다시 안 묻음 — 0.6.x 호스트는 8초 뒤에야 답한다) · `error`(깨진 응답·2MB 초과). 마지막 목록은 메모리에만 두고 시각(`asOf`)과 함께 보인다. 동시 요청은 한 번, 1초 재사용. 폰 `key` 는 확장 키의 해시다 — 확장 키에 절대 경로가 들어 있어 그대로 내보내지 않는다. 파일 경로는 `docFor(key)` 로 main 안에서만 푼다(`.html/.htm/.xhtml`, 지워진 문서 거절). 설치 판정은 호스트 등록 파일 5곳·소켓, 시험은 `ARTIFACT_DOCK_SOCKET` 없으면 실제 소켓을 안 열고 404. 보기 전용 기기도 읽는다. 패널은 `?panel=dock` + `history` 항목 하나, 아래 세션은 마운트된 채라 닫으면 스크롤·입력 글이 그대로다. 세션 이름은 확장 기록의 `sessionId`(`artifact-open` 이 `CLIMANAGER_SESSION_ID` 를 싣는다)로 그때그때 찾는다
 - **Chat**: 같은 프로세스에서 `ConversationService` 를 부른다(IPC 핸들러와 같은 함수). 질문 카드 글(화면에서 읽은 것)은 `maskSecretLines` 를 거친다.
@@ -328,7 +328,7 @@ User Action (Renderer)
           cliCommand?: string,        // What started it (`cldy`) — resume repeats this, not `claude`
           sessionFolderId?: string,   // All sessions view folder it also sits in (SessionFolders); a missing folder = none
           templateId?: string,        // Template it was opened from — sidebar row shows that template's logo (after 1.33.0; sessions opened before have none)
-          openInChat?: boolean,       // Created from a template with openIn 'chat' — App switches it to Chat once (hooks/useSessionViewMode applyOpenInChat) and main deletes the flag (clear-open-in-chat); only templates whose command is Claude Code/Codex set it
+          openInChat?: boolean,       // A new session that starts on Chat (shared/agentCommand newSessionOpensInChat: the template's openIn, else settings.newSessionView — Chat when unset; only a local Claude Code/Codex command) — App switches it to Chat once (hooks/useSessionViewMode applyOpenInChat), main deletes the flag (clear-open-in-chat), and watchOpenInChatStart puts it back on the terminal if only the shell is in front at 10 s and 20 s (session-shell-in-front)
           aiControl?: { client: string, since: number }  // Mark: an AI works in this session (Control API)
         }
       ],
@@ -339,7 +339,7 @@ User Action (Renderer)
     }
   ],
   playgroundPath: string,
-  customTemplates: TerminalTemplate[],  // each may carry logo?: 32×32 PNG data URL (picked PNG/SVG shrunk in the renderer, utils/templateLogo.ts) and openIn?: 'terminal' | 'chat' (how new sessions first show; unset = terminal)
+  customTemplates: TerminalTemplate[],  // each may carry logo?: 32×32 PNG data URL (picked PNG/SVG shrunk in the renderer, utils/templateLogo.ts) and openIn?: 'terminal' | 'chat' (how new sessions first show; unset = settings.newSessionView, Chat when that is unset too)
   gettingStarted?: { startedAt, dismissed, done: { folder?, agent?, chat? } },  // first-run checklist (shared/gettingStarted.ts) — own key, not inside settings
   settings: UserSettings,           // settings.controlApi = { enabled, port }
   controlApiToken?: string,         // Kept outside settings so a stale save-settings cannot rotate it
@@ -384,6 +384,9 @@ User Action (Renderer)
 - `toggle-pin-session`: 세션 고정(All sessions 맨 위) 켜기/끄기 — 새 값을 돌려준다
 - `get-session-folders` · `create-session-folder` · `rename-session-folder` · `remove-session-folder`(세션은 그대로) · `set-session-folders-expanded` · `move-session-to-session-folder`(`null` = 폴더에서 뺌) · `reorder-session-folders`(머리 줄 끌기 — 부른 순서, 창이 몰랐던 폴더는 뒤에 남음, fb-1204 d1e412b7): All sessions 세션 폴더(`SessionFolders`). 창이 바꾼 것은 방송하지 않고 렌더러가 제 사본을 고친다. Control API 가 바꾼 목록은 `session-folders`(main → renderer, 새 목록)로 알린다(`useSessionFolders` 가 구독)
 
+#### Settings
+- `get-settings` · `save-settings`(통째 저장 — main `commitSettings` 가 적용, phone 은 main 값 유지) · `settings-changed`(main → 창, Control API `PATCH /v1/settings` 뒤에만 — `{ changed, settings, previous }`. 메인 창·열린 Settings 가 바뀐 키만 받는다: 둘 다 설정을 통째로 다시 저장하므로 안 받으면 옛 값을 되돌린다. 창이 저장한 것은 방송하지 않는다)
+
 #### Git Operations
 - `git-list-branches`: 브랜치 목록 조회
 - `git-checkout`: 브랜치 전환
@@ -406,6 +409,7 @@ User Action (Renderer)
 
 #### Feedback Widget
 - `feedback-relay`: 피드백 위젯의 요청을 main 이 `Origin: https://desktop.climanager.solhun.com` 으로 보낸다. `https://*.supabase.co/functions/v1/dp-agentation-ingest/…` 의 GET·POST 만 허용하고, 실패는 던지지 않고 `{ error }` 로 돌려준다(렌더러 쪽이 던져서 위젯 큐가 재시도하게 한다)
+- `shell-peek(sessionId)` → `ShellPeek { lines: StyledLine[] }`(`shared/terminalStyle.ts`): Board·Map 세션 칸의 셸 화면 — 미러의 마지막 200 논리 줄을 색 묶음으로, 제보와 같은 가림(논리 줄 통째로, 바뀐 줄은 색 없이). pty 에 붙지 않는다. 모르는 id·문자열 아님 → `lines: []`
 - `feedback-terminal-context(sessionId | null)` → `FeedbackTerminalContext`: 창 사건(`appEvents`)과 그 터미널의 상태·사건·최근 200줄(비밀값 가림). 모르는 id·문자열이 아닌 값이면 `terminal: null`. 제보를 보낼 때 위젯이 부르고, 2초 안에 답이 없으면 그 정보 없이 보낸다
 
 #### Agent Integration (NEW)
@@ -438,6 +442,7 @@ User Action (Renderer)
 
 #### Inbox
 - `get-inbox` → `InboxRequest[]`(최신이 앞, 읽은 것 포함) · `inbox` (main → renderer): 바뀔 때마다 전체 목록. main 은 같은 때 Dock 배지(안 읽은 수)를 고친다
+- 세션 공지(결정 0025): `get-notices` → `NoticeView[]`(세션마다 상태 포함) · `notices` (main → renderer, 값 없음): 공지나 세션 상태가 바뀌었다는 신호만 — 받으면 `get-notices` 를 다시 읽는다 · `create-notice`·`update-notice`·`release-notice`·`remove-notice` → `{ ok } | { ok: false, message }` (Control API 와 같은 검사, `ControlApiService` 를 그대로 부름)
 - `mark-inbox-read(id)` · `mark-inbox-all-read`: 줄의 ✓ · 「Mark all read」. 세션을 열거나 보는 것으로는 읽지 않는다(1.22.0, 제보 b165acc4 — 그 전에는 `mark-inbox-sessions-read` 로 보이는 세션을 읽었다)
 - 코드: `src/main/InboxStore.ts`(저장·검사) · `ControlApiService.notifyInbox`(API) · `hooks/useInbox.ts` · `components/Inbox/`(종·목록·행 점). 계약은 [`control-api.md`](control-api.md) 「Inbox」
 

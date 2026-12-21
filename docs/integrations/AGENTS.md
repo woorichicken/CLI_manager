@@ -106,6 +106,7 @@ invariants live in the root [`AGENTS.md`](../../AGENTS.md).
 - Recording without touching the person's store: `XDG_DATA_HOME`/`XDG_STATE_HOME` → a temp folder, with
   `auth.json` copied in (0600, removed after). The v2 full-screen TUI accepts `--session` and
   `--standalone`. Set its model with `OPENCODE_CONFIG_CONTENT`; the v1 TUI takes `-m <model>`.
+- 2.5.1 (2026-12-17): when a turn ends before any answer (a provider limit — «You've used today's free messages», turns of 281–329ms), the TUI puts the prompt back into the input about 300ms after Enter. A lost-Enter check that looks every 250ms misses the empty input and reads the returned prompt as a lost Enter — each extra Enter sent it again (QA e901c83a: one notice submitted three times). The app's check for OpenCode is `confirmOpencodeSubmitted` (T305 · T545 · T546). The returned line stays in the input, so the next notice waits with `input_busy`. 2.5.1 also rejects `-m` on the root command (`Unrecognized flag: -m in command opencode`).
 - Re-verify with `REAL_OPENCODE=1 [REAL_OPENCODE_MODEL=opencode/<free model>]` (T196) whenever OpenCode updates.
 
 ### Claude Code as a driven TUI — AI Control API (verified 2026-09-22, v2.1.278)
@@ -127,6 +128,25 @@ are load-bearing. Checked by driving a real session through the API:
   `claude mcp add --transport http <name> <url> --header "Authorization: Bearer …"`.
 - `@xterm/headless` 6.0.0 (not a CLI, but the same kind of external fact): its `module` field names
   `lib/xterm.mjs`, which the package does not ship. Import `lib-headless/xterm-headless.js`.
+
+### Claude Code's question screens change between versions (verified 2026-12-16, v2.1.348)
+
+The Chat's question card reads AskUserQuestion off the screen (`src/main/promptScreen.ts`), and Claude Code redraws it
+in new ways without notice. 2.1.348 (fb-1216 4611b9d2 — the card named the key hint as its question):
+
+- tabs: `Ask  회신 방향 ✔   직접 수정   Submit` — no `←`/`→`, no tick boxes; an answered tab carries `✔` after its name,
+  the current one is only inverted. One question: `Ask · 색깔` over it.
+- the hint is lowercase (`↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`); the typed answer is
+  `Type something else` (↓ to it, type, Enter); a multiple choice still ticks with Enter, the hint says `space to toggle`.
+- the review has no heading or question: `Header:  answer` lines under the tab bar, then `1. Submit answers · 2. Cancel`.
+- the folder-trust dialog highlights `❯ No, exit` — a scratch folder must be trusted once (↓ Enter) before recording.
+
+When a report says a card looks wrong, **record the real screen** of the installed version instead of modelling it from
+the report's capture: drive `claude --model haiku` in a node-pty (`ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron`),
+prompt it to call AskUserQuestion, press the menu keys one at a time, and dump the `@xterm/headless` screen at each step
+into `tests/terminal/fixtures/prompts/claude-<version>-*.txt` (prompt line down; no banner or status line — they carry
+the account). `scripts/mock-cli/record-claude.cjs` cannot step through a menu: it types each step as a prompt and sends
+Enter twice.
 
 ### Claude Code redraws only the screen (verified 2026-10-23, v2.1.309)
 

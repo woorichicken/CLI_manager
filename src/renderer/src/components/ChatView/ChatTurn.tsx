@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from 'react'
-import { Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
+import { AlertTriangle, Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
@@ -69,6 +69,7 @@ export const ChatTurn = memo(function ChatTurn({
             <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
                 {turn.via && <ApiMark via={turn.via} />}
                 {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
+                {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
                 <UserParts parts={turn.parts} last={last} />
                 {said.trim() && <CopyMine text={said} />}
             </div>
@@ -88,9 +89,19 @@ export const ChatTurn = memo(function ChatTurn({
                 if (segment.kind === 'answer') {
                     return (
                         <div key={`a-${segment.start}`} data-testid="chat-answer">
-                            {segment.parts.map((part, partIndex) => (
-                                <Markdown key={partIndex}>{part.text}</Markdown>
-                            ))}
+                            {segment.parts.map((part, partIndex) =>
+                                part.error ? (
+                                    // the look of Codex's «Turn failed» notice (TurnParts): the same failure, the same mark
+                                    <div key={partIndex} className="chat-notice is-error" data-testid="chat-api-error" data-chat-api-error role={last ? 'alert' : 'note'}>
+                                        <span className="chat-notice-source">
+                                            <AlertTriangle size={11} aria-hidden="true" /> Turn failed
+                                        </span>
+                                        <Markdown>{part.text}</Markdown>
+                                    </div>
+                                ) : (
+                                    <Markdown key={partIndex}>{part.text}</Markdown>
+                                )
+                            )}
                         </div>
                     )
                 }
@@ -161,7 +172,7 @@ export const ChatTurn = memo(function ChatTurn({
  * these. The client name says it when no session did (an AI outside CLI Manager, Autocron).
  */
 function ApiMark({ via }: { via: NonNullable<ConversationTurn['via']> }) {
-    const who = via.from ? `From ${via.from}` : via.client === 'autocron' ? 'From Autocron' : 'Sent through the Control API'
+    const who = via.from ? `From ${via.from}` : via.client === 'autocron' ? 'From Autocron' : via.client === 'notice' ? 'Session notice' : 'Sent through the Control API'
     return (
         <div className="chat-api-mark" data-testid="chat-api-mark" title={via.client ? `${who} · ${via.client}` : who}>
             <Bot size={11} aria-hidden="true" /> {who}
@@ -177,6 +188,15 @@ function ThreadBriefMark({ note }: { note: string }) {
     return (
         <div className="chat-api-mark chat-thread-brief-mark" data-testid="chat-thread-brief-mark" title={note}>
             <Hammer size={11} aria-hidden="true" /> Sent with the work-session note
+        </div>
+    )
+}
+
+/** A bot's first message went with the bot preamble in front (main's botPreamble.ts): its tooltip is the preamble. */
+function BotPreambleMark({ preamble }: { preamble: string }) {
+    return (
+        <div className="chat-api-mark chat-bot-preamble-mark" data-testid="chat-bot-preamble-mark" title={preamble}>
+            <Bot size={11} aria-hidden="true" /> Sent with the bot preamble
         </div>
     )
 }

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "layers": {
+    "offline": [88,108,112,501,502,503,504,505,506,508,509,512,514,515,534,535,536,538,540,541,543,544,546,547],
+    "app": [17,19,74,93,130,156,202,305,495,507,513,516,517,518,522,531,532,537,542,545],
+    "live": [521]
+  },
+  "samples": [
+    {"agent":"claude","version":"2.1.319","file":"claude-2.1.319-multi-q1.txt","spec":108},
+    {"agent":"claude","version":"2.1.348","file":"claude-2.1.348-ask-two-tabs-q1.txt","spec":495},
+    {"agent":"claude","version":"2.1.351","file":"claude-2.1.351-permission-report-hint.txt","spec":503},
+    {"agent":"codex","version":"0.166","file":"codex-0.166-typed.ans","spec":88},
+    {"agent":"codex","version":"0.166","file":"codex-0.166-question-q1.txt","spec":501},
+    {"agent":"codex","version":"0.178.0","directory":"codex-178","file":"idle.txt","spec":501}
+  ],
+  "scenarios": [
+    {"id":"send","expect":"입력 중인 초안을 보존하고 같은 글이 두 번 가지 않는다","routes":{"mac":[74,93,305,522],"phone":[93,522],"api":[19],"autocron":[130],"notice":[545],"core":[88,501,502,504,505,508,546]}},
+    {"id":"queue","expect":"보류 이유를 표시하고 작업이 끝나면 오래된 안내를 지운다","feedback":["41a072b9"],"routes":{"mac":[516,517,522],"phone":[516,517,522]}},
+    {"id":"stop","expect":"중단으로 돌아온 글을 초안으로 돌려놓고 재전송하지 않는다","feedback":["682ea4de"],"routes":{"mac":[156,202,522],"phone":[522]}},
+    {"id":"question","expect":"보기와 답이 현재 질문에 맞고 같은 질문이 다시 오면 새로 답할 수 있다","feedback":["4611b9d2"],"routes":{"core":[108,112,503,534,536,538,540],"mac":[495,522,537],"phone":[522,531,537]}},
+    {"id":"retry","expect":"재시도 상태와 실패한 턴을 구분하고 정상 응답을 오류로 칠하지 않는다","feedback":["b9d3e230","956b3abb"],"routes":{"core":[512,514,535],"mac":[495,513],"phone":[495]}},
+    {"id":"recover","expect":"재시작 시 이전 프롬프트를 재실행하지 않고 준비되지 않은 입력란을 보호한다","feedback":["db194774"],"routes":{"core":[506,509,515],"mac":[17,507,513,518],"phone":[518],"notice":[541,542]}},
+    {"id":"notice","expect":"전달했거나 입력란에 남긴 공지를 다시 입력하지 않는다","routes":{"core":[508,543,544,546,547],"notice":[542,545]}},
+    {"id":"composer","expect":"빠르게 선택해도 강조한 파일이나 세션이 들어간다","routes":{"mac":[532],"phone":[532]}},
+    {"id":"live-check","expect":"격리된 실 CLI에서 두 에이전트를 각각 확인하고 차단과 건너뜀을 구분한다","routes":{"manual":[521]}}
+  ]
+}

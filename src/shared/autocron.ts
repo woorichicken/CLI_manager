@@ -7,8 +7,10 @@ import type { MissedPolicy } from './cron'
  * Two modes for an agent job:
  * - new:    open a fresh session with `agent` (or a saved template) in `cwd` and type `prompt`
  * - attach: type `prompt` into a promoted /loop session (Loop Dashboard), keeping its context
+ * - bot:    wake a bot with `prompt` (BotService.wake — its session, or one opened in its home). A bot's
+ *           session is a person's lead: it is never hidden or closed by Autocron.
  */
-export type CronMode = 'new' | 'attach'
+export type CronMode = 'new' | 'attach' | 'bot'
 
 export interface CronMissed {
     policy: MissedPolicy
@@ -31,13 +33,27 @@ export interface CronJob {
     cwd?: string
     /** mode attach: the Loop project whose session receives the prompt. */
     loopProjectId?: string
+    /** mode bot: the bot to wake (its home folder's name). */
+    bot?: string
+    /**
+     * mode bot: `tidy` wakes the bot with BOT_TIDY_PROMPT (src/shared/botMemoryTidy.ts) instead of `prompt` — it writes
+     * a tidy-up draft of its MEMORY.md and the app checks and writes it. Absent: the prompt.
+     */
+    task?: CronBotTask
+    /** `prompt` is empty for a tidy job. */
     prompt: string
     missed: CronMissed
     createdAt: number
     updatedAt: number
     /** Who made it: 'app' from the window, or the Control API client name — such a job runs only while the API is on. */
     createdBy: string
+    /** Why Autocron switched it off itself (a tidy job that failed BOT_TIDY_FAILURE_LIMIT times in a row); cleared when it is switched on. */
+    stoppedReason?: string
+    /** Runs before this time do not count toward the failures that switch a tidy job off — set when it is switched on. */
+    failuresCountFrom?: number
 }
+
+export type CronBotTask = 'tidy'
 
 /**
  * - started: the session was opened / the loop received the prompt
@@ -104,6 +120,9 @@ export interface CronInput {
     template?: unknown
     cwd?: unknown
     loopProjectId?: unknown
+    bot?: unknown
+    /** `"tidy"`, or null / `"prompt"` for the prompt. */
+    task?: unknown
     prompt?: unknown
     missed?: unknown
     enabled?: unknown

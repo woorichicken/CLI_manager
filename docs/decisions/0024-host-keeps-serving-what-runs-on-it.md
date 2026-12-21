@@ -3,7 +3,7 @@ description: When changing where a session another Mac opened on this Mac runs (
 authority: Rationale for running a remote session in the host's own terminal daemon — so both Macs' apps hold the same pty — and for letting the phone try the Macs in an order set in Settings
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-08
+last-reviewed: 2026-12-18
 ---
 
 # 0024. A remote session lives in the host's terminal daemon; the phone tries Macs in order
@@ -80,12 +80,14 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | Relations (Tree · Map · Related) across Macs | **Carried as origin, read-only:** `meta { from, openedBy { id, name } }` rides with the pty; the other Mac shows B under «MacBook › A»; relations are edited only on the Mac that holds them |
 | What goes in the release before the mini updates | **Slices 1–3, marked Preview (0022)**; the phone order (4) in the next release |
 | The tmux-adopter slice on the branch | **Reverted**; the «From other Macs» folder and close rules are rewritten for the daemon in slice 3 |
+| 2026-12-15: a session running on the Mini opened sessions there; the MacBook did not list them («싱크되는 거 아니었어?») | **Slice 3b now, this direction too** («1번 등 가능한 부분 진행» — way (다) of three — (가) a reverse tunnel with the MacBook token in the Mini pty env was rejected: the token would cross Macs and the session would fail when the MacBook is off; PR #370): each app reads the daemon of each Remote host that runs CLI Manager and shows that Mac's own sessions; a `clim` inside such a session keeps opening its children on the host |
+| 2026-12-18: a lead the MacBook ran on the Mini opened workers through the Mini's API; on the MacBook they sat only in the «Mini» folder, not under the lead («내 이야기는 너가, 연 세션이 안보인다는거야») | **The opener is drawn, not only carried:** when a pty from another Mac (3a or 3b) carries `meta.openedBy` and that id is a session on this Mac too, this Mac records an `opened` pair (opener → session, `source: 'other-mac'`) of its own — once per pair, never over a pair the person removed here, never one that would close a loop in the tree, nothing when the opener is not here or is the session itself. A pair the API took apart (`DELETE …/relations`) does not come back, after a restart either; the API may add it again. The folder stays the host's. Editing that pair on this Mac changes only this Mac's relations; the host's are still edited only there. T670 · T481 ⑤b |
 
 ### What 0018's tmux launcher carried, on the daemon path
 
 | Today (tmux launcher) | Daemon path |
 |---|---|
-| 0021 Claude account: the token file exported inside the tmux command | **not carried yet**: a daemon session uses the host's own login (its app started the daemon in the GUI session, so the keychain works). A host entry's account choice is ignored for these sessions |
+| 0021 Claude account: the token file exported inside the tmux command | **carried (2026-12-13, the person: «a daemon session and an ssh + tmux session should not differ»)**: the spawn names `/bin/sh -c '<0021's token lines>; exec "${SHELL:-/bin/zsh}" -l'` — the host's pty reads the token, then becomes the login shell (same pid). Only the account's name crosses; the value is in no daemon message, argv or log. No account: the login shell as before (the host's own login). T471 · T472 |
 | Connection markers (OSC 6973) · `remote_disconnected` 409 · retry ladder | built: the client's pipe reports connected / waiting (`RemoteSessions.noteDaemonConnection`), the same 409 refuses input while it is down, the client retries 1·2·4…30 s; Retry now does nothing for these (no launcher) |
 | `RemoteTranscripts` finds Claude under the tmux pane | built: under the pty's pid on the host (the shell the daemon started), over the same ssh. Not tried with a real Claude |
 | `RemoteCommands` (host skills) · phone host mark · Control API `host` | unchanged; `host` opens a daemon session when its entry says «Open new sessions in CLI Manager». The API's `remote.runsIn` says which (`cli-manager` · `tmux`) |
@@ -98,9 +100,28 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | 1 ✓ | Stream factory in `PtyDaemonClient` + bridge entry + `meta` (protocol 3, announced in the hello's `features`); fake ssh (`sh -c`) | T420: a second client spawns, both see it, the opener leaving ends nothing |
 | 2 ✓ | Remote hosts entry «Open new sessions in CLI Manager» → `remote.via = 'daemon'`; open, take over after a restart, reconnect, end, refuse with a line | T421: two real apps, the bridge through `sh -c` |
 | 3a ✓ | «Sessions from other Macs» on the host: daemon kept up, other Macs' ptys shown (same id, «From other Macs»), closing detaches, quitting keeps them, the opener's size wins while it watches | T420 (daemon rules) · T421 (the Mini app reads and types into the MacBook's session, each side quits) |
-| 3b | The other way: the Mini lists the MacBook's own sessions (MacBook needs sshd and its daemon switch) · relations shown read-only (`openedBy` is carried, not drawn) | not built — the person chose it (12-09); next |
-| 4 | Settings › Phone order + phone banner; then the offline page (0009 amendment) | the phone reaches the mini when the MacBook is off |
+| 3b ✓ | The other way: an app lists the own sessions of each Remote host that runs CLI Manager («Open new sessions in CLI Manager» on its entry) — same id, in a session folder named after the entry; read and type, closing lets go. The host needs sshd, its daemon switch («Keep Sessions Across Restarts») on, and this release on both sides (feature `host-sessions` — an older host daemon shows nothing, quietly). Relations are carried (`openedBy` on the host's own ptys too) and, since 2026-12-18, drawn when the opener is a session here | T480 (daemon rules: list · attach · input · refused kill/resize/clear/shutdown/id · tombstone kept) · T481 (two apps: the Mini's API-opened session on the MacBook, typed both ways, let go, ended on the Mini, 3a unchanged) |
+| 4 ✓ | Settings › Phone «Mac order» + live banner + SW offline fallback (0009 amendment) | T469 (unit) · T470 (two apps + 390 CDP phone): live banner and cold-open SW offline page reach the next Mac when the first is off |
 | 5 | Real pair: MacBook ↔ macmini-company on the new release | the whole note |
+
+### Another Mac and this Mac's own sessions (slice 3b, 2026-12-15)
+
+What a client on another Mac — anyone who can run the bridge over ssh as this user — may do with a session **this Mac's
+own app opened** (no `meta.from`):
+
+| May | May not |
+|---|---|
+| list it (`hostOwn` in its list, with the name and opener this app put in `meta`) · attach and read its screen · type into it · detach | end it (`kill`) · resize it · clear its history · end the daemon (`shutdown`) · spawn under its id (running, or ended and kept as this Mac's last screen) · attach to it once ended |
+
+- **Typing is inside the ssh boundary already:** the same person can `ssh` in and run a shell as this user. The bridge adds
+  no power over the Mac, only a view of a shell that is running anyway — the same reason the bridge exists at all.
+- **Ending, sizing and clearing stay with this Mac** — the rule «relations are edited only on the Mac that holds them»
+  applied to the session itself. Closing it on the other Mac (or quitting there) lets go of it; it runs on here. The
+  daemon refuses these and writes one line in `daemon.log`; a refused resize is answered with the size the pty has, never
+  with an `exit` (which would read as the session ending).
+- **This Mac's view keeps its size:** the other Mac's view of such a session does not resize it — that Mac's xterm can
+  differ from the pty, as this Mac's view does while another Mac watches its own session (Not known yet, first bullet).
+- An ended own pty heard only by the other Mac stays this Mac's tombstone (its last screen for this app's next run).
 
 ### When a remote session does not start (2026-12-11)
 
@@ -117,12 +138,41 @@ Three places to look, so a failure on the real pair can be read later without re
 
 No crash or error service is added; these stay on the two Macs.
 
+### A slow host is not an ended session (2026-12-18)
+
+The MacBook showed three sessions on macmini-company as exited while their shells ran on: a reattach over a slow ssh pipe
+that answered after the 10 s request timeout was read as «ended» — the remote client has no daemon.pid to check. Now only
+an answer ends a remote session (its exit, an unknown id, another incarnation, a refusing bridge); slowness asks again.
+And whatever ends a remote pty without an exit code (-1), the app asks the host: still running → it attaches to the same
+shell again; gone or no answer → «Lost track … Press Enter to reconnect», and Enter attaches first. Keys typed meanwhile
+are not sent. T548.
+
 ### Set from the command line (2026-12-11)
 
 Every switch this needs is in the Control API, so `clim` sets it up without Settings: the entry's `runsCliManager`
 (`POST /v1/hosts`, `/v1/hosts/:host` · MCP `runs_cli_manager`), the host's «Sessions from other Macs»
 (`GET|POST /v1/sessions-from-other-macs` · MCP `sessions_from_other_macs`) and the Check above. The API still edits only
 the hosts it added (0021): a person's own entry is changed in Settings, or the API adds its own entry for that Mac.
+
+### Slice 4 — the phone tries Macs in order (2026-12-13)
+
+When the MacBook is off or its CLI Manager is closed, the phone moves to the next Mac (for example `https://macmini-1.taile83671.ts.net/`).
+
+- **List source — Settings › Phone «Mac order» (Preview, 0022).** Stored per Mac in `settings.phone.macOrder` (`{ url, name, enabled }[]`, validated to `https://*.ts.net/` or loopback origins — a tailnet IP is refused because the page's `img-src` cannot allow it, so it could never be probed). Default with zero manual setup: this Mac first, then other `macOS` peers from `tailscale status --json` that belong to the same Tailscale user (`Self.UserID`, kept as a string past 2^53), have no `Tags`, are not `ShareeNode`, and have a `DNSName` (sorted by URL). Filtering to same-user untagged `macOS` peers keeps teammates' Macs and phones out of the default list on a shared tailnet. Settings › Phone lets the person reorder (Up/Down) or turn entries off; changes save immediately via IPC (`phone-set-mac-order`) without clobbering on Settings Cancel. `GET /api/phone/me` returns `macName` and enabled `macs: { name, url, self? }[]` only when `access === 'full'` — an unauthenticated caller learns nothing about other Macs.
+- **Liveness probe — `<img>` ping to `/phone/icon-192.png?t=<ts>`, not `fetch(no-cors)` or a new public `/api/` route.**
+  - `fetch(url, { mode: 'no-cors' })` resolves with an opaque `status: 0` response even when `tailscale serve` returns **HTTP 502 Bad Gateway** (Mac is on, `tailscale serve` is up, CLI Manager is quit or Settings › Phone is off) — it would falsely send the phone to a dead page.
+  - A new public CORS route under `/api/phone/` would punch a hole in 0009's `/api/` gate and require widening `connect-src`.
+  - Probing `/phone/icon-192.png?t=<ts>` with `new Image()` (3 s timeout) needs zero new routes and leaks zero information (the app icon is already served statically without auth): `onload` (`naturalWidth > 0`) fires only when CLI Manager's phone server actually answers `200 OK` with the PNG; `onerror` fires on 502/404/refused, and timeout covers a powered-off Mac. Because `serveStatic` does not call `accessFor()`, probing never marks the phone as «Connected now» on the other Mac. `connect-src 'self'` stays closed; only `img-src` widens to `https://*.ts.net` (and loopback hosts when the page itself is served on loopback).
+  - Probes run in parallel with a 3 s timeout and pick the **first reachable Mac in the configured order** (returning as soon as the highest-priority Mac answers, without waiting for lower-priority timeouts).
+- **Live-page banner.** While the phone page is open on Mac A and API calls fail (`offline`), the page reads the remembered Mac list (from `/me` or `localStorage['climanager-phone-macs']`), probes the other Macs in order, and shows `<Mac A> doesn't answer — Open <Mac B>` across the list view, open session screen, and unreachable screen. It offers a link (a full navigation to the other origin — under a Home Screen PWA it opens outside the app) rather than moving by itself, so an unsent draft or a brief server restart is not interrupted. Entries marked `self` are never offered (a page opened over USB has a loopback origin, not its `ts.net` one).
+- **Cold open when Mac A is already off — Service Worker offline page (0009 amendment).** `sw.js` pre-caches `/phone/offline.html`, `/phone/offline.js` and `/phone/icon-192.png` on install (versioned cache `climanager-phone-v1`, old caches pruned on activate) and keeps `push`/`notificationclick` unchanged. For same-origin `GET` navigations to `/`, `/index.html` or `/phone.html` (never `/doc/` frames or `/api/`), `sw.js` tries the network (with a 5 s timeout so a powered-off Mac does not hang) and serves cached `/phone/offline.html` on network failure or HTTP `502`/`503`/`504`. `/phone/offline.html` and `/phone/offline.js` are served network-first (1.5 s timeout, refreshing the cache via `cache.put` on 200 OK so updates are picked up even when `sw.js` bytes do not change, and falling back to cache on error/502/timeout). `offline.js` reads same-origin `localStorage['climanager-phone-macs']` and probes **every saved Mac in configured order — including this Mac itself, given 7 s (longer than the worker's 5 s navigation wait)** — so a slow LTE/DERP timeout while Mac A is still alive reopens Mac A rather than jumping to Mac mini; a one-time `sessionStorage` guard prevents reload loops if Mac A answers the ping but fails to serve the page (showing the manual Mac list on a second attempt). When another Mac answers first, it redirects (`window.location.replace`) with a `hop=1` mark — a page reached by a hop does not hop again (two slow Macs listing each other first would bounce); the phone page drops the mark once it loads — preserving safe `?session=`/`view=` params so a shared daemon session id from slice 3a opens directly, while unknown ids fall back to the session list. If no Mac answers, it lists the tried Macs and a «Try again» button.
+- **Home Screen icon (PWA `start_url: "/"`).** Tapping the Home Screen icon installed from Mac A navigates to Mac A's `/` — the exact same navigation path `sw.js` intercepts — so it reaches `/phone/offline.html` and forwards to Mac B. Because Mac B is another origin outside Mac A's PWA `scope: "/"`, mobile browsers open Mac B in an in-app browser sheet / Custom Tab (with a URL bar) rather than fullscreen standalone; Mac B remains usable there, or can be added to the Home Screen on its own.
+- **Per-origin cookies and Web Push subscriptions (0009).** Pairing cookies (`climanager_phone`, `SameSite=Strict`) and `devices.json` are per Mac: a phone entering with the owner's Tailscale headers (`Tailscale-User-Login` + tailnet `X-Forwarded-For`) gets in on Mac B without pairing, while a paired-code device has no cookie on Mac B and sees the pairing screen there. Web Push subscriptions (`pushManager.getSubscription()`) and VAPID keys (`vapid.json`) are also per origin: alerts turned on for Mac A do not cover Mac B — alerts on Mac B must be turned on once from Mac B's page.
+- **Measured (2026-12-13, T470 — two Electron apps on distinct loopback hosts `http://127.0.0.1:<portA>/` vs `http://localhost:<portB>/`, 390×844 touch CDP):**
+  - **Pairing cookie:** a device paired via 6-digit code on App A had `climanager_phone` in `session.cookies.get({ url: urlA })`, `[]` (0 cookies) in `session.cookies.get({ url: urlB })`, and received `401`/`{ access: 'none', reason: 'pairing_required' }` with the pairing screen on App B. An owner phone carrying `Tailscale-User-Login` + tailnet `X-Forwarded-For` entered App B directly (`via: 'tailscale'`) with no pairing.
+  - **Push & Service Worker:** App A and App B exposed distinct VAPID `push.publicKey` values (`vapid.json` per Mac), separate Service Worker registrations (`scope === urlA` vs `scope === urlB`), and `pushManager.getSubscription()` returned `null` on both origins before subscribing. What was measured is that the two Macs hand out different VAPID keys and that neither had a subscription before one was made — that alone does not prove a subscription stays with its origin; that part rests on how Web Push works. Delivery through Apple/Google push services was not measured.
+  - **SW offline failover:** after verifying `reg.active.state === 'activated'`, `navigator.serviceWorker.controller !== null`, and `/phone/offline.html` + `/phone/offline.js` in Cache Storage (`climanager-phone-v1`), App A was shut down completely (connection refused — not `tailscale serve`'s 502, which T469's worker test covers; a fetch to `urlA` confirms the refusal), with no banner shown while App A answered; live session screen showed `MacBook Pro doesn't answer — Open Mac mini` (skipping an unreachable Mac ahead of it) and CDP touch opened App B, and a subsequent cold navigation to dead `urlA` automatically redirected to `urlB` via the cached offline page.
+  - **Not yet measured on a real pair:** `https://<host>.ts.net/` TLS + `tailscale serve` 502 handling on real iOS/Android Home Screen PWA (tested on `http://127.0.0.1` ↔ `http://localhost`, and 502 fallback tested in T469's SW unit test).
 
 ## Consequences
 
@@ -137,12 +187,14 @@ the hosts it added (0021): a person's own entry is changed in Settings, or the A
 
 ## Not known yet
 
+- How a host's own session reads on the other Mac when the two windows differ in size: the pty keeps the host's size and
+  the viewer's xterm is not fitted to it (slice 3b). Not measured with a real Claude.
 - How the size handover feels with a real Claude when the MacBook sleeps. While the MacBook watches, the Mini's view keeps
   the MacBook's size (its own resize waits) — its xterm can differ from the pty until the MacBook leaves.
 - A real ssh to the mini (the tests run the bridge through `sh -c` on one Mac), and the keychain premise for Claude there.
 - The packaged path: `bridgeRemoteCommand` was checked against the installed 1.48.0 layout (`Contents/MacOS/CLI Manager`,
   `app.asar/out/main/`), but no released build carries the bridge yet.
-- Whether the phone list should come from each Mac's Settings or be shared through Remote hosts.
+- Per-Mac Settings › Phone list (seeded from Tailscale peers) was chosen for slice 4 rather than syncing a single list through Remote hosts; revisit if people maintain three or more Macs and want one shared order.
 
 ## Reversal
 

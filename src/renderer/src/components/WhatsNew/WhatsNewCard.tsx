@@ -17,6 +17,8 @@ interface WhatsNewCardProps {
 
 const REFOCUS_DELAY_MS = 60
 
+const CARD_HEIGHT = 'h-[min(480px,calc(100vh-6rem))]'
+
 const NAV_BUTTON = 'rounded p-0.5 text-gray-400 hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent'
 
 export function WhatsNewCard({ items, index, onIndex, onShow, onClose, isShown, keysFor, focusRequest, hidden }: WhatsNewCardProps) {
@@ -68,41 +70,46 @@ export function WhatsNewCard({ items, index, onIndex, onShow, onClose, isShown, 
         <div
             ref={rootRef}
             hidden={hidden}
-            className="fixed bottom-16 right-8 z-[62] w-[330px] rounded-xl border border-purple-400/50 bg-[#1a1a22] p-4 text-[13px] leading-relaxed shadow-2xl"
+            className={`fixed bottom-16 right-8 z-[62] w-[330px] ${CARD_HEIGHT} rounded-xl border border-purple-400/50 bg-[#1a1a22] p-4 text-[13px] leading-relaxed shadow-2xl`}
             role="region"
             aria-label={`What's new: ${item.title}`}
             data-whats-new-card={item.id}
         >
-            <div className="mb-1 flex items-center gap-2">
-                <h4 className="flex-1 text-[15px] font-semibold text-gray-100" data-whats-new-title>
-                    {item.preview ? <PreviewMark>{item.title}</PreviewMark> : item.title}
-                </h4>
-                {items.length > 1 && (
-                    <div className="flex items-center gap-1 text-[11px] tabular-nums text-gray-400">
-                        <button type="button" className={NAV_BUTTON} onClick={() => go(index - 1)} disabled={index === 0} aria-label="Previous" title="Previous (←)" data-whats-new-prev>
-                            <ChevronLeft size={15} />
+            {/* a display utility on the root would win over its `hidden` attribute (Tailwind's preflight rule is weaker) */}
+            <div className="flex h-full flex-col">
+                <div className="mb-1 flex shrink-0 items-start gap-2">
+                    <h4 className="flex-1 text-[15px] font-semibold text-gray-100" data-whats-new-title>
+                        {item.preview ? <PreviewMark>{item.title}</PreviewMark> : item.title}
+                    </h4>
+                    {items.length > 1 && (
+                        <div className="flex shrink-0 items-center gap-1 pt-1 text-[11px] tabular-nums text-gray-400">
+                            <button type="button" className={NAV_BUTTON} onClick={() => go(index - 1)} disabled={index === 0} aria-label="Previous" title="Previous (←)" data-whats-new-prev>
+                                <ChevronLeft size={15} />
+                            </button>
+                            <span data-whats-new-count>{index + 1} / {items.length}</span>
+                            <button type="button" className={NAV_BUTTON} onClick={() => go(index + 1)} disabled={index === items.length - 1} aria-label="Next" title="Next (→)" data-whats-new-next>
+                                <ChevronRight size={15} />
+                            </button>
+                        </div>
+                    )}
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto" data-whats-new-scroll key={item.id}>
+                    <Sample />
+                    <p className="mb-2.5 text-gray-300" data-whats-new-body>{item.body}</p>
+                    <p className="mb-1 text-gray-300" data-whats-new-path>
+                        Open it any time with {keys && <kbd className="rounded bg-white/10 px-1.5 font-mono text-[11px] text-gray-200">{keys}</kbd>}{keys ? ' or ' : ''}<b className="font-semibold">{item.path}</b>.
+                    </p>
+                </div>
+                <div className="mt-3 flex shrink-0 items-center justify-end gap-2">
+                    {!isShown(item) && (
+                        <button type="button" className="rounded-md bg-blue-500/20 px-3 py-1.5 text-[12.5px] font-semibold text-blue-100 hover:bg-blue-500/30" onClick={() => onShow(item)} data-whats-new-show>
+                            Show me
                         </button>
-                        <span data-whats-new-count>{index + 1} / {items.length}</span>
-                        <button type="button" className={NAV_BUTTON} onClick={() => go(index + 1)} disabled={index === items.length - 1} aria-label="Next" title="Next (→)" data-whats-new-next>
-                            <ChevronRight size={15} />
-                        </button>
-                    </div>
-                )}
-            </div>
-            <Sample />
-            <p className="mb-2.5 text-gray-300" data-whats-new-body>{item.body}</p>
-            <p className="mb-3 text-gray-300" data-whats-new-path>
-                Open it any time with {keys && <kbd className="rounded bg-white/10 px-1.5 font-mono text-[11px] text-gray-200">{keys}</kbd>}{keys ? ' or ' : ''}<b className="font-semibold">{item.path}</b>.
-            </p>
-            <div className="flex items-center justify-end gap-2">
-                {!isShown(item) && (
-                    <button type="button" className="rounded-md bg-blue-500/20 px-3 py-1.5 text-[12.5px] font-semibold text-blue-100 hover:bg-blue-500/30" onClick={() => onShow(item)} data-whats-new-show>
-                        Show me
+                    )}
+                    <button ref={doneRef} type="button" className="rounded-md bg-purple-600 px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-purple-500" onClick={onClose} data-whats-new-done>
+                        Got it
                     </button>
-                )}
-                <button ref={doneRef} type="button" className="rounded-md bg-purple-600 px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-purple-500" onClick={onClose} data-whats-new-done>
-                    Got it
-                </button>
+                </div>
             </div>
         </div>
     )

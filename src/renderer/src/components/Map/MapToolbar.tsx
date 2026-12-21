@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft } from 'lucide-react'
 import { RelationFilter, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
 import type { MapEdgeKind } from '../../utils/sessionMap'
 import { EDGE_STYLE } from './MapCanvas'
@@ -25,7 +25,6 @@ interface MapToolbarProps {
     fallbackAroundId: string | null
     /** Every session the picker offers, in the sidebar's order. */
     sessions: ReadonlyArray<{ id: string; name: string; workspaceName: string }>
-    onClose: () => void
     /** The centre Back returns to (report 71fef679): a session's name, «All sessions», or null when there is none. */
     backLabel: string | null
     onBack: () => void
@@ -59,16 +58,16 @@ const LEGEND_STATES: ReadonlyArray<{ state: SessionScreenState; label: string }>
     { state: 'idle', label: 'idle' }
 ]
 
-const SEGMENT = 'flex items-center rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
+const SEGMENT = 'flex items-center h-7 rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
 const segmentItem = (on: boolean): string =>
-    `px-2.5 py-0.5 rounded transition-colors ${on ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200'}`
+    `h-full flex items-center px-2.5 rounded transition-colors ${on ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200'}`
 
 /**
  * The Map tab's top row (mock mapBar): «Map» · All sessions | Around <session> ▾ · (Around) List | Map and the
  * relation filter the two share · the legend.
  */
 export function MapToolbar(props: MapToolbarProps): React.ReactElement {
-    const { aroundId, aroundName, total, view, onView, filter, counts, onFilter, onAll, onAround, fallbackAroundId, sessions, onClose, backLabel, onBack, find, focus } = props
+    const { aroundId, aroundName, total, view, onView, filter, counts, onFilter, onAll, onAround, fallbackAroundId, sessions, backLabel, onBack, find, focus } = props
     const [picking, setPicking] = useState(false)
     const [query, setQuery] = useState('')
     const pickerRef = useRef<HTMLDivElement>(null)
@@ -108,15 +107,14 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
             >
                 <ChevronLeft size={15} />
             </button>
-            <b className="text-[14px] text-white">Map</b>
             <div className={SEGMENT} role="group" aria-label="Which sessions" data-map-scope={aroundId ? 'around' : 'all'}>
                 <button type="button" className={segmentItem(!aroundId)} onClick={onAll} aria-pressed={!aroundId} data-map-scope-all>
                     All sessions
                 </button>
-                <div className="relative" ref={pickerRef}>
+                <div className="relative h-full" ref={pickerRef}>
                     <button
                         type="button"
-                        className={`${segmentItem(Boolean(aroundId))} flex items-center gap-1 max-w-[260px]`}
+                        className={`${segmentItem(Boolean(aroundId))} gap-1 max-w-[260px]`}
                         aria-pressed={Boolean(aroundId)}
                         aria-expanded={picking}
                         title={aroundId ? 'Pick another session for the middle' : 'One session in the middle'}
@@ -187,8 +185,6 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
             )}
             {focus}
             {find}
-            {/* the legend and the close button wrap together: a narrow row moves both down and breaks the legend between
-                its two groups, rather than leaving the close button alone on a row of its own (fb-1204b) */}
             <div className="ml-auto flex items-center gap-x-2.5 min-w-0 max-w-full" data-map-toolbar-end>
             <span className="hidden min-[700px]:flex flex-wrap items-center justify-end gap-x-5 gap-y-1 min-w-0 text-[11.5px] text-gray-500" data-map-legend>
                 {/* the pills' colours, then every line this view can draw (④): «beside» only around one session, «set aside»
@@ -213,9 +209,6 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
                     ))}
                 </span>
             </span>
-            <button type="button" onClick={onClose} className="shrink-0 p-1 rounded text-gray-500 hover:text-white hover:bg-white/10" title="Close tab" aria-label="Close the Map tab">
-                <X size={13} />
-            </button>
             </div>
         </div>
     )

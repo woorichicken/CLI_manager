@@ -394,8 +394,8 @@ test.describe('T231 board tab', () => {
         await expect(board(page)).toHaveAttribute('data-active', 'true')
         await expect(viewChip(page)).toHaveAttribute('data-view', 'tree')
 
-        // Closing the tab (its own ×) stops the poller: the sidebar setting is off.
-        await page.locator('[data-board-close]').click()
+        // Closing the tab (its × in the tab row) stops the poller: the sidebar setting is off.
+        await page.locator('[data-page-tab-close="app:board"]').click({ force: true })
         await expect(page.locator('[data-page-tab="app:board"]')).toHaveCount(0)
         await page.waitForTimeout(1500)
         const closed = await ticks(ctx)

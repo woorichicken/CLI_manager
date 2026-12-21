@@ -28,6 +28,8 @@ export interface PageSessionMenuRequest {
     y: number
     sessionId: string
     inMap?: boolean
+    /** What «This branch» hides besides the session, counted on the tree the Map draws now. */
+    mapBranchBelow?: number
 }
 
 /** Opens the session menu at the pointer. Called from the Board and the Map; the App's host draws it. */
@@ -42,6 +44,8 @@ interface PageSessionMenuHostProps {
     folders: WorkspaceFolder[]
     showWorktrees: boolean
     showPlayground: boolean
+    /** A workspace the Folders view has no row in though it is listed — a bot's home whose bot is not drawn (decision 0027). */
+    noFolderRow?: (workspace: Workspace) => boolean
     onTogglePin: (workspaceId: string, sessionId: string) => void
     onSetRole: (sessionId: string, role: SessionWorkRole | null) => void
     onRename: (sessionId: string, name: string) => Promise<boolean>
@@ -52,7 +56,7 @@ interface PageSessionMenuHostProps {
 }
 
 /** Mounted once, in the App beside the page tabs. */
-export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
+export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, noFolderRow, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
     const [menu, setMenu] = useState<PageSessionMenuRequest | null>(null)
     const [renaming, setRenaming] = useState<PageSessionMenuRequest | null>(null)
     const { notice, copy } = useCopyWithNotice()
@@ -79,11 +83,11 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
     const listed = menuOwner ? sessionsInSidebarOrder(
         withoutThreadSessions(workspaces, unlistedSessionIds(relations, workspaces)), folders, showWorktrees, showPlayground
     ) : []
-    const hasFolderRow = menuOwner !== null && listed.some(entry => entry.session.id === menuOwner.session.id)
+    const hasFolderRow = menuOwner !== null && listed.some(entry => entry.session.id === menuOwner.session.id) && !noFolderRow?.(menuOwner.workspace)
     const mapProject = menu?.inMap && menuOwner ? projectOf(workspaces, menuOwner.workspace.id) ?? menuOwner.workspace : null
     const hideOptions = menu && mapProject && menuOwner ? {
         projectName: mapProject.name,
-        below: Math.max(0, hiddenSessionIds({ projects: [], branches: [menuOwner.session.id], sessions: [] }, workspaces, orderForAllSessions(listed, []), relations).size - 1),
+        below: menu.mapBranchBelow ?? Math.max(0, hiddenSessionIds({ projects: [], branches: [menuOwner.session.id], sessions: [] }, workspaces, orderForAllSessions(listed, []), relations).size - 1),
         onHide: (unit: 'project' | 'branch' | 'session') => hideInMap(unit, unit === 'project' ? mapProject.id : menuOwner.session.id)
     } : undefined
     const renameOwner = renaming ? find(renaming.sessionId) : null

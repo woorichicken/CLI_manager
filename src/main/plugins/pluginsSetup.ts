@@ -36,7 +36,12 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
         installer,
         appVersion: app.getVersion(),
         dataRoot: path.join(userData, 'plugin-data'),
-        onChange: broadcast
+        onChange: broadcast,
+        onInstallRequest: (preview) => {
+            const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())
+            for (const win of windows) win.webContents.send('plugins-install-request', preview)
+            return windows.length > 0
+        }
     })
 
     protocol.handle(PLUGIN_SCHEME, (request) => servePluginPanel(request.url, request.method, manager.panelTokens))
@@ -62,9 +67,10 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     ipcMain.handle('plugins-check-update', (_event, pluginId: unknown) => manager.checkUpdate(id(pluginId)))
     ipcMain.handle('plugins-approve', (_event, token: unknown) => manager.approve(token))
     ipcMain.handle('plugins-cancel', (_event, token: unknown) => manager.cancel(token))
-    ipcMain.handle('plugins-mentions', (_event, query: unknown, sessionId: unknown) =>
-        manager.mentions(typeof query === 'string' ? query : '', sessionInfoOf(sessionLookup, sessionId))
+    ipcMain.handle('plugins-mentions', (_event, query: unknown, sessionId: unknown, trigger: unknown) =>
+        manager.mentions(typeof query === 'string' ? query : '', sessionInfoOf(sessionLookup, sessionId), typeof trigger === 'string' ? trigger : undefined)
     )
+    ipcMain.handle('plugins-mention-triggers', () => manager.mentionTriggers())
     ipcMain.handle('plugins-open-panel', (_event, pluginId: unknown) => manager.openPanel(id(pluginId)))
     // the window's frame host says which plugin a frame belongs to — it made the frame from openPanel's answer
     ipcMain.handle('plugins-call', (_event, pluginId: unknown, method: unknown, params: unknown) => manager.call(id(pluginId), method, params))

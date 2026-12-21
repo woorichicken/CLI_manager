@@ -15,7 +15,9 @@ import type { SessionRelation } from '../../src/shared/types'
  *  - f5f1634e at the phone's width (344, the report's): the chat's row under the message box has no chip over
  *    another; when it does not fit it scrolls sideways under a finger, and that pan does not open the drawer.
  * Touches are CDP `Input.dispatchTouchEvent` — a finger, not synthesized pointer events (the browser's own gesture
- * handling decides, as on a phone). T318_SHOTS=<folder> + T318_LABEL keep captures before the checks.
+ * handling decides, as on a phone). A swipe carries its own `timestamp`s: each CDP call takes 30–45 ms on a loaded
+ * Mac mini, so a 4 × 8 ms flick arrived as 64 px in ~150 ms (0.41–0.49 px/ms, under the 0.5 a flick needs) and the
+ * sheet stayed open on every run (T533, fb-1217-chat W4). T318_SHOTS=<folder> + T318_LABEL keep captures before the checks.
  */
 
 const LABEL = process.env.T318_LABEL ?? 'after'
@@ -93,13 +95,15 @@ async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void>
 
 /** a finger from `from`, moved by (dx, dy) in `steps` moves `stepMs` apart, then lifted */
 async function swipe(cdp: CDPSession, page: Page, from: { x: number; y: number }, dx: number, dy: number, steps: number, stepMs: number): Promise<void> {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] })
+    const start = Date.now() / 1000
+    const at = (step: number): { timestamp: number } => ({ timestamp: start + (step * stepMs) / 1000 })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from], ...at(0) })
     for (let i = 1; i <= steps; i++) {
         await page.waitForTimeout(stepMs)
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps }] })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps }], ...at(i) })
     }
     await page.waitForTimeout(stepMs)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], ...at(steps + 1) })
 }
 
 async function launch(): Promise<{ app: ElectronApplication; page: Page; base: string; userDataDir: string }> {
@@ -143,6 +147,7 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD}"]`)).toBeVisible({ timeout: 15_000 })
     const sheet = phone.getByTestId('phone-related-sheet')
 
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await expect(phone.getByTestId('phone-related-row')).toHaveCount(2, { timeout: 10_000 })
@@ -176,6 +181,7 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     expect(new URL(phone.url()).searchParams.get('session')).toBe(LEAD)
 
     // a flick by the head: short and fast — closed
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await expect(phone.getByTestId('phone-related-row')).toHaveCount(2, { timeout: 10_000 })
@@ -183,10 +189,12 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     await expect(sheet).toHaveCount(0, { timeout: 3_000 })
 
     // ✕ and a row still take a tap (the head is the grab area)
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await tap(cdp, phone, '[data-testid="phone-related-close"]')
     await expect(sheet).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(phone.getByTestId('phone-related-row')).toHaveCount(2, { timeout: 10_000 })
     await tap(cdp, phone, `[data-related-row="${WORKER}"]`)

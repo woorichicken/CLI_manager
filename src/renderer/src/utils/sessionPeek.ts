@@ -1,6 +1,7 @@
 import type { ChatThread } from '../../../shared/conversation'
 import type { SessionScreenState } from '../../../shared/types'
 import { formatAgo } from './board'
+import { lineText, type StyledLine } from '../../../shared/terminalStyle'
 
 /**
  * The pure parts of the session panel beside the Board and the Map (fb-1203 cd60f1da · b943c54c,
@@ -11,14 +12,18 @@ import { formatAgo } from './board'
 export const SHELL_TAIL_LINES = 40
 
 /** The panel's status line, in the thread panel's three words: a finished-unseen or failed turn reads as idle there. */
-export function peekPanelStatus(state: SessionScreenState): ChatThread['status'] {
+/** A panel's status words: a thread's, or a session whose shell has exited (fb-1217 db194774). */
+export type PanelStatus = ChatThread['status'] | 'exited'
+
+export function peekPanelStatus(state: SessionScreenState, exited = false): PanelStatus {
+    if (exited) return 'exited'
     return state === 'waiting' ? 'waiting' : state === 'working' ? 'working' : 'idle'
 }
 
 /** A shell's last lines for its panel: the blank rows under the prompt dropped, then the last `max`. */
-export function shellTailLines(lines: readonly string[], max = SHELL_TAIL_LINES): string[] {
+export function shellTailLines<Line extends string | StyledLine>(lines: readonly Line[], max = SHELL_TAIL_LINES): Line[] {
     let end = lines.length
-    while (end > 0 && lines[end - 1].trim() === '') end--
+    while (end > 0 && (typeof lines[end - 1] === 'string' ? lines[end - 1] as string : lineText(lines[end - 1] as StyledLine)).trim() === '') end--
     return lines.slice(Math.max(0, end - max), end)
 }
 

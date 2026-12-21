@@ -1,6 +1,6 @@
 {
   "name": "cli-manager",
-  "version": "1.49.0",
+  "version": "1.55.0",
   "description": "",
   "main": "./out/main/index.js",
   "scripts": {
@@ -16,6 +16,8 @@
     "release": "node scripts/release.cjs",
     "release:post": "node scripts/post-release.cjs",
     "test:term": "playwright test",
+    "test:chat": "node tests/chat-regression/run.mjs",
+    "test:perf": "playwright test tests/terminal/t39-session-tree-unit tests/terminal/t619-store-reads-unit tests/terminal/t620-terminal-memory-unit tests/terminal/t621-port-monitor-unit tests/terminal/t622-session-work --workers=1 --retries=0",
     "test:term:baseline": "METRICS_LABEL=baseline playwright test",
     "build:mac": "node scripts/build-dictation.cjs && electron-vite build && electron-builder --mac",
     "build:win": "electron-vite build && electron-builder --win",
@@ -30,7 +32,10 @@
       "node-pty",
       "esbuild",
       "@vscode/ripgrep"
-    ]
+    ],
+    "patchedDependencies": {
+      "node-pty@1.0.0": "patches/node-pty@1.0.0.patch"
+    }
   },
   "keywords": [],
   "author": "",

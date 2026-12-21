@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ChatCommand } from '../../../shared/conversation'
-import { activeTrigger, rankCommands, type Trigger } from './ChatView/chatLib'
+import { activeTrigger, mayNameCommand, rankCommands, type Trigger } from './ChatView/chatLib'
 
 /**
  * `/` in the session memo (fb-1204 577a424b): the same command list the Chat box offers (`chat-commands`, the
@@ -21,6 +21,30 @@ export interface MemoCommands {
     /** Keys the menu takes while it is open; true when it took this one. */
     onKeyDown: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => boolean
     choose: (index: number) => void
+}
+
+/**
+ * The session's commands for the memo's reading view: asked when the view shows a `/word` or `$word`, and
+ * again each time the view comes back — the agent may have started since, or a skill been installed.
+ */
+export function useMemoReadCommands(sessionId: string, text: string, reading: boolean): { commands: ChatCommand[] | null; codex: boolean } {
+    const [commands, setCommands] = useState<ChatCommand[] | null>(null)
+    const wanted = reading && mayNameCommand(text)
+    useEffect(() => {
+        if (!wanted) return
+        let live = true
+        window.api.listChatCommands(sessionId).then(
+            (list) => live && setCommands(list),
+            () => live && setCommands([])
+        )
+        return () => {
+            live = false
+        }
+    }, [wanted, sessionId])
+    useEffect(() => {
+        if (!reading) setCommands(null)
+    }, [reading, sessionId])
+    return { commands, codex: commands?.some((command) => command.trigger === '$') ?? false }
 }
 
 export function useMemoCommands({ sessionId, text, caret, active, onPick }: {

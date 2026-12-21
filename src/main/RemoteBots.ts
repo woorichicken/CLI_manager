@@ -1,0 +1,251 @@
+import { isBotName } from '../shared/bots'
+import type { RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
+import type { HostSessionsHost } from './HostSessions'
+import { RemoteApiError } from './RemoteControlApi'
+
+/** After a failed read a host is not asked again before this — the sidebar asks every few seconds. */
+export const REMOTE_BOTS_RETRY_MS = 30_000
+/** A list answers with what it has after this; a slow host's read goes on and lands in the next list. */
+export const REMOTE_BOTS_LIST_WAIT_MS = 4_000
+/** How long a press waits for slice 3b to show the bot's session here. */
+export const REMOTE_BOT_SHOW_MS = 30_000
+export const REMOTE_BOTS_MAX = 64
+const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
+const COUNT_MAX = 9_999
+/** While a press waits for slice 3b, the host's daemon is looked at again this often. */
+export const REMOTE_BOT_LOOK_AGAIN_MS = 2_000
+/** A send whose answer was lost: it may have been typed there — the Chat says so and keeps no draft to send twice. */
+export const OUTCOME_UNKNOWN_CODE = 'outcome_unknown'
+/** RemoteControlApi failures after the request may have reached the host. */
+const SENT_MAYBE_CODES: ReadonlySet<string> = new Set(['remote_timeout', 'remote_too_large'])
+/** The name the host sees in `X-Client-Name` (`bots@<this Mac>`). */
+export const REMOTE_BOTS_CLIENT = 'bots'
+
+export interface RemoteBotsCall {
+    method: 'GET' | 'POST'
+    path: string
+    body?: unknown
+}
+
+export interface RemoteBotsDeps {
+    /** The Remote hosts entries whose app is read: on, «Open new sessions in CLI Manager» — one per destination. */
+    hosts(): HostSessionsHost[]
+    /** The host's Control API, through RemoteControlApi: the status and the body. */
+    call(host: HostSessionsHost, request: RemoteBotsCall): Promise<{ status: number; body: Buffer }>
+    /**
+     * Has slice 3b show the host's session `sessionId` here (a session the person closed here included) and resolves
+     * whether it is a session of this app within `waitMs`.
+     */
+    show(host: HostSessionsHost, sessionId: string, waitMs: number): Promise<boolean>
+    /**
+     * This Mac's Control API is on. Off, no other Mac is reached (no token read into memory — decision 0005) and the
+     * rows say why.
+     */
+    apiOn(): boolean
+    now?(): number
+}
+
+interface Known {
+    bots: RemoteBotView[]
+    problem: string | null
+    failedAt: number | null
+}
+
+function count(value: unknown): number {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? Math.min(value, COUNT_MAX) : 0
+}
+
+/** The bots in a host's `GET /v1/bots` answer, each checked again here — the answer comes from another machine. */
+export function parseRemoteBots(body: unknown): RemoteBotView[] {
+    const raw = body && typeof body === 'object' ? (body as { bots?: unknown }).bots : undefined
+    if (!Array.isArray(raw)) return []
+    const seen = new Set<string>()
+    const bots: RemoteBotView[] = []
+    for (const entry of raw) {
+        if (bots.length >= REMOTE_BOTS_MAX) break
+        if (!entry || typeof entry !== 'object') continue
+        const bot = entry as Record<string, unknown>
+        if (!isBotName(bot.name) || seen.has(bot.name)) continue
+        seen.add(bot.name)
+        bots.push({
+            name: bot.name,
+            sessionId: typeof bot.sessionId === 'string' && SESSION_ID.test(bot.sessionId) ? bot.sessionId : null,
+            needsYou: count(bot.needsYou),
+            openItems: count(bot.openItems),
+            ...(bot.preambleOwed === true && typeof bot.sessionId === 'string' ? { preambleOwed: true as const } : {})
+        })
+    }
+    return bots.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function errorText(error: unknown): string {
+    if (error instanceof RemoteApiError) return error.message
+    return error instanceof Error ? error.message : String(error)
+}
+
+function answerMessage(body: Buffer, status: number): { code: string; message: string } {
+    try {
+        const parsed = JSON.parse(body.toString('utf-8')) as { error?: { code?: unknown; message?: unknown } }
+        const code = typeof parsed.error?.code === 'string' ? parsed.error.code : ''
+        const message = typeof parsed.error?.message === 'string' ? parsed.error.message.slice(0, 300) : `HTTP ${status}`
+        return { code, message }
+    } catch {
+        return { code: '', message: `HTTP ${status}` }
+    }
+}
+
+const API_OFF = 'This Mac\'s Control API is off (Settings › Agents): bots on other Macs are not read.'
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * The bots of each Remote host that runs CLI Manager (decision 0027, 2026-12-19): read from that Mac's Control API while
+ * this app's Bots section is on screen, and opened there on a press — the session then shows here by slice 3b of 0024.
+ */
+export class RemoteBots {
+    private readonly known = new Map<string, Known>()
+    /** Sessions a press here opened on a new conversation (status `opened`): their first message owes the preamble. */
+    private readonly openedOwing = new Map<string, { target: string; name: string }>()
+    /** Sessions whose first message went through the host's wake: owing no more, whatever a stale list says. */
+    private readonly settled = new Set<string>()
+    private readonly reading = new Map<string, Promise<void>>()
+
+    constructor(private readonly deps: RemoteBotsDeps) {}
+
+    async list(waitMs = REMOTE_BOTS_LIST_WAIT_MS): Promise<RemoteBotHost[]> {
+        const hosts = this.deps.hosts()
+        if (!this.deps.apiOn()) {
+            this.known.clear()
+            return hosts.map((host) => ({ hostId: host.hostId, hostName: host.name, host: host.target, bots: [], problem: API_OFF, apiOff: true as const }))
+        }
+        const listed = new Set(hosts.map((host) => host.target))
+        for (const target of [...this.known.keys()]) if (!listed.has(target)) this.known.delete(target)
+        await Promise.race([Promise.all(hosts.map((host) => this.refresh(host))), sleep(waitMs)])
+        return hosts.map((host) => {
+            const known = this.known.get(host.target)
+            return { hostId: host.hostId, hostName: host.name, host: host.target, bots: known?.bots ?? [], problem: known?.problem ?? null }
+        })
+    }
+
+    async open(hostId: unknown, name: unknown, showMs = REMOTE_BOT_SHOW_MS): Promise<RemoteBotOpenResult> {
+        const host = this.deps.hosts().find((entry) => entry.hostId === hostId)
+        if (!host) return { ok: false, message: 'That host is no longer on in Settings › Remote hosts, or does not run CLI Manager.' }
+        if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        let answer: { status: number; body: Buffer }
+        try {
+            answer = await this.deps.call(host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(name)}/open` })
+        } catch (error) {
+            return { ok: false, message: errorText(error) }
+        }
+        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${answerMessage(answer.body, answer.status).message}` }
+        let opened: { sessionId?: unknown; status?: unknown }
+        try {
+            opened = JSON.parse(answer.body.toString('utf-8')) as typeof opened
+        } catch {
+            return { ok: false, message: `${host.name} answered something that is not JSON.` }
+        }
+        if (typeof opened.sessionId !== 'string' || !SESSION_ID.test(opened.sessionId)) {
+            return { ok: false, message: `${host.name} did not say which session it opened.` }
+        }
+        const sessionId = opened.sessionId
+        const known = this.known.get(host.target)
+        if (known) known.bots = known.bots.map((bot) => (bot.name === name ? { ...bot, sessionId } : bot))
+        const status = typeof opened.status === 'string' ? opened.status : 'live'
+        if (status === 'opened') {
+            this.openedOwing.set(sessionId, { target: host.target, name })
+            this.settled.delete(sessionId)
+        }
+        if (await this.deps.show(host, sessionId, showMs)) return { ok: true, sessionId, status }
+        return {
+            ok: false,
+            message: `${name} is open on ${host.name}, but its session does not run in CLI Manager's terminal host there, so it cannot be shown here — turn on Settings › Terminal › Keep Sessions Across Restarts on ${host.name}, then end the bot's session there once.`
+        }
+    }
+
+    /** The bot on host `target` whose session `sessionId` is, as last read. */
+    botOf(target: string, sessionId: string): string | undefined {
+        return this.known.get(target)?.bots.find((bot) => bot.sessionId === sessionId)?.name ?? this.openedOwing.get(sessionId)?.name
+    }
+
+    /**
+     * The bot (on host `target`) whose session `sessionId` still owes the bot preamble, or null. Its first message is
+     * then sent through that Mac's wake (`sendOwed`): typed here into the session's terminal it would skip that Mac's
+     * input lane, where the preamble is put in front and the conversation kept as the bot's last (`session.json`).
+     */
+    owedPreamble(target: string, sessionId: string): { host: HostSessionsHost; name: string } | null {
+        // with this Mac's Control API off no other Mac is reached: typed here, as before (no preamble)
+        if (this.settled.has(sessionId) || !this.deps.apiOn()) return null
+        const host = this.deps.hosts().find((entry) => entry.target === target)
+        if (!host) return null
+        const opened = this.openedOwing.get(sessionId)
+        if (opened && opened.target === target) return { host, name: opened.name }
+        const listed = this.known.get(target)?.bots.find((bot) => bot.sessionId === sessionId && bot.preambleOwed)
+        return listed ? { host, name: listed.name } : null
+    }
+
+    /**
+     * Sends a message to the bot's session through its own Mac's `POST /v1/bots/:name/wake` — that Mac's BotService
+     * types it on the bot's lane, the preamble in front while owed. Resolves whether it was submitted; a refusal
+     * there (a question on screen, text in the input box) is thrown with its status, code and words.
+     */
+    async sendOwed(owed: { host: HostSessionsHost; name: string }, sessionId: string, text: string): Promise<boolean> {
+        const unknown = (): RemoteApiError => new RemoteApiError(502, OUTCOME_UNKNOWN_CODE, `No answer came back from ${owed.host.name} — the message may or may not have gone. Look at the conversation before sending it again.`)
+        let answer: { status: number; body: Buffer }
+        try {
+            answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text } })
+        } catch (error) {
+            // a call that timed out or whose answer was lost may have typed it there
+            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) throw unknown()
+            throw error
+        }
+        if (answer.status >= 500) throw unknown()
+        if (answer.status !== 200) {
+            const { code, message } = answerMessage(answer.body, answer.status)
+            throw new RemoteApiError(answer.status, code || 'remote_refused', `${owed.host.name}: ${message}`)
+        }
+        let woke: { promptSent?: unknown; sessionId?: unknown }
+        try {
+            woke = JSON.parse(answer.body.toString('utf-8')) as typeof woke
+        } catch {
+            throw unknown()
+        }
+        // typed but not submitted there: the preamble is still owed, so the next message goes the same way
+        if (woke.promptSent === false) return false
+        this.openedOwing.delete(sessionId)
+        this.settled.add(sessionId)
+        return true
+    }
+
+    private refresh(host: HostSessionsHost): Promise<void> {
+        const running = this.reading.get(host.target)
+        if (running) return running
+        const known = this.known.get(host.target)
+        const now = this.deps.now?.() ?? Date.now()
+        if (known?.failedAt !== null && known?.failedAt !== undefined && now - known.failedAt < REMOTE_BOTS_RETRY_MS) return Promise.resolve()
+        const read = this.read(host).finally(() => this.reading.delete(host.target))
+        this.reading.set(host.target, read)
+        return read
+    }
+
+    private async read(host: HostSessionsHost): Promise<void> {
+        const keep = (bots: RemoteBotView[], problem: string | null, failed: boolean): void => {
+            if (!this.deps.hosts().some((entry) => entry.target === host.target)) return
+            this.known.set(host.target, { bots, problem, failedAt: failed ? this.deps.now?.() ?? Date.now() : null })
+        }
+        const last = this.known.get(host.target)?.bots ?? []
+        try {
+            const answer = await this.deps.call(host, { method: 'GET', path: '/v1/bots' })
+            if (answer.status === 200) {
+                keep(parseRemoteBots(JSON.parse(answer.body.toString('utf-8'))), null, false)
+                return
+            }
+            const { code, message } = answerMessage(answer.body, answer.status)
+            // an app from before bots: no bots there, nothing to say
+            if (answer.status === 404 && code === 'no_route') keep([], null, false)
+            else keep(last, `${host.name}: ${message}`, true)
+        } catch (error) {
+            keep(last, errorText(error), true)
+        }
+    }
+}

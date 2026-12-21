@@ -3,7 +3,7 @@ description: When adding or removing a Preview mark, deciding whether a new feat
 authority: Rationale for marking little-used features «Preview» inside the one app with a small mark above their names — no switch, no separate group, no beta channel — and which features carry it
 status: active
 owner: maintainer
-last-reviewed: 2026-12-05
+last-reviewed: 2026-12-13
 ---
 
 # 0022. Little-used features carry a small Preview mark above their names — no switch, no separate group
@@ -41,9 +41,11 @@ A separate beta build was considered and set aside: it splits users across two b
   | Remote sessions (0018 · 0021) | Settings list › Remote hosts |
   | Plugins, Browse (0016 · 0019) | Settings list › Plugins; Settings › Plugins › the Browse heading |
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
+  | Bots (0027) | The sidebar's «BOTS» heading (`PREVIEW_SIDEBAR_SECTIONS`) and Settings › Sidebar «Show Bots» — the tab and its View ▾ row went on 2026-12-18 |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
   | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
+  | Phone Mac order (0024 slice 4) | Settings › Phone › the «Mac order» heading (`PREVIEW_SETTINGS`) — Settings › Phone itself stays unmarked |
 
   The What's new card (`components/WhatsNew/`, onboarding 12-07) marks a page's title when its feature is in this
   list — read from `preview.ts`, not a list of its own.

@@ -1,13 +1,15 @@
 import type { ComponentType } from 'react'
 import type { ShortcutAction } from '../../../../shared/types'
-import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
+import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_SIDEBAR_SECTIONS, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
 import { BOARD_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import type { RequestableSettingsTab } from '../../utils/openSettings'
-import { BoardSample, KeepSessionsSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
+import { BoardSample, BotsSample, KeepSessionsSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
 
 export type WhatsNewPlace =
     | { kind: 'page'; tabId: string; tabName: string }
     | { kind: 'settings'; tab: RequestableSettingsTab }
+    /** A section of the sidebar's Folders view: Show me opens the sidebar there. */
+    | { kind: 'sidebar'; section: 'bots' }
 
 export interface WhatsNewItem {
     /** kept in the store once shown — never rename one that has shipped */
@@ -94,6 +96,16 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         place: { kind: 'page', tabId: PLUGINS_TAB_ID, tabName: 'Plugins' },
         path: 'Plugins › add from a folder › its tab › speech-bubble button',
         preview: PREVIEW_SETTINGS_CATEGORIES.has('plugins')
+    },
+    {
+        id: 'bots',
+        title: 'Bots',
+        tip: 'Bots live in the sidebar under your folders: one row each — click to talk; an amber count means it needs you.',
+        body: 'A bot is a folder with a SOUL.md under the bots folder, and one session. Its row in the sidebar\'s Bots section is that session: click it to talk in Chat (an asleep bot wakes on its last conversation). Right-click it to give it one line of work, end its session, open its home or its MEMORY.md, or undo its last memory tidy-up. Give it work as checklist items — when it asks you something, the amber count on its row opens the checklist with the question.',
+        Sample: BotsSample,
+        place: { kind: 'sidebar', section: 'bots' },
+        path: 'Sidebar › Folders › Bots',
+        preview: PREVIEW_SIDEBAR_SECTIONS.has('bots')
     }
 ]
 

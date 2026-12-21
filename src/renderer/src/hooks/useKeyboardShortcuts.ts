@@ -15,7 +15,8 @@ import {
     effectiveShortcuts,
     TerminalTemplate,
 } from '../../../shared/types'
-import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
+import { isMac } from '../utils/platform'
+import { CHORD_TIMEOUT_MS, keyFromCode, shortcutMatches } from '../../../shared/shortcutKeys'
 import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
 
 interface UseKeyboardShortcutsConfig {
@@ -24,12 +25,18 @@ interface UseKeyboardShortcutsConfig {
     activeSession: TerminalSession | null
     /** Every workspace, top to bottom as the sidebar draws it. */
     workspacesInSidebarOrder: Workspace[]
+    /** The workspace a session lives in, drawn in the folders or not (a hidden bot's home is listed in All sessions only). */
+    ownerOf?: (sessionId: string) => Workspace | undefined
+    /** The list ⌘[ ] walks a session in when the sidebar draws it outside its workspace's own list — a bot's row. */
+    sessionRowOf?: (sessionId: string) => Array<{ workspace: Workspace; session: TerminalSession }> | null
     splitLayout: SplitTerminalLayout | null
     activeSplitIndex: number
     settingsOpen: boolean
     fileSearchOpen: boolean
     /** A page tab (Map, Board, a plugin) covers the session area: the Chat behind it does not take Chat keys. */
     pageTabInFront?: boolean
+    /** Sends the page tab in front back behind the sessions. */
+    onHidePageTab?: () => void
     templates: TerminalTemplate[]  // Custom templates for chord shortcuts
     onSelectSession: (workspace: Workspace, session: TerminalSession) => void
     /** ⌘> / ⌘<: the next or previous tab in the tab row at the top (wraps round). */
@@ -77,56 +84,21 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
     return effectiveShortcuts(settings.keyboard?.shortcuts)
 }
 
-// Unshifted character for the physical keys bindings use. `e.key` reports what
-// the key types — '}' for Shift+], 'ㅅ' for T under a Korean input source — so a
-// binding stored as ']' or 't' would never match those presses on its own.
 const MEMO_ACTIONS: MemoShortcutAction[] = ['memoNewPage', 'memoPrevPage', 'memoNextPage', 'memoDeletePage', 'memoCopyPage']
 /** ⌥⌘ keys (fb-1205b) that AltGr would fire off macOS (it reports Ctrl+Alt and types `[` `]` `µ`): left to type, as the memo's. */
 const ALT_GRAPH_LEFT_ALONE = new Set<ShortcutAction>(['sessionHistoryBack', 'sessionHistoryForward', 'chatOnlyMine', 'chatHideAgents'])
 const TAB_ACTIONS: TabShortcutAction[] = ['toggleTabPin', 'closeTab', 'closeOtherTabs', 'closeTabsToRight', 'closeAllTabs']
 
-const PUNCTUATION_BY_CODE: Record<string, string> = {
-    BracketLeft: '[', BracketRight: ']', Backquote: '`', Comma: ',', Period: '.',
-    Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", Minus: '-', Equal: '=',
-}
+export { keyFromCode }
 
-export function keyFromCode(code: string): string | null {
-    const letter = /^Key([A-Z])$/.exec(code)
-    if (letter) return letter[1].toLowerCase()
-    const digit = /^Digit([0-9])$/.exec(code)
-    if (digit) return digit[1]
-    return PUNCTUATION_BY_CODE[code] ?? null
-}
-
-function matchShortcut(e: KeyboardEvent, binding: KeyBinding): boolean {
-    const wanted = binding.code.toLowerCase()
-    // e.key first: it is what custom bindings were recorded from.
-    const keyMatches = e.key.toLowerCase() === wanted || keyFromCode(e.code) === wanted
-    if (!keyMatches) return false
-
-    const needsMod = binding.modifiers.includes('mod')
-    const needsShift = binding.modifiers.includes('shift')
-    const needsAlt = binding.modifiers.includes('alt')
-
-    if (hasTerminalOnlyModifier(e)) return false
-    const hasMod = hasPrimaryModifier(e)
-    const hasShift = e.shiftKey
-    const hasAlt = e.altKey
-
-    if (needsMod !== hasMod) return false
-    if (needsShift !== hasShift) return false
-    if (needsAlt !== hasAlt) return false
-
-    return true
+export function matchShortcut(e: KeyboardEvent, binding: KeyBinding): boolean {
+    return shortcutMatches(e, binding, isMac)
 }
 
 /**
  * Centralized keyboard shortcut handler for the application.
  * Uses capture phase to intercept events before xterm.js consumes them.
  */
-// Chord mode timeout in milliseconds
-const CHORD_TIMEOUT_MS = 500
-
 /**
  * Keys a text box answers to with ⌘ (select all, copy, paste, cut, undo, the caret's line/word moves,
  * send). A binding on one of these stays the box's while the chat's message box has the caret.
@@ -170,11 +142,14 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         activeWorkspace,
         activeSession,
         workspacesInSidebarOrder,
+        ownerOf,
+        sessionRowOf,
         splitLayout,
         activeSplitIndex,
         settingsOpen,
         fileSearchOpen,
         pageTabInFront = false,
+        onHidePageTab,
         templates,
         onSelectSession,
         onStepTab,
@@ -227,26 +202,44 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
     }, [splitLayout, activeSplitIndex, onSetActiveSplitIndex])
 
     const navigateSession = useCallback((direction: 1 | -1) => {
-        // In split view, delegate to split pane navigation
+        // In split view, delegate to split pane navigation — under a page tab the page goes back first, then the panes
+        // step as usual once they are on screen (the layout stays)
         if (splitLayout && splitLayout.sessionIds.length > 0) {
+            if (pageTabInFront) {
+                onHidePageTab?.()
+                requestAnimationFrame(() => requestAnimationFrame(() => navigateSplitPane(direction)))
+                return
+            }
             navigateSplitPane(direction)
             return
         }
+        const currentSessionId = activeSession?.id ?? splitLayout?.sessionIds[activeSplitIndex] ?? null
 
         // Sidebar in All sessions: the row above or below on screen, not the workspace's own
         // order (dc11b60f). Off that view (folders, search results) the list is not registered.
         const visibleOrder = visibleAllSessionsOrder()
         if (visibleOrder) {
             // the Threads list (fb-1204 2a9e1ae0): a parent on screen with a thread beside it steps from that thread's row
-            const currentId = activeSession && visibleOrder.includes(activeSession.id) ? activeSession.id : selectedThreadRow() ?? activeSession?.id ?? null
+            const currentId = currentSessionId && visibleOrder.includes(currentSessionId) ? currentSessionId : selectedThreadRow() ?? currentSessionId
             const targetId = stepInOrder(visibleOrder, currentId, direction)
             // a thread row opens as its click does — the sessions passed in leave threads out
             if (targetId && openThreadRow(targetId)) return
-            const owner = targetId ? workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === targetId)) : undefined
+            const owner = targetId ? workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === targetId)) ?? ownerOf?.(targetId) : undefined
             const target = owner?.sessions.find(s => s.id === targetId)
             if (owner && target) {
                 holdOrderFor(target.id)
                 onSelectSession(owner, target)
+                return
+            }
+        }
+
+        // a bot's row (decision 0027): its own sessions first, then its home's — the order the row is drawn in
+        const row = currentSessionId ? sessionRowOf?.(currentSessionId) : null
+        if (row && row.length > 0) {
+            const targetId = stepInOrder(row.map(entry => entry.session.id), currentSessionId, direction)
+            const entry = row.find(candidate => candidate.session.id === targetId)
+            if (entry) {
+                onSelectSession(entry.workspace, entry.session)
                 return
             }
         }
@@ -257,15 +250,15 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         }
 
         const sessions = activeWorkspace.sessions
-        const currentIndex = activeSession
-            ? sessions.findIndex(s => s.id === activeSession.id)
+        const currentIndex = currentSessionId
+            ? sessions.findIndex(s => s.id === currentSessionId)
             : -1
         const nextIndex = currentIndex < 0
             ? 0
             : (currentIndex + direction + sessions.length) % sessions.length
         console.log(`[Shortcuts] navigateTab: ${currentIndex} → ${nextIndex} (${sessions[nextIndex]?.name})`)
         onSelectSession(activeWorkspace, sessions[nextIndex])
-    }, [activeWorkspace, activeSession, splitLayout, workspacesInSidebarOrder, onSelectSession, navigateSplitPane])
+    }, [activeWorkspace, activeSession, splitLayout, activeSplitIndex, pageTabInFront, onHidePageTab, workspacesInSidebarOrder, ownerOf, sessionRowOf, onSelectSession, navigateSplitPane])
 
     const navigateWorkspace = useCallback((direction: 1 | -1) => {
         const workspacesWithSessions = workspacesInSidebarOrder.filter(w => w.sessions.length > 0)
@@ -323,7 +316,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             }
             if (splitLayout && splitLayout.sessionIds.length > 0) {
                 const sessionId = splitLayout.sessionIds[activeSplitIndex]
-                const owner = workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === sessionId))
+                const owner = workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === sessionId)) ?? (sessionId ? ownerOf?.(sessionId) : undefined)
                 if (owner && sessionId) {
                     onCloseSession(owner.id, sessionId)
                 }
@@ -605,8 +598,12 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
 
         // Use capture phase so we intercept before xterm.js handles the event
         window.addEventListener('keydown', handleKeyDown, true)
+        const stopFrameShortcuts = window.api.onPluginFrameShortcut((press) => {
+            handleKeyDown(new KeyboardEvent('keydown', { ...press, cancelable: true }))
+        })
         return () => {
             window.removeEventListener('keydown', handleKeyDown, true)
+            stopFrameShortcuts()
             // Cleanup chord mode timer on unmount
             if (chordModeRef.current.timer) {
                 clearTimeout(chordModeRef.current.timer)
@@ -622,6 +619,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         splitLayout,
         activeSplitIndex,
         workspacesInSidebarOrder,
+        ownerOf,
         templates,
         navigateSession,
         navigateWorkspace,

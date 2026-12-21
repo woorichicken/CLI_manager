@@ -1,0 +1,17 @@
+❯ Use the AskUserQuestion tool right now to ask me two questions in one call (header "회신 방향" with 2 options, header
+  "직접 수정" with 2 options, each option with a short description). The first question text must be long, about 3
+  lines. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  회신 방향 ✔   직접 수정   Submit
+
+  │ 답변 과정에서 파일이나 코드를 직접 수정해도 되는지 정해 주세요.
+  │ 직접 수정은 작업 폴더의 파일을 바로 바꾸는 것이라 되돌리기 번거로울 수 있습니다.
+  │ 수정 없이 제안만 받고 싶으면 '제안만'을 고르시면 됩니다.
+  ❯ 1. 제안만 (추천)
+       파일은 건드리지 않고 수정안만 보여 줍니다.
+    2. 직접 수정 허용
+       필요한 파일을 바로 수정하고 변경 내용을 보고합니다.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

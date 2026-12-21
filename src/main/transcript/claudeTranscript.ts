@@ -425,6 +425,8 @@ export interface TranscriptEntry {
   parentUuid?: string | null;
   isMeta?: boolean;
   isCompactSummary?: boolean;
+  /** Claude Code 2.1.330+: an assistant entry of its own when the turn ended on an API error (its words are the error) */
+  isApiErrorMessage?: boolean;
   origin?: unknown;
   permissionMode?: unknown;
   /** "sdk" (with an `sdk-…` entrypoint): a program sent the prompt through Claude Code's SDK, not a person at its prompt */
@@ -769,7 +771,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         if (typeof block !== "object" || block === null) continue;
         const b = block as { type?: string; text?: unknown; thinking?: unknown; name?: unknown; input?: unknown };
         if (b.type === "text" && typeof b.text === "string" && b.text.length > 0) {
-          turn.parts.push({ kind: "text", text: b.text, ...(state.completed ? { phase: "final_answer" as const } : {}) });
+          turn.parts.push({ kind: "text", text: b.text, ...(state.completed ? { phase: "final_answer" as const } : {}), ...(entry.isApiErrorMessage === true ? { error: true as const } : {}) });
         } else if (b.type === "thinking") {
           const thinking = typeof b.thinking === "string" ? b.thinking : typeof b.text === "string" ? b.text : "";
           // the terminal prints an "updates" entry's thinking as narration between the tools, so it

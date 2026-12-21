@@ -77,7 +77,7 @@ test.describe('T32 units', () => {
 
     test('leaves ordinary terminal text alone and hides the account folder', () => {
         const plain = ['Running 12 tests using 1 worker', "git commit -m 'basic usage'", '↓ 1.2k tokens · esc to interrupt']
-        expect(maskSecretLines(plain)).toEqual({ lines: plain, masked: 0 })
+        expect(maskSecretLines(plain)).toEqual({ lines: plain, masked: 0, joined: [1, 1, 1] })
         const { lines } = maskSecretLines(
             ['tester@mac ~/repo % ls /Users/tester/repo', 'testers wrote this'],
             { homeDir: '/Users/tester', username: 'tester' }

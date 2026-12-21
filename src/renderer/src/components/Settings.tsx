@@ -3,14 +3,16 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
-import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server } from 'lucide-react'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown } from '../../../shared/types'
+import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
 import { v4 as uuidv4 } from 'uuid'
 import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
+import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { BotsFolderSetting } from './BotsFolderSetting'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
@@ -21,11 +23,16 @@ import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
 import { StatusCommandSetting } from './StatusCommandSetting'
 import { SessionStatusOptions } from './SessionStatusOptions'
 import { HeaderButtonsSetting } from './HeaderButtonsSetting'
+import { GuideSettings } from './GuideSettings'
+import { requestAppPageTab } from '../hooks/usePluginTabs'
+import { requestSidebarBots } from '../utils/sidebarViewRequest'
+import { SidebarBotsSetting } from './SidebarBotsSetting'
 import { SettingsCategoryList, revealSetting } from './SettingsCategoryList'
 import type { SettingsCategory } from './settingsIndex'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { TemplateLogoField } from './TemplateLogoField'
 import { useModalKeyboard } from '../hooks/useModalKeyboard'
+import { useLocalClaudeAccountDraft } from '../hooks/useLocalClaudeAccountDraft'
 
 type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'ready' | 'error'
 
@@ -49,6 +56,11 @@ interface SettingsProps {
 /** How long the search keeps looking for a found setting's title while its tab draws (some load their parts). */
 const REVEAL_TRIES = 20
 const REVEAL_TRY_MS = 50
+
+/** The settings as a person edits them: `github` is filled in by the git check that runs as Settings opens, not by them. */
+function comparableSettings(value: UserSettings): string {
+    return JSON.stringify({ ...value, github: undefined })
+}
 
 export function Settings({ isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab }: SettingsProps) {
     /** What was loaded on open, to tell whether «Open in a tab» may close the window without dropping an edit. */
@@ -81,6 +93,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     const [templates, setTemplates] = useState<TerminalTemplate[]>([])
     const [editingTemplate, setEditingTemplate] = useState<TerminalTemplate | null>(null)
     const [activeCategory, setActiveCategory] = useState<SettingsCategory>(initialCategory)
+    const claudeAccount = useLocalClaudeAccountDraft(isOpen)
     /** the setting the search opened (74c893e6): its tab scrolls to it once drawn */
     const [revealTitle, setRevealTitle] = useState<{ title: string; at: number } | null>(null)
     const contentRef = useRef<HTMLDivElement>(null)
@@ -132,7 +145,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                     }
 
                     setSettings(cleanedSettings)
-                    loadedRef.current.settings = JSON.stringify(cleanedSettings)
+                    loadedRef.current.settings = comparableSettings(cleanedSettings)
                     // Check if current shell is a custom path
                     setIsCustomShell(!standardShells.includes(loadedSettings.defaultShell))
                     // Check if current editor is custom
@@ -228,15 +241,55 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         window.api.installUpdate()
     }
 
+    // what the window holds right now, also between the awaits of Save — an API change can land while it saves
+    const settingsNowRef = useRef(settings)
+    settingsNowRef.current = settings
+    const loopNowRef = useRef(loopConfig)
+    loopNowRef.current = loopConfig
+
     const handleSave = async () => {
-        await window.api.saveSettings(settings)
+        if (claudeAccount.changed && !claudeAccount.nameOk) {
+            void claudeAccount.save()
+            setActiveCategory('agents')
+            claudeAccount.reveal()
+            return
+        }
+        // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
+        await window.api.saveSettings({ ...settings, loopDetection: loopConfig })
         await window.api.saveTemplates(templates)
-        await window.api.setLoopConfig(loopConfig).catch(() => {
+        await window.api.setLoopConfig(loopNowRef.current).catch(() => {
             // Ignore errors saving loop config
         })
-        onSave?.(settings)
+        onSave?.({ ...settingsNowRef.current, loopDetection: loopNowRef.current })
+        if (!(await claudeAccount.save())) {
+            setActiveCategory('agents')
+            claudeAccount.reveal()
+            return
+        }
         onClose()
     }
+
+    // The Control API changed settings while this window is open: take in what it changed, keep the person's other edits.
+    useEffect(() => {
+        if (!isOpen) return
+        return window.api.onSettingsChanged?.(({ changed, settings: saved, previous }) => {
+            const loaded = loadedRef.current.settings ? (JSON.parse(loadedRef.current.settings) as UserSettings) : undefined
+            const next = withChangedSettings(settingsNowRef.current, saved, changed, previous ?? {})
+            settingsNowRef.current = next
+            setSettings(next)
+            if (loaded) loadedRef.current.settings = comparableSettings(withChangedSettings(loaded, saved, changed))
+            if (changed.includes('defaultShell')) setIsCustomShell(!standardShells.includes(next.defaultShell))
+            if (changed.includes('defaultEditor')) setIsCustomEditor(next.defaultEditor === 'custom')
+            if (changed.includes('customEditorPath')) setCustomEditorPath(next.customEditorPath ?? '')
+            if (changed.includes('loopDetection')) {
+                const savedLoop = { ...DEFAULT_LOOP_DETECTION, ...(saved.loopDetection ?? {}) }
+                const loop = mergeChangedFields(loopNowRef.current, savedLoop, previous?.loopDetection)
+                loopNowRef.current = loop
+                setLoopConfig(loop)
+                loadedRef.current.loop = JSON.stringify(savedLoop)
+            }
+        })
+    }, [isOpen])
 
     const handleAddTemplate = async () => {
         const newTemplate: TerminalTemplate = {
@@ -350,7 +403,23 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                 // { id: 'developer', label: 'Developer', icon: <Bug size={16} /> },
             ],
         },
+        {
+            label: 'Help',
+            items: [
+                { id: 'guide', label: 'Guide', icon: <BookOpen size={16} /> },
+            ],
+        },
     ]
+
+    /** Settings was edited since it opened: closing it for a tab would drop the edit, so the tab opens behind it. */
+    const editedSinceOpen = (): boolean => {
+        const loaded = loadedRef.current
+        return (loaded.settings !== undefined && loaded.settings !== comparableSettings(settings))
+            || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
+            || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
+            || claudeAccount.changed
+    }
+    const OPENED_BEHIND = 'Opened in a tab. Save or Cancel your other changes to see it.'
 
     return (
         <div ref={layerRef} className="contents" data-settings-layer>
@@ -362,6 +431,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                         <h2 className="text-lg font-semibold text-white">Settings</h2>
                         <button
                             onClick={onClose}
+                            title="Close Settings"
+                            aria-label="Close Settings"
+                            data-testid="settings-close"
                             className="p-1 hover:bg-white/10 rounded transition-colors"
                         >
                             <X size={18} className="text-gray-400" />
@@ -740,6 +812,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </button>
                                             </div>
 
+                                            <SidebarBotsSetting settings={settings} setSettings={setSettings} />
+
                                             {/* Playground toggle */}
                                             <div className="flex items-center justify-between">
                                                 <div>
@@ -753,16 +827,16 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     data-testid="settings-show-playground"
                                                     onClick={() => setSettings(prev => ({
                                                         ...prev,
-                                                        showPlayground: !(prev.showPlayground ?? true)
+                                                        showPlayground: !playgroundShown(prev)
                                                     }))}
                                                     className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.showPlayground ?? true)
+                                                        playgroundShown(settings)
                                                             ? 'bg-emerald-600'
                                                             : 'bg-white/20'
                                                     }`}
                                                 >
                                                     <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showPlayground ?? true)
+                                                        playgroundShown(settings)
                                                             ? 'translate-x-6'
                                                             : 'translate-x-1'
                                                     }`} />
@@ -1360,6 +1434,13 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'agents' && (
                                 <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
+                            {activeCategory === 'agents' && <LocalClaudeAccountSetting draft={claudeAccount} />}
+                            {activeCategory === 'agents' && (
+                                <BotsFolderSetting
+                                    value={settings.botsFolder}
+                                    onChange={(botsFolder) => setSettings(prev => ({ ...prev, botsFolder }))}
+                                />
+                            )}
                             {activeCategory === 'agents' && (
                                 <AgentIntegrationSettings
                                     hooks={settings.agentHooks}
@@ -1538,17 +1619,30 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                 <PluginSettings
                                     onOpenAsTab={onOpenPluginsTab ? () => {
                                         onOpenPluginsTab()
-                                        const loaded = loadedRef.current
-                                        const edited = (loaded.settings !== undefined && loaded.settings !== JSON.stringify(settings))
-                                            || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
-                                            || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
                                         // an unsaved edit elsewhere in Settings stays: the tab opens behind, Save or Cancel shows it
-                                        if (edited) return 'Opened in a tab. Save or Cancel your other changes to see it.'
+                                        if (editedSinceOpen()) return OPENED_BEHIND
                                         onClose()
                                     } : undefined}
                                 />
                             )}
                             {activeCategory === 'remote-hosts' && <RemoteHostsSettings />}
+
+                            {activeCategory === 'guide' && (
+                                <GuideSettings
+                                    shortcuts={effectiveShortcuts(settings.keyboard?.shortcuts)}
+                                    onOpenKeyboard={() => setActiveCategory('keyboard')}
+                                    onShow={(item) => {
+                                        if (item.place.kind === 'settings') {
+                                            setActiveCategory(item.place.tab)
+                                            return
+                                        }
+                                        if (item.place.kind === 'sidebar') requestSidebarBots()
+                                        else requestAppPageTab(item.place.tabId, item.place.tabName)
+                                        if (editedSinceOpen()) return OPENED_BEHIND
+                                        onClose()
+                                    }}
+                                />
+                            )}
 
                             {activeCategory === 'phone' && (
                                 <PhoneSettings
@@ -2312,30 +2406,32 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
                             <div>
                                 <label className="block text-xs text-gray-400 mb-1">Open in</label>
-                                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Open in" data-testid="template-open-in">
-                                    {(['terminal', 'chat'] as const).map(view => (
-                                        <button
-                                            key={view}
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={(editingTemplate.openIn ?? 'terminal') === view}
-                                            data-testid={`template-open-in-${view}`}
-                                            onClick={() => {
-                                                // Terminal is the default: only Chat is stored, so older templates save as before.
-                                                const { openIn: _dropped, ...rest } = editingTemplate
-                                                setEditingTemplate(view === 'chat' ? { ...rest, openIn: 'chat' } : rest)
-                                            }}
-                                            className={`px-3 py-2 rounded border text-sm transition-colors ${(editingTemplate.openIn ?? 'terminal') === view
-                                                    ? 'border-blue-500 bg-blue-500/20 text-blue-300'
-                                                    : 'border-white/10 bg-black/30 text-gray-400 hover:border-white/20'
-                                                }`}
-                                        >
-                                            {view === 'chat' ? 'Chat' : 'Terminal'}
-                                        </button>
-                                    ))}
+                                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Open in" data-testid="template-open-in">
+                                    {(['default', 'chat', 'terminal'] as const).map(view => {
+                                        const checked = (editingTemplate.openIn ?? 'default') === view
+                                        return (
+                                            <button
+                                                key={view}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={checked}
+                                                data-testid={`template-open-in-${view}`}
+                                                onClick={() => {
+                                                    const { openIn: _dropped, ...rest } = editingTemplate
+                                                    setEditingTemplate(view === 'default' ? rest : { ...rest, openIn: view })
+                                                }}
+                                                className={`px-3 py-2 rounded border text-sm transition-colors ${checked
+                                                        ? 'border-blue-500 bg-blue-500/20 text-blue-300'
+                                                        : 'border-white/10 bg-black/30 text-gray-400 hover:border-white/20'
+                                                    }`}
+                                            >
+                                                {view === 'default' ? 'Default' : view === 'chat' ? 'Chat' : 'Terminal'}
+                                            </button>
+                                        )
+                                    })}
                                 </div>
                                 <p className="text-xs text-gray-500 mt-1">
-                                    How a new session from this template first shows. Sessions that already exist keep their view. Applies to templates that start Claude Code or Codex.
+                                    How a new session from this template first shows. Default follows Settings › Chat «Open new sessions in». Sessions that already exist keep their view. Applies to templates that start Claude Code or Codex.
                                 </p>
                             </div>
 

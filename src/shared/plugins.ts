@@ -39,6 +39,43 @@ export const PLUGIN_RESTART_WINDOW_MS = 60_000
 export const PLUGIN_MENTIONS_MAX = 8
 export const PLUGIN_MENTION_TEXT_MAX = 300
 
+export const PLUGIN_MENTION_DEFAULT_TRIGGER = '@'
+
+/**
+ * Characters a plugin may open its own Chat menu with (`"mentions": { "trigger": "&" }`). Each one is free in every agent
+ * the Chat drives, at the start of a message and after a space. Measured 2026-12-19: Claude Code 2.1.353 (docs
+ * «Quick commands»: `/` `!` `@` `:` `?`), Codex 0.178.0 (`/` `@` `$` `!` `?`), agy 1.6.1 (`/` `@` `!` `?`).
+ */
+export const PLUGIN_MENTION_TRIGGERS = ['&', '%', '+', '=', '^', ';', '|'] as const
+
+/** Why a character cannot open a plugin's menu: what the app or an agent already does with it. */
+export const PLUGIN_MENTION_TAKEN: Readonly<Record<string, string>> = {
+    '/': 'commands and skills in Claude Code, Codex and agy',
+    '!': 'shell mode in Claude Code, Codex and agy',
+    '?': 'the shortcut help in Claude Code, Codex and agy',
+    $: 'Codex skills',
+    ':': 'emoji shortcodes in Claude Code',
+    '#': 'pull request numbers and Markdown headings',
+    '~': 'home folder paths',
+    '.': 'relative paths',
+    '-': 'list items and command options',
+    '*': 'Markdown lists and emphasis',
+    '>': 'Markdown quotes',
+    '`': 'code',
+    '"': 'quotes',
+    "'": 'quotes',
+    '\\': 'escapes'
+}
+
+/** The manifest's error for a `mentions.trigger` that cannot be used, or null when it can. `@` is the app's own menu. */
+export function pluginMentionTriggerError(value: unknown): string | null {
+    const allowed = `Use one of ${PLUGIN_MENTION_TRIGGERS.join(' ')}, or leave "trigger" out for the @ menu`
+    if (typeof value !== 'string' || [...value].length !== 1) return `"mentions.trigger" must be one character. ${allowed}`
+    if (value === PLUGIN_MENTION_DEFAULT_TRIGGER || (PLUGIN_MENTION_TRIGGERS as readonly string[]).includes(value)) return null
+    const taken = PLUGIN_MENTION_TAKEN[value]
+    return taken ? `"mentions.trigger" "${value}" is taken: ${taken}. ${allowed}` : `"mentions.trigger" "${value}" is not one the app opens a menu for. ${allowed}`
+}
+
 export interface PluginManifest {
     id: string
     name: string
@@ -50,8 +87,8 @@ export interface PluginManifest {
     server: string | null
     /** relative path of the panel's page and its title, or null */
     panel: { title: string; entry: string } | null
-    /** a group in the Chat `@` menu, answered by the server's `mentions.search` */
-    mentions: { title: string } | null
+    /** a group in the Chat menu its `trigger` opens (`@` when the manifest names none), answered by the server's `mentions.search` */
+    mentions: { title: string; trigger: string } | null
     /** origins the plugin says its data goes to (shown before install; the panel's `connect-src`) */
     network: string[]
     feedback: boolean | null
@@ -97,7 +134,7 @@ export interface PluginStatus {
     /** the last lines the server printed (stderr, non-JSON stdout) and panel errors (`[panel]`) */
     log: string[]
     panel: { title: string } | null
-    mentions: { title: string } | null
+    mentions: { title: string; trigger: string } | null
     network: string[]
     feedback: { enabled: boolean; open: number }
 }
@@ -217,6 +254,12 @@ export type PluginPreviewResult =
     | { status: 'refused'; message: string }
 
 export type PluginActionResult = { status: 'ok' } | { status: 'refused'; message: string }
+
+/** An agent's install request: the person's approval dialog is open (`ok`), or why it is not. */
+export type PluginInstallRequestResult =
+    | { status: 'ok'; preview: PluginInstallPreview }
+    | { status: 'refused'; message: string }
+    | { status: 'no_window'; message: string }
 
 export type PluginPanelOpenResult = { status: 'ok'; url: string; title: string } | { status: 'refused'; message: string }
 

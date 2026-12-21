@@ -86,6 +86,13 @@ function isCommandChoice(choice: MenuChoice): choice is ChatCommand {
     return typeof choice !== 'string' && !isSessionMention(choice) && !isPluginChoice(choice)
 }
 
+function menuChoiceKey(choice: MenuChoice): string {
+    if (isSessionMention(choice)) return `session:${choice.id}`
+    if (isPluginChoice(choice)) return `plugin:${choice.plugin}:${choice.item.id}`
+    if (isCommandChoice(choice)) return `${choice.trigger ?? '/'}${choice.name}`
+    return choice as string
+}
+
 export interface ComposerHandle {
     focus(): void
     addFiles(files: File[]): void
@@ -111,6 +118,8 @@ export interface ComposerProps {
     promptOptions: number[] | null
     /** a number was typed for the card and waits for Enter (confirm) or Esc */
     pendingPick: boolean
+    /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
+    onTypedAnswer?: (text: string) => Promise<string | null>
     onPick(number: number): void
     onConfirmPick(): void
     onCancelPick(): void
@@ -127,6 +136,8 @@ export interface ComposerProps {
     placeholder?: string
     onSend(text: string, options?: ChatSendOptions): Promise<ChatSendResult>
     onInterrupt(): Promise<string | null>
+    /** a refusal that the terminal explains (no_input_line) offers it */
+    onOpenTerminal?: () => void
     /** the row under the box (model, context, plan) */
     status?: ReactNode
     /** Claude's dim next-prompt suggestion (ConversationSnapshot.suggestion): shown while the box is empty */
@@ -149,7 +160,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => readDraft(sessionId))
@@ -166,7 +177,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true } | null>(null)
+    const queueSeen = useRef(false)
+    useEffect(() => {
+        if (!notice?.queued) return
+        if (!working || (queuedCount === 0 && queueSeen.current)) setNotice(null)
+        else if (queuedCount > 0) queueSeen.current = true
+    }, [notice, queuedCount, working])
     /** a send refused for text left in the terminal's input box, which main can clear (C-1) */
     const [busyDraft, setBusyDraft] = useState<string | null>(null)
     const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -178,8 +195,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const [files, setFiles] = useState<string[]>([])
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
-    const [pluginMentions, setPluginMentions] = useState<{ query: string; groups: PluginMentionGroup[] }>({ query: '', groups: [] })
-    const [menuIndex, setMenuIndex] = useState(0)
+    const [pluginMentions, setPluginMentions] = useState<{ char: string; query: string; groups: PluginMentionGroup[] }>({ char: '@', query: '', groups: [] })
+    const [pluginChars, setPluginChars] = useState<string[]>([])
+    const [menuPick, setMenuPick] = useState<{ scope: string; key: string } | null>(null)
     const [menuDismissed, setMenuDismissed] = useState(false)
     const [dragging, setDragging] = useState(false)
     const box = useRef<HTMLTextAreaElement>(null)
@@ -203,6 +221,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (touch || !autoFocus) return
         const timer = window.setTimeout(() => {
             const active = document.activeElement
+            const selection = document.getSelection()
+            if (selection && !selection.isCollapsed && box.current?.closest('.chat-view')?.contains(selection.anchorNode)) return
             const terminal = active?.closest?.(`[data-session-id="${CSS.escape(sessionId)}"]`)
             if (!active || active === document.body || (terminal && active.closest('.xterm'))) box.current?.focus()
         }, FOCUS_DELAY_MS)
@@ -217,6 +237,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setText(next)
         setCaret(next.length)
         setMenuDismissed(true)
+        setMenuPick(null)
     })
     useEffect(() => onDraftReplaced(sessionId, hearDraft), [sessionId, hearDraft])
 
@@ -231,17 +252,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         element.style.overflowY = element.scrollHeight > max ? 'auto' : 'hidden'
     }, [text])
 
+    const pendingCaret = useRef<{ text: string; caret: number } | null>(null)
+    const [caretRequest, setCaretRequest] = useState(0)
+    useLayoutEffect(() => {
+        const pending = pendingCaret.current
+        pendingCaret.current = null
+        const element = box.current
+        if (!pending || !element || element.value !== pending.text.replace(/\r\n?/g, '\n')) return
+        element.focus()
+        element.setSelectionRange(pending.caret, pending.caret)
+    }, [caretRequest])
+
     const setDraft = useCallback(
         (next: string, nextCaret?: number) => {
             setText(next)
             saveDraft(sessionId, next, hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
+                setMenuPick(null)
                 setCaret(nextCaret)
-                window.requestAnimationFrame(() => {
-                    box.current?.focus()
-                    box.current?.setSelectionRange(nextCaret, nextCaret)
-                })
+                pendingCaret.current = { text: next, caret: nextCaret }
+                setCaretRequest((count) => count + 1)
             }
         },
         [sessionId]
@@ -343,7 +374,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     )
 
     // ---- completion menu -------------------------------------------------------------------
-    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex, builtinsAtStartOnly)
+    useEffect(() => {
+        if (!transport.listPluginTriggers) return
+        let live = true
+        const load = (): void => {
+            void transport
+                .listPluginTriggers!()
+                .then((chars) => live && setPluginChars((old) => (old.join('') === chars.join('') ? old : chars)))
+                .catch(() => live && setPluginChars([]))
+        }
+        load()
+        const stop = transport.onPluginTriggersChanged?.(load)
+        return () => {
+            live = false
+            stop?.()
+        }
+    }, [transport])
+    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex, builtinsAtStartOnly, pluginChars)
     // the menu needs the list, and so does telling which words in the draft are commands
     // once each: a list saved with the same phrase twice draws one chip (the chip is keyed by its text)
     const quickReplies = [...new Set((preferences.quickReplies ?? DEFAULT_QUICK_REPLIES).filter((reply) => reply.trim()))]
@@ -405,26 +452,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }, [fileQuery, sessionId, transport])
 
     // plugins' groups (decision 0016): asked after a short pause, each plugin cut off by main if it is slow
+    const pluginChar = trigger?.kind === 'plugin' ? trigger.char : trigger?.kind === 'file' ? '@' : null
+    const pluginQuery = trigger?.kind === 'plugin' || trigger?.kind === 'file' ? trigger.query : null
     useEffect(() => {
-        if (fileQuery === null || !transport.listPluginMentions) return
+        if (pluginChar === null || pluginQuery === null || !transport.listPluginMentions) return
         let live = true
         const timer = window.setTimeout(() => {
             void transport
-                .listPluginMentions!(sessionId, fileQuery)
-                .then((groups) => live && setPluginMentions({ query: fileQuery, groups }))
-                .catch(() => live && setPluginMentions({ query: fileQuery, groups: [] }))
+                .listPluginMentions!(sessionId, pluginQuery, pluginChar)
+                .then((groups) => live && setPluginMentions({ char: pluginChar, query: pluginQuery, groups }))
+                .catch(() => live && setPluginMentions({ char: pluginChar, query: pluginQuery, groups: [] }))
         }, FILE_SEARCH_DELAY_MS)
         return () => {
             live = false
             window.clearTimeout(timer)
         }
-    }, [fileQuery, sessionId, transport])
+    }, [pluginChar, pluginQuery, sessionId, transport])
 
     const usage = useMemo(readUsage, [trigger?.kind])
     const commandChoices = trigger?.kind === 'slash' && commands ? rankCommands(commands, trigger, usage) : []
     const shownSessions = trigger?.kind === 'file' && sessionMentions.query === trigger.query ? sessionMentions.rows : []
-    const shownPlugins = trigger?.kind === 'file' && pluginMentions.query === trigger.query ? pluginChoices(pluginMentions.groups) : []
-    const choices: MenuChoice[] = trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : []
+    const shownPlugins = pluginChar !== null && pluginMentions.char === pluginChar && pluginMentions.query === pluginQuery ? pluginChoices(pluginMentions.groups) : []
+    const choices: MenuChoice[] =
+        trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : trigger?.kind === 'plugin' ? shownPlugins : []
     // Only the command reads light blue, wherever it stands (85259f8e · 1fcd9008 · e833d0b9), and a session picked
     // with `@` (a9ed0f1c). A textarea has one colour, so its words go transparent and a copy underneath paints them.
     const pieces = useMemo(
@@ -436,8 +486,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (backdrop.current && box.current) backdrop.current.scrollTop = box.current.scrollTop
     })
     const menuOpen = trigger !== null && choices.length > 0
-    const selected = Math.min(menuIndex, Math.max(0, choices.length - 1))
-    useEffect(() => setMenuIndex(0), [trigger?.kind, trigger?.query])
+    const menuScope = trigger ? `${trigger.kind}:${trigger.query}` : ''
+    const pickedAt = menuPick && menuPick.scope === menuScope ? choices.findIndex((choice) => menuChoiceKey(choice) === menuPick.key) : -1
+    const selected = Math.max(0, pickedAt)
+    const highlight = (choice: MenuChoice | undefined): void => {
+        if (choice !== undefined) setMenuPick({ scope: menuScope, key: menuChoiceKey(choice) })
+    }
     useEffect(() => {
         if (menuOpen) document.getElementById(`chat-menu-${sessionId}-${selected}`)?.scrollIntoView({ block: 'nearest' })
     }, [menuOpen, selected, sessionId])
@@ -508,7 +562,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setSending((count) => count - 1)
         if (result.status === 'rejected') {
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)
-            else setNotice({ tone: 'error', text: result.message })
+            else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })
             if (taken && textRef.current === '' && attachmentsRef.current.length === 0) {
                 dictation.restore(dictated)
                 setDraft(taken.text, taken.text.length)
@@ -523,7 +577,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         dictation.sent(dictated, taken?.text ?? outgoing)
-        if (result.status === 'queued') setNotice({ tone: 'info', text: `${agentName} is working — it gets this when the turn ends.` })
+        if (result.status === 'sent' && result.notice) setNotice({ tone: 'error', text: result.notice })
+        if (result.status === 'queued') {
+            queueSeen.current = false
+            setNotice({ tone: 'info', text: `${agentName} is working — it gets this when the turn ends.`, queued: true })
+        }
     }
 
     /** one quick reply at a time: taps on any chip wait until the Mac has answered the first */
@@ -563,7 +621,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault()
                 const step = event.key === 'ArrowDown' ? 1 : -1
-                setMenuIndex((selected + step + choices.length) % choices.length)
+                highlight(choices[(selected + step + choices.length) % choices.length])
                 return
             }
             if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
@@ -576,6 +634,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 event.preventDefault()
                 event.stopPropagation()
                 setMenuDismissed(true)
+                setMenuPick(null)
                 return
             }
         }
@@ -655,6 +714,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setDraft('')
                 return
             }
+            if (onTypedAnswer && text.trim()) {
+                const typed = text
+                void onTypedAnswer(typed).then((refused) => {
+                    if (refused) setNotice({ tone: 'error', text: refused })
+                    else setDraft('')
+                })
+                return
+            }
             setNotice({ tone: 'error', text: 'Answer the question above first — click an option or type its number.' })
             return
         }
@@ -696,7 +763,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         : promptOptions
           ? // short: the longer words broke onto a second line the one-row box cuts off at 390
             touch
-              ? 'Type a number, or tap above'
+              ? onTypedAnswer
+                ? 'Tap an option, or type your answer'
+                : 'Type a number, or tap above'
               : 'Type a number, or click above'
           : messagePlaceholder ?? (touch
             ? `Message ${agentName}`
@@ -755,10 +824,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             {notice && (
                 <p className={`chat-composer-note${notice.tone === 'error' ? ' is-error' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="chat-composer-note">
                     {notice.tone === 'error' && <AlertTriangle size={12} aria-hidden="true" />} {notice.text}
+                    {notice.openTerminal && onOpenTerminal && (
+                        <>
+                            {' '}
+                            <button type="button" className="chat-link-button" data-testid="chat-composer-open-terminal" onClick={onOpenTerminal}>
+                                Open Terminal
+                            </button>
+                        </>
+                    )}
                 </p>
             )}
             {menuOpen && trigger && (
-                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : 'Sessions, plugins and files'} data-testid="chat-complete">
+                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : trigger.kind === 'plugin' ? 'Plugins' : 'Sessions, plugins and files'} data-testid="chat-complete">
                     {trigger.kind === 'slash' && commandNotice && (
                         <div className="chat-complete-group" role="note" data-testid="chat-complete-notice">
                             {commandNotice}
@@ -776,7 +853,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         const plugin = isPluginChoice(choice) ? choice : null
                         return (
                             <Fragment
-                                key={isSessionMention(choice) ? `session:${choice.id}` : plugin ? `plugin:${plugin.plugin}:${plugin.item.id}` : isCommandChoice(choice) ? `${choice.trigger ?? '/'}${choice.name}` : (choice as string)}
+                                key={menuChoiceKey(choice)}
                             >
                                 {groupTitle && (
                                     <div className="chat-complete-group" data-testid="chat-complete-group">
@@ -794,7 +871,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                     {...(isSessionMention(choice) ? { 'data-session-mention': choice.id } : {})}
                                     {...(plugin ? { 'data-plugin-mention': plugin.plugin } : {})}
                                     onMouseDown={(event) => event.preventDefault()}
-                                    onMouseEnter={() => setMenuIndex(index)}
+                                    onMouseEnter={() => highlight(choice)}
                                     onClick={() => choose(choice)}
                                 >
                                     {isSessionMention(choice) ? (
@@ -887,6 +964,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         onChange={(event) => {
                             setDraft(event.target.value)
                             setCaret(event.target.selectionStart)
+                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly, pluginChars)) setMenuPick(null)
                             if (notice?.tone === 'error') setNotice(null)
                         }}
                         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}

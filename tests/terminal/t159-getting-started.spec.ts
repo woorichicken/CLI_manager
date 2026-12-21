@@ -367,7 +367,8 @@ test.describe('T159 Getting started', () => {
         ctx = await launchAppWithWorkspaces(
             [{ id: 'p', name: 'proj', path: sandbox.project, sessions: [] }],
             {
-                settings: { controlApi: { enabled: false, port: 0, aiFolderName: 'AI Work' } },
+                // the Playground on (off unless turned on since 2026-12-18): its switch is the unrelated setting saved below
+                settings: { controlApi: { enabled: false, port: 0, aiFolderName: 'AI Work' }, showPlayground: true },
                 env: {
                     HOME: sandbox.home,
                     CLIMANAGER_HOME: sandbox.climanagerHome,

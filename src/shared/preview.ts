@@ -6,6 +6,9 @@
 /** View ▾ rows that open an app tab (Board, Map — 12-02). */
 export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map'])
 
+/** The sidebar's own sections (Bots — 12-18, decision 0027): the mark sits on the section's heading. */
+export const PREVIEW_SIDEBAR_SECTIONS: ReadonlySet<string> = new Set(['bots'])
+
 /** The folder + menu's built-in agent rows (Antigravity 11-25, OpenCode 11-27). */
 export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
 
@@ -13,4 +16,4 @@ export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
 export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins'])
 
 /** Settings rows (Settings › Terminal «Keep Sessions Across Restarts» — the terminal daemon, 0023, 12-06). */
-export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts'])
+export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts', 'phoneMacOrder'])

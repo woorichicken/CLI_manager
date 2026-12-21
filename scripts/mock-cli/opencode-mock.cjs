@@ -11,6 +11,9 @@
  *   OPENCODE_MOCK_VERSION   2 for the v2 storage and screen (defaults to v1)
  *   OPENCODE_MOCK_ID        the id a new session gets (default: random); written with the first prompt
  *   OPENCODE_MOCK_WORK_MS   how long a turn works with the progress bar (default 1500)
+ *   OPENCODE_MOCK_GIVE_BACK the next N prompts end without an answer 300ms after Enter and the words go back into
+ *                           the composer, as OpenCode 2.5.1 at its provider's limit (QA 12-17 e901c83a); printed
+ *                           as `GAVE BACK[n]`
  *
  * Prompts: anything → `ANSWER[n]: <prompt>` · ASK → its question panel (Enter prints `CHOSE: <label>`).
  * While a turn works the first Esc shows `esc again to interrupt`, the second interrupts (`interrupted`).
@@ -29,6 +32,8 @@ const V2 = process.env.OPENCODE_MOCK_VERSION === '2'
 const WORK_MS = Number(process.env.OPENCODE_MOCK_WORK_MS) || 1500
 // Enters swallowed while text is in the composer (a redraw eating the key): the text stays there
 let loseEnters = Number(process.env.OPENCODE_MOCK_LOSE_ENTERS) || 0
+let giveBacks = Number(process.env.OPENCODE_MOCK_GIVE_BACK) || 0
+let gaveBack = 0
 let sessionId = null
 for (let i = 0; i < args.length; i++) {
     if (args[i] === '--session' || args[i] === '-s') sessionId = args[i + 1]
@@ -168,6 +173,17 @@ function submit(text) {
     }
     working = true
     draw()
+    if (giveBacks > 0) {
+        giveBacks--
+        workTimer = setTimeout(() => {
+            working = false
+            workTimer = null
+            lines.push('', `     GAVE BACK[${++gaveBack}]: ${text}`)
+            if (!box) box = text
+            draw()
+        }, 300)
+        return
+    }
     workTimer = setTimeout(() => finish(text), WORK_MS)
 }
 

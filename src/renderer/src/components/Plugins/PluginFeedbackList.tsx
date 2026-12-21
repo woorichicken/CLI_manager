@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Copy, Plus, X } from 'lucide-react'
 import type { PluginFeedbackItem, PluginFeedbackStatus } from '../../../../shared/plugins'
 import { lastActivityWords } from '../../utils/sessionPeek'
+import { CopyNotice, useCopyWithNotice } from '../Sidebar/CopyNotice'
 import type { PluginFeedbackController } from './usePluginFeedback'
 
 const DELETE_CONFIRM_MS = 3_000
@@ -13,6 +14,13 @@ const STATUS: Record<PluginFeedbackStatus, { label: string; className: string }>
     done: { label: 'Done', className: 'bg-emerald-600/80 text-white' }
 }
 
+/** One note as an agent can be handed it: what was written, where it points, and the ids the API takes. */
+export function feedbackCopyText(item: Pick<PluginFeedbackItem, 'id' | 'pluginId' | 'text' | 'target'>): string {
+    return [item.text, item.target.selector ? `Selector: ${item.target.selector}` : null, `Plugin feedback: ${item.pluginId}/${item.id}`]
+        .filter((line): line is string => line !== null)
+        .join('\n')
+}
+
 export function PluginFeedbackList({ feedback, pluginId }: { feedback: PluginFeedbackController; pluginId: string }) {
     const [now, setNow] = useState(() => Date.now())
     useEffect(() => {
@@ -20,6 +28,7 @@ export function PluginFeedbackList({ feedback, pluginId }: { feedback: PluginFee
         return () => clearInterval(timer)
     }, [])
     const done = feedback.items.filter((item) => item.status === 'done').length
+    const { notice, copy } = useCopyWithNotice()
 
     return (
         <aside
@@ -65,17 +74,18 @@ export function PluginFeedbackList({ feedback, pluginId }: { feedback: PluginFee
             <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 flex flex-col gap-2">
                 {feedback.items.length === 0 && <p className="text-xs text-gray-400 py-4 text-center">Nothing yet — pick a spot in the panel and write one line.</p>}
                 {feedback.items.map((item) => (
-                    <FeedbackRow key={item.id} item={item} feedback={feedback} pluginId={pluginId} now={now} />
+                    <FeedbackRow key={item.id} item={item} feedback={feedback} pluginId={pluginId} now={now} onCopy={() => void copy(feedbackCopyText(item), 'feedback')} />
                 ))}
             </div>
             <div className="px-3 py-2 border-t border-white/10 text-[11px] leading-snug text-gray-400 shrink-0">
                 Kept on this Mac · agents read and mark Done with /v1/plugins/{pluginId}/feedback
             </div>
+            <CopyNotice notice={notice} />
         </aside>
     )
 }
 
-function FeedbackRow({ item, feedback, pluginId, now }: { item: PluginFeedbackItem; feedback: PluginFeedbackController; pluginId: string; now: number }) {
+function FeedbackRow({ item, feedback, pluginId, now, onCopy }: { item: PluginFeedbackItem; feedback: PluginFeedbackController; pluginId: string; now: number; onCopy: () => void }) {
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState(item.text)
     const [confirm, setConfirm] = useState(false)
@@ -183,6 +193,10 @@ function FeedbackRow({ item, feedback, pluginId, now }: { item: PluginFeedbackIt
                     title={confirm ? 'Click again to delete' : 'Delete'}
                 >
                     {confirm ? 'Delete?' : 'Delete'}
+                </button>
+                <span className="flex-1" />
+                <button type="button" data-testid="plugin-feedback-copy" onClick={onCopy} className="flex items-center gap-1 text-gray-300 hover:text-white" title="Copy the note, its selector and its ids">
+                    <Copy size={12} /> Copy
                 </button>
             </div>
         </div>

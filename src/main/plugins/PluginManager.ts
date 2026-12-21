@@ -6,6 +6,8 @@ import type {
     PluginFeedbackItem,
     PluginFeedbackList,
     PluginFeedbackResult,
+    PluginInstallPreview,
+    PluginInstallRequestResult,
     PluginManifest,
     PluginMentionGroup,
     PluginMentionItem,
@@ -21,6 +23,7 @@ import {
     PLUGIN_FEEDBACK_LOG_LINES,
     PLUGIN_LOG_LINE_MAX,
     PLUGIN_LOG_LINES,
+    PLUGIN_MENTION_DEFAULT_TRIGGER,
     PLUGIN_MENTION_TEXT_MAX,
     PLUGIN_MENTION_TIMEOUT_MS,
     PLUGIN_MENTIONS_MAX,
@@ -66,6 +69,8 @@ export interface PluginManagerOptions {
     dataRoot: string
     feedbackRoot?: string
     onChange: () => void
+    /** Shows the install dialog for a preview an agent asked for; false when no window could show it. */
+    onInstallRequest?: (preview: PluginInstallPreview) => boolean
     spawner?: Spawner
     now?: () => number
 }
@@ -206,6 +211,25 @@ export class PluginManager {
         return this.options.installer.previewGithub(spec, this.stored.list)
     }
 
+    /**
+     * An agent's install (POST /v1/plugins/install): the same preview the person's From a folder… / GitHub field makes,
+     * shown in the same approval dialog. Nothing is kept until the person presses Install there.
+     */
+    async requestInstall(source: { folder?: unknown; repo?: unknown }): Promise<PluginInstallRequestResult> {
+        const hasFolder = source.folder !== undefined && source.folder !== null
+        const hasRepo = source.repo !== undefined && source.repo !== null
+        if (hasFolder === hasRepo) return { status: 'refused', message: 'Give "folder" (an absolute path) or "repo" (owner/repo), not both' }
+        if (hasFolder && (typeof source.folder !== 'string' || !path.isAbsolute(source.folder))) return { status: 'refused', message: '"folder" must be an absolute path' }
+        const answer = hasFolder ? await this.previewFolder(source.folder) : await this.previewGithub(source.repo)
+        if (answer.status === 'refused') return answer
+        if (answer.status === 'up_to_date') return { status: 'refused', message: 'Already installed and up to date' }
+        if (!this.options.onInstallRequest?.(answer.preview)) {
+            await this.cancel(answer.preview.token)
+            return { status: 'no_window', message: 'No CLI Manager window is open to ask the person' }
+        }
+        return { status: 'ok', preview: answer.preview }
+    }
+
     async checkUpdate(id: string): Promise<PluginPreviewResult> {
         const record = this.record(id)
         if (!record) return { status: 'refused', message: 'No such plugin' }
@@ -273,15 +297,16 @@ export class PluginManager {
     }
 
     /**
-     * The `@` menu groups, in install order, after the app's own. Each plugin gets `PLUGIN_MENTION_TIMEOUT_MS`; one that is
-     * slow, throws or answers in another shape is skipped for this keystroke.
+     * The groups of the menu `trigger` opens, in install order, after the app's own. Each plugin gets
+     * `PLUGIN_MENTION_TIMEOUT_MS`; one that is slow, throws or answers in another shape is skipped for this keystroke.
      */
-    async mentions(query: string, session: { id: string; name: string; cwd: string } | null): Promise<PluginMentionGroup[]> {
+    async mentions(query: string, session: { id: string; name: string; cwd: string } | null, trigger: string = PLUGIN_MENTION_DEFAULT_TRIGGER): Promise<PluginMentionGroup[]> {
         if (!this.stored.enabled) return []
         const asks = this.stored.list.map(async (record): Promise<PluginMentionGroup | null> => {
             const live = this.live.get(record.id)
-            const title = live?.manifest?.mentions?.title
-            if (!title || !live?.server?.running) return null
+            const mentions = live?.manifest?.mentions
+            if (!mentions || mentions.trigger !== trigger || !live?.server?.running) return null
+            const title = mentions.title
             try {
                 const answer = await live.server.call('mentions.search', { query: query.slice(0, 200), session }, PLUGIN_MENTION_TIMEOUT_MS)
                 const items = readMentionItems(answer)
@@ -291,6 +316,13 @@ export class PluginManager {
             }
         })
         return (await Promise.all(asks)).filter((group): group is PluginMentionGroup => group !== null)
+    }
+
+    /** The characters other than `@` that open a turned-on plugin's Chat menu, in install order, each once. */
+    mentionTriggers(): string[] {
+        if (!this.stored.enabled) return []
+        const triggers = this.stored.list.filter((record) => record.enabled).map((record) => this.live.get(record.id)?.manifest?.mentions?.trigger)
+        return [...new Set(triggers.filter((trigger): trigger is string => !!trigger && trigger !== PLUGIN_MENTION_DEFAULT_TRIGGER))]
     }
 
     /** A panel's `window.climanager.call`: only to the plugin the frame belongs to (the caller says which, from the frame). */

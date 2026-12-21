@@ -1,11 +1,15 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
-import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
+import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
-import type { PhoneState } from '../shared/types'
+import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { BrowserWindowApi } from '../shared/browser'
+import type { ShellPeek } from '../shared/terminalStyle'
+import type { BotView } from '../shared/bots'
+import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -14,6 +18,7 @@ declare global {
     interface Window {
         electron: ElectronAPI
         api: {
+            browser: BrowserWindowApi
             termDebugEnabled: boolean
             getWorkspaces: () => Promise<Workspace[]>
             syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
@@ -25,6 +30,9 @@ declare global {
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
             onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void
+            getLocalClaudeAccount: () => Promise<import('../shared/localClaudeAccount').LocalClaudeAccountView>
+            setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }) => Promise<{ ok: true; view: import('../shared/localClaudeAccount').LocalClaudeAccountView } | { ok: false }>
+            onLocalClaudeAccountChanged: (callback: (view: import('../shared/localClaudeAccount').LocalClaudeAccountView) => void) => () => void
             addRemoteHost: (input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
@@ -59,6 +67,7 @@ declare global {
             // Settings
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
+            onSettingsChanged: (callback: (event: import('../shared/types').SettingsChangedEvent) => void) => () => void
             ptyDaemonKeptCount: () => Promise<number | null>
             onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
             startFreshTerminal: (id: string) => Promise<void>
@@ -189,6 +198,8 @@ declare global {
             getAppVersion: () => Promise<string>
             feedbackRelay: (request: FeedbackRelayRequest) => Promise<FeedbackRelayResponse>
             feedbackTerminalContext: (sessionId: string | null) => Promise<FeedbackTerminalContext>
+            /** A shell's last lines with colours, masked (the Board's and the Map's session panel). */
+            shellPeek: (sessionId: string) => Promise<ShellPeek>
             /** Tells main whether the feedback widget is shown here; the phone page follows it */
             reportFeedbackMode: (on: boolean) => void
             /** macOS main window: the header row is the short split-view one — main re-centres the traffic lights. */
@@ -283,6 +294,7 @@ declare global {
             getSessionRelations: () => Promise<SessionRelation[]>
             onSessionRelations: (callback: (relations: SessionRelation[]) => void) => () => void
             clearOpenInChat: (sessionId: string) => Promise<boolean>
+            sessionShellInFront: (sessionId: string) => Promise<boolean>
             addSessionRelation: (from: string, to: string) => Promise<boolean>
             removeSessionRelation: (a: string, b: string) => Promise<boolean>
             // Sidebar "All sessions" session folders
@@ -307,6 +319,15 @@ declare global {
             markInboxAllRead: () => Promise<void>
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
             clearInboxRead: () => Promise<number>
+            /** Session notices (decision 0025) with every target session's state. */
+            getNotices: () => Promise<NoticeView[]>
+            /** A notice changed (or a session's state in one): read getNotices again. */
+            onNoticesChanged: (callback: () => void) => () => void
+            createNotice: (draft: NoticeDraft) => Promise<NoticeCallResult>
+            updateNotice: (id: string, draft: Partial<NoticeDraft>) => Promise<NoticeCallResult>
+            /** Ends it now; `sessionIds` get the release line (`text`, or the notice's own text). */
+            releaseNotice: (id: string, sessionIds: string[], text?: string) => Promise<NoticeCallResult>
+            removeNotice: (id: string) => Promise<NoticeCallResult>
             getChecklists: () => Promise<Checklist[]>
             onChecklists: (callback: (checklists: Checklist[]) => void) => () => void
             createChecklist: (title: string, workspaceId?: string) => Promise<string | null>
@@ -315,6 +336,20 @@ declare global {
             addChecklistItem: (id: string, text: string) => Promise<boolean>
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
+            setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
+            answerChecklistItem: (id: string, itemId: string, text: string, askId?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            listBots: () => Promise<{ root: string; bots: BotView[] }>
+            createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>
+            /** Takes a session's bot mark off; the session stays (no session is made a bot's from the window). */
+            clearSessionBot: (sessionId: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            /** The bots of each Remote host that runs CLI Manager — read over its Control API, the last answer kept. */
+            listRemoteBots: () => Promise<RemoteBotHost[]>
+            /** Opens a bot on its own Mac; resolves once its session shows here (slice 3b), or says why not. */
+            openRemoteBot: (hostId: string, name: string) => Promise<RemoteBotOpenResult>
+            /** The bot's session, opened in its home when it has none (nothing typed). */
+            openBot: (name: string) => Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }>
+            undoBotMemoryTidy: (name: string) => Promise<{ ok: true; lines: number } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>
             setPhoneEnabled: (enabled: boolean) => Promise<PhoneState>
@@ -322,6 +357,7 @@ declare global {
             cancelPhonePairing: () => Promise<PhoneState>
             revokePhoneDevice: (id: string) => Promise<PhoneState>
             revokeAllPhoneDevices: () => Promise<PhoneState>
+            setPhoneMacOrder: (macOrder: PhoneMacOrderEntry[]) => Promise<PhoneState>
             testPhonePush: () => Promise<PhoneTestPushResult>
             onPhoneStateChanged: (callback: (state: PhoneState) => void) => () => void
             /** a phone ended a session (f683eafe r2): the sidebar's notice */
@@ -333,6 +369,7 @@ declare global {
             sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions) => Promise<ChatSendResult>
             cancelQueuedChat: (sessionId: string) => Promise<void>
             placeChatDraftInTerminal: (sessionId: string, text: string) => Promise<DraftToTerminalResult>
+            fetchRemoteChatFile: (sessionId: string, path: string) => Promise<import('../shared/conversation').RemoteFileResult>
             takeTerminalDraft: (sessionId: string, returned?: string) => Promise<DraftFromTerminalResult>
             discardQueuedChat: (sessionId: string, id: string) => Promise<boolean>
             sendQueuedChatNow: (sessionId: string, id: string) => Promise<ChatSendResult>
@@ -377,7 +414,8 @@ declare global {
             checkPluginUpdate: (id: string) => Promise<PluginPreviewResult>
             approvePluginInstall: (token: string) => Promise<PluginActionResult>
             cancelPluginInstall: (token: string) => Promise<void>
-            pluginMentions: (query: string, sessionId: string) => Promise<PluginMentionGroup[]>
+            pluginMentions: (query: string, sessionId: string, trigger?: string) => Promise<PluginMentionGroup[]>
+            pluginMentionTriggers: () => Promise<string[]>
             openPluginPanel: (id: string) => Promise<PluginPanelOpenResult>
             parsePluginGithub: (spec: string) => Promise<{ repo: string; ref: string | null } | null>
             callPlugin: (id: string, method: string, params: unknown) => Promise<PluginCallResult>
@@ -389,7 +427,9 @@ declare global {
             deletePluginFeedback: (id: string, feedbackId: string) => Promise<PluginActionResult>
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
+            onPluginInstallRequest: (callback: (preview: PluginInstallPreview) => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
+            onPluginFrameShortcut: (callback: (press: import('../shared/shortcutKeys').KeyPress & { repeat: boolean }) => void) => () => void
         }
     }
 }

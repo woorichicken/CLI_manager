@@ -3,7 +3,7 @@ import { RemoteHostMark } from '../RemoteHostMark'
 import { describeSessionLabels } from '../../../../shared/sessionLabels'
 import { SessionRoleIcon } from './SessionRoleIcon'
 import { createPortal } from 'react-dom'
-import { Terminal, Trash2, GripVertical, Bot, Pin, ChevronDown, ChevronRight } from 'lucide-react'
+import { Terminal, Trash2, GripVertical, Bot, BotMessageSquare, Pin, ChevronDown, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
 import { Reorder, useDragControls, AnimatePresence, motion } from 'framer-motion'
 import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
@@ -18,6 +18,7 @@ import type { TreeGuide } from '../../utils/relatedSessions'
 import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
+import { useRemoteBotOf } from '../../hooks/useRemoteBots'
 
 // Session status colors (claude-squad 방식)
 const SESSION_STATUS_COLORS: Record<SessionStatus, string> = {
@@ -52,7 +53,8 @@ export const SCREEN_STATUS_COLORS = {
 } as const
 
 /** A status dot's tooltip (the sidebar row and the session tab show the same words). */
-export function screenStatusTitle(status: { state: string; question?: string; error?: string }): string {
+export function screenStatusTitle(status: { state: string; question?: string; error?: string; retry?: string }): string {
+    if (status.state === 'working' && status.retry) return status.retry
     if (status.state === 'waiting') return `Waiting for you${status.question ? ` — ${status.question}` : ''}`
     if (status.state === 'error') return `Turn ended on an error — ${(status.error ?? 'API Error').replace(/^API Error:\s*/, '')}`
     if (status.state === 'done') return 'Finished — not viewed yet'
@@ -290,6 +292,7 @@ export function SessionItem({
     treeBranch,
     treeGuide
 }: SessionItemProps) {
+    const remoteBot = useRemoteBotOf(session)
     const [tempName, setTempName] = useState(session.name)
     const [previewLines, setPreviewLines] = useState<string[] | null>(null)
     const [showPreview, setShowPreview] = useState(false)
@@ -656,6 +659,16 @@ export function SessionItem({
                         <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{session.name}</span>
                     )}
                     {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} />}
+                    {!session.bot && remoteBot && !isRenaming && (
+                        <span title={`Bot: ${remoteBot.name} on ${remoteBot.hostName}`} data-session-bot={remoteBot.name} data-session-bot-host={remoteBot.hostName} className="shrink-0">
+                            <BotMessageSquare size={10} className="text-violet-400" />
+                        </span>
+                    )}
+                    {session.bot && !isRenaming && (
+                        <span title={`Bot: ${session.bot}`} data-session-bot={session.bot} className="shrink-0">
+                            <BotMessageSquare size={10} className="text-violet-400" />
+                        </span>
+                    )}
                     {session.isPinned && !isRenaming && (
                         <span title="Pinned to the top of All sessions" data-session-pinned={session.id} className="shrink-0">
                             <Pin size={10} className="text-blue-400" />

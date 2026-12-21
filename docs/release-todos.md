@@ -3,7 +3,7 @@ description: When a merged change needs work outside this repository that must w
 authority: The list of work that waits for an app release, and what to do once it ships
 status: active
 owner: maintainer
-last-reviewed: 2026-11-25
+last-reviewed: 2026-12-18
 ---
 
 # Release todos — work that waits for the release
@@ -29,22 +29,17 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Publish the `climanager-session` skill's other-Macs commands** (PR #339, decision 0024)
-  - **Waits for**: the release that carries `GET /v1/sessions-from-other-macs` (1.49.0).
-  - **Do**: push the skills repo commits `ed4bd9b` (`clim other-macs`, `hosts --cli-manager|--tmux`) · `ecdd832` (hosts edit/remove reach the person's hosts) and sync the public copy the way that skill says (`OTHER_MACS_MIN_APP` is `[1, 49, 0]`). Then on the Mac mini: update the app → `clim other-macs on` → on the MacBook `clim hosts edit <mini> --cli-manager` → `clim hosts check` → open a real session and turn the MacBook off (0024 slice 5).
-  - **Not before**: an older app answers 404 to `/v1/sessions-from-other-macs`.
+- **Teach the plugin tools `mentions.trigger`** (branch `feat/plugin-mention-trigger-1219`)
+  - **Waits for**: the release that carries it — `GET /v1/plugins` answers `mentions: { title, trigger }` (an older app answers `{ title }` only).
+  - **Do**: `~/skills/macbook-cc/climanager-plugin/scripts/manifest.mjs` copies the new `mentions.trigger` rule and its refusals (its
+    `manifest.test.mjs` compares against `src/main/plugins/pluginManifest.ts`); the skill's SKILL.md table names `trigger` (앱 1.55+);
+    the public page `climanager.solhun.com/docs/plugins` gets the «Triggers» table from `docs/architecture/plugins.md`.
+  - **Not before**: an older app ignores `trigger` and puts the plugin in the `@` menu — a plugin written for `&` would look broken.
 
-- **Publish `clim other-macs` and `clim hosts … --cli-manager|--tmux`** (decision 0024, branch `feat/main-server-1208`)
-  - **Waits for**: the release that carries `GET /v1/sessions-from-other-macs` — `GET /v1/hosts` answers with a `runsCliManager` field.
-  - **Do**: in the skills repo, check `OTHER_MACS_MIN_APP` in `climanager-session/scripts/clim.mjs` equals the released version (written as
-    1.49.0), then push its local commit (clim.mjs + clim.test.mjs) and sync the public copy the way that skill says.
-  - **Not before**: an older app drops `runsCliManager` silently, so the gate must name the version that really has it.
-
-- **Publish the `climanager-plugin` skill's panel-feedback section** (PR #324, plugin panel feedback)
-  - **Waits for**: the release that carries `GET /v1/plugins/:id/feedback` — `GET /v1/plugins` answers with a `feedback` field on each plugin.
-  - **Do**: push the skills repo commits `a1a1e05` · `2c41b07` (「피드백 읽고 처리하는 순서」 + the manifest copy's `feedback` field) and sync its public
-    copy the way that skill says; add «Panel feedback» to the website's `/docs/plugins` (button, `"feedback"` field, `feedback.open()`, the three routes).
-  - **Not before**: the installed app answers 404 to the feedback routes, and the skill's `manifest.test.mjs` fails against a repo without the field.
+- **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
+  - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
+  - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.
+  - **Not before**: the person is at both Macs; turning the MacBook off is theirs.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
@@ -54,3 +49,10 @@ whose version has shipped, then deletes them in a commit that says what was done
     pressed while the out-of-process frame holds focus reaches `before-input-event`. If it does not, the bridge script
     has to send the keydown up (one line in decision 0013) — then reopen 5c6ddf8f.
   - **Not before**: an older app has no document zoom at all.
+
+
+- **Check the cookie encryption fuse on the real package** (PR #390, decision 0026 — `electronFuses.enableCookieEncryption`)
+  - **Waits for**: done for the fuse itself — the installed 1.53.0 reads `EnableCookieEncryption is Enabled`, `RunAsNode` Enabled (2026-12-18). Two checks need a person.
+  - **Do**: on the first launch of that build (the real Keychain, not `--use-mock-keychain`), note whether macOS asks about «CLI Manager Safe Storage»; if it asks, say so in the release notes.
+  - **Do**: update from the previous release with a signed-in Browser tab and other app cookies in place, and check they still read after the update (an unencrypted cookie stays readable; only going back to an older build loses them).
+  - **Not before**: an unpackaged or unsigned build has no fuse, so none of these show anything there.

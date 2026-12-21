@@ -1,4 +1,4 @@
-import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
 // electron-vite resolves "module" first. The file path is its real CommonJS
@@ -8,8 +8,11 @@ import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 // Same reason as above: bundled by file so the packaged app does not need it in node_modules.
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
+import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
+import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { readPrompt } from './promptScreen'
+import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -46,6 +49,9 @@ const DEFAULT_ROWS = 30
  * which scale with width — RSS ~2.5MB at 80 columns, ~8MB at 200.
  */
 const MIRROR_SCROLLBACK = 2000
+/** How many coloured cells, and how many letters of text, one read-only copy of a tail takes at most. */
+const STYLED_TAIL_CELLS = 65536
+const STYLED_TAIL_TEXT = 1_000_000
 
 /**
  * A turn in progress is read from the agent's spinner row (`isBusyRow` — "esc to interrupt", or
@@ -75,6 +81,9 @@ const AWAITING_INPUT_PATTERNS = [
     /No, and tell Claude what to do differently/,
     /Would you like to (run|make|apply)/i,
     /\bYes, proceed\b/i,
+    // Claude Code's first-run menus (2.1.351, recorded with an empty CLAUDE_CONFIG_DIR): the theme picker, the login method
+    /Select login method:/,
+    /↑\/↓ to navigate · enter to continue/,
     // Antigravity CLI's dialogs (agy 1.5.16, recorded 2026-11-25): its question, its permission prompt,
     // its folder-trust question. Its slash menu (`enter Select · tab Complete`) asks nothing.
     /↑\/↓ Navigate · (?:enter Select · esc Skip|tab Amend|enter Confirm)/,
@@ -163,6 +172,7 @@ export interface TerminalSnapshot {
 
 export class TerminalMirror {
     private readonly mirrors = new Map<string, Mirror>()
+    private readonly parsedListeners = new Set<(id: string) => void>()
 
     /**
      * The program in a terminal deleted its scrollback (CSI 3 J). Read from the
@@ -199,7 +209,7 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.lastOutputAt = this.now()
             mirror.outputCount++
-            mirror.term.write(data)
+            mirror.term.write(data, this.parsedListeners.size > 0 ? () => this.notifyParsed(id) : undefined)
         })
         terminals.events.on('exited', (id) => {
             const mirror = this.mirrors.get(id)
@@ -453,6 +463,42 @@ export class TerminalMirror {
         return trimTrailingBlank(lines.map((text) => text.trimEnd())).slice(-count)
     }
 
+    /**
+     * `logicalTail` with the colours and marks the program drew, for a read-only copy of the screen. Read from the
+     * bottom up, only as far as `count` lines need: a full history is ten times the rows a panel shows. Each line comes
+     * whole as text, for the mask; its colours are read only for its last `STYLED_LINE_CELLS` cells (a minified file
+     * catted is one line of thousands of rows), and a read stops at `STYLED_TAIL_CELLS` coloured cells or
+     * `STYLED_TAIL_TEXT` letters.
+     */
+    styledLogicalTail(id: string, count: number): TailLine[] {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return []
+        const buffer = mirror.term.buffer.active
+        const cell = buffer.getNullCell()
+        const rowsPerLine = Math.ceil(STYLED_LINE_CELLS / Math.max(1, mirror.term.cols)) + 1
+        const lines: TailLine[] = []
+        let cells = 0
+        let letters = 0
+        let row = buffer.length - 1
+        while (row >= 0 && lines.length < count && cells < STYLED_TAIL_CELLS && letters < STYLED_TAIL_TEXT) {
+            let start = row
+            while (start > 0 && buffer.getLine(start)?.isWrapped) start--
+            const first = Math.max(start, row - rowsPerLine + 1)
+            let head = ''
+            for (let r = start; r < first; r++) head += buffer.getLine(r)?.translateToString(false) ?? ''
+            const styled: StyledLine = []
+            for (let r = first; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, styled)
+            cells += (row - first + 1) * mirror.term.cols
+            row = start - 1
+            const runs = trimLineEnd(styled)
+            const text = runs.length > 0 ? head + lineText(runs) : head.replace(/\s+$/, '')
+            if (lines.length === 0 && text.trim() === '') continue
+            lines.push({ text, runs })
+            letters += text.length
+        }
+        return lines.reverse()
+    }
+
     /** Lines in history plus screen. */
     lineCount(id: string): number {
         return this.mirrors.get(id)?.term.buffer.active.length ?? 0
@@ -570,9 +616,15 @@ export class TerminalMirror {
     /**
      * Codex's input line (fb-1117 1d15e1c2). Codex draws no box: its composer is the lowest row that
      * starts with a bright `›` at the left edge (a past prompt's `›` in the transcript is dim). Only
-     * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. Only that row
-     * is read: a draft that wraps has text there too, and the rows under it are Codex's hints and
-     * status (`? for shortcuts`), which a reader of wrapped rows would take for typed text. Reading
+     * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. A draft's further
+     * rows are indented under it and read too: in 0.178's box (a rule from the first column over the `›` row) every
+     * row down to the next such rule, blank ones skipped — the draft keeps its empty lines (Ctrl+J twice, recorded
+     * 2026-12-17), and whatever the person typed in it (a rule, «? for shortcuts») is indented, so no edge. With no box
+     * (0.166, 0.178 as W3 saw it, the mock agents) rows down to the cursor's: it sits in the composer, so the hint and
+     * footer under it (not dim in 0.178) are not read, whatever words a row holds. An empty composer shows its dim
+     * placeholder on the `›` row (0.178 idle and working, recorded); a bare `›` is a draft whose first line is empty,
+     * the cursor anywhere in it (↑): every indented row under it is read — the footer too, which only says «not empty».
+     * A draft started with an empty line shows a bare `›` over its words (found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
      * Null when no composer is on screen.
@@ -587,15 +639,34 @@ export class TerminalMirror {
             if (!line?.translateToString(true).startsWith(CODEX_PROMPT_GLYPH)) continue
             line.getCell(0, cell)
             if (cell.isDim()) continue
-            let typed = ''
-            for (let col = 1; col < line.length; col++) {
-                line.getCell(col, cell)
-                if (cell.getWidth() === 0) continue
-                const chars = cell.getChars()
-                typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+            const rowText = (at: number): string => buffer.getLine(buffer.viewportY + at)?.translateToString(true) ?? ''
+            let boxBottom = -1
+            if (row > 0 && CODEX_BOX_EDGE.test(rowText(row - 1))) {
+                for (let below = row + 1; below < mirror.term.rows && boxBottom < 0; below++) if (CODEX_BOX_EDGE.test(rowText(below))) boxBottom = below
             }
-            const text = collapseSpaces(typed)
-            return { typed: text, typedRows: text ? 1 : 0, suggestion: '' }
+            const bare = line.translateToString(true).slice(CODEX_PROMPT_GLYPH.length).trim() === ''
+            const lastRow = boxBottom >= 0 || !bare ? buffer.cursorY : mirror.term.rows - 1
+            const rowsTyped: string[] = []
+            for (let next = row; next < (boxBottom >= 0 ? boxBottom : mirror.term.rows); next++) {
+                const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
+                const text = current?.translateToString(true) ?? ''
+                if (next > row && boxBottom < 0) {
+                    if (next > lastRow) break
+                    if (text.trim() === '') continue
+                    if (!/^\s/.test(text)) break
+                }
+                let typed = ''
+                for (let col = next === row ? 1 : 0; col < (current?.length ?? 0); col++) {
+                    current?.getCell(col, cell)
+                    if (cell.getWidth() === 0) continue
+                    const chars = cell.getChars()
+                    typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+                }
+                const words = collapseSpaces(typed)
+                if (words) rowsTyped.push(words)
+            }
+            const text = rowsTyped.join(' ')
+            return { typed: text, typedRows: rowsTyped.length, suggestion: '' }
         }
         return null
     }
@@ -682,6 +753,11 @@ export class TerminalMirror {
         return screenShowsBusy(this.screen(id))
     }
 
+    /** The screen ends in Claude's empty input box, no turn in progress. */
+    showsIdleInputBox(id: string): boolean {
+        return screenShowsIdleInputBox(this.screen(id))
+    }
+
     /**
      * The screen currently shows a prompt only a human (or the driving AI) can
      * answer. Only the bottom of the screen counts: an open question sits where
@@ -706,11 +782,22 @@ export class TerminalMirror {
      * so a session mid-turn is not waiting, and with an input box on screen only
      * the lines under it count.
      */
-    screenStatus(id: string): { busy: boolean; question: string | null } {
+    screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry } {
         const lines = this.screen(id)
-        if (screenShowsBusy(lines)) return { busy: true, question: null }
-        const region = questionRegion(linesUnderInputBox(lines))
-        return { busy: false, question: showsQuestion(region) ? questionLine(region) : null }
+        const under = linesUnderInputBox(lines)
+        const region = questionRegion(under)
+        const asked = showsQuestion(region)
+        if (screenShowsBusy(asked && under === lines ? region : lines)) {
+            const retry = screenRetry(lines)
+            return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
+        }
+        // Codex request_user_input ends in “esc to interrupt”, like a running turn. A live
+        // answerable card proves the previous input was taken. The footer alone does not.
+        if (!asked && /esc to interrupt\s*$/i.test(region.at(-1) ?? '')) {
+            const menu = readPrompt(under, 'codex')
+            if (menu?.answerable && menu.kind === 'question') return { busy: false, question: menu.question }
+        }
+        return { busy: false, question: asked ? questionLine(region) : null }
     }
 
     /**
@@ -726,6 +813,16 @@ export class TerminalMirror {
     /** Every mirrored terminal id. */
     ids(): string[] {
         return [...this.mirrors.keys()]
+    }
+
+    /** xterm calls a write's callback once that chunk is parsed, before the next: the screen shows it and nothing after. */
+    onParsed(listener: (id: string) => void): () => void {
+        this.parsedListeners.add(listener)
+        return () => this.parsedListeners.delete(listener)
+    }
+
+    private notifyParsed(id: string): void {
+        for (const listener of this.parsedListeners) listener(id)
     }
 
     /**
@@ -857,6 +954,9 @@ const QUESTION_LINE_MAX = 160
 /** Agent dialogs draw a box around the question; its borders are not part of it. */
 const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
 
+/** An edge of Codex 0.178's composer box: a rule from the row's first column (a draft's rows are indented under `›`). */
+const CODEX_BOX_EDGE = /^[─━]{8,}\s*$/
+
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
 const OPENCODE_COMPOSER_END = /^\s*╹▀{8,}\s*$/
 /** OpenCode's empty-composer hint, in case its colour is not the model row's muted one (a theme). */
@@ -912,6 +1012,38 @@ function questionLine(region: string[]): string {
     const heading = firstOption > 0 ? [...above].reverse().find((line) => line.trim() !== '') : undefined
     const chars = Array.from(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
+}
+
+function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine): void {
+    if (!line) return
+    for (let x = 0; x < line.length; x++) {
+        if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
+        const style = runStyle(cellStyleOf(cell))
+        const text = cell.getChars() || ' '
+        const last = runs[runs.length - 1]
+        if (last && sameRunStyle(last, style)) last.text += text
+        else runs.push({ text, ...style })
+    }
+}
+
+function cellColorOf(mode: 'fg' | 'bg', cell: IBufferCell): CellColor {
+    if (mode === 'fg' ? cell.isFgRGB() : cell.isBgRGB()) return { kind: 'rgb', value: mode === 'fg' ? cell.getFgColor() : cell.getBgColor() }
+    if (mode === 'fg' ? cell.isFgPalette() : cell.isBgPalette()) return { kind: 'palette', index: mode === 'fg' ? cell.getFgColor() : cell.getBgColor() }
+    return { kind: 'default' }
+}
+
+function cellStyleOf(cell: IBufferCell): CellStyle {
+    return {
+        fg: cellColorOf('fg', cell),
+        bg: cellColorOf('bg', cell),
+        bold: cell.isBold() !== 0,
+        italic: cell.isItalic() !== 0,
+        dim: cell.isDim() !== 0,
+        underline: cell.isUnderline() !== 0,
+        strike: cell.isStrikethrough() !== 0,
+        inverse: cell.isInverse() !== 0,
+        invisible: cell.isInvisible() !== 0
+    }
 }
 
 function trimTrailingBlank(lines: string[]): string[] {

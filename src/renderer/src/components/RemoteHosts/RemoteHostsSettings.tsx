@@ -88,7 +88,7 @@ export function RemoteHostsSettings() {
                     Over ssh a Mac's keychain is locked, so Claude there logs in with a setup token. Make one with{' '}
                     <code className="font-mono text-gray-300">claude setup-token</code> and save it on the host as{' '}
                     <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the
-                    name is the agent-swap alias. The token stays on the host — the app keeps only the name. An account applies to sessions
+                    name is the account agent-swap on this Mac has active — the host needs no aswap. The token stays on the host — the app keeps only the name. An account applies to sessions
                     started after it is set; open sessions keep theirs.
                 </p>
             </div>

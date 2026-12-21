@@ -1,0 +1,256 @@
+:root {
+    --ph-fg-fbbf24: #fbbf24;
+    --ph-bg-251-191-36-01: rgba(251, 191, 36, 0.1);
+    --ph-bg-fff: #fff;
+    --ph-bg-0-0-0-045: rgba(0, 0, 0, 0.45);
+    --ph-ln-255-255-255-014: rgba(255, 255, 255, 0.14);
+    --ph-bg-255-255-255-008: rgba(255, 255, 255, 0.08);
+    --ph-ln-255-255-255-018: rgba(255, 255, 255, 0.18);
+    --ph-bg-255-255-255-006: rgba(255, 255, 255, 0.06);
+    --ph-fg-fca5a5: #fca5a5;
+    --ph-fg-fff: #fff;
+    --ph-bg-2563eb: #2563eb;
+    --ph-ln-2563eb: #2563eb;
+    --ph-fg-f4f4f5: #f4f4f5;
+    --ph-bg-24-24-27-096: rgba(24, 24, 27, 0.96);
+    --ph-ln-255-255-255-016: rgba(255, 255, 255, 0.16);
+    --ph-bg-0f0f14: #0f0f14;
+    --ph-bg-251-191-36-008: rgba(251, 191, 36, 0.08);
+    --ph-bg-248-113-113-012: rgba(248, 113, 113, 0.12);
+    --ph-fg-93c5fd: #93c5fd;
+    --ph-bg-96-165-250: rgb(96, 165, 250);
+    --ph-bg-fbbf24: #fbbf24;
+    --ph-ln-255-255-255-004: rgba(255, 255, 255, 0.04);
+    --ph-fg-147-197-253: rgb(147, 197, 253);
+    --ph-bg-59-130-246-02: rgba(59, 130, 246, 0.2);
+    --ph-bg-18181b: #18181b;
+    --ph-bg-250-204-21-018: rgba(250, 204, 21, 0.18);
+    --ph-fg-60a5fa: #60a5fa;
+    --ph-bg-0-0-0-05: rgba(0, 0, 0, 0.5);
+    --ph-fg-147-197-253-08: rgba(147, 197, 253, 0.8);
+    --ph-bg-139-92-246-015: rgba(139, 92, 246, 0.15);
+    --ph-fg-196-181-253: rgb(196, 181, 253);
+    --ph-bg-59-130-246-025: rgba(59, 130, 246, 0.25);
+    --ph-ln-255-255-255-01: rgba(255, 255, 255, 0.1);
+    --ph-bg-255-255-255-003: rgba(255, 255, 255, 0.03);
+    --ph-vpillcolor-fcd34d: #fcd34d;
+    --ph-vpillborder-251-191-36-045: rgba(251, 191, 36, 0.45);
+    --ph-vpillbg-251-191-36-01: rgba(251, 191, 36, 0.1);
+    --ph-vpillpresse-fcd34d: #fcd34d;
+    --ph-vpillpresse-251-191-36-03: rgba(251, 191, 36, 0.3);
+    --ph-vpillcolor-fca5a5: #fca5a5;
+    --ph-vpillborder-239-68-68-045: rgba(239, 68, 68, 0.45);
+    --ph-vpillbg-239-68-68-01: rgba(239, 68, 68, 0.1);
+    --ph-vpillpresse-fca5a5: #fca5a5;
+    --ph-vpillpresse-239-68-68-03: rgba(239, 68, 68, 0.3);
+    --ph-vpillcolor-6ee7b7: #6ee7b7;
+    --ph-vpillborder-52-211-153-04: rgba(52, 211, 153, 0.4);
+    --ph-vpillbg-52-211-153-008: rgba(52, 211, 153, 0.08);
+    --ph-vpillpresse-6ee7b7: #6ee7b7;
+    --ph-vpillpresse-52-211-153-03: rgba(52, 211, 153, 0.3);
+    --ph-fg-fcd34d: #fcd34d;
+    --ph-sh-0-0-0-05: rgba(0, 0, 0, 0.5);
+    --ph-bg-251-191-36-012: rgba(251, 191, 36, 0.12);
+    --ph-ln-251-191-36-022: rgba(251, 191, 36, 0.22);
+    --ph-bg-251-191-36-022: rgba(251, 191, 36, 0.22);
+    --ph-fg-fef3c7: #fef3c7;
+    --ph-bg-255-255-255-004: rgba(255, 255, 255, 0.04);
+    --ph-ln-96-165-250-05: rgba(96, 165, 250, 0.5);
+    --ph-bg-59-130-246-015: rgba(59, 130, 246, 0.15);
+    --ph-bg-1a1a22: #1a1a22;
+    --ph-fg-96-165-250: rgb(96, 165, 250);
+    --ph-fg-248-113-113: rgb(248, 113, 113);
+    --ph-fg-fb7185: #fb7185;
+    --ph-fg-2dd4bf: #2dd4bf;
+    --ph-fg-34d399: #34d399;
+    --ph-fg-f87171: #f87171;
+    --ph-bg-3b82f6: #3b82f6;
+    --ph-ln-3b82f6: #3b82f6;
+    --ph-bg-f59e0b: #f59e0b;
+    --ph-ln-f59e0b: #f59e0b;
+    --ph-sh-245-158-11-02: rgba(245, 158, 11, 0.2);
+    --ph-bg-34d399: #34d399;
+    --ph-ln-34d399: #34d399;
+    --ph-sh-52-211-153-02: rgba(52, 211, 153, 0.2);
+    --ph-bg-ef4444: #ef4444;
+    --ph-ln-ef4444: #ef4444;
+    --ph-sh-239-68-68-02: rgba(239, 68, 68, 0.2);
+    --ph-ln-96-165-250-09: rgba(96, 165, 250, 0.9);
+    --ph-fg-3b82f6: #3b82f6;
+    --ph-fg-9ca3af: #9ca3af;
+    --ph-bg-12-22-40-092: rgba(12, 22, 40, 0.92);
+    --ph-bg-0f0f12: #0f0f12;
+    --ph-fg-e0e0e0: #e0e0e0;
+    --ph-bg-0-0-0-06: rgba(0, 0, 0, 0.6);
+    --ph-bg-239-68-68-015: rgba(239, 68, 68, 0.15);
+    --ph-ln-239-68-68-04: rgba(239, 68, 68, 0.4);
+    --ph-fg-fecaca: #fecaca;
+    --ph-bg-59-130-246-045: rgba(59, 130, 246, 0.45);
+    --ph-bg-255-255-255-018: rgba(255, 255, 255, 0.18);
+    --ph-bg-0-0-0-035: rgba(0, 0, 0, 0.35);
+    --ph-bg-255-255-255-012: rgba(255, 255, 255, 0.12);
+    --ph-bg-24-24-30-096: rgba(24, 24, 30, 0.96);
+    --ph-sh-0-0-0-045: rgba(0, 0, 0, 0.45);
+    --ph-ln-245-158-11-055: rgba(245, 158, 11, 0.55);
+    --ph-fg-f59e0b: #f59e0b;
+    --ph-fg-111: #111;
+    --ph-fg-253-230-138: rgb(253, 230, 138);
+    --ph-bg-245-158-11-012: rgba(245, 158, 11, 0.12);
+    --ph-ln-245-158-11-03: rgba(245, 158, 11, 0.3);
+    --ph-bg-59-130-246-008: rgba(59, 130, 246, 0.08);
+    --ph-ln-96-165-250-06: rgba(96, 165, 250, 0.6);
+    --ph-ln-60a5fa: #60a5fa;
+    --ph-bg-dc2626: #dc2626;
+    --ph-ln-dc2626: #dc2626;
+    --ph-ln-45-212-191-03: rgba(45, 212, 191, 0.3);
+    --ph-bg-20-184-166-01: rgba(20, 184, 166, 0.1);
+    --ph-fg-94-234-212: rgb(94, 234, 212);
+    --ph-ln-251-191-36-04: rgba(251, 191, 36, 0.4);
+    --ph-ln-248-113-113-04: rgba(248, 113, 113, 0.4);
+    --ph-bg-255-255-255-028: rgba(255, 255, 255, 0.28);
+    --ph-ln-251-191-36-045: rgba(251, 191, 36, 0.45);
+    --ph-ln-fbbf24: #fbbf24;
+}
+html[data-phone-theme='light'] {
+    color-scheme: light;
+    --background-color: #fcfcfc;
+    --text-primary: #111112;
+    --text-secondary: rgba(0, 4, 9, 0.59);
+    --text-tertiary: rgba(0, 7, 17, 0.37);
+    --text-white: #111112;
+    --text-muted: rgba(0, 7, 17, 0.3);
+    --glass-bg: rgba(255, 255, 255, 0.76);
+    --glass-sidebar-bg: #fcfcfc;
+    --glass-border: rgba(0, 0, 0, 0.1);
+    --glass-panel-bg: #ffffff;
+    --button-hover-bg: rgba(0, 0, 0, 0.05);
+    --button-active-bg: rgba(0, 0, 0, 0.08);
+    --border-color: rgba(0, 0, 0, 0.1);
+    --ph-fg-fbbf24: #a15c07;
+    --ph-fg-fef3c7: #7a4a05;
+    --ph-fg-fecaca: #c01f37;
+    --ph-fg-9ca3af: rgba(0, 4, 9, 0.59);
+    --ph-bg-0-0-0-045: rgba(0, 0, 0, 0.2);
+    --ph-ln-255-255-255-014: rgba(0, 0, 0, 0.126);
+    --ph-bg-255-255-255-008: rgba(0, 0, 0, 0.072);
+    --ph-ln-255-255-255-018: rgba(0, 0, 0, 0.162);
+    --ph-bg-255-255-255-006: rgba(0, 0, 0, 0.054);
+    --ph-fg-fca5a5: #c01f37;
+    --ph-fg-fff: #ffffff;
+    --ph-fg-f4f4f5: #111112;
+    --ph-bg-24-24-27-096: #ffffff;
+    --ph-ln-255-255-255-016: rgba(0, 0, 0, 0.144);
+    --ph-bg-0f0f14: #fcfcfc;
+    --ph-fg-93c5fd: #0064d4;
+    --ph-ln-255-255-255-004: rgba(0, 0, 0, 0.036);
+    --ph-fg-147-197-253: #0064d4;
+    --ph-bg-18181b: #ffffff;
+    --ph-fg-60a5fa: #0064d4;
+    --ph-bg-0-0-0-05: rgba(0, 0, 0, 0.23);
+    --ph-fg-147-197-253-08: #0064d4;
+    --ph-fg-196-181-253: #6d28d9;
+    --ph-ln-255-255-255-01: rgba(0, 0, 0, 0.09);
+    --ph-bg-255-255-255-003: rgba(0, 0, 0, 0.027);
+    --ph-vpillcolor-fcd34d: #a15c07;
+    --ph-vpillpresse-fcd34d: #a15c07;
+    --ph-vpillcolor-fca5a5: #c01f37;
+    --ph-vpillpresse-fca5a5: #c01f37;
+    --ph-vpillcolor-6ee7b7: #0f766e;
+    --ph-vpillpresse-6ee7b7: #0f766e;
+    --ph-fg-fcd34d: #a15c07;
+    --ph-sh-0-0-0-05: rgba(17, 17, 18, 0.15);
+    --ph-bg-255-255-255-004: rgba(0, 0, 0, 0.036);
+    --ph-bg-1a1a22: #ffffff;
+    --ph-fg-96-165-250: #0064d4;
+    --ph-fg-248-113-113: #c01f37;
+    --ph-fg-fb7185: #c01f37;
+    --ph-fg-2dd4bf: #0f766e;
+    --ph-fg-34d399: #0f766e;
+    --ph-fg-f87171: #c01f37;
+    --ph-fg-3b82f6: #0064d4;
+    --ph-bg-12-22-40-092: rgba(230, 241, 255, 0.95);
+    --ph-bg-0f0f12: #fcfcfc;
+    --ph-fg-e0e0e0: #111112;
+    --ph-bg-0-0-0-06: rgba(0, 0, 0, 0.27);
+    --ph-bg-255-255-255-018: rgba(0, 0, 0, 0.162);
+    --ph-bg-0-0-0-035: rgba(0, 0, 0, 0.16);
+    --ph-bg-255-255-255-012: rgba(0, 0, 0, 0.108);
+    --ph-bg-24-24-30-096: #ffffff;
+    --ph-sh-0-0-0-045: rgba(17, 17, 18, 0.14);
+    --ph-fg-f59e0b: #a15c07;
+    --ph-fg-253-230-138: #a15c07;
+    --ph-fg-94-234-212: #0f766e;
+    --ph-bg-255-255-255-028: rgba(0, 0, 0, 0.2);
+}
+html[data-phone-theme='light'] .chat-view {
+    --chat-bg: #fcfcfc;
+    --chat-fg: #111112;
+    --chat-dim: rgba(0, 4, 9, 0.59);
+    --chat-faint: rgba(0, 7, 17, 0.37);
+    --chat-line: rgba(0, 0, 0, 0.1);
+    --chat-soft: rgba(0, 0, 0, 0.04);
+    --chat-bubble: #b8dbfe;
+    --chat-pinned-bg: #e6f7ff;
+    --chat-code-bg: rgba(0, 0, 0, 0.05);
+    --hl-keyword: #8b3fd9;
+    --hl-string: #2f7d32;
+    --hl-number: #b45309;
+    --hl-comment: #6b7280;
+    --hl-function: #1d4ed8;
+    --hl-type: #a16207;
+    --hl-variable: #be123c;
+    --hl-meta: #0e7490;
+    --hl-inserted: #15803d;
+    --hl-deleted: #b91c1c;
+}
+html[data-phone-theme='light'] .chat-view :is(.chat-link-button, .chat-file-link, .chat-file-link.is-code code, .chat-md a, .chat-md-code-more, .chat-pinned-last-go, .chat-composer-token, .chat-tool-open:hover, .chat-fork-notice .chat-fork-show, .chat-suggestion-use kbd) {
+    color: #0064d4;
+}
+html[data-phone-theme='light'] .chat-view :is(.chat-notice.is-error, .chat-notice.is-error .chat-notice-source, .chat-work-failed, .chat-tool-pre.is-error, .chat-prompt-error, .chat-composer-note.is-error, .chat-unsent-reason, .chat-confirm-title.is-error, .chat-bg-ended-failed, .chat-dictation.is-listening, .chat-composer-hint.is-over) {
+    color: #c01f37;
+}
+html[data-phone-theme='light'] .chat-view :is(.chat-prompt-step.is-answered) {
+    color: #008200;
+}
+html[data-phone-theme='light'] .chat-view .chat-composer-send.is-stop {
+    color: #c01f37;
+}
+html[data-phone-theme='light'] .chat-view .chat-busy-draft-button.is-danger {
+    color: #ffffff;
+    background: #c01f37;
+}
+html[data-phone-theme='light'] .chat-view .chat-suggestion-use.is-touch {
+    color: #0064d4;
+}
+html[data-phone-theme='light'] .chat-view .chat-meta-chip.is-high {
+    color: #a15c07;
+}
+html[data-phone-theme='light'] .chat-view .chat-user-bubble.is-unsent {
+    border-color: rgba(161, 92, 7, 0.55);
+}
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='blue'] { --qr-fg: #0064d4; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='green'] { --qr-fg: #006b00; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='amber'] { --qr-fg: #a15c07; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='red'] { --qr-fg: #c01f37; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='purple'] { --qr-fg: #6d28d9; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='pink'] { --qr-fg: #be185d; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='teal'] { --qr-fg: #0f766e; }
+html[data-phone-theme='light'] .chat-view :is(.chat-popover, .chat-complete, .chat-pinned-last, .chat-find) {
+    box-shadow: 0 8px 40px rgba(0, 0, 0, 0.12);
+}
+html[data-phone-theme='light'] .chat-view :is(.chat-attachment-chip, button.chat-attachment-chip) {
+    background: rgba(0, 0, 0, 0.06);
+}
+html[data-phone-theme='light'] ::highlight(chat-find) {
+    background-color: rgba(250, 204, 21, 0.4);
+}
+html[data-phone-theme='light'] .phone-terminal {
+    --text-primary: #e0e0e0;
+    --text-secondary: #a0a0a0;
+    --text-tertiary: #666666;
+    --border-color: rgba(255, 255, 255, 0.1);
+    --button-hover-bg: rgba(255, 255, 255, 0.1);
+    --button-active-bg: rgba(255, 255, 255, 0.2);
+    background: #0f0f12;
+    color: #e0e0e0;
+}

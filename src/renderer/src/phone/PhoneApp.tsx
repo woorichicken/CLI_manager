@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Gauge, Layers, LayoutGrid, MessageSquareWarning } from 'lucide-react'
-import type { PhoneDockItem, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
+import { Gauge, Layers, MessageSquareWarning, MoreHorizontal } from 'lucide-react'
+import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
+import { candidateFallbackMacs, clearOfflineSelfRetry, fallbackTargetUrl, pickFirstReachableMac, probeMacImage, readStoredPhoneMacs, writeStoredPhoneMacs } from './macFallback'
 import { AlertsMenu } from './AlertsMenu'
 import { DropletPill } from './DropletPill'
 import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } from './droplets'
 import { PairScreen } from './PairScreen'
 import { PhoneBoardPanel } from './PhoneBoardPanel'
+import { PhoneMapPanel } from './PhoneMapPanel'
+import { PhoneTabBar, type PhoneTab } from './PhoneTabBar'
+import { keepLayout, readLayout, type ListLayout } from './phoneListLayout'
 import { PhoneDockPanel } from './PhoneDockPanel'
 import { PhoneDocPanel } from './PhoneDocPanel'
 import { PhoneFilePanel, type PhoneDockDocTarget, type PhoneFileTarget } from './PhoneFilePanel'
@@ -53,6 +57,7 @@ const USAGE_ENTRY = 'phone-usage'
  * current one: a row tapped pushes the session after it, and Back lands here again with the Board open.
  */
 const BOARD_ENTRY = 'phone-board'
+const MAP_ENTRY = 'phone-map'
 /**
  * The entry the session's Related sheet pushed (same address). On a wide screen the list stays tappable beside the
  * sheet, so Board, Dock, Usage or a row can be opened over it: each takes this entry's place, as they take one
@@ -60,7 +65,7 @@ const BOARD_ENTRY = 'phone-board'
  */
 const RELATED_ENTRY = 'phone-related'
 /** entries one of these views pushed: the next view opened takes its place instead of adding one */
-const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY
+const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === MAP_ENTRY || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY
 
 function readRoute(): { sessionId: string | null; view: SessionLens | null; dockPanel: boolean } {
     const params = new URLSearchParams(window.location.search)
@@ -111,6 +116,19 @@ const AWAY_MS = 5_000
 const REFRESH_MIN_MS = 600
 /** connecting usually takes a blink; past this the screen says the Mac may be busy (fb-1112) */
 const SLOW_CONNECT_MS = 4_000
+const FALLBACK_RECHECK_MS = 10_000
+
+function MacFallbackBanner({ currentMacName, nextMac }: { currentMacName: string; nextMac: PhoneMac }) {
+    const href = fallbackTargetUrl(nextMac.url, window.location.search)
+    return (
+        <div className="phone-mac-fallback" data-testid="phone-mac-fallback-banner" role="status">
+            <span className="phone-mac-fallback-text">{currentMacName} doesn&apos;t answer —</span>
+            <a className="phone-mac-fallback-link" data-testid="phone-open-next-mac" href={href}>
+                Open {nextMac.name}
+            </a>
+        </div>
+    )
+}
 
 export function PhoneApp() {
     const [me, setMe] = useState<PhoneMe | null>(null)
@@ -149,11 +167,30 @@ export function PhoneApp() {
     const [relatedOpen, setRelatedOpen] = useState(false)
     /** the Board (agent visualisation r3): open exactly while BOARD_ENTRY is the current history entry */
     const [boardOpen, setBoardOpen] = useState(() => window.history.state === BOARD_ENTRY)
+    const [mapOpen, setMapOpen] = useState(() => window.history.state === MAP_ENTRY)
+    const [listMore, setListMore] = useState(false)
+    const listMoreRoot = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (!listMore) return
+        const close = (event: PointerEvent): void => {
+            if (!listMoreRoot.current?.contains(event.target as Node)) setListMore(false)
+        }
+        document.addEventListener('pointerdown', close)
+        return () => document.removeEventListener('pointerdown', close)
+    }, [listMore])
+    const lastSessionId = useRef<string | null>(null)
+    const [layout, setLayoutState] = useState<ListLayout>(readLayout)
+    const setLayout = useCallback((next: ListLayout) => {
+        setLayoutState(next)
+        keepLayout(next)
+    }, [])
     /** what a Dock row opened, over the panel: its document, or a file that document's link led to */
     const [dockFile, setDockFile] = useState<PhoneDockDocTarget | PhoneFileTarget | null>(null)
     const [offline, setOffline] = useState(false)
+    const [fallbackMac, setFallbackMac] = useState<PhoneMac | null>(null)
     /** back on the page after a while away: the list and chat are being read again (e05bf978) */
     const [refreshing, setRefreshing] = useState(false)
+    const refreshTicket = useRef(0)
     const wide = useWide()
     const chatSettings = usePhoneChatSettings()
     const edge = useRef<{ x: number; y: number } | null>(null)
@@ -168,15 +205,65 @@ export function PhoneApp() {
         if (!chatSettings.alerts) setDroplet(null)
     }, [chatSettings.alerts])
 
+    const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
+    const rememberMacs = useCallback((next: PhoneMe) => {
+        // a device that lost access forgets where else to go; an empty list the Mac sends is the person's choice
+        if (next.access !== 'full') writeStoredPhoneMacs(window.localStorage, null, [])
+        else if (Array.isArray(next.macs)) writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
+        else return
+        setStoredMacs(readStoredPhoneMacs(window.localStorage))
+    }, [])
+
     const loadMe = useCallback(() => {
         getMe()
             .then((next) => {
                 setMe(next)
                 setOffline(false)
+                clearOfflineSelfRetry(window.sessionStorage)
+                rememberMacs(next)
             })
             .catch(() => setOffline(true))
-    }, [])
+    }, [rememberMacs])
     useEffect(loadMe, [loadMe])
+
+    const currentMacName = (me?.access === 'full' && me.macName) || storedMacs.currentName || 'This Mac'
+    const knownMacs = me?.access === 'full' && Array.isArray(me.macs) ? me.macs : storedMacs.macs
+    const knownMacsKey = knownMacs.map((m) => `${m.url}|${m.name}`).join('\n')
+
+    useEffect(() => {
+        if (!offline) {
+            setFallbackMac(null)
+            return
+        }
+        const candidates = candidateFallbackMacs(knownMacs, window.location.origin)
+        if (candidates.length === 0) {
+            setFallbackMac(null)
+            return
+        }
+        let cancelled = false
+        let probing = false
+        const check = (): void => {
+            if (cancelled || probing || document.visibilityState !== 'visible') return
+            probing = true
+            void pickFirstReachableMac(candidates, (mac) => probeMacImage(mac.url))
+                .then((found) => {
+                    if (!cancelled) setFallbackMac(found)
+                })
+                .finally(() => {
+                    probing = false
+                })
+        }
+        check()
+        const timer = window.setInterval(check, FALLBACK_RECHECK_MS)
+        document.addEventListener('visibilitychange', check)
+        window.addEventListener('online', check)
+        return () => {
+            cancelled = true
+            window.clearInterval(timer)
+            document.removeEventListener('visibilitychange', check)
+            window.removeEventListener('online', check)
+        }
+    }, [offline, knownMacsKey])
 
     // The first /me failed (the Mac asleep, the phone between networks): try again on a growing wait,
     // and at once when the page or the network comes back — the same rule as the terminal's socket
@@ -258,7 +345,15 @@ export function PhoneApp() {
             hiddenAt = null
             if (!away) return
             setRefreshing(true)
+            const ticket = ++refreshTicket.current
             const shown = Date.now()
+            void getMe()
+                .then((next) => {
+                    if (stopped) return
+                    setMe(next)
+                    rememberMacs(next)
+                })
+                .catch(() => undefined)
             readList()
                 .then((next) => {
                     if (stopped || !next) return
@@ -269,7 +364,11 @@ export function PhoneApp() {
                     if (!stopped) setOffline(true)
                 })
                 // long enough to be seen, not a flicker
-                .finally(() => window.setTimeout(() => !stopped && setRefreshing(false), Math.max(0, REFRESH_MIN_MS - (Date.now() - shown))))
+                .finally(() =>
+                    window.setTimeout(() => {
+                        if (ticket === refreshTicket.current) setRefreshing(false)
+                    }, Math.max(0, REFRESH_MIN_MS - (Date.now() - shown)))
+                )
         }
         document.addEventListener('visibilitychange', visibility)
         window.addEventListener('pageshow', visibility)
@@ -289,6 +388,7 @@ export function PhoneApp() {
         else window.history.pushState(null, '', url)
         setRoute({ sessionId, view, dockPanel: false })
         setBoardOpen(false)
+        setMapOpen(false)
         setRelatedOpen(false)
     }, [])
 
@@ -298,6 +398,7 @@ export function PhoneApp() {
         if (readRoute().dockPanel) return
         setUsageOpen(false)
         setBoardOpen(false)
+        setMapOpen(false)
         setRelatedOpen(false)
         // over the usage view, the Board or the Related sheet, the Dock takes its entry's place: ✕ then returns to where that was opened
         if (isViewEntry(window.history.state)) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
@@ -342,6 +443,7 @@ export function PhoneApp() {
         const pop = (): void => {
             setRoute(readRoute())
             setBoardOpen(window.history.state === BOARD_ENTRY)
+            setMapOpen(window.history.state === MAP_ENTRY)
         }
         window.addEventListener('popstate', pop)
         // an alert tapped while this page is open (sw.js posts where to go)
@@ -351,6 +453,7 @@ export function PhoneApp() {
                 window.history.pushState(null, '', message.url)
                 setRoute(readRoute())
                 setBoardOpen(false)
+        setMapOpen(false)
                 setRelatedOpen(false)
             }
         }
@@ -371,6 +474,7 @@ export function PhoneApp() {
         else window.history.pushState(USAGE_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setBoardOpen(false)
+        setMapOpen(false)
         setRelatedOpen(false)
         setUsageOpen(true)
     }, [])
@@ -398,6 +502,7 @@ export function PhoneApp() {
         }
         setUsageOpen(false)
         setRelatedOpen(false)
+        setMapOpen(false)
         // over usage, the Dock or the Related sheet, the Board takes that entry's place: ✕ then returns to where it was
         // opened. The address never keeps `panel=dock` — the route would draw the Dock over the Board (Codex review, r3-pr3)
         if (isViewEntry(window.history.state)) window.history.replaceState(BOARD_ENTRY, '', addressWithDockPanel(false))
@@ -407,8 +512,28 @@ export function PhoneApp() {
     }, [])
     const closeBoard = useCallback(() => {
         setBoardOpen(false)
+        setMapOpen(false)
         // ✕ takes back the entry opening it pushed, so the next Back leaves the page where it was
         if (window.history.state === BOARD_ENTRY) window.history.back()
+    }, [])
+
+    const openMap = useCallback(() => {
+        setDrawer(false)
+        if (window.history.state === MAP_ENTRY) {
+            setMapOpen(true)
+            return
+        }
+        setUsageOpen(false)
+        setRelatedOpen(false)
+        setBoardOpen(false)
+        if (isViewEntry(window.history.state)) window.history.replaceState(MAP_ENTRY, '', addressWithDockPanel(false))
+        else window.history.pushState(MAP_ENTRY, '', addressWithDockPanel(false))
+        setRoute(readRoute())
+        setMapOpen(true)
+    }, [])
+    const closeMap = useCallback(() => {
+        setMapOpen(false)
+        if (window.history.state === MAP_ENTRY) window.history.back()
     }, [])
 
     // the session's Related sheet: drawn by SessionScreen, its entry kept here with the panels' (see RELATED_ENTRY)
@@ -419,6 +544,7 @@ export function PhoneApp() {
         }
         setUsageOpen(false)
         setBoardOpen(false)
+        setMapOpen(false)
         if (isViewEntry(window.history.state)) window.history.replaceState(RELATED_ENTRY, '', addressWithDockPanel(false))
         else window.history.pushState(RELATED_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
@@ -445,6 +571,11 @@ export function PhoneApp() {
             <div className="phone-empty phone-fill" data-testid="phone-unreachable">
                 <p>The Mac is not answering. Is CLI Manager running, with Settings › Phone on?</p>
                 <p className="phone-unreachable-note">Trying again by itself.</p>
+                {fallbackMac && (
+                    <div className="phone-unreachable-fallback">
+                        <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} />
+                    </div>
+                )}
                 <button type="button" className="phone-retry" data-testid="phone-retry" onClick={loadMe}>
                     Retry now
                 </button>
@@ -506,6 +637,16 @@ export function PhoneApp() {
             void getSessions().then(setData).catch(() => undefined)
         }
     }
+    const openBotSession = (sessionId: string): void => {
+        setDrawer(false)
+        setUsageOpen(false)
+        navigate(sessionId, 'chat')
+        if (!data?.sessions.some((s) => s.id === sessionId)) {
+            void readList()
+                .then((next) => next && setData(next))
+                .catch(() => undefined)
+        }
+    }
     const dockPanelOpen = route.dockPanel && me.dock === true
     // A session name in the Dock: it takes the panel's place in history, so back returns to where the panel was opened.
     const openDockSession = (sessionId: string): void => {
@@ -513,6 +654,10 @@ export function PhoneApp() {
         if (target) navigate(target.id, target.agent ? rememberedLens(target.id) ?? 'chat' : 'terminal', true)
     }
     const showList = wide || !session || drawer
+    const tabbarShown = wide || (!dockPanelOpen && !usageOpen)
+    const onSessionScreen = !wide && !!session && !drawer && !boardOpen && !mapOpen
+    const activeTab: PhoneTab | null = mapOpen ? 'map' : boardOpen ? 'board' : onSessionScreen ? null : layout === 'tree' && data?.tree ? 'tree' : 'list'
+    if (session) lastSessionId.current = session.id
     const feedback = phoneFeedbackAvailable(me, phoneFeedbackConfigured())
     const badge = data && chatSettings.alerts ? waitingElsewhere(data.sessions, session?.id ?? null) : 0
     // the Mac's say until this phone chose
@@ -535,9 +680,10 @@ export function PhoneApp() {
             className={`phone-app ${wide ? 'phone-wide' : 'phone-narrow'}`}
             data-testid="phone-app"
             data-drawer={drawer ? 'open' : 'closed'}
+            data-tabbar={tabbarShown ? 'shown' : 'hidden'}
             onTouchStart={(event) => {
                 const touch = event.touches[0]
-                edge.current = !wide && session && !dockPanelOpen && !boardOpen && !relatedOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
+                edge.current = !wide && session && !dockPanelOpen && !boardOpen && !mapOpen && !relatedOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
             }}
             onTouchMove={(event) => {
                 const start = edge.current
@@ -574,39 +720,59 @@ export function PhoneApp() {
                                 <MessageSquareWarning size={17} />
                             </button>
                         )}
-                        {me.role === 'drive' && <PhoneSettingsMenu quickReplies={me.quickReplies ?? []} quickRepliesOn={quickRepliesOn} pinLastOn={pinLastOn} />}
+                        <PhoneSettingsMenu quickReplies={me.quickReplies ?? []} quickRepliesOn={quickRepliesOn} pinLastOn={pinLastOn} drives={me.role === 'drive'} />
                         {me.push && <AlertsMenu publicKey={me.push.publicKey} />}
+                        <div className="phone-alerts phone-list-more" ref={listMoreRoot}>
+                            <button
+                                type="button"
+                                className="phone-icon-button"
+                                aria-label="More"
+                                aria-expanded={listMore}
+                                data-testid="phone-list-more"
+                                onClick={() => setListMore((open) => !open)}
+                            >
+                                <MoreHorizontal size={18} />
+                            </button>
+                            {listMore && (
+                                <div className="phone-menu" role="menu" data-testid="phone-list-more-menu" onClick={() => setListMore(false)}>
+                                    {me.dock && (
+                                        <button type="button" role="menuitem" className="phone-menu-item" data-testid="phone-dock-entry" onClick={openDockPanel}>
+                                            <Layers size={15} aria-hidden="true" /> Dock
+                                        </button>
+                                    )}
+                                    <button type="button" role="menuitem" className="phone-menu-item" data-testid="phone-usage-entry" onClick={openUsage}>
+                                        <Gauge size={15} aria-hidden="true" /> Usage
+                                    </button>
+                                </div>
+                            )}
+                        </div>
                     </div>
-                    {offline && <div className="phone-offline">Reconnecting to the Mac…</div>}
+                    {offline && (fallbackMac ? <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} /> : <div className="phone-offline">Reconnecting to the Mac…</div>)}
                     {!offline && refreshing && (
                         <div className="phone-refreshing" data-testid="phone-list-refreshing">
                             <span className="phone-spinner" aria-hidden="true" /> Refreshing…
                         </div>
                     )}
-                    {me.dock && (
-                        <button type="button" className="phone-dock-entry" data-testid="phone-dock-entry" onClick={openDockPanel}>
-                            <Layers size={15} className="phone-dock-entry-icon" aria-hidden="true" />
-                            <span className="phone-dock-entry-label">Dock</span>
-                            <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
-                        </button>
-                    )}
-                    <button type="button" className="phone-dock-entry" data-testid="phone-board-entry" onClick={openBoard}>
-                        <LayoutGrid size={15} className="phone-dock-entry-icon" aria-hidden="true" />
-                        <span className="phone-dock-entry-label">Board</span>
-                        <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
-                    </button>
-                    <button
-                        type="button"
-                        className="phone-dock-entry"
-                        data-testid="phone-usage-entry"
-                        onClick={openUsage}
-                    >
-                        <Gauge size={15} className="phone-dock-entry-icon" aria-hidden="true" />
-                        <span className="phone-dock-entry-label">Usage</span>
-                        <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
-                    </button>
-                    <SessionList data={data} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} />
+                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} onOpenBotSession={openBotSession} />
                 </aside>
+            )}
+            {tabbarShown && (
+                <PhoneTabBar
+                    active={activeTab}
+                    treeOffered={!!data?.tree}
+                    waiting={data && chatSettings.alerts ? waitingElsewhere(data.sessions, onSessionScreen ? session.id : null) : 0}
+                    onTab={(tab: PhoneTab) => {
+                        if (tab === 'board') return openBoard()
+                        if (tab === 'map') return openMap()
+                        setLayout(tab)
+                        if (!wide && session && !drawer) {
+                            navigate(null, null, isViewEntry(window.history.state))
+                            return
+                        }
+                        if (boardOpen) closeBoard()
+                        if (mapOpen) closeMap()
+                    }}
+                />
             )}
             {!wide && session && drawer && <div className="phone-scrim" onClick={() => setDrawer(false)} data-testid="phone-scrim" />}
             {session && (
@@ -618,6 +784,7 @@ export function PhoneApp() {
                         showMenuButton={!wide}
                         menuBadge={badge}
                         offline={offline}
+                        fallbackBanner={offline && fallbackMac ? <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} /> : null}
                         refreshing={refreshing}
                         chatPreferences={chatPreferences}
                         onSessionLink={openSessionLink}
@@ -643,6 +810,7 @@ export function PhoneApp() {
             {usageOpen && <PhoneUsagePanel onClose={closeUsage} />}
             {/* a row pushes its session after the Board's entry (navigate closes the Board): Back opens it again */}
             {boardOpen && <PhoneBoardPanel data={data} onClose={closeBoard} onOpen={open} />}
+            {mapOpen && <PhoneMapPanel data={data} startId={session?.id ?? lastSessionId.current} onClose={closeMap} onOpen={open} />}
             {dockPanelOpen && <PhoneDockPanel onClose={closeDockPanel} onOpenSession={openDockSession} {...(me.role === 'drive' ? { onOpenDoc: openDockDoc } : {})} />}
             {dockPanelOpen && dockFile && me.role === 'drive' && ('dock' in dockFile || opensAsDocument(dockFile) ? (
                 <PhoneDocPanel

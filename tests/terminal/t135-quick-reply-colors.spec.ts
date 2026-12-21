@@ -22,6 +22,8 @@ const PORT = 47935
 const PHRASES = ['계속 진행', '좋아', '다시 해 줘']
 /** the dark theme's chip text, per colour (chat.css) */
 const DARK_FG = { green: 'rgb(134, 239, 172)', red: 'rgb(252, 165, 165)' }
+/** the phone is light by default (mobile-ux-1217): its chips take the light values */
+const PHONE_FG = { green: 'rgb(0, 107, 0)', red: 'rgb(192, 31, 55)' }
 
 let result: LaunchResult | null = null
 let relaunched: ElectronApplication | null = null
@@ -286,8 +288,8 @@ test('T135 a colour per quick reply: Settings → Mac Chat → phone, kept acros
     const state = await page.evaluate(() => window.api.getPhoneState())
     const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${state.port}/?session=${SESSION}&view=chat`)
     await expect(chip(phone, PHRASES[0])).toBeVisible({ timeout: 15_000 })
-    await expect(chip(phone, PHRASES[0])).toHaveCSS('color', DARK_FG.green)
-    await expect(chip(phone, PHRASES[1])).toHaveCSS('color', DARK_FG.red)
+    await expect(chip(phone, PHRASES[0])).toHaveCSS('color', PHONE_FG.green)
+    await expect(chip(phone, PHRASES[1])).toHaveCSS('color', PHONE_FG.red)
     expect(await chipContrast(phone, PHRASES[0])).toBeGreaterThanOrEqual(4.5)
     // An older phone page reads `quickReplies` as strings: still strings, colours beside them.
     const me = await phone.evaluate(async () => (await fetch('/api/phone/me')).json()) as { quickReplies?: unknown[]; quickReplyColors?: Record<string, string> }
@@ -313,7 +315,7 @@ test('T135 a colour per quick reply: Settings → Mac Chat → phone, kept acros
     const [redDisabled, redDisabledHover] = await borderPlainAndHovered(phone, cdp, PHRASES[1])
     expect(redDisabledHover, 'a coloured waiting chip keeps its border, as a plain one does').toBe(redDisabled)
     const [, sendingHover] = await borderPlainAndHovered(phone, cdp, PHRASES[0])
-    expect(sendingHover, 'the sending chip stays lit').toBe(DARK_FG.green)
+    expect(sendingHover, 'the sending chip stays lit').toBe(PHONE_FG.green)
     await expect(chip(phone, PHRASES[0])).not.toHaveAttribute('data-sending', 'true', { timeout: 15_000 })
 
     // --- Restart: the colours stay ------------------------------------------------
@@ -554,7 +556,7 @@ test('T135 quick replies are one list to edit: add, reorder, delete, a colour pe
     const state = await page.evaluate(() => window.api.getPhoneState())
     const { phone } = await openPhone(app, `http://127.0.0.1:${state.port}/?session=${SESSION}&view=chat`)
     await expect(chip(phone, saved[0])).toBeVisible({ timeout: 15_000 })
-    await expect(chip(phone, saved[0])).toHaveCSS('color', DARK_FG.green)
+    await expect(chip(phone, saved[0])).toHaveCSS('color', PHONE_FG.green)
     const me = await phone.evaluate(async () => (await fetch('/api/phone/me')).json()) as { quickReplies?: unknown[]; quickReplyColors?: Record<string, string> }
     expect(me.quickReplies).toEqual(saved)
     expect(me.quickReplyColors).toEqual({ '계속 진행해 줘': 'green', 'ㅇㅋ 머지': 'amber' })

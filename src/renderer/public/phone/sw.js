@@ -4,11 +4,120 @@
  * page is told where to go, otherwise a new window opens there.
  *
  * Follows ovis public/sw.js (MIT, Copyright (c) 2026 devswha) — push → notification,
- * notificationclick → focus an open client or open one — rewritten small: no caching,
- * no offline page (the Mac is the server; without it there is nothing to show).
+ * notificationclick → focus an open client or open one — plus a small cached offline
+ * fallback page so a phone whose Mac is off can move to the next Mac in order.
  */
-self.addEventListener('install', () => self.skipWaiting())
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()))
+const CACHE_NAME = 'climanager-phone-v1'
+const OFFLINE_URL = '/phone/offline.html'
+const OFFLINE_ASSETS = [OFFLINE_URL, '/phone/offline.js', '/phone/icon-192.png']
+const NAV_TIMEOUT_MS = 5000
+const ASSET_TIMEOUT_MS = 1500
+
+self.addEventListener('install', (event) => {
+    event.waitUntil(
+        caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.addAll(OFFLINE_ASSETS))
+            .catch(() => undefined)
+            .then(() => self.skipWaiting())
+    )
+})
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(
+        caches
+            .keys()
+            .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+            .catch(() => undefined)
+            .then(() => self.clients.claim())
+    )
+})
+
+function fetchNavigationOrOffline(request) {
+    let timer = null
+    const network = fetch(request).then((response) => {
+        if (timer !== null) clearTimeout(timer)
+        // tailscale serve answers 502–504 when the Mac is on but CLI Manager is closed
+        if (response.status >= 502 && response.status <= 504) {
+            return caches.match(OFFLINE_URL).then((cached) => cached || response)
+        }
+        return response
+    })
+    const timedOut = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            caches
+                .match(OFFLINE_URL)
+                .then((cached) => {
+                    // no offline page cached: keep waiting for the Mac rather than failing a slow but live load
+                    if (cached) resolve(cached)
+                })
+                .catch(() => undefined)
+        }, NAV_TIMEOUT_MS)
+    })
+    network.catch(() => undefined)
+    return Promise.race([
+        network.catch((error) => {
+            if (timer !== null) clearTimeout(timer)
+            return caches.match(OFFLINE_URL).then((cached) => {
+                if (cached) return cached
+                throw error
+            })
+        }),
+        timedOut
+    ])
+}
+
+function fetchAssetNetworkFirst(request, cacheKey) {
+    let timer = null
+    const network = fetch(request).then((response) => {
+        if (timer !== null) clearTimeout(timer)
+        if (response && response.ok) {
+            const copy = typeof response.clone === 'function' ? response.clone() : response
+            void caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(cacheKey, copy))
+                .catch(() => undefined)
+            return response
+        }
+        return caches.match(cacheKey).then((cached) => cached || response)
+    })
+    const timedOut = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            caches
+                .match(cacheKey)
+                .then((cached) => {
+                    if (cached) resolve(cached)
+                })
+                .catch(() => undefined)
+        }, ASSET_TIMEOUT_MS)
+    })
+    network.catch(() => undefined)
+    return Promise.race([
+        network.catch((error) => {
+            if (timer !== null) clearTimeout(timer)
+            return caches.match(cacheKey).then((cached) => {
+                if (cached) return cached
+                throw error
+            })
+        }),
+        timedOut
+    ])
+}
+
+self.addEventListener('fetch', (event) => {
+    if (event.request.method !== 'GET') return
+    const url = new URL(event.request.url)
+    if (url.origin !== self.location.origin) return
+
+    if (url.pathname === OFFLINE_URL || url.pathname === '/phone/offline.js' || (url.pathname === '/phone/icon-192.png' && url.search === '')) {
+        event.respondWith(fetchAssetNetworkFirst(event.request, url.pathname))
+        return
+    }
+
+    if (event.request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/phone.html')) {
+        event.respondWith(fetchNavigationOrOffline(event.request))
+    }
+})
 
 self.addEventListener('push', (event) => {
     let payload = { title: 'CLI Manager', body: '', url: '/', tag: 'climanager' }

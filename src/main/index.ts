@@ -6,7 +6,8 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
+import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
@@ -15,10 +16,12 @@ import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
-import { TerminalManager } from './TerminalManager'
+import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
+import { HostSessions, hostSessionsHosts } from './HostSessions'
+import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -27,7 +30,7 @@ import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { decideAgentCommand, templateOpensInChat } from '../shared/agentCommand'
+import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -40,6 +43,7 @@ import { TerminalMirror } from './TerminalMirror'
 import { ScrollbackStore } from './ScrollbackStore'
 import { TerminalEventLog } from './TerminalEventLog'
 import { buildFeedbackTerminalContext } from './feedbackTerminalContext'
+import { buildShellPeek } from './shellPeek'
 import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
@@ -52,10 +56,15 @@ import { SessionFolders } from './SessionFolders'
 import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
+import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
+import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
+import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
+import { botsRoot } from './botHomes'
+import { botResumeCommand } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -68,26 +77,29 @@ import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
 import type { ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
-import { MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
+import { chatAgentOf, MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { FeedbackRelayRequest } from '../shared/types'
+import type { FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
 import { openInDock } from './dockOpen'
 import { AgentCliChecker, GettingStarted, checkAgentClis, isSkillInstalled, parseAgentCliFake } from './GettingStarted'
-import { BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
+import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import { setupBrowser } from './browser/browserSetup'
+import { RemoteFiles } from './RemoteFiles'
+import type { BrowserService } from './browser/BrowserService'
 import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
@@ -99,7 +111,10 @@ import { normalizeRemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
+import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
+import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -113,6 +128,34 @@ let pluginFrameCloseKeyAt = 0
 function pluginFrameFocused(contents: Electron.WebContents): boolean {
     const frame = contents.focusedFrame
     return Boolean(frame && frame !== contents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`))
+}
+let pluginFrameChordUntil = 0
+/**
+ * The app's shortcuts with the keys inside a plugin's frame (147a14f2): the renderer never sees those presses either, so
+ * main hands it the ones its shortcut table names and leaves every other key to the page.
+ */
+function sendPluginFrameShortcut(event: Electron.Event, contents: Electron.WebContents, input: Electron.Input): void {
+    if (input.type !== 'keyDown') return
+    const press: KeyPress = { key: input.key, code: input.code, metaKey: input.meta, ctrlKey: input.control, altKey: input.alt, shiftKey: input.shift }
+    const inChord = Date.now() < pluginFrameChordUntil && chordDigit(press)
+    if (!inChord && !isPrimaryModifier(input)) return
+    if (!pluginFrameFocused(contents)) return
+    if (inChord) {
+        pluginFrameChordUntil = 0
+        event.preventDefault()
+        contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
+        return
+    }
+    const settings = store.get('settings') as UserSettings | undefined
+    const action = frameShortcutFor(press, effectiveShortcuts(settings?.keyboard?.shortcuts), process.platform === 'darwin')
+    if (!action) return
+    event.preventDefault()
+    if (action === 'closeSession') {
+        sendPluginFrameClose(contents, 'key')
+        return
+    }
+    pluginFrameChordUntil = action === 'newSession' ? Date.now() + CHORD_TIMEOUT_MS : 0
+    contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
 }
 function sendPluginFrameClose(contents: Electron.WebContents, from: 'key' | 'menu'): void {
     if (from === 'menu' && Date.now() - pluginFrameCloseKeyAt < PLUGIN_FRAME_CLOSE_DEDUPE_MS) return
@@ -248,6 +291,20 @@ function setCodexAwaitingFirstMessage(id: string, waiting: boolean): void {
     else codexAwaitingFirstMessage.delete(id)
     broadcast('agent-pending', { sessionId: id, agent: waiting ? 'codex' : null })
 }
+/**
+ * The agent a local session runs, as the notices and the conversation service read it: its stored `cliToolName`, a
+ * Codex waiting for its first message, or — before AgySessionSync / OpencodeSessionSync have found the conversation
+ * and stored the name — the agy or OpenCode its start command runs.
+ */
+function sessionAgentName(session: TerminalSession): string | undefined {
+    if (session.cliToolName) return session.cliToolName
+    if (codexAwaitingFirstMessage.has(session.id)) return 'codex'
+    const command = session.initialCommand?.trim()
+    if (!command || session.remote) return undefined
+    const word = command.split(/\s+/)[0]
+    const agent = agentOfCommand(command) ?? agentOfCommand(cliSessionTracker.resolveAlias(word))
+    return agent === 'agy' || agent === 'opencode' ? agent : undefined
+}
 const pendingSessionRestores = new Set<string>()
 let forgetClaudeSession = (_id: string): void => {}
 /** Set once the app is ready (startCodexCapture): a Chat fork's `codex fork` asks for its new conversation to be watched. */
@@ -292,7 +349,7 @@ const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCommand: string | undefined): Promise<string> => {
     await ensureShellAliases()
     const decision = decideAgentCommand(savedCommand, agent, (name) => cliSessionTracker.resolveAlias(name))
-    return `${decision.inputCommand} ${agent === 'codex' ? 'resume' : '--resume'} ${id}`
+    return agentResumeInput(decision.inputCommand, agent, id)
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
@@ -593,6 +650,39 @@ const inbox = new InboxStore(store, (requests) => {
 
 const checklists = new ChecklistStore(store, (all) => broadcast(CHECKLISTS_CHANNEL, all))
 
+// Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
+// agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
+let noticeDelivery: NoticeDelivery | null = null
+const notices = new NoticeStore(store, () => {
+    broadcast(NOTICES_CHANNEL, null)
+    noticeDelivery?.poke()
+})
+/** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */
+function noticeSessionInfos(): NoticeSessionInfo[] {
+    return ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) =>
+        (workspace.sessions ?? []).map((session): NoticeSessionInfo => {
+            const tool = session.remote ? session.remote.conversation?.agent : sessionAgentName(session)
+            return {
+                id: session.id,
+                name: session.name,
+                workspaceName: workspace.name,
+                ...(session.sessionFolderId ? { folderId: session.sessionFolderId } : {}),
+                ...(session.tags?.length ? { tags: session.tags } : {}),
+                ...(session.role ? { role: session.role } : {}),
+                agent: chatAgentOf(tool) !== null
+            }
+        })
+    )
+}
+function noticeViews(): NoticeView[] {
+    const sessions = noticeSessionInfos()
+    const folders = sessionFolders.list()
+    return notices.list().map((notice) => viewNotice(notice, sessions, {
+        folder: (id) => folders.find((f) => f.id === id)?.name,
+        session: sessionNameOf
+    }))
+}
+
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
 const sessionNameOf = (id: string): string | undefined =>
@@ -600,10 +690,22 @@ const sessionNameOf = (id: string): string | undefined =>
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
-const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
+const remoteHostStore = new RemoteHostStore(store, (hosts) => {
+    broadcast(REMOTE_HOSTS_CHANNEL, hosts)
+    // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
+    remoteControlApi.hostsChanged()
+})
+const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
 const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
+/** Calls to CLI Manager's Control API on a listed host: tokens kept in memory only, for entries that are on. */
+const remoteControlApi = new RemoteControlApi({
+    sshBinary: remoteSshBinary,
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    thisMac: os.hostname().replace(/\.local$/, ''),
+    liveDestinations: () => remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+})
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
  * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
@@ -628,16 +730,23 @@ const remoteSessions = new RemoteSessions({
 // Remote sessions in another Mac's CLI Manager (decision 0024): one client per host, over `ssh <host> <bridge>`. Tests
 // run the bridge through `sh -c` (CLIMANAGER_TEST_REMOTE_BRIDGE, test mode only), as the fake ssh runs a command.
 const remoteDaemonBridge = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_REMOTE_BRIDGE : undefined
+/** The session that opened this one, carried with its pty (decision 0024 — relations are read-only on the other Mac). */
+function openedByMeta(id: string): { openedBy?: { id: string; name?: string } } {
+    const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
+    if (!opener) return {}
+    const openerName = sessionById(opener.from)?.name
+    return { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } }
+}
 terminalManager.setRemoteDaemons({
     route: (id) => {
         const session = sessionById(id)
         if (session?.remote?.via !== 'daemon') return null
-        const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
-        const openerName = opener ? sessionById(opener.from)?.name : undefined
         return {
             target: session.remote.host,
             ...(session.remote.cwd ? { cwd: session.remote.cwd } : {}),
-            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...(opener ? { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } } : {}) }
+            ...(session.remote.claudeAccount ? { claudeAccount: session.remote.claudeAccount } : {}),
+            ...(session.remote.hostOwned ? { attachOnly: true as const } : {}),
+            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...openedByMeta(id) }
         }
     },
     client: (target) =>
@@ -646,6 +755,11 @@ terminalManager.setRemoteDaemons({
         })
 })
 terminalManager.onRemoteConnection = (id, connected) => remoteSessions.noteDaemonConnection(id, connected)
+// This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
+terminalManager.setLocalSessionMeta((id) => {
+    const session = sessionById(id)
+    return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+})
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
@@ -744,8 +858,13 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
 
 let pluginManager: PluginManager | null = null
 
-const controlApiService = new ControlApiService({
+let browserService: BrowserService | null = null
+
+const controlApiService: ControlApiService = new ControlApiService({
+    browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
+    aliasesReady: () => ensureShellAliases(),
     store,
     terminals: terminalManager,
     mirror: terminalMirror,
@@ -755,16 +874,21 @@ const controlApiService = new ControlApiService({
     sessionFolders,
     inbox,
     checklists,
+    notices,
+    noticeSessions: noticeSessionInfos,
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
+    bots: () => botService,
+    botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
+    remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -773,7 +897,19 @@ const controlApiService = new ControlApiService({
             return next
         }
     },
+    localClaudeAccount,
     remoteClaudeAccount: remoteClaudeAccountFor,
+    settings: {
+        get: () => store.get('settings') as UserSettings | undefined,
+        commit: (next, changed, previous) => {
+            commitSettings(next)
+            if (changed.includes('loopDetection')) loopManager.setConfig({ ...DEFAULT_LOOP_DETECTION, ...(next.loopDetection ?? {}) })
+            // Settings › Agents hands alerts to the tracker at once (set-usage-alerts), not on Save
+            if (changed.includes('usageAlerts')) usageTracker.setAlertSettings(getUsageAlertSettings())
+            // window-made saves are not echoed back; this one is, so the windows' copies of the settings follow it
+            broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
+        }
+    },
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked
@@ -784,13 +920,21 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        // still stored here: a bot's last conversation goes to its home for the next wake to resume
+        botService.noteSession(sessionById(sessionId))
+        browserService?.forgetSession(sessionId)
+        remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
+        hostSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
             terminalManager.endRemoteSession(sessionId)
             remoteSessions.noteExited(sessionId)
+            // its Chat copy goes too: a host session shown here again under the same id (slice 3b, a bot's press) finds
+            // its conversation afresh — a kept copy made the next look see nothing new, and the Chat never came back
+            remoteTranscripts.forget(sessionId)
         } else if (remote) {
             remoteSessions.end(sessionId, remote)
             remoteTranscripts.forget(sessionId)
@@ -800,6 +944,7 @@ const controlApiService = new ControlApiService({
         recentSessions.forget(sessionId)
         sessionTabs.forget(sessionId)
         inbox.forget(sessionId)
+        notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
         stopCodexCapture(sessionId)
@@ -828,6 +973,9 @@ const foreignSessions = new ForeignSessions({
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
     },
+    relateOpener: (openerId, sessionId) => {
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
+    },
     onEnabled: (enabled) => {
         terminalManager.setDaemonHostsOthers(enabled)
         // two apps on one daemon would both take these over (followup8 #8)
@@ -835,6 +983,66 @@ const foreignSessions = new ForeignSessions({
     }
 })
 terminalManager.setForeignSessions((id) => Boolean(sessionById(id)?.fromOtherMac))
+// The other way (0024 slice 3b): the own sessions of each Remote host that runs CLI Manager, read from its daemon and
+// shown here under the same id, in a session folder named after the host. Closing one here lets go of it.
+const hostSessions = new HostSessions({
+    store,
+    hosts: () => hostSessionsHosts(remoteHostStore.list()),
+    list: (target) => terminalManager.listRemoteDaemon(target),
+    pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
+    open: async (info, host) => {
+        const input = {
+            path: os.homedir(),
+            name: info.meta?.name || `Session on ${host.name}`,
+            focus: false,
+            aiMark: false,
+            fixedId: info.id,
+            hostSession: { host: host.target, hostId: host.hostId, via: 'daemon' as const, hostOwned: true as const },
+            client: 'other-macs'
+        }
+        // two session folders with the host's name: shown outside a folder rather than not at all
+        await controlApiService.openSession({ ...input, sessionFolder: host.name }).catch((error) => {
+            if ((error as { code?: string })?.code !== 'ambiguous_folder') throw error
+            return controlApiService.openSession(input)
+        })
+    },
+    close: (sessionId) => {
+        controlApiService.closeSession(sessionId)
+    },
+    relateOpener: (openerId, sessionId) => {
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
+    }
+})
+terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
+// The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
+// opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
+const remoteBots = new RemoteBots({
+    hosts: () => hostSessionsHosts(remoteHostStore.list()),
+    call: async (host, request) => {
+        const answer = await remoteControlApi.forward(host.target, host.name, {
+            method: request.method,
+            path: request.path,
+            client: REMOTE_BOTS_CLIENT,
+            ...(request.body !== undefined ? { body: Buffer.from(JSON.stringify(request.body)), contentType: 'application/json' } : {})
+        })
+        return { status: answer.status, body: answer.body }
+    },
+    apiOn: () => controlApiServer.state().running,
+    show: async (host, sessionId, waitMs) => {
+        const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
+        const deadline = Date.now() + waitMs
+        hostSessions.reveal(host.target, sessionId)
+        let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+        while (!shown() && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 250))
+            if (Date.now() >= nextLook) {
+                nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+                void hostSessions.tick()
+            }
+        }
+        return shown()
+    }
+})
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
@@ -869,8 +1077,85 @@ function bringMainWindowForward(): void {
     mainWindow.show()
     mainWindow.focus()
 }
+// ---------------------------------------------------------------------------
+// Bots (decision 0027): a home folder each under the bots folder; the app keeps only which session is a
+// bot's. Waking one types into that session, or opens one in its home (resume or a new conversation).
+// ---------------------------------------------------------------------------
+function storedWorkspaces(): Workspace[] {
+    return (store.get('workspaces') as Workspace[] | undefined) ?? []
+}
+const botService: BotService = new BotService({
+    root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
+    sessions: () => botSessionsIn(storedWorkspaces()),
+    itemCounts: (name) => botItemCounter(() => checklists.items({ assignee: { kind: 'bot', name }, open: true }))(name),
+    listing: () => {
+        const workspaces = storedWorkspaces()
+        return {
+            sessions: botSessionsIn(workspaces),
+            itemCounts: botItemCounter(() => checklists.items({ open: true })),
+            homeWorkspacePaths: botHomeWorkspaceFinder(workspaces)
+        }
+    },
+    send: async (sessionId, text, client, caller, guard) => {
+        const result = await controlApiService.sendInput(sessionId, {
+            text,
+            submit: true,
+            client,
+            ...(caller ? { caller } : {}),
+            refuseDraft: true,
+            botPreamble: true,
+            ...(guard.stillWanted ? { stillWanted: guard.stillWanted } : {})
+        })
+        return result.submitted !== false
+    },
+    open: async (input) => {
+        const homeRegistered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => samePlace(w.path, input.path))
+        const result = await controlApiService.openSession({
+            path: input.path,
+            command: input.command,
+            name: input.name,
+            ...(input.prompt ? { prompt: input.prompt } : {}),
+            bot: input.bot,
+            ...(input.preamble ? { botPreamble: true } : {}),
+            role: 'lead',
+            // a home is drawn in the sidebar's Bots section only, so it is filed in no workspace folder
+            ...(homeRegistered ? {} : { folder: '' }),
+            focus: false,
+            client: input.client,
+            ...(input.caller ? { caller: input.caller } : {}),
+            promptGuard: { refuseDraft: true, ...(input.guard.stillWanted ? { stillWanted: input.guard.stillWanted } : {}) }
+        })
+        // a resume: its conversation is stored once the terminal has started (its resume command already typed), so the
+        // Chat reads it at once instead of after the registry sync finds the agent
+        if (input.conversation && result.terminalStarted) {
+            persistDetectedSession({ terminalId: result.session.id, cliSessionId: input.conversation.id, cliToolName: input.conversation.agent, baseCommand: input.conversation.command })
+        }
+        return {
+            sessionId: result.session.id,
+            terminalStarted: result.terminalStarted,
+            promptSent: result.promptSent,
+            note: result.note,
+            ...(result.promptRefused ? { promptRefused: result.promptRefused } : {})
+        }
+    },
+    resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
+    homeWorkspacePaths: (home) => botHomeWorkspaceFinder(storedWorkspaces())(home),
+    assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
+    exited: (sessionId) => terminalMirror.hasExited(sessionId),
+    close: (sessionId) => void controlApiService.closeSession(sessionId),
+    ensureWindow: () => ensureMainWindowForCron()
+})
 const cronService: CronService = new CronService({
     store: cronStore,
+    bots: {
+        wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
+        exists: (name) => botService.exists(name),
+        tidy: {
+            print: (name) => botService.tidyDraftPrint(name),
+            state: (name, since, before) => botService.tidyRunState(name, since, before),
+            apply: (name, input) => botService.tidyMemory(name, input)
+        }
+    },
     openSession: async (input) => {
         const result = await controlApiService.openSession({ ...input, focus: false, client: 'autocron' })
         return { sessionId: result.session.id, terminalStarted: result.terminalStarted, promptSent: result.promptSent, note: result.note }
@@ -1010,7 +1295,18 @@ const agyConversationExists = (id: string): boolean =>
     /^[0-9a-f-]{36}$/i.test(id) && existsSync(path.join(agyHome(), 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'))
 /** OpenCode's store, as OpenCode resolves it from the app's environment (OPENCODE_DB · XDG_DATA_HOME). */
 const opencodeStore = (): string | null => opencodeDatabasePath(process.env, os.homedir())
-const conversationService = new ConversationService({
+const remoteFiles = new RemoteFiles({
+    dir: path.join(app.getPath('userData'), 'remote-files'),
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    session: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        return remote ? { host: remote.host, ...(remote.cwd ? { cwd: remote.cwd } : {}) } : null
+    },
+    mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
+})
+
+const conversationService: ConversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
         for (const workspace of workspaces) {
@@ -1021,8 +1317,14 @@ const conversationService = new ConversationService({
                 return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
             }
             if (session) {
-                const cliToolName = session.cliToolName ?? (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined)
-                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName, cliCommand: session.cliCommand, name: session.name }
+                return {
+                    cwd: session.cwd || workspace.path,
+                    cliSessionId: session.cliSessionId,
+                    cliToolName: sessionAgentName(session),
+                    cliCommand: session.cliCommand,
+                    name: session.name,
+                    ...(session.bot ? { bot: session.bot } : {})
+                }
             }
         }
         return null
@@ -1043,12 +1345,35 @@ const conversationService = new ConversationService({
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
+    awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed) => controlApiService.typeForChat(id, text, allowed),
+    remoteBotName: (id) => {
+        const remote = sessionById(id)?.remote
+        return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined
+    },
+    type: async (id, text, allowed, agent, options) => {
+        // another Mac's bot on a new conversation (decision 0027, 2026-12-19): its first message goes through that
+        // Mac's wake, so its BotService puts the preamble in front and keeps the conversation as the bot's last
+        const remote = sessionById(id)?.remote
+        const owed = remote?.hostOwned ? remoteBots.owedPreamble(remote.host, id) : null
+        if (!owed) return controlApiService.typeForChat(id, text, allowed, agent, options)
+        if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+        try {
+            return await remoteBots.sendOwed(owed, id, text)
+        } catch (error) {
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
+    },
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
+    agentAgeSeconds: (id, group) => (sessionById(id)?.remote ? Promise.resolve(null) : processAgeSeconds(group)),
+    shellAgeSeconds: (id) => {
+        const pid = sessionById(id)?.remote ? undefined : terminalManager.shellPid(id)
+        return pid === undefined ? Promise.resolve(null) : processAgeSeconds(String(pid))
+    },
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
@@ -1058,6 +1383,19 @@ const conversationService = new ConversationService({
         broadcast('conversation-changed', { sessionId, revision })
         phoneConversationListeners.emit(sessionId, revision)
     }
+})
+noticeDelivery = new NoticeDelivery({
+    store: notices,
+    sessions: noticeSessionInfos,
+    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    // the Chat shows the line as a notice, not as something the person typed there
+    onTyped: (sessionId, text, at) => {
+        apiInputs.note(sessionId, text, { client: 'notice' }, at)
+        conversationService.marksChanged(sessionId)
+    },
+    ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) > 0
+        ? { tickMs: Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) }
+        : {})
 })
 
 // First-run checklist: its own store key, not `settings` (the welcome screen and Settings write that back whole)
@@ -1145,6 +1483,7 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
             if (decision.recognized) session.cliCommand = decision.storedCommand
         }
         store.set('workspaces', workspaces)
+        botService.noteSession(session)
         broadcast('cli-session-detected', {
             workspaceId: ws.id, sessionId: info.terminalId,
             cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, cliCommand: session.cliCommand
@@ -1262,6 +1601,14 @@ function applySessionStatusReasons(): void {
 function applySessionStatusSetting(settings: UserSettings | undefined): void {
     statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
     applySessionStatusReasons()
+}
+
+/** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
+function commitSettings(settings: UserSettings): void {
+    store.set('settings', settings)
+    applySessionStatusSetting(settings)
+    terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
+    if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -1636,6 +1983,8 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             sandbox: false,
             contextIsolation: true,
             nodeIntegration: false,
+            // the Browser tab (decision 0026); main's will-attach-webview decides what each <webview> may be
+            webviewTag: true,
             zoomFactor: 1,  // 줌 팩터를 1로 고정
             backgroundThrottling: !isTestHeadless
         }
@@ -1701,7 +2050,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (isModifier && input.type === 'keyDown' && (input.code === 'KeyW' || input.key.toLowerCase() === 'w') && !input.shift && mainWindow && pluginFrameFocused(mainWindow.webContents)) {
             event.preventDefault()
             sendPluginFrameClose(mainWindow.webContents, 'key')
+            return
         }
+        if (mainWindow && !event.defaultPrevented) sendPluginFrameShortcut(event, mainWindow.webContents, input)
     })
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -1877,6 +2228,10 @@ app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
     setupDocPreview()
+    browserService = setupBrowser({
+        mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+        sessionName: sessionNameOf
+    })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
     pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
         for (const ws of store.get('workspaces') as Workspace[]) {
@@ -1894,6 +2249,7 @@ app.whenReady().then(async () => {
     // The first window never waits for an interactive profile. Resume-specific checks await this separately.
     void ensureShellAliases()
     validateCliSessionIds()
+    void botService.releaseStrayMarks()
     for (const ws of (store.get('workspaces') as Workspace[])) {
         for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
     }
@@ -2232,6 +2588,8 @@ app.whenReady().then(async () => {
     // Settings › Remote hosts «Sessions from other Macs» (decision 0024) — saved at once, like the host list.
     ipcMain.handle('sessions-from-other-macs-get', () => foreignSessions.settings())
     ipcMain.handle('sessions-from-other-macs-set', (_e, enabled: unknown) => foreignSessions.setEnabled(enabled === true))
+    ipcMain.handle('local-claude-account-get', () => localClaudeAccount.view())
+    ipcMain.handle('local-claude-account-set', (_e, input: unknown) => localClaudeAccount.set(input))
 
     // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
     ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))
@@ -2374,6 +2732,7 @@ app.whenReady().then(async () => {
         session.cliToolName = cliToolName
         if (cliCommand) session.cliCommand = cliCommand
         store.set('workspaces', workspaces)
+        botService.noteSession(session)
         // The window's own copy of the session learns it too: the Chat button reads it, and a session
         // started from a template (`cldy` …) showed no Chat until the app restarted (fb a0699080 · fcd92be3).
         broadcast('cli-session-detected', { workspaceId, sessionId, cliSessionId, cliToolName, cliCommand: session.cliCommand })
@@ -2473,7 +2832,7 @@ app.whenReady().then(async () => {
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux && target.via !== 'daemon') {
+            if (!target.tmux) {
                 const account = await remoteClaudeAccountFor(resolved.claudeAccount)
                 if (account) target.claudeAccount = account
             }
@@ -2507,9 +2866,14 @@ app.whenReady().then(async () => {
             type,
             ...(remote ? { remote } : { initialCommand }),
             ...(knownTemplateId ? { templateId: knownTemplateId } : {}),
-            // a template that opens in Chat: the renderer switches this new session once (fbe10f54) — not a
-            // remote one yet: its conversation is on the host, and Chat reads this Mac's files
-            ...(!remote && templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
+            // the renderer switches this new session to Chat once (fbe10f54)
+            ...(newSessionOpensInChat({
+                command: initialCommand,
+                templateOpenIn: templates.find(t => t.id === knownTemplateId)?.openIn,
+                appView: (store.get('settings') as UserSettings | undefined)?.newSessionView,
+                remote: Boolean(remote),
+                resolveAlias: (name) => cliSessionTracker.resolveAlias(name)
+            }) ? { openInChat: true } : {})
         }
 
         workspace.sessions.push(newSession)
@@ -2535,6 +2899,10 @@ app.whenReady().then(async () => {
         if (cleared) store.set('workspaces', workspaces)
         return cleared
     })
+
+    // A session opened on Chat whose agent never started goes back to its terminal: only the shell is in front.
+    ipcMain.handle('session-shell-in-front', async (_, sessionId: string): Promise<boolean> =>
+        (await terminalManager.foregroundAgent(sessionId).catch(() => null))?.kind === 'shell')
 
     // Create worktree as a separate workspace
     ipcMain.handle('add-worktree-workspace', async (_, parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => {
@@ -2948,10 +3316,7 @@ app.whenReady().then(async () => {
         // badge); a Settings window opened before that must not save its old value back.
         const savedPhone = (store.get('settings') as UserSettings | undefined)?.phone
         if (savedPhone) settings = { ...settings, phone: savedPhone }
-        store.set('settings', settings)
-        applySessionStatusSetting(settings)
-        terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
-        if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
+        commitSettings(settings)
         return true
     })
 
@@ -3032,6 +3397,11 @@ app.whenReady().then(async () => {
     ipcMain.handle('feedback-relay', (_, request: FeedbackRelayRequest) => relayFeedbackRequest(request))
     // What a feedback report carries about the terminal it is about (see feedbackTerminalContext)
     ipcMain.handle('feedback-terminal-context', (_, sessionId: unknown) => feedbackTerminalContext(sessionId))
+    // A shell beside the Board or the Map: its last lines with colours, read from the mirror — never a view on its pty
+    ipcMain.handle('shell-peek', (_, sessionId: unknown) => buildShellPeek(sessionId, {
+        mirror: terminalMirror,
+        mask: { homeDir: os.homedir(), username: currentUsername() }
+    }))
     // Whether this Mac shows the widget — the renderer knows (build values, password unlock); the
     // phone page asks main through /api/phone/me (see feedbackMode.ts)
     ipcMain.on('feedback-mode', (_, on: unknown) => feedbackMode.report(on))
@@ -4417,6 +4787,7 @@ app.whenReady().then(async () => {
         if (merged.enabled === previous.enabled && merged.port === previous.port && running === merged.enabled) {
             return controlApiServer.state()
         }
+        if (!merged.enabled) remoteControlApi.clear()
         return controlApiServer.apply(merged)
     })
 
@@ -4475,6 +4846,26 @@ app.whenReady().then(async () => {
         inbox.markAllRead()
     })
     ipcMain.handle('clear-inbox-read', (): number => inbox.clearRead())
+    // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
+    ipcMain.handle('get-notices', (): NoticeView[] => noticeViews())
+    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
+        try {
+            work()
+            return { ok: true }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    }
+    const noticeBody = (draft: unknown): Record<string, unknown> => {
+        const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
+        return { text: d.text, to: d.target, ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+    }
+    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
+    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) =>
+        noticeCall(() => controlApiService.updateNotice(String(id), noticeBody(draft))))
+    ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
+        noticeCall(() => controlApiService.releaseNotice(String(id), { sessions, text })))
+    ipcMain.handle('remove-notice', (_e, id: unknown) => noticeCall(() => controlApiService.removeNotice(String(id))))
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.
     ipcMain.handle('get-checklists', () => checklists.list())
@@ -4510,6 +4901,75 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-checklist-item', (_e, id: unknown, itemId: unknown): boolean =>
         typeof id === 'string' && typeof itemId === 'string' && checklists.removeItem(id, itemId) !== null
     )
+    // Work fields and answers go through the Control API service: the same checks (bot names, a
+    // session that exists, limits) whether the panel or an agent sends them.
+    ipcMain.handle('set-checklist-item-work', (_e, id: unknown, itemId: unknown, patch: unknown) => {
+        const input = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
+        return noticeCall(() =>
+            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
+        )
+    })
+    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown) => {
+        const expect = { itemId: String(itemId), ...(typeof askId === 'string' && askId ? { askId } : {}) }
+        const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app', expect))
+        // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
+        if (answered.ok) {
+            try {
+                controlApiService.startWakeAfterAnswer(String(id), String(itemId), 'app')
+            } catch (error) {
+                console.warn('[bots] wake after answer:', error)
+            }
+        }
+        return answered
+    })
+    // Bots on other Macs (Remote hosts that run CLI Manager): their list, and a press that opens one there.
+    ipcMain.handle('list-remote-bots', () => remoteBots.list())
+    ipcMain.handle('open-remote-bot', (_e, hostId: unknown, name: unknown) => remoteBots.open(hostId, name))
+    ipcMain.handle('list-bots', () => {
+        try {
+            return controlApiService.listBots()
+        } catch {
+            return { root: '', bots: [] }
+        }
+    })
+    // The sidebar's Bots section: make a bot (its home folder) and wake one with a line the person wrote — the Control API's checks.
+    ipcMain.handle('create-bot', (_e, name: unknown, soul: unknown) =>
+        noticeCall(() => controlApiService.createBot({ name, ...(typeof soul === 'string' && soul.trim() ? { soul } : {}) }))
+    )
+    ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
+        try {
+            const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' })
+            return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    // A bot row's press: the bot's session, opened in its home when it has none (BotService.open — nothing typed).
+    ipcMain.handle('open-bot', async (_e, name: unknown): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => {
+        try {
+            const opened = await controlApiService.openBot(name, { client: 'app' })
+            controlApiService.revealSession(opened.sessionId)
+            return { ok: true, sessionId: opened.sessionId, status: opened.status }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    ipcMain.handle('undo-bot-memory-tidy', async (_e, name: unknown): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => {
+        try {
+            const undone = await controlApiService.undoBotMemoryTidy(name)
+            return { ok: true, lines: undone.lines }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    ipcMain.handle('set-session-bot', async (_e, sessionId: unknown, bot: unknown) => {
+        try {
+            await controlApiService.setSessionBot(String(sessionId), bot)
+            return { ok: true as const }
+        } catch (error) {
+            return { ok: false as const, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()
     ipcMain.handle('dictation-status', () => dictation.status())
@@ -4755,6 +5215,12 @@ app.whenReady().then(async () => {
         conversationService.unsubscribe(sessionId)
     })
     // the view switch carries what was being written (4b9cb0c2)
+    // a remote session's chat opens a file it names: copied from the host first (decision 0026)
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
+        typeof sessionId === 'string' && typeof filePath === 'string'
+            ? remoteFiles.fetch(sessionId, filePath)
+            : { status: 'refused', reason: 'bad_path', message: 'No path.' }
+    )
     ipcMain.handle('chat-draft-to-terminal', (_e, sessionId: unknown, text: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
             ? conversationService.placeDraftInTerminal(sessionId, text)
@@ -4877,6 +5343,8 @@ app.whenReady().then(async () => {
     recentSessions.prune(existingSessionIds)
     sessionTabs.prune(existingSessionIds)
     inbox.prune(existingSessionIds)
+    notices.prune(existingSessionIds)
+    noticeDelivery?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(inbox.unreadCount())
@@ -4888,6 +5356,7 @@ app.whenReady().then(async () => {
         if (state.error) console.error('[control-api]', state.error)
     })
     foreignSessions.apply()
+    hostSessions.start()
 
     phone = setupPhone({
         store,
@@ -4939,6 +5408,33 @@ app.whenReady().then(async () => {
             } catch (error) {
                 if (error instanceof ControlApiError && error.status === 404) return 'unknown_session'
                 throw error
+            }
+        },
+        bots: {
+            homes: () => botService.homes(),
+            checklists: () => checklists.list(),
+            open: async (name) => {
+                try {
+                    const opened = await controlApiService.openBot(name, { client: 'phone' })
+                    return { sessionId: opened.sessionId, status: opened.status }
+                } catch (error) {
+                    if (error instanceof ControlApiError) return { refused: { status: error.status, code: error.code, message: error.message } }
+                    throw error
+                }
+            },
+            answer: ({ checklistId, itemId, askId, text }) => {
+                try {
+                    controlApiService.answerChecklistItem(checklistId, itemId, text, 'phone', { itemId, ...(askId ? { askId } : {}) })
+                } catch (error) {
+                    if (error instanceof ControlApiError) return { refused: { status: error.status, code: error.code, message: error.message } }
+                    throw error
+                }
+                try {
+                    controlApiService.startWakeAfterAnswer(checklistId, itemId, 'phone')
+                } catch (error) {
+                    console.warn('[bots] wake after a phone answer:', error)
+                }
+                return { status: 'answered' }
             }
         },
         hookStatus: (id) => agentStatusResolver.getStatus(id),
@@ -5016,7 +5512,9 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    noticeDelivery?.stop()
     foreignSessions.stop()
+    hostSessions.stop()
     cronService.stop()
     void controlApiServer.stop()
     void phone?.server.stop()

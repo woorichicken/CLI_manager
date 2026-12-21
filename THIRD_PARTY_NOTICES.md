@@ -50,6 +50,41 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Orca
+
+- Project: https://github.com/stablyai/orca (commit `04039cd`)
+- Used for: the Browser tab's per-tab CDP endpoint — the loopback proxy, token and Host/Origin checks, target discovery,
+  synthetic sessions and the debugger lease (`src/main/browser/cdp/`) — and the Chromium cookie import
+  (`src/main/browser/cookieImport.ts`), ported and modified; the Browser page's attach and paint rules
+  (`BrowserService.ts`, `components/Browser/BrowserPage.tsx`) follow Orca's. The terminal daemon's behaviour
+  (`src/main/ptyDaemon/`: incarnations, keep-tail backlog, stale-daemon handling, socket folder checks) and the
+  terminal snapshot's scroll region and saved cursor (`src/shared/terminalSnapshot.ts`) are ported from Orca too.
+- License: MIT
+
+```
+MIT License
+
+Copyright (c) 2026 Lovecast Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## TanStack Highlight
 
 - Project: https://github.com/TanStack/highlight (`@tanstack/highlight` 1.0.0, npm)

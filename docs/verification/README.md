@@ -35,7 +35,7 @@ last-reviewed: 2026-12-05
 | 기능 | 등급 | 근거(쓰기 · 권한 · 90일 커밋) | 지도 |
 | --- | --- | --- | --- |
 | Control API — 세션 열기·입력·읽기·닫기 | P1 | PTY 입력 · token·Origin·X-Caller-Session · `ControlApiService` 71 + `ControlApiServer` 28 | [control-api](control-api.md) |
-| Chat 보내기·질문 답 | P1 | PTY 입력 · awaitingInput · `ConversationService` 67 · `ChatView/` 136 | [chat-send](chat-send.md) |
+| Chat 보내기·질문 답 | P1 | PTY 입력 · awaitingInput · `ConversationService` 67 · `ChatView/` 136 | [chat-send](chat-send.md) · [회귀 검증](chat-regression.md) |
 | 폰 접근·짝짓기 | P1 | 기기 밖 · token·tailscale·pairing·0600 · `phone/` 106 | [phone-access](phone-access.md) |
 | 에이전트 훅 설치 | P1 | 사용자 설정 파일 · settings.json·config.toml · 0 (조용하지만 쓰기+권한) | [agent-hooks](agent-hooks.md) |
 | 터미널 히스토리(미러·스크롤백 저장·복원) | P1 | 재시작 뒤 기록 · `TerminalMirror` 31 · `TerminalManager` 16 | 아직 없음 — `docs/backlog.md` 「검증 지도 2회차」 |
@@ -55,6 +55,19 @@ P3 는 유닛·스모크로 충분하다 — E2E 를 더 쓰지 않는다. P2 �
 
 - 변경 등급 T0~T3 와 관문은 `docs/ship-bar.md`. 기능 등급과 변경 등급 중 **높은 쪽**을 따른다.
 - 불변식 시험(렌더링·훅·Control API·폰)은 루트 `AGENTS.md` 의 「Invariants」 절이 정한 스펙을 그대로 돌린다(ship-bar `invariant-specs`).
-- **CI 는 시험 9종만 돈다**(`.github/workflows/ci.yml` — loop-counter·t1·t4·t5·t6·t7·t8·t9·t31). 지도의 증명 스펙 대부분(t15·t74·t76…)은 CI 에 없다 —
+- **CI**는 `.github/workflows/ci.yml`의 터미널 10종(loop-counter·t1·t4·t5·t6·t7·t8·t9·t31·t623)과 `pnpm test:perf`를 돌린다. 지도의 증명 스펙 대부분(t15·t74·t76…)은 CI 에 없다 —
   「CI 초록」이 그 기능을 증명하지 않는다. 증명 칸 명령을 로컬에서 돌린다.
+- **새 시험이 고침을 잡는지(옛 코드에서 실패) 보이는 일은 커밋한 뒤에 한다.** 옛 코드는 `git worktree add <tmp> origin/main` 을 빌드해 `CLIMANAGER_TEST_APP_ROOT=<tmp>`(helpers 가 그 폴더의 `out/` 를 띄움)로, 고침 하나만 빼 보는 돌연변이는 커밋 뒤 고쳐 빌드·실행하고 `git checkout HEAD -- <파일>` 로 되돌린다.
+  커밋 전에 `git checkout -- <파일>` 로 돌연변이를 지우면 그 파일의 안 커밋한 고침도 같이 지워진다(2026-12-16 settings-api — Settings.tsx 고침 둘을 다시 적용).
+  새 API 필드를 단언하는 시험은 옛 빌드에서 그 필드가 없어서 먼저 실패해, 고친 동작이 옛 빌드에서 틀렸는지는 안 보인다. 필드 단언을 뺀 임시 사본(`sed`, 끝나면 지움)으로 한 번 더 돌려 동작 실패를 본다(2026-12-16 #381 — 옛 빌드의 `409 exited`).
+- **「보인다」·「없다」를 단언하는 함정 — 둘 다 옛 코드에서도 통과한다.** `toBeVisible` 은 다른 요소에 깔려도 통과한다: 폰 Chat 은 z-45 라
+  그 아래 그린 것이 화면에 없는데도 초록이었다(T96 메모, 2026-12-17 T497 끊김 띠 — 두 번째). 화면에서 보이는지는 그 상자 가운데의
+  `document.elementFromPoint` 가 그 요소 안인지로 잰다. 저절로 사라지는 알림(Chat 초안 알림 6초)의 「없음」을 재시도하는 `toHaveCount(0)` 로
+  재면 사라질 때까지 기다려 통과한다 — 바로, 몇 번 나눠 읽는다(T497).
+- **로컬 빨간불이 옛 빌드에서도 빨갛다고 「원래 실패」로 넘기지 않는다** — 이번 변경 탓이 아닐 뿐 결함이 아니라는 뜻은 아니다. CI 에 없는
+  시험은 아무도 안 본다. 2026-12-17 T92 「Refreshing…」은 실제 결함이었다(새로고침 중 `/me` 가 먼저 와 effect 가 정리되며 끄는 코드가 건너뛰어짐) —
+  origin/main 에서 3회 실패, 원인을 읽고 고치자 통과.
 - 알려진 빨간불·CI 제외: `t2`·`t3`(녹화 fixture 가 gitignore — `docs/found-defects.md`).
+- **릴리즈 사전 점검은 맥미니(Node 25 · 더 느림)에서 돈다** — 맥북 초록이 거기서도 초록이라는 뜻이 아니다(v1.52.0 에서 T490·T491 이 맥북 7/7 통과, 맥미니 실패).
+  - Node 25 는 `--localstorage-file` 없이도 전역 `localStorage` 가 있고 `getItem` 이 없다. 유닛 시험의 대역은 「있나」가 아니라 `getItem` 이 함수인지로 판정한다 — `tests/terminal/fixtures/memory-local-storage.ts` 를 먼저 import 한다.
+  - 한 세션의 보기(Terminal/Chat)를 헤더 `view-toggle` 로 판정할 때는 그 세션 줄을 먼저 눌러 앞에 둔다 — 토글은 앞에 있는 세션 것이다. 저장된 보기(`session-view-modes`)는 한 번 읽지 말고 기다려 읽는다(열린 직후엔 Chat 힌트가 아직 안 붙었다). 새 앱 스펙은 PR 전에 `--repeat-each=2` 로 한 번 돌린다.

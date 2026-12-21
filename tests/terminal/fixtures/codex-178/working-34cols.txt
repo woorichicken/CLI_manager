@@ -1,0 +1,30 @@
+
+  >_ OpenAI Codex (v0.178.0)
+     /xxxxxxxxxxxx…/xxxxxxxxxxcwd
+
+
+› Use the shell to run: sleep
+  10 ; then reply DONE.
+
+
+• I’ll run sleep 10 in the shell
+  and wait for it to finish.
+
+    ▸ Running sleep 10
+
+
+
+
+
+
+
+
+◦ Working (7s • esc to interrupt)…
+
+──────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────
+  GPT-6.3-Astra low · /private/
+  tmp/xxxxxxxxxx/s/xxxxxxxxxxxx/
+  xxxxxxxxxxxxxxxxxxxxxcwd · Run…
+  ← for agents · ? for shortcuts

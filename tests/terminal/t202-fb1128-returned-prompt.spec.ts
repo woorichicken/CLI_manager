@@ -130,7 +130,8 @@ for (const shape of ['marker', 'quiet'] as const) {
         const composer = chat.getByTestId('chat-composer')
         const userBubbles = chat.locator('[data-testid="chat-turn"][data-role="user"]')
         await expect(composer).toBeVisible({ timeout: 15_000 })
-        // the fixture's own answered prompt is a bubble, and stays one
+        // The composer can appear while the saved transcript is still loading.
+        await expect(userBubbles.first()).toBeVisible({ timeout: 15_000 })
         const answered = await userBubbles.count()
         expect(answered).toBeGreaterThan(0)
 

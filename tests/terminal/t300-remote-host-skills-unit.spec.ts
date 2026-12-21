@@ -173,7 +173,8 @@ test.describe('T300 the menu\'s list for a remote session', () => {
         return new ConversationService({
             session: (id: string) => (id === 'remote' ? { remoteHost, cliToolName: 'claude', cliSessionId: '1f4e7ae0-1e7a-4f54-b912-4050c488d8c8' } : { cwd: '/tmp', cliToolName: 'claude', cliSessionId: '2f4e7ae0-1e7a-4f54-b912-4050c488d8c8' }),
             listCommands: () => local,
-            remoteCommands: { read: (_id: string) => read(), cached: () => cached, ...(waitMs !== undefined ? { waitMs } : {}) }
+            remoteCommands: { read: (_id: string) => read(), cached: () => cached, ...(waitMs !== undefined ? { waitMs } : {}) },
+            mirror: {}
         } as never)
     }
 

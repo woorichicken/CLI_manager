@@ -3,7 +3,7 @@
 // (lineDiff, verbatim), src/lib/userMessageFold.ts (verbatim), src/lib/modelName.ts (modelLabel, verbatim),
 // src/lib/todos.ts (todoSnapshot · todoCallSummary for Claude TodoWrite and Codex update_plan only — the
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
-import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationTurn, ToolPart } from '../../../../shared/conversation'
+import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
 
@@ -526,6 +526,28 @@ export interface FilteredOut {
     chipsReveal: boolean
 }
 
+/**
+ * Every turn read is one the chat leaves out whatever its chips say — prompts Stop ended before an answer, their words
+ * back in the message box: the chat reads as one with no conversation yet, not as a blank page (found-defects 12-07).
+ */
+export function onlyLeftOutTurns(turns: ConversationTurn[], filters: TurnFilters): boolean {
+    if (turns.length === 0) return false
+    const chipsOff = withFiltersOff(filters, CHAT_FILTERS)
+    return !turns.some((turn, index) => turnShown(turn, index, chipsOff))
+}
+
+/**
+ * A reply thread's pane before its first reply: «starting» while the child's agent is not up, then the plain empty
+ * state. Up = its input line drawn, a turn running or a question on screen — a `--fork-session` Claude has no
+ * conversation file until its first message, so a missing file alone kept the spinner (fb-1220 2025aa5c).
+ * Null: the pane shows the turns, or a read failure.
+ */
+export function threadPaneWaiting(snapshot: Pick<ConversationSnapshot, 'unavailable' | 'turns' | 'inputShown' | 'working' | 'prompt'>): 'starting' | 'empty' | null {
+    if (snapshot.unavailable === 'read-failed') return null
+    if (!snapshot.unavailable) return snapshot.turns.length === 0 ? 'empty' : null
+    return snapshot.inputShown || snapshot.working || snapshot.prompt ? 'empty' : 'starting'
+}
+
 export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): FilteredOut | null {
     if (turns.length === 0) return null
     if (turns.some((turn, index) => turnShown(turn, index, filters))) return null
@@ -564,7 +586,22 @@ export function returnedPromptTurns(turns: ConversationTurn[], returned: string 
  * What the composer's menu is completing: a `/command` (or Codex `$skill`) at a line's start, a skill after
  * a space mid-line (`inline` — c21d4b5a · 574c78e4), or an `@file`.
  */
-export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean } | { kind: 'file'; query: string; start: number }
+export type Trigger =
+    | { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean }
+    | { kind: 'file'; query: string; start: number }
+    | { kind: 'plugin'; char: string; query: string; start: number }
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** A plugin's own menu (`mentions.trigger`): its character at the start or after a space, like `@`. */
+function pluginTrigger(before: string, caret: number, chars: readonly string[]): Trigger | null {
+    for (const char of chars) {
+        const c = escapeRegExp(char)
+        const found = new RegExp(`(?:^|\\s)${c}([^\\s${c}"]*)$`).exec(before)
+        if (found) return { kind: 'plugin', char, query: found[1], start: caret - found[1].length - 1 }
+    }
+    return null
+}
 
 /**
  * `builtinsAtStartOnly` (Antigravity CLI 1.5.25, 75c9209c): agy runs a built-in (`/help`) only opening the message,
@@ -572,8 +609,10 @@ export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: 
  * SKILL.md; measured 2026-12-07). So offset 0 completes everything and any other `/` after whitespace skills only —
  * unlike Claude, whose `/` opening a later line lists the built-ins too.
  */
-export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false): Trigger | null {
+export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false, pluginChars: readonly string[] = []): Trigger | null {
     const before = text.slice(0, caret)
+    const plugin = pluginTrigger(before, caret, pluginChars)
+    if (plugin) return plugin
     if (builtinsAtStartOnly) {
         const opening = /^\/([\w:.-]*)$/.exec(before)
         if (opening) return { kind: 'slash', prefix: '/', query: opening[1], start: 0 }

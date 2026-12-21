@@ -92,6 +92,15 @@ widget cannot reach into the frame (another origin), and its reports go to CLI M
   gates (0005) and no phone route (0009 — the phone has no plugins yet). Done stays done until the person reopens it.
 - Sandbox flags and CSP do not change.
 
+### Amended 2026-12-21 — agents ask for installs, people approve them
+
+An agent making a plugin could not install it or restart it without the person working Settings › Plugins (requested by the person).
+`POST /v1/plugins/install` (`folder` or `repo`) opens the existing approval dialog with «An agent asked …» and answers `202
+awaiting_approval`; the install still happens only on the person's Install. A route that installs without the dialog was rejected:
+a plugin's server runs with the person's rights, so the Control API token alone must not be enough to run new code.
+`POST /v1/plugins/:id/restart` · `enable` · `disable` act on plugins already approved. MCP `plugin_install` · `plugin_restart` ·
+`plugin_set_enabled`. Same token, Host and Origin gates (0005); no phone route (0009).
+
 ## Consequences
 
 - A plugin can do anything the person's account can. The switch, the commit pin and the warnings are what keep that a choice;

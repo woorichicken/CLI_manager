@@ -120,10 +120,10 @@ test.describe('T397 pty daemon — Orca design', () => {
         // The spawn line goes out, then the connection drops before any answer.
         const socket = (appClient as unknown as { socket: net.Socket }).socket
         const write = socket.write.bind(socket)
+        // Node's socket.destroy() drops writes not flushed yet: cut it once the spawn line has left, as the title says.
         ;(socket as unknown as { write: typeof write }).write = ((data: string) => {
-            const ok = write(data)
-            if (String(data).includes('"spawn"')) setImmediate(() => socket.destroy())
-            return ok
+            if (!String(data).includes('"spawn"')) return write(data)
+            return write(data, () => setImmediate(() => socket.destroy()))
         }) as typeof write
         let error: unknown = null
         await (tm as any).attachView('y', os.tmpdir(), 80, 24).catch((e: unknown) => { error = e })

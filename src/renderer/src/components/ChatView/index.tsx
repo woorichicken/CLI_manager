@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
+import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
-import { CHAT_TURN_LIMIT } from '../../../../shared/conversation'
+import { CHAT_TURN_LIMIT, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer } from './workBlocks'
@@ -24,7 +24,7 @@ import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -219,6 +219,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [now, setNow] = useState(() => Date.now())
     const [picked, setPicked] = useState<number | null>(null)
     const [gallery, setGallery] = useState<{ images: GalleryImage[]; index: number } | null>(null)
+    const [remoteFileNotice, setRemoteFileNotice] = useState<string | null>(null)
+    useEffect(() => {
+        if (!remoteFileNotice) return
+        const timer = setTimeout(() => setRemoteFileNotice(null), 8000)
+        return () => clearTimeout(timer)
+    }, [remoteFileNotice])
     /** the reply the Fork dialog is open on, and where the keyboard was before it opened */
     const [forkTarget, setForkTarget] = useState<ForkTarget | null>(null)
     const [forkProgress, setForkProgress] = useState<ForkProgress | null>(null)
@@ -524,12 +530,26 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             transport,
             openPath: (target: string, mode?: ChatOpenMode) => {
                 const { path, line } = fileLineTarget(target)
+                if (remoteHost && transport.fetchRemoteFile) {
+                    // the host's path: copied here first (decision 0026), then shown like a file of this Mac
+                    setRemoteFileNotice(`Copying ${path} from ${remoteHost}…`)
+                    void transport.fetchRemoteFile(sessionId, path).then((result) => {
+                        if (result.status === 'ok') {
+                            setRemoteFileNotice(null)
+                            transport.openFile(sessionId, result.path, line ?? undefined, mode)
+                        } else {
+                            setRemoteFileNotice(result.message)
+                        }
+                    }).catch(() => setRemoteFileNotice(`Could not copy ${path} from ${remoteHost}.`))
+                    return
+                }
                 transport.openFile(sessionId, resolveChatPath(path, cwd, home), line ?? undefined, mode)
             },
             // a touch screen has no ⌘ or ⌥ to press: its links say only what they open
             openTitle: (target: string) => (touch ? `Open ${target}` : chatOpenTitle(target, isMac)),
             // a remote session's paths are the host's: words, not links to a file of the same name here
-            canOpenPaths: canOpenFiles && !remoteHost,
+            // a remote session's paths are the host's: copied from there when the app can (fetchRemoteFile), else words
+            canOpenPaths: canOpenFiles && (!remoteHost || Boolean(transport.fetchRemoteFile)),
             openSessionLink: onSessionLink,
             openGallery: (images, index) => setGallery({ images, index })
         }),
@@ -551,7 +571,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 pinned.current = true
                 setSent((current) => [...current, bubble])
             }
-            const result = await transport.send(sessionId, text, options)
+            let result: ChatSendResult
+            try {
+                result = await transport.send(sessionId, text, options)
+            } catch (error) {
+                if (bubble) setSent((current) => current.filter((item) => item.id !== bubble.id))
+                throw error
+            }
             if (result.status === 'sent') lastSentText.current = text
             // refused, or waiting in the queue (shown there): not on its way
             if (bubble && result.status !== 'sent') setSent((current) => current.filter((item) => item.id !== bubble.id))
@@ -682,6 +708,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [turns])
     const elapsed = useElapsed(working ? lastUser : null)
     // a multiple choice is ticked on the card, not picked by its number
+    const typedAnswer =
+        touch && prompt && prompt.kind === 'question' && prompt.answerable && !prompt.multi && !(prompt.steps && prompt.steps.length > 1) && prompt.options.some((option) => option.custom)
+            ? async (text: string): Promise<string | null> => {
+                  try {
+                      const result = await transport.answerPrompt(sessionId, { signature: prompt.signature, customText: text })
+                      return result.status === 'rejected' ? result.message : null
+                  } catch (failure) {
+                      return failure instanceof Error ? failure.message : String(failure)
+                  } finally {
+                      refresh()
+                  }
+              }
+            : undefined
     const promptOptions = prompt ? (prompt.answerable && !prompt.multi ? prompt.options.flatMap((option) => (option.number !== null && !option.custom ? [option.number] : [])) : []) : null
 
     // a latch made before the record had the stopped turn: bound by the first person's turn after it, or dropped
@@ -921,8 +960,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         {lead}
                         {snapshot === null ? (
                             <ReadingConversation />
-                        ) : embedded && (snapshot.unavailable === 'not-found' || snapshot.unavailable === 'no-conversation' || (!snapshot.unavailable && snapshot.turns.length === 0)) ? (
-                            snapshot.unavailable ? (
+                        ) : embedded && threadPaneWaiting(snapshot) !== null ? (
+                            threadPaneWaiting(snapshot) === 'starting' ? (
                                 <ThreadStarting earlierThreadReplies={earlierThreadReplies} onShowEarlier={showEarlier} />
                             ) : (
                             <div className="chat-empty" data-testid="chat-thread-empty">
@@ -959,12 +998,21 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 transport={transport}
                                 queued={snapshot.queued}
                                 unsent={snapshot.unsent}
+                                held={snapshot.queueHeld}
+                                onOpenTerminal={() => onOpenTerminal()}
                                 agentName={agentName}
                                 onEdit={(text, from) => (composer.current ? composer.current.editText(text, from) : appendDraft(from, text))}
                                 onChanged={refresh}
                             />
                         )}
-                        {working && (
+                        {working && snapshot?.retry && (
+                            <div className="chat-working is-retrying" data-testid="chat-retrying" role="status">
+                                <AlertTriangle size={13} className="text-amber-300 shrink-0" aria-hidden="true" />
+                                <span className="chat-retrying-words">{agentName} — {retryWords(snapshot.retry)}</span>
+                                <span className="chat-working-hint">Esc stops</span>
+                            </div>
+                        )}
+                        {working && !snapshot?.retry && (
                             <div className="chat-working" data-testid="chat-working">
                                 <Loader2 size={13} className="animate-spin text-blue-300" aria-hidden="true" /> {agentName} is working…
                                 {elapsed && (
@@ -995,9 +1043,25 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
                                 readOnly={readOnly}
+                                customInComposer={typedAnswer !== undefined}
                             />
                         )}
-                        {readOnly ? (
+                        {snapshot?.exited === 'host' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="host">
+                                The terminal host stopped this session's shell. Press Enter in the terminal to start a new one here.{' '}
+                                <button type="button" className="chat-link-button" data-testid="chat-exited-open-terminal" onClick={() => onOpenTerminal()}>
+                                    Open Terminal
+                                </button>
+                            </p>
+                        ) : snapshot?.exited === 'resumable' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="resumable">
+                                The shell in this session has exited. The conversation comes back here the next time CLI Manager starts — there is no need to close the session.
+                            </p>
+                        ) : snapshot?.exited === 'shell' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="shell">
+                                The shell in this session has exited. Close it and open a new one.
+                            </p>
+                        ) : readOnly ? (
                             <p className="chat-read-only" data-testid="chat-read-only">
                                 View only — pair this device again on the Mac with “Code — can type” to write here.
                             </p>
@@ -1012,6 +1076,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             working={working}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
+                            onTypedAnswer={typedAnswer}
                             onPick={setPicked}
                             onConfirmPick={() => void confirmPick()}
                             onCancelPick={() => setPicked(null)}
@@ -1022,6 +1087,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             placeholder={placeholder}
                             onSend={sendText}
                             onInterrupt={interrupt}
+                            onOpenTerminal={() => onOpenTerminal()}
                             queuedCount={snapshot?.queued.length ?? 0}
                             onSendQueuedNow={sendQueuedNow}
                             onEmptyChange={setBoxEmpty}
@@ -1056,6 +1122,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 </div>
                 {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
+                {remoteFileNotice && (
+                    <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
+                        <span className="pt-0.5">{remoteFileNotice}</span>
+                        <button type="button" aria-label="Dismiss" title="Dismiss" className="shrink-0 px-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10" onClick={() => setRemoteFileNotice(null)}>×</button>
+                    </div>
+                )}
                 {forkTarget && snapshot && (
                     <ForkDialog
                         agent={agent === 'codex' ? 'codex' : 'claude'}
@@ -1090,14 +1162,14 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
 }
 
 /**
- * How long a thread's panel says «starting» while its conversation is not there (2dcbc1c9). The forked agent writes
- * its conversation file once it is up; past this the panel falls back to the plain empty state, because an agent
- * that is ready but has not been written to may not have a file either.
+ * How long a thread's panel says «starting» while its agent is not seen up (2dcbc1c9). An agent whose input line is
+ * drawn ends it at once (threadPaneWaiting); past this the panel falls back to the plain empty state for one whose
+ * screen is not read.
  */
 const THREAD_STARTING_MS = 20_000
 
 /**
- * A thread whose session's agent has no conversation yet (`unavailable`: not linked or not found) — what a reply
+ * A thread whose session's agent is not up yet (no input line drawn, no conversation) — what a reply
  * thread looks like right after «Reply in thread», before the child agent is up. A spinner instead of «No replies
  * yet — write below», which reads as a ready, empty thread.
  */
@@ -1208,7 +1280,7 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
                     )}
                 </div>
             )}
-            {snapshot.turns.length === 0 && <NoTurnsYet />}
+            {(snapshot.turns.length === 0 || onlyLeftOutTurns(snapshot.turns, filters)) && <NoTurnsYet />}
             {snapshot.turns.map((turn, index) => {
                 if (!turnShown(turn, index, filters)) return null
                 const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))

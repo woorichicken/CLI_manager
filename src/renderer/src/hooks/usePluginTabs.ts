@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { pluginsWithPanel, type PluginsOverview } from '../../../shared/plugins'
 import type { AppPageTabWithStatus } from '../../../shared/types'
 import type { PageTabSlot } from '../../../shared/sessionTabs'
+import { noteScreenChoice } from '../utils/screenChoice'
 
 export interface PluginTab {
     /** The plugin's id, or an app page's id (`app:…` — a plugin id cannot hold a colon) */
@@ -26,12 +27,33 @@ export const MONITOR_TAB_ID = 'app:monitor'
 export const PLUGINS_TAB_ID = 'app:plugins'
 /** The Loop Dashboard as a tab (fb-1204 6a5d4ff2) — it was a window of its own (`?mode=loop`). */
 export const LOOP_TAB_ID = 'app:loop'
+/** The in-app Browser (decision 0026): one tab in this row per web page, `app:browser:<tab id>`. */
+export const BROWSER_PAGE_PREFIX = 'app:browser:'
+
+export function browserPageId(tabId: string): string {
+    return `${BROWSER_PAGE_PREFIX}${tabId}`
+}
+
+/** The web tab a page tab shows, or null when it is not a Browser page. */
+export function browserTabOfPage(pageId: string | null | undefined): string | null {
+    return pageId && pageId.startsWith(BROWSER_PAGE_PREFIX) ? pageId.slice(BROWSER_PAGE_PREFIX.length) : null
+}
+
+/** Session notices (decision 0025): post one, and see which sessions have it. */
+export const NOTICES_TAB_ID = 'app:notices'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
 
 export function isAppPageTab(id: string): boolean {
     return id.startsWith('app:')
+}
+
+const APP_PAGE_TAB_IDS: ReadonlySet<string> = new Set([BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID])
+
+/** An app page this build draws: a request for any other `app:` id (an older build's, like `app:bots`) opens no blank tab. */
+export function isKnownAppPage(id: string): boolean {
+    return APP_PAGE_TAB_IDS.has(id) || (id.startsWith(BROWSER_PAGE_PREFIX) && id.length > BROWSER_PAGE_PREFIX.length)
 }
 
 /** Asked from far away (the sidebar's View ▾) without threading a callback through the sidebar. */
@@ -51,7 +73,7 @@ export function requestAppPageTab(id: string, title: string): void {
 export function onAppPageTabRequest(callback: (id: string) => void): () => void {
     const listener = (event: Event): void => {
         const id = (event as CustomEvent<Partial<AppPageRequest>>).detail?.id
-        if (typeof id === 'string' && isAppPageTab(id)) callback(id)
+        if (typeof id === 'string' && isKnownAppPage(id)) callback(id)
     }
     window.addEventListener(OPEN_APP_PAGE_EVENT, listener)
     return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, listener)
@@ -63,12 +85,18 @@ export interface PluginTabsApi {
     activeId: string | null
     /** Opens the plugin's page as a tab (or brings its tab to the front). */
     open: (pluginId: string, title: string) => void
+    /** Adds the tab without bringing it to the front (an agent opened a Browser tab while the person works). */
+    add: (pluginId: string, title: string) => void
     /** Closes the tab; the session underneath shows again when it was the one in front. */
     close: (pluginId: string) => void
     /** Sends the page to the back — a session tab, a sidebar row or a link shows a session. */
     hide: () => void
+    /** Sends the page to the back because the sessions on screen changed — not a choice of the person's. */
+    sendBack: () => void
     /** A drag in the tab row placed page tabs among the sessions: their new order and places (fb-1203 d9eeace2). */
     arrange: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
+    /** The Browser's web tabs as they are in main: a tab per page, titled by its name, gone with the page. */
+    syncBrowser: (pages: Array<{ id: string; title: string }>) => void
 }
 
 /**
@@ -77,9 +105,11 @@ export interface PluginTabsApi {
  * underneath (no PTY resize). Not saved: after a restart the row has only sessions, like document panes. A tab whose
  * plugin can no longer show a panel (turned off, removed, the global switch off) closes.
  */
-export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
+export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string) => void): PluginTabsApi {
     const [tabs, setTabs] = useState<PluginTab[]>([])
     const [activeId, setActiveId] = useState<string | null>(null)
+    const closedListener = useRef(onClosed)
+    closedListener.current = onClosed
 
     useEffect(() => {
         const canShow = pluginsWithPanel(overview)
@@ -91,16 +121,48 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
     }, [overview])
 
     const open = useCallback((pluginId: string, title: string) => {
+        noteScreenChoice()
         setTabs((current) => (current.some((tab) => tab.pluginId === pluginId) ? current : [...current, { pluginId, title }]))
         setActiveId(pluginId)
     }, [])
 
-    const close = useCallback((pluginId: string) => {
-        setTabs((current) => current.filter((tab) => tab.pluginId !== pluginId))
-        setActiveId((current) => (current === pluginId ? null : current))
+    const add = useCallback((pluginId: string, title: string) => {
+        setTabs((current) => (current.some((tab) => tab.pluginId === pluginId) ? current : [...current, { pluginId, title }]))
     }, [])
 
-    const hide = useCallback(() => setActiveId(null), [])
+    const close = useCallback((pluginId: string) => {
+        noteScreenChoice()
+        setTabs((current) => current.filter((tab) => tab.pluginId !== pluginId))
+        setActiveId((current) => (current === pluginId ? null : current))
+        closedListener.current?.(pluginId)
+    }, [])
+
+    const syncBrowser = useCallback((pages: Array<{ id: string; title: string }>) => {
+        const wanted = new Map(pages.map((page) => [page.id, page.title]))
+        setTabs((current) => {
+            let changed = false
+            const kept = current.flatMap((tab) => {
+                if (!tab.pluginId.startsWith(BROWSER_PAGE_PREFIX)) return [tab]
+                const title = wanted.get(tab.pluginId)
+                if (title === undefined) {
+                    changed = true
+                    return []
+                }
+                if (title === tab.title) return [tab]
+                changed = true
+                return [{ ...tab, title }]
+            })
+            const added = pages.filter((page) => !current.some((tab) => tab.pluginId === page.id)).map((page) => ({ pluginId: page.id, title: page.title }))
+            return changed || added.length ? [...kept, ...added] : current
+        })
+        setActiveId((current) => (current && current.startsWith(BROWSER_PAGE_PREFIX) && !wanted.has(current) ? null : current))
+    }, [])
+
+    const sendBack = useCallback(() => setActiveId(null), [])
+    const hide = useCallback(() => {
+        noteScreenChoice()
+        setActiveId(null)
+    }, [])
 
     const arrange = useCallback((slots: Array<{ id: string; slot?: PageTabSlot }>) => {
         setTabs((current) => {
@@ -118,11 +180,11 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
     useEffect(() => {
         const onRequest = (event: Event): void => {
             const detail = (event as CustomEvent<{ id?: unknown; title?: unknown }>).detail
-            if (typeof detail?.id === 'string' && isAppPageTab(detail.id) && typeof detail.title === 'string') open(detail.id, detail.title)
+            if (typeof detail?.id === 'string' && isKnownAppPage(detail.id) && typeof detail.title === 'string') open(detail.id, detail.title)
         }
         window.addEventListener(OPEN_APP_PAGE_EVENT, onRequest)
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
     }, [open])
 
-    return { tabs, activeId, open, close, hide, arrange }
+    return { tabs, activeId, open, add, close, hide, sendBack, arrange, syncBrowser }
 }

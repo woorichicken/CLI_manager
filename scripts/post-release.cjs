@@ -374,6 +374,7 @@ function main() {
     }
 
     log(`\n${failed ? 'COMPLETED WITH FAILURES' : 'DONE'} — v${version} distributed.`)
+    if (!failed) log(`Next: connected Macs — node scripts/update-hosts.cjs --version ${version} --check`)
     return failed ? 1 : 0
 }
 

@@ -1,0 +1,41 @@
+
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.5.29
+  user@example.com (Google AI Pro)
+  Gemini 4 Neon (High)
+  /tmp/fixture/work
+
+────────────────────────────────────────────────────────────
+> Use your shell tool to run exactly this command: sleep 45
+
+○ Thought for 6.1s (Direct execution of a prolonged delay command triggers backgrounding behavior when exce...)
+○ Running (sleep 45) (ctrl+o to expand)
+⣾  Running command... 11s
+└ Tip: Use /help to see all commands.
+▸ After that, reply only QUEUED-OK. (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [01:02:55] sleep 45 running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                              auto · Gemini 4 Neon · high · 1 task(s) · /tasks
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

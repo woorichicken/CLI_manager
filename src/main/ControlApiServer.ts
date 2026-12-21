@@ -10,6 +10,7 @@ import { CRON_MADE_IN_WINDOW, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
+import { FORWARDED_HEADER } from './RemoteControlApi'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -17,6 +18,8 @@ const TOKEN_BYTES = 24
 const TOKEN_STORE_KEY = 'controlApiToken'
 const DISCOVERY_FILE = 'control-api.json'
 const CALLER_SESSION_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+/** `ANY /v1/hosts/:host/api/<the host's own path>` — a call passed on to CLI Manager on that host. */
+const HOST_API_PATTERN = /^\/v1\/hosts\/([^/]+)\/api(\/.*)?$/
 
 type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
 
@@ -40,6 +43,13 @@ class Created {
     constructor(readonly value: unknown) {}
 }
 const created = (value: unknown): Created => new Created(value)
+
+class Accepted {
+    constructor(readonly value: unknown) {}
+}
+const accepted = (value: unknown): Accepted => new Accepted(value)
+
+const OPEN_FILTER_WORDS = new Set(['1', 'true', '0', 'false'])
 
 function route(method: string, template: string, handler: JsonHandler): Route {
     const keys: string[] = []
@@ -272,13 +282,39 @@ export class ControlApiServer {
             const url = new URL(req.url ?? '/', `http://${HOST}`)
             const method = req.method ?? 'GET'
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
+            const forwarded = req.headers[FORWARDED_HEADER.toLowerCase()] !== undefined
             if (caller) this.options.service.noteCaller(caller)
+
+            const hostApi = HOST_API_PATTERN.exec(url.pathname)
+            if (hostApi) {
+                let ref: string
+                try {
+                    ref = decodeURIComponent(hostApi[1])
+                } catch {
+                    return fail(400, 'bad_path', 'A path segment has a broken %-escape')
+                }
+                const raw = await this.readRawBody(req)
+                const contentType = req.headers['content-type']
+                const answer = await this.options.service.forwardToHost(ref, {
+                    method,
+                    path: `${hostApi[2] ?? ''}${url.search}`,
+                    body: raw.length ? raw : undefined,
+                    contentType: typeof contentType === 'string' ? contentType : undefined,
+                    client: sanitizeClient(req.headers['x-client-name'], 'api'),
+                    signal: abort.signal,
+                    forwarded
+                })
+                if (res.headersSent || res.writableEnded) return
+                res.writeHead(answer.status, { ...answer.headers, 'Content-Length': String(answer.body.length) })
+                res.end(answer.body)
+                return
+            }
 
             if (url.pathname === '/mcp') {
                 if (method !== 'POST') return send(405, undefined, { Allow: 'POST' })
                 const raw = await this.readBody(req)
                 const client = sanitizeClient(req.headers['x-client-name'], 'mcp')
-                const response = await handleMcpBody(this.options.service, raw, this.options.appVersion, client, abort.signal, caller)
+                const response = await handleMcpBody(this.options.service, raw, this.options.appVersion, client, abort.signal, caller, forwarded)
                 return response === null ? send(202) : send(200, response)
             }
 
@@ -296,7 +332,7 @@ export class ControlApiServer {
                 }
 
                 let body: Record<string, unknown> = {}
-                if (method === 'POST') {
+                if (method === 'POST' || method === 'PATCH') {
                     const raw = await this.readBody(req)
                     if (raw.trim()) {
                         try {
@@ -318,6 +354,7 @@ export class ControlApiServer {
                     caller
                 })
                 if (result instanceof Created) return send(201, result.value)
+                if (result instanceof Accepted) return send(202, result.value)
                 return send(200, result ?? { ok: true })
             }
 
@@ -329,7 +366,11 @@ export class ControlApiServer {
         }
     }
 
-    private readBody(req: http.IncomingMessage): Promise<string> {
+    private async readBody(req: http.IncomingMessage): Promise<string> {
+        return (await this.readRawBody(req)).toString('utf-8')
+    }
+
+    private readRawBody(req: http.IncomingMessage): Promise<Buffer> {
         return new Promise((resolve, reject) => {
             const chunks: Buffer[] = []
             let size = 0
@@ -342,7 +383,7 @@ export class ControlApiServer {
                 }
                 chunks.push(chunk)
             })
-            req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')))
+            req.on('end', () => resolve(Buffer.concat(chunks)))
             req.on('error', reject)
         })
     }
@@ -411,6 +452,26 @@ export class ControlApiServer {
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),
             route('GET', '/v1/plugins', () => service.listPlugins()),
+            // the in-app Browser (decision 0026): any session uses any tab, one at a time
+            route('GET', '/v1/browser/tabs', ({ caller, client }) => service.listBrowserTabs(caller, client)),
+            route('POST', '/v1/browser/tabs', async ({ body, client, caller }) =>
+                created(await service.openBrowserTab({ url: body.url, tags: body.tags, name: body.name, activate: body.activate, client, caller }))
+            ),
+            route('GET', '/v1/browser/tabs/:tab/snapshot', ({ params, caller, client }) => service.browserSnapshot(params.tab, caller, client)),
+            route('GET', '/v1/browser/tabs/:tab/screenshot', ({ params, caller, client }) => service.browserScreenshot(params.tab, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/cdp', ({ params, caller, client }) => service.browserCdp(params.tab, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/navigate', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'navigate', url: body.url }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/click', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'click', ref: body.ref }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/fill', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'fill', ref: body.ref, text: body.text }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/press', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'press', key: body.key }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/tags', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'tags', tags: body.tags }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/name', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'name', name: body.name }, caller, client)),
+            route('DELETE', '/v1/browser/tabs/:tab/claim', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'release' }, caller, client)),
+            route('DELETE', '/v1/browser/tabs/:tab', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'close' }, caller, client)),
+            route('POST', '/v1/plugins/install', async ({ body }) => accepted(await service.requestPluginInstall(body))),
+            route('POST', '/v1/plugins/:id/restart', ({ params }) => service.restartPlugin(params.id)),
+            route('POST', '/v1/plugins/:id/enable', ({ params }) => service.setPluginEnabled(params.id, true)),
+            route('POST', '/v1/plugins/:id/disable', ({ params }) => service.setPluginEnabled(params.id, false)),
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
                 service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
             ),
@@ -461,6 +522,23 @@ export class ControlApiServer {
                 }
                 return service.setSessionLabels(params.id, { role: body.role, tags: body.tags })
             }),
+            route('POST', '/v1/sessions/:id/bot', ({ params, body }) => {
+                if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')
+                return service.setSessionBot(params.id, body.bot)
+            }),
+            route('GET', '/v1/bots', () => service.listBots()),
+            route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
+            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
+            route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
+            route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
+            route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
+                const dry = query.get('dry')
+                if (dry !== null && dry !== '1' && dry !== '0' && dry !== 'true' && dry !== 'false') {
+                    throw new ControlApiError(400, 'bad_request', 'dry is 1 or 0.')
+                }
+                return service.tidyBotMemory(params.name, { ...('draft' in body ? { draft: body.draft } : {}), dry: dry === '1' || dry === 'true' })
+            }),
+            route('POST', '/v1/bots/:name/memory/undo', ({ params }) => service.undoBotMemoryTidy(params.name)),
             route('POST', '/v1/sessions/:id/release', ({ params }) => {
                 service.releaseSession(params.id)
                 return { ok: true }
@@ -524,11 +602,33 @@ export class ControlApiServer {
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
+            route('GET', '/v1/settings', () => service.getSettings()),
+            route('PATCH', '/v1/settings', ({ body }) => service.updateSettings(body)),
+            route('POST', '/v1/settings', ({ body }) => service.updateSettings(body)),
+            route('GET', '/v1/claude-account', () => service.localClaudeAccount()),
+            route('POST', '/v1/claude-account', ({ body }) => service.setLocalClaudeAccount(body)),
             route('GET', '/v1/inbox', ({ query }) => {
                 const unread = query.get('unread')
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })
             }),
             route('POST', '/v1/inbox/:id/read', ({ params }) => service.readInbox(params.id)),
+            route('GET', '/v1/notices', ({ query, caller }) => {
+                const mine = query.get('mine')
+                const session = query.get('session') ?? undefined
+                if (mine === '1' || mine === 'true') {
+                    if (!caller) {
+                        throw new ControlApiError(400, 'session_required', 'mine=1 reads the notices of the session that calls: send X-Caller-Session (the CLIMANAGER_SESSION_ID of your terminal), or pass session=<id>.')
+                    }
+                    return service.listNotices({ session: caller })
+                }
+                return service.listNotices(session !== undefined ? { session } : {})
+            }),
+            route('POST', '/v1/notices', ({ body, client, caller }) => created(service.createNotice(body, client, caller))),
+            route('GET', '/v1/notices/:notice', ({ params }) => ({ notice: service.getNotice(params.notice) })),
+            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
+            route('POST', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
+            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.releaseNotice(params.notice, body)),
+            route('DELETE', '/v1/notices/:notice', ({ params }) => service.removeNotice(params.notice)),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {
@@ -556,11 +656,35 @@ export class ControlApiServer {
                 return { ok: true }
             }),
             route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
-                service.addChecklistItems(params.checklist, body.items ?? body.text)
+                service.addChecklistItems(
+                    params.checklist,
+                    body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                )
             ),
-            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body }) => ({
-                checklist: service.updateChecklistItem(params.checklist, params.item, { text: body.text, done: body.done })
+            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body, caller }) => ({
+                checklist: service.updateChecklistItem(
+                    params.checklist,
+                    params.item,
+                    { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                    caller
+                )
             })),
+            route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client, caller }) => {
+                service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
+                const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
+                return { checklist: service.getChecklist(params.checklist), wake }
+            }),
+            route('GET', '/v1/checklist-items', ({ query }) => {
+                const open = query.get('open')
+                if (open !== null && !OPEN_FILTER_WORDS.has(open)) {
+                    throw new ControlApiError(400, 'bad_request', 'open must be 1, true, 0 or false')
+                }
+                return service.listChecklistItems({
+                    assignee: query.get('assignee') ?? undefined,
+                    status: query.get('status') ?? undefined,
+                    open: open === '1' || open === 'true'
+                })
+            }),
             route('DELETE', '/v1/checklists/:checklist/items/:item', ({ params }) => ({
                 checklist: service.removeChecklistItem(params.checklist, params.item)
             })),
@@ -585,7 +709,7 @@ export class ControlApiServer {
         }
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
-            cwd: body.cwd, loopProjectId: body.loopProjectId, prompt: body.prompt, missed: body.missed, enabled: body.enabled
+            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw, X, Monitor } from 'lucide-react'
+import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw } from 'lucide-react'
 import { SystemInfo } from '../../../shared/types'
 import { usePageTabFocus } from '../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../hooks/usePageTabEscape'
@@ -25,7 +25,6 @@ let lastKnownHasStatus: boolean | null = null
 interface SystemMonitorPageProps {
     /** in front of the sessions; behind, the page reads nothing (no system info, no status command) */
     active: boolean
-    onClose: () => void
     /** Esc: back to the session tab (the tab stays in the row) */
     onBack: () => void
 }
@@ -37,7 +36,7 @@ interface SystemMonitorPageProps {
  * Read on demand, as the popover was: when the tab comes to the front and on Refresh — never on a timer, and nothing
  * while it is behind the sessions (the body unmounts then).
  */
-export function SystemMonitorPage({ active, onClose, onBack }: SystemMonitorPageProps) {
+export function SystemMonitorPage({ active, onBack }: SystemMonitorPageProps) {
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active, onBack)
@@ -50,12 +49,12 @@ export function SystemMonitorPage({ active, onClose, onBack }: SystemMonitorPage
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            {active && <SystemMonitorBody onClose={onClose} />}
+            {active && <SystemMonitorBody />}
         </div>
     )
 }
 
-function SystemMonitorBody({ onClose }: { onClose: () => void }) {
+function SystemMonitorBody() {
     const [info, setInfo] = useState<SystemInfo | null>(null)
     const [loading, setLoading] = useState(true)
     const [statusRefreshKey, setStatusRefreshKey] = useState(0)
@@ -106,28 +105,21 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
 
     return (
         <>
-            <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs">
-                    <Monitor size={12} className="shrink-0 text-blue-300" />
-                    <span className="truncate text-gray-200">System Monitor</span>
+            <div className="shrink-0 px-4 pt-3">
+                <div className="mx-auto w-full flex justify-end" style={{ maxWidth: hasStatus ? MAX_WIDTH : MAX_WIDTH_ALONE }}>
+                    <button
+                        onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
+                        disabled={loading}
+                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
+                        title="Refresh"
+                        aria-label="Refresh"
+                        data-system-monitor-refresh
+                    >
+                        <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
+                    </button>
                 </div>
-                <button
-                    onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
-                    disabled={loading}
-                    className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
-                    title="Refresh"
-                >
-                    <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
-                </button>
-                <button
-                    onClick={onClose}
-                    className="p-1 hover:bg-white/10 rounded transition-colors"
-                    title="Close tab"
-                >
-                    <X size={12} className="text-gray-400" />
-                </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-auto p-4">
+            <div className="flex-1 min-h-0 overflow-auto px-4 pb-4 pt-2">
             <div
                 ref={contentRef}
                 data-system-monitor-panel

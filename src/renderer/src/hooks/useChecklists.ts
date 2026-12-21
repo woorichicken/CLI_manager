@@ -62,6 +62,14 @@ function writeLastViewed(id: string): void {
     }
 }
 
+/** Opens the header's checklist panel on one checklist — a bot row's «needs you» count (sidebar Bots section). */
+export const SHOW_CHECKLIST_EVENT = 'climanager:show-checklist'
+
+export function requestShowChecklist(id: string): void {
+    writeLastViewed(id)
+    window.dispatchEvent(new CustomEvent<string>(SHOW_CHECKLIST_EVENT, { detail: id }))
+}
+
 export interface CurrentChecklist {
     checklists: Checklist[]
     current: Checklist | null
@@ -88,6 +96,14 @@ export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklis
         setLastViewed(id)
         writeLastViewed(id)
     }, [])
+    useEffect(() => {
+        const onShow = (event: Event): void => {
+            const id = (event as CustomEvent<string>).detail
+            if (typeof id === 'string') select(id)
+        }
+        window.addEventListener(SHOW_CHECKLIST_EVENT, onShow)
+        return () => window.removeEventListener(SHOW_CHECKLIST_EVENT, onShow)
+    }, [select])
 
     // What the header shows is what was looked at: without this, a new checklist with an earlier
     // deadline would take the header over before the user ever picked one.

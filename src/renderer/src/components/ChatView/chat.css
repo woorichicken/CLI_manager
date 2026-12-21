@@ -88,8 +88,9 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
    the left. The container query below lays the card over the content when the row is narrow, as in a chat. */
 .session-peek-row { position: relative; display: flex; flex-direction: row; gap: 10px; container-type: inline-size; container-name: chat-layout; color: var(--chat-fg); }
 .session-peek-row > .chat-thread-panel { z-index: 5; }
-.session-peek-tail { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.5; color: var(--chat-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-.session-peek-tail-note { margin-bottom: 8px; font-family: inherit; color: var(--chat-faint); }
+.session-peek-tail { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.35; color: #e0e0e0; background: rgba(0, 0, 0, 0.28); white-space: pre; }
+.session-peek-tail-line { width: max-content; min-width: 100%; }
+.session-peek-tail-note { font-family: inherit; color: var(--chat-faint); }
 @container chat-layout (max-width: 759px) {
     .chat-thread-panel, .chat-thread-panel[data-resized] { position: absolute; inset: 0; width: 100%; min-width: 0; max-width: none; margin: 0; border: none; border-radius: 0; z-index: 33; }
     .chat-thread-body { border-radius: 0; }
@@ -175,8 +176,12 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-shell-command { display: flex; align-items: center; gap: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
 .chat-task-results { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
 .chat-working { color: var(--chat-dim); display: flex; align-items: center; gap: 6px; font-size: 0.92em; }
+.chat-working.is-retrying { color: #fcd34d; }
+.chat-retrying-words { min-width: 0; overflow-wrap: anywhere; }
 .chat-queued { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .chat-queued-note { display: flex; align-items: center; gap: 8px; color: var(--chat-faint); font-size: 0.82em; }
+.chat-queued-note.is-held { color: #fcd34d; align-items: flex-start; }
+.chat-queued-note.is-held svg { flex-shrink: 0; margin-top: 2px; }
 .chat-jump {
     position: absolute; right: 18px; bottom: 96px; width: 30px; height: 30px; border-radius: 999px;
     display: flex; align-items: center; justify-content: center; background: var(--chat-bg); border: 1px solid var(--chat-line); color: var(--chat-dim);
@@ -346,6 +351,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-thread-status-dot { display: inline-block; width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: transparent; border: 1px solid var(--text-tertiary); }
 .chat-thread-status-dot[data-status="working"] { background: #3b82f6; border-color: #3b82f6; }
 .chat-thread-status-dot[data-status="waiting"] { background: #f59e0b; border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2); }
+.chat-thread-status-dot[data-status="exited"] { background: rgba(239, 68, 68, 0.7); border-color: rgba(239, 68, 68, 0.7); }
 .chat-thread-row-heading { display: flex; align-items: flex-start; gap: 7px; width: 100%; min-width: 0; }
 .chat-thread-row-heading .chat-thread-status-dot { margin-top: 5px; }
 .chat-thread-session > .chat-menu-note { padding-left: 15px; }
@@ -478,8 +484,10 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
 /* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the answer foot's buttons show, each a 44px target, on
    one line. The copy button under the person's bubble keeps its size (#302 review) */
-.chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: 2px; }
-.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: -4px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer + .chat-copy-answer { margin-left: -5px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button svg { width: 16px; height: 16px; }
 
 /* Rail of sent messages */
 .chat-rail { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 2; display: flex; flex-direction: column; gap: 3px; max-height: 70%; }

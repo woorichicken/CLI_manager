@@ -1,4 +1,5 @@
 import type { ConversationAgent } from './conversation'
+import { DEFAULT_NEW_SESSION_VIEW } from './types'
 
 export type AliasResolver = (name: string) => string | undefined
 export interface AgentCommandDecision {
@@ -13,7 +14,7 @@ export interface AgentCommandDecision {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ONE_VALUE: Record<ConversationAgent, Set<string>> = {
-    codex: new Set(['-c', '--config', '-m', '--model', '-p', '--profile', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--add-dir', '--remote', '--remote-auth-token-env', '--local-provider']),
+    codex: new Set(['-c', '--config', '-m', '--model', '-p', '--profile', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--add-dir', '--remote', '--remote-auth-token-env', '--local-provider', '--env']),
     claude: new Set(['--plugin-dir', '--model', '--fallback-model', '-n', '--name', '--max-budget-usd', '--output-format', '--input-format', '--permission-mode', '--effort', '--agent', '--agents', '--settings', '--setting-sources', '--append-system-prompt', '--append-system-prompt-file', '--system-prompt', '--system-prompt-file'])
 }
 const MANY_VALUES: Record<ConversationAgent, Set<string>> = {
@@ -21,11 +22,11 @@ const MANY_VALUES: Record<ConversationAgent, Set<string>> = {
     claude: new Set(['--tools', '--file', '--add-dir', '--mcp-config', '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--betas'])
 }
 const BOOLEAN: Record<ConversationAgent, Set<string>> = {
-    codex: new Set(['--dangerously-bypass-approvals-and-sandbox', '--yolo', '--full-auto', '--oss', '--search', '--no-alt-screen']),
+    codex: new Set(['--dangerously-bypass-approvals-and-sandbox', '--yolo', '--full-auto', '--oss', '--search', '--no-alt-screen', '--no-daemon', '--approve-for-me', '--worktree', '--strict-config', '--dangerously-bypass-hook-trust', '--cloud']),
     claude: new Set(['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--verbose', '--chrome', '--no-chrome', '--ide', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--include-partial-messages'])
 }
 const NONINTERACTIVE: Record<ConversationAgent, Set<string>> = {
-    codex: new Set(['exec', 'e', 'login', 'logout', 'mcp', 'mcp-server', 'app-server', 'completion', 'sandbox', 'debug', 'apply', 'a', 'cloud', 'features', 'fork', 'help']),
+    codex: new Set(['exec', 'e', 'login', 'logout', 'mcp', 'mcp-server', 'app-server', 'completion', 'sandbox', 'debug', 'apply', 'a', 'cloud', 'features', 'fork', 'help', 'agents', 'review', 'plugin', 'remote-control', 'app', 'update', 'doctor', 'queue', 'archive', 'delete', 'migrate-rollouts', 'migrate-nfs-db', 'unarchive', 'exec-server']),
     claude: new Set(['install', 'uninstall', 'update', 'config', 'mcp', 'doctor', 'api-key'])
 }
 
@@ -154,12 +155,19 @@ export function commandAgent(command: string | undefined, resolveAlias?: AliasRe
 }
 
 /**
- * Whether a template's new sessions should open on Chat (fbe10f54): it asks for Chat and its command starts
- * Claude Code or Codex (a shell alias counts). A command that is not an agent has no Chat to open, and a
- * later `claude` typed into it must not flip it, so such a template never flags its sessions.
+ * Whether a new session starts on Chat: the template's «Open in», else Settings › Chat «Open new sessions in». Only a
+ * local Claude Code or Codex command can — the agents whose Chat takes a first message before the conversation exists.
  */
-export function templateOpensInChat(template: { openIn?: string; command?: string }, resolveAlias?: AliasResolver): boolean {
-    return template.openIn === 'chat' && commandAgent(template.command, resolveAlias) !== null
+export function newSessionOpensInChat(input: {
+    command?: string
+    templateOpenIn?: string
+    appView?: string
+    remote?: boolean
+    resolveAlias?: AliasResolver
+}): boolean {
+    if (input.remote) return false
+    const view = input.templateOpenIn === 'chat' || input.templateOpenIn === 'terminal' ? input.templateOpenIn : input.appView === 'terminal' ? 'terminal' : DEFAULT_NEW_SESSION_VIEW
+    return view === 'chat' && commandAgent(input.command, input.resolveAlias) !== null
 }
 
 /** Read-only policy used for storage, manual connect and the final restart input alike. */
@@ -225,6 +233,22 @@ export function decideAgentCommand(command: string | undefined, agent: Conversat
     }
     const base = stripped ? original.slice(0, executable.end) + kept.map((token) => ' ' + token.raw).join('') : original
     return { storedCommand: base, inputCommand: base.trim(), recognized: true, confident: true, stripped }
+}
+
+/**
+ * Codex flags that only start a new session. `codex --worktree … resume <id>` exits with «`--worktree` supports new
+ * interactive sessions, `codex fork`, `codex exec`, and `codex exec fork`» (0.178.0, run 2026-12-17), so a restart
+ * typed with it would not resume at all.
+ */
+const NEW_SESSION_ONLY: Record<ConversationAgent, Set<string>> = { codex: new Set(['--worktree']), claude: new Set() }
+
+/** The command a restart types to resume conversation `id`: the person's start command, without what only starts a new one. */
+export function agentResumeInput(inputCommand: string, agent: ConversationAgent, id: string): string {
+    const { tokens, complete } = lex(inputCommand)
+    const drop = complete ? tokens.filter((token) => token.kind === 'word' && NEW_SESSION_ONLY[agent].has(token.text)) : []
+    let command = inputCommand
+    for (const token of [...drop].reverse()) command = (command.slice(0, token.start).trimEnd() + ' ' + command.slice(token.end).trimStart()).trim()
+    return `${command} ${agent === 'codex' ? 'resume' : '--resume'} ${id}`
 }
 
 /** Compatibility entry point: a command safe to type, never a storage repair. */

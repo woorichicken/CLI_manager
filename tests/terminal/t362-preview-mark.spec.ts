@@ -111,6 +111,9 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await page.keyboard.press('Escape')
     await expect(viewList).toHaveCount(0)
 
+    // —— the sidebar's Bots section (decision 0027, 2026-12-18): the mark is on its heading ——
+    await expectMark(page.locator('[data-sidebar-bots-heading]'), 'BOTS')
+
     // —— the folder + menu ——
     await page.getByText('T362 project').first().click({ button: 'right' })
     await expect(page.locator('[data-builtin-template="claude"]')).toBeVisible({ timeout: 10_000 })

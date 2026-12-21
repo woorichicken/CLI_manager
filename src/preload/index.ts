@@ -1,21 +1,58 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
-import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
+import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
+import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
-import type { PhoneState } from '../shared/types'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { KeyPress } from '../shared/shortcutKeys'
+import type { ShellPeek } from '../shared/terminalStyle'
+import type { BotView } from '../shared/bots'
+import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 // Custom APIs for renderer
+const browser: BrowserWindowApi = {
+    state: () => ipcRenderer.invoke('browser-state'),
+    onState: (listener) => {
+        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)
+        ipcRenderer.on('browser-state', wrapped)
+        return () => ipcRenderer.removeListener('browser-state', wrapped)
+    },
+    open: (url) => ipcRenderer.invoke('browser-open', url),
+    close: (id) => ipcRenderer.invoke('browser-close', id),
+    select: (id) => ipcRenderer.invoke('browser-select', id),
+    navigate: (id, url) => ipcRenderer.invoke('browser-navigate', id, url),
+    history: (id, direction) => ipcRenderer.invoke('browser-history', id, direction),
+    assign: (id, sessionId) => ipcRenderer.invoke('browser-assign', id, sessionId),
+    release: (id) => ipcRenderer.invoke('browser-release', id),
+    setTags: (id, tags) => ipcRenderer.invoke('browser-tags', id, tags),
+    rename: (id, name) => ipcRenderer.invoke('browser-rename', id, name),
+    attach: (id, webContentsId) => ipcRenderer.invoke('browser-attach', id, webContentsId),
+    pick: (id) => ipcRenderer.invoke('browser-pick', id),
+    cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id),
+    zoom: (id, factor) => ipcRenderer.invoke('browser-zoom', id, factor),
+    onZoomKey: (listener) => {
+        const wrapped = (_event: Electron.IpcRendererEvent, request: BrowserZoomKey): void => listener(request)
+        ipcRenderer.on('browser-zoom-key', wrapped)
+        return () => ipcRenderer.removeListener('browser-zoom-key', wrapped)
+    },
+    cookieSources: () => ipcRenderer.invoke('browser-cookie-sources'),
+    importCookies: (sourceId, domains) => ipcRenderer.invoke('browser-import-cookies', sourceId, domains),
+    clearCookies: () => ipcRenderer.invoke('browser-clear-cookies')
+}
+
 const api = {
+    browser,
     getWorkspaces: (): Promise<Workspace[]> => ipcRenderer.invoke('get-workspaces'),
     syncWorktreeWorkspaces: (): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
         ipcRenderer.invoke('sync-worktree-workspaces'),
@@ -32,6 +69,15 @@ const api = {
         const handler = (_: unknown, enabled: boolean): void => callback(enabled === true)
         ipcRenderer.on('sessions-from-other-macs-changed', handler)
         return () => ipcRenderer.removeListener('sessions-from-other-macs-changed', handler)
+    },
+    // Settings › Agents «Claude account on this Mac» (decision 0021): a name only, saved through these calls.
+    getLocalClaudeAccount: (): Promise<LocalClaudeAccountView> => ipcRenderer.invoke('local-claude-account-get'),
+    setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }): Promise<{ ok: true; view: LocalClaudeAccountView } | { ok: false }> =>
+        ipcRenderer.invoke('local-claude-account-set', input),
+    onLocalClaudeAccountChanged: (callback: (view: LocalClaudeAccountView) => void): (() => void) => {
+        const handler = (_: unknown, view: LocalClaudeAccountView): void => callback(view)
+        ipcRenderer.on('local-claude-account-changed', handler)
+        return () => ipcRenderer.removeListener('local-claude-account-changed', handler)
     },
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
@@ -82,6 +128,11 @@ const api = {
     // Settings
     getSettings: (): Promise<UserSettings> => ipcRenderer.invoke('get-settings'),
     saveSettings: (settings: UserSettings): Promise<boolean> => ipcRenderer.invoke('save-settings', settings),
+    onSettingsChanged: (callback: (event: SettingsChangedEvent) => void): (() => void) => {
+        const handler = (_: unknown, event: SettingsChangedEvent): void => callback(event)
+        ipcRenderer.on(SETTINGS_CHANGED_CHANNEL, handler)
+        return () => ipcRenderer.removeListener(SETTINGS_CHANGED_CHANNEL, handler)
+    },
     ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
     onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void): (() => void) => {
         const channel = `terminal-host-waiting-${id}`
@@ -98,6 +149,7 @@ const api = {
     getAppVersion: (): Promise<string> => ipcRenderer.invoke('get-app-version'),
     feedbackRelay: (request: FeedbackRelayRequest): Promise<FeedbackRelayResponse> => ipcRenderer.invoke('feedback-relay', request),
     feedbackTerminalContext: (sessionId: string | null): Promise<FeedbackTerminalContext> => ipcRenderer.invoke('feedback-terminal-context', sessionId),
+    shellPeek: (sessionId: string): Promise<ShellPeek> => ipcRenderer.invoke('shell-peek', sessionId),
     reportFeedbackMode: (on: boolean): void => ipcRenderer.send('feedback-mode', on),
     setHeaderCompact: (compact: boolean): void => ipcRenderer.send('window-header-compact', compact),
 
@@ -270,6 +322,7 @@ const api = {
     onPortUpdate: (callback: (ports: any[]) => void): () => void => {
         const listener = (_: any, ports: any[]) => callback(ports)
         ipcRenderer.on('port-update', listener)
+        ipcRenderer.send('ports-ready')
         return () => ipcRenderer.removeListener('port-update', listener)
     },
     killProcess: (pid: number): Promise<boolean> => ipcRenderer.invoke('kill-process', pid),
@@ -427,6 +480,7 @@ const api = {
         return () => ipcRenderer.removeListener('session-relations', listener)
     },
     clearOpenInChat: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('clear-open-in-chat', sessionId),
+    sessionShellInFront: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('session-shell-in-front', sessionId),
     addSessionRelation: (from: string, to: string): Promise<boolean> => ipcRenderer.invoke('add-session-relation', from, to),
     removeSessionRelation: (a: string, b: string): Promise<boolean> => ipcRenderer.invoke('remove-session-relation', a, b),
     getSessionFolders: (): Promise<SessionFolder[]> => ipcRenderer.invoke('get-session-folders'),
@@ -455,6 +509,16 @@ const api = {
     markInboxRead: (id: string): Promise<void> => ipcRenderer.invoke('mark-inbox-read', id),
     markInboxAllRead: (): Promise<void> => ipcRenderer.invoke('mark-inbox-all-read'),
     clearInboxRead: (): Promise<number> => ipcRenderer.invoke('clear-inbox-read'),
+    getNotices: (): Promise<NoticeView[]> => ipcRenderer.invoke('get-notices'),
+    onNoticesChanged: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on('notices', listener)
+        return () => ipcRenderer.removeListener('notices', listener)
+    },
+    createNotice: (draft: NoticeDraft): Promise<NoticeCallResult> => ipcRenderer.invoke('create-notice', draft),
+    updateNotice: (id: string, draft: Partial<NoticeDraft>): Promise<NoticeCallResult> => ipcRenderer.invoke('update-notice', id, draft),
+    releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
+    removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),
     onChecklists: (callback: (checklists: Checklist[]) => void) => {
         const listener = (_e: unknown, checklists: Checklist[]) => callback(checklists)
@@ -467,6 +531,20 @@ const api = {
     addChecklistItem: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('add-checklist-item', id, text),
     updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }): Promise<boolean> => ipcRenderer.invoke('update-checklist-item', id, itemId, patch),
     removeChecklistItem: (id: string, itemId: string): Promise<boolean> => ipcRenderer.invoke('remove-checklist-item', id, itemId),
+    setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
+    answerChecklistItem: (id: string, itemId: string, text: string, askId?: string): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('answer-checklist-item', id, itemId, text, askId),
+    listBots: (): Promise<{ root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> }> => ipcRenderer.invoke('list-bots'),
+    createBot: (name: string, soul?: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('create-bot', name, soul),
+    wakeBot: (name: string, prompt: string): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('wake-bot', name, prompt),
+    clearSessionBot: (sessionId: string): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('set-session-bot', sessionId, null),
+    listRemoteBots: (): Promise<RemoteBotHost[]> => ipcRenderer.invoke('list-remote-bots'),
+    openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
+    openBot: (name: string): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot', name),
+    undoBotMemoryTidy: (name: string): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => ipcRenderer.invoke('undo-bot-memory-tidy', name),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
     // Chat view (ConversationService) — wrapped as a ChatTransport by renderer/src/utils/electronChatTransport.ts
     // Phone connection (Settings › Phone)
@@ -476,6 +554,7 @@ const api = {
     cancelPhonePairing: (): Promise<PhoneState> => ipcRenderer.invoke('phone-cancel-pairing'),
     revokePhoneDevice: (id: string): Promise<PhoneState> => ipcRenderer.invoke('phone-revoke-device', id),
     revokeAllPhoneDevices: (): Promise<PhoneState> => ipcRenderer.invoke('phone-revoke-all'),
+    setPhoneMacOrder: (macOrder: PhoneMacOrderEntry[]): Promise<PhoneState> => ipcRenderer.invoke('phone-set-mac-order', macOrder),
     testPhonePush: (): Promise<PhoneTestPushResult> => ipcRenderer.invoke('phone-test-push'),
     onPhoneEndedSession: (callback: (ended: PhoneEndedSession) => void) => {
         const listener = (_e: unknown, ended: PhoneEndedSession) => callback(ended)
@@ -499,6 +578,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
+    fetchRemoteChatFile: (sessionId: string, path: string): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),
     discardQueuedChat: (sessionId: string, id: string): Promise<boolean> => ipcRenderer.invoke('chat-discard-queued', sessionId, id),
     sendQueuedChatNow: (sessionId: string, id: string): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send-queued-now', sessionId, id),
@@ -557,7 +637,8 @@ const api = {
     checkPluginUpdate: (id: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-check-update', id),
     approvePluginInstall: (token: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-approve', token),
     cancelPluginInstall: (token: string): Promise<void> => ipcRenderer.invoke('plugins-cancel', token),
-    pluginMentions: (query: string, sessionId: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId),
+    pluginMentions: (query: string, sessionId: string, trigger?: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId, trigger),
+    pluginMentionTriggers: (): Promise<string[]> => ipcRenderer.invoke('plugins-mention-triggers'),
     openPluginPanel: (id: string): Promise<PluginPanelOpenResult> => ipcRenderer.invoke('plugins-open-panel', id),
     parsePluginGithub: (spec: string): Promise<{ repo: string; ref: string | null } | null> => ipcRenderer.invoke('plugins-parse-github', spec),
     callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),
@@ -573,11 +654,22 @@ const api = {
         ipcRenderer.on('plugins-changed', listener)
         return () => ipcRenderer.removeListener('plugins-changed', listener)
     },
+    /** an agent asked to install a plugin (POST /v1/plugins/install): show the approval dialog */
+    onPluginInstallRequest: (callback: (preview: PluginInstallPreview) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, preview: PluginInstallPreview) => callback(preview)
+        ipcRenderer.on('plugins-install-request', listener)
+        return () => ipcRenderer.removeListener('plugins-install-request', listener)
+    },
     /** ⌘W pressed inside a plugin's frame — main kept it from closing the window */
     onPluginFrameCloseKey: (callback: () => void) => {
         const listener = () => callback()
         ipcRenderer.on('plugin-frame-close-key', listener)
         return () => ipcRenderer.removeListener('plugin-frame-close-key', listener)
+    },
+    onPluginFrameShortcut: (callback: (press: KeyPress & { repeat: boolean }) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, press: KeyPress & { repeat: boolean }) => callback(press)
+        ipcRenderer.on('plugin-frame-shortcut', listener)
+        return () => ipcRenderer.removeListener('plugin-frame-shortcut', listener)
     }
 }
 

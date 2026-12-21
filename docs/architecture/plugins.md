@@ -21,7 +21,7 @@ A plugin is a folder with `climanager-plugin.json`. It can have three parts, eac
 |---|---|---|
 | `server` | answers method calls (the `@` menu, the panel) | a process beside the app, the app's executable as Node 22 — your account's rights |
 | `panel` | a page as a tab in the main tab row (the plugin's own header button — kept or hidden in Settings › Sidebar › Header buttons like the built-in ones; the header 🧩 menu's row; the split pane's tab button) or beside a session in split view (the row's side button). The tab covers the session area — the terminals keep their size underneath; it is not saved across a restart, and closes when the plugin goes off | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
-| `mentions` | a group in the Chat `@` menu; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
+| `mentions` | a group in the Chat `@` menu, or in the menu of its own `trigger` character; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
 
 The plugin decides which parts it has: leave out `mentions` and it has no `@` group, leave out `panel` and there is no
 panel. Nothing runs until Settings › Plugins is on (off by default) and the plugin's own switch is on.
@@ -50,6 +50,7 @@ panel. Nothing runs until Settings › Plugins is on (off by default) and the pl
 | `server` | `.js` `.mjs` `.cjs` (or type-strippable `.ts`) inside the folder, no dot folders. No `npm install` or build runs — ship bundled output |
 | `panel.entry` | an `.html` file inside the folder |
 | `mentions` | needs a `server` |
+| `mentions.trigger` | one character that opens this plugin's own Chat menu instead of `@`: `&` `%` `+` `=` `^` `;` `\|`. Absent or `@`: the `@` menu. Anything else is refused with the reason — see «Triggers» |
 | `network` | where the plugin's data goes: `host` (= https) or `https://host[:port]`, or `http://localhost` / `http://127.0.0.1[:port]`. Shown before install; the panel's `connect-src` |
 | `feedback` | `true` or `false` (anything else is refused). Absent: on for a plugin installed from a folder, off for one pinned from GitHub — see «Panel feedback» |
 
@@ -66,6 +67,8 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
 | `mentions.search` | `{ query, session: { id, name, cwd } \| null }` | `[{ id?, label, detail?, text? }]` — at most 8 used, one line each, `text` defaults to `label` (300 chars) |
 | anything else | what the panel sent | what the panel gets |
 
+- A plugin with `"trigger": "&"` is asked only while `&` is typed (at the start or after a space), never for `@`; its menu holds the
+  plugins on that character, in install order, and nothing else (no files, no sessions). Several plugins may share one.
 - `mentions.search` gets 1.5 s; a late, failing or misshapen answer leaves the group out for that keystroke.
 - A panel call gets 15 s.
 - Environment: `CLIMANAGER_PLUGIN_ID`, `CLIMANAGER_PLUGIN_DIR` (its folder), `CLIMANAGER_PLUGIN_DATA` (a folder for what it keeps,
@@ -75,6 +78,26 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
   app itself is killed, a closed stdin is the only sign — a `readline` loop on stdin ends by itself; a server with timers must exit.
 - `.ts`/`.mts` runs as is (Node 22's type stripping, checked with Electron 39); imports of packages need a bundle or a shipped
   `node_modules` (listed by name only in the install dialog, not counted against the 5,000-file cap).
+
+## Triggers
+
+Every character the Chat sends reaches an agent CLI, so a plugin's trigger must mean nothing to any of them. The list is the
+characters left free at the start of a message and after a space (`PLUGIN_MENTION_TRIGGERS` in `src/shared/plugins.ts`):
+
+| Character | Taken by — refused |
+|---|---|
+| `/` | commands and skills — Claude Code, Codex, agy (and the app's `/` menu) |
+| `@` | file paths — every agent, and the app's `@` menu (the default, not a custom trigger) |
+| `!` | shell mode — Claude Code, Codex, agy |
+| `?` | the shortcut help on an empty input — Claude Code, Codex, agy |
+| `$` | Codex skills |
+| `:` | emoji shortcodes — Claude Code |
+| `#` `~` `.` `-` `*` `>` `` ` `` `"` `'` `\` | pull request numbers and headings, paths, list items and options, Markdown, quotes |
+
+Measured 2026-12-19 against Claude Code 2.1.353 (docs «Quick commands»), Codex 0.178.0 and agy 1.6.1. When an agent starts
+using one of the free characters, take it off the list — a plugin that already declared it is then refused with the reason
+and shows as broken in Settings › Plugins. Picking a row replaces the trigger with the row's text, so the character reaches the
+agent only when the person sends without picking.
 
 ## Panel: `window.climanager.call`
 
@@ -89,6 +112,14 @@ into **this plugin's** 200-line log prefixed with `[panel] ` (capped at 20 lines
 prefix so the panel token never leaks; sandbox flags and CSP stay unchanged). `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.
+
+Keys: while the person types in the page, the app's shortcuts that show something with the page in front still work
+(147a14f2) — the keys of the sessions and tabs (⌘[ ⌘] ⌥⌘[ ⌥⌘] ⌘⇧. ⌘⇧, ⌘⇧[ ⌘⇧] Close Tab ⌘⇧W), the views ⌘1–⌘5, the
+sidebar ⌘B and its search ⌘⇧S, Settings ⌘,, Related ⌘⇧L, New session ⌘T and its template digit — a person's own bindings for them included (`FRAME_SHORTCUT_ACTIONS` in `src/shared/shortcutKeys.ts`). The
+page never sees those. Every other key is the page's: the memo's, the Chat's, the terminal's, Rename, the path keys and
+dictation (⌘J ⌘K ⌘F ⌘R ⌘⇧M …) and the next split pane ⌘` — they would act on the session or the panes hidden under
+the page — and ⌘A ⌘C ⌘V ⌘X ⌘Z (±⇧), the arrows, Enter and Esc even if a binding names them. With a page tab in
+front over a split, ⌘[ ⌘] send the page back and step between the panes on screen; the split stays as it was. ⌘W closes the plugin's tab or pane, never the window.
 
 ## Panel feedback: `window.climanager.feedback.open()`
 
@@ -125,6 +156,11 @@ An agent reads and answers through the Control API: `GET /v1/plugins/:id/feedbac
 `plugin_feedback_done`). The person's words, the spot's text and the note leave through `maskSecrets`; the list follows without a click.
 
 ## Install and update
+
+An agent can ask for an install over the Control API (`POST /v1/plugins/install` with `folder` or `repo`, MCP `plugin_install`):
+the app makes the same preview and opens the same approval dialog wherever the person is, saying an agent asked. The person still
+presses Install — there is no route that keeps a plugin without that click. `POST /v1/plugins/:id/restart` · `…/enable` ·
+`…/disable` (MCP `plugin_restart` · `plugin_set_enabled`) do what the row's Restart and switch do.
 
 | From | How | Kept at | Remove |
 |---|---|---|---|

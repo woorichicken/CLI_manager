@@ -32,9 +32,10 @@ test.describe('T36 feedback batch 1022', () => {
     async function launch() {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t36-'))
         tempDirs.push(dir)
+        // the Playground is off unless turned on (2026-12-18): this test turns it off from on
         ctx = await launchAppWithWorkspaces([
             { id: 'ws-a', name: 'T36WS', path: dir, sessions: [{ id: 's-a', name: 'T36SESS' }] }
-        ])
+        ], { settings: { showPlayground: true } })
         await ctx.page.setViewportSize({ width: 1500, height: 950 })
         await expect(ctx.page.getByText('T36WS', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
         return ctx.page

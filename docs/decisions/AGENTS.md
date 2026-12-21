@@ -26,7 +26,7 @@ know X".
 | [0002](0002-wrap-not-replace-user-config.md) | Third-party hook config is wrapped, never replaced | active |
 | [0003](0003-keep-heuristic-as-fallback.md) | The screen heuristic stays alongside official hooks | active |
 | [0004](0004-periodic-update-check.md) | Update checks repeat on a timer, not only at startup | active |
-| [0005](0005-ai-control-api-local-http.md) | An AI drives sessions through an opt-in local HTTP API | active (access rule superseded by 0006) |
+| [0005](0005-ai-control-api-local-http.md) | An AI drives sessions through a local HTTP API — on by default since 2026-12-15, switchable | active (access rule superseded by 0006) |
 | [0006](0006-control-api-reaches-every-session.md) | While the Control API is on, it reaches every session | active (mirror lifetime superseded by 0008; what a call means for Related amended by 0020) |
 | [0007](0007-api-cleans-up-only-its-own-registrations.md) | The API cleans up only the workspaces it registered | active |
 | [0008](0008-terminal-history-lives-in-main.md) | Terminal history lives in the main process; views attach to it | active |
@@ -41,11 +41,14 @@ know X".
 | [0017](0017-related-moves-into-the-map-tab.md) | A session's related sessions live in the Map tab, not a modal | active |
 | [0018](0018-remote-sessions-over-ssh-and-tmux.md) | Remote sessions are an ordinary terminal running ssh + tmux, marked with the host | active (host list and ports superseded by 0021) |
 | [0019](0019-plugins-found-by-a-github-topic.md) | Plugins are found by a GitHub topic — self-published, not reviewed | active |
-| [0020](0020-reaching-a-session-is-not-a-relation.md) | Reaching a session is not a relation — relations come from creating and editing; no crown | active |
+| [0020](0020-reaching-a-session-is-not-a-relation.md) | Reaching a session is not a relation — relations come from creating and editing; no crown | active (amended 2026-12-12: a closed session's children move up to its parents) |
 | [0021](0021-remote-hosts-are-a-list-in-the-app.md) | Remote hosts are a list the app keeps; turning one off stops only new sessions | active |
 | [0022](0022-preview-features-are-marked-and-switchable.md) | Little-used features carry a small Preview mark above their names — no switch, no separate group | active |
 | [0023](0023-terminals-live-in-a-pty-daemon.md) | Terminals can live in a pty daemon the app reattaches to — same protocol keeps the old daemon (stage 1); handover is stage 2 | proposed |
 | [0024](0024-host-keeps-serving-what-runs-on-it.md) | A remote session lives in the host's terminal daemon (both Macs' apps hold one pty); the phone tries Macs in an order set in Settings | proposed — plan; the tmux-adopter slice is superseded |
+| [0025](0025-session-notices.md) | A session notice is pushed once into each resting agent session; reading is what the API records | active |
+| [0026](0026-browser-tab-in-its-own-partition.md) | A Browser tab in its own partition; any session drives any tab one at a time, over REST or the tab's own CDP endpoint (Orca's proxy); a pick goes to an input box, unsent; logins copied once for named sites; a remote chat's file links copy from the host | active |
+| [0027](0027-a-bot-is-its-home-folder.md) | A bot is its home folder (SOUL.md, MEMORY.md, its last conversation); the app keeps only which session is a bot's; one wake path — its session, a resume, or a new conversation with the preamble | proposed |
 
 ## Template
 

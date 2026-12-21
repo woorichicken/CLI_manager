@@ -1,0 +1,224 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { launchAppWithWorkspaces, closeApp, resizeMainWindow, chooseSidebarView, type LaunchResult, APP_ROOT } from './helpers'
+
+/**
+ * T481 — the MacBook shows the Mini's own sessions (decision 0024, slice 3b, the person 2026-12-15). Two real apps on
+ * this Mac, as T421: the «Mini» (its terminals in its daemon — «Keep Sessions Across Restarts» on — and «Sessions from
+ * other Macs» on) and the «MacBook», whose host entry says «Open new sessions in CLI Manager». The MacBook reaches the
+ * Mini's daemon through the built bridge run by `sh -c` (CLIMANAGER_TEST_REMOTE_BRIDGE).
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const electronBinary = require('electron') as unknown as string
+const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
+
+const q = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+type Api = <T = any>(method: string, route: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; json: T }>
+
+async function controlApi(home: string): Promise<Api> {
+    const file = path.join(home, 'control-api.json')
+    await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
+    const discovery = JSON.parse(fs.readFileSync(file, 'utf-8')) as { url: string; token: string }
+    return async (method, route, body, headers) => {
+        const res = await fetch(discovery.url + route, {
+            method,
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't481', ...headers },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        })
+        const text = await res.text()
+        return { status: res.status, json: text ? JSON.parse(text) : null }
+    }
+}
+
+const stored = (userDataDir: string): { sessions: any[]; folders: any[]; dismissed: unknown; relations: any[] } => {
+    const config = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
+    return {
+        sessions: (config.workspaces as Array<{ sessions: any[] }>).flatMap((w) => w.sessions ?? []),
+        folders: config.sessionFolders ?? [],
+        dismissed: config.hostSessions?.dismissed ?? null,
+        relations: config.sessionRelations ?? []
+    }
+}
+
+test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
+    const apps: LaunchResult[] = []
+    const temps: string[] = []
+    const pids: number[] = []
+    const temp = (prefix: string): string => {
+        const made = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+        temps.push(made)
+        return made
+    }
+
+    test.afterEach(async () => {
+        for (const ctx of apps.splice(0)) await closeApp(ctx).catch(() => undefined)
+        for (const pid of pids.splice(0)) {
+            try {
+                process.kill(pid, 'SIGKILL')
+            } catch { /* gone */ }
+        }
+        for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    })
+
+    test('a session the Mini opened shows on the MacBook under the same id; read, type, let go, ended on the Mini', async () => {
+        test.setTimeout(300_000)
+        const miniHome = temp('climanager-t481-mini-home-')
+        const miniApi = temp('climanager-t481-mini-api-')
+        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t481-mini-ws-'), name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini seed' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { HOME: miniHome, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
+            config: { sessionsFromOtherMacs: { enabled: true } }
+        })
+        apps.push(mini)
+        const pidFile = path.join(mini.userDataDir, 'pty-daemon', 'daemon.pid')
+        await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
+        pids.push(Number(fs.readFileSync(pidFile, 'utf8').split('\n')[0]))
+        const miniCall = await controlApi(miniApi)
+        const miniTail = async (id: string): Promise<string> => (await miniCall('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
+
+        // ① the Mini's Control API opens a session (as a session running on the Mini does): it runs in the Mini's daemon
+        const opened = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: '감량 L1' })
+        expect(opened.status, JSON.stringify(opened.json)).toBe(200)
+        const id = opened.json.session.id as string
+        expect((await miniCall('POST', `/v1/sessions/${id}/input`, { text: 'echo MINI-PID=$$', submit: true })).status).toBe(200)
+        await expect.poll(() => miniTail(id), { timeout: 15_000 }).toMatch(/MINI-PID=\d+/)
+        const shellPid = Number(/MINI-PID=(\d+)/.exec(await miniTail(id))![1])
+        pids.push(shellPid)
+        expect((await miniCall('POST', `/v1/sessions/${id}/input`, { text: 'echo SIZE-A=$(stty size | tr " " x)', submit: true })).status).toBe(200)
+        await expect.poll(() => miniTail(id), { timeout: 10_000 }).toMatch(/SIZE-A=\d+x\d+/)
+        const miniSize = /SIZE-A=(\d+x\d+)/.exec(await miniTail(id))![1]
+
+        const macHome = temp('climanager-t481-mac-home-')
+        const macApi = temp('climanager-t481-mac-api-')
+        const bridge = `HOME=${q(miniHome)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t481-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_REMOTE_BRIDGE: bridge, CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
+            config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
+        })
+        apps.push(mac)
+        // two windows of different sizes: the MacBook's view never resizes the Mini's pty
+        await resizeMainWindow(mac.app, 1500, 900)
+        const macCall = await controlApi(macApi)
+        const macTail = async (sid: string): Promise<string> => (await macCall('GET', `/v1/sessions/${sid}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
+
+        // ② the MacBook shows it: same id, the Mini's name, in the host's folder, never with the AI mark
+        await expect.poll(() => stored(mac.userDataDir).sessions.find((s) => s.id === id)?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
+        const shown = stored(mac.userDataDir).sessions.find((s) => s.id === id)
+        expect(shown.name).toBe('감량 L1')
+        expect(shown.aiControl).toBeUndefined()
+        expect(shown.remote).toMatchObject({ host: 'mini-host', hostId: 'h-mini', via: 'daemon', hostOwned: true })
+        expect(stored(mac.userDataDir).folders.find((f: any) => f.id === shown.sessionFolderId)?.name).toBe('Mini')
+        // the sidebar shows it under that folder
+        await mac.page.locator(`[data-session-id="${id}"]`).first().waitFor({ state: 'attached', timeout: 15_000 }).catch(() => undefined)
+
+        // ③ read and type: the Mini's shell gets the MacBook's line
+        await expect.poll(() => macTail(id), { timeout: 15_000 }).toContain(`MINI-PID=${shellPid}`)
+        expect((await macCall('POST', `/v1/sessions/${id}/input`, { text: 'echo FROM-MAC-$((40+2))', submit: true })).status).toBe(200)
+        await expect.poll(() => miniTail(id), { timeout: 10_000 }).toContain('FROM-MAC-42')
+        expect((await miniCall('POST', `/v1/sessions/${id}/input`, { text: 'echo FROM-MINI-$((6*7))', submit: true })).status).toBe(200)
+        await expect.poll(() => macTail(id), { timeout: 10_000 }).toContain('FROM-MINI-42')
+        // the MacBook shows it in its (wider) window: the pty keeps the Mini's size (its resize is refused)
+        expect((await macCall('POST', `/v1/sessions/${id}/focus`)).status).toBe(200)
+        await sleep(1_500)
+        expect((await macCall('POST', `/v1/sessions/${id}/input`, { text: 'echo SIZE-B=$(stty size | tr " " x)', submit: true })).status).toBe(200)
+        await expect.poll(() => miniTail(id), { timeout: 10_000 }).toMatch(/SIZE-B=\d+x\d+/)
+        expect(/SIZE-B=(\d+x\d+)/.exec(await miniTail(id))![1]).toBe(miniSize)
+
+        // ④ the Mini opens another; the Mini ends it: the MacBook lets go of it too
+        const second = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: '감량 L2' })
+        const secondId = second.json.session.id as string
+        await expect.poll(() => stored(mac.userDataDir).sessions.some((s) => s.id === secondId), { timeout: 20_000 }).toBe(true)
+        expect((await miniCall('DELETE', `/v1/sessions/${secondId}`)).status).toBe(200)
+        await expect.poll(() => stored(mac.userDataDir).sessions.some((s) => s.id === secondId), { timeout: 20_000 }).toBe(false)
+
+        // ⑤ the MacBook opens one on the Mini: the Mini shows it in «From other Macs» (3a), the MacBook shows it once
+        const fromMac = await macCall('POST', '/v1/sessions', { workspaceId: 'ws-mac', host: 'Mini', name: 'from the MacBook' })
+        expect(fromMac.status, JSON.stringify(fromMac.json)).toBe(200)
+        const fromMacId = fromMac.json.session.id as string
+        await expect.poll(() => stored(mini.userDataDir).sessions.find((s) => s.id === fromMacId)?.fromOtherMac?.from ?? null, { timeout: 20_000 }).not.toBeNull()
+        await sleep(1_500)
+        const macCopies = stored(mac.userDataDir).sessions.filter((s) => s.id === fromMacId)
+        expect(macCopies).toHaveLength(1)
+        expect(macCopies[0].remote?.hostOwned).toBeUndefined()
+
+        // ⑤b that session — a lead the MacBook runs on the Mini — opens a worker through the Mini's API (2026-12-18
+        // 「연 세션이 안보인다」): the MacBook shows the worker under the lead, not only in the host's folder
+        const worker = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: 'worker of the lead' }, { 'X-Caller-Session': fromMacId })
+        expect(worker.status, JSON.stringify(worker.json)).toBe(200)
+        const workerId = worker.json.session.id as string
+        await expect.poll(() => stored(mini.userDataDir).relations.some((r) => r.from === fromMacId && r.to === workerId), { timeout: 10_000 }).toBe(true)
+        await expect.poll(() => stored(mac.userDataDir).sessions.find((s) => s.id === workerId)?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
+        await expect.poll(() => stored(mac.userDataDir).relations.filter((r) => r.from === fromMacId && r.to === workerId && r.kind === 'opened' && !r.dismissed).length, { timeout: 10_000 }).toBe(1)
+        await chooseSidebarView(mac.page, 'tree')
+        const workerRow = mac.page.locator(`[data-testid="session-tree-rows"] [data-session-item="${workerId}"]`)
+        await expect(workerRow).toHaveAttribute('data-tree-depth', '1', { timeout: 10_000 })
+        await sleep(1_500)
+        expect(stored(mac.userDataDir).relations.filter((r) => r.to === workerId)).toHaveLength(1)
+        await chooseSidebarView(mac.page, 'folders')
+
+        // ⑥ closing it on the MacBook only lets go: the Mini's shell runs on and it is not shown again
+        expect((await macCall('DELETE', `/v1/sessions/${id}`)).status).toBe(200)
+        await sleep(2_500)
+        expect(stored(mac.userDataDir).sessions.some((s) => s.id === id)).toBe(false)
+        expect((stored(mac.userDataDir).dismissed as Record<string, string[]>)?.['mini-host']).toEqual(expect.arrayContaining([id]))
+        expect(alive(shellPid)).toBe(true)
+        expect((await miniCall('POST', `/v1/sessions/${id}/input`, { text: 'echo STILL-ON-MINI', submit: true })).status).toBe(200)
+        await expect.poll(() => miniTail(id), { timeout: 10_000 }).toContain('STILL-ON-MINI')
+
+        // ⑦ the MacBook quits: the Mini's sessions run on
+        await closeApp(mac)
+        apps.splice(apps.indexOf(mac), 1)
+        await sleep(800)
+        expect(alive(shellPid)).toBe(true)
+    })
+
+    test('a host whose daemon has no host-sessions feature: nothing is shown, quietly', async () => {
+        test.setTimeout(120_000)
+        // a bridge that answers like an older daemon's: a hello without the feature, then lists nothing of the host's
+        const fake = temp('climanager-t481-old-')
+        const script = path.join(fake, 'old-bridge.cjs')
+        fs.writeFileSync(
+            script,
+            `const rl = require('readline').createInterface({ input: process.stdin })
+let first = true
+rl.on('line', (line) => {
+    const m = JSON.parse(line)
+    if (first) { first = false; process.stdout.write(JSON.stringify({ t: 'hello', ok: true, protocol: m.protocol, features: ['meta', 'foreign'] }) + '\\n'); return }
+    if (m.t === 'list') process.stdout.write(JSON.stringify({ t: 'reply', rid: m.rid, ok: true, terminals: [{ id: 'old-own', gen: 'g', pid: 1, cols: 80, rows: 24, exited: null, hostOwn: true }] }) + '\\n')
+})
+`
+        )
+        const macApi = temp('climanager-t481-mac-api-')
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t481-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: {
+                HOME: temp('climanager-t481-mac-home-'),
+                CLIMANAGER_HOME: macApi,
+                CLIMANAGER_TEST_REMOTE_BRIDGE: `ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(script)}`,
+                CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500'
+            },
+            config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
+        })
+        apps.push(mac)
+        await controlApi(macApi)
+        await sleep(4_000)
+        const sessions = stored(mac.userDataDir).sessions
+        expect(sessions.some((s) => s.id === 'old-own')).toBe(false)
+        expect(sessions.filter((s) => s.remote)).toEqual([])
+    })
+})

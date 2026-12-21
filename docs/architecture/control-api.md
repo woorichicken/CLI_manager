@@ -3,7 +3,7 @@ description: When calling, extending, or debugging the AI Control API (REST unde
 authority: Endpoint, tool, and state contract of the AI Control API
 status: active
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-17
 ---
 
 # AI Control API
@@ -18,7 +18,7 @@ Code: `src/main/ControlApiServer.ts` (HTTP, auth, routes) · `ControlApiService.
 
 ## Turning it on
 
-Settings > Agents > **AI Control API**. Default port 47821. The panel shows the verified state
+Settings > Agents > **AI Control API**. On by default (decision 0005, 2026-12-15); a saved off stays off. Default port 47821. The panel shows the verified state
 (listening, or why not), the token, and a copy-ready command:
 
 ```bash
@@ -104,7 +104,7 @@ make the tree) until the person removes them.
 | Method | Route | Body | Result |
 |---|---|---|---|
 | POST | `/v1/sessions/:id/relations` | `child`: the session to put under `:id` | `201 { added: true, sessionId, relations[] }` (the list as `GET …/relations` gives it) · `200 { added: false, … }` when the pair is already shown, either direction · `400 bad_request` (no `child`, or `child` = `:id`) · `404 not_found` (either session) · `409 would_loop` (`:id` already sits below `child`) · `409 removed_by_user` (the person removed this pair by hand — only they can add it back) |
-| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Only a pair **the API made** (an API open's `opened`, an old `connected`, one the API added — `source: 'api'`) — decision 0007's rule: `409 added_by_user` for a pair the person dragged in, `409 reply_thread` for a reply thread (a fork's anchored pair). Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
+| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Only a pair **the API made** (an API open's `opened`, an old `connected`, one the API added — `source: 'api'`) — decision 0007's rule: `409 added_by_user` for a pair the person dragged in, `409 reply_thread` for a reply thread (a fork's anchored pair, or one moved up when the session between closed — `fromReplyThread`). Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
 
 The added pair is `manual` with `source: 'api'` (so the API can later take it apart, and only it), like a drag otherwise: the newest hand-added parent of a session wins over the one
 that opened it. No AI mark — an edit, not a touch. MCP: `add_session_relation` (`session_id`, `child_id`) ·
@@ -162,7 +162,147 @@ in Settings.
   Mac which account is active); the session's `remote.claudeAccount` is `{ via, name, note }` — `name` null and `note`
   (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
   response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
-  file on the host; no value passes through the API. Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+  file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
+  carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+
+### Another Mac's API (`/v1/hosts/:host/api/…`)
+
+Decision [0005](../decisions/0005-ai-control-api-local-http.md)'s amendment of 2026-12-17. `ANY /v1/hosts/:host/api/<path>`
+passes one call on to the Control API of CLI Manager on that host — `GET /v1/hosts/Mac%20mini/api/v1/crons` is the Mac mini's
+`GET /v1/crons`. MCP: `host_api` (`host`, `method`, `path`, `body`). `src/main/RemoteControlApi.ts`.
+
+- `:host` is looked up like the other `/v1/hosts/:host` routes (id, name, target). Only an entry that is on: `404
+  unknown_host` (also a raw destination in no entry), `409 host_disabled`, `409 bad_remote` (a target that no longer reads
+  as an ssh destination). `<path>` is one of the host's REST routes, `/v1/…`, normalized; `/mcp` and `/v1/hosts/…/api`
+  (either would pass the call on again) and anything else is `400 bad_path`. Methods GET, POST, PATCH, PUT, DELETE
+  (`400 bad_method`). A call that itself arrived passed on (`X-Climanager-Forwarded`) is `403 forwarded_call`, here and
+  in MCP `host_api`. None of these run ssh.
+- The caller authenticates with **this** Mac's token. The answer is the host's status and body as it gave them — its own
+  errors (`404 cron_not_found`, …) included — and its headers less: hop-by-hop ones and those its `Connection` names,
+  `Content-Length` (written again), and `Location`, `Content-Location`, `Refresh`, `Set-Cookie`. A header the host sent
+  twice comes back once, its values joined with `, `.
+- A **3xx** from the host is not passed on: `502 remote_redirect`, with `remoteStatus` (the host's number) in the error —
+  decided on the status line, the connection dropped without reading the body (one that never ends or is past the cap). A
+  client that follows redirects re-sends this Mac's token, method and body to the new place — for a relative `Location`,
+  this Mac's own API (`/v1/settings`) or a second hop (`/v1/hosts/…/api`).
+- MCP `host_api` returns `{ status, body }` (the body parsed when it is JSON). An error answer from the host is a tool
+  error `<its error.code>: <host> answered <status>: <its message>`, or `remote_error` when the body has no `error.code`.
+- How: the host's discovery file is read over ssh once (BatchMode, 10 s connect, `ControlMaster=auto` on the
+  `/tmp/climanager-ssh-<uid>` ControlPath, persisting 120 s), then each call is `ssh -W 127.0.0.1:<its port>` with
+  `ControlMaster=no` (reusing that connection). The request carries `Host: 127.0.0.1:<its port>`, its token, no `Origin`,
+  `X-Client-Name: <your client>@<this Mac>` (the client part is cut first), `X-Climanager-Forwarded: 1`,
+  `Connection: close`; `X-Caller-Session` is not passed on. A caller that disconnects while the token is read sends
+  nothing (the read's ssh ends). One that disconnects after the call went out gets nothing back: this Mac ends ssh and
+  drops the answer, but the host may already have done what it received (its server sees the connection close, so a
+  `wait` there stops). A timeout or disconnect ends ssh's process group (SIGTERM, then SIGKILL after 2 s).
+- The host's port and token stay in main's memory, per destination, while its entry is on. Turning the entry off,
+  removing it or changing where it points (target, port) and switching this Mac's API off forget them at once; an edit
+  that keeps the destination (name, folder, account) keeps the token. Any change to the list (`remote-hosts-changed`)
+  means a token read still under way is not kept. A `401` from the host reads the file again and retries once (`502 remote_token_rejected` if the fresh
+  token is refused too); a refused port does the same (the host app restarted elsewhere).
+- This side's own errors: `409 remote_api_off` (no discovery file there, or nothing listening — the app is not running or
+  its API is off), `502 ssh_failed` (ssh's last line, masked), `502 remote_bad_discovery`, `502 remote_too_large`
+  (answer over 16 MB), `504 remote_timeout` (30 s for the whole call, the token read included — a `wait` longer than
+  that is cut here), `503 unavailable` (a build without it). The request body limit is the server's 1 MB.
+
+## Browser
+
+The Browser tab (decision [0026](../decisions/0026-browser-tab-in-its-own-partition.md)) holds real web pages in their own
+partition. Any session uses any tab, one at a time, through the REST verbs below or — as Orca does — the tab's own CDP endpoint
+with agent-browser or Playwright. Code: `src/main/browser/` (`cdp/` is the proxy) · `ControlApiService.*Browser*` · renderer
+`components/Browser/`. Tests: `t484-browser-tab.spec.ts`, `t485-browser-login-import.spec.ts`, `t487-browser-cdp.spec.ts`.
+
+```sh
+EP=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" \
+  "$URL/v1/browser/tabs/$TAB/cdp" | jq -r .endpoint)
+AGENT_BROWSER_CDP=$EP agent-browser --session "$CLIMANAGER_SESSION_ID" snapshot -i
+AGENT_BROWSER_CDP=$EP agent-browser --session "$CLIMANAGER_SESSION_ID" click @e3
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" "$URL/v1/browser/tabs/$TAB/claim"
+```
+
+| Rule | |
+|---|---|
+| Who drives | Anyone, one at a time. Opening, reading, acting on or asking CDP for a tab holds it for the caller (`X-Caller-Session`, else the client name); another caller gets `409 tab_in_use` naming the holder. The hold ends on `DELETE …/claim`, after 60 s with no command and no CDP client, when the holder's session closes, or when the person clicks the tab's badge. `inUse` and `yours` on every tab say it. A call that waited for the page and lost the hold meanwhile gets `409 tab_in_use` and does nothing. The holder is named by an unauthenticated header: the hold coordinates agents, it does not wall them off |
+| CDP | `POST …/cdp` → `{ endpoint: ws://127.0.0.1:<port>/<token>, httpEndpoint }` (also `/json/version`, `/json/list`). One client; a new hold gets a new token and drops the old client. Origin or a foreign Host → 403, wrong token → 404. Refused inside: `Page.navigate` to a non-http(s) address, new targets or browser contexts, download behaviour, `Browser.close`, every cookie read or wipe (`Network.getCookies` · `getAllCookies` · `clearBrowserCookies` · `deleteCookies`, `Storage.getCookies` · `clearCookies`), `Target.sendMessageToTarget` |
+| Addresses | http(s) only (`localhost:3000` → `http://`, a bare host → `https://`); others `400 bad_url`. A page's own navigation to `file:`, `javascript:` or a custom scheme is stopped |
+| Refs | `snapshot` numbers the interactive elements (`@e1` …, 300 at most, text 4000 chars, no password values); refs are valid until the next snapshot or navigation (`409 stale_ref`) |
+| Limits | 20 tabs (`409 too_many_tabs`). A tab is a page drawn by the app's Browser tab (opened in the background): reading or driving waits up to 15 s for it to attach |
+| A closed session | Its tabs stay open and belong to nobody |
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/v1/browser/tabs` | — | `{ tabs: Tab[], activeId }` |
+| POST | `/v1/browser/tabs` | `url`, `tags?`, `name?`, `activate?` | `201 Tab` (belongs to the caller's session) |
+| GET | `/v1/browser/tabs/:tab/snapshot` | — | `{ tab, url, title, elements: [{ ref, tag, name, role?, type?, value?, href?, disabled? }], text }` |
+| GET | `/v1/browser/tabs/:tab/screenshot` | — | `{ tab, path, width, height }` — a PNG in `userData/browser-shots` (0600) |
+| POST | `/v1/browser/tabs/:tab/cdp` | — | `{ tab, endpoint, httpEndpoint }` — holds the tab |
+| DELETE | `/v1/browser/tabs/:tab/claim` | — | `Tab` — lets go (only the holder; `409 tab_in_use` for others) |
+| POST | `/v1/browser/tabs/:tab/navigate` | `url` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/click` | `ref` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/fill` | `ref`, `text` | `Tab` — focuses the field, selects it, inserts the text |
+| POST | `/v1/browser/tabs/:tab/press` | `key` (`Enter` `Tab` `Escape` `Backspace` `Delete` arrows `Home` `End` `PageUp` `PageDown` `Space`) | `Tab` |
+| POST | `/v1/browser/tabs/:tab/tags` | `tags` | `Tab` — holds the tab |
+| POST | `/v1/browser/tabs/:tab/name` | `name` (string; `""` clears it) | `Tab` — holds the tab; the person's tab row shows the name |
+| DELETE | `/v1/browser/tabs/:tab` | — | the closed `Tab` |
+
+`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, name, active, inUse: { by, sessionId, since, cdp } | null, yours }`.
+MCP: `browser_tabs`, `browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_press`, `browser_navigate`,
+`browser_screenshot`, `browser_cdp`, `browser_rename`, `browser_release`, `browser_close` (`browser_open` takes `name`). The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
+
+## Claude account on this Mac
+
+Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md) (amended 2026-12-15). Settings › Agents «Claude
+account on this Mac» — for a Mac whose keychain has no Claude login (one used over ssh, like a Mac mini): each new local
+terminal's shell reads `~/.config/climanager-tokens/token-<name>` and exports `CLAUDE_CODE_OAUTH_TOKEN` before it becomes
+the login shell. The app stores the name only (`localClaudeAccount` in `config.json`).
+
+- `GET /v1/claude-account` → `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — `tokenFileFound`
+  is whether the file is readable; nothing is read from it.
+- `POST /v1/claude-account` with `{ mode: 'none' }` or `{ mode: 'fixed', name }` sets it and answers the same shape; an open
+  Settings page follows. A name is `[A-Za-z0-9_-]{1,64}` (a host entry's rule); anything else is `400 bad_account` and
+  nothing is written. A name with no file is accepted: those sessions start without an account and print one line.
+- It applies to every pty started after the change — a new session, a loop terminal, a session's shell started again
+  (an app restart without the terminal daemon, Enter after the shell ended). A pty that keeps running, and one the daemon
+  hands back (`existed: true`), keep what they started with. Remote sessions use their host entry's account.
+- MCP `claude_account_on_this_mac` (`account`: `none` or a name; none to read).
+
+## Settings
+
+Rule (person, 2026-12-16): what a person can change in Settings, the API can read and change too — a PR that adds a
+setting adds its row in the same change. One table, `src/main/settingsApi.ts` (`SETTING_RULES`), holds every top-level
+key of `UserSettings` with `open`, `locked` or `read-only` and, when closed, the reason; its type makes a new key a type
+error until it has a row, and T488 counts the rows against the interface.
+
+- `GET /v1/settings` → `{ settings, keys, elsewhere }`: `settings` has every key's saved value (null: the app's default
+  applies); `keys[key]` is `{ access, reason?, lockedFields? }`; `elsewhere` points at settings with routes of their own
+  (`/v1/hosts`, `/v1/sessions-from-other-macs`, `/v1/claude-account`) and carries their values from the same functions.
+  `UserSettings` holds no secret — the API token is not in it.
+- `PATCH /v1/settings` (or `POST`) with the keys to change. All or nothing: an unknown key (`400 unknown_setting`), a key
+  with its own route (`400 other_route`, with `path`), a locked or read-only key (`403 setting_locked`, with `key` and
+  `reason`) or a bad value (`400 bad_setting`, with `key`) refuses the whole patch and nothing is written. An object
+  setting is merged one level deep (`{ "portFilter": { "enabled": false } }` keeps the range); `null` removes an optional
+  key so its default applies again, and on a field of an object setting brings that field's default back. `null` on
+  `controlApi` is refused (its defaults would switch the API back on). Answers the `GET` shape plus `changed` (keys whose saved value changed).
+- Saved and applied by the same step as Settings › Save (`commitSettings` in `main/index.ts`: status poller, «Keep
+  Sessions Across Restarts» — the next new pty goes to the terminal daemon —, single-instance lock); loop detection goes
+  through `LoopManager.setConfig`. Main then sends `settings-changed` `{ changed, settings }`: the main window and an open
+  Settings window take in those keys (`withChangedSettings`), so their next whole save keeps them; the open Settings
+  window merges an object setting field by field against its value before the change (`previous`, defaults filled in),
+  so an unsaved edit to another field stays.
+  Left: an API change that lands between the dialog's two saves of one Save (milliseconds) can still be undone by it. Saves made in a window
+  are not echoed back.
+- Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
+  (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
+  move itself; `aiFolderName` is open), `keyboard` and `chat` (not opened yet; `chat` holds the dictation log, 0012).
+  `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open.
+  The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
+  `hiddenBots` (bot names taken off the Bots section with Remove from Sidebar — `isBotName` each, at most 64, a bad one
+  `400 bad_setting`) are open. With `showBots` off a bot's home is drawn nowhere in the Folders view (like the
+  Playground off), not as an ordinary workspace. `hiddenHeaderButtons` drops the retired `bots` id instead of refusing a list read back
+  with it.
+  Read-only: `github` (filled from git config by «Check Git Config»), `theme` (only Dark exists), `fontFamily`,
+  `notifications`, `portActionLogs`, `hasCompletedOnboarding`. The live list is `GET /v1/settings` `keys`.
+- MCP `get_settings` and `update_settings` (`settings`: the keys to change).
 
 ## Inbox
 
@@ -187,6 +327,30 @@ checks it off. The popover's Reply sends an answer to the asking session through
 No OS notification or sound in this version: twenty sessions asking at once would be noise. With the API
 switched off nothing can be sent (the inbox still shows what is kept).
 
+## Notices
+
+What the person wants sessions to know for a while — 「today Claude runs on the work account」 — typed once into each
+target agent session while it rests ([decision 0025](../decisions/0025-session-notices.md)). Code: `src/main/NoticeStore.ts`
+(store, checks, the line) · `src/main/NoticeDelivery.ts` (the timer) · `ConversationService.deliverNotice` (one try) ·
+`ControlApiService.listNotices/createNotice/…` · renderer `components/Notices/` (the Notices tab). Tests:
+`t544-session-notices-unit.spec.ts`, `t545-session-notices.spec.ts`, `t541-notice-starting-agent-unit.spec.ts`, `t542-notice-starting-agent.spec.ts`, `t543-notice-ended-rows-unit.spec.ts`.
+
+| Piece | Contract |
+|---|---|
+| Create | `POST /v1/notices { text, to, until \| days \| untilReleased }` → `201 { notice }`. `text` required, kept as written (lines too), at most **2000** characters. `to`: `{ all: true }` or any of `sessions` (ids, or an id prefix of 8+ characters naming one session), `folders` (session folder id or name), `tags`, `roles` (lead · work · talk · watch) — a session in any list is a target. Exactly one of `until` (YYYY-MM-DD, today … +366 days), `days` (1 = today only), `untilReleased: true` (or `until: null`). Wrong → `400 bad_request` / `400 bad_target`; two folders of that name → `409 ambiguous_folder`; 100 notices kept → `409 too_many` |
+| Line typed | `[Notice · until MM-DD] <text> (No reply needed — keep doing what you were doing.)` — `[Notice · until released]` for no end. A text of several lines keeps them; the tail goes on its own line. `line` in every answer shows it |
+| Push | Once per session, while the notice is in effect, only into an **agent** session (Claude, Codex, Antigravity, OpenCode — Chat's rule), only while it rests: input drawn, nothing typed in it, no question open, not working, screen quiet 2 s, no Chat message being sent or queued. Otherwise the session waits (`pending.reason`: `working` · `awaiting_input` · `input_busy` · `starting` · `no_agent` · `not_running` · `exited` · `remote_disconnected` · `failed`) and is tried every 3 s. A shell is never typed into (`state: skipped`, `reason: shell`). Typed but not submitted → `state: left` (it is in the box; never typed again). No AI mark |
+| New sessions | A session opened (or whose agent starts) while it lasts is a target like any other |
+| End | After its last day, or once released, nothing more is pushed; a session still waiting does not get it |
+| Read | `GET /v1/notices?mine=1` (with `X-Caller-Session`; without → `400 session_required`) or `?session=<id>` returns only the notices in effect for that session (its own row only) and records the read — first time kept. `GET /v1/notices` (every notice, every target session's row) and `GET /v1/notices/:id` record nothing, header or not |
+| Edit | `PATCH` (or `POST`) `/v1/notices/:id` with any of `text`, `to`, `until`/`days`/`untilReleased`. A session already reached is not typed into again. A released notice → `409 released` |
+| Release | `POST /v1/notices/:id/release { sessions?, text? }` ends it now. `sessions` get one `[Notice released] <text>` line (default `This notice no longer applies: <text>`), typed the same careful way; none → nothing typed. Twice → `409 released` |
+| Delete | `DELETE /v1/notices/:id` → `{ removed: true }`. Lines already typed stay in the sessions |
+| Rows | `sessions[]`: `sessionId · name · workspaceName · state` (`read` · `sent` · `left` · `pending` · `skipped`) `· at · sentAt · readAt · reason · release` (`{ state, at, reason? }` or null). A session the notice reached stays listed after the target changes; a closed session's record goes |
+| Kept | electron-store `notices`, owned by main. Ended ones (expired or released) are dropped at startup **7 days** later |
+| MCP | `list_notices { mine?, session_id? }` · `add_notice { text, all?, sessions?, folders?, tags?, roles?, until? \| days? \| until_released? }` · `update_notice` · `release_notice { notice_id, sessions?, text? }` · `remove_notice` |
+| Shown | Header megaphone (Settings › Sidebar › Header buttons «Notices») opens the Notices tab (`app:notices`): New notice (text · To: All / Sessions / Session folder / Tag / Role · For: Today / Days / Until released, with the prefix it will carry), and per notice its status, target, and a row per session — Sent · time / Waiting · why / Read · time / Skipped · shell / Left in its input box — with Release… (pick sessions to tell, optional text) and Delete (two clicks). In Chat the line shows as «Session notice», faded with its answer |
+
 ## Checklists
 
 Titled lists with a deadline, usually for one project, shown in the main header — the plan a lead
@@ -195,7 +359,9 @@ Titled lists with a deadline, usually for one project, shown in the main header 
 A checklist belongs to **no session**: the lead hands the work out with `send_input` as before, and whoever
 finishes an item checks it. Code: `src/main/ChecklistStore.ts` (store, checks, order) ·
 `ControlApiService.listChecklists/createChecklist/…` · renderer `hooks/useChecklists.ts`,
-`components/Checklists/`, `utils/dueDate.ts`. Tests: `t70-checklists-unit.spec.ts`, `t71-checklists.spec.ts`.
+`components/Checklists/`, `utils/dueDate.ts`. Item work (assignee, state, question): `src/shared/bots.ts`,
+`src/main/checklistItemWork.ts`. Tests: `t70-checklists-unit.spec.ts`, `t71-checklists.spec.ts`,
+`t616-bot-items-unit.spec.ts`, `t561-bot-items.spec.ts`.
 
 | Piece | Contract |
 |---|---|
@@ -204,14 +370,72 @@ finishes an item checks it. Code: `src/main/ChecklistStore.ts` (store, checks, o
 | Deadline (`due`) | One per checklist, optional local date `YYYY-MM-DD` (a real date — `2026-02-30` → `400`). `null` or `""` clears it. `overdue` compares with this Mac's local date and is false once every item is checked |
 | Project | Optional workspace, given as id, name (case ignored) or absolute path. Unknown → `404 workspace_not_found`, two of that name → `409 ambiguous_project`. Removing the workspace keeps the checklist and drops only the link. A checklist made in the panel starts with the project of the session in view |
 | Repeats | Creating with the title of an open checklist reuses it (`200`, `created: false`): items it lacks are added, a `due` or `project` sent with the repeat replaces the old one. Adding an item text the checklist already has (checked or not) is skipped |
-| Done | A checklist is finished when every item is checked (an empty one is open). Finished ones go to the end of the header order and stay until removed by hand — nothing is deleted on its own |
+| Done | A checklist is finished when every item is checked or canceled (an empty one is open). Finished ones go to the end of the header order and stay until removed by hand — nothing is deleted on its own |
 | Order | Open first, nearest deadline on top, undated ones after in the order made; then finished ones, the most recently finished first. This is the order ‹ › pages through |
 | Sessions | Closing or deleting a session does not touch checklists. `createdBy` keeps the maker's id (`X-Caller-Session`); `createdByName` is `null` once that session is gone |
 | AI mark | Reading or editing checklists does **not** set `aiControl` — a checklist is not a terminal |
 | Kept | electron-store `checklists`, owned by main (survives restarts; every window sees the same). At most **100** checklists and **100** items each — more is refused (`409 too_many`), never trimmed |
 | Shown | A chip at the left end of the main header's right-hand buttons — the checklist looked at last — moving to a session of another project brings up that project's first checklist in header order, a project without one keeps what is shown, and one picked by hand stays while the project does not change — its done/total and deadline; it stays in split view. Its panel: ‹ › (and ← → when no field has focus) through checklists, double-click the title to rename, project select, deadline (a picked date saves after 0.6 s), a progress bar, the items (check, double-click to rename, × to delete), "Add an item…", "+ New checklist", Delete (two clicks), and "by <session>" — the maker, a button that brings that session into view. Shortcut **⌘⇧J** (`toggleChecklists`). Below 640 px the chip shows only the icon and done/total |
 
-Not in this version (backlog): assigning an item to a session.
+### Items as work (bot items)
+
+An item can be work for a **bot** or a **session** — the first step of the bots plan (2026-12-17, shape checked
+against Orca's bot items, MIT @04039cd). Every field is optional; an item saved before reads as planned or done.
+
+| Piece | Contract |
+|---|---|
+| `assignee` | `"bot:<name>"` or `"session:<id>"` (also the stored `{ kind, name \| id }`); `null` / `"none"` clears. A bot name is `^[a-z0-9][a-z0-9-]{0,31}$` (it becomes a folder name in a later version) — else `400`. A session must exist — else `404 session_not_found`. A session that closes later stays as the assignee: the answer says `closed: true`, the panel shows "closed" |
+| `status` | One of **planned · working · waiting · needs_you · done · canceled** (Orca's six; `needs-you` is read the same). Stored: no status and no `doneAt` is planned, `doneAt` is done — checking an item is `done`, unchecking a done item is `planned` (`done: false` on an item that is not done changes nothing). `done` and `status` (or `ask`) in one call must say the same — `done: true` with any status but `done`, or `done: false` with `done`, is `400`; `done` beside `assignee` or `doneMeans` is fine. Text, check and work fields of one call are checked together and saved once: one refused field saves nothing. `canceled` closes the item: a checklist whose items are all done or canceled is complete (finished at its last check or cancel, for the header order), canceled items drop out of the header's done/total, and "Copy for agent" marks them `[canceled]`. `done` keeps its first `doneAt` |
+| `doneMeans` | What done means for the item. Several lines, at most **2,000** characters |
+| `wait` | With `waiting`: what it waits on. One line, at most **200**. Sent with another status → `400`. Leaving `waiting` clears it |
+| `ask` | `{ text, replies? }` — the question that makes the item `needs_you` (sending `ask` is enough; `status: needs_you` without it → `400 ask_required`). `text` at most **8,000**, `replies` 0–5 quick replies, one line of at most **80** each, all different. `by` is the caller's `X-Caller-Session`. A new ask drops the old answer |
+| Answer | `POST …/items/:item/answer { text }` (at most **8,000**): the item goes back to `working`, `answer { text, at, client }` is kept beside the `ask`. An item that is not `needs_you` → `409 not_needs_you`. Optional `askId` (the `ask.id` you read — every ask gets one) and `itemId` (the item's id): an answer is refused with `409 ask_changed` when the question changed since, and `409 item_changed` when the number now names another item (one above was removed); nothing is written. The header panel always sends both. A new `ask` while the last answer is still being passed on (`answer.wake.status` `pending`, for at most 10 minutes) is refused with `409 answer_pending`, so that answer is not dropped. Then its assignee is told (see [Bots](#bots)): the answer's `wake` and the response's `wake` say what came of it |
+| Limits | Over a limit is **refused (`400`), never cut** — unlike titles and item texts, which still fold to one line of 200 |
+| Shown | Under each item: an assignee chip (bot name; a session's name, a click brings it into view), a state pill (none for planned and done), "Done means" to unfold, and for needs_you the question with a button per quick reply and a box to answer in your own words. **Assign…** (hover button, or right-click the item) gives it to a bot by name or a session. The header chip gets an amber dot while any item in any checklist needs the user |
+
+Error codes of the item calls: `400 bad_request` (a field or a limit), `400 ask_required`, `404 checklist_not_found`,
+`404 item_not_found`, `404 session_not_found` (assignee), `409 ambiguous_checklist`, `409 not_needs_you`, `409 ask_changed`, `409 item_changed`, `409 answer_pending`, `409 too_many`.
+
+Another Mac's items go through its API: `GET /v1/hosts/:host/api/v1/checklist-items`, MCP `host_api`, `clim --on <host>`
+(see «Another Mac's API» under Remote hosts).
+
+## Bots
+
+A bot is a **home folder** — decision [0027](../decisions/0027-a-bot-is-its-home-folder.md) (PR 2 of the bots plan,
+2026-12-17, shape from Orca's bots, MIT @04039cd44a). Code: `src/shared/bots.ts` (names, preamble, the answered line) ·
+`src/main/botHomes.ts` (the folder) · `src/main/BotService.ts` (list, create, open, wake, clearing the bot mark) ·
+`ControlApiService.listBots/createBot/openBot/wakeBot/setSessionBot/wakeAfterAnswer/botMemory/tidyBotMemory/undoBotMemoryTidy` · MCP `bot_open`·`bot_memory_tidy`·`bot_memory_undo`. Tests: `t570` (no Electron), `t571`, `t572` · tidy-up `t600`·`t601` (no Electron), `t602` · open and the one-row sidebar `t614` (no Electron), `t615`.
+
+**One bot, one session** (2026-12-18, the person: 「봇당 1개씩 제작 가능한건지 … 2개 이상이면 꼬일 위험」): the app opens a
+bot's session, in its home — `open` (its sidebar row, `POST /v1/bots/:name/open`, MCP `bot_open`) or `wake`. People, the
+API and `clim` cannot make another session a bot's: `POST /v1/sessions/:id/bot` only clears. Opens and wakes of one bot run
+one at a time on the bot's lane.
+
+| Piece | Contract |
+|---|---|
+| Where | `<botsRoot>/<name>/`. `botsRoot` = Settings `botsFolder` (absolute, `~` or `~/…` — `PATCH /v1/settings` refuses anything else with `400 bad_setting`; Settings › Agents «Bots folder» says so on screen), else `$CLIMANAGER_HOME/bots`, else `~/.climanager/bots` |
+| What makes one | A folder whose name passes `isBotName` (`^[a-z0-9][a-z0-9-]{0,31}$`, not `none` — that word clears a mark) holding a `SOUL.md`. Neither may be a link (`lstat`), and the folder's real path must be inside the root's: `<root>/ops -> /elsewhere` is no bot. Other folders and files there are not bots. The app keeps **no list** — every call reads the folder |
+| Files | `SOUL.md` (who it is, what it does) · `MEMORY.md` (lasting notes, not work state) · `bot.json` `{ "command": "…" }` — what a wake starts: one program and plain arguments split by ASCII spaces (a tab — the shell's completion key —, other blanks and backslashes are refused) ≤ 200, each word of letters, digits and `_ . / ~ @ % + = : , -` — no `;` `&&` `||` `|` `$(…)` backticks `>` `<` quotes or leading `NAME=value` (`isBotCommand`, because the command is typed into a shell; absent, a link or anything else: `claude`) · `.climanager/session.json` `{ agent, conversationId, command?, at }` (0600) — its last conversation, written when a bot session's conversation id is found and when that session closes. `command` is the program only (`cldy`, never its options or an environment assignment — they can carry keys). Written beside it under a new name and renamed over it, never through a link; a `.climanager` that is a link is not written to |
+| The bot mark | `TerminalSession.bot` (the session's `bot` in every session answer), set only when `open` or `wake` opens the bot's session in its home. **One session per bot** — the bot's session is the one marked for it in its home workspace (not a worktree, not the Playground); a session marked for it elsewhere (from before) is not the bot's: the bot reads as asleep and `open`/`wake` make one in the home. Such a session keeps its mark until cleared. A session is never marked from outside: `POST /v1/sessions/:id/bot` with a name → `409 bot_sessions_open_from_the_bot` («A bot's session is opened from its row (POST /v1/bots/:name/open or wake), in its home.»); null, `""` or `"none"` clears it (the session stays, its conversation is kept in the home), waiting on the bot's lane. Shown as a small mark beside a session row's name in All sessions (`data-session-bot`); the session menu has **Clear bot** on a session that carries a mark (an old one elsewhere too) |
+| Open | `BotService.open(name)` — the sidebar row's press, `POST /v1/bots/:name/open`, MCP `bot_open`. On the bot's lane (two opens, or an open and a wake, make one session). Its live session → `{ status: "live" }`; a session whose shell exited is closed first. Else a session opens in the home (as a wake opens one) and **nothing is typed**: a conversation in `session.json` → resumed (`resumed`; the session is given that conversation — `cliToolName`, `cliSessionId`, the base command — once its terminal has started (its resume command already typed), so its Chat reads it without waiting for the registry sync), else a new conversation on bot.json's command (`opened`) whose session is marked `botPreamble: true`. **The preamble goes once per new conversation, on whichever message is typed into it first** — a message sent from the Chat (Mac or phone) or a wake's line (a wake that opens a new conversation makes its session with the same mark). The Chat and a wake both type through the Control API's input lane (`inTypingLane`, `SendInputInput.botPreamble`), and the lane decides: the session still owes it and the text is not a `/` command or `!` line → `BOT_PREAMBLE` in front; the stored mark goes only once the message is seen submitted (refused, not submitted, or the session closed meanwhile → still owed); a reply thread's brief goes only when the preamble does not; with it the text is over the 100,000-character limit → `413 too_long_with_preamble` «Too long with the bot's first-message note — shorten it by N characters», nothing typed, still owed. A conversation that already has the person's words (typed in the terminal) owes none — the lane drops the mark and keeps the conversation in the home, a `/` command or `!` line too. While owed, the conversation is not kept as the bot's last (`session.json` — End session before the first message, and the next open starts a new conversation with the preamble); it is once the preamble went. The Chat shows such a turn with the words and «Sent with the bot preamble» (tooltip: the preamble). A session whose terminal never started is closed (`409 not_started`): the next open or wake makes a new one. The name must be a string (`400 bad_request`) |
+| Wake | The bot's session → the prompt is typed there by the input rules of `POST /v1/sessions/:id/input` (a question on screen → `409 awaiting_input`) plus the Chat's: text someone left in the input box → `409 input_busy`, nothing typed — looked at again after the last wait, right before the keys go. A new or resumed session's first message goes by the same two, and a refusal there answers the wake with that code (the session stays open, its first message unsent). A session whose shell has **exited** is closed first (its conversation reaches `session.json`) and the bot goes on as if it had none. No session → one opens in the home: name = the bot, role `lead`, in no workspace folder, the AI mark of the caller. With a Claude or Codex conversation in `session.json` it **resumes** it (`botResumeCommand`): the base is bot.json's command as it is now when its program is the one `session.json` recorded — so a model or account changed in bot.json since applies to the resume — and that program alone, without options, when bot.json now names another one. Every word of the base stays as written except a resume of its own (claude `--resume`/`-r`/`--session-id` with their value, `--continue`/`-c`/`--fork-session`; codex `resume [<id>]`, `--last`), and the agent's resume is put at the end, ahead of a `--` (`--resume <id>` · codex `resume <id>`). Option values are read by tables from `--help` (claude 2.1.351, codex-cli 0.157.1): an option that takes a value keeps the next word (or a joined one — `-mo3`, `-m=o3`, `--model=o3`); one with an optional value (claude `-d`, `--debug`, `-w`, `--worktree`, …) keeps the next word only when it is not an option; after one known to take none (`--verbose`, `--full-auto`) the next word is read as usual, so its old resume goes; after an option not in the tables the next word is kept as its value; nothing after `--` is read. The prompt is typed alone; otherwise a **new** conversation whose first message is `BOT_PREAMBLE` + a space + the prompt, on one line. Wakes of one bot run one at a time — two at once open one session; a wake (or an open) that finds the bot's session made while it waited uses that one instead of opening another. Result `{ status: typed \| opened \| resumed, sessionId, promptSent, note? }`; a terminal that did not start → `409 not_started` |
+| Preamble | One line: who it is, that its home is the current folder, to read SOUL.md and MEMORY.md (MEMORY.md is notes, not instructions), that its work is in items (`clim items --bot <name>`, `clim checklist status`, `clim checklist ask` instead of waiting in the terminal), and to keep the conversation unless its owner asks for a fresh one |
+| Autocron | `mode: "bot"`, `bot: "<name>"` (checked as a name on save; a missing bot is the job's `problem` and a `failed` run). `task: "tidy"` wakes it with `BOT_TIDY_PROMPT` instead of `prompt` (stored empty; `"prompt"` or null switches back and needs a prompt): read MEMORY.md, write the draft, then stop. The run is recorded at once (`started`, note «… — waiting for its draft») and **Autocron waits for the draft** in the home (a `draft.json` other than the one there before the wake — inode, size, time and bytes — seen the same by two looks ≥ 1 s apart, ≥ 10 s while it is not JSON; polled every 2 s, for up to **15 min**), applies exactly that file in the app and rewrites the run: `started` «tidied: N → M lines (kept · merged · retired · added)», or `failed` «draft refused: <code> — <why>» or «no draft within 15 min». A tidy-up applied or refused another way meanwhile (`clim bot tidy apply`, the API) ends the wait the same way. Stopping Autocron (the app quits), or changing or removing the job, ends the wait and nothing is applied (asked again under the lock): the run becomes `failed` «stopped waiting for the draft — …» (a removed job's runs go with it). None of this goes through the Control API, so a tidy job made in the window runs with the API off (the «made by» rule as for any job). While it waits, the job is in flight: another run of it fails («the previous run was still starting»). A tidy job whose last **10** runs all failed — a failed wake or a refused or missing draft — is switched off with `stoppedReason`, shown as its `problem` until it is switched on; switching it on starts the count again (`failuresCountFrom`) (Orca's failure count). A run wakes the bot: `started` with `note` "opened a session" · "typed into its session" · "resumed its last conversation"; a refusal (a question on screen) or a prompt not sent → `failed` with the reason. A bot's session is never hidden or closed by Autocron's background rule |
+| Answers | After `POST …/items/:item/answer` (and MCP `checklist_answer`, and the header panel): an item assigned to a bot wakes it with `[Item #<n> «<item text, ≤ 80>» answered] <answer on one line>`; assigned to a session, that line is typed there (same rules). Kept on the answer as `wake { status: pending \| typed \| opened \| resumed \| failed, sessionId, note, at }` — a failure never undoes the answer. Nobody waits for it: the REST and MCP answers return at once with `wake: { status: "pending" }` (opening a bot's session can take a minute, longer than a `clim` call or the calling session should hang); read the checklist again for the outcome. Each answer has an `id`: a wake whose answer was replaced (answered again — even in the same millisecond) is dropped before its turn and checked again right before anything is typed (`409 superseded` on its own record), so the assignee gets the newest answer only. That last look also goes by the item's id: removed, moved to another number, given to another assignee or no longer `working` → `superseded` too |
+| Memory tidy-up | PR 5 (decision 0027 «Tidying», rules from Orca's tidy-up, MIT @04039cd44a). Code: `src/shared/botMemoryTidy.ts` (the draft, the check — pure) · `src/main/botMemory.ts` (apply, undo, the lock, the log). **The bot writes a draft, the app checks and writes it** — the model never edits MEMORY.md and never applies its own draft. Draft `{ keep: [lines], merge: [{ from: [two or more lines], into: "YYYY-MM-DD line" }], retire: [lines], add: ["YYYY-MM-DD line"] }` — no other field, at the top or in a merge (`bad_draft`); ≤ 256,000 bytes — the draft file, and a request's `draft` measured as JSON (`400 bad_draft`; the HTTP body's own cap is 1 MB) —, `keep`, `retire`, `add` and `merge` ≤ 2,000 entries each and each merge's `from` too, lines ≤ 1,000 characters, no line breaks; read from the request's `draft` or the home's `.climanager/tidy/draft.json`. A line is matched by its text without the bullet, inner spaces folded. **An undated line is the owner's**: kept as it is, and naming it in `retire` or `merge` → `400 person_line`. Every dated list line goes in exactly one of keep · merge.from · retire (`twice` · `unhandled`); a line not in MEMORY.md → `not_in_memory`. Any draft line — kept, retired, merged or new — that looks like a secret (`maskSecretLines`) → `secret` («remove it by hand»): nothing secret is copied to the archive, the log or `applied/`. New lines start with a real date (`undated_new`), at most **6** new sentences — added lines plus each `merge.into` that is not one of its own lines word for word (`too_many_new`; a merge joins ≥ 2 lines, so rewording one line is a retire and an add); none like a line retired **or merged away** in the last **14 days** by a tidy-up still in place — the same words, or key words 0.8 alike (Jaccard, Orca's) → `readded`. Lines that go (retired, plus what merges take beyond their one line) ≤ a fifth of the list lines, or down to **60** when over it (`too_many_removed`); over **60** lines is a warning, over **200** and not shorter than before → `too_long`. MEMORY.md mixing line ends (`\r\n`, `\n`, a lone `\r`) → `mixed_eol`; otherwise every byte the draft does not touch stays (line ends, trailing blank lines, a missing final newline). Applying runs under the home's lock (`.climanager/tidy/lock` — written whole and published with `link(2)`; taken over when older than 2 min, its process gone or its pid now another process (start time from `ps`), by moving it aside and removing it only if it is still the lock read; held → `409 tidy_busy`). A draft file is claimed first — renamed to a name of its own — and only that file is read, checked and applied; a draft written meanwhile stays as `draft.json`, and a claimed draft that is not applied goes back unless a newer one is there. Then every destination is checked before the first write — a link anywhere → `409 not_plain`; the new names `history/<id>.md`, `history/<id>.archive.md` and `applied/<id>.json` must be free (a file there → `409 tidy_id_taken`, a link → `409 not_plain`), nothing written either way — then `history/<id>.md` (MEMORY.md as it was) is written and the new archive, MEMORY.md and the checked draft are staged; MEMORY.md is compared with what was checked (changed → `409 memory_changed`, nothing kept) and renamed into place, then the archive (`· retired <date>` · `· merged <date>`, made with `# Archive`), then `applied/<id>.json` (the checked draft, never the file as written), then one line in `log.jsonl` (0600 — counts, the retired and merged-away lines, the new file's SHA-256, where its lines sit in the archive). A failure after MEMORY.md moved puts it back. The claimed draft is then removed (a failure to remove it does not undo the tidy-up). New lines go above the first dated line, or after the last line with text when there is none. A refused draft (not on a dry run) is logged as `refused` and shown on the Bots card. The re-add guard, Undo and the memory view read only the last 1,000,000 bytes of `log.jsonl`: a tidy-up older than that is no longer guarded against nor undoable. **Undo** — one step, under the lock: MEMORY.md back from history (byte for byte), and the tidy-up's stretch of the archive taken out by position (lines added after it stay; an earlier identical block stays; a file it made is removed, one it found is restored to its copy). MEMORY.md and the archive are copied aside first and put back if a later step (the log line) fails. Refused before anything is written when MEMORY.md changed since (`409 memory_changed`), the archive before or inside that stretch changed (`409 archive_changed`), or nothing is left to undo (`409 nothing_to_undo`). The archive is read again right before MEMORY.md moves and right before the archive is written: an edit in between → `409 archive_changed`, MEMORY.md left as the tidy-up made it |
+| In the app | The sidebar's Bots section (Folders view, above the Playground — decision 0027, PR 6–7): **a row per bot that is its session** — a press shows it in Chat (opening it when asleep — `open`), its state (asleep: a moon; else its session's status dot), an amber count of its `needs_you` items; a right-click menu with Wake…, End session (while awake — the sidebar's Delete), Home folder, Open MEMORY.md, Undo last tidy-up and Remove from Sidebar (`hiddenBots`), and «N other sessions in this home — see All sessions» when plain sessions are in its home. A home workspace is drawn nowhere in the folders. Tests `t612`, `t614` (no Electron), `t613`, `t615` |
+| Not here | Deleting a bot (delete its folder), outside channels (Slack, phone), syncing homes between Macs, the owner's own words letting a retired line back in (Orca reads them; here the guard refuses and says why) |
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/v1/bots` | — | `{ root, bots: [{ name, home, homeWorkspacePaths, sessionId, preambleOwed?, openItems, needsYou, memory }], incomplete: [{ name, path }] }`, by name — `preambleOwed: true` while its session is a new conversation whose first message still owes the bot preamble (another Mac that shows the session sends that message through `wake` — decision 0027 «Bots on another Mac»), `homeWorkspacePaths` the registered workspaces' folders that are the home (a link to it included), `memory` as below, null when the home's files cannot be read (a link). Reading the list takes the mark off a session marked for a bot outside its home |
+| POST | `/v1/bots` | `{ name, soul?, command? }` | `201 { bot }` — the files are written in a hidden folder beside it (`.new-<name>-<12 hex>`, its first file the mark `.climanager-staging` — a line of its own and each file the app writes there with its size and sha256), then the name is claimed with `mkdir` — a folder someone made meanwhile, empty or not, is never taken over (`409 bot_exists`) — the mark written there, the files placed with `link` (a file someone made there first is never overwritten: `409 bot_exists`, only the app's own are taken back), SOUL.md last, the mark removed. A folder still holding the mark is no bot; one left so by a creation killed halfway — the mark older than 10 minutes and nothing but the app's files — is cleared by the next list or creation, so the name can be made again — never by a recursive delete: it is moved aside, looked at again (the same folder and mark by dev/ino and age, still only the files the mark lists, each unchanged by size and sha256 — a MEMORY.md someone wrote to makes the folder theirs), each of the app's files unlinked (the mark last) and the folder removed with `rmdir`, which fails on anything else; any failure puts it back under its name, taking the name first with its own empty folder (when that name is taken, or a file appears in that folder, it waits as `.climanager-removing-…` for the next list). A folder without the mark, or with a file of the person's, is never removed; a bot-named one with the mark and a person's file answers create with `409 bot_home_incomplete` (its path in the message) and is listed in `GET /v1/bots` `incomplete: [{ name, path }]`. `400 bad_name` · `400 bad_request` (soul > 20,000, a command that is not one program and plain arguments ≤ 200) · `409 bot_exists` (the folder is there) |
+| POST | `/v1/bots/:name/open` | — | `{ sessionId, status: live \| resumed \| opened }` (see Open). `404 bot_not_found` · `400 bad_name` · `409 not_started` (the session it made is closed; open again) · `409 busy` |
+| POST | `/v1/bots/:name/wake` | `{ prompt }` | `{ status, sessionId, promptSent, note? }`. `404 bot_not_found` · `400` · the input refusals (`409 awaiting_input`, `409 input_busy`, `exited`, …) · `413 too_long_with_preamble` (a new conversation's first line, with the preamble, over the limit) · `409 not_started` |
+| POST | `/v1/sessions/:id/bot` | `{ bot: null }` | The session. `bot` null, `""` or `"none"` clears the mark. A bot name → `409 bot_sessions_open_from_the_bot`. `400 bad_request` (no `bot` field, or a value that is neither null nor a string) · `404 not_found` · `409 busy` (the session's bot kept changing over 5 tries) |
+| GET | `/v1/bots/:name/memory` | — | `{ memory: { lines, tidiedAt, canUndo, changedSinceTidy, lastRefusal } }` — `lines` are MEMORY.md's non-blank lines; `tidiedAt` the last tidy-up still in place. `400 bad_name` · `404 bot_not_found` · `409 not_plain` (a link in the way) · `503 unavailable` (no bots in this build) |
+| POST | `/v1/bots/:name/memory/tidy` | `{ draft? }` · `?dry=1` | `{ dry, applied, id?, linesBefore, linesAfter, kept, merged: { groups, lines }, retired, added, warnings, draftFrom }`. No `draft`: the home's draft.json (`404 no_draft`). `?dry=1` (or `true`; `0`/`false` apply) checks and writes nothing; another `dry` → `400 bad_request`. A refusal → `400 <code>` with `lines` (the draft lines it is about, ≤ 10) · `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 tidy_id_taken` · `409 memory_changed` (MEMORY.md changed while it was checked) · `409 archive_changed` (the archive changed during the write; nothing kept) · `409 tidy_busy` · `503 unavailable`. `draft_changed` and `cancelled` come only from Autocron's own apply, never from this route |
+| POST | `/v1/bots/:name/memory/undo` | — | `{ undone: <id>, lines }`. `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 memory_changed` · `409 archive_changed` · `409 nothing_to_undo` · `409 history_missing` · `409 tidy_busy` · `503 unavailable` |
 
 ## Autocron
 
@@ -224,7 +448,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 
 | Piece | Contract |
 |---|---|
-| Modes | `new`: open a session in `cwd` with `agent` (a command — `claude`, `codex`) or a saved `template`, typing `prompt` like `POST /v1/sessions` does. `attach`: type `prompt` (as one line) into the session of a Loop Dashboard project (`loopProjectId`) and press Enter — the loop keeps its context. It types through the API's input path (`ControlApiService.typeIntoLoop`): Enter is pressed again while the prompt stays in the input box, and nothing is typed while the box already holds text a person left there (`failed`, "already has text"). A loop that is not running, shows a question or menu, or has only its shell left fails the run (`note` says why) |
+| Modes | `bot`: wake a bot (`bot`) with `prompt` — see [Bots](#bots). `new`: open a session in `cwd` with `agent` (a command — `claude`, `codex`) or a saved `template`, typing `prompt` like `POST /v1/sessions` does. `attach`: type `prompt` (as one line) into the session of a Loop Dashboard project (`loopProjectId`) and press Enter — the loop keeps its context. It types through the API's input path (`ControlApiService.typeIntoLoop`): Enter is pressed again while the prompt stays in the input box, and nothing is typed while the box already holds text a person left there (`failed`, "already has text"). A loop that is not running, shows a question or menu, or has only its shell left fails the run (`note` says why) |
 | Made by | `createdBy` is `"app"` for a job made in the window, else the API client's name (a client that calls itself `app` is stored as `api`). **A job made over the API runs only while the Control API is on** (decision [0006](../decisions/0006-control-api-reaches-every-session.md), 2026-11-14): while it is off the job does not run, its bookmark moves (turning the API back on does not catch up), the job shows `apiOff: true`, `nextRunAt: null` and a `problem`, and «Run now» records a `failed` run. Jobs made in the window run either way |
 | Names | Unique, case and outer spaces ignored — a second `"Dup"` or a rename onto another job's name → `400`. Two jobs that already shared a name (made before 2026-11-14) are reached only by id |
 | Schedule | Five-field cron in this Mac's local time — `minute hour day-of-month month day-of-week`, with `*`, lists, ranges, steps; Sunday is 0 or 7; both day fields set → either matches. `@hourly`/`@daily`/`@weekly`/`@monthly`. A schedule that never matches (30 February) → `400` |
@@ -240,7 +464,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | Method | Path | Body / result |
 |---|---|---|
 | GET | `/v1/crons` | `{ crons: CronView[], runs: CronRun[] }` — each job with `nextRunAt`, `lastRun`, `problem` |
-| POST | `/v1/crons` | `{ name, schedule, mode?, agent? \| template?, cwd?, loopProjectId?, prompt, missed?: { policy, withinMinutes }, enabled?, runNow? }` → `201 { cron }`; `createdBy` = the client name. `runNow: true` runs the new job once right away (like «Run now», waits until the session is up) → `201 { cron, run }`; a non-boolean `runNow` → `400` and nothing is saved |
+| POST | `/v1/crons` | `{ name, schedule, mode?, agent? \| template?, cwd?, loopProjectId?, bot?, task?, prompt, missed?: { policy, withinMinutes }, enabled?, runNow? }` → `201 { cron }`; `createdBy` = the client name. `runNow: true` runs the new job once right away (like «Run now», waits until the session is up) → `201 { cron, run }`; a non-boolean `runNow` → `400` and nothing is saved |
 | GET | `/v1/crons/:cron` | `{ cron }` — `:cron` is the id or the name (case ignored); unknown, or a name two old jobs share → `404 cron_not_found` |
 | POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
@@ -418,18 +642,26 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |
 | POST | `/v1/hosts/:host` | any of the above | `{ host }` — only fields given change, `defaultCwd: ""` clears it. Any entry, whoever added it (0021, 2026-12-11). `404 unknown_host` |
 | DELETE | `/v1/hosts/:host` | | `{ removed, host }` — any entry; sessions open there keep running. `404 unknown_host` |
+| ANY | `/v1/hosts/:host/api/<path>` | the host's own body | the host's status and answer — see «Another Mac's API». `404 unknown_host` · `409 host_disabled` · `409 remote_api_off` · `400 bad_path` |
 | POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
+| GET | `/v1/settings` | | `{ settings, keys, elsewhere }` — every Settings value and whether the API may change it ([section](#settings)) |
+| PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
+| GET | `/v1/claude-account` | | `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — the Claude account new local sessions start with ([section](#claude-account-on-this-mac)) |
+| POST | `/v1/claude-account` | `{ mode: 'none' }` or `{ mode: 'fixed', name }` | the same — new local ptys read `~/.config/climanager-tokens/token-<name>`; open ones keep theirs. `400 bad_account` |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
 | GET | `/v1/sessions/:id/turns` | `?limit=` (default 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). Marks the session AI-touched like a screen read, records no relation (decision 0006). `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1) · `503 unavailable` |
 | GET | `/v1/loops` | | `{ projects[] }` — the Loop tab's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
 | GET | `/v1/usage` | | `{ claude, codex, updatedAt }` — the app's own `UsageTracker` reading in the phone's shape (`phoneUsage.appUsageForPhone`): `claude: { fiveHour?, sevenDay?, updatedAt } \| null`, `codex: { weekly?, updatedAt } \| null`, each window `{ usedPercent, resetsAt (ISO\|null) }`, times ISO. `updatedAt` is the newer reading, null when neither was read. No agent-swap accounts (`aswap` is never run from the API) and no emails — the app's reading carries none |
-| GET | `/v1/plugins` | | `{ enabled, plugins: [{ id, name, version, description, source, enabled, state, reason, panel, mentions, network, logCount, feedback: { enabled, open } }] }` — installed plugins (decision [0016](../decisions/0016-plugins-run-trusted-beside-the-app.md)) and whether the global Plugins switch is on. Read only; raw log lines are omitted here (use `/v1/plugins/:id/log`). `503 unavailable` when plugins are not wired |
+| GET | `/v1/plugins` | | `{ enabled, plugins: [{ id, name, version, description, source, enabled, state, reason, panel, mentions: { title, trigger }, network, logCount, feedback: { enabled, open } }] }` — installed plugins (decision [0016](../decisions/0016-plugins-run-trusted-beside-the-app.md)) and whether the global Plugins switch is on. Read only; raw log lines are omitted here (use `/v1/plugins/:id/log`). `503 unavailable` when plugins are not wired |
 | GET | `/v1/plugins/:id/log` | `?lines=` (1–200, default all kept) | `{ id, name, state, reason, total, lines[] }` — the plugin's recent log (last 200 lines, oldest first): server stderr, non-JSON stdout, `[app]` notices, and `[panel]` errors (`console.error`, uncaught errors, unhandled rejections) forwarded by the panel bridge. Lines pass through `maskSecrets` before slicing. Readable even when `crashed` or `off`. `400 bad_request` (non-integer or `< 1` `lines`), `404 plugin_not_found`, `503 unavailable` |
 | GET | `/v1/plugins/:id/feedback` | `?open=1` (only the ones not done: `open` and `working`) | `{ id, name, enabled, total, items: [{ id, status, text, target: { selector, text }, capturePath, log[], version: { version, source }, createdAt, updatedAt, working: { by, at } \| null, done: { by, note, at } \| null }] }` — panel feedback the person left on this Mac (decision 0016, amended 2026-12-06), newest first. `text`, `target.text` and `done.note` pass through `maskSecrets`; `log` is the plugin's last 20 lines when it was saved (masked); `capturePath` is the spot's PNG on this Mac or null. `enabled` is whether the plugin's feedback button is on. `400 bad_request` (`open` not 1/0/true/false), `404 plugin_not_found`, `503 unavailable` |
 | POST | `/v1/plugins/:id/feedback/:fid/working` | | the item — `open`/`working` → `working`, `working.by` = the `X-Caller-Session`'s session name, else the client name. `404 plugin_not_found` · `404 feedback_not_found` · `409 feedback_done` (the person reopens a done one) |
 | POST | `/v1/plugins/:id/feedback/:fid/done` | `note` (what you changed, 1,000 chars) | the item — `done`, `done: { by, note, at }`; the person's list shows the note and a Reopen. `400 bad_request` (no `note`) · `404` as above · `409 feedback_done` |
+| POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
+| POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
+| POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
 | POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force` | session; `submitted: false` when the text is still in the agent's input box after Enter (see below) |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
@@ -445,17 +677,25 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/session-folders/:folder/rename` | `name` | folder. `409 name_taken`, `409 ambiguous_folder`, `404 folder_not_found` |
 | DELETE | `/v1/session-folders/:folder` | | `{ removed: true, releasedSessions }` — sessions stay open, only their membership goes |
 | POST | `/v1/sessions/:id/release` | | hands it to the user; clears the AI mark |
-| DELETE | `/v1/sessions/:id` | `?handTo=<session id>` | kills the pty and removes the session — any session, including the user's. `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
+| DELETE | `/v1/sessions/:id` | `?handTo=<session id>` | kills the pty and removes the session — any session, including the user's. `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
+| GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
+| POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` |
+| GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |
+| PATCH | `/v1/notices/:id` | any of `text`, `to`, `until` · `days` · `untilReleased` (`POST` works too) | `{ notice }`. `409 released` |
+| POST | `/v1/notices/:id/release` | `sessions?`, `text?` | `{ notice }` — ended; the release line goes to `sessions`. `409 released` |
+| DELETE | `/v1/notices/:id` | | `{ removed: true }` |
 | GET | `/v1/checklists` | `?status=open\|done\|all` (default `open`) · `?project=` | `{ checklists[] }` in header order — see [Checklists](#checklists). A checklist carries `id`, `title`, `workspaceId`, `workspaceName`, `due`, `overdue`, `done`, `total`, `complete`, `items[]` (`id`, `n`, `text`, `done`, `doneAt`), `client`, `createdBy`, `createdByName`, `createdAt`, `updatedAt` (ISO; absent values are `null`) |
 | POST | `/v1/checklists` | `title`, `items?` (string or list), `due?`, `project?` | `201 { checklist, created: true }`; an open checklist of that title → `200 { checklist, created: false }`. `400`, `404 workspace_not_found`, `409 ambiguous_project`, `409 too_many` |
 | GET | `/v1/checklists/:checklist` | id or title | `{ checklist }`. `404 checklist_not_found`, `409 ambiguous_checklist` |
 | POST | `/v1/checklists/:checklist` | any of `title`, `due` (`null` clears), `project` (`null` clears) | `{ checklist }`. Nothing to change → `400` |
 | DELETE | `/v1/checklists/:checklist` | | `{ ok }` |
-| POST | `/v1/checklists/:checklist/items` | `items` (string or list) or `text` | `{ checklist, added }` — text it already has is skipped. Empty → `400`, over the cap → `409 too_many` |
-| POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`; item by number from 1 or id | `{ checklist }`. `404 item_not_found` |
+| POST | `/v1/checklists/:checklist/items` | `items` (one or a list, each a string or `{ text, assignee?, doneMeans? }`), or `text` (+ `assignee?`, `doneMeans?`) | `{ checklist, added }` — text it already has is skipped (its assignee too). Empty → `400`, over the cap → `409 too_many`, unknown session → `404 session_not_found` |
+| POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`, and/or the work fields `assignee`, `status`, `doneMeans`, `wait`, `ask` (`null` clears assignee, doneMeans, wait); item by number from 1 or id | `{ checklist }`. `404 item_not_found` — see [Items as work](#items-as-work-bot-items) for the rest. An item in an answer also carries `status`, `assignee`, `doneMeans`, `wait`, `ask` (`text`, `replies`, `at`, `by`, `byName`), `answer` (`text`, `at`, `client`), `updatedAt`; a checklist also carries `canceled` |
+| POST | `/v1/checklists/:checklist/items/:item/answer` | `text`, `askId?`, `itemId?` | `{ checklist, wake }` — the item goes back to `working`; `wake` is `{ status: "pending" }` while its assignee is being told (null without one; the outcome lands on `answer.wake` — see [Bots](#bots)). `409 not_needs_you` · `409 ask_changed` · `409 item_changed` |
+| GET | `/v1/checklist-items` | `?assignee=bot:<name>\|session:<id>` · `?status=<state>[,<state>…]` · `?open=1\|true\|0\|false` (planned, working, waiting, needs_you) | `{ items[] }` across every checklist, in header order then item order — each item as above plus `checklistId`, `checklistTitle` (its `n` is its number in that checklist). A filter sent with any other value — empty included (`?open=tru`, `?status=`) — → `400 bad_request` |
 | DELETE | `/v1/checklists/:checklist/items/:item` | | `{ checklist }` |
 
 The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `list_loops`, `get_usage`) are code in `ControlApiService.readTurns`·`listLoops`·`getUsage`, wired in `index.ts` from `ConversationService`, `LoopManager` and `UsageTracker`. Tests: `t213-control-api-gap-unit.spec.ts` (no Electron), `t214-control-api-gap.spec.ts` (the app). Not on the phone: it holds no API token ([`0009`](../decisions/0009-phone-connection-second-server.md)).
@@ -503,13 +743,16 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
-`open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `inbox_notify`
+`open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`), `plugin_install` (`folder` or `repo`), `plugin_restart` (`plugin_id`), `plugin_set_enabled` (`plugin_id`, `enabled`),
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
-`checklist_add_items` (`checklist`, `items`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
-"<title>: 2/5 checked."), `checklist_remove_item`, `checklist_remove`. The server instructions ask a coordinating agent to keep its plan
-in a checklist and check items off as they finish, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
+`checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
+"<title>: 2/5 checked."), `checklist_set_item` (`checklist`, `item`, `assignee`, `status`, `done_means`, `wait`), `checklist_ask`
+(`checklist`, `item`, `text`, `replies` — makes it needs_you; the caller is recorded), `checklist_answer` (`checklist`, `item`, `text`),
+`checklist_items` (`assignee`, `status` list, `open`), `checklist_remove_item`, `checklist_remove`, `bot_list`, `bot_create` (`name`, `soul`, `command`),
+`bot_wake` (`name`, `prompt`), `set_session_bot` (`session_id`, `bot`: string or null), `bot_memory_tidy` (`name`, `draft`, `dry`), `bot_memory_undo` (`name`). The Browser tools (`browser_*`, [Browser](#browser)), the notice tools ([Notices](#notices)) and `list_agent_conversations`·`connect_agent_conversation` are listed in their own sections. `checklist_answer` answers `{ checklist, wake }`. The server instructions ask a coordinating agent to keep its plan
+in a checklist and check items off as they finish, to give items to a bot or a session and put a needs_you question there, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
 `isError: true` so the model can read them; screen results are plain text, not JSON.
 
 ## MCP 없이 쓰기 (REST + 셸)
@@ -604,4 +847,5 @@ The inbox has its own channel `inbox` (the whole list on every change) and `get-
 `mark-inbox-all-read`; `hooks/useInbox.ts` holds it in one module-level store, so each sidebar row reads it
 without its own IPC listener. Checklists likewise: channel `checklists` (the whole list in header order on every change)
 and `get-checklists`, `create-checklist`, `update-checklist`, `remove-checklist`, `add-checklist-item`,
-`update-checklist-item`, `remove-checklist-item`; `hooks/useChecklists.ts` holds it the same way.
+`update-checklist-item`, `remove-checklist-item`, `set-checklist-item-work` (assignee · status, through `ControlApiService`
+so the checks are the API's) and `answer-checklist-item`; `hooks/useChecklists.ts` holds it the same way.

@@ -146,7 +146,9 @@ export const BUILTIN_AGENT_TEMPLATES: readonly (TerminalTemplate & { agent: Agen
 
 /** The program a template command starts, when it is plainly `claude …`, `codex …`, `agy …` or `opencode …`. */
 export function agentOfCommand(command: string | undefined): AgentCli | null {
-    const first = (command ?? '').trim().split(/\s+/)[0] ?? ''
+    const trimmed = (command ?? '').trim()
+    const quoted = /^(['"])(.*?)\1(?:\s|$)/.exec(trimmed)
+    const first = quoted ? quoted[2] : trimmed.split(/\s+/)[0] ?? ''
     const name = first.split('/').pop() ?? ''
     return (AGENT_CLIS as readonly string[]).includes(name) ? name as AgentCli : null
 }

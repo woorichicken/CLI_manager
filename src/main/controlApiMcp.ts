@@ -27,9 +27,11 @@ Reaching a session is not a relation: reading, typing into or waiting on a sessi
 
 Name a session for its work ("Fix the sidebar overlap"), not for its role or batch. Put those in open_session's role (lead · work · talk · watch) and tags (the batch, the project) — or set_session_labels later — and find them again with list_sessions role / tag.
 
-When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone.
+When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone. An item can be work for a bot or a session: checklist_set_item gives it an assignee, a status and what done means, and checklist_items lists the work across checklists (your own: assignee "session:" plus $CLIMANAGER_SESSION_ID). When an item needs the user's decision, checklist_ask puts the question with up to five quick replies in the header; their answer moves it back to working and wakes the assignee. A bot (bot_list) is a lasting agent with a home folder and one session: give it work as an item assigned to "bot:<name>" and bot_wake it.
 
 When the user explicitly asks to split the conversation — to move one topic into a new session and keep going here ("split this off", "fork this into a new session", "세션 나눠줘") — call fork_session on the session the conversation is in (your own: $CLIMANAGER_SESSION_ID), not open_session with the context retyped. scope "whole" (the default) gives the new session the agent's own fork of the whole conversation (Claude --fork-session, Codex fork); "excerpt" starts a fresh agent whose first message is the last few turns, copied. Put what the new session should work on in message. The new session opens in the background under this one in Related; tell the user its name. Do not split on your own initiative.
+
+The user may post session notices — «today, Claude runs on the work account» — that CLI Manager types into sessions with "[Notice · …]" in front. Take one as standing context, do not reply to it, and go on with your work. When you start and after your context is compacted, list_notices mine: true shows the ones in effect for you.
 
 When you need the user's hands — sign in to something in a browser, review a page or a diff, answer a question you cannot decide — call inbox_notify. The request shows in CLI Manager's inbox with your session, and it is marked read when the user opens your session. Keep the text to one line saying what to do; put the page in url.
 
@@ -221,6 +223,74 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: {} }
     },
     {
+        name: 'browser_tabs',
+        description: "List the in-app Browser's tabs: id, url, title, who opened it, the session it is for, tags, and who is using it now (inUse; yours = you). Any session may use any tab, one at a time: a tab another session is using answers 409 tab_in_use until it is released or idles 60 s.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'browser_open',
+        description: 'Open an http(s) address in a new in-app Browser tab for your session (send X-Caller-Session); you hold it. The person sees it in the Browser tab with your session name. Then browser_cdp for agent-browser, or browser_snapshot → browser_click / browser_fill.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                url: { type: 'string', description: 'http or https address; localhost:5173 is fine.' },
+                tags: { type: 'array', items: { type: 'string' }, description: 'Short labels shown on the tab.' },
+                name: { type: 'string', description: 'A name for the tab in the person\'s tab row (default: the page title).' }
+            },
+            required: ['url']
+        }
+    },
+    {
+        name: 'browser_snapshot',
+        description: 'Read a tab (it becomes yours until you release it or idle 60 s): url, title, visible text (first 4000 characters) and its interactive elements with refs (@e1 …). Refs last until the next snapshot or navigation. Password values are never returned.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_click',
+        description: 'Click an element by ref from browser_snapshot (a real mouse click in the tab). Take a new snapshot afterwards.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, ref: { type: 'string' } }, required: ['tab_id', 'ref'] }
+    },
+    {
+        name: 'browser_fill',
+        description: 'Replace the text of an input, textarea or editable element (ref from browser_snapshot) with the given text, typed into the tab.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['tab_id', 'ref', 'text'] }
+    },
+    {
+        name: 'browser_press',
+        description: 'Press one key in the tab: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, PageUp, PageDown, Space.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, key: { type: 'string' } }, required: ['tab_id', 'key'] }
+    },
+    {
+        name: 'browser_navigate',
+        description: 'Load another http(s) address in a tab.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, url: { type: 'string' } }, required: ['tab_id', 'url'] }
+    },
+    {
+        name: 'browser_screenshot',
+        description: 'Save a PNG of the tab on this Mac and return its path, width and height.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_close',
+        description: 'Close a tab (not one another session is using).',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_cdp',
+        description: "Hold a tab and get its own Chrome DevTools Protocol endpoint (ws://127.0.0.1:<port>/<token>), as Orca does. Use it with agent-browser: `AGENT_BROWSER_CDP=<endpoint> agent-browser --session <name> snapshot` (click @e1, fill, get text, screenshot …), or Playwright `chromium.connectOverCDP(httpEndpoint)`. One client at a time; the token ends when you release the tab.",
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_rename',
+        description: 'Name a Browser tab in the person\'s tab row (an empty name goes back to the page title). Holds the tab, like any action.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, name: { type: 'string' } }, required: ['tab_id', 'name'] }
+    },
+    {
+        name: 'browser_release',
+        description: 'Let go of a tab you are using, so another session can use it. Its CDP endpoint stops working.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
         name: 'list_plugins',
         description: "List installed CLI Manager plugins: whether the global Plugins switch is on, and each plugin's id, name, version, source, enabled flag, state (off, running, ready, crashed, incompatible, broken), reason, panel/mentions capabilities, and buffered log line count. Read only.",
         inputSchema: { type: 'object', properties: {} }
@@ -272,6 +342,34 @@ const TOOLS: ToolDefinition[] = [
                 note: { type: 'string', description: 'What you changed, one or two lines.' }
             },
             required: ['plugin_id', 'feedback_id', 'note']
+        }
+    },
+    {
+        name: 'plugin_install',
+        description: "Ask the person to install a plugin: opens CLI Manager's install dialog (warnings, network, file list) for a folder or a GitHub repository. Nothing is installed until the person presses Install there — tell them to look at the app, then poll list_plugins. Give exactly one of folder or repo.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                folder: { type: 'string', description: 'Absolute path of a folder with climanager-plugin.json (used in place).' },
+                repo: { type: 'string', description: 'owner/repo, owner/repo@<commit or branch>, or a github.com link (pinned to one commit).' }
+            }
+        }
+    },
+    {
+        name: 'plugin_restart',
+        description: 'Stop and start an installed plugin again — a folder plugin picks up its edits. Answers the plugin as list_plugins shows it; an error when it could not start (its reason).',
+        inputSchema: { type: 'object', properties: { plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' } }, required: ['plugin_id'] }
+    },
+    {
+        name: 'plugin_set_enabled',
+        description: "Turn an installed plugin's own switch on or off (Settings › Plugins). It runs only while the global Plugins switch is on too.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                enabled: { type: 'boolean', description: 'true to turn it on, false to turn it off.' }
+            },
+            required: ['plugin_id', 'enabled']
         }
     },
     {
@@ -343,7 +441,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_hosts',
         description:
-            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each (api or user); update_host and remove_host work on either.",
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow agent-swap on this Mac, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each (api or user); update_host and remove_host work on either.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -402,10 +500,121 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'host_api',
+        description:
+            "Call CLI Manager's Control API on another Mac — a host in Settings › Remote hosts that is on (see list_hosts) — over ssh. path is that Mac's own REST route (GET /v1/crons, POST /v1/crons, GET /v1/sessions, …, the same routes this API has); body is the JSON body. That Mac needs CLI Manager running with its Control API on (remote_api_off otherwise). Returns that Mac's status and JSON answer; an error answer comes back as an error with its code.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                host: { type: 'string', description: "The host's id or name in Settings › Remote hosts." },
+                method: { type: 'string', description: 'GET (default), POST, PATCH, PUT or DELETE.' },
+                path: { type: 'string', description: 'The route on that Mac, starting with /v1/ — e.g. /v1/crons or /v1/sessions?scope=all. Not /mcp, and not that Mac\'s own /v1/hosts/…/api.' },
+                body: { type: 'object', description: 'JSON body for POST, PATCH and PUT.' }
+            },
+            required: ['host', 'path']
+        }
+    },
+    {
         name: 'sessions_from_other_macs',
         description:
             "This Mac's «Sessions from other Macs» switch (Settings › Remote hosts): while on, its terminal host stays up for another Mac's CLI Manager to open sessions in over ssh, and those sessions are listed here under «From other Macs». Without enabled it only reads the switch; with enabled true or false it sets it. Turning it off ends nothing: sessions already running stay.",
         inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } }
+    },
+    {
+        name: 'get_settings',
+        description:
+            "This Mac's CLI Manager settings (the Settings window): each key's saved value (null: the app's default applies), whether the API may change it (`keys[key].access` open · locked · read-only, with the reason), and the settings that have routes of their own (`elsewhere`: remote hosts, «Sessions from other Macs», the Claude account on this Mac). Holds no secret.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'update_settings',
+        description:
+            "Changes CLI Manager settings, like pressing Save in the Settings window: only the keys sent, all or nothing, applied at once and followed by the open windows. An object setting (portFilter, loopDetection, usageAlerts, controlApi …) is merged one level deep; null removes a key so its default applies again. A locked or read-only key refuses the whole change (setting_locked, with the reason); a bad value too (bad_setting). Call get_settings first for the keys.",
+        inputSchema: {
+            type: 'object',
+            properties: { settings: { type: 'object', description: 'Keys to change, e.g. { "portMonitorEnabled": false, "keepSessionsAcrossRestarts": true }.' } },
+            required: ['settings']
+        }
+    },
+    {
+        name: 'claude_account_on_this_mac',
+        description:
+            "The Claude account new local sessions on this Mac start with (Settings › Agents «Claude account on this Mac») — for a Mac whose keychain has no Claude login. The shell of each new session reads ~/.config/climanager-tokens/token-<name> (a setup token from `claude setup-token`); the app keeps only the name. Without account it only reads the choice; account \"none\" sets none (this Mac's own login), any other value sets that name. Open sessions keep what they started with.",
+        inputSchema: {
+            type: 'object',
+            properties: { account: { type: 'string', description: '"none", or a token name: letters, digits, - and _ (at most 64).' } }
+        }
+    },
+    {
+        name: 'list_notices',
+        description:
+            "Session notices: what the user wants every session (or some) to know for a while — «today, Claude runs on the work account». With mine: true (or session_id) you get only the notices in effect for that session, and CLI Manager records that the session read them. Without, every notice with each target session's state (sent, waiting and why, read) — reading the list records nothing. Read your own notices when you start and after your context is compacted.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                mine: { type: 'boolean', description: "The notices for the session in your X-Caller-Session header; marks them read." },
+                session_id: { type: 'string', description: "The notices for this session; marks them read." }
+            }
+        }
+    },
+    {
+        name: 'add_notice',
+        description:
+            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                text: { type: 'string', description: 'What the sessions should know. Up to 2000 characters.' },
+                all: { type: 'boolean', description: 'Every session.' },
+                sessions: { type: 'array', items: { type: 'string' }, description: 'Session ids (or an 8-character id prefix).' },
+                folders: { type: 'array', items: { type: 'string' }, description: 'Session folder ids or names.' },
+                tags: { type: 'array', items: { type: 'string' } },
+                roles: { type: 'array', items: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'] } },
+                until: { type: 'string', description: 'Last day it is pushed, YYYY-MM-DD.' },
+                days: { type: 'number', description: 'How many days, today included.' },
+                until_released: { type: 'boolean', description: 'Until release_notice.' }
+            },
+            required: ['text']
+        }
+    },
+    {
+        name: 'update_notice',
+        description: 'Change a notice\'s text, target or how long it lasts. Sessions it already reached are not typed into again.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                notice_id: { type: 'string' },
+                text: { type: 'string' },
+                all: { type: 'boolean' },
+                sessions: { type: 'array', items: { type: 'string' } },
+                folders: { type: 'array', items: { type: 'string' } },
+                tags: { type: 'array', items: { type: 'string' } },
+                roles: { type: 'array', items: { type: 'string' } },
+                until: { type: 'string' },
+                days: { type: 'number' },
+                until_released: { type: 'boolean' }
+            },
+            required: ['notice_id']
+        }
+    },
+    {
+        name: 'release_notice',
+        description:
+            'End a notice now. Nothing is typed anywhere unless you name sessions: those get one "[Notice released]" line — text, or by default the notice\'s own text — typed the same careful way.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                notice_id: { type: 'string' },
+                sessions: { type: 'array', items: { type: 'string' }, description: 'Sessions that get the release line. Optional.' },
+                text: { type: 'string', description: 'What the release line says. Optional.' }
+            },
+            required: ['notice_id']
+        }
+    },
+    {
+        name: 'remove_notice',
+        description: 'Delete a notice and its record. Lines already typed stay in the sessions.',
+        inputSchema: { type: 'object', properties: { notice_id: { type: 'string' } }, required: ['notice_id'] }
     },
     {
         name: 'inbox_list',
@@ -463,7 +672,24 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 checklist: { type: 'string', description: 'Checklist id or exact title.' },
-                items: { type: 'array', items: { type: 'string' }, description: 'One line each.' }
+                items: {
+                    type: 'array',
+                    items: {
+                        anyOf: [
+                            { type: 'string' },
+                            {
+                                type: 'object',
+                                properties: {
+                                    text: { type: 'string' },
+                                    assignee: { type: 'string', description: '"bot:<name>" or "session:<id>".' },
+                                    done_means: { type: 'string', description: 'What done means for it (at most 2,000 characters).' }
+                                },
+                                required: ['text']
+                            }
+                        ]
+                    },
+                    description: 'One line each — a string, or { text, assignee?, done_means? }.'
+                }
             },
             required: ['checklist', 'items']
         }
@@ -479,6 +705,137 @@ const TOOLS: ToolDefinition[] = [
                 done: { type: 'boolean', description: 'Default true.' }
             },
             required: ['checklist', 'item']
+        }
+    },
+    {
+        name: 'checklist_set_item',
+        description:
+            'Set the work side of a checklist item: who does it (assignee "bot:<name>" or "session:<id>", "none" clears), its status (planned, working, waiting, done, canceled — needs_you goes through checklist_ask), what done means, and what a waiting item waits on.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                assignee: { type: ['string', 'null'], description: '"bot:<name>" (lowercase letters, digits, dashes), "session:<id>", or "none".' },
+                status: { type: 'string', enum: ['planned', 'working', 'waiting', 'done', 'canceled'] },
+                done_means: { type: ['string', 'null'], description: 'What done means for this item; null clears. At most 2,000 characters.' },
+                wait: { type: ['string', 'null'], description: 'With status waiting: what it waits on, one line (200 characters).' }
+            },
+            required: ['checklist', 'item']
+        }
+    },
+    {
+        name: 'checklist_ask',
+        description:
+            "Put a question to the user on a checklist item: it becomes needs_you and the header shows the question with its quick replies. The user's answer comes back with checklist_items (answer) and moves the item to working.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                text: { type: 'string', description: 'The question, with what the user needs to decide (at most 8,000 characters).' },
+                replies: { type: 'array', items: { type: 'string' }, description: 'Up to 5 quick replies, one line each (80 characters).' }
+            },
+            required: ['checklist', 'item', 'text']
+        }
+    },
+    {
+        name: 'checklist_answer',
+        description: 'Answer the question on a needs_you checklist item (as the user asked you to). The item goes back to working, and its assignee is told: a bot is woken with "[Item #n «…» answered] <answer>", a session gets that line typed. The result says what came of it (wake).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                text: { type: 'string', description: 'The answer.' },
+                item_id: { type: 'string', description: 'The item id you read (checklist_items). Sent: refused (item_changed) when the number now names another item.' },
+                ask_id: { type: 'string', description: 'The question id you read (ask.id). Sent: refused (ask_changed) when the question changed since.' }
+            },
+            required: ['checklist', 'item', 'text']
+        }
+    },
+    {
+        name: 'bot_list',
+        description:
+            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'bot_create',
+        description:
+            'Make a bot: a home folder with SOUL.md (who it is and what it does), an empty MEMORY.md and, with command, bot.json (the program a wake starts; claude by default). Refused when the folder exists.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'Lowercase letters, digits and dashes (up to 32) — the folder name.' },
+                soul: { type: 'string', description: 'SOUL.md text. A short template when omitted.' },
+                command: { type: 'string', description: 'The program to start, one line (e.g. "claude", "codex").' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_wake',
+        description:
+            "Wake a bot with a message. Typed into its session when it has one (refused like send_input while a question is on screen); otherwise a session opens in its home — resuming its last conversation, or a new one that first reads SOUL.md and MEMORY.md. Returns status typed · opened · resumed and the session id.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot.' },
+                prompt: { type: 'string', description: 'What to tell it.' }
+            },
+            required: ['name', 'prompt']
+        }
+    },
+    {
+        name: 'bot_open',
+        description:
+            "Open a bot's session without telling it anything: its session when it has one, else a session in its home — resuming its last conversation, or a new one whose first message (sent from the Chat) starts with the bot preamble. Returns the session id and status live · resumed · opened. A bot has one session; only bot_open and bot_wake make it.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot.' } }, required: ['name'] }
+    },
+    {
+        name: 'bot_memory_tidy',
+        description:
+            "Tidy a bot's MEMORY.md from a draft: { keep: [lines kept], merge: [{ from: [lines], into: \"YYYY-MM-DD one line\" }], retire: [lines moved to memory/archive.md], add: [\"YYYY-MM-DD new line\", at most 6] }. Without draft, the bot's .climanager/tidy/draft.json is read. Every dated line goes in exactly one of keep, merge.from or retire; lines without a date are the owner's and stay. Refused when it names a line not in MEMORY.md, touches an owner's line, takes out more than a fifth, adds back a line retired in the last 14 days, or writes something that looks like a secret. dry: check only. The app writes the file — one Undo puts it back.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot.' },
+                draft: { type: 'object', description: 'The draft. Omit to read the bot\'s .climanager/tidy/draft.json.' },
+                dry: { type: 'boolean', description: 'Check and show what would change; write nothing.' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_memory_undo',
+        description: "Undo a bot's last memory tidy-up: MEMORY.md back as it was (byte for byte) and the lines it moved to the archive taken out. Refused when MEMORY.md changed after it, and after one undo.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot.' } }, required: ['name'] }
+    },
+    {
+        name: 'set_session_bot',
+        description: "Clear a session's bot mark with bot null; the session stays. A bot name is refused: a bot's session is opened by bot_open or bot_wake, in its home. Separate from set_session_labels.",
+        inputSchema: {
+            type: 'object',
+            properties: { ...sessionIdProperty, bot: { type: ['string', 'null'], description: 'null.' } },
+            required: ['session_id', 'bot']
+        }
+    },
+    {
+        name: 'checklist_items',
+        description:
+            'List checklist items across every checklist, with their checklist, number, assignee, status, question and answer. Filter by assignee and status.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                assignee: { type: 'string', description: '"bot:<name>" or "session:<id>".' },
+                status: {
+                    type: 'array',
+                    items: { type: 'string', enum: ['planned', 'working', 'waiting', 'needs_you', 'done', 'canceled'] },
+                    description: 'Only these states.'
+                },
+                open: { type: 'boolean', description: 'Only planned, working, waiting and needs_you. Default false.' }
+            }
         }
     },
     {
@@ -596,6 +953,9 @@ const TOOLS: ToolDefinition[] = [
 
 class InvalidParams extends Error {}
 
+/** How much of a host's non-JSON error answer a tool result shows. */
+const HOST_API_ERROR_TEXT = 2_000
+
 function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     const body: Record<string, unknown> = {}
     if ('name' in args) body.name = args.name
@@ -625,6 +985,25 @@ function num(args: Record<string, unknown>, key: string): number | undefined {
     if (value === undefined || value === null) return undefined
     if (typeof value !== 'number' || !Number.isFinite(value)) throw new InvalidParams(`${key} must be a number`)
     return value
+}
+
+/** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
+function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
+    const body: Record<string, unknown> = {}
+    const text = str(args, 'text', creating)
+    if (text !== undefined) body.text = text
+    const to: Record<string, unknown> = {}
+    if (bool(args, 'all')) to.all = true
+    for (const key of ['sessions', 'folders', 'tags', 'roles']) {
+        const list = strList(args, key)
+        if (list) to[key] = list
+    }
+    if (Object.keys(to).length > 0) body.to = to
+    else if (creating) throw new InvalidParams('Say who gets it: all, sessions, folders, tags or roles')
+    if (args.until !== undefined) body.until = str(args, 'until')
+    if (args.days !== undefined) body.days = args.days
+    if (bool(args, 'until_released')) body.untilReleased = true
+    return body
 }
 
 function bool(args: Record<string, unknown>, key: string): boolean | undefined {
@@ -667,7 +1046,8 @@ async function callTool(
     args: Record<string, unknown>,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<string> {
     switch (name) {
         case 'list_workspaces':
@@ -748,10 +1128,43 @@ async function callTool(
             return JSON.stringify(service.listLoops(), null, 1)
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
+        case 'browser_tabs':
+            return JSON.stringify(await service.listBrowserTabs(caller, client), null, 1)
+        case 'browser_open':
+            return JSON.stringify(await service.openBrowserTab({ url: str(args, 'url', true), tags: args.tags, name: args.name, client, caller }), null, 1)
+        case 'browser_snapshot':
+            return JSON.stringify(await service.browserSnapshot(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_click':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'click', ref: str(args, 'ref', true) }, caller, client), null, 1)
+        case 'browser_fill':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'fill', ref: str(args, 'ref', true), text: str(args, 'text', true) }, caller, client), null, 1)
+        case 'browser_press':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'press', key: str(args, 'key', true) }, caller, client), null, 1)
+        case 'browser_navigate':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'navigate', url: str(args, 'url', true) }, caller, client), null, 1)
+        case 'browser_screenshot':
+            return JSON.stringify(await service.browserScreenshot(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_cdp':
+            return JSON.stringify(await service.browserCdp(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_rename':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'name', name: typeof args.name === 'string' ? args.name : undefined }, caller, client), null, 1)
+        case 'browser_release':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'release' }, caller, client), null, 1)
+        case 'browser_close':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'close' }, caller, client), null, 1)
         case 'list_plugins':
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':
             return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
+        case 'plugin_install':
+            return JSON.stringify(await service.requestPluginInstall({ folder: str(args, 'folder'), repo: str(args, 'repo') }), null, 1)
+        case 'plugin_restart':
+            return JSON.stringify(await service.restartPlugin(str(args, 'plugin_id', true)!), null, 1)
+        case 'plugin_set_enabled': {
+            const enabled = bool(args, 'enabled')
+            if (enabled === undefined) throw new InvalidParams('enabled is required')
+            return JSON.stringify(await service.setPluginEnabled(str(args, 'plugin_id', true)!, enabled), null, 1)
+        }
         case 'plugin_feedback_list':
             return JSON.stringify(await service.listPluginFeedback(str(args, 'plugin_id', true)!, { open: args.open_only === true }), null, 1)
         case 'plugin_feedback_working':
@@ -839,10 +1252,64 @@ async function callTool(
             return JSON.stringify(service.removeRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'check_host':
             return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
+        case 'host_api': {
+            const host = str(args, 'host', true) ?? ''
+            const body = args.body
+            if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) throw new InvalidParams('body must be an object')
+            const payload = body ? Buffer.from(JSON.stringify(body)) : undefined
+            const answer = await service.forwardToHost(host, {
+                method: str(args, 'method') ?? 'GET',
+                path: str(args, 'path', true),
+                body: payload,
+                contentType: payload ? 'application/json' : undefined,
+                client,
+                signal,
+                forwarded
+            })
+            const text = answer.body.toString('utf-8')
+            let parsed: unknown = text
+            try {
+                parsed = text ? JSON.parse(text) : null
+            } catch {
+                parsed = text
+            }
+            if (answer.status >= 400) {
+                const remote = (parsed as { error?: { code?: unknown; message?: unknown } } | null)?.error
+                const code = typeof remote?.code === 'string' ? remote.code : 'remote_error'
+                const message = typeof remote?.message === 'string' ? remote.message : text.slice(0, HOST_API_ERROR_TEXT)
+                throw new ControlApiError(answer.status, code, `${host} answered ${answer.status}: ${message}`)
+            }
+            return JSON.stringify({ status: answer.status, body: parsed }, null, 1)
+        }
         case 'sessions_from_other_macs': {
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
         }
+        case 'get_settings':
+            return JSON.stringify(service.getSettings(), null, 1)
+        case 'update_settings': {
+            const settings = args.settings
+            if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
+            return JSON.stringify(service.updateSettings(settings), null, 1)
+        }
+        case 'claude_account_on_this_mac': {
+            const account = str(args, 'account')
+            if (account === undefined) return JSON.stringify(service.localClaudeAccount(), null, 1)
+            return JSON.stringify(service.setLocalClaudeAccount(account === 'none' ? { mode: 'none' } : { mode: 'fixed', name: account }), null, 1)
+        }
+        case 'list_notices': {
+            const session = str(args, 'session_id') ?? (bool(args, 'mine') ? caller : undefined)
+            if (bool(args, 'mine') && !session) throw new InvalidParams('mine needs X-Caller-Session in your MCP config, or pass session_id')
+            return JSON.stringify(service.listNotices(session ? { session } : {}), null, 1)
+        }
+        case 'add_notice':
+            return JSON.stringify(service.createNotice(noticeArgs(args, true), client, caller), null, 1)
+        case 'update_notice':
+            return JSON.stringify(service.updateNotice(str(args, 'notice_id', true)!, noticeArgs(args, false)), null, 1)
+        case 'release_notice':
+            return JSON.stringify(service.releaseNotice(str(args, 'notice_id', true)!, { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
+        case 'remove_notice':
+            return JSON.stringify(service.removeNotice(str(args, 'notice_id', true)!), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {
@@ -871,8 +1338,63 @@ async function callTool(
                 null,
                 1
             )
-        case 'checklist_add_items':
-            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, args.items), null, 1)
+        case 'checklist_add_items': {
+            const items = Array.isArray(args.items)
+                ? args.items.map((entry: unknown) =>
+                      entry && typeof entry === 'object' && 'done_means' in entry
+                          ? { ...(entry as Record<string, unknown>), doneMeans: (entry as Record<string, unknown>).done_means }
+                          : entry
+                  )
+                : args.items
+            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, items), null, 1)
+        }
+        case 'checklist_set_item': {
+            const checklist = service.updateChecklistItem(
+                str(args, 'checklist', true)!,
+                args.item,
+                { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait },
+                caller
+            )
+            return JSON.stringify(checklist, null, 1)
+        }
+        case 'checklist_ask': {
+            const checklist = service.updateChecklistItem(
+                str(args, 'checklist', true)!,
+                args.item,
+                { ask: { text: str(args, 'text', true), replies: args.replies } },
+                caller
+            )
+            return JSON.stringify(checklist, null, 1)
+        }
+        case 'checklist_answer': {
+            const ref = str(args, 'checklist', true)!
+            const itemId = str(args, 'item_id')
+            service.answerChecklistItem(ref, args.item, str(args, 'text', true), client, { itemId, askId: str(args, 'ask_id') })
+            const { wake } = service.startWakeAfterAnswer(ref, itemId ?? args.item, client, caller)
+            return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
+        }
+        case 'bot_list':
+            return JSON.stringify(service.listBots(), null, 1)
+        case 'bot_create':
+            return JSON.stringify(service.createBot({ name: str(args, 'name', true), soul: str(args, 'soul'), command: str(args, 'command') }), null, 1)
+        case 'bot_wake':
+            return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
+        case 'bot_open':
+            return JSON.stringify(await service.openBot(str(args, 'name', true)!, { client, caller }), null, 1)
+        case 'bot_memory_tidy':
+            return JSON.stringify(
+                await service.tidyBotMemory(str(args, 'name', true)!, { ...(args.draft !== undefined ? { draft: args.draft } : {}), dry: bool(args, 'dry') ?? false }),
+                null,
+                1
+            )
+        case 'bot_memory_undo':
+            return JSON.stringify(await service.undoBotMemoryTidy(str(args, 'name', true)!), null, 1)
+        case 'set_session_bot': {
+            if (!('bot' in args)) throw new InvalidParams('Give bot: null to clear it.')
+            return JSON.stringify(await service.setSessionBot(str(args, 'session_id', true)!, args.bot), null, 1)
+        }
+        case 'checklist_items':
+            return JSON.stringify(service.listChecklistItems({ assignee: args.assignee, status: args.status, open: bool(args, 'open') }), null, 1)
         case 'checklist_check': {
             const checklist = service.updateChecklistItem(str(args, 'checklist', true)!, args.item, { done: bool(args, 'done') ?? true })
             return `${checklist.title}: ${checklist.done}/${checklist.total} checked${checklist.complete ? ' — all done' : ''}.`
@@ -897,7 +1419,8 @@ async function handleOne(
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<Record<string, unknown> | null> {
     if (!request || typeof request !== 'object' || request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
         return rpcError(request?.id, JSONRPC_INVALID_REQUEST, 'Invalid JSON-RPC request')
@@ -934,7 +1457,7 @@ async function handleOne(
                 return rpcError(id, JSONRPC_INVALID_PARAMS, 'tools/call needs name and an arguments object')
             }
             try {
-                const text = await callTool(service, name, args, client, signal, caller)
+                const text = await callTool(service, name, args, client, signal, caller, forwarded)
                 return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } }
             } catch (error) {
                 if (error instanceof InvalidParams) return rpcError(id, JSONRPC_INVALID_PARAMS, error.message)
@@ -955,7 +1478,8 @@ export async function handleMcpBody(
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<unknown | null> {
     let parsed: unknown
     try {
@@ -967,12 +1491,12 @@ export async function handleMcpBody(
     // Batches were removed in 2025-06-18 but older clients may still send them.
     if (Array.isArray(parsed)) {
         const responses = (
-            await Promise.all(parsed.map((r) => handleOne(service, r as JsonRpcRequest, appVersion, client, signal, caller)))
+            await Promise.all(parsed.map((r) => handleOne(service, r as JsonRpcRequest, appVersion, client, signal, caller, forwarded)))
         ).filter((r) => r !== null)
         return responses.length > 0 ? responses : null
     }
 
-    return handleOne(service, parsed as JsonRpcRequest, appVersion, client, signal, caller)
+    return handleOne(service, parsed as JsonRpcRequest, appVersion, client, signal, caller, forwarded)
 }
 
 export const MCP_TOOL_NAMES = TOOLS.map((t) => t.name)

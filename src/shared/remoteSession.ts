@@ -36,7 +36,8 @@ export interface RemoteTarget {
      * The Claude account its agent logs in as (decision 0021): decided once, when the session is made, from
      * the host entry (a fixed name, or the account agent-swap has active on this Mac). Only the name: the token
      * is a file on the host (`~/.config/climanager-tokens/token-<name>`) the host's shell reads inside the
-     * tmux session's command, so its value is never in the app, the launcher, an argv or a log. Reattaching
+     * tmux session's command — or, for a daemon session (0024), inside the pty before it becomes the login shell —
+     * so its value is never in the app, the launcher, a daemon message, an argv or a log. Reattaching
      * runs no command, so a session keeps the account it started with.
      */
     claudeAccount?: RemoteClaudeAccount
@@ -45,6 +46,11 @@ export interface RemoteTarget {
      * (decision 0024), not in tmux. Decided once when the session is made, from the host entry; unset = tmux (0018).
      */
     via?: 'daemon'
+    /**
+     * With `via: 'daemon'`: the host's own session — its app opened it — shown here from the host's daemon (0024 slice 3b).
+     * This Mac reads and types into it; closing it here, or quitting, only lets go of it. It is ended on the host.
+     */
+    hostOwned?: true
 }
 
 /** Why a session that should follow agent-swap started without an account — the app's side; the host's is a line in the pane. */
@@ -275,6 +281,7 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
     const account = normalizeClaudeAccount(raw.claudeAccount)
     if (account) target.claudeAccount = account
     if (raw.via === 'daemon') target.via = 'daemon'
+    if (target.via === 'daemon' && raw.hostOwned === true) target.hostOwned = true
     if (raw.tmux !== undefined && raw.tmux !== null) {
         const tmux = raw.tmux as Record<string, unknown>
         if (typeof tmux !== 'object' || (tmux.socket !== 'climanager' && tmux.socket !== 'default') || !isValidTmuxName(tmux.name)) return null
@@ -284,9 +291,8 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
         delete target.command
         delete target.claudeAccount
         delete target.via
+        delete target.hostOwned
     }
-    // The host's own login (its app started the daemon in the person's GUI session) — no token file is read there.
-    if (target.via === 'daemon') delete target.claudeAccount
     return target
 }
 
@@ -308,7 +314,7 @@ function normalizeClaudeAccount(value: unknown): RemoteClaudeAccount | undefined
  * `VAR=… cmd` prefix: a template like `glm-on && cldy` and the shell left when the agent exits keep it too.
  * A missing file, or no account the app could choose, is a line in the pane; the session starts anyway.
  */
-export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefined): string[] {
+export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefined, place = 'this host'): string[] {
     if (!account) return []
     const say = (text: string): string => `printf '%s\r\n' ${shQuote(`[CLI Manager] ${text}`)}`
     if (!isValidClaudeAccountName(account.name)) {
@@ -317,8 +323,19 @@ export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefine
     }
     const file = `"$HOME"/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name}`
     return [
-        `if [ -r ${file} ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${file})"; else ${say(`Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name} on this host — this session has none.`)}; fi`
+        `if [ -r ${file} ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${file})"; else ${say(`Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name} on ${place} — this session has none.`)}; fi`
     ]
+}
+
+/**
+ * What a daemon session (decision 0024) asks the host to start when it has an account: a shell that runs the same
+ * lines as a tmux session's command (remoteClaudeAccountLines — the token is read in the pty, on the host) and then
+ * becomes the host's login shell, keeping its pid. No account: null — the bridge starts the login shell itself.
+ */
+export function remoteDaemonAccountShell(account: RemoteClaudeAccount | undefined): { file: string; args: string[] } | null {
+    const lines = remoteClaudeAccountLines(account)
+    if (lines.length === 0) return null
+    return { file: '/bin/sh', args: ['-c', [...lines, 'exec "${SHELL:-/bin/zsh}" -l'].join('\n')] }
 }
 
 /** The tmux session a remote session shows: its own (`clim-<id8>` on our socket) or the one it attached to. */

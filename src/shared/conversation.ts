@@ -62,7 +62,8 @@ export type ToolPart = {
 }
 
 export type ConversationPart =
-    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer' }
+    /** `error`: what the agent printed when its turn ended on an API error (Claude `isApiErrorMessage`), not an answer */
+    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer'; error?: true }
     /** the agent's reasoning; folded, shown on request */
     | { kind: 'thinking'; text: string }
     | { kind: 'skill'; skill: SkillActivity }
@@ -102,6 +103,8 @@ export interface ConversationTurn {
      * parts hold the person's words only, this is the note, and the bubble says a note went with them.
      */
     threadBrief?: string
+    /** A bot's first message went with the bot preamble in front (botPreamble.ts): the parts hold the person's words only. */
+    botPreamble?: string
 }
 
 export type ConversationAgent = 'claude' | 'codex'
@@ -281,6 +284,18 @@ export interface UnsentMessage extends QueuedMessage {
     message: string
 }
 
+/** An agent that cannot reach its API and retries inside the turn: why, and which try of how many when it says. */
+export interface AgentRetry {
+    reason: string
+    attempt?: number
+    of?: number
+}
+
+/** A retry in one line, without its countdown: `Retrying 6/10 — Can't reach the API server …`. */
+export function retryWords(retry: AgentRetry): string {
+    return `Retrying${retry.attempt !== undefined ? ` ${retry.attempt}/${retry.of}` : ''} — ${retry.reason}`
+}
+
 export interface ConversationSnapshot {
     sessionId: string
     /** the session's sidebar name (an answer's «Copy for agent» names it — fb-1123 45127b82) */
@@ -298,6 +313,11 @@ export interface ConversationSnapshot {
     agent: ChatAgent | null
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
+    /**
+     * The agent has drawn its input line (Claude's box, Codex's `›`): it is up, whether or not its conversation file
+     * exists yet — a `--fork-session` child writes none until its first message (fb-1220 2025aa5c)
+     */
+    inputShown?: boolean
     /** the last `limit` turns, oldest first */
     turns: ConversationTurn[]
     /** turns the file holds in all (after a /clear: since it) */
@@ -306,6 +326,13 @@ export interface ConversationSnapshot {
     truncated: boolean
     /** the agent's screen shows a turn in progress */
     working: boolean
+    /**
+     * The terminal's program ended: nothing typed here reaches anyone. `host`: the terminal host took the shell down,
+     * and Enter in the terminal starts a new one there; `shell`: it ended on its own. Absent: it runs (or an older Mac).
+     */
+    exited?: 'shell' | 'host' | 'resumable'
+    /** the agent cannot reach its API and retries inside the turn (still working); absent when it does not */
+    retry?: AgentRetry
     /** a question menu on screen, or null */
     prompt: PromptMenu | null
     /**
@@ -316,6 +343,11 @@ export interface ConversationSnapshot {
     suggestion?: string | null
     /** messages sent from the chat while the agent worked, waiting for the turn to end, oldest first */
     queued: QueuedMessage[]
+    /**
+     * Why the queue waits although the agent neither works nor asks: what blocks its first message now (the terminal's
+     * input line holds text, a question with no card, …). Absent once it can go.
+     */
+    queueHeld?: { reason: string; message: string }
     /** queued messages that did not go, oldest first (absent from a Mac that predates them) */
     unsent?: UnsentMessage[]
     /** model · effort · context, from the transcript; null before the first answer records them */
@@ -343,7 +375,8 @@ export function terminalCommand(text: string, commands: ChatCommand[]): string |
 }
 
 export type ChatSendResult =
-    | { status: 'sent' }
+    /** `notice`: sent, but how it went is not known (another Mac's answer was lost) — say it, keep no draft to send twice. */
+    | { status: 'sent'; notice?: string }
     /** the agent was working: main sends it when the turn ends */
     | { status: 'queued' }
     /**
@@ -352,7 +385,7 @@ export type ChatSendResult =
      */
     | {
           status: 'rejected'
-          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed'
+          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed' | 'agent_starting' | 'no_input_line'
           message: string
           /**
            * `input_busy`: the text in the agent's input box, when the chat may offer to clear it — one
@@ -637,12 +670,20 @@ export interface ChatTransport {
      * Plugins' `@` groups (decision 0016), in install order. Absent on the phone for now (backlog): the menu then has no
      * plugin rows. Each plugin answers within PLUGIN_MENTION_TIMEOUT_MS or is left out for that keystroke.
      */
-    listPluginMentions?(sessionId: string, query: string): Promise<PluginMentionGroup[]>
+    listPluginMentions?(sessionId: string, query: string, trigger?: string): Promise<PluginMentionGroup[]>
+    /** The characters besides `@` that open a plugin's menu (`mentions.trigger`), and a call when that set may change. */
+    listPluginTriggers?(): Promise<string[]>
+    onPluginTriggersChanged?(callback: () => void): () => void
     /**
      * Shows a file the chat names (absolute, or relative to the session's folder), at a line when given.
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.
      */
     openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
+    /**
+     * A remote session's chat (decision 0026 · 0018): copies a file the conversation names from the host to this Mac, to
+     * be shown with openFile. Absent (a phone): a remote chat's paths stay words.
+     */
+    fetchRemoteFile?(sessionId: string, path: string): Promise<RemoteFileResult>
     /** Opens a web address outside the app. */
     openLink(url: string): void
     /**
@@ -735,3 +776,7 @@ export interface AgentConversationFailure {
         linkedTo?: AgentConversationLink
     }
 }
+
+export type RemoteFileResult =
+    | { status: 'ok'; path: string; hostPath: string; host: string }
+    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreachable'; message: string }

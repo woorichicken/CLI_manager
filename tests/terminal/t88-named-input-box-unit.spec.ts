@@ -209,8 +209,8 @@ function codexConversations(mirror: TerminalMirror) {
 test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d15e1c2)', () => {
     test('a real Codex answer with a table: the rules are output, the line is empty, the send goes', async () => {
         const mirror = await codexMirror(codexScreen('codex-0.166-table-idle.ans'))
-        // What 1.35.1 read: the table row between two separators, as typed text.
-        expect(mirror.inputBox('s1')?.typed).toBe('Banana Yellow')
+        // 1.35.1 read the table row between two separators as typed text; the separators are no box rules now (T501).
+        expect(mirror.inputBox('s1')).toBeNull()
         const { service, sent } = codexConversations(mirror)
         expect(await service.send('s1', '공모전 자체에 대해서 조금 더 자세하게 적어줘')).toEqual({ status: 'sent' })
         expect(sent).toEqual(['공모전 자체에 대해서 조금 더 자세하게 적어줘'])
@@ -229,7 +229,7 @@ test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d1
         expect(mirror.codexInput('s1')).toEqual({ typed: 'please check the build logs', typedRows: 1, suggestion: '' })
     })
 
-    test('only the bright `›` row is the line: not a past prompt (dim `›`), not the hints under it', async () => {
+    test('the bright `›` row and the draft rows under it are the line: not a past prompt (dim `›`), not the hints under it', async () => {
         const DIM_GLYPH = '\x1b[2m›\x1b[22m'
         const rows = [
             `${DIM_GLYPH} an earlier prompt, already sent`,
@@ -245,11 +245,12 @@ test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d1
             '',
             '  GPT-6.1-Sol xhigh · Context 97% left'
         ]
-        const draft = await codexMirror(rows.join('\r\n'), COLS, ROWS)
-        expect(draft.codexInput('s1')).toEqual({ typed: 'first row of a long draft', typedRows: 1, suggestion: '' })
-        // A placeholder, with the hint row right under it (chat-mock draws Codex so): nothing typed.
+        // the cursor where Codex keeps it while a draft is typed: on the draft (0.166 recorded)
+        const draft = await codexMirror(`${rows.join('\r\n')}\x1b[${rows.indexOf('  and its second row') + 1};21H`, COLS, ROWS)
+        expect(draft.codexInput('s1')).toEqual({ typed: 'first row of a long draft and its second row', typedRows: 2, suggestion: '' })
+        // A placeholder, with the hint row right under it and the cursor in the composer (chat-mock draws Codex so): nothing typed.
         const empty = await codexMirror(
-            [`${DIM_GLYPH} an earlier prompt, already sent`, '', '\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m', '  ? for shortcuts'].join('\r\n'),
+            [`${DIM_GLYPH} an earlier prompt, already sent`, '', '\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m', '  ? for shortcuts'].join('\r\n') + '\x1b[3;3H',
             COLS,
             ROWS
         )

@@ -7,6 +7,7 @@
  */
 
 import { SHORTCUT_GROUP_NAMES, SHORTCUT_LABELS, type ShortcutAction } from '../../../shared/types'
+import { WHATS_NEW_ITEMS } from './WhatsNew/whatsNewItems'
 
 export type SettingsCategory =
     | 'general'
@@ -25,6 +26,7 @@ export type SettingsCategory =
     | 'plugins'
     | 'remote-hosts'
     | 'developer'
+    | 'guide'
 
 export interface SettingsEntry {
     category: SettingsCategory
@@ -46,6 +48,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'sidebar', title: 'Show Session Count', keywords: 'count number' },
     { category: 'sidebar', title: 'Show Worktrees', keywords: 'worktree git branch' },
     { category: 'sidebar', title: 'Show Home Workspace', keywords: 'home folder directory' },
+    { category: 'sidebar', title: 'Show Bots', keywords: 'bot bots section sidebar hidden remove show' },
     { category: 'sidebar', title: 'Show Playground', keywords: 'playground' },
     { category: 'sidebar', title: 'Show Session Tabs', keywords: 'tabs tab row' },
     { category: 'sidebar', title: 'Open Sessions as Preview Tabs', keywords: 'preview italic tab' },
@@ -62,6 +65,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'terminal', title: 'App Links in Terminal', keywords: 'app link links scheme url obsidian' },
     { category: 'terminal', title: 'Keep Sessions Across Restarts', keywords: 'daemon update restart keep sessions alive background process persist' },
     { category: 'chat', title: 'Chat view', keywords: 'chat' },
+    { category: 'chat', title: 'Open new sessions in', keywords: 'default view new session open start terminal gui' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },
     { category: 'chat', title: 'Collapse work', keywords: 'collapse fold tools work' },
     { category: 'chat', title: 'Messages from other sessions', keywords: 'other session api control autocron dim hide from mine' },
@@ -73,6 +77,8 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'templates', title: 'Terminal Templates', keywords: 'template templates command agent logo' },
     { category: 'agents', title: 'AI Control API', keywords: 'api mcp token port control ai' },
     { category: 'agents', title: 'Agent Skill', keywords: 'skill skills install npx climanager-session claude codex antigravity opencode' },
+    { category: 'agents', title: 'Claude account on this Mac', keywords: 'claude account login token setup-token keychain oauth mac mini' },
+    { category: 'agents', title: 'Bots folder', keywords: 'bot bots folder soul home autocron wake' },
     { category: 'agents', title: 'Official Agent Hooks', keywords: 'hooks integration claude codex' },
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
@@ -90,7 +96,11 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'port-monitoring', title: 'Port Filter', keywords: 'filter' },
     { category: 'port-monitoring', title: 'Ignored Items', keywords: 'ignore ignored' },
     { category: 'port-monitoring', title: 'Action Logs', keywords: 'log logs kill' },
-    { category: 'loop', title: 'Loop Detection', keywords: 'loop repeat autocron' }
+    { category: 'loop', title: 'Loop Detection', keywords: 'loop repeat autocron' },
+    { category: 'guide', title: 'Guide', keywords: 'guide help how to use tutorial learn manual features what\'s new show me' },
+    { category: 'guide', title: 'Keyboard shortcuts', keywords: 'guide help shortcuts keys' },
+    // the Guide draws every What's new row under its own title
+    ...WHATS_NEW_ITEMS.map((item): SettingsEntry => ({ category: 'guide', title: item.title, keywords: `guide help ${item.tip}` }))
 ]
 
 /**

@@ -8,6 +8,7 @@ import { MENU_Z_INDEX } from '../../constants/styles'
 import { requestAppPageTab, LOOP_TAB_ID } from '../../hooks/usePluginTabs'
 import type { SessionWorkRole } from '../../../../shared/sessionLabels'
 import { SessionLabelMenuItems, SUBMENU_ATTRIBUTE } from './SessionLabelMenuItems'
+import { SessionBotMenuItem } from './SessionBotMenuItem'
 import { HideInMapMenuItems, type HideInMapOptions } from './HideInMapMenuItems'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 
@@ -850,6 +851,7 @@ export function SessionContextMenu({
                 onEditLabels={onEditLabels}
                 onClose={onClose}
             />
+            <SessionBotMenuItem sessionId={sessionId} onClose={onClose} />
             <button
                 className="w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2"
                 onClick={() => {

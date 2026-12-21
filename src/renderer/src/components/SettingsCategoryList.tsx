@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Search, X } from 'lucide-react'
-import { searchSettings, searchShortcuts, type SettingsCategory, type SettingsEntry } from './settingsIndex'
-import { hasPrimaryModifier } from '../utils/platform'
-import { keyFromCode } from '../hooks/useKeyboardShortcuts'
+import { SETTINGS_INDEX, searchSettings, searchShortcuts, type SettingsCategory, type SettingsEntry } from './settingsIndex'
+import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
+import { keyFromCode, matchShortcut } from '../hooks/useKeyboardShortcuts'
 import { formatBinding } from '../utils/shortcutHints'
-import { SHORTCUT_LABELS, type KeyBinding, type KeyboardShortcutMap } from '../../../shared/types'
+import { SHORTCUT_LABELS, type KeyBinding, type KeyboardShortcutMap, type ShortcutAction } from '../../../shared/types'
 import { PREVIEW_SETTINGS_CATEGORIES } from '../../../shared/preview'
 import { PreviewMark } from './PreviewMark'
 
@@ -24,6 +24,37 @@ const SHORTCUTS_SHOWN = 3
 
 /** The «+N more» key of the Shortcuts group (the others are keyed by their tab). */
 const SHORTCUTS_GROUP = 'shortcuts'
+
+/** ⌘ letters the search box keeps for its text (select all, copy, paste, cut, undo): pressing one there finds nothing. */
+const TEXT_BOX_KEYS = new Set(['a', 'c', 'v', 'x', 'z'])
+/** Keys that move the caret or delete with ⌘ (and ⌥⌘) in a text box — kept by the box whatever else is held. */
+const CARET_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Backspace', 'Delete', 'Home', 'End'])
+
+const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
+
+/** A key pressed in the search box: how it reads, and the shortcuts bound to it now. */
+export interface PressedKeys {
+    keys: string
+    actions: ShortcutAction[]
+}
+
+/**
+ * The shortcuts a ⌘ key pressed in the search box would run — matched as the app matches them, so a key the person
+ * rebound shows its new action. Null for a key the box keeps: a plain or ⇧ letter, a lone modifier, ⌘A/C/V/X/Z (on any layout), a caret or delete key.
+ */
+export function pressedShortcut(event: KeyboardEvent, shortcuts: KeyboardShortcutMap): PressedKeys | null {
+    if (event.isComposing || MODIFIER_KEYS.has(event.key) || !hasPrimaryModifier(event) || hasTerminalOnlyModifier(event)) return null
+    if (CARET_KEYS.has(event.key)) return null
+    // The physical key first: a Korean layout reports ⌘A as «ㅁ», and ⌥ turns letters into symbols.
+    const key = keyFromCode(event.code) || event.key
+    if (!event.altKey && TEXT_BOX_KEYS.has(key.toLowerCase())) return null
+    const modifiers: KeyBinding['modifiers'] = ['mod']
+    if (event.shiftKey) modifiers.push('shift')
+    if (event.altKey) modifiers.push('alt')
+    const keys = formatBinding({ key: key.length === 1 ? key.toUpperCase() : key, modifiers, code: key })
+    const actions = (Object.keys(shortcuts) as ShortcutAction[]).filter((action) => shortcuts[action]?.code && matchShortcut(event, shortcuts[action]))
+    return { keys, actions }
+}
 
 /** How long a found setting stays lit after the search scrolls to it. */
 const HIGHLIGHT_MS = 1600
@@ -69,13 +100,19 @@ export function SettingsCategoryList({
     onOpen: (category: SettingsCategory, entry?: SettingsEntry) => void
 }) {
     const [query, setQuery] = useState('')
+    /** a ⌘ key pressed in the box: the list shows what it is bound to, until the next typed letter */
+    const [pressed, setPressed] = useState<PressedKeys | null>(null)
     const input = useRef<HTMLInputElement>(null)
     const order = groups.flatMap((group) => group.items)
-    const results = searchSettings(query, order)
-    const shortcutMatches = searchShortcuts(query) ?? []
+    const results = pressed ? [] : searchSettings(query, order)
+    const shortcutMatches = pressed
+        ? pressed.actions.map((action) => SETTINGS_INDEX.find((entry) => entry.action === action)).filter((entry): entry is SettingsEntry => !!entry)
+        : searchShortcuts(query) ?? []
+    const latestShortcuts = useRef(shortcuts)
+    latestShortcuts.current = shortcuts
     /** the groups whose «+N more» was pressed: all their matches listed (a search for «memo» finds six shortcuts) */
     const [expanded, setExpanded] = useState<ReadonlySet<SettingsCategory | typeof SHORTCUTS_GROUP>>(new Set())
-    useEffect(() => setExpanded(new Set()), [query])
+    useEffect(() => setExpanded(new Set()), [query, pressed])
 
     // ⌘F (Ctrl+F off macOS — on a Mac Ctrl+F is a text box's own key) while Settings is open: the search box
     useEffect(() => {
@@ -86,6 +123,15 @@ export function SettingsCategoryList({
                 event.stopPropagation()
                 input.current?.focus()
                 input.current?.select()
+                return
+            }
+            // shown only: the key still does what it does (⌘, closes Settings)
+            if (event.target === input.current) {
+                const found = pressedShortcut(event, latestShortcuts.current)
+                if (found) {
+                    setQuery('')
+                    setPressed(found)
+                }
             }
         }
         window.addEventListener('keydown', onKey, true)
@@ -188,12 +234,16 @@ export function SettingsCategoryList({
                         title={`Search settings (${formatBinding(SETTINGS_SEARCH_KEY)})`}
                         aria-label="Search settings"
                         spellCheck={false}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => {
+                            setPressed(null)
+                            setQuery(event.target.value)
+                        }}
                         onKeyDown={(event) => {
-                            if (event.key === 'Escape' && query) {
+                            if (event.key === 'Escape' && (query || pressed)) {
                                 event.preventDefault()
                                 event.stopPropagation()
                                 setQuery('')
+                                setPressed(null)
                             } else if (event.key === 'Enter' && results && results.length > 0) {
                                 event.preventDefault()
                                 onOpen(results[0].category, results[0].matches[0])
@@ -205,14 +255,20 @@ export function SettingsCategoryList({
                         }}
                         className="w-full bg-black/30 border border-white/10 rounded pl-6 pr-6 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
                     />
-                    {query && (
-                        <button type="button" aria-label="Clear search" data-testid="settings-search-clear" onClick={() => (setQuery(''), input.current?.focus())} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
+                    {(query || pressed) && (
+                        <button type="button" aria-label="Clear search" data-testid="settings-search-clear" onClick={() => (setQuery(''), setPressed(null), input.current?.focus())} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
                             <X size={12} />
                         </button>
                     )}
                 </div>
             </div>
             <div className="flex-1 overflow-y-auto p-2">
+                {pressed && (
+                    <div data-testid="settings-search-pressed" className="px-3 pt-1 pb-1 text-[11px] text-gray-400">
+                        <kbd className="rounded bg-white/10 px-1.5 font-mono text-[11px] text-gray-200">{pressed.keys}</kbd>
+                        {pressed.actions.length === 0 && <span data-testid="settings-search-pressed-none" className="ml-2 text-gray-500">No shortcut uses this key</span>}
+                    </div>
+                )}
                 {results === null ? (
                     groups.map((group) => (
                         <div key={group.label} data-settings-group={group.label} className="mb-2 last:mb-0">
@@ -221,6 +277,7 @@ export function SettingsCategoryList({
                         </div>
                     ))
                 ) : results.length === 0 && shortcutMatches.length === 0 ? (
+                    pressed ? null :
                     <p className="px-3 py-4 text-xs text-gray-500" data-testid="settings-search-empty">
                         No settings match
                     </p>

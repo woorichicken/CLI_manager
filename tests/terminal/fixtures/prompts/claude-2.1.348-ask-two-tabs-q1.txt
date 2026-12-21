@@ -1,0 +1,17 @@
+❯ Use the AskUserQuestion tool right now to ask me two questions in one call (header "회신 방향" with 2 options, header
+  "직접 수정" with 2 options, each option with a short description). The first question text must be long, about 3
+  lines. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  회신 방향   직접 수정   Submit
+
+  │ 지금 이 요청에 어떤 방향으로 답하면 좋을지 정해 주세요.
+  │ 현재 작업 폴더에는 git 저장소가 없고, 앞선 대화에서 확인된 대상 파일도 없습니다.
+  │ 그래서 회신 내용을 임의로 정하기보다, 원하시는 방향을 먼저 골라 주시면 그에 맞춰 진행하겠습니다.
+  ❯ 1. 요약 위주로 짧게 (추천)
+       결론과 핵심 근거만 짧게 정리해서 답합니다.
+    2. 자세히 풀어서
+       과정과 근거, 대안까지 단계별로 자세히 설명합니다.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

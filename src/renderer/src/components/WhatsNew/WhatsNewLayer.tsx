@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { unseenWhatsNew, whatsNewDue, type OnboardingState } from '../../../../shared/onboarding'
 import { requestAppPageTab } from '../../hooks/usePluginTabs'
 import { requestSettingsTab } from '../../utils/openSettings'
+import { requestSidebarBots } from '../../utils/sidebarViewRequest'
 import { WhatsNewCard } from './WhatsNewCard'
 import { WhatsNewTip } from './WhatsNewTip'
 import { WHATS_NEW_IDS, whatsNewItemsById, type WhatsNewItem } from './whatsNewItems'
@@ -42,7 +43,8 @@ export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, 
         if (item.place.kind === 'page') {
             requestAppPageTab(item.place.tabId, item.place.tabName)
             setFocusRequest((n) => n + 1)
-        } else requestSettingsTab(item.place.tab)
+        } else if (item.place.kind === 'sidebar') requestSidebarBots()
+        else requestSettingsTab(item.place.tab)
     }
     const isShown = (item: WhatsNewItem): boolean => item.place.kind === 'page' && item.place.tabId === activePageId
 
@@ -53,6 +55,7 @@ export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, 
                 <WhatsNewTip
                     item={batch[0]}
                     count={batch.length}
+                    hidden={activePageId !== null || settingsOpen}
                     onClose={() => setTipOpen(false)}
                     onShow={() => {
                         setTipOpen(false)

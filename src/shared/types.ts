@@ -102,6 +102,16 @@ export interface TerminalSession {
      * wait in flight (the sidebar's Disconnect AI item was removed 2026-11-28).
      */
     aiControl?: AiControlInfo
+    /**
+     * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
+     * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
+     */
+    bot?: string
+    /**
+     * A bot session opened on a new conversation by its row (BotService.open, nothing typed): the first message
+     * the Chat sends goes with the bot preamble in front, then this is deleted. Kept here so a restart still knows.
+     */
+    botPreamble?: boolean
 }
 
 export interface TerminalTemplate {
@@ -118,10 +128,11 @@ export interface TerminalTemplate {
      */
     logo?: string
     /**
-     * How a session opened from this template first shows: its terminal (default, also when unset —
-     * templates stored before this existed) or the Chat view. Applies to sessions created afterwards only.
+     * How a session opened from this template first shows. Unset: as Settings › Chat «Open new sessions in» says
+     * (Chat unless the person changed it) — templates stored before 2026-12-16 with no value follow it too.
+     * Applies to sessions created afterwards only, and only when the command starts Claude Code or Codex.
      */
-    openIn?: 'terminal' | 'chat'
+    openIn?: NewSessionView
 }
 
 export interface Workspace {
@@ -183,6 +194,12 @@ export interface AppConfig {
     gettingStarted?: unknown   // First-run "Getting started" card (see shared/gettingStarted.ts); read through readGettingStartedState
 }
 
+/** The view a new agent session starts on (Settings › Chat «Open new sessions in», a template's «Open in»). */
+export type NewSessionView = 'terminal' | 'chat'
+
+/** Settings › Chat «Open new sessions in» when nothing is saved. */
+export const DEFAULT_NEW_SESSION_VIEW: NewSessionView = 'chat'
+
 export interface UserSettings {
     theme: 'dark' | 'light'
     fontSize: number  // UI 요소(사이드바 파일/폴더명 등)에만 적용
@@ -209,6 +226,11 @@ export interface UserSettings {
      * by the terminal daemon instead of the app, so updating or quitting the app does not end them.
      */
     keepSessionsAcrossRestarts?: boolean
+    /**
+     * Settings › Chat «Open new sessions in» (2026-12-16): the view a new Claude Code or Codex session starts on.
+     * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
+     */
+    newSessionView?: NewSessionView
     /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
@@ -253,6 +275,8 @@ export interface UserSettings {
     portActionLogs?: PortActionLog[]
     // Git Worktree 설정
     worktreePath?: string  // 커스텀 worktree 저장 경로 (없으면 기본 경로 사용)
+    /** The folder bots live in, one home folder each (src/shared/bots.ts). Unset: `$CLIMANAGER_HOME/bots`, else `~/.climanager/bots`. */
+    botsFolder?: string
     /**
      * Show worktree workspaces in the sidebar (default: true). Off also skips the
      * startup worktree scan — one `git worktree list` per parent workspace — and
@@ -260,8 +284,15 @@ export interface UserSettings {
      * running; they just have no entry point until this is turned back on.
      */
     showWorktrees?: boolean
-    /** Show the Playground section at the bottom of the sidebar (default: true). Off only hides it; running sessions are left alone. */
+    /**
+     * Show the Playground section at the bottom of the sidebar — unset reads as off since 2026-12-18 (playgroundShown).
+     * Off only hides it; running sessions are left alone.
+     */
     showPlayground?: boolean
+    /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
+    showBots?: boolean
+    /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
+    hiddenBots?: string[]
     /**
      * Show the Source Control (Git panel) button in the main header and in split-pane headers
      * (default: true). Off only hides the buttons; nothing about git changes (fb-1117 0e6c4a0a).
@@ -337,6 +368,50 @@ export interface UserSettings {
     chat?: ChatPreferences
     // Phone connection (Settings › Phone): a small server on 127.0.0.1 for `tailscale serve`
     phone?: PhoneSettings
+}
+
+/** Main → windows when the Control API changed settings (`PATCH /v1/settings`): the keys changed and the settings as saved. */
+export const SETTINGS_CHANGED_CHANNEL = 'settings-changed'
+export interface SettingsChangedEvent {
+    changed: (keyof UserSettings)[]
+    settings: UserSettings
+    /** The changed keys before the change, object settings with their defaults filled in. */
+    previous?: Partial<UserSettings>
+}
+
+/**
+ * A window's copy of the settings with the keys the API changed taken from what was saved; its other keys stay. Given
+ * the values before the change (`baseline`), an object setting is merged field by field: a field the API changed comes
+ * from what was saved, a field it left alone keeps the window's unsaved edit.
+ */
+export function withChangedSettings(copy: UserSettings, saved: UserSettings, changed: readonly (keyof UserSettings)[], baseline?: Partial<UserSettings>): UserSettings {
+    const next = { ...copy } as unknown as Record<string, unknown>
+    const source = (saved ?? {}) as unknown as Record<string, unknown>
+    const loaded = (baseline ?? {}) as unknown as Record<string, unknown>
+    for (const key of changed) {
+        const value = source[key]
+        if (value === undefined) delete next[key]
+        else if (baseline && isPlainObject(value) && isPlainObject(next[key])) next[key] = mergeChangedFields(next[key] as Record<string, unknown>, value, loaded[key])
+        else next[key] = value
+    }
+    return next as unknown as UserSettings
+}
+
+/** `edited` with the fields where `saved` differs from what was loaded taken from `saved`. */
+export function mergeChangedFields<T extends object>(edited: T, saved: T, loaded: unknown): T {
+    const before = isPlainObject(loaded) ? loaded : {}
+    const out = { ...edited } as Record<string, unknown>
+    const after = saved as unknown as Record<string, unknown>
+    for (const field of new Set([...Object.keys(after), ...Object.keys(before)])) {
+        if (JSON.stringify(after[field]) === JSON.stringify(before[field])) continue
+        if (after[field] === undefined) delete out[field]
+        else out[field] = after[field]
+    }
+    return out as T
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 // Hooks settings for AI tool session monitoring
@@ -864,6 +939,8 @@ export interface SessionScreenStatus {
     question?: string
     /** The error's words as the agent printed them (`API Error: Connection dropped (ECONNRESET). …`), when error. */
     error?: string
+    /** Working, but retrying an API request it cannot get through (`Retrying 6/10 — Can't reach the API server …`). */
+    retry?: string
     /** When the unseen turn ended (ms since epoch), when done. */
     unseenSince?: number
 }
@@ -1057,7 +1134,7 @@ export interface ControlApiSettings {
 }
 
 export const DEFAULT_CONTROL_API: ControlApiSettings = {
-    enabled: false,
+    enabled: true,
     port: 47821,
     aiFolderName: 'AI Work',
 }
@@ -1288,8 +1365,15 @@ export interface SessionRelation {
     /**
      * `'api'`: a `manual` pair the relation edit API added (decision 0020). Tells it apart from a pair the
      * person dragged in, which is stored the same way — the API may take apart only what the API made.
+     * `'other-mac'`: an `opened` pair read from another Mac's pty (`meta.openedBy`, decision 0024). Taken apart
+     * through the API it stays, `dismissed`, so the next look does not bring it back; the API may add it again.
      */
-    source?: 'api'
+    source?: 'api' | 'other-mac'
+    /**
+     * Moved up from a reply thread's pair when the session between them closed: the anchor is gone, but the API still
+     * may not take it apart (`409 reply_thread`) — it did not make it.
+     */
+    fromReplyThread?: true
     /**
      * The user removed it from the list. Kept so the next API call from the
      * same agent does not put it straight back; adding it by hand clears it.
@@ -1351,6 +1435,120 @@ export interface InboxRequest {
 }
 
 /**
+ * Who a session notice goes to (decision 0025). Every list given is matched; a session in any of them is a target.
+ * `all` reaches every session. Shell sessions (no agent in front) are never typed into, whatever the target says.
+ */
+export interface NoticeTarget {
+    all?: true
+    sessionIds?: string[]
+    folderIds?: string[]
+    tags?: string[]
+    roles?: SessionWorkRole[]
+}
+
+/** Why a notice is not in a session yet; the delivery tries again on its next tick. */
+export type NoticeWaitReason =
+    | 'working'
+    | 'awaiting_input'
+    | 'input_busy'
+    | 'starting'
+    | 'no_agent'
+    | 'not_running'
+    | 'exited'
+    | 'remote_disconnected'
+    | 'failed'
+
+/** One push of a notice (or of its release line) into one session. */
+export interface NoticePush {
+    /** Epoch ms the line was submitted. Never typed again after this. */
+    sentAt?: number
+    /** Epoch ms the line was typed but Enter did not take: left in the input box for the person, never typed again. */
+    leftAt?: number
+    /** Not typed yet, and why. Cleared once it goes. */
+    pending?: { reason: NoticeWaitReason; since: number }
+}
+
+export interface NoticeSessionRecord extends NoticePush {
+    /** Epoch ms the delivery first saw this session while the notice was in effect: an ended notice lists only these. */
+    seenAt?: number
+    /** First time the session read its notices through the Control API (GET /v1/notices?mine=1). */
+    readAt?: number
+    /** The release line, for a session the person chose when releasing. */
+    release?: NoticePush
+}
+
+/** A notice typed once into each target session while it lasts (decision 0025). Kept by main (NoticeStore). */
+export interface Notice {
+    id: string
+    /** What the person wrote, as written (one or more lines). */
+    text: string
+    target: NoticeTarget
+    /** Last day it is pushed, YYYY-MM-DD in this Mac's time zone (inclusive); null: until released. */
+    until: string | null
+    createdAt: number
+    updatedAt: number
+    /** X-Client-Name of the API caller, or "app". */
+    client: string
+    /** The API caller's session (X-Caller-Session), when one called. */
+    createdBy?: string
+    releasedAt?: number
+    /** What the release line says after its prefix; absent: the notice's own text. */
+    releaseText?: string
+    /** Sessions the person chose to get the release line. */
+    releaseTo?: string[]
+    /** Per target session: pushed, waiting, read. A closed session's record goes with it. */
+    sessions: Record<string, NoticeSessionRecord>
+}
+
+/** What a notice's list shows for one session. */
+export type NoticeSessionState = 'read' | 'sent' | 'left' | 'pending' | 'skipped'
+
+export interface NoticeSessionView {
+    sessionId: string
+    name: string
+    workspaceName: string
+    state: NoticeSessionState
+    /** sent / left / read: when; pending: since when */
+    at?: number
+    sentAt?: number
+    readAt?: number
+    /** pending: why; skipped: why it is not typed there (a shell) */
+    reason?: NoticeWaitReason | 'shell'
+    release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+}
+
+/** A notice as the Notices tab and the Control API read it: its status and every target session's state. */
+export interface NoticeView {
+    id: string
+    text: string
+    target: NoticeTarget
+    /** One line naming the target: "All sessions", "2 sessions · tag batch-1". */
+    targetLabel: string
+    until: string | null
+    /** The prefix typed before the text: "[Notice · until 12-18]". */
+    prefix: string
+    status: 'active' | 'expired' | 'released'
+    createdAt: number
+    updatedAt: number
+    client: string
+    createdBy: string | null
+    createdByName: string | null
+    releasedAt: number | null
+    releaseText: string | null
+    sessions: NoticeSessionView[]
+}
+
+/** What a Notices tab edit answers: done, or the same message the Control API would refuse with. */
+export type NoticeCallResult = { ok: true } | { ok: false; message: string }
+
+/** What the Notices tab sends to create or edit a notice. `until`: a date, or null for until released. */
+export interface NoticeDraft {
+    text: string
+    target: NoticeTarget
+    until: string | null
+}
+
+/**
  * A titled list of items with an optional deadline, usually for one project — shown in
  * the main header and paged with ‹ ›. It belongs to no session: a lead (or the user) makes
  * it, hands the work to sessions directly, and whoever finishes an item checks it, from
@@ -1379,9 +1577,52 @@ export interface ChecklistItem {
     id: string
     /** One line, at most 200 characters. */
     text: string
-    /** Epoch ms it was checked, absent while unchecked. */
+    /** Epoch ms it was checked, absent while unchecked. Checked is the "done" state. */
     doneAt?: number
     createdAt: number
+    /** Who does it: a bot by name, or a session. A closed session's id stays (shown as closed). */
+    assignee?: ChecklistAssignee
+    /**
+     * Work state while unchecked. Absent: planned. Never set together with doneAt —
+     * done is doneAt (see src/shared/bots.ts itemState).
+     */
+    status?: 'working' | 'waiting' | 'needs_you' | 'canceled'
+    /** What "done" means for this item. Several lines, at most 2,000 characters. */
+    doneMeans?: string
+    /** While waiting: what it waits on. One line, at most 200 characters. */
+    wait?: string
+    /** The question set with needs_you. Kept after it is answered, so the answer reads against it. */
+    ask?: ChecklistItemAsk
+    /** The answer to `ask`; answering moves the item back to working. */
+    /** `id` tells one answer from the next (two can share a millisecond); answers saved before it have none. */
+    answer?: { id?: string; text: string; at: number; client: string; wake?: ChecklistAnswerWake }
+    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
+    updatedAt?: number
+}
+
+export type ChecklistAssignee = { kind: 'bot'; name: string } | { kind: 'session'; id: string }
+
+/**
+ * What became of telling the assignee about an answer: still under way (`pending`), the bot was woken (typed
+ * into its session, or a session opened or resumed for it), the line was typed into the assignee session, or
+ * it failed (`note`).
+ */
+export interface ChecklistAnswerWake {
+    status: 'pending' | 'typed' | 'opened' | 'resumed' | 'failed'
+    sessionId?: string
+    note?: string
+    at: number
+}
+
+export interface ChecklistItemAsk {
+    /** Tells one question from the next, so an answer goes to the question it was written for. Asks saved before it have none. */
+    id?: string
+    text: string
+    /** Quick replies, one line each, at most 5. */
+    replies: string[]
+    at: number
+    /** The session that asked (X-Caller-Session). */
+    by?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -1389,10 +1630,23 @@ export interface ChecklistItem {
 // in shared/phone.ts; these are the Electron side's settings and Settings view.
 // ---------------------------------------------------------------------------
 
+export interface PhoneMacOrderEntry {
+    url: string
+    name: string
+    enabled: boolean
+}
+
+export interface PhoneMacItem extends PhoneMacOrderEntry {
+    self: boolean
+    fromTailscale: boolean
+    online?: boolean
+}
+
 export interface PhoneSettings {
     enabled: boolean
     /** 127.0.0.1 port; `tailscale serve` forwards to it. 0 picks a free port (tests). */
     port: number
+    macOrder?: PhoneMacOrderEntry[]
 }
 
 export const DEFAULT_PHONE: PhoneSettings = {
@@ -1469,6 +1723,26 @@ export interface PhoneState {
     pushDevices: number
     /** the alert key file is there but malformed: no alert goes out until it is restored or deleted */
     pushError?: string
+    macs: PhoneMacItem[]
+}
+
+/** The Playground section when nothing was saved (2026-12-18: off — a person turns it on in Settings › Sidebar). */
+export const SHOW_PLAYGROUND_DEFAULT = false
+/** The Bots section when nothing was saved. */
+export const SHOW_BOTS_DEFAULT = true
+
+export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
+    return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT
+}
+
+export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {
+    return settings?.showBots ?? SHOW_BOTS_DEFAULT
+}
+
+/** The bots taken off the sidebar — a saved value that is not a list of names reads as none. */
+export function hiddenBotNames(settings: Pick<UserSettings, 'hiddenBots'> | null | undefined): string[] {
+    const saved = settings?.hiddenBots
+    return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
 }
 
 /**
@@ -1486,8 +1760,10 @@ export const HEADER_BUTTONS = [
     { id: 'sourceControl', label: 'Source Control' },
     { id: 'reviewDiff', label: 'Review Diff' },
     { id: 'loop', label: 'Loop Dashboard' },
+    { id: 'browser', label: 'Browser' },
     { id: 'plugins', label: 'Plugin panels' },
-    { id: 'systemMonitor', label: 'System Monitor' }
+    { id: 'systemMonitor', label: 'System Monitor' },
+    { id: 'notices', label: 'Notices' }
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']
 

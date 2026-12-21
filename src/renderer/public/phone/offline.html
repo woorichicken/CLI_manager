@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="google" content="notranslate" />
+    <meta name="theme-color" content="#0f0f12" />
+    <title>CLI Manager</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: #0f0f12;
+        color: #f3f4f6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 420px;
+        margin: 0 auto;
+        padding: calc(36px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 18px;
+      }
+      .head img {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+      }
+      .brand {
+        font-size: 14px;
+        font-weight: 600;
+        color: #d1d5db;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.35;
+      }
+      p {
+        margin: 0 0 18px;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #9ca3af;
+      }
+      .mac-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 18px;
+      }
+      .mac-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 44px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05);
+        color: #f9fafb;
+        font-size: 14px;
+        font-weight: 500;
+        text-decoration: none;
+      }
+      .mac-link.primary {
+        border-color: rgba(16, 185, 129, 0.45);
+        background: rgba(16, 185, 129, 0.16);
+        color: #ecfdf5;
+      }
+      .mac-host {
+        font-size: 11px;
+        color: #9ca3af;
+        margin-left: 8px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .retry {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 16px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.08);
+        color: #f3f4f6;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main data-testid="phone-offline-page">
+      <div class="head">
+        <img src="/phone/icon-192.png" alt="" />
+        <span class="brand">CLI Manager</span>
+      </div>
+      <h1 id="title" data-testid="phone-offline-title">This Mac doesn't answer</h1>
+      <p id="status" data-testid="phone-offline-status">Checking your other Macs…</p>
+      <div id="macs" class="mac-list" data-testid="phone-offline-macs"></div>
+      <button id="retry" type="button" class="retry" data-testid="phone-offline-retry">Try again</button>
+    </main>
+    <script defer src="/phone/offline.js"></script>
+  </body>
+</html>

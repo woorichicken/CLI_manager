@@ -169,7 +169,7 @@ test.describe('T310 the Loop tab', () => {
         await expect(page.locator('[data-loop-project]').filter({ hasText: 'T310Other' })).toHaveAttribute('data-selected', 'true')
 
         // --- an attach run's «Open session»: the tab, on that loop -----------------------------------------
-        await page.locator('[data-loop-page] [data-testid="loop-page-close"]').click()
+        await page.locator('[data-page-tab-close="app:loop"]').click({ force: true })
         await expect(page.locator(LOOP_PAGE)).toHaveCount(0)
         const opened = await page.evaluate((id) => (window as unknown as { api: { openCronSession: (s: string) => Promise<{ success: boolean; data?: boolean }> } }).api.openCronSession(id), TERM)
         expect(opened).toEqual({ success: true, data: true })
@@ -208,7 +208,7 @@ test.describe('T310 the Loop tab', () => {
         const loopA = page.locator('[data-loop-project="lp-310a"]')
         const loopB = page.locator('[data-loop-project="lp-310b"]')
         const closeTab = async () => {
-            await page.getByTestId('loop-page-close').click()
+            await page.locator('[data-page-tab-close="app:loop"]').click({ force: true })
             await expect(page.locator(LOOP_PAGE)).toHaveCount(0)
         }
         const reopen = async () => {

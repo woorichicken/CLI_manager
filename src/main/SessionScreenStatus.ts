@@ -1,5 +1,7 @@
+import { retryWords, type AgentRetry } from '../shared/conversation'
 import type { AgentStatusUpdate, SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../shared/types'
 import type { UnseenDone } from './UnseenDone'
+import { hookSaysRunning } from './hookRunning'
 
 /**
  * Sidebar status dots without hooks (Settings > Sidebar "Show Session Status").
@@ -28,7 +30,8 @@ interface ScreenReader {
     ids(): string[]
     hasExited(id: string): boolean
     lastOutputAt(id: string): number
-    screenStatus(id: string): { busy: boolean; question: string | null }
+    screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry }
+    showsIdleInputBox?(id: string): boolean
 }
 
 interface Deps {
@@ -54,6 +57,8 @@ interface Deps {
 interface ScreenRead {
     busy: boolean
     question: string | null
+    retry?: AgentRetry
+    idleBox: boolean
     readAt: number
 }
 
@@ -147,7 +152,7 @@ export class SessionScreenStatusPoller {
                 }
                 continue
             }
-            if (!prev || prev.state !== next.state || prev.question !== next.question || prev.error !== next.error || prev.unseenSince !== next.unseenSince) {
+            if (!prev || prev.state !== next.state || prev.question !== next.question || prev.error !== next.error || prev.retry !== next.retry || prev.unseenSince !== next.unseenSince) {
                 this.shown.set(id, next)
                 changes.push(next)
             }
@@ -194,7 +199,7 @@ export class SessionScreenStatusPoller {
 
         let read = this.reads.get(id)
         if (!read || this.deps.mirror.lastOutputAt(id) >= read.readAt - PARSE_SETTLE_MS) {
-            read = { ...this.deps.mirror.screenStatus(id), readAt: now }
+            read = { ...this.deps.mirror.screenStatus(id), idleBox: this.deps.mirror.showsIdleInputBox?.(id) ?? false, readAt: now }
             this.reads.set(id, read)
         }
 
@@ -203,7 +208,8 @@ export class SessionScreenStatusPoller {
             const question = read.question ?? hook?.detail
             return question ? { sessionId: id, state: 'waiting', question } : { sessionId: id, state: 'waiting' }
         }
-        const state: SessionScreenState = read.busy || (hook?.source === 'hook' && hook.status === 'running') ? 'working' : 'idle'
+        const state: SessionScreenState = read.busy || hookSaysRunning(hook, read, now) ? 'working' : 'idle'
+        if (state === 'working' && read.retry) return { sessionId: id, state, retry: retryWords(read.retry) }
         if (state === 'idle') {
             // a turn that ended on an API error (the connection dropped): red until the next turn starts
             const error = this.lastTurnError(id)
