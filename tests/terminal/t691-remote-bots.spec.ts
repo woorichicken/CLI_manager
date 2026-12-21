@@ -241,15 +241,16 @@ test.describe('T691 a bot on another Mac in the Bots section', () => {
         expect((await macCall('POST', `/v1/sessions/${sessionId}/relations`, { child: 'mac-own' })).status).toBe(201)
         expect((await miniCall('DELETE', `/v1/sessions/${sessionId}`)).status).toBe(200)
         await expect.poll(() => storedSessions(mac.userDataDir).some((s) => s.id === sessionId), { timeout: 20_000 }).toBe(false)
-        expect(macPairs()).toEqual([])
-        expect(parkedHere()).toEqual(['mac-own'])
+        await expect.poll(macPairs, { timeout: 5_000 }).toEqual([])
+        await expect.poll(parkedHere, { timeout: 5_000 }).toEqual(['mac-own'])
         await row.locator('[data-sidebar-bot-row]').click()
         const botSessionThere = async (): Promise<string> => (await miniCall('GET', '/v1/bots')).json.bots.find((b: any) => b.name === 'event')?.sessionId ?? ''
         await expect.poll(async () => { const id = await botSessionThere(); return id !== '' && id !== sessionId }, { timeout: 30_000 }).toBe(true)
         const nextId = await botSessionThere()
         await expect.poll(() => storedSessions(mac.userDataDir).some((s) => s.id === nextId), { timeout: 30_000 }).toBe(true)
         await expect.poll(macPairs, { timeout: 15_000 }).toEqual([`${nextId}>mac-own`])
-        expect(parkedHere()).toEqual([])
+        // the app writes the pair and then the emptied kept list — two writes this test may read between
+        await expect.poll(parkedHere, { timeout: 5_000 }).toEqual([])
 
         // the narrow window: the row and its host mark stay readable
         await resizeMainWindow(mac.app, 390, 844)
