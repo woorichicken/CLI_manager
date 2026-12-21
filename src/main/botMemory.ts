@@ -59,6 +59,10 @@ export interface BotTidyResult {
     merged: { groups: number; lines: number }
     retired: string[]
     added: string[]
+    /** Lines without a date that got one where they stand. */
+    dated: number
+    /** Lines moved into the owner section. */
+    owned: number
     warnings: string[]
     /** Where the draft came from: the request, or the home's draft.json. */
     draftFrom: 'request' | 'file'
@@ -78,6 +82,9 @@ interface ApplyEntry {
     /** The lines merges took out — the re-add guard reads them too. */
     mergedAway: string[]
     added: number
+    /** Lines dated where they stood and lines moved to the owner section (absent before 12-21). */
+    dated?: number
+    owned?: number
     linesBefore: number
     linesAfter: number
     history: string
@@ -631,7 +638,7 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
     const memory = readMemory(home)
     const read = readBotTidyDraft(raw)
     if (!read.ok) return refuseAndLog(read.refusal)
-    const checked = checkBotTidyDraft(memory, read.draft, { looksSecret, retired: retiredLines(readLog(home)), now })
+    const checked = checkBotTidyDraft(memory, read.draft, { looksSecret, retired: retiredLines(readLog(home)), now, moveAllowed: draftFrom === 'request' })
     if (!checked.ok) return refuseAndLog(checked.refusal)
     const plan = checked.plan
     return {
@@ -644,6 +651,8 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
             merged: plan.merged,
             retired: plan.retired,
             added: plan.added,
+            dated: plan.dated,
+            owned: plan.owned,
             warnings: plan.warnings,
             draftFrom
         },
@@ -695,7 +704,9 @@ function applyPlan(
         if (archiveTemp) staged.push(archiveTemp)
         const memoryTemp = stage(home, plan.text, fileMode(memoryPath, 0o644))
         staged.push(memoryTemp)
-        const appliedTemp = stage(appliedFolder, `${JSON.stringify(draft, null, 2)}\n`, PRIVATE_FILE_MODE)
+        const { date, owner, ...rest } = draft
+        const keptDraft = { ...rest, ...(date.length > 0 ? { date } : {}), ...(owner.length > 0 ? { owner } : {}) }
+        const appliedTemp = stage(appliedFolder, `${JSON.stringify(keptDraft, null, 2)}\n`, PRIVATE_FILE_MODE)
         staged.push(appliedTemp)
 
         if (readMemory(home) !== memory) throw memoryChanged()
@@ -716,6 +727,8 @@ function applyPlan(
             retired: plan.retired.map((line) => line.trim()),
             mergedAway: plan.mergedAway.map((line) => line.trim()),
             added: plan.added.length,
+            dated: plan.dated,
+            owned: plan.owned,
             linesBefore: plan.linesBefore,
             linesAfter: plan.linesAfter,
             history,

@@ -84,11 +84,21 @@ export interface BotTidyMerge {
     into: string
 }
 
+/** A line without a date written again in place with one: `into` is a date, then the same words, then at most a short note in parentheses. */
+export interface BotTidyDate {
+    from: string
+    into: string
+}
+
 export interface BotTidyDraft {
     keep: string[]
     merge: BotTidyMerge[]
     retire: string[]
     add: string[]
+    /** Lines without a date, dated where they stand (not taken out, not new). */
+    date: BotTidyDate[]
+    /** Lines moved into the owner section (made at the end when there is none). */
+    owner: string[]
 }
 
 export type BotTidyRefusalCode =
@@ -104,6 +114,9 @@ export type BotTidyRefusalCode =
     | 'secret'
     | 'readded'
     | 'mixed_eol'
+    | 'undated_left'
+    | 'bad_date'
+    | 'move_not_allowed'
 
 export interface BotTidyRefusal {
     code: BotTidyRefusalCode
@@ -125,6 +138,10 @@ export interface BotTidyPlan {
     mergedAway: string[]
     /** New lines, as written into MEMORY.md (added and merged-into). */
     added: string[]
+    /** Lines without a date that got one where they stand. */
+    dated: number
+    /** Lines moved into the owner section. */
+    owned: number
     warnings: string[]
 }
 
@@ -142,6 +159,12 @@ export interface BotTidyCheckOptions {
     /** Lines retired by earlier tidy-ups that were not undone. */
     retired?: readonly BotTidyRetired[]
     now?: number
+    /**
+     * Whether the draft may move lines: put lines in the owner section, or date the undated lines of a file without
+     * one (which takes them from the owner). Only a draft handed in by a request — the owner's `clim bot tidy --file` —
+     * not the draft file a tidy run's bot writes.
+     */
+    moveAllowed?: boolean
 }
 
 const FACT_LINE = /^(\s*[-*]\s+)(.*)$/
@@ -174,6 +197,41 @@ export function lineKey(line: string): string {
 export function isBotLine(line: string): boolean {
     const text = factText(line)
     return text !== null && datedFact(text) !== null
+}
+
+/** The heading of the owner section: its lines are the owner's and a tidy-up never names them. */
+const OWNER_HEADING = /^#{1,2}\s+(주인|Owner)\s*$/i
+const ANY_SECTION_HEADING = /^#{1,2}\s/
+/** A note a dated-in-place line may end with, such as 「(추정)」 for a guessed date. */
+const DATE_NOTE = /^\s*\([^()]{1,20}\)$/
+
+export type MemoryLineRole = 'bot' | 'owner' | 'other'
+
+/**
+ * Who each MEMORY.md line belongs to. With an owner section (`## 주인` or `## Owner`, up to the next `#`/`##` heading)
+ * its lines are the owner's and every list line outside it is the bot's, dated or not. Without one a list line that
+ * starts with a date is the bot's and any other list line the owner's. Headings and prose are nobody's to tidy.
+ */
+export function memoryLineRoles(lines: readonly string[], undatedAreBots = false): { roles: MemoryLineRole[]; ownerSection: boolean } {
+    const ownerAt = lines.findIndex((line) => OWNER_HEADING.test(line.trim()))
+    const ownerSection = ownerAt >= 0
+    let inOwner = false
+    const roles = lines.map((line, index): MemoryLineRole => {
+        if (ANY_SECTION_HEADING.test(line.trim())) {
+            inOwner = ownerSection && OWNER_HEADING.test(line.trim())
+            return index === ownerAt || inOwner ? 'owner' : 'other'
+        }
+        if (inOwner) return line.trim() === '' ? 'other' : 'owner'
+        if (factText(line) === null) return 'other'
+        if (isBotLine(line) || ownerSection || undatedAreBots) return 'bot'
+        return 'owner'
+    })
+    return { roles, ownerSection }
+}
+
+/** Whether MEMORY.md has an owner section. */
+export function hasOwnerSection(memory: string): boolean {
+    return memoryLineRoles(splitLines(memory).lines).ownerSection
 }
 
 /** Lines of MEMORY.md that hold something (not blank). */
@@ -261,10 +319,28 @@ function stringList(value: unknown, field: string): string[] | string {
 /** The draft as written (`{ keep, merge, retire, add }`), or why it can't be read. */
 export function readBotTidyDraft(value: unknown): { ok: true; draft: BotTidyDraft } | { ok: false; refusal: BotTidyRefusal } {
     const bad = (message: string) => ({ ok: false as const, refusal: { code: 'bad_draft' as const, message } })
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return bad('The draft is a JSON object { keep, merge, retire, add }.')
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return bad('The draft is a JSON object { keep, merge, retire, add, date, owner }.')
     const raw = value as Record<string, unknown>
-    const extra = Object.keys(raw).filter((key) => !['keep', 'merge', 'retire', 'add'].includes(key))
-    if (extra.length > 0) return bad(`The draft has fields it should not: ${extra.join(', ')} (only keep, merge, retire, add).`)
+    const extra = Object.keys(raw).filter((key) => !['keep', 'merge', 'retire', 'add', 'date', 'owner'].includes(key))
+    if (extra.length > 0) return bad(`The draft has fields it should not: ${extra.join(', ')} (only keep, merge, retire, add, date, owner).`)
+    const owner = stringList(raw.owner, 'owner')
+    if (typeof owner === 'string') return bad(owner)
+    const date: BotTidyDate[] = []
+    if (raw.date !== undefined) {
+        if (!Array.isArray(raw.date)) return bad('date must be a list of { from: "line", into: "YYYY-MM-DD line" }')
+        if (raw.date.length > BOT_TIDY_LIST_MAX) return bad(`date has more than ${BOT_TIDY_LIST_MAX} entries`)
+        for (const entry of raw.date) {
+            const e = entry as { from?: unknown; into?: unknown } | null
+            if (typeof e !== 'object' || e === null || Array.isArray(e)) return bad('date must be a list of { from: "line", into: "YYYY-MM-DD line" }')
+            const extraKeys = Object.keys(e).filter((key) => key !== 'from' && key !== 'into')
+            if (extraKeys.length > 0) return bad(`a date entry has fields it should not: ${extraKeys.join(', ')} (only from, into).`)
+            for (const field of ['from', 'into'] as const) {
+                const v = e[field]
+                if (typeof v !== 'string' || !v.trim() || /[\r\n]/.test(v) || v.length > BOT_TIDY_LINE_MAX) return bad(`date.${field} is one line of at most ${BOT_TIDY_LINE_MAX} characters`)
+            }
+            date.push({ from: e.from as string, into: e.into as string })
+        }
+    }
     const keep = stringList(raw.keep, 'keep')
     if (typeof keep === 'string') return bad(keep)
     const retire = stringList(raw.retire, 'retire')
@@ -288,7 +364,7 @@ export function readBotTidyDraft(value: unknown): { ok: true; draft: BotTidyDraf
             merge.push({ from, into: g.into })
         }
     }
-    return { ok: true, draft: { keep, merge, retire, add } }
+    return { ok: true, draft: { keep, merge, retire, add, date, owner } }
 }
 
 // ---------------------------------------------------------------------------
@@ -315,18 +391,42 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
     if (lineEnds(memory).size > 1) {
         return refuse('mixed_eol', 'MEMORY.md mixes line ends (CRLF, LF, CR) — a tidy-up would change lines it does not touch. Make them one kind by hand.')
     }
-    const draftLines = [...draft.keep, ...draft.retire, ...draft.merge.flatMap((group) => [...group.from, group.into]), ...draft.add]
+    const draftLines = [
+        ...draft.keep,
+        ...draft.retire,
+        ...draft.merge.flatMap((group) => [...group.from, group.into]),
+        ...draft.add,
+        ...draft.date.flatMap((entry) => [entry.from, entry.into]),
+        ...draft.owner
+    ]
     const secret = draftLines.filter((line) => options.looksSecret?.(line))
     if (secret.length > 0) {
         return refuse('secret', 'A line in the draft looks like a key, a password or a token. A secret-looking line in MEMORY.md is left for your owner to remove by hand; never write one.', secret)
     }
     const { lines, eol, trailing } = splitLines(memory)
+    const sectioned = memoryLineRoles(lines).ownerSection
+    if (!options.moveAllowed && (draft.owner.length > 0 || (!sectioned && draft.date.length > 0))) {
+        return refuse(
+            'move_not_allowed',
+            sectioned
+                ? 'A tidy-up does not move lines into the owner section — your owner does that. Leave "owner" out.'
+                : "MEMORY.md has no owner section yet, so its lines without a date are your owner's — leave \"date\" and \"owner\" out. Your owner moves them once."
+        )
+    }
+    const migrating = draft.date.length + draft.owner.length > 0 && !sectioned
+    const { roles, ownerSection } = memoryLineRoles(lines, migrating)
     const botKeys = new Set<string>()
     const personKeys = new Set<string>()
-    for (const line of lines) {
+    const ownerBefore = new Set<string>()
+    for (const [index, line] of lines.entries()) {
         if (line.trim() === '') continue
-        if (isBotLine(line)) botKeys.add(lineKey(line))
-        else personKeys.add(lineKey(line))
+        const key = lineKey(line)
+        if (roles[index] !== 'bot') {
+            personKeys.add(key)
+            continue
+        }
+        botKeys.add(key)
+        if (migrating && !isBotLine(line)) ownerBefore.add(key)
     }
 
     const handled = new Map<string, string>()
@@ -334,9 +434,18 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
         const key = lineKey(line)
         if (!botKeys.has(key)) {
             if (personKeys.has(key)) {
-                return mayBePerson ? null : refuse('person_line', `"${line}" has no date — it is your owner's line and stays as it is. Leave it out of ${how}.`, [line])
+                if (mayBePerson) return null
+                const whose = ownerSection ? 'is in the owner section' : 'has no date'
+                return refuse('person_line', `"${line}" ${whose} — it is your owner's line and stays as it is. Leave it out of ${how}.`, [line])
             }
             return refuse('not_in_memory', `"${line}" is not a line of MEMORY.md — copy lines word for word.`, [line])
+        }
+        if (ownerBefore.has(key) && how !== 'date' && how !== 'owner') {
+            return refuse(
+                'undated_left',
+                `"${line}" has no date and MEMORY.md has no owner section yet — date it (date) or move it to the owner section (owner); when unsure, owner.`,
+                [line]
+            )
         }
         if (handled.has(key)) return refuse('twice', `"${line}" is in ${handled.get(key)} and ${how} — each line goes in exactly one.`, [line])
         handled.set(key, how)
@@ -350,6 +459,24 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
     for (const line of draft.retire) {
         const problem = take(line, 'retire', false)
         if (problem) return problem
+    }
+    for (const line of draft.owner) {
+        const problem = take(line, 'owner', false)
+        if (problem) return problem
+    }
+    const datedInto = new Map<string, { date: string; note: string }>()
+    for (const entry of draft.date) {
+        const problem = take(entry.from, 'date', false)
+        if (problem) return problem
+        const fromKey = lineKey(entry.from)
+        if (datedFact(fromKey)) return refuse('bad_date', `"${entry.from}" already starts with a date — keep it instead.`, [entry.from])
+        const intoKey = lineKey(entry.into)
+        const fact = datedFact(intoKey)
+        const note = fact && fact.rest.startsWith(fromKey) ? fact.rest.slice(fromKey.length) : null
+        if (!fact || note === null || (note !== '' && !DATE_NOTE.test(note))) {
+            return refuse('bad_date', `date.into "${entry.into}" must be a real date (YYYY-MM-DD), then the same words as the line, then at most a short note in parentheses.`, [entry.into])
+        }
+        datedInto.set(fromKey, { date: fact.date, note })
     }
     const mergeOf = new Map<string, number>()
     const intoLines: string[] = []
@@ -366,7 +493,8 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
 
     const unhandled = [...botKeys].filter((key) => !handled.has(key))
     if (unhandled.length > 0) {
-        return refuse('unhandled', `${unhandled.length} dated line(s) are in none of keep, merge or retire — every dated line goes in exactly one.`, unhandled)
+        const where = migrating ? 'keep, merge, retire, date or owner' : ownerSection ? 'keep, merge, retire, date or owner' : 'keep, merge or retire'
+        return refuse('unhandled', `${unhandled.length} line(s) of yours are in none of ${where} — each goes in exactly one.`, unhandled)
     }
 
     const addLines: string[] = []
@@ -400,10 +528,11 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
     const allowed = botTidyRemovable(facts)
     const retired: string[] = []
     const mergedAway: string[] = []
-    const out: string[] = []
+    const owned: string[] = []
+    let out: string[] = []
     const placedMerge = new Set<number>()
-    for (const line of lines) {
-        if (!isBotLine(line)) {
+    for (const [index, line] of lines.entries()) {
+        if (roles[index] !== 'bot') {
             out.push(line)
             continue
         }
@@ -411,6 +540,12 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
         const how = handled.get(key)
         if (how === 'keep') out.push(line)
         else if (how === 'retire') retired.push(line.trimEnd())
+        else if (how === 'owner') owned.push(line.trimEnd())
+        else if (how === 'date') {
+            const [, bullet, text] = FACT_LINE.exec(line.trimEnd())!
+            const { date, note } = datedInto.get(key)!
+            out.push(`${bullet}${date} ${text.trim()}${note}`)
+        }
         else {
             const group = mergeOf.get(key)!
             mergedAway.push(line.trimEnd())
@@ -427,9 +562,11 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
             `The draft takes out ${linesGone} of ${facts} lines; at most ${allowed} in one tidy-up (a fifth, or down to ${BOT_TIDY_TARGET_LINES}).`
         )
     }
+    if (owned.length > 0) out = withOwnerLines(out, owned, /[\uac00-\ud7a3]/.test(memory))
 
     if (addLines.length > 0) {
-        const first = out.findIndex((line) => isBotLine(line))
+        const outRoles = memoryLineRoles(out).roles
+        const first = outRoles.findIndex((role, index) => role === 'bot' && isBotLine(out[index]))
         const afterLastText = out.reduce((at, line, index) => (line.trim() !== '' ? index + 1 : at), 0)
         out.splice(first >= 0 ? first : afterLastText, 0, ...addLines)
     }
@@ -452,9 +589,35 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
             retired,
             mergedAway,
             added: fresh,
+            dated: datedInto.size,
+            owned: owned.length,
             warnings
         }
     }
+}
+
+/**
+ * Puts lines at the end of the owner section. Without one it is made under the title and closed with a notes heading,
+ * so lines written below it later are not taken for the owner's.
+ */
+function withOwnerLines(out: string[], owned: string[], korean: boolean): string[] {
+    const ownerAt = out.findIndex((line) => OWNER_HEADING.test(line.trim()))
+    if (ownerAt >= 0) {
+        let end = out.length
+        for (let index = ownerAt + 1; index < out.length; index++) {
+            if (ANY_SECTION_HEADING.test(out[index].trim())) {
+                end = index
+                break
+            }
+        }
+        while (end > ownerAt + 1 && out[end - 1].trim() === '') end--
+        return [...out.slice(0, end), ...owned, ...out.slice(end)]
+    }
+    const titled = out.length > 0 && /^#\s/.test(out[0].trim())
+    const at = titled ? 1 : 0
+    const section = ['', `## ${korean ? '주인' : 'Owner'}`, ...owned, '', `## ${korean ? '기억' : 'Notes'}`]
+    if (!titled) section.shift()
+    return [...out.slice(0, at), ...section, ...out.slice(at)]
 }
 
 /**
@@ -481,25 +644,38 @@ export function botTidyRemovable(facts: number): number {
 export const BOT_TIDY_REFUSAL_SHOWN = 400
 
 /** The numbers a tidy run tells the bot: list lines, dated lines (the bot's), and how many may go this time. */
-export function botTidyLimits(memory: string): { facts: number; dated: number; removable: number } {
+export function botTidyLimits(memory: string): { facts: number; dated: number; removable: number; ownerSection: boolean; undated: number } {
     const { lines } = splitLines(memory)
+    const { roles, ownerSection } = memoryLineRoles(lines)
     const facts = lines.filter((line) => factText(line) !== null).length
-    const dated = lines.filter((line) => isBotLine(line)).length
-    return { facts, dated, removable: Math.min(dated, botTidyRemovable(facts)) }
+    const mine = lines.filter((_, index) => roles[index] === 'bot')
+    const dated = mine.filter((line) => isBotLine(line)).length
+    return { facts, dated, removable: Math.min(mine.length, botTidyRemovable(facts)), ownerSection, undated: mine.length - dated }
 }
 
+/** BOT_TIDY_PROMPT's sentence on whose lines are whose, for a MEMORY.md without an owner section. */
+const LEGACY_OWNER_RULE =
+    "Every line that starts with a date goes in exactly one of keep, merge.from or retire; lines without a date are your owner's — leave them out, they stay."
+const SECTION_OWNER_RULE =
+    'Lines under the "## 주인" (or "## Owner") heading are your owner\'s — leave them out, they stay. Every other list line goes in exactly one of ' +
+    'keep, merge.from, retire or date; to give a line without a date its date where it stands, put {"from": "the line", "into": "YYYY-MM-DD the same words"} ' +
+    'in "date" (end it with a short note in parentheses when the date is a guess).'
+
 /**
- * BOT_TIDY_PROMPT with what the bot cannot see on its own: this run's limit, and why the last draft was refused — a
- * bot that is not told writes the same refused draft every night. Still one line.
+ * BOT_TIDY_PROMPT with what the bot cannot see on its own: whose lines are whose, this run's limit, and why the last
+ * draft was refused — a bot that is not told writes the same refused draft every night. Still one line.
  */
 export function botTidyPrompt(memory: string, lastRefusal?: { code: string; message: string } | null): string {
-    const { facts, dated, removable } = botTidyLimits(memory)
+    const { facts, dated, removable, ownerSection, undated } = botTidyLimits(memory)
     const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+    const request = ownerSection ? BOT_TIDY_PROMPT.replace(LEGACY_OWNER_RULE, SECTION_OWNER_RULE) : BOT_TIDY_PROMPT
     const parts = [
-        BOT_TIDY_PROMPT,
-        `This time: MEMORY.md has ${facts} list lines, ${dated} with a date — take out at most ${removable} (retire + merge.from − one per merge); leave the rest for the next tidy-up.`,
+        request,
+        `This time: MEMORY.md has ${facts} list lines, ${dated} of yours with a date — take out at most ${removable} (retire + merge.from − one per merge); leave the rest for the next tidy-up.`,
         'Before you retire an open task or a deadline, make sure it is a checklist item, or it is lost.',
-        'New lines you write in MEMORY.md start with YYYY-MM-DD — a line without a date is never tidied.'
+        ownerSection
+            ? `New lines you write in MEMORY.md start with YYYY-MM-DD.${undated > 0 ? ` ${undated} of your lines have no date — date them.` : ''}`
+            : 'New lines you write in MEMORY.md start with YYYY-MM-DD — a line without a date is never tidied.'
     ]
     if (lastRefusal) parts.push(`The last draft was refused (${oneLine(lastRefusal.code)}): ${oneLine(lastRefusal.message).slice(0, BOT_TIDY_REFUSAL_SHOWN)}`)
     return parts.join(' ')

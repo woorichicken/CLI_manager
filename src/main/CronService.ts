@@ -384,7 +384,7 @@ export class CronService {
                         const r = await tidy.apply(bot, { expect: print, proceed: () => this.tidyWanted(wait) })
                         return {
                             status: 'started',
-                            note: `tidied: ${r.linesBefore} → ${r.linesAfter} lines (kept ${r.kept} · merged ${r.merged.lines} · retired ${r.retired.length} · added ${r.added.length})`
+                            note: `tidied: ${r.linesBefore} → ${r.linesAfter} lines (kept ${r.kept} · merged ${r.merged.lines} · retired ${r.retired.length} · added ${r.added.length}${r.dated ? ` · dated ${r.dated}` : ''}${r.owned ? ` · to owner ${r.owned}` : ''})`
                         }
                     } catch (error) {
                         const code = (error as { code?: unknown }).code
