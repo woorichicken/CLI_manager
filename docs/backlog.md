@@ -11,7 +11,10 @@ last-reviewed: 2026-09-30
 Work that was **seen in this repository**, with evidence, and deliberately left undone. Not a
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
-Any session may append to `## Open`
+Any session may append to `## Open` without running a curation skill.
+
+## Open
+
 ### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
 
 - **Discovered**: 맥미니(macmini-1)에 Remote hosts 「June」(`macmini-june`, runsCliManager)을 넣은 뒤 June 데몬의 셸 넷 중 하나(`event` — June 자기 세션)만 맥미니 사이드바 「June」 폴더에 떴다. 나머지 셋(리디자인 팀장 · CLI 피드백 june · 스탠드업 이름표 목업)은 다른 맥(맥북)이 연 세션이라 June 에서 「From other Macs」에 있고, 맥미니엔 안 보인다. 사람: 「가능하면 작업하던 거 전부 보였으면 좋겠는데 일단 백로그로」.
@@ -27,9 +30,17 @@ Any session may append to `## Open`
 - **Evidence**: 그 셸들은 호스트 앱 자기 세션(`remote.runsIn: cli-manager`, 0024 조각 3b `HostSessions`)이고 cwd 가 그 맥의 워크트리 폴더다. 호스트 앱이 워크트리를 발견해 워크스페이스를 만들 때 기본 세션 「Main」을 같이 연다 — `src/main/index.ts:1869`(워크트리 스캔) · `:2916`(워크트리 만들기) · `:2747`(add-workspace) · `:1720`(Home). 그 맥 쪽에서 셸을 아무도 안 써도, 3b 가 호스트 자기 pty 를 전부 이 맥 사이드바에 같은 id 로 띄우고 관계가 없으니 Tree 의 「Not in a tree」에 쌓인다.
 - **Why deferred**: 고칠 곳이 둘로 갈린다 — (a) 워크트리 발견·API 등록 때 기본 「Main」 셸을 만들지 않기(사람이 그 폴더를 열 때만), (b) 3b 가 띄우는 호스트 세션을 거르기(빈 셸·한 번도 입력 없는 셸은 안 띄움, 또는 호스트 폴더 아래 접기). 어느 쪽이 맞는지는 사람이 그 맥 앱에서 직접 쓰는 방식에 달렸다.
 - **Trigger**: 다음에 사이드바에 원격 「Main」 셸이 다시 5개 넘게 보일 때, 또는 0024 3b 를 다시 만질 때.
- without running a curation skill.
+- **2026-12-20 june 재실측**: june 앱이 12:37:12 에 시작하며 `syncWorktreeWorkspaces`(App.tsx 시작 1회)가 그 순간 있던 워크트리 6개를 「Main」 셸과 함께 가져왔다(config createdAt 6개 모두 12:37). API 로 연 워크트리(부모 없음)는 셸이 안 생긴다. 시험·CI 는 무관 — `CLIMANGER_TEST_USERDATA` 로 userData·pty 데몬 소켓이 따로다. 워크트리 폴더를 지운 뒤에도 셸은 다음 시작 전까지 남는다. (a) 는 #429 가 고친다 — 가져온 워크트리는 셸 없이 둔다. (b) 는 남았다.
 
-## Open
+### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
+
+- 관찰 — june 에서 T102·T296·T3·T400·T409·T58 이 실패하고 T234 는 간헐(위 T234 항목). 같은 판이 맥북에서는 통과했다. 1.55.0 은 `--skip-tests` 로 빌드했다.
+- 트리거 — 다음 릴리즈를 june 에서 시험까지 돌려 낼 때. 한 개씩 june·맥북에서 같은 판으로 돌려 환경 차이(화면 크기·폰트·셸 PATH·pnpm 9)인지 제품 결함인지부터 가른다.
+
+### pnpm 심이 둘 겹치면 서로 exec 해 멈춘다 (2026-12-19 실측)
+
+- 관찰 — june 릴리즈 빌드가 1h17m 멈췄다. `~/.local/bin/pnpm`(remote-job-runner pnpm-shim)은 PATH 를 훑어 진짜 pnpm 을 찾는데, PATH 앞에 둔 다른 심을 다시 찾아 둘이 서로를 부른다. 지금은 `/tmp/clim-pnpm-shim/pnpm` 이 자기 폴더를 PATH 에서 빼서 피한다(운영 문서 「Releasing from june」).
+- 트리거 — remote-job-runner `pnpm-shim.sh` 를 다시 만질 때. 고칠 곳은 그 스크립트가 자기·다른 심을 건너뛰는 것(실행 파일이 심이면 다음 후보로) — 스킬 저장소 쪽이다.
 
 ### T234 「a Map tab in front keeps the Chat keys」가 origin/main 에서도 흔들린다
 
