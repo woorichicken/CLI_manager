@@ -765,7 +765,9 @@ export class TerminalMirror {
      * is history.
      */
     showsAwaitingInput(id: string): boolean {
-        return showsQuestion(questionRegion(this.screen(id)))
+        const lines = this.screen(id)
+        const region = questionRegion(lines)
+        return showsQuestion(region) || codexQuestion(lines, region) !== null
     }
 
     /**
@@ -791,13 +793,7 @@ export class TerminalMirror {
             const retry = screenRetry(lines)
             return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
         }
-        // Codex request_user_input ends in “esc to interrupt”, like a running turn. A live
-        // answerable card proves the previous input was taken. The footer alone does not.
-        if (!asked && /esc to interrupt\s*$/i.test(region.at(-1) ?? '')) {
-            const menu = readPrompt(under, 'codex')
-            if (menu?.answerable && menu.kind === 'question') return { busy: false, question: menu.question }
-        }
-        return { busy: false, question: asked ? questionLine(region) : null }
+        return { busy: false, question: asked ? questionLine(region) : codexQuestion(under, region) }
     }
 
     /**
@@ -984,6 +980,14 @@ function linesUnderInputBox(screen: string[]): string[] {
 /** The bottom non-blank lines of the screen, where an open question sits. */
 function questionRegion(screen: string[]): string[] {
     return screen.filter((line) => line.trim() !== '').slice(-QUESTION_REGION_LINES)
+}
+
+// Codex request_user_input ends in “esc to interrupt”, like a running turn. Only a live
+// answerable card counts for both Chat and the API. Avoid parsing ordinary screens.
+function codexQuestion(lines: string[], region: string[]): string | null {
+    if (!/esc to interrupt\s*$/i.test(region.at(-1) ?? '')) return null
+    const menu = readPrompt(lines, 'codex')
+    return menu?.answerable && menu.kind === 'question' ? menu.question : null
 }
 
 function showsQuestion(region: string[]): boolean {

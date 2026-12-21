@@ -199,6 +199,21 @@ test('T501 a live Codex request_user_input confirms progress, a quoted prompt do
     expect(mirror.screenStatus('s1').question).toBeNull()
 })
 
+test('T501 Control API detects live Codex questions without hooks, including the next page', async () => {
+    const { mirror, show } = await mirrorShowing([])
+    for (const name of ['q1', 'q2', 'single']) {
+        const card = prompts(`codex-0.166-question-${name}.txt`)
+        await show(card)
+        expect(mirror.showsAwaitingInput('s1'), name).toBe(true)
+        await show([...card, ...codexBox])
+        expect(mirror.showsAwaitingInput('s1'), name).toBe(false)
+    }
+    await show(prompts('codex-0.166-question-answered.txt'))
+    expect(mirror.showsAwaitingInput('s1')).toBe(false)
+    await show(['tab to add notes | enter to submit all | esc to interrupt'])
+    expect(mirror.showsAwaitingInput('s1')).toBe(false)
+})
+
 test.describe('T501 a question on screen is no work, whatever its words above say', () => {
     test('Claude\'s first-run menus ask (theme, login method — 2.1.351)', async () => {
         for (const name of ['claude-2.1.351-login-method.txt', 'claude-2.1.351-theme-picker.txt']) {
