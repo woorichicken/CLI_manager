@@ -513,9 +513,10 @@ shown read-only), running on another machine when this Mac is off.
 
 ### Conditional run of a bot prompt
 
-First check `GET /v1/health` on the target server. If `features` is missing or does not include
-`"cron-run-expect"`, **skip this cycle**. Do not send `expect` or fall back to an unconditional run.
-Older servers may ignore the request body and run the job anyway.
+Send `expect` only if `GET /v1/health` lists `"cron-run-expect"` in `features`. Older servers may
+ignore the body and run the job. Without that flag, skip this cycle if protection is required.
+Clients already running unconditionally (e.g. resume timers) may continue if they log the run as
+unprotected. **Never retry unconditionally after `409 cron_changed`.**
 
 Use the exact job **id** in `POST /v1/crons/:cron/run`. A name, prefix or unknown id at receipt returns
 `404 cron_not_found`. Copy the job's `updatedAt` (milliseconds),
