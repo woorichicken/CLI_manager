@@ -1,9 +1,11 @@
-import { spawn } from 'child_process'
+import { spawn, type ChildProcessByStdio } from 'child_process'
+import type { Readable, Writable } from 'stream'
 import { createHash, randomBytes } from 'crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { shQuote } from '../shared/remoteSession'
-import type { RemoteFileResult } from '../shared/conversation'
+import type { AttachResult, RemoteFileResult } from '../shared/conversation'
+import { MAX_ATTACH_BYTES } from '../shared/conversation'
 import { isProtectedPath } from './phone/phoneFileAccess'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import { resolveChatPath } from '../renderer/src/components/ChatView/chatLib'
@@ -87,13 +89,33 @@ export class RemoteFiles {
         return { status: 'ok', path: local, hostPath: real, host: session.host }
     }
 
+    /**
+     * A file the person attached in a remote session's chat, written on the host (`~/.climanager/chat-attachments/<day>/`,
+     * 0700 folder, 0600 file) so the agent there can read the `@path` the message names. The stored name is ASCII
+     * (as saveChatAttachment's): the agent's mention ends at a space and macOS hands Korean names in NFD.
+     */
+    async upload(sessionId: string, name: string, bytes: Uint8Array): Promise<AttachResult> {
+        const session = this.deps.session(sessionId)
+        if (!session) return { status: 'rejected', reason: 'unreadable', message: 'This is not a session on another machine.' }
+        if (bytes.byteLength > MAX_ATTACH_BYTES) {
+            return { status: 'rejected', reason: 'too_large', message: `Files are limited to ${MAX_ATTACH_BYTES / 1024 / 1024} MB.` }
+        }
+        const sentinel = `CLIM-RU-${randomBytes(6).toString('hex')}`
+        const answer = await this.ssh(session.host, uploadScript(attachmentFileName(name), sentinel, bytes.byteLength), 64 * 1024, COPY_TIMEOUT_MS, bytes)
+        const lines = answer && afterSentinel(answer, sentinel)?.toString('utf-8').split('\n')
+        if (!lines || lines[0] !== 'ok' || !lines[1]?.startsWith('/')) {
+            return { status: 'rejected', reason: 'unreadable', message: `Could not copy the file to ${session.host}.` }
+        }
+        return { status: 'attached', path: lines[1] }
+    }
+
     /** A closed session's copies go with it. */
     forget(sessionId: string): void {
         if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return
         rmSync(join(this.deps.dir, sessionId), { recursive: true, force: true })
     }
 
-    private ssh(host: string, script: string, maxBytes: number, timeoutMs: number): Promise<Buffer | null> {
+    private ssh(host: string, script: string, maxBytes: number, timeoutMs: number, input?: Uint8Array): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
@@ -106,7 +128,11 @@ export class RemoteFiles {
                 '-o', 'ControlPersist=120',
                 host,
                 remoteSyncCommand(script)
-            ], { stdio: ['ignore', 'pipe', 'ignore'] })
+            ], { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'] }) as ChildProcessByStdio<Writable | null, Readable, null>
+            if (input && child.stdin) {
+                child.stdin.on('error', () => undefined)
+                child.stdin.end(Buffer.from(input.buffer, input.byteOffset, input.byteLength))
+            }
             const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
@@ -130,6 +156,30 @@ export class RemoteFiles {
 
 function refuse(reason: Extract<RemoteFileResult, { status: 'refused' }>['reason'], message: string): RemoteFileResult {
     return { status: 'refused', reason, message }
+}
+
+const SAFE_EXTENSION = /^[a-z0-9]{1,8}$/
+
+function attachmentFileName(name: string): string {
+    const extension = name.normalize('NFC').split('.').pop()?.toLowerCase() ?? ''
+    return `${Date.now()}-${randomBytes(4).toString('hex')}${SAFE_EXTENSION.test(extension) && extension !== name.toLowerCase() ? `.${extension}` : ''}`
+}
+
+/**
+ * Writes stdin to a new file under the host's attachments folder and answers its absolute path. A login profile that
+ * reads stdin takes bytes before `cat` sees them, so a file of another size is removed and refused.
+ */
+function uploadScript(fileName: string, sentinel: string, size: number): string {
+    return [
+        'umask 077',
+        `d="$HOME/.climanager/chat-attachments/$(date +%Y-%m-%d)"`,
+        'mkdir -p "$d" || exit 3',
+        `f="$d/"${shQuote(fileName)}`,
+        'cat > "$f" || { rm -f "$f"; exit 4; }',
+        `[ "$(wc -c < "$f" | tr -d ' ')" = ${size} ] || { rm -f "$f"; exit 5; }`,
+        `printf '%s\\n' ${shQuote(sentinel)}`,
+        `printf 'ok\\n%s\\n' "$f"`
+    ].join('\n')
 }
 
 /** What the login profile printed comes before the sentinel line; the answer is after it. */

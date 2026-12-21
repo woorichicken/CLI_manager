@@ -375,6 +375,7 @@ declare global {
             cancelQueuedChat: (sessionId: string) => Promise<void>
             placeChatDraftInTerminal: (sessionId: string, text: string) => Promise<DraftToTerminalResult>
             fetchRemoteChatFile: (sessionId: string, path: string) => Promise<import('../shared/conversation').RemoteFileResult>
+            uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array) => Promise<AttachResult>
             takeTerminalDraft: (sessionId: string, returned?: string) => Promise<DraftFromTerminalResult>
             discardQueuedChat: (sessionId: string, id: string) => Promise<boolean>
             sendQueuedChatNow: (sessionId: string, id: string) => Promise<ChatSendResult>

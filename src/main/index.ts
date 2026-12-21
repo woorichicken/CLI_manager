@@ -5243,6 +5243,13 @@ app.whenReady().then(async () => {
             ? remoteFiles.fetch(sessionId, filePath)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
+    // a file attached in a remote session's chat is written on the host, where its agent reads it
+    ipcMain.handle('chat-upload-remote-attachment', (_e, sessionId: unknown, name: unknown, bytes: unknown) => {
+        const data = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null
+        return typeof sessionId === 'string' && data
+            ? remoteFiles.upload(sessionId, typeof name === 'string' ? name : 'pasted', data)
+            : { status: 'rejected', reason: 'unreadable', message: 'The file could not be read.' }
+    })
     ipcMain.handle('chat-draft-to-terminal', (_e, sessionId: unknown, text: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
             ? conversationService.placeDraftInTerminal(sessionId, text)

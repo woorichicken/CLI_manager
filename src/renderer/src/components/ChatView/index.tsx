@@ -162,8 +162,8 @@ let forkSequence = 0
 
 /**
  * A remote session's chat (decision 0018): the agent and its files are on the host. What would act on
- * this Mac is taken away — Reply in thread (a resume here), attachments (a file here the host cannot
- * read), `@` files (this Mac's folder) — reading, sending, Stop and question cards stay.
+ * this Mac is taken away — Reply in thread (a resume here), `@` files (this Mac's folder) — reading, sending,
+ * Stop and question cards stay. An attached file is copied to the host first, where its agent reads it.
  */
 function remoteTransport(base: ChatTransport, host: string): ChatTransport {
     const wrapped = Object.create(base) as ChatTransport
@@ -171,7 +171,10 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
         fork: undefined,
         getThreads: undefined,
         subscribeThreads: undefined,
-        attachFile: async () => ({ status: 'rejected' as const, reason: 'unreadable' as const, message: `Attachments are saved on this Mac, where the agent on ${host} cannot read them.` }),
+        attachFile: (sessionId: string, file: File) =>
+            base.uploadRemoteAttachment
+                ? base.uploadRemoteAttachment(sessionId, file)
+                : Promise.resolve({ status: 'rejected' as const, reason: 'unreadable' as const, message: `Attachments are saved on this Mac, where the agent on ${host} cannot read them.` }),
         searchFiles: async () => [],
         // a path in a remote chat is the host's: no Finder or editor here (the right-click menu keeps Copy)
         revealPath: undefined,
