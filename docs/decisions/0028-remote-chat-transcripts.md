@@ -1,0 +1,54 @@
+---
+description: When finding a remote Chat conversation, copying a Codex or agy log, or reading OpenCode on another host
+authority: How a terminal on a host selects one conversation and what its Chat may copy
+status: active
+owner: maintainer
+last-reviewed: 2026-12-21
+---
+
+# 0028. Copy one conversation from the host
+
+## Context
+
+[0018](0018-remote-sessions-over-ssh-and-tmux.md) used Claude's PID registry.
+Codex can hold several rollouts open in one process, including its subagents.
+An agy lock can outlive the process. OpenCode keeps unrelated projects in one
+SQLite database, and a running answer may change in place in the WAL.
+
+## Decision
+
+Keep one SSH request per connected host. Start at the active tmux pane PID or the
+[host daemon](0024-host-keeps-serving-what-runs-on-it.md) shell PID. Walk its
+children in breadth-first order, staying in the foreground group when known.
+Use Claude's registry, a Codex process's open
+rollout with matching interactive session metadata, or an agy process's single
+open presence lock. Never pick the newest file in a shared directory.
+
+For OpenCode, match the terminal title and process directory to one top-level
+session. Without a title use an explicit session argument. Ambiguity leaves
+Chat unbound. Read that session in one read-only transaction on the host.
+Apply undo and order the messages and parts there. Send a bounded JSON snapshot
+when its rows change. The receiving Mac uses the same v1 and v2 turn adapters
+as local Chat. Copying the database would disclose other conversations and
+copying its main file alone could omit the latest committed rows.
+
+The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <count> [version]`
+and carries exactly `count` bytes. The version is a file inode for logs and a
+signature of row counts, update times and undo state for OpenCode. JSONL logs
+travel in 4 MiB chunks. OpenCode snapshots are limited to 10,000 rows and 64 MiB.
+Changing agent, conversation or rollout file starts a fresh copy. The reader
+uses the terminal's own copy even if a local conversation has the same ID.
+Keep the link under `remote.conversation` so local resume stays off.
+
+## Consequences
+
+The additional probes need Python 3.6+ and open-file information (`lsof` or Linux `/proc`) on the host.
+Claude retains its shell script on hosts without Python. OpenCode costs a
+session-sized transfer on change. A split Codex rollout shows the active
+segment only. A history pointer in a host file must never load this Mac's files.
+
+## Reversal
+
+Use a host service if it can supply authoritative process-to-session links
+and bounded per-session updates for both tmux and daemon terminals, or if
+measurements show that copying an active session delays other terminals.

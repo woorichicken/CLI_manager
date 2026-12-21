@@ -786,7 +786,7 @@ export class ControlApiService {
         return {
             session: this.describe(workspace, session),
             agent: snapshot.agent,
-            conversationId: session.cliSessionId ?? '',
+            conversationId: session.remote?.conversation?.id ?? session.cliSessionId ?? '',
             total: snapshot.totalTurns,
             truncated: snapshot.truncated,
             working: snapshot.working,

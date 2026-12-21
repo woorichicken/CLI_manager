@@ -1287,7 +1287,7 @@ export class ConversationService {
         if (!info?.cliSessionId || agentOf(info) !== 'claude') return empty
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
-        const files = this.deps.reader.locate('claude', info.cliSessionId, info.cwd)
+        const files = this.deps.reader.locate('claude', info.cliSessionId, info.cwd, sessionId)
         this.dropIfIdle(sessionId, entry)
         // the session's own file holds its subagents' folder; an older file of the thread does not
         const parentPath = files.find((file) => file.endsWith(`${info.cliSessionId}.jsonl`)) ?? files[files.length - 1]

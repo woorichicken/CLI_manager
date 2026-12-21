@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from 'fs'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, statSync } from 'fs'
 import { open as openFile } from 'fs/promises'
 import { join } from 'path'
 import type { ChatAgent, ConversationMeta, ConversationTurn } from '../shared/conversation'
@@ -9,8 +9,8 @@ import { createClaudeTranscriptParser } from './transcript/claudeTranscript'
 import { createCodexTranscriptParser } from './transcript/codexTranscript'
 import { AGY_OUTPUT_REF, createAgyTranscriptParser, agyResultText } from './transcript/agyTranscript'
 import type { TranscriptParser } from './transcript/records'
-import { opencodeMeta, opencodeTurns } from './transcript/opencodeTranscript'
-import { hasSession as opencodeHasSession, image as opencodeImage, readSession as readOpencodeSession, toolOutput as opencodeToolOutput } from './transcript/opencodeStore'
+import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_TOOL_REF, opencodeImages, opencodeMeta, opencodeToolText, opencodeTurns, type OpencodeMessage } from './transcript/opencodeTranscript'
+import { MAX_SESSION_BYTES, MAX_SESSION_ROWS, hasSession as opencodeHasSession, image as opencodeImage, readSession as readOpencodeSession, toolOutput as opencodeToolOutput } from './transcript/opencodeStore'
 import { claudeForks, followClaudeBranch, newClaudeBranch, type ClaudeBranch } from './transcript/claudeBranch'
 
 /**
@@ -67,11 +67,7 @@ export interface TranscriptReaderDeps {
     findChunkBytes?: number
     /** Tests set 0 so a new Codex rollout is looked for on every read; the app uses RELOCATE_MS. */
     relocateMs?: number
-    /**
-     * A Claude conversation whose transcript is a copy on this Mac rather than in the config folder —
-     * a remote session's (RemoteTranscripts, decision 0018 ②). Undefined: look in the folder as usual.
-     */
-    pinnedFile?: (conversationId: string) => string | undefined
+    pinnedFile?: (conversationId: string, key?: string) => string | undefined
 }
 
 /** One file of a conversation, and how many of its bytes belong to it (a Codex cut); all when absent. */
@@ -132,10 +128,29 @@ const UUID_LIKE = /^[0-9A-Za-z-]{8,64}$/
 
 /** An OpenCode session as last read: its rows are rewritten in place, so it is read whole when its signature moves. */
 interface OpencodeState {
+    snapshot?: OpencodeMessage[]
     id: string
     signature: string
     turns: ConversationTurn[]
     meta: ConversationMeta | null
+}
+
+function readOpencodeCopy(file: string, id: string, known?: string) {
+    if (!existsSync(file)) return null
+    const stat = statSync(file)
+    if (!stat.size || stat.size > MAX_SESSION_BYTES) return null
+    const signature = `copy:${file}:${stat.ino}:${stat.mtimeMs}:${stat.size}`
+    if (signature === known) return { kind: 'unchanged' as const, signature }
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'))
+    if (!Array.isArray(snapshot) || snapshot[0] !== id || !Array.isArray(snapshot[1]) || snapshot[1].length > MAX_SESSION_ROWS) return null
+    const messages: OpencodeMessage[] = snapshot[1].map((row: unknown) => {
+        if (!Array.isArray(row) || typeof row[0] !== 'string') throw new Error('Invalid OpenCode message')
+        const [mid, data, blocks, kind, created] = row
+        const parts = Array.isArray(blocks) ? blocks.map(asRecord) : undefined
+        return kind === null ? { id: mid, data: asRecord(data), parts: parts ?? [] }
+            : adaptOpencodeV2Message(mid, kind, asRecord(data), created, parts)
+    })
+    return { kind: 'session' as const, signature, messages, end: messages.length }
 }
 
 export class TranscriptReader {
@@ -149,16 +164,18 @@ export class TranscriptReader {
     constructor(private readonly deps: TranscriptReaderDeps) {}
 
     /** The transcript files of a conversation, in order; [] when none is on disk. */
-    locate(agent: ChatAgent, id: string, cwd?: string): string[] {
+    locate(agent: ChatAgent, id: string, cwd?: string, key?: string): string[] {
+        const pinned = this.deps.pinnedFile?.(id, key)
+        if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
+        return this.localFiles(agent, id, cwd)
+    }
+
+    private localFiles(agent: ChatAgent, id: string, cwd?: string): string[] {
         if (agent === 'opencode') {
             const store = this.deps.opencodeStore?.() ?? null
             return store !== null && opencodeHasSession(store, id) ? [store] : []
         }
         if (!UUID_LIKE.test(id)) return []
-        if (agent === 'claude') {
-            const pinned = this.deps.pinnedFile?.(id)
-            if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
-        }
         const key = `${agent}:${id}`
         const cached = this.located.get(key)
         if (cached && cached.length > 0 && cached.every((file) => existsSync(file))) {
@@ -183,7 +200,7 @@ export class TranscriptReader {
         let state = this.states.get(key)
         let restarted = false
         if (!state || state.agent !== agent || state.id !== id) {
-            const segments = this.segments(agent, id, cwd)
+            const segments = this.segments(key, agent, id, cwd)
             if (segments.length === 0) {
                 this.states.delete(key)
                 return null
@@ -192,7 +209,7 @@ export class TranscriptReader {
             this.states.set(key, state)
         } else if (agent === 'codex' && Date.now() - state.locatedAt >= (this.deps.relocateMs ?? RELOCATE_MS)) {
             this.located.delete(`${agent}:${id}`)
-            const segments = this.segments(agent, id, cwd)
+            const segments = this.segments(key, agent, id, cwd)
             state.locatedAt = Date.now()
             const current = state.files
             const appended = segments.length >= current.length && current.every((cursor, i) => cursor.path === segments[i].path && cursor.end === segments[i].end)
@@ -214,7 +231,7 @@ export class TranscriptReader {
             // The file was replaced or cut (a rewrite, a /clear on another build): start over once.
             const code = (error as NodeJS.ErrnoException).code
             if (code !== 'SHRUNK') throw error
-            const segments = this.segments(agent, id, cwd)
+            const segments = this.segments(key, agent, id, cwd)
             if (segments.length === 0) {
                 this.states.delete(key)
                 return null
@@ -235,14 +252,18 @@ export class TranscriptReader {
     /** An OpenCode session from its store: unchanged rows answer from memory (a signature query, ~2ms). */
     private readOpencode(key: string, id: string): TranscriptRead | null {
         const known = this.opencodeStates.get(key)
-        const read = readOpencodeSession(this.deps.opencodeStore?.() ?? null, id, known?.id === id ? known.signature : undefined)
-        if (read.kind === 'unchanged' && known) return { turns: known.turns, truncated: false, changed: false, meta: known.meta }
-        if (read.kind !== 'session') {
+        const pinned = this.deps.pinnedFile?.(id, key)
+        const signature = known?.id === id ? known.signature : undefined
+        const read = pinned !== undefined ? readOpencodeCopy(pinned, id, signature)
+            : readOpencodeSession(this.deps.opencodeStore?.() ?? null, id, signature)
+        if (read?.kind === 'unchanged' && known) return { turns: known.turns, truncated: false, changed: false, meta: known.meta }
+        if (read?.kind !== 'session') {
             this.opencodeStates.delete(key)
             // too large to read on the main thread: the chat keeps the terminal, as for a missing one
             return null
         }
         const state: OpencodeState = { id, signature: read.signature, turns: opencodeTurns(read.messages, read.end), meta: opencodeMeta(read.messages, read.end) }
+        if (pinned !== undefined) state.snapshot = read.messages
         this.opencodeStates.set(key, state)
         return { turns: state.turns, truncated: false, changed: true, meta: state.meta }
     }
@@ -255,6 +276,13 @@ export class TranscriptReader {
     async image(key: string, ref: string): Promise<string | null> {
         const opencode = this.opencodeStates.get(key)
         if (opencode) {
+            if (opencode.snapshot) {
+                const match = OPENCODE_IMAGE_REF.exec(ref)
+                if (!match) return null
+                const message = opencode.snapshot.find((row) => row.id === match[1])
+                const image = message && opencodeImages(message)[Number(match[2])]
+                return image ? `data:${image.media_type};base64,${image.data}` : null
+            }
             const found = opencodeImage(this.deps.opencodeStore?.() ?? null, opencode.id, ref)
             return found ? `data:${found.mediaType};base64,${found.data}` : null
         }
@@ -282,7 +310,13 @@ export class TranscriptReader {
     async toolOutput(key: string, ref: string): Promise<string | null> {
         const opencode = this.opencodeStates.get(key)
         if (opencode) {
-            const text = opencodeToolOutput(this.deps.opencodeStore?.() ?? null, opencode.id, ref)
+            let text: string | null
+            if (opencode.snapshot) {
+                const match = OPENCODE_TOOL_REF.exec(ref)
+                if (!match) return null
+                const block = opencode.snapshot.find((row) => row.id === match[1])?.parts[Number(match[2])]
+                text = block?.type === 'tool' ? opencodeToolText(block) : null
+            } else text = opencodeToolOutput(this.deps.opencodeStore?.() ?? null, opencode.id, ref)
             if (text === null) return null
             return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (${text.length.toLocaleString()} characters in all)` : text
         }
@@ -598,8 +632,10 @@ export class TranscriptReader {
      * goes on from, the turns after that cut were discarded); a thread whose newest rollout names
      * none is every file of the thread in name order, as before.
      */
-    private segments(agent: ChatAgent, id: string, cwd?: string): Segment[] {
-        const files = this.locate(agent, id, cwd)
+    private segments(key: string, agent: ChatAgent, id: string, cwd?: string): Segment[] {
+        const pinned = this.deps.pinnedFile?.(id, key)
+        if (pinned !== undefined) return existsSync(pinned) ? [{ path: pinned }] : []
+        const files = this.localFiles(agent, id, cwd)
         if (agent !== 'codex' || files.length === 0) return files.map((path) => ({ path }))
         const newest = files[files.length - 1]
         if (Object.keys(asRecord(rolloutHeader(newest)?.history_base)).length === 0) return files.map((path) => ({ path }))

@@ -1,3 +1,5 @@
+import type { ChatAgent } from './conversation'
+
 /**
  * Remote sessions: a session whose terminal runs on another machine over ssh, kept alive there by tmux.
  * It sits in the same lists as every other session and only carries a host mark (decision 0018).
@@ -85,7 +87,7 @@ export interface RemoteTmuxRef {
 }
 
 export interface RemoteConversation {
-    agent: 'claude'
+    agent: ChatAgent
     id: string
 }
 
