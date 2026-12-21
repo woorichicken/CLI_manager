@@ -684,6 +684,8 @@ export interface ChatTransport {
      * be shown with openFile. Absent (a phone): a remote chat's paths stay words.
      */
     fetchRemoteFile?(sessionId: string, path: string): Promise<RemoteFileResult>
+    /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
+    uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>
     /** Opens a web address outside the app. */
     openLink(url: string): void
     /**

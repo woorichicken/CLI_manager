@@ -5,7 +5,7 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, type LaunchResult, REPO_ROOT } from './helpers'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { shQuote } from '../../src/shared/remoteSession'
-import { remoteChatPath, tidyHostPath } from '../../src/main/RemoteFiles'
+import { RemoteFiles, remoteChatPath, tidyHostPath } from '../../src/main/RemoteFiles'
 
 /**
  * T486 — a remote session's Chat opens the files its conversation names (decision 0026, 0018's backlog). The fake ssh
@@ -26,6 +26,39 @@ test.describe('T486 unit', () => {
         expect(remoteChatPath('a.md', '/srv/app')).toBe('/srv/app/a.md')
         expect(tidyHostPath('/~/p/a')).toBe('~/p/a')
         expect(tidyHostPath('/home/~x')).toBe('/home/~x')
+    })
+})
+
+test.describe('T486 attaching in a remote chat', () => {
+    test('an attached picture is written on the host, 0600 under ~/.climanager/chat-attachments, and its host path answered', async () => {
+        const box: Sandbox = sandbox()
+        const local = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t486-up-'))
+        try {
+            const files = new RemoteFiles({
+                dir: path.join(local, 'remote-files'),
+                controlDir: path.join(local, 'ctl'),
+                sshBinary: path.join(box.bin, 'ssh'),
+                session: (id) => (id === 'remote-1' ? { host: 'june', cwd: '~/proj' } : null),
+                mentioned: async () => new Set()
+            })
+            const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 255])
+            const result = await files.upload('remote-1', '스크린샷 2026-12-21 오전 11.40.06.png'.normalize('NFD'), bytes)
+            expect(result.status).toBe('attached')
+            const hostPath = result.status === 'attached' ? result.path : ''
+            expect(hostPath.startsWith(path.join(box.home, '.climanager', 'chat-attachments') + '/')).toBe(true)
+            expect(path.basename(hostPath)).toMatch(/^\d+-[0-9a-f]{8}\.png$/)
+            expect([...fs.readFileSync(hostPath)]).toEqual([...bytes])
+            expect(fs.statSync(hostPath).mode & 0o777).toBe(0o600)
+            expect(fs.statSync(path.dirname(hostPath)).mode & 0o777).toBe(0o700)
+
+            expect((await files.upload('local-1', 'a.png', bytes)).status).toBe('rejected')
+            fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'june\n')
+            const unreachable = await files.upload('remote-1', 'a.png', bytes)
+            expect(unreachable).toMatchObject({ status: 'rejected', reason: 'unreadable' })
+        } finally {
+            fs.rmSync(local, { recursive: true, force: true })
+            fs.rmSync(box.root, { recursive: true, force: true })
+        }
     })
 })
 

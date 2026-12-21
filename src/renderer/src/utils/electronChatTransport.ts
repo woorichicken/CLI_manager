@@ -63,6 +63,16 @@ export const electronChatTransport: ChatTransport = {
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
     fetchRemoteFile: (sessionId, path) => window.api.fetchRemoteChatFile(sessionId, path),
+    async uploadRemoteAttachment(sessionId, file): Promise<AttachResult> {
+        if (file.size > MAX_ATTACH_BYTES) {
+            return { status: 'rejected', reason: 'too_large', message: `Files are limited to ${MAX_ATTACH_BYTES / 1024 / 1024} MB.` }
+        }
+        try {
+            return await window.api.uploadRemoteChatAttachment(sessionId, file.name || 'pasted', new Uint8Array(await file.arrayBuffer()))
+        } catch (error) {
+            return { status: 'rejected', reason: 'unreadable', message: error instanceof Error ? error.message : String(error) }
+        }
+    },
     takeTerminalDraft: (sessionId, returned) => window.api.takeTerminalDraft(sessionId, returned),
     interrupt: (sessionId) => window.api.interruptChat(sessionId),
     fork: (sessionId, request) => window.api.forkChat(sessionId, request),
