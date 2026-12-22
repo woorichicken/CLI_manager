@@ -1,6 +1,7 @@
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
+import { ControlApiError } from './ControlApiService'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
 import {
@@ -103,6 +104,29 @@ export interface OpenedSession {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
+}
+
+export interface CronRunExpectation {
+    updatedAt: number
+    bot: string
+    lastRunId: string
+    sessionId: string
+    controlledBy: string
+    connectedAt: string
+}
+
+export class CronChangedError extends Error {
+    constructor(readonly delivery: 'pending' | 'refused' | 'typed' = 'pending') {
+        super({
+            pending: 'The job, last run, controlled lead session or the program in front of it changed or could not be confirmed.',
+            refused: 'The terminal refused the prompt. No Enter was sent.',
+            typed: 'The prompt was left in the input box and was not submitted. Clear it and check the job and session again.'
+        }[delivery])
+    }
+
+    get typed(): boolean {
+        return this.delivery === 'typed'
+    }
 }
 
 export interface CronServiceDeps {
@@ -286,6 +310,44 @@ export class CronService {
         return this.run(job, { plannedAt: now, trigger: 'manual', missedCount: 0 })
     }
 
+    async runExpected(
+        id: string,
+        expected: CronRunExpectation,
+        send: (prompt: string, checkJob: () => void) => Promise<boolean>
+    ): Promise<CronRun | undefined> {
+        const job = this.deps.store.get(id)
+        if (job?.id !== id) return undefined
+        const checkJob = (current = this.deps.store.get(id)): void => {
+            const last = this.deps.store.lastRun(id)
+            if (!this.deps.apiOn() || current?.id !== id || current.enabled !== true || current.mode !== 'bot' || current.task !== undefined ||
+                current.bot !== expected.bot || current.updatedAt !== expected.updatedAt || last?.id !== expected.lastRunId ||
+                last.status !== 'started' || last.sessionId !== expected.sessionId || last.closedAt !== undefined) {
+                throw new CronChangedError()
+            }
+        }
+        if (this.inFlight.has(id)) throw new CronChangedError()
+        checkJob(job)
+        const base = { cronId: id, plannedAt: this.now(), trigger: 'manual' as const, missedCount: 0, sessionId: expected.sessionId }
+        this.inFlight.add(id)
+        try {
+            const submitted = await send(job.prompt, checkJob)
+            const run = this.deps.store.addRun({
+                ...base, at: this.now(), status: submitted ? 'started' : 'failed',
+                note: submitted ? 'typed into its session' : 'The prompt is in the input box but was not submitted. Press Enter there.'
+            })
+            if (!submitted) this.deps.notify(`Autocron failed: ${job.name}`, run.note ?? '')
+            return run
+        } catch (error) {
+            if (error instanceof CronChangedError && error.delivery !== 'pending') {
+                this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note: error.message })
+                this.deps.notify(`Autocron failed: ${job.name}`, error.message)
+            }
+            throw error
+        } finally {
+            this.inFlight.delete(id)
+        }
+    }
+
     /** A job made over the Control API, while the API is off. */
     private waitsForApi(job: CronJob): boolean {
         return job.createdBy !== CRON_MADE_IN_WINDOW && !this.deps.apiOn()
@@ -320,7 +382,8 @@ export class CronService {
         } catch (error) {
             const note = error instanceof Error ? error.message : String(error)
             this.deps.notify(`Autocron failed: ${job.name}`, note)
-            const run = this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note })
+            const sessionId = error instanceof ControlApiError ? error.details?.sessionId : undefined
+            const run = this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note, ...(typeof sessionId === 'string' ? { sessionId } : {}) })
             this.stopAfterFailures(job)
             return run
         } finally {

@@ -156,7 +156,7 @@ declare global {
             killTerminal: (id: string) => Promise<void>
             hasRunningProcess: (id: string) => Promise<boolean>
             getTerminalPreview: (id: string, lineCount?: number) => Promise<string[]>
-            writeTerminal: (id: string, data: string) => void
+            writeTerminal: (id: string, data: string, source?: 'startup') => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
             onTerminalRedraw: (id: string, callback: () => void) => () => void
 

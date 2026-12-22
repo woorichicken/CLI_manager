@@ -776,7 +776,7 @@ export function TerminalView({
                         try {
                             const command = await window.api.getRemoteLaunchCommand(id)
                             if (disposed || !command) return
-                            window.api.writeTerminal(id, command + '\n')
+                            window.api.writeTerminal(id, command + '\n', 'startup')
                         } catch (error) {
                             console.error(`[Terminal ${id.slice(0, 8)}] remote launcher unavailable:`, error)
                         }
@@ -807,9 +807,9 @@ export function TerminalView({
                         if (rewritten && workspaceId) {
                             // Store CLI session info and send rewritten command
                             window.api.updateSessionCliInfo(workspaceId, id, rewritten.cliSessionId, rewritten.cliToolName, rewritten.baseCommand)
-                            window.api.writeTerminal(id, rewritten.command + '\n')
+                            window.api.writeTerminal(id, rewritten.command + '\n', 'startup')
                         } else {
-                            window.api.writeTerminal(id, initialCommand + '\n')
+                            window.api.writeTerminal(id, initialCommand + '\n', 'startup')
                             // Codex takes no session id; main finds the one it picks so a restart can resume it.
                             window.api.watchCodexSession(id, initialCommand)
                         }

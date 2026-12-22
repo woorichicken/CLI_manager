@@ -1,0 +1,172 @@
+import { expect, test } from '@playwright/test'
+import { EventEmitter } from 'events'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { ControlApiServer } from '../../src/main/ControlApiServer'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
+
+test('T756 close-owned-work checks live state after GET and only closes once', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'climanger-t756-'))
+    const previousHome = process.env.CLIMANAGER_HOME
+    const data: Record<string, unknown> = {
+        workspaces: [{ id: 'ws', name: 'test', path: home, sessions: [{ id: 'lead' }, { id: 'other' }] }]
+    }
+    const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
+    const sessions = () => (data.workspaces as Workspace[])[0].sessions
+    const killed: string[] = []
+    const live = { absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
+    let onFlush = () => {}
+    const service = new ControlApiService({
+        store,
+        terminals: {
+            events: new EventEmitter(),
+            hasTerminal: (id: string) => id !== live.absent,
+            showsLiveScreen: (id: string) => id !== live.behind,
+            writeInput: () => true,
+            killTerminal: (id: string) => killed.push(id)
+        },
+        mirror: {
+            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null,
+            hasExited: (id: string) => id === live.exited,
+            lastOutputAt: () => 0,
+            lastScreenChangeAt: () => 0,
+            showsBusy: () => live.busy,
+            showsIdleInputBox: () => false,
+            showsAwaitingInput: (_id: string, purpose?: string) => live.question || (live.guardOnly && purpose !== 'status'),
+            asksQuestion: () => live.question,
+            isPartial: () => false
+        },
+        hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
+        hasOtherApiInput: () => live.otherInput,
+        remoteInputRefusal: (id: string) => id === live.refused ? 'The connection to the host dropped.' : null,
+        relations: { recordOpened() {}, forget() {} },
+        broadcast() {}
+    } as unknown as ControlApiDeps)
+    const server = new ControlApiServer({ service, store, appVersion: 't756', homeDir: home })
+    try {
+        process.env.CLIMANAGER_HOME = home
+        const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+        expect(state.running, state.error).toBe(true)
+        const request = (id: string, caller: string, method = 'POST') =>
+            fetch(`${state.url}/v1/sessions/${id}${method === 'POST' ? '/close-owned-work' : ''}`, {
+                method,
+                headers: { Authorization: `Bearer ${state.token}`, ...(caller ? { 'X-Caller-Session': caller } : {}) }
+            })
+        const open = async () => (await service.openSession({ workspaceId: 'ws', client: 'test', caller: 'lead', role: 'work' })).session.id
+        const id = await open()
+        const targetIndex = sessions().findIndex(s => s.id === id)
+        const target = sessions()[targetIndex]
+        expect(await (await request(id, 'lead', 'GET')).json()).toMatchObject({
+            openedBy: 'lead', role: 'work', aiControlled: true, state: 'idle', awaitingInput: false, memoPages: ['']
+        })
+        const refused = async (caller = 'lead', session = id) => {
+            const response = await request(session, caller)
+            expect(response.status).toBe(409)
+            expect(await response.json()).toMatchObject({ error: { code: 'unsafe_close' } })
+            expect(killed).toEqual([])
+            expect(sessions().some(s => s.id === id)).toBe(true)
+        }
+        for (const caller of ['', id, 'other', 'missing']) await refused(caller)
+        await refused('lead', 'missing')
+        for (const patch of [
+            { absent: 'lead' }, { exited: 'lead' }, { absent: id }, { exited: id }, { behind: id }, { refused: id },
+            { busy: true }, { question: true }, { hookQuestion: true }, { guardOnly: true }, { otherInput: true }
+        ]) {
+            const saved = { ...live }
+            Object.assign(live, patch)
+            await refused()
+            Object.assign(live, saved)
+        }
+        const lead = sessions().shift()!
+        await refused()
+        sessions().unshift(lead)
+        const changes: Partial<TerminalSession>[] = [
+            { role: 'talk' }, { role: undefined }, { bot: 'helper' }, { aiControl: undefined },
+            { memo: 'new note' }, { memoPages: ['', 'keep this page'] }
+        ]
+        for (const patch of changes) {
+            sessions()[targetIndex] = { ...target, ...patch }
+            await refused()
+        }
+        sessions()[targetIndex] = {
+            ...target,
+            aiControl: undefined,
+            hostAiControl: { client: 'host-ai', since: Date.now() },
+            remote: { host: 'example.invalid', via: 'daemon', hostOwned: true }
+        }
+        expect(await (await request(id, 'lead', 'GET')).json()).toMatchObject({
+            openedBy: 'lead', role: 'work', aiControlled: true, controlledBy: 'host-ai', state: 'idle'
+        })
+        await refused()
+        sessions()[targetIndex] = target
+
+        const watch = () => request(id + '/output?controlledOnly=1', 'lead', 'GET')
+        expect((await watch()).status).toBe(200)
+        onFlush = () => { sessions()[targetIndex] = { ...target, aiControl: undefined } }
+        expect((await watch()).status).toBe(409)
+        onFlush = () => {}
+        expect((await watch()).status).toBe(409)
+        expect(sessions()[targetIndex].aiControl).toBeUndefined()
+        sessions()[targetIndex] = target
+
+        live.question = true
+        await expect(service.sendInput(id, { caller: 'other', text: 'blocked' })).rejects.toMatchObject({ code: 'awaiting_input' })
+        live.question = false
+        await service.sendInput(id, { caller: 'lead', keys: ['enter'] })
+        const closed = await request(id, 'lead')
+        expect(closed.status).toBe(200)
+        expect(await closed.json()).toEqual({ ok: true })
+        expect(sessions().map(s => s.id)).toEqual(['lead', 'other'])
+        expect((await request(id, 'lead')).status).toBe(409)
+        expect(killed).toEqual([id])
+
+        const legacy = await open()
+        sessions().find(s => s.id === legacy)!.memo = 'legacy'
+        const deleted = await request(legacy, '', 'DELETE')
+        expect(await deleted.json()).toEqual({ ok: true, handedOver: 0 })
+        expect(killed).toEqual([id, legacy])
+
+        const interventions = [
+            (work: string) => service.sendInput(work, { caller: 'other', client: 'test', keys: ['enter'] }),
+            (work: string) => service.sendInput(work, { client: 'test', text: 'no caller' }),
+            (work: string) => service.sendInput(work, { caller: 'other', text: 'draft', submit: false }),
+            (work: string) => service.typeForChat(work, 'chat'),
+            (work: string) => { service.releaseSession(work); return service.readOutput(work, { caller: 'lead' }) }
+        ]
+        for (const intervene of interventions) {
+            const work = await open()
+            expect((await request(work, 'lead', 'GET')).status).toBe(200)
+            await intervene(work)
+            await service.sendInput(work, { caller: 'lead', keys: ['enter'] })
+            expect(service.getSession(work)).toMatchObject({ state: 'idle', openedBy: 'lead', aiControlled: true })
+            expect((await request(work, 'lead')).status).toBe(409)
+            expect(killed).not.toContain(work)
+            expect((await request(work, '', 'DELETE')).status).toBe(200)
+        }
+
+        const read = await open()
+        const output = () => request(read + '/output?controlledOnly=1', 'lead', 'GET')
+        onFlush = () => {
+            onFlush = () => {}
+            service.releaseSession(read)
+            void service.readOutput(read, { client: 'another reader' })
+        }
+        const overtaken = await output()
+        expect(overtaken.status).toBe(409)
+        expect(await overtaken.json()).toMatchObject({ error: { code: 'disconnected' } })
+        expect(await (await output()).json()).toMatchObject({ session: { controlledBy: 'another reader' }, lines: ['test'] })
+
+        const pending = await open()
+        const typing = service.sendInput(pending, { caller: 'lead', text: 'still typing' })
+        expect(() => service.closeOwnedWork(pending, 'lead')).toThrow(/Only idle work/)
+        await typing
+        expect((await request(pending, 'lead')).status).toBe(200)
+    } finally {
+        await server.stop()
+        if (previousHome === undefined) delete process.env.CLIMANAGER_HOME
+        else process.env.CLIMANAGER_HOME = previousHome
+        rmSync(home, { recursive: true, force: true })
+    }
+})

@@ -6,7 +6,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
-import { CRON_MADE_IN_WINDOW, type CronService } from './CronService'
+import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
@@ -91,6 +91,14 @@ function optionalNumber(value: unknown, key: string): number | undefined {
     return n
 }
 
+function controlledOnly(query: URLSearchParams): boolean {
+    const value = query.get('controlledOnly')
+    if (value !== null && value !== '1') {
+        throw new ControlApiError(400, 'bad_request', 'controlledOnly must be 1 when present.')
+    }
+    return value === '1'
+}
+
 function optionalBoolean(body: Record<string, unknown>, key: string): boolean | undefined {
     const value = body[key]
     if (value === undefined || value === null) return undefined
@@ -104,6 +112,20 @@ function testRunWithoutIsolatedHome(): boolean {
 
 function cronOwnerOf(client: string): string {
     return client === CRON_MADE_IN_WINDOW ? 'api' : client
+}
+
+function cronExpectation(value: unknown): CronRunExpectation {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new ControlApiError(400, 'bad_request', 'expect must be an object.')
+    }
+    const { updatedAt, bot, lastRunId, sessionId, controlledBy, connectedAt } = value as Record<string, unknown>
+    if (typeof updatedAt !== 'number' || !Number.isSafeInteger(updatedAt) || updatedAt < 0 ||
+        typeof bot !== 'string' || !bot.trim() || typeof lastRunId !== 'string' || !lastRunId.trim() ||
+        typeof sessionId !== 'string' || !sessionId.trim() || typeof controlledBy !== 'string' || !controlledBy.trim() ||
+        typeof connectedAt !== 'string' || !Number.isFinite(Date.parse(connectedAt)) || new Date(connectedAt).toISOString() !== connectedAt) {
+        throw new ControlApiError(400, 'bad_request', 'expect requires updatedAt (milliseconds), bot, lastRunId, sessionId, controlledBy and connectedAt (ISO).')
+    }
+    return { updatedAt, bot, lastRunId, sessionId, controlledBy, connectedAt }
 }
 
 export interface ControlApiServerOptions {
@@ -396,7 +418,9 @@ export class ControlApiServer {
     private buildRoutes(): Route[] {
         const service = this.options.service
         return [
-            route('GET', '/v1/health', () => ({ ok: true, app: 'CLI Manager', version: this.options.appVersion })),
+            route('GET', '/v1/health', () => ({
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect']
+            })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
             route('DELETE', '/v1/workspaces/:id', ({ params }) => {
@@ -427,6 +451,7 @@ export class ControlApiServer {
                     command: optionalString(body, 'command'),
                     name: optionalString(body, 'name'),
                     prompt: optionalString(body, 'prompt'),
+                    refuseDraft: optionalBoolean(body, 'refuseDraft') && !optionalBoolean(body, 'force'),
                     focus: optionalBoolean(body, 'focus'),
                     folder: optionalString(body, 'folder'),
                     sessionFolder: optionalString(body, 'sessionFolder'),
@@ -452,10 +477,10 @@ export class ControlApiServer {
                 if (mode !== undefined && mode !== 'screen' && mode !== 'tail') {
                     throw new ControlApiError(400, 'bad_request', 'mode must be "screen" or "tail"')
                 }
-                return service.readOutput(params.id, { mode, lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
+                return service.readOutput(params.id, { mode, controlledOnly: controlledOnly(query), lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
             }),
             route('GET', '/v1/sessions/:id/turns', ({ params, query, client, caller }) =>
-                service.readTurns(params.id, { limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
+                service.readTurns(params.id, { controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),
@@ -495,6 +520,9 @@ export class ControlApiServer {
                 service.markPluginFeedbackDone(params.id, params.fid, body.note, client, caller)
             ),
             route('POST', '/v1/sessions/:id/input', ({ params, body, client, caller }) => {
+                if (body.controlledOnly !== undefined && body.controlledOnly !== true) {
+                    throw new ControlApiError(400, 'bad_request', 'controlledOnly must be true when present.')
+                }
                 const keys = body.keys
                 if (keys !== undefined && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string'))) {
                     throw new ControlApiError(400, 'bad_request', 'keys must be an array of strings')
@@ -504,6 +532,8 @@ export class ControlApiServer {
                     submit: optionalBoolean(body, 'submit'),
                     keys: keys as string[] | undefined,
                     force: optionalBoolean(body, 'force'),
+                    controlledOnly: body.controlledOnly,
+                    refuseDraft: optionalBoolean(body, 'refuseDraft'),
                     client,
                     caller
                 })
@@ -557,6 +587,7 @@ export class ControlApiServer {
                 service.releaseSession(params.id)
                 return { ok: true }
             }),
+            route('POST', '/v1/sessions/:id/close-owned-work', ({ params, caller }) => service.closeOwnedWork(params.id, caller)),
             route('DELETE', '/v1/sessions/:id', ({ params, query }) => {
                 const handTo = query.get('handTo') ?? undefined
                 return { ok: true, ...service.closeSession(params.id, handTo) }
@@ -712,9 +743,10 @@ export class ControlApiServer {
             if (!this.options.crons) throw new ControlApiError(404, 'not_found', 'Autocron is not available in this build.')
             return this.options.crons
         }
+        const missingJob = (ref: string) => new ControlApiError(404, 'cron_not_found', `No autocron job "${ref}".`)
         const job = (decodedRef: string) => {
             const found = crons().get(decodedRef)
-            if (!found) throw new ControlApiError(404, 'cron_not_found', `No autocron job "${decodedRef}".`)
+            if (!found) throw missingJob(decodedRef)
             return found
         }
         const checked = <T>(result: ({ ok: true } & T) | { ok: false; message: string }): T => {
@@ -740,7 +772,21 @@ export class ControlApiServer {
             route('POST', '/v1/crons/:cron', ({ params, body }) => ({ cron: checked(crons().update(job(params.cron).id, input(body))).cron })),
             route('DELETE', '/v1/crons/:cron', ({ params }) => ({ removed: crons().remove(job(params.cron).id) })),
             route('GET', '/v1/crons/:cron/runs', ({ params }) => ({ runs: crons().runs(job(params.cron).id) ?? [] })),
-            route('POST', '/v1/crons/:cron/run', async ({ params }) => ({ run: await crons().runNow(job(params.cron).id) })),
+            route('POST', '/v1/crons/:cron/run', async ({ params, body }) => {
+                if (!('expect' in body)) return { run: await crons().runNow(job(params.cron).id) }
+                const expected = cronExpectation(body.expect)
+                try {
+                    const run = await crons().runExpected(params.cron, expected, (prompt, checkJob) =>
+                        this.options.service.sendExpectedCron(expected, prompt, checkJob))
+                    if (!run) throw missingJob(params.cron)
+                    return { run }
+                } catch (error) {
+                    if (error instanceof CronChangedError) {
+                        throw new ControlApiError(409, 'cron_changed', error.message, error.typed ? { typed: true } : undefined)
+                    }
+                    throw error
+                }
+            }),
             route('POST', '/v1/crons/:cron/pause', ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron })),
             route('POST', '/v1/crons/:cron/resume', ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron }))
         ]

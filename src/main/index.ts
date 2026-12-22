@@ -923,6 +923,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
+    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked
@@ -1447,7 +1448,7 @@ const conversationService: ConversationService = new ConversationService({
     },
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
-    markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
+    markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
     threadForkedAt: (id) => sessionRelations.list().find((r) => r.to === id && !r.dismissed && r.kind === 'opened' && r.anchor)?.at ?? null,
     onChange: (sessionId, revision) => {

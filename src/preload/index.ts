@@ -284,7 +284,7 @@ const api = {
     killTerminal: (id: string): Promise<void> => ipcRenderer.invoke('terminal-kill', id),
     hasRunningProcess: (id: string): Promise<boolean> => ipcRenderer.invoke('terminal-has-running-process', id),
     getTerminalPreview: (id: string, lineCount?: number): Promise<string[]> => ipcRenderer.invoke('terminal-get-preview', id, lineCount ?? 5),
-    writeTerminal: (id: string, data: string): void => ipcRenderer.send('terminal-input', id, data),
+    writeTerminal: (id: string, data: string, source?: 'startup'): void => ipcRenderer.send('terminal-input', id, data, source),
     onTerminalData: (id: string, callback: (data: string) => void): () => void => {
         const channel = `terminal-output-${id}`
         const listener = (_: any, data: string) => callback(data)

@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs'
 import path from 'path'
-import type { ConversationTurn } from '../shared/conversation'
+import type { ChatAgent, ConversationTurn } from '../shared/conversation'
 
 /**
  * What the Control API typed into each session (fb-1128 efa3932b) — so the Chat can tell a message another session
@@ -18,6 +18,9 @@ import type { ConversationTurn } from '../shared/conversation'
 export interface ApiInputEntry {
     /** the words' hash (inputHash) */
     h: string
+    literalHash?: string
+    claudeHash?: string
+    claudeNoTabsHash?: string
     /** when it was typed (ms) */
     at: number
     /** the session that sent it (X-Caller-Session), and its name then */
@@ -52,9 +55,20 @@ export const MATCH_WINDOW_MS = 6 * 60 * 60 * 1000
 export const CLOCK_SKEW_MS = 2_000
 const SAVE_DELAY_MS = 500
 
-/** Spacing and line breaks are not the words: the record keeps a paste's lines, the API may have sent them as one. */
+function wordForms(text: string) {
+    const legacyWords = text.replace(/\s+/g, ' ').trim()
+    const literal = legacyWords.normalize('NFC')
+    const continuation = literal.length > 1 && literal.endsWith('\\') && !literal.endsWith('\\\\')
+    const words = continuation ? literal.slice(0, -1).trimEnd() : literal
+    return { legacyWords, literal, words }
+}
+
 export function normaliseWords(text: string): string {
-    return text.replace(/\s+/g, ' ').trim()
+    return wordForms(text).words
+}
+
+function escapeClaudeTags(text: string): string {
+    return text.replace(/<(?!\\)(?=\s*\/?\s*\\?pasted[-_]content(?![\w-]))/gi, '<\\')
 }
 
 /**
@@ -66,32 +80,37 @@ export function isApiMessage(input: { text?: string; submit?: boolean; force?: b
     return Boolean(input.text?.trim()) && input.submit !== false && input.force !== true && submitted
 }
 
-export function inputHash(text: string): string {
-    return createHash('sha256').update(normaliseWords(text)).digest('hex').slice(0, 32)
+function hashWords(words: string): string {
+    return createHash('sha256').update(words).digest('hex').slice(0, 32)
 }
 
-/**
- * A turn's hash, once. The reader's snapshot is a fresh copy on every read (structuredClone), so the key is the turn's
- * time and its words' length, not the object. Bounded: cleared past TURN_HASH_CACHE_MAX keys.
- */
+export function inputHash(text: string): string {
+    return hashWords(normaliseWords(text))
+}
+
 const TURN_HASH_CACHE_MAX = 20_000
-const turnHashes = new Map<string, string | null>()
+const MAX_CACHED_WORDS_LENGTH = 128
+const turnHashes = new Map<string, string[]>()
 let hashesComputed = 0
 /** How many turn hashes were computed (tests: a turn outside every entry's window is not hashed). */
 export function turnHashCount(): number {
     return hashesComputed
 }
-function turnHash(turn: ConversationTurn, ts: string): string | null {
+function hashesForTurn(turn: ConversationTurn): string[] | null {
     const words = turnWords(turn)
-    const key = `${ts}\0${words.length}`
-    let hash = turnHashes.get(key)
-    if (hash === undefined) {
-        hashesComputed++
-        hash = normaliseWords(words) ? inputHash(words) : null
+    if (!words.trim()) return null
+    const cacheable = words.length <= MAX_CACHED_WORDS_LENGTH
+    const cached = cacheable ? turnHashes.get(words) : undefined
+    if (cached !== undefined) return cached
+    const { literal, legacyWords } = wordForms(words)
+    const hashes = [hashWords(literal)]
+    if (literal !== legacyWords) hashes.push(hashWords(legacyWords))
+    hashesComputed += hashes.length
+    if (cacheable) {
         if (turnHashes.size >= TURN_HASH_CACHE_MAX) turnHashes.clear()
-        turnHashes.set(key, hash)
+        turnHashes.set(words, hashes)
     }
-    return hash
+    return hashes
 }
 
 /**
@@ -115,12 +134,29 @@ function turnWords(turn: ConversationTurn): string {
  * written after it (within MATCH_WINDOW_MS); a turn takes one entry at most. Unmatched turns are the person's. The
  * turns given are not changed — a marked turn is a copy with `via`.
  */
-export function markApiTurns(turns: ConversationTurn[], entries: readonly ApiInputEntry[], nameOf: (sessionId: string) => string | undefined = () => undefined): ConversationTurn[] {
+export function markApiTurns(
+    turns: ConversationTurn[],
+    entries: readonly ApiInputEntry[],
+    nameOf: (sessionId: string) => string | undefined = () => undefined,
+    agent?: ChatAgent
+): ConversationTurn[] {
     if (entries.length === 0) return turns
     const pending = [...entries].sort((a, b) => a.at - b.at)
     // the entries of each hash, oldest first: a turn looks only at its own words' entries
     const byHash = new Map<string, number[]>()
-    pending.forEach((entry, at) => byHash.set(entry.h, [...(byHash.get(entry.h) ?? []), at]))
+    function indexHash(hash: string, at: number): void {
+        const indices = byHash.get(hash)
+        if (indices) indices.push(at)
+        else byHash.set(hash, [at])
+    }
+    pending.forEach((entry, at) => {
+        if (agent === 'claude' || !entry.literalHash) indexHash(entry.h, at)
+        if (entry.literalHash) indexHash(entry.literalHash, at)
+        if (agent === 'claude') {
+            if (entry.claudeHash) indexHash(entry.claudeHash, at)
+            if (entry.claudeNoTabsHash) indexHash(entry.claudeNoTabsHash, at)
+        }
+    })
     const used = new Set<number>()
     // a turn no entry could take is not hashed at all: before the oldest send, or past the newest send's window
     const earliest = pending[0].at - CLOCK_SKEW_MS
@@ -131,9 +167,14 @@ export function markApiTurns(turns: ConversationTurn[], entries: readonly ApiInp
         if (turn.role !== 'user' || turn.ts === null || used.size === pending.length) continue
         const ts = Date.parse(turn.ts)
         if (!Number.isFinite(ts) || ts < earliest || ts > latest) continue
-        const hash = turnHash(turn, turn.ts)
-        if (hash === null) continue
-        const match = byHash.get(hash)?.find((at) => !used.has(at) && pending[at].at <= ts + CLOCK_SKEW_MS && ts - pending[at].at <= MATCH_WINDOW_MS)
+        const hashes = hashesForTurn(turn)
+        if (!hashes) continue
+        let match: number | undefined
+        for (const hash of hashes) {
+            const candidate = byHash.get(hash)?.find((at) =>
+                !used.has(at) && pending[at].at <= ts + CLOCK_SKEW_MS && ts - pending[at].at <= MATCH_WINDOW_MS)
+            if (candidate !== undefined && (match === undefined || candidate < match)) match = candidate
+        }
         if (match === undefined) continue
         used.add(match)
         const entry = pending[match]
@@ -160,6 +201,7 @@ export class ApiInputLog {
                 const optionalText = (value: unknown): boolean => value === undefined || typeof value === 'string'
                 const entries = list.filter((entry): entry is ApiInputEntry =>
                     typeof entry?.h === 'string' && typeof entry?.at === 'number' && Number.isFinite(entry.at) &&
+                    optionalText(entry.literalHash) && optionalText(entry.claudeHash) && optionalText(entry.claudeNoTabsHash) &&
                     optionalText(entry.from) && optionalText(entry.fromName) && optionalText(entry.client)).slice(-MAX_PER_SESSION)
                 if (entries.length > 0) this.sessions.set(sessionId, entries)
             }
@@ -170,9 +212,18 @@ export class ApiInputLog {
 
     /** The API typed `text` into a session (and pressed Enter), starting at `at`. Empty words are no message. */
     note(sessionId: string, text: string, origin: ApiInputOrigin = {}, at: number = this.now()): void {
-        if (!normaliseWords(text)) return
+        const { literal, words } = wordForms(text)
+        if (!words) return
+        const claudeWords = escapeClaudeTags(words)
+        // Claude Code can drop tabs before checking tag boundaries in a single line (W29 N13).
+        const noTabs = text.includes('\t') && !text.includes('\n')
+            ? escapeClaudeTags(normaliseWords(text.replace(/\t/g, '')))
+            : claudeWords
         const entry: ApiInputEntry = {
-            h: inputHash(text),
+            h: hashWords(words),
+            ...(words !== literal ? { literalHash: hashWords(literal) } : {}),
+            ...(claudeWords !== words ? { claudeHash: hashWords(claudeWords) } : {}),
+            ...(noTabs !== claudeWords && noTabs !== words ? { claudeNoTabsHash: hashWords(noTabs) } : {}),
             at,
             ...(origin.callerId && origin.callerId !== sessionId ? { from: origin.callerId } : {}),
             ...(origin.callerName && origin.callerId !== sessionId ? { fromName: origin.callerName.slice(0, 120) } : {}),
@@ -190,8 +241,8 @@ export class ApiInputLog {
     }
 
     /** The session's turns with the API's marked (markApiTurns); the same array when it has no entries. */
-    mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined): ConversationTurn[] {
-        return markApiTurns(turns, this.entries(sessionId), nameOf)
+    mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined, agent?: ChatAgent): ConversationTurn[] {
+        return markApiTurns(turns, this.entries(sessionId), nameOf, agent)
     }
 
     /** The session is gone for good. */
