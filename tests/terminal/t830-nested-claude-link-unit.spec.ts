@@ -49,6 +49,7 @@ test.describe('T830 which Claude is the terminal\'s conversation', () => {
     for (const agent of ['codex --dangerously-bypass-approvals-and-sandbox', '/opt/homebrew/bin/codex', 'node /opt/homebrew/bin/codex', 'agy --model x', '/usr/local/bin/opencode']) {
         test(`an interactive Claude that «${agent}» started is not`, async () => {
             expect(await linked(tui, [[process.pid, 200, 'claude'], [200, SHELL, agent], [SHELL, 1, '-zsh']])).toEqual([])
+            expect(await linked({ kind: 'interactive' }, [[process.pid, 200, 'claude'], [200, SHELL, agent], [SHELL, 1, '-zsh']]), 'registered without an entrypoint').toEqual([])
             expect(await linked(tui, [[process.pid, 201, 'claude'], [201, 200, '/bin/zsh -lc claude'], [200, SHELL, agent], [SHELL, 1, '-zsh']])).toEqual([])
         })
     }

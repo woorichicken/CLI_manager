@@ -25,6 +25,9 @@ Any session may append to `## Open` without running a curation skill.
   - 두 봇이 같은 자식을 가졌을 때, 한 봇이 새 세션으로 와 자식을 되찾으면 다른 봇 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 그 봇이 돌아오면 사람이 뺀 짝이 다시 생긴다.
   - AskUserQuestion 의 미리보기 글에 「Esc to interrupt」가 있으면 노랑이 파랑으로 바뀐다 — 미리보기는 마지막 보기 아래에 그려져 `TerminalMirror.ts` `asksInItsOwnWords` 가 도는 턴으로 읽는다.
   - job control 을 끈 셸(`set +m`)에서 백그라운드 작업이 돌면 셸이 바쁘다고 읽혀 대화를 이어 열지 않는다(`RemoteTranscripts.ts` `shellInFront` 가 그룹 인원을 센다). 16번 본 뒤 다시 시도하지 않는다.
+  - 사람이 시작 명령에 직접 적은 `--resume`·`-c` 는 앞에 다른 프로그램이 있는지 보지 않고 그대로 들어간다(`remoteResume.ts` `launchStep`, 1.58.0 과 같음).
+  - 부재 세션 둘이 같은 때 만료되고 그 전에 사람이 부모를 바꿨으면, 고리가 아닌 짝 하나가 빠질 수 있다(`SessionRelations.ts` `expired`).
+  - 다른 맥이 막 연 세션을 이 맥이 받아 여는 동안 그 맥이 끝내면, 목록에서 최대 15초 늦게 빠진다 — `ForeignSessions.ts` `tick` 이 `openSession` 을 기다리고, 그 안의 터미널 기다림이 `PTY_START_TIMEOUT_MS` 15초다. 1.58.0 도 같다. T421 이 같은 15초를 기다려 드물게 실패한다(12-22 9회 중 1회).
   - 이어 열기를 건너뛴 이유가 화면에 없다 — 빈 셸만 보인다(`index.ts` `remoteCommandToType`).
   - 재접속 스냅샷이 올 때 main 미러에 아직 해석되지 않은 출력이 있으면 그 글이 새 화면 첫 줄에 섞인다 — `TerminalMirror.ts` `adopt` 의 `reset()` 은 바로 돌고 줄 선 `write` 는 그 뒤에 해석된다. 1.58.0 도 같다(4회차에 T839 로 재현: `before the gap` 뒤에 스냅샷 글).
   - 부재 기록 상한 500 은 한 세션의 짝이 501개면 안 걸리고, 부모 64 × 자식 64(임시 짝 4,096)를 계산하는 데 약 1.1초 걸린다(66f8df60 은 약 80ms, 검수 실측).
