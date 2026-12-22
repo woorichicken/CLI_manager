@@ -61,6 +61,30 @@ test.describe('T205 unit', () => {
         ])
     })
 
+    test('composerPieces: a row picked from a plugin menu paints while it stands word for word', () => {
+        const pick = 'Ship it /eli5 [standup:p1]'
+        const text = `do ${pick} then /eli5 and ${pick}`
+        const pieces = composerPieces(text, { commands: SKILLS, codex: false, picked: [pick] })
+        expect(pieces.map((piece) => piece.text).join('')).toBe(text)
+        expect(pieces.filter((piece) => piece.kind).map((piece) => [piece.kind, piece.text])).toEqual([
+            ['plugin', pick],
+            ['command', '/eli5'],
+            ['plugin', pick]
+        ])
+        // edited: no longer the picked words, nothing paints but the command
+        expect(composerPieces('do Ship it [standup:p1 then', { commands: SKILLS, codex: false, picked: [pick] }).filter((p) => p.kind)).toEqual([])
+        // without picks nothing new paints; an empty pick paints nothing
+        expect(composerPieces(text, { commands: null, codex: false }).every((p) => p.kind === null)).toBe(true)
+        expect(composerPieces('abc', { commands: null, codex: false, picked: [''] }).every((p) => p.kind === null)).toBe(true)
+        // one pick the start of another: the longer one paints whole, whichever came first
+        for (const order of [['Ship', 'Ship it'], ['Ship it', 'Ship']]) {
+            expect(composerPieces('Ship it now', { commands: null, codex: false, picked: order }).filter((p) => p.kind).map((p) => p.text), order.join('|')).toEqual(['Ship it'])
+        }
+        // a session mention wins over a pick inside it
+        const mention = 'x (climanager://session/205b0002)'
+        expect(composerPieces(mention, { commands: null, codex: false, picked: ['205b0002'] }).filter((p) => p.kind).map((p) => p.kind)).toEqual(['session'])
+    })
+
     test('mentionNameFor: the name sessionMentionText writes, for one session only', () => {
         const long = '긴 이름 '.repeat(20)
         const workspaces = [

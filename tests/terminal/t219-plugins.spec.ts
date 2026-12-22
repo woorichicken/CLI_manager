@@ -15,6 +15,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *    still no process until the global switch is on, then exactly one
  *  - Chat `@`: the plugin's group sits between Sessions and Files; picking a row puts its text in the box, sends nothing
  *  - a plugin's own trigger (`mentions.trigger: "&"`): `&` opens a menu of that plugin's rows only, no files or sessions;
+ *    the picked row reads blue in the box while it stands word for word (an edited one stops, and does not come back);
  *    the same character inside prose (`A & B`) opens nothing; the `@` menu no longer lists it
  *  - the panel: header button → split pane → the page lists the todos through the bridge; it cannot reach `window.api`
  *    and its origin is opaque
@@ -294,6 +295,20 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     await shot(page, 't219-4b-amp-menu')
     await page.keyboard.press('Enter')
     await expect(composer).toHaveValue('[todo t1] Write the release notes ')
+    // the picked row reads blue, like a skill or a session; typed words next to it do not
+    const tokens = chat.getByTestId('chat-composer-token')
+    const painted = (): Promise<string[][]> => tokens.evaluateAll((spans) => spans.map((span) => [span.getAttribute('data-kind') ?? '', span.textContent ?? '']))
+    await page.keyboard.type('please')
+    await expect.poll(painted).toEqual([['plugin', '[todo t1] Write the release notes']])
+    expect(await tokens.first().evaluate((span) => getComputedStyle(span).color)).toBe('rgb(147, 197, 253)')
+    await shot(page, 't219-4c-amp-picked-blue')
+    // one character gone from it: it is not the picked row any more, and typing it back does not paint it again
+    await page.keyboard.press('End')
+    for (let i = 0; i < 'please'.length + 2; i++) await page.keyboard.press('Backspace')
+    await expect.poll(painted).toEqual([])
+    await page.keyboard.type('s ')
+    await page.waitForTimeout(300)
+    expect(await painted()).toEqual([])
     await composer.fill('')
     await composer.focus()
     await page.keyboard.type('Tom & Jerry')

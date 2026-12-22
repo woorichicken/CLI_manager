@@ -99,6 +99,10 @@ using one of the free characters, take it off the list — a plugin that already
 and shows as broken in Settings › Plugins. Picking a row replaces the trigger with the row's text, so the character reaches the
 agent only when the person sends without picking.
 
+The picked text reads light blue in the box, like a skill or a session picked with `@`, while it stands word for word
+(any plugin, any trigger); one edited character and it stops, and typing it back does not paint it again. The app
+remembers the picks per session in memory only — after a restart a restored draft shows them uncoloured.
+
 ## Panel: `window.climanager.call`
 
 ```js

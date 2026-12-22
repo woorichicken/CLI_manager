@@ -653,7 +653,7 @@ export function commandPieces(text: string, commands: ChatCommand[], codex: bool
     return cutPieces(text, commandRanges(text, commands, codex)).map((piece) => ({ text: piece.text, command: piece.kind !== null }))
 }
 
-type PaintKind = 'command' | 'session'
+type PaintKind = 'command' | 'session' | 'plugin'
 interface PaintRange {
     start: number
     end: number
@@ -700,6 +700,18 @@ function sessionRanges(text: string, nameOf?: (ref: string) => string | undefine
     return ranges
 }
 
+/** Where the rows picked from a plugin's menu still stand, word for word (an edited one no longer paints). */
+function pickedRanges(text: string, picked: readonly string[]): PaintRange[] {
+    const ranges: PaintRange[] = []
+    for (const pick of picked) {
+        if (!pick) continue
+        for (let at = text.indexOf(pick); at !== -1; at = text.indexOf(pick, at + pick.length)) ranges.push({ start: at, end: at + pick.length, kind: 'plugin' })
+    }
+    return ranges
+}
+
+const overlaps = (a: PaintRange, b: PaintRange): boolean => a.start < b.end && b.start < a.end
+
 /** The text cut at the ranges (sorted, not overlapping), every character kept. */
 function cutPieces(text: string, ranges: PaintRange[]): { text: string; kind: PaintKind | null }[] {
     const pieces: { text: string; kind: PaintKind | null }[] = []
@@ -716,17 +728,20 @@ function cutPieces(text: string, ranges: PaintRange[]): { text: string; kind: Pa
 }
 
 /**
- * The draft cut for painting: the commands (commandPieces' rule, when `commands` is known) and the sessions
- * picked with `@` (a9ed0f1c). A command word inside a session's name is part of the mention.
+ * The draft cut for painting: the commands (commandPieces' rule, when `commands` is known), the sessions
+ * picked with `@` (a9ed0f1c) and the rows picked from a plugin's menu (`picked`, the texts it put in the box).
+ * A command word inside a session's name or a picked row is part of that piece.
  */
 export function composerPieces(
     text: string,
-    options: { commands: ChatCommand[] | null; codex: boolean; builtinsAtStartOnly?: boolean; sessionName?: (ref: string) => string | undefined }
+    options: { commands: ChatCommand[] | null; codex: boolean; builtinsAtStartOnly?: boolean; sessionName?: (ref: string) => string | undefined; picked?: readonly string[] }
 ): { text: string; kind: PaintKind | null }[] {
     const sessions = sessionRanges(text, options.sessionName)
     const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.builtinsAtStartOnly) : []
-    const outside = commands.filter((command) => !sessions.some((session) => command.start < session.end && session.start < command.end))
-    return cutPieces(text, [...sessions, ...outside].sort((a, b) => a.start - b.start))
+    const picks = pickedRanges(text, options.picked ?? []).filter((pick) => !sessions.some((session) => overlaps(pick, session)))
+    const outside = commands.filter((command) => ![...sessions, ...picks].some((range) => overlaps(command, range)))
+    // two picks from the same spot (one the start of the other): the longer one, so no tail is left unpainted
+    return cutPieces(text, [...sessions, ...picks, ...outside].sort((a, b) => a.start - b.start || b.end - a.end))
 }
 
 /**
