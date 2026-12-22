@@ -38,7 +38,7 @@ import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
 import { settleHookAwaiting } from './hookRunning'
-import { launchStep, remoteStartCommand, shellTakesCommand } from './remoteResume'
+import { awaitsAgent, launchStep, remoteStartCommand, typeRemoteStart, REMOTE_AGENT_STARTING, REMOTE_RESUME_GRACE_MS, type RemoteStart } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -769,22 +769,21 @@ terminalManager.setRemoteDaemons({
             transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
         })
 })
-terminalManager.onRemoteConnection = (id, connected) => {
+terminalManager.onRemoteConnection = (id, connected, newShell = false) => {
     remoteSessions.noteDaemonConnection(id, connected)
-    if (connected) noteRemoteStart(id)
+    if (connected) noteRemoteStart(id, newShell)
 }
-terminalManager.onRemoteRestarted = (id) => {
-    void remoteCommandToType(id).then((command) => {
-        if (command) terminalManager.writeInput(id, command + '\n', 'startup')
-    }).catch((error) => console.warn('[remote-resume] nothing typed:', error))
-}
+terminalManager.onRemoteRestarted = (id) => startRemoteAgent(id, true)
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
-terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
+terminalManager.events.on('exited', (id: string) => {
+    remoteSessions.noteExited(id)
+    endAgentWait(id)
+})
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
 terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | null) => {
     const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
@@ -807,6 +806,9 @@ const remoteTranscripts = new RemoteTranscripts({
             })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    onAgent: (sessionId, pid) => {
+        if (pid === terminalManager.remotePtyPid(sessionId)) endAgentWait(sessionId)
+    },
     keeps: (sessionId) => keepsRemoteConversation(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
@@ -860,47 +862,54 @@ function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
         .map((s) => remoteTmuxSessionFor(s.remote!, s.id))
 }
 
-/** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
-const REMOTE_RESUME_GRACE_MS = 20_000
 /**
  * What to type if that connection turns out to be a new shell, read before the first look at the host can say that no
  * agent runs there and clear the saved conversation (and its copy).
  */
-const remoteStarts = new Map<string, { command: string | undefined; conversation: string | undefined; at: number }>()
+const remoteStarts = new Map<string, RemoteStart>()
 
 function savedRemoteConversation(sessionId: string): string | undefined {
     const conversation = sessionById(sessionId)?.remote?.conversation
     return conversation && `${conversation.agent}:${conversation.id}`
 }
 
-function noteRemoteStart(sessionId: string): void {
+/** Changes with the pty, the saved conversation, and whatever is typed. */
+function remoteStartMark(sessionId: string): string | null {
+    const pty = terminalManager.inputMark(sessionId)
+    return pty && `${pty} ${savedRemoteConversation(sessionId)}`
+}
+
+function endAgentWait(sessionId: string): void {
+    const shell = remoteStarts.get(sessionId)?.shell
+    if (shell) shell.mark = null
+}
+
+function noteRemoteStart(sessionId: string, newShell: boolean): void {
     const remote = sessionById(sessionId)?.remote
     if (remote?.via !== 'daemon' || remote.hostOwned) return
     let written = false
     try {
         written = statSync(remoteTranscripts.copyPath(sessionId)).size > 0
     } catch { /* no copy: nothing was ever read of a conversation there */ }
-    remoteStarts.set(sessionId, { command: remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name)), conversation: savedRemoteConversation(sessionId), at: Date.now() })
+    const now = Date.now()
+    const shell = newShell ? { mark: remoteStartMark(sessionId), since: now } : remoteStarts.get(sessionId)?.shell
+    const command = remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name))
+    remoteStarts.set(sessionId, { command, conversation: savedRemoteConversation(sessionId), at: now, ...(command ? { shell } : {}) })
 }
 
-/** That command once the new shell is ready for it, or undefined when something else is there by now. */
-async function remoteCommandToType(sessionId: string): Promise<string | undefined> {
+/** Types that command into the new shell. `look`: only once the shell is seen free. */
+function startRemoteAgent(sessionId: string, look: boolean): void {
     const start = remoteStarts.get(sessionId)
     const host = sessionById(sessionId)?.remote?.host
     const pid = terminalManager.remotePtyPid(sessionId)
-    if (!start?.command || !host || pid === undefined || start.conversation !== savedRemoteConversation(sessionId)) return undefined
-    const free = await shellTakesCommand({
-        mark: () => {
-            const pty = terminalManager.inputMark(sessionId)
-            return pty && `${pty} ${savedRemoteConversation(sessionId)}`
-        },
+    if (!start || !host || pid === undefined) return
+    void typeRemoteStart(start, look, {
+        mark: () => remoteStartMark(sessionId),
         shellInFront: () => remoteTranscripts.shellInFront(host, pid),
         outputs: () => terminalMirror.outputCount(sessionId),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-    })
-    if (!free) return undefined
-    start.at = Date.now()
-    return start.command
+    }, (command) => terminalManager.writeInput(sessionId, command + '\n', 'startup'))
+        .catch((error) => console.warn('[remote-resume] nothing typed:', error))
 }
 
 /** While the saved conversation is being opened again, an agent not seen yet is not «none runs here». */
@@ -926,10 +935,11 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 }
 const allSessionIds = (): Set<string> =>
     new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
-/** Why input meant for a remote session must not go now: its host does not answer (0030), or its pipe is down. */
+/** Why input meant for a remote session must not go now: its host does not answer (0030), its pipe is down, or its agent is still starting. */
 const remoteRefusal = (sessionId: string): string | null => {
     const remote = sessionById(sessionId)?.remote
     return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+        ?? (awaitsAgent(remoteStarts.get(sessionId)?.shell, remoteStartMark(sessionId)) ? REMOTE_AGENT_STARTING : null)
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
@@ -2723,8 +2733,8 @@ app.whenReady().then(async () => {
             if (!terminalManager.remoteDaemonStarted(sessionId)) return undefined
             const start = remoteStarts.get(sessionId)
             if (!start) return undefined
-            const step = launchStep(start, remote.command, savedRemoteConversation(sessionId))
-            return step === 'type' ? remote.command : step === 'look' ? remoteCommandToType(sessionId) : undefined
+            startRemoteAgent(sessionId, launchStep(start, remote.command, savedRemoteConversation(sessionId)) !== 'type')
+            return undefined
         }
         try {
             return remoteSessions.launchCommand(sessionId, remote)

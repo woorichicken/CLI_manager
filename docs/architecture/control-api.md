@@ -907,6 +907,11 @@ have changed the text. `written` tells whether part of it was typed, as it does 
 host that is away or dropped after the call began to type. A loop job in the same place is recorded as failed. The Chat and session
 notices do not type a message again on their own after `written: true`: it is kept as not submitted, or as left.
 
+While this app starts a session's shell again on another Mac and its command (the agent) is not running yet, text, keys,
+a Loop's prompt and Autocron's get 409 `agent_starting`, `written: false`: send again in a few seconds. It ends once the
+agent is seen there, the command is not typed or ended, the person types, or after 20 seconds. `POST /v1/crons/:cron/run`
+answers the same 409 (the run is in its history as `failed`); a session without a command is never refused.
+
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
 **after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
 its Enter submits both. After `written: true`, read the screen before sending again.

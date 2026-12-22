@@ -1,7 +1,7 @@
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
-import { ControlApiError } from './ControlApiService'
+import { AGENT_STARTING_CODE, ControlApiError } from './ControlApiService'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
 import {
@@ -387,6 +387,7 @@ export class CronService {
             const sessionId = error instanceof ControlApiError ? error.details?.sessionId : undefined
             const run = this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note, ...(typeof sessionId === 'string' ? { sessionId } : {}) })
             this.stopAfterFailures(job)
+            if (at.trigger === 'manual' && error instanceof ControlApiError && error.code === AGENT_STARTING_CODE) throw error
             return run
         } finally {
             if (job.mode === 'new') this.startingNew--

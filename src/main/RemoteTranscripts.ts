@@ -150,6 +150,8 @@ export interface RemoteTranscriptsDeps {
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
     onConversation: (sessionId: string, conversation: RemoteConversation | null) => void
+    /** An agent of that session was seen in front under the shell `pid`, whether or not its conversation changed. */
+    onAgent?: (sessionId: string, pid: number | undefined) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
     keeps?: (sessionId: string) => boolean
     /** Folder for the copies. */
@@ -270,6 +272,7 @@ export class RemoteTranscripts {
         }
         const changed = new Set<string>()
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
+            if (frame.agent) this.deps.onAgent?.(frame.sessionId, rows.find(row => row.sessionId === frame.sessionId)?.pid)
             if (frame.agent === 'opencode' && frame.size === 0) changed.add(frame.sessionId)
             else this.apply(frame)
         }

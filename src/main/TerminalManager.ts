@@ -269,8 +269,8 @@ export class TerminalManager {
     /** Sessions another Mac opened in this Mac's daemon (decision 0024): shown here from the daemon, never started here. */
     private foreignRoute: ((id: string) => boolean) | null = null
     private localClaudeAccount: ((id: string) => string | null) | null = null
-    /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). */
-    onRemoteConnection?: (id: string, connected: boolean) => void
+    /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). `newShell`: this app just started it. */
+    onRemoteConnection?: (id: string, connected: boolean, newShell?: boolean) => void
     private readonly typed = new WeakMap<object, number>()
     /** Enter started a new shell on the other Mac in a session whose shell that Mac's terminal host took down. */
     onRemoteRestarted?: (id: string) => void
@@ -630,7 +630,7 @@ export class TerminalManager {
             }
             this.remotePtys.set(id, route.target)
             this.registerPty(id, remotePty, cols, rows, false)
-            this.onRemoteConnection?.(id, true)
+            this.onRemoteConnection?.(id, true, true)
             return false
         } catch (e) {
             console.warn(`[TerminalManager] remote daemon session ${id} on ${route.target} did not start:`, e)

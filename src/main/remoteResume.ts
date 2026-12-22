@@ -92,6 +92,41 @@ export function launchStep(ready: { command: string | undefined; conversation: s
     return ready.command === own ? 'type' : 'look'
 }
 
+/** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
+export const REMOTE_RESUME_GRACE_MS = 20_000
+export const REMOTE_AGENT_STARTING = 'The agent in this session is still starting on the other Mac, so nothing was typed. Send it again in a few seconds.'
+
+export interface RemoteStart {
+    command: string | undefined
+    conversation: string | undefined
+    at: number
+    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. */
+    shell?: { mark: string | null; since: number; taken?: true }
+}
+
+/** The new shell still waits for its agent: what is meant for the agent would be run as a command. */
+export function awaitsAgent(shell: RemoteStart['shell'], mark: string | null): boolean {
+    return shell !== undefined && mark !== null && shell.mark === mark && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS
+}
+
+/** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. */
+export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: ShellWatch, type: (command: string) => void): Promise<void> {
+    const { shell, command } = start
+    if (!shell || !command || shell.taken) return
+    shell.taken = true
+    const free = look ? await shellTakesCommand(watch, shell.mark) : shell.mark !== null && watch.mark() === shell.mark
+    if (!free) {
+        shell.mark = null
+        return
+    }
+    start.at = Date.now()
+    type(command)
+    if (shell.mark !== null) shell.mark = watch.mark()
+    while (awaitsAgent(shell, watch.mark())) {
+        if (await shellTakesCommand(watch, shell.mark)) shell.mark = null
+    }
+}
+
 export interface ShellWatch {
     /** What must stay as it is: the pty, the saved conversation, and that nobody typed. Null once the shell is gone. */
     mark(): string | null
@@ -108,9 +143,9 @@ const SHELL_LOOKS = 16
  * Resolves true once a command may be typed into the shell that was just started: the shell alone is in front, twice in
  * a row with nothing printed between — a login profile may still start a program of its own, and the person may open
  * another conversation, and a command typed into either is sent as a prompt. False: type nothing.
+ * `started`: the mark when the shell was attached.
  */
-export async function shellTakesCommand(watch: ShellWatch): Promise<boolean> {
-    const started = watch.mark()
+export async function shellTakesCommand(watch: ShellWatch, started = watch.mark()): Promise<boolean> {
     if (started === null) return false
     let quietSince: number | null = null
     for (let look = 0; look < SHELL_LOOKS; look++) {
