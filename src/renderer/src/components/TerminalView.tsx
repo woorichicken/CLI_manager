@@ -628,6 +628,21 @@ export function TerminalView({
         // Use capture phase to catch event before xterm.js handles it
         terminalRef.current?.addEventListener('contextmenu', contextMenuHandler, { capture: true })
 
+        // Another Mac's grid can leave room beside it, and xterm takes a mouse event there for its nearest cell: the
+        // program would hear a click nobody made. A drag that began inside the grid goes on as it is.
+        const marginHandler = (event: MouseEvent): void => {
+            if (!hostSizeRef.current || (event.type === 'mousemove' && event.buttons !== 0)) return
+            if ((event.target as Element | null)?.closest?.('.scrollbar')) return
+            const grid = term.element?.querySelector('.xterm-screen')?.getBoundingClientRect()
+            if (!grid || (event.clientX >= grid.left && event.clientX < grid.right && event.clientY >= grid.top && event.clientY < grid.bottom)) return
+            event.stopPropagation()
+            if (event.type !== 'mousedown') return
+            event.preventDefault()
+            term.focus()
+        }
+        terminalRef.current?.addEventListener('mousedown', marginHandler, { capture: true })
+        terminalRef.current?.addEventListener('mousemove', marginHandler, { capture: true })
+
         // Initialize backend terminal
         let initialCols = FALLBACK_PTY_COLS
         let initialRows = FALLBACK_PTY_ROWS
@@ -637,14 +652,20 @@ export function TerminalView({
         // into disposed xterm instances.
         let dataCleanup: (() => void) | null = null
         let redrawCleanup: (() => void) | null = null
-        const hostSizeCleanup = window.api.onTerminalHostSize(id, (size) => {
-            hostSizeRef.current = size
-            // At once, shown or hidden: the lines that follow are drawn for this size (rendering invariant 2).
-            applyHostSize(term, size)
-            requestResize({ immediate: true })
-        })
         // Between main's «draw again» and the new snapshot: what arrives is in that snapshot.
         let redrawing = false
+        let drawings = 0
+        const hostSizeCleanup = window.api.onTerminalHostSize(id, (size) => {
+            if (redrawing) return
+            const drawing = drawings
+            // Shown or hidden (rendering invariant 2), once xterm has parsed the output that came before it.
+            term.write('', () => {
+                if (disposed || drawing !== drawings) return
+                hostSizeRef.current = size
+                applyHostSize(term, size)
+                requestResize({ immediate: true })
+            })
+        })
         // Set by the effect cleanup; createTerminal can resolve after it.
         let disposed = false
 
@@ -773,8 +794,10 @@ export function TerminalView({
                 window.api.createTerminal(id, cwd, term.cols, term.rows, shell).then((again) => {
                     if (!disposed) {
                         try {
+                            drawings++
                             term.reset()
-                            const size = again.snapshotSize
+                            hostSizeRef.current = again.hostSize ?? hostSizeRef.current
+                            const size = again.hostSize ?? again.snapshotSize
                             if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows)
                             if (again.snapshot) term.write(again.snapshot)
                         } catch (e) {
@@ -783,6 +806,7 @@ export function TerminalView({
                     }
                     redrawing = false
                     window.api.terminalAttached(id, again.attachToken)
+                    if (!disposed && again.hostSize) requestResize({ immediate: true })
                 }, (e) => {
                     redrawing = false
                     console.error(`[Terminal ${id.slice(0, 8)}] redraw attach failed:`, e)
@@ -913,6 +937,8 @@ export function TerminalView({
         return () => {
             resizeObserver.disconnect()
             terminalElement?.removeEventListener('contextmenu', contextMenuHandler, { capture: true })
+            terminalElement?.removeEventListener('mousedown', marginHandler, { capture: true })
+            terminalElement?.removeEventListener('mousemove', marginHandler, { capture: true })
             terminalElement?.removeEventListener('copy', copyHandler, { capture: true })
             resizeManagerRef.current?.dispose()
             resizeManagerRef.current = null

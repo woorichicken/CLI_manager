@@ -149,7 +149,7 @@ function noteRemoteMarkers(h: Hosted, data: string): void {
 }
 
 /** A queued item: output, or the guard's «a wiped screen went to the scrollback» (kept in order with the output). */
-type Queued = { data: string } | { saved: number }
+type Queued = { data: string } | { saved: number } | { cols: number; rows: number }
 
 /** What one client is owed by one pty (Orca's per-session backlog). */
 interface Delivery {
@@ -331,6 +331,9 @@ function takeOne(h: Hosted, client: net.Socket, d: Delivery): boolean {
         if ('saved' in first) {
             d.items.shift()
             send(client, { t: 'saved', id: h.id, gen: h.gen, rows: first.saved })
+        } else if ('cols' in first) {
+            d.items.shift()
+            send(client, { t: 'size', id: h.id, gen: h.gen, cols: first.cols, rows: first.rows })
         } else {
             let data = ''
             while (d.items.length > 0 && 'data' in d.items[0] && data.length < SEND_CHUNK_BYTES) data += (d.items.shift() as { data: string }).data
@@ -728,11 +731,10 @@ function handle(client: net.Socket, m: ClientMessage): void {
             }
             applyResize(h, m.cols, m.rows)
             applied()
-            // Another Mac that shows this Mac's own session draws it at the pty's size, so it has to hear the new one.
+            // Another Mac that shows this Mac's own session draws it at the pty's size: it hears the new one in its place
+            // in the output, after what was written for the old one.
             if (!h.meta?.from) {
-                for (const c of h.clients.keys()) {
-                    if (c !== client && remoteClients.has(c)) send(c, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
-                }
+                for (const [c, d] of h.clients) if (c !== client && remoteClients.has(c)) enqueue(h, c, d, { cols: h.cols, rows: h.rows })
             }
             return
         }

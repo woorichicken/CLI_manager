@@ -15,6 +15,14 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+### 다른 맥 세션 — 검수가 남긴 넷 (2026-12-22 fb-1222 결함 검수, 6db7221b)
+
+- 닫아 둔 다른 맥 세션이 다시 열린다 — 그 맥이 빈 목록을 한 번 답하면 `dismissed` 에서 빠져(`HostSessions.ts`·`ForeignSessions.ts` 의 `plan.forget`) 같은 id 가 다시 보일 때 뜬다. 1.58.0 에도 있다. 관계는 안 돌아온다(T836). 방향: 데몬 `gen` 이 바뀐 빈 목록에서는 안 지우거나 날짜를 둔다.
+- `exec claude` 로 연 대화를 놓친다 — `ClaudeSessionSync.ts` 가 셸과 같은 pid 를 안 보고 부모부터 본다. 1.58.0 에도 있다. OpenCode 쪽 `terminalOf` 는 자기 pid 부터 본다.
+- 6px 로도 안 맞는 격자의 가장자리에 닿을 수 없다 — 큰 호스트 격자를 좁은 분할 칸에서 열면 넘친 열·행이 잘리고 가로로 옮길 길이 없다(`hostSizedTerminal.ts` `MIN_FONT_SIZE`).
+- 호스트에 살아 있는 자기 터미널이 없을 때 그 데몬이 죽으면 앱이 다시 안 띄운다 — T838 을 쓰다 봄(Mini 의 세션을 Enter 로 살리지 않으면 `daemon.pid` 가 20초 넘게 그대로). `sessionsFromOtherMacs` 가 켜져 있어도 다른 맥은 `no-daemon` 을 본다. 원인 코드는 아직 안 봤다.
+- 트리거 — 다른 맥 세션을 매일 쓰는 사람이 이 중 하나를 짚거나, HostSessions·ForeignSessions 를 다시 고칠 때.
+
 ### 다른 맥 목록 교환 — 토큰을 가진 누구나 남의 맥 줄을 밀어 넣을 수 있다 (2026-12-22 결정 0030 조각 5 리뷰)
 
 - 관찰 — `POST /v1/host-catalog`(조각 5, `feat/host-catalog-upsert-1222`)는 Control API 토큰만 보고, 밀어 넣은 줄의 `owner` 가 보낸 맥인지 묻지 않는다(전달이 남의 줄을 넘기는 일이라 묶을 수 없다). 그 토큰을 가진 에이전트 세션이 가짜 맥·가짜 줄·큰 `pulse`·`purgedUpTo` 를 넣으면 모든 맥으로 퍼진다. 조각 5 에서 막은 것: 하루 넘게 앞선 시각은 거절 · 자기 id 를 앞질러 알려지면 그 맥이 새 id 로 갈아탐(`yourPulse`·`formerIds`) · 살아 있는 줄 상한 1000. 안 막은 것: 남의 `owner` 로 줄을 꾸미기, 남의 `purgedUpTo` 를 키워 그 맥 줄을 지우기. 16MB 본문 10만 줄의 가리기 시간은 안 쟀다.

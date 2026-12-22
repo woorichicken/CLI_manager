@@ -46,6 +46,15 @@ test.describe('T831 the hook\'s «needs you» ends when the screen shows it answ
         expect(drawn).toEqual([expect.objectContaining({ sessionId: 's1', state: 'waiting' })])
     })
 
+    test('a command in the question that reads like a running turn does not answer it', async () => {
+        const asked = read('prompts/claude-2.1.351-permission-report-hint.txt')
+        for (const command of ['echo "Esc to interrupt" > t521-perm.txt', 'echo "✻ Working… (3s · esc to interrupt)"']) {
+            const screen = asked.split('echo $((40+2)) > t521-perm.txt\n╌').join(command + '\n╌')
+            expect(screen).toContain(command)
+            expect(await stateOn(screen, permission), command).toEqual([{ sessionId: 's1', state: 'waiting', question: 'Do you want to proceed?' }])
+        }
+    })
+
     test('a dialog the app cannot read stays yellow on the hook alone', async () => {
         expect(await stateOn('some dialog of a newer version\n  pick one', permission)).toEqual([{ sessionId: 's1', state: 'waiting', question: 'Claude needs your permission' }])
     })

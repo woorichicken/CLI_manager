@@ -7,8 +7,7 @@ export function HostSizeNote({ host, box }: { host: GridSize; box: GridSize }): 
     return (
         <div
             data-host-size-note
-            title="This session runs on another Mac, and that Mac's window sets its size. Resizing this window changes only how large the text is."
-            className="absolute right-3 bottom-1 z-30 rounded bg-black/40 px-1.5 text-[10px] leading-4 text-gray-400"
+            className="pointer-events-none absolute right-3 bottom-1 z-30 rounded bg-black/40 px-1.5 text-[10px] leading-4 text-gray-400"
         >
             Sized by its own Mac · {host.cols} × {host.rows}
         </div>

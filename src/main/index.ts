@@ -36,7 +36,7 @@ import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
 import { settleHookAwaiting } from './hookRunning'
-import { remoteStartCommand } from './remoteResume'
+import { remoteStartCommand, shellTakesCommand } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -771,8 +771,9 @@ terminalManager.onRemoteConnection = (id, connected) => {
     if (connected) noteRemoteStart(id)
 }
 terminalManager.onRemoteRestarted = (id) => {
-    const command = remoteStarts.get(id)?.command
-    if (command) setTimeout(() => terminalManager.writeInput(id, command + '\n'), REMOTE_START_TYPE_DELAY_MS)
+    void remoteCommandToType(id).then((command) => {
+        if (command) terminalManager.writeInput(id, command + '\n')
+    }).catch((error) => console.warn('[remote-resume] nothing typed:', error))
 }
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
@@ -803,6 +804,7 @@ const remoteTranscripts = new RemoteTranscripts({
             })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    keeps: (sessionId) => keepsRemoteConversation(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
     controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
@@ -855,8 +857,6 @@ function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
         .map((s) => remoteTmuxSessionFor(s.remote!, s.id))
 }
 
-/** The shell's prompt first, as the view waits before it types a start command (TerminalView). */
-const REMOTE_START_TYPE_DELAY_MS = 500
 /** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
 const REMOTE_RESUME_GRACE_MS = 20_000
 /**
@@ -875,15 +875,35 @@ function noteRemoteStart(sessionId: string): void {
     remoteStarts.set(sessionId, { command: remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name)), at: Date.now() })
 }
 
+/** That command once the new shell is ready for it, or undefined when something else is there by now. */
+async function remoteCommandToType(sessionId: string): Promise<string | undefined> {
+    const start = remoteStarts.get(sessionId)
+    const host = sessionById(sessionId)?.remote?.host
+    const pid = terminalManager.remotePtyPid(sessionId)
+    if (!start?.command || !host || pid === undefined) return undefined
+    const free = await shellTakesCommand({
+        mark: () => {
+            const pty = terminalManager.inputMark(sessionId)
+            const conversation = sessionById(sessionId)?.remote?.conversation
+            return pty && `${pty} ${conversation?.agent}:${conversation?.id}`
+        },
+        shellInFront: () => remoteTranscripts.shellInFront(host, pid),
+        outputs: () => terminalMirror.outputCount(sessionId),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    })
+    if (!free) return undefined
+    start.at = Date.now()
+    return start.command
+}
+
+/** While the saved conversation is being opened again, an agent not seen yet is not «none runs here». */
+function keepsRemoteConversation(sessionId: string): boolean {
+    const start = remoteStarts.get(sessionId)
+    return start !== undefined && Date.now() - start.at < REMOTE_RESUME_GRACE_MS && Boolean(sessionById(sessionId)?.remote?.conversation)
+}
+
 /** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
 function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
-    const sinceStart = Date.now() - (remoteStarts.get(sessionId)?.at ?? 0)
-    if (!conversation && sinceStart < REMOTE_RESUME_GRACE_MS && sessionById(sessionId)?.remote?.conversation) {
-        setTimeout(() => {
-            if (!remoteTranscripts.running(sessionId)) persistRemoteConversation(sessionId, null)
-        }, REMOTE_RESUME_GRACE_MS - sinceStart)
-        return
-    }
     const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
     for (const ws of workspaces) {
         const session = ws.sessions?.find((s) => s.id === sessionId)
@@ -2654,12 +2674,17 @@ app.whenReady().then(async () => {
     }
 
     // A remote session's launcher, rewritten from the stored target each time its terminal starts (0018).
-    ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
+    ipcMain.handle('get-remote-launch-command', async (_event, sessionId: string): Promise<string | undefined> => {
         const remote = sessionById(sessionId)?.remote
         if (!remote) return undefined
         // in the host's daemon (decision 0024): the pty is a shell there already — type only its command, and nothing
         // when it did not start (there is no shell on this Mac to type into)
-        if (remote.via === 'daemon') return terminalManager.remoteDaemonStarted(sessionId) ? (remoteStarts.get(sessionId) ?? remote).command : undefined
+        if (remote.via === 'daemon') {
+            if (!terminalManager.remoteDaemonStarted(sessionId)) return undefined
+            const start = remoteStarts.get(sessionId)
+            // its own command goes in as before; one that names a conversation only into a shell with nothing else in front
+            return !start || start.command === remote.command ? remote.command : remoteCommandToType(sessionId)
+        }
         try {
             return remoteSessions.launchCommand(sessionId, remote)
         } catch (error) {

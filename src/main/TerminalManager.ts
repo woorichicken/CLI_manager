@@ -187,7 +187,8 @@ export declare interface TerminalEventBus {
 export class TerminalEventBus extends EventEmitter {}
 
 interface PendingOutput {
-    chunks: string[]
+    /** Output, and between it the sizes another Mac gave the pty: a view draws each line at the size it was written for. */
+    chunks: (string | { cols: number; rows: number })[]
     bytes: number
     timer: NodeJS.Timeout | null
 }
@@ -251,6 +252,7 @@ export class TerminalManager {
     private localClaudeAccount: ((id: string) => string | null) | null = null
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). */
     onRemoteConnection?: (id: string, connected: boolean) => void
+    private readonly typed = new WeakMap<object, number>()
     /** Enter started a new shell on the other Mac in a session whose shell that Mac's terminal host took down. */
     onRemoteRestarted?: (id: string) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
@@ -918,6 +920,8 @@ export class TerminalManager {
             return false
         }
         this.wipeGuards.get(id)?.guard.input(data)
+        // an escape sequence is mostly the terminal's own answer to a program, not a key
+        if (!data.startsWith('\x1b')) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
 
         if (this.cliTracker) {
             const intercepted = this.cliTracker.processInput(
@@ -1048,6 +1052,12 @@ export class TerminalManager {
         return pids
     }
 
+    /** Changes when this terminal gets another pty or something is typed into it; null without a pty. */
+    inputMark(id: string): string | null {
+        const pty = this.terminals.get(id) as (DaemonPty & { pid: number }) | undefined
+        return pty ? `${pty.gen ?? pty.pid} ${this.typed.get(pty) ?? 0}` : null
+    }
+
     /** The shell's pid on the host, for a session in another Mac's daemon (remote Chat reads under it there). */
     remotePtyPid(id: string): number | undefined {
         return this.remotePtys.has(id) ? this.terminals.get(id)?.pid : undefined
@@ -1097,7 +1107,8 @@ export class TerminalManager {
             existed,
             snapshot: snapshot?.data ?? null,
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
-            ...(this.attachOnlyPtys.has(id) ? { hostSize: this.sizes.get(id) } : {}),
+            // the snapshot's own size: a later one is queued behind this answer, in its place in the output
+            ...(this.attachOnlyPtys.has(id) ? { hostSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : this.sizes.get(id) } : {}),
             attachToken
         }
     }
@@ -1660,13 +1671,6 @@ export class TerminalManager {
      * Track a started pty and route its output. `guarded`: run the screen-wipe guard here. A daemon pty is guarded
      * in the daemon — its output reaches the daemon first, also while no app is attached — so not twice.
      */
-    /** Another Mac's own session is drawn at the size that Mac gives it. */
-    private tellHostSize(id: string): void {
-        for (const win of BrowserWindow.getAllWindows()) {
-            if (!win.isDestroyed()) win.webContents.send(`terminal-host-size-${id}`, this.sizes.get(id))
-        }
-    }
-
     private registerPty(id: string, ptyProcess: any, cols: number, rows: number, guarded: boolean): void {
         this.clearWipeGuard(id)
         if (!guarded) {
@@ -1680,7 +1684,6 @@ export class TerminalManager {
                 const size = this.sizes.get(id)
                 if (!this.attachOnlyPtys.has(id) || (size?.cols === hostCols && size?.rows === hostRows)) return
                 this.sizes.set(id, { cols: hostCols, rows: hostRows })
-                this.flushOutput(id)
                 this.events.emit('resized', id, hostCols, hostRows)
                 this.tellHostSize(id)
             }
@@ -1796,13 +1799,25 @@ export class TerminalManager {
      * Flushes after OUTPUT_FLUSH_MS, or immediately past OUTPUT_FLUSH_BYTES.
      */
     private enqueueOutput(id: string, data: string): void {
+        this.queueForViews(id, data)
+    }
+
+    /** Another Mac's own session is drawn at the size that Mac gives it, from this point of its output on. */
+    private tellHostSize(id: string): void {
+        const size = this.sizes.get(id)
+        if (!size) return
+        this.queueForViews(id, { ...size })
+        this.flushOutput(id)
+    }
+
+    private queueForViews(id: string, data: string | { cols: number; rows: number }): void {
         let pending = this.pendingOutput.get(id)
         if (!pending) {
             pending = { chunks: [], bytes: 0, timer: null }
             this.pendingOutput.set(id, pending)
         }
         pending.chunks.push(data)
-        pending.bytes += data.length
+        if (typeof data === 'string') pending.bytes += data.length
 
         // A view is drawing its snapshot; releaseHold sends all of this at once.
         if (this.holds.has(id)) return
@@ -1825,10 +1840,23 @@ export class TerminalManager {
         }
         if (pending.chunks.length === 0 || this.holds.has(id)) return
 
-        const data = pending.chunks.join('')
+        const chunks = pending.chunks
         pending.chunks = []
         pending.bytes = 0
+        let output = ''
+        for (const chunk of chunks) {
+            if (typeof chunk === 'string') {
+                output += chunk
+                continue
+            }
+            if (output) this.sendOutput(id, output)
+            output = ''
+            for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(`terminal-host-size-${id}`, chunk)
+        }
+        if (output) this.sendOutput(id, output)
+    }
 
+    private sendOutput(id: string, data: string): void {
         const windows = BrowserWindow.getAllWindows()
         windows.forEach(win => {
             if (!win.isDestroyed()) {

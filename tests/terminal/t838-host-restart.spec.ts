@@ -123,13 +123,28 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         await expect.soft(mac.page.locator('.chat-view').getByText('remember blue').first(), 'the Chat still has it').toBeVisible()
         if (process.env.T838_SHOTS) await mac.page.screenshot({ path: path.join(process.env.T838_SHOTS, `add1-worker-${process.env.T838_LABEL ?? 'after'}.png`) })
 
+        // the host's login profile opens a program of its own: nothing is typed into it, and the conversation is still the
+        // one to go on with when the host is gone again before any agent was seen
+        await mac.page.getByTestId('view-toggle-terminal').click()
+        await restartHost()
+        await mini.page.evaluate(() => window.api.writeTerminal('mini-lead', '\r'))
+        await mac.page.waitForTimeout(1000)
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'sleep 0.7\ncat > "$HOME/typed"\n')
+        await expect.poll(() => screen(mac.page), { timeout: 20_000 }).toMatch(/Press Enter/)
+        await mac.page.evaluate((sid) => window.api.writeTerminal(sid, '\r'), id)
+        await expect.poll(() => fs.existsSync(path.join(box.home, 'typed')), { timeout: 15_000 }).toBe(true)
+        await mac.page.waitForTimeout(6000)
+        const settled = starts().length
+        fs.writeFileSync(path.join(box.home, '.zshrc'), '')
+
         // the host restarts while this app is closed: it starts again on the same conversation
         const kept = mac.userDataDir
-        const count = starts().length
+        const count = settled
         temps.push(kept)
         await mac.app.close()
         apps.splice(apps.indexOf(mac), 1)
         await restartHost()
+        expect.soft(fs.readFileSync(path.join(box.home, 'typed'), 'utf8'), 'typed into the program the profile opened').toBe('')
         again = await electron.launch({ args: [path.join(APP_ROOT, 'out/main/index.js')], env: { ...process.env, ...env, CLIMANGER_TEST_USERDATA: kept, CLIMANGER_TEST_HEADLESS: '1', CLIMANGER_TERM_DEBUG: '1' } as Record<string, string> })
         const page: Page = await again.firstWindow()
         await page.locator(`[data-session-item="${id}"]`).first().click({ timeout: 30_000 })

@@ -1391,6 +1391,8 @@ export interface SessionRelation {
      * may not take it apart (`409 reply_thread`) — it did not make it.
      */
     fromReplyThread?: true
+    /** Made by the app while a session between the two is away with its Mac; it goes when that session is back. */
+    standIn?: true
     /**
      * The user removed it from the list. Kept so the next API call from the
      * same agent does not put it straight back; adding it by hand clears it.

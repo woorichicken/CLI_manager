@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { isAgyCancelFooter, isBusyRow, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -787,6 +787,7 @@ export class TerminalMirror {
         const under = linesUnderInputBox(lines)
         const region = questionRegion(under)
         const asked = showsQuestion(region)
+        if (asked && under === lines && asksInItsOwnWords(lines)) return { busy: false, question: questionLine(region) }
         if (screenShowsBusy(asked && under === lines ? region : lines)) {
             const retry = screenRetry(lines)
             return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
@@ -984,6 +985,17 @@ function linesUnderInputBox(screen: string[]): string[] {
 /** The bottom non-blank lines of the screen, where an open question sits. */
 function questionRegion(screen: string[]): string[] {
     return screen.filter((line) => line.trim() !== '').slice(-QUESTION_REGION_LINES)
+}
+
+/**
+ * A Claude dialog is open although its text reads like a running turn: the command it asks about may be
+ * `echo "Esc to interrupt"`. A turn that does run draws its row under everything else, so only rows above the last
+ * option are taken for the dialog's own words.
+ */
+function asksInItsOwnWords(screen: string[]): boolean {
+    const lastOption = screen.findLastIndex((line) => /^\s*(?:❯\s*)?\d+\.\s/.test(line))
+    if (lastOption < 0 || screen.slice(lastOption).some(isBusyRow)) return false
+    return readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
 }
 
 function showsQuestion(region: string[]): boolean {

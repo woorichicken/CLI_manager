@@ -47,6 +47,10 @@ function world(mode: Mode, local: string[], relations: SessionRelation[], waits 
     } as PtyDaemonTerminalInfo)
     return {
         pairs, pty, present,
+        closeHere: (id: string) => {
+            looker.noteForgotten(sessions().find((s) => s.id === id))
+            shared.close(id)
+        },
         look: async (next: PtyDaemonTerminalInfo[] | null) => { live = next; await looker.tick() },
         restartApp: () => { looker = make(); pairs.prune(present()) },
         shown: () => pairs.list().map((r) => `${r.from}>${r.to}@${r.at}`).sort(),
@@ -177,5 +181,127 @@ test.describe('T836 a bot of another Mac leaves the list and comes back under th
         expect(unknown.back[4]).toEqual(KIDS.map((id, i) => `hq>${id}@${100 + i}`))
         const rootless = await fiveTimes({ boss: false, noted: false, waits: false })
         expect(rootless.back[4]).toEqual([])
+    })
+})
+
+test.describe('T836 review: chains, hands and time', () => {
+    const at = (w: ReturnType<typeof world>, id: string): string[] => w.pairs.list().filter((r) => r.to === id).map((r) => r.from).sort()
+
+    test('two in a row are away and come back top first: one parent each, all the way', async () => {
+        const w = world('host', ['p', 'c'], [])
+        await w.look([w.pty('a'), w.pty('b')])
+        w.pairs.add('p', 'a', 1)
+        w.pairs.add('a', 'b', 2)
+        w.pairs.add('b', 'c', 3)
+        await w.look([])
+        expect(w.shown()).toEqual(['p>c@3'])
+        w.restartApp()
+        await w.look([w.pty('a')])
+        expect(w.shown()).toEqual(['a>c@3', 'p>a@1'])
+        await w.look([w.pty('a'), w.pty('b')])
+        expect(w.shown()).toEqual(['a>b@2', 'b>c@3', 'p>a@1'])
+    })
+
+    test('more stand-ins than any limit: none is left behind', async () => {
+        const parents = Array.from({ length: 24 }, (_, i) => `p${i}`)
+        const kids = Array.from({ length: 21 }, (_, i) => `k${i}`)
+        const w = world('host', [...parents, ...kids], [])
+        await w.look([w.pty('mid')])
+        const pairs = [...parents.map((id, i) => opened(id, 'mid', i)), ...kids.map((id, i) => opened('mid', id, 100 + i))]
+        for (const pair of pairs) w.pairs.recordOpenedElsewhere(pair.from, pair.to, [{ id: 'w', name: 'w', path: '/', sessions: [...w.present()].map((id) => ({ id })) }] as unknown as Workspace[], pair.at)
+        const before = w.shown()
+        expect(before).toHaveLength(45)
+        await w.look([])
+        expect(w.shown()).toHaveLength(24 * 21)
+        await w.look([w.pty('mid')])
+        expect(w.shown()).toEqual(before)
+    })
+
+    test('a pair the person takes apart and makes again meanwhile is theirs', async () => {
+        const w = world('host', ['p', 'c'], [])
+        await w.look([w.pty('b')])
+        w.pairs.add('p', 'b', 1)
+        w.pairs.add('b', 'c', 2)
+        await w.look([])
+        w.pairs.remove('p', 'c')
+        w.pairs.add('p', 'c', 50)
+        await w.look([w.pty('b')])
+        expect(w.shown()).toContain('p>c@50')
+        expect(w.shown()).toContain('p>b@1')
+    })
+
+    test('a stand-in the person removed is not put back while the middle one is away', async () => {
+        const w = world('host', ['p', 'c'], [])
+        await w.look([w.pty('b'), w.pty('z')])
+        w.pairs.add('p', 'b', 1)
+        w.pairs.add('b', 'c', 2)
+        w.pairs.add('p', 'z', 3)
+        await w.look([w.pty('z')])
+        w.pairs.remove('p', 'c')
+        await w.look([])
+        expect(at(w, 'c')).toEqual([])
+        await w.look([w.pty('b'), w.pty('z')])
+        expect(w.shown()).toEqual(['b>c@2', 'p>b@1', 'p>z@3'])
+    })
+
+    test('after 14 days nothing is waited for, and what stood in stays', async () => {
+        const w = world('host', ['p', 'c'], [])
+        await w.look([w.pty('b')])
+        w.pairs.add('p', 'b', 1)
+        w.pairs.add('b', 'c', 2)
+        await w.look([])
+        const now = Date.now
+        try {
+            Date.now = () => now() + 15 * 24 * 60 * 60 * 1000
+            await w.look([w.pty('b')])
+            expect(w.shown()).toEqual(['p>c@2'])
+            await w.look([])
+            await w.look([w.pty('b')])
+            expect(w.shown()).toEqual(['p>c@2'])
+        } finally {
+            Date.now = now
+        }
+    })
+
+    test('a session closed for good while one below it is away: that one comes back a level up', async () => {
+        const w = world('host', ['g', 'p', 'c'], [])
+        await w.look([w.pty('b')])
+        w.pairs.add('g', 'p', 1)
+        w.pairs.add('p', 'b', 2)
+        w.pairs.add('b', 'c', 3)
+        await w.look([])
+        w.closeHere('p')
+        expect(w.shown()).toEqual(['g>c@3'])
+        await w.look([w.pty('b')])
+        expect(w.shown()).toEqual(['b>c@3', 'g>b@2'])
+    })
+
+    for (const mode of ['host', 'foreign'] as const) {
+        test(`closed here by hand, then listed again after an empty list: no pair comes back with it (${mode})`, async () => {
+            const w = world(mode, ['p', 'c'], [])
+            await w.look([w.pty('b', 'p')])
+            w.pairs.add('b', 'c', 2)
+            await w.look([])
+            await w.look([w.pty('b', 'p')])
+            w.closeHere('b')
+            expect(w.shown()).toEqual(['p>c@2'])
+            await w.look([])
+            await w.look([w.pty('b', 'p')])
+            expect(w.shown().filter((pair) => pair.startsWith('b>'))).toEqual([])
+        })
+    }
+
+    test('the bot comes back as another session: its children go there, and the old one does not take them back', async () => {
+        const w = world('host', ['k1', 'k2'], [])
+        await w.look([w.pty('bot')])
+        w.pairs.noteBotSession('bot', 'h-mini/cli', w.present(), 5)
+        w.pairs.add('bot', 'k1', 1)
+        w.pairs.add('bot', 'k2', 2)
+        await w.look([])
+        await w.look([w.pty('bot2')])
+        w.pairs.noteBotSession('bot2', 'h-mini/cli', w.present(), 6)
+        expect(w.shown()).toEqual(['bot2>k1@1', 'bot2>k2@2'])
+        await w.look([w.pty('bot2'), w.pty('bot')])
+        expect(w.shown()).toEqual(['bot2>k1@1', 'bot2>k2@2'])
     })
 })
