@@ -7,8 +7,9 @@ import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotView } from '../shared/bots'
-import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
+import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
+import type { BotMemoryView } from '../shared/botMemoryTidy'
+import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -346,6 +347,19 @@ declare global {
             clearSessionBot: (sessionId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             /** The bots of each Remote host that runs CLI Manager — read over its Control API, the last answer kept. */
             listRemoteBots: () => Promise<RemoteBotHost[]>
+            remoteBotDetails: (hostId: string, name: string) => Promise<RemoteBotDetails>
+            remoteBotMemory: (hostId: string, name: string) => Promise<{ memory: BotMemoryView | null; problem: string | null }>
+            wakeRemoteBot: (hostId: string, name: string, prompt: string) => Promise<RemoteBotActionResult>
+            undoRemoteBotMemoryTidy: (hostId: string, name: string) => Promise<RemoteBotActionResult>
+            remoteBotCron: (hostId: string, cronId: string, action: 'run' | 'pause' | 'resume') => Promise<RemoteBotActionResult>
+            /** MEMORY.md · SOUL.md edited on the bot screen; `changed`: the file is another version now, nothing was saved. */
+            saveBotText: (name: string, file: BotTextName, text: string, revision: string) => Promise<BotSaveResult>
+            /** bot.json's command; '' puts back the default. */
+            saveBotCommand: (name: string, command: string, revision: string) => Promise<BotSaveResult>
+            /** The same on another Mac, through its Control API. */
+            saveRemoteBotText: (hostId: string, name: string, file: BotTextName, text: string, revision: string) => Promise<BotSaveResult>
+            saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string) => Promise<BotSaveResult>
+            botDetails: (name: string) => Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }>
             /** Opens a bot on its own Mac; resolves once its session shows here (slice 3b), or says why not. */
             openRemoteBot: (hostId: string, name: string) => Promise<RemoteBotOpenResult>
             /** A bot's checklist items on its own Mac (read only while its list is open); the last answer kept when a read fails. */

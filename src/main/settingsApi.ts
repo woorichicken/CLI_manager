@@ -7,7 +7,7 @@ import {
     type UserSettings
 } from '../shared/types'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
-import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotName, isBotsFolder } from '../shared/bots'
+import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotsFolder, isHiddenBotEntry } from '../shared/bots'
 
 export type SettingAccess = 'open' | 'locked' | 'read-only'
 
@@ -154,7 +154,7 @@ const hiddenBots: Check = (value) => {
     if (value.length > HIDDEN_BOTS_MAX) return bad(`must have at most ${HIDDEN_BOTS_MAX} entries`)
     const out: string[] = []
     for (const [index, entry] of value.entries()) {
-        if (!isBotName(entry)) return bad(`entry ${index}: must be a bot name (lowercase letters, digits and dashes, up to 32)`)
+        if (!isHiddenBotEntry(entry)) return bad(`entry ${index}: must be a bot name (lowercase letters, digits and dashes, up to 32), or <host id>/<bot name> for a bot on another Mac`)
         if (!out.includes(entry)) out.push(entry)
     }
     return good(out)

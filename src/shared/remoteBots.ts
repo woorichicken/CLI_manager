@@ -1,3 +1,6 @@
+import type { BotDetails } from './bots'
+import type { BotMemoryView } from './botMemoryTidy'
+
 /** A bot that lives on another Mac (a Remote hosts entry that runs CLI Manager), as this app's sidebar shows it. */
 export interface RemoteBotView {
     name: string
@@ -21,6 +24,44 @@ export interface RemoteBotHost {
     /** This Mac's Control API is off: the host was not asked (decision 0005 — no token read). */
     apiOff?: true
 }
+
+/**
+ * An Autocron job as the bot screen lists it — this Mac's CronView carries these fields, and another Mac's
+ * `GET /v1/crons` is read down to them (each field checked again here, the answer comes from another machine).
+ */
+export interface BotCronView {
+    id: string
+    name: string
+    enabled: boolean
+    schedule: string
+    task?: 'tidy'
+    prompt: string
+    nextRunAt: number | null
+    createdBy: string
+    problem?: string
+    stoppedReason?: string
+    apiOff?: boolean
+    lastRun: BotCronRunView | null
+}
+
+export interface BotCronRunView {
+    status: 'started' | 'failed' | 'missed'
+    at: number
+    trigger: 'scheduled' | 'caught-up' | 'manual'
+    note?: string
+}
+
+/** Another Mac's bot as its bot screen reads it there: each part with why it could not be read. */
+export interface RemoteBotDetails {
+    memory: BotMemoryView | null
+    /** Null when that Mac's app has no `GET /v1/bots/:name` (older) or the read failed — `problems.details` says. */
+    details: BotDetails | null
+    crons: BotCronView[] | null
+    problems: { memory?: string; details?: string; crons?: string }
+    readAt: number
+}
+
+export type RemoteBotActionResult = { ok: true; message?: string } | { ok: false; message: string }
 
 export type RemoteBotOpenResult = { ok: true; sessionId: string; status: string } | { ok: false; message: string }
 

@@ -1,6 +1,7 @@
-import { ITEM_WORK_LIMITS, isBotName } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
-import type { RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
+import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
 import type { HostSessionsHost } from './HostSessions'
 import { RemoteApiError } from './RemoteControlApi'
 
@@ -102,7 +103,124 @@ function answerMessage(body: Buffer, status: number): { code: string; message: s
     }
 }
 
+
+const CRON_ID = /^[A-Za-z0-9_-]{1,64}$/
+/** The bot screen lists at most this many of a bot's jobs from another Mac. */
+export const REMOTE_BOT_CRONS_MAX = 50
+const TEXT_FIELD_MAX = 2_000
+const RUN_STATUSES = new Set(['started', 'failed', 'missed'])
+const RUN_TRIGGERS = new Set(['scheduled', 'caught-up', 'manual'])
+export type RemoteCronAction = 'run' | 'pause' | 'resume'
+const CRON_ACTIONS: ReadonlySet<string> = new Set<RemoteCronAction>(['run', 'pause', 'resume'])
+
+function shortText(value: unknown, max = TEXT_FIELD_MAX): string | undefined {
+    return typeof value === 'string' ? value.slice(0, max) : undefined
+}
+
+function time(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function parseRun(value: unknown): BotCronRunView | null {
+    if (!value || typeof value !== 'object') return null
+    const run = value as Record<string, unknown>
+    const at = time(run.at)
+    if (typeof run.status !== 'string' || !RUN_STATUSES.has(run.status) || at === null) return null
+    const note = shortText(run.note)
+    return {
+        status: run.status as BotCronRunView['status'],
+        at,
+        trigger: typeof run.trigger === 'string' && RUN_TRIGGERS.has(run.trigger) ? run.trigger as BotCronRunView['trigger'] : 'scheduled',
+        ...(note ? { note } : {})
+    }
+}
+
+/** Another Mac's `GET /v1/crons`, down to the jobs that wake bot `name` — each field checked again here. */
+export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] {
+    const raw = body && typeof body === 'object' ? (body as { crons?: unknown }).crons : undefined
+    if (!Array.isArray(raw)) return []
+    const out: BotCronView[] = []
+    for (const entry of raw) {
+        if (out.length >= REMOTE_BOT_CRONS_MAX) break
+        if (!entry || typeof entry !== 'object') continue
+        const job = entry as Record<string, unknown>
+        if (job.mode !== 'bot' || job.bot !== name) continue
+        if (typeof job.id !== 'string' || !CRON_ID.test(job.id) || typeof job.schedule !== 'string') continue
+        const problem = shortText(job.problem)
+        const stoppedReason = shortText(job.stoppedReason)
+        out.push({
+            id: job.id,
+            name: shortText(job.name, 200) || job.id,
+            enabled: job.enabled === true,
+            schedule: job.schedule.slice(0, 200),
+            ...(job.task === 'tidy' ? { task: 'tidy' as const } : {}),
+            prompt: shortText(job.prompt) ?? '',
+            nextRunAt: time(job.nextRunAt),
+            createdBy: shortText(job.createdBy, 200) ?? '',
+            ...(problem ? { problem } : {}),
+            ...(stoppedReason ? { stoppedReason } : {}),
+            ...(job.apiOff === true ? { apiOff: true } : {}),
+            lastRun: parseRun(job.lastRun)
+        })
+    }
+    return out
+}
+
+const REVISION = /^[0-9a-f]{8,128}$/
+const TEXT_FIXED: ReadonlySet<unknown> = new Set<BotTextFixed>(['too_long', 'not_text', 'line_ends'])
+const COMMAND_FIXED: ReadonlySet<unknown> = new Set<BotCommandFixed>(['hidden', 'bad_config'])
+
+function revisionText(value: unknown): string | undefined {
+    return typeof value === 'string' && REVISION.test(value) ? value : undefined
+}
+
+function parseText(value: unknown): BotTextFile | null {
+    if (!value || typeof value !== 'object') return null
+    const file = value as Record<string, unknown>
+    if (typeof file.text !== 'string') return null
+    const text = Array.from(file.text).slice(0, BOT_TEXT_SHOWN_MAX).join('')
+    const truncated = file.truncated === true || text.length < file.text.length
+    const revision = truncated ? undefined : revisionText(file.revision)
+    const fixed = truncated ? 'too_long' : TEXT_FIXED.has(file.fixed) ? file.fixed as BotTextFixed : undefined
+    return { text, truncated, ...(revision && !fixed ? { revision } : {}), ...(fixed ? { fixed } : {}) }
+}
+
+/** Another Mac's `GET /v1/bots/:name` details — the home is that Mac's path, shown as text only. */
+export function parseRemoteBotDetails(body: unknown, name: string): BotDetails | null {
+    const raw = body && typeof body === 'object' ? (body as { details?: unknown }).details : undefined
+    if (!raw || typeof raw !== 'object') return null
+    const details = raw as Record<string, unknown>
+    if (details.name !== name) return null
+    return {
+        name,
+        home: shortText(details.home, 1000) ?? '',
+        command: shortText(details.command, 200) ?? '',
+        commandFromConfig: details.commandFromConfig === true,
+        ...(COMMAND_FIXED.has(details.commandFixed) ? { commandFixed: details.commandFixed as BotCommandFixed } : revisionText(details.commandRevision) ? { commandRevision: revisionText(details.commandRevision) } : {}),
+        soul: parseText(details.soul),
+        memory: parseText(details.memory)
+    }
+}
+
+export function parseRemoteBotMemory(body: unknown): BotMemoryView | null {
+    const raw = body && typeof body === 'object' ? (body as { memory?: unknown }).memory : undefined
+    if (!raw || typeof raw !== 'object') return null
+    const memory = raw as Record<string, unknown>
+    const refusal = memory.lastRefusal && typeof memory.lastRefusal === 'object' ? memory.lastRefusal as Record<string, unknown> : null
+    const refusalAt = refusal ? time(refusal.at) : null
+    return {
+        lines: typeof memory.lines === 'number' && Number.isInteger(memory.lines) && memory.lines >= 0 ? memory.lines : 0,
+        tidiedAt: time(memory.tidiedAt),
+        canUndo: memory.canUndo === true,
+        changedSinceTidy: memory.changedSinceTidy === true,
+        lastRefusal: refusal && refusalAt !== null
+            ? { at: refusalAt, code: shortText(refusal.code, 100) ?? '', message: shortText(refusal.message, 300) ?? '' }
+            : null
+    }
+}
+
 const API_OFF = 'This Mac\'s Control API is off (Settings › Agents): bots on other Macs are not read.'
+const NO_HOST = 'That host is no longer on in Settings › Remote hosts, or does not run CLI Manager.'
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -245,6 +363,152 @@ export class RemoteBots {
         if (answer.status >= 500) return unknown()
         if (answer.status !== 200) return { ok: false, message: `${host.name}: ${answerMessage(answer.body, answer.status).message}` }
         return { ok: true }
+    }
+
+    private hostOf(hostId: unknown): HostSessionsHost | null {
+        return this.deps.hosts().find((entry) => entry.hostId === hostId) ?? null
+    }
+
+    /** One GET of that Mac's API, as JSON — or why not. A 404 `no_route` is that Mac's app being older. */
+    private async readJson(host: HostSessionsHost, path: string, older: string): Promise<{ ok: true; body: unknown } | { ok: false; problem: string }> {
+        try {
+            const answer = await this.deps.call(host, { method: 'GET', path })
+            if (answer.status !== 200) {
+                const { code, message } = answerMessage(answer.body, answer.status)
+                return { ok: false, problem: answer.status === 404 && code === 'no_route' ? older : `${host.name}: ${message}` }
+            }
+            return { ok: true, body: JSON.parse(answer.body.toString('utf-8')) }
+        } catch (error) {
+            return { ok: false, problem: errorText(error) }
+        }
+    }
+
+    /**
+     * What the bot screen shows of a bot on another Mac: its memory summary, its home's text (SOUL.md · MEMORY.md, read
+     * there — masked there) and the Autocron jobs that wake it there. Read when the person picks the bot on the screen.
+     */
+    async details(hostId: unknown, name: unknown): Promise<RemoteBotDetails> {
+        const now = this.deps.now?.() ?? Date.now()
+        const empty = (why: string): RemoteBotDetails => ({ memory: null, details: null, crons: null, problems: { memory: why, details: why, crons: why }, readAt: now })
+        const host = this.hostOf(hostId)
+        if (!host) return empty(NO_HOST)
+        if (!isBotName(name)) return empty('Not a bot name.')
+        if (!this.deps.apiOn()) return empty(API_OFF)
+        const older = `${host.name} runs an older CLI Manager — update it to see this here.`
+        const [details, crons] = await Promise.all([
+            this.readJson(host, `/v1/bots/${encodeURIComponent(name)}`, older),
+            this.readJson(host, '/v1/crons', older)
+        ])
+        const problems: RemoteBotDetails['problems'] = {}
+        let memory: BotMemoryView | null = null
+        let shown: BotDetails | null = null
+        if (details.ok) {
+            const bot = (details.body as { bot?: unknown })?.bot
+            memory = parseRemoteBotMemory(bot && typeof bot === 'object' ? { memory: (bot as { memory?: unknown }).memory } : null)
+            shown = parseRemoteBotDetails(details.body, name)
+            if (!shown) problems.details = `${host.name} answered something else.`
+        } else {
+            problems.details = details.problem
+            // an older app has the summary still
+            const summary = await this.readJson(host, `/v1/bots/${encodeURIComponent(name)}/memory`, older)
+            if (summary.ok) memory = parseRemoteBotMemory(summary.body)
+            else problems.memory = summary.problem
+        }
+        if (!crons.ok) problems.crons = crons.problem
+        return { memory, details: shown, crons: crons.ok ? parseRemoteBotCrons(crons.body, name) : null, problems, readAt: now }
+    }
+
+    /**
+     * A row menu's memory line: one read of that Mac's `GET /v1/bots/:name/memory` — the summary only (lines, the last
+     * tidy-up, whether Undo can), not SOUL.md or MEMORY.md's text the bot screen reads.
+     */
+    async memory(hostId: unknown, name: unknown): Promise<{ memory: BotMemoryView | null; problem: string | null }> {
+        const host = this.hostOf(hostId)
+        if (!host) return { memory: null, problem: NO_HOST }
+        if (!isBotName(name)) return { memory: null, problem: 'Not a bot name.' }
+        if (!this.deps.apiOn()) return { memory: null, problem: API_OFF }
+        const read = await this.readJson(host, `/v1/bots/${encodeURIComponent(name)}/memory`, `${host.name} runs an older CLI Manager.`)
+        if (!read.ok) return { memory: null, problem: read.problem }
+        const memory = parseRemoteBotMemory(read.body)
+        return memory ? { memory, problem: null } : { memory: null, problem: `${host.name} answered something else.` }
+    }
+
+    /** A POST to that Mac's API whose JSON answer is not needed: ok, or the refusal there in words. */
+    private async post(host: HostSessionsHost, path: string, body?: unknown): Promise<{ ok: true; body: Buffer } | { ok: false; message: string; code?: string }> {
+        try {
+            const answer = await this.deps.call(host, { method: 'POST', path, ...(body === undefined ? {} : { body }) })
+            if (answer.status === 200 || answer.status === 201) return { ok: true, body: answer.body }
+            if (answer.status >= 500) return { ok: false, message: `No clear answer came back from ${host.name} (HTTP ${answer.status}) — look there before trying again.` }
+            const { code, message } = answerMessage(answer.body, answer.status)
+            return { ok: false, code, message: `${host.name}: ${message}` }
+        } catch (error) {
+            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) {
+                return { ok: false, message: `No answer came back from ${host.name} — it may or may not have happened there. Look there before trying again.` }
+            }
+            return { ok: false, message: errorText(error) }
+        }
+    }
+
+    /** Wake… on another Mac's bot: one line of work through that Mac's `POST /v1/bots/:name/wake` (its input rules). */
+    async wake(hostId: unknown, name: unknown, prompt: unknown): Promise<RemoteBotActionResult> {
+        const host = this.hostOf(hostId)
+        if (!host) return { ok: false, message: NO_HOST }
+        if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
+        if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, message: 'Write a line of work first.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim() })
+        if (!result.ok) return { ok: false, message: result.message }
+        return { ok: true, message: `Woke ${name} on ${host.name}.` }
+    }
+
+    private async save(hostId: unknown, name: unknown, part: string, body: unknown): Promise<BotSaveResult> {
+        const host = this.hostOf(hostId)
+        if (!host) return { ok: false, message: NO_HOST }
+        if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/${part}`, body)
+        if (result.ok) return { ok: true }
+        if (result.code === 'no_route') return { ok: false, message: `${host.name} runs an older CLI Manager — update it to edit this here.` }
+        return { ok: false, message: result.message, ...(result.code === BOT_FILE_CHANGED_CODE ? { changed: true as const } : {}) }
+    }
+
+    /** MEMORY.md or SOUL.md of another Mac's bot, saved there under that Mac's checks (`POST /v1/bots/:name/files/:file`). */
+    async saveText(hostId: unknown, name: unknown, file: unknown, text: unknown, revision: unknown): Promise<BotSaveResult> {
+        if (file !== 'memory' && file !== 'soul') return { ok: false, message: 'Not a file edited here.' }
+        return this.save(hostId, name, `files/${file}`, { text, revision })
+    }
+
+    /** What a wake starts on another Mac (`POST /v1/bots/:name/command` there). */
+    async saveCommand(hostId: unknown, name: unknown, command: unknown, revision: unknown): Promise<BotSaveResult> {
+        return this.save(hostId, name, 'command', { command, revision })
+    }
+
+    /** Undo last tidy-up on another Mac's bot (`POST /v1/bots/:name/memory/undo` there). */
+    async undoTidy(hostId: unknown, name: unknown): Promise<RemoteBotActionResult> {
+        const host = this.hostOf(hostId)
+        if (!host) return { ok: false, message: NO_HOST }
+        if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/memory/undo`)
+        if (!result.ok) return { ok: false, message: result.message }
+        let lines: unknown
+        try {
+            lines = (JSON.parse(result.body.toString('utf-8')) as { lines?: unknown }).lines
+        } catch {
+            lines = undefined
+        }
+        return { ok: true, message: typeof lines === 'number' ? `Undone on ${host.name} — ${lines} lines.` : `Undone on ${host.name}.` }
+    }
+
+    /** Run now · Pause · Resume of one of another Mac's Autocron jobs (`POST /v1/crons/:id/<action>` there). */
+    async cronAction(hostId: unknown, cronId: unknown, action: unknown): Promise<RemoteBotActionResult> {
+        const host = this.hostOf(hostId)
+        if (!host) return { ok: false, message: NO_HOST }
+        if (typeof cronId !== 'string' || !CRON_ID.test(cronId)) return { ok: false, message: 'Not a job.' }
+        if (typeof action !== 'string' || !CRON_ACTIONS.has(action)) return { ok: false, message: 'Not an action.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const result = await this.post(host, `/v1/crons/${encodeURIComponent(cronId)}/${action}`)
+        return result.ok ? { ok: true } : { ok: false, message: result.message }
     }
 
     /** The bot on host `target` whose session `sessionId` is, as last read. */

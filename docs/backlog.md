@@ -141,6 +141,7 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: PR 3 범위는 Mac 탭. 바깥 창구(폰)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
 - Trigger: 폰에서 봇 질문에 답하고 싶다는 요청.
 - 2026-12-20: Mac 사이드바에 봇 일감 목록이 생겼다(결정 0027 「A bot's items list」 — 수를 누르면 Needs you·빠른 답·Up next·Recently done, 다른 맥 봇도 그 맥에서 읽고 답함). 폰엔 아직 없다.
+- 2026-12-22 bots-screen-1222: Mac 에 봇 하나의 상세 화면(`app:bots` — MEMORY·SOUL·명령 편집, 그 봇의 Autocron, 다른 맥 봇 포함)이 생겼다(결정 0027 「A bot's detail is a tab」). 폰엔 없다 — 폰이 봇 파일을 읽고 고치는 것은 결정 0009·0010 범위를 넓히는 일이라 먼저 컨펌.
 - Fix direction: 폰 목록에 Mac 사이드바처럼 Bots 묶음(봇 줄·그 세션·일감 수), 수를 누르면 Mac 과 같은 일감 목록(`src/shared/botItems.ts` `botItemSections` 그대로) — 답은 drive 기기만, 새 폰 경로(`POST /api/phone/checklist/answer`, 다른 맥 봇이면 main `RemoteBots.answer`) — 결정 0009 고침이 필요하니 먼저 컨펌.
 - Owner: 없음
 
