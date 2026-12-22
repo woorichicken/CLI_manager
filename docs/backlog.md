@@ -20,7 +20,6 @@ Any session may append to `## Open` without running a curation skill.
 - **다른 맥 세션을 처음 넘겨받는 중에 끊기면 그동안의 출력이 미러에서 빠짐** (2026-12-22 #461 작업 중 재현) — `src/main/TerminalManager.ts` `openRemotePty` 가 첫 `attach` 의 화면을 까는(`history.adopt`) 동안은 아직 `registerPty` 전이라 `onReattached` 가 없다. 그 사이 다시 붙으면 새 화면을 버리고 `attached` 만 보낸다. 뒤 출력은 정상이다. 트리거: 처음 넘겨받기·재연결을 다시 만질 때 — 화면을 깐 뒤 연결이 바뀌었으면 최신 연결로 한 번 더 붙는다.
 - **새 셸을 띄우는 도중 닫은 ID 의 취소 표시가 남을 수 있음** (2026-12-22, 코드로만 확인) — `src/main/TerminalManager.ts` `restartAfterHostLoss` 는 `cancelledStarts` 를 지우지 않는다. 같은 ID 를 다시 열면 첫 부착이 취소될 수 있다. 트리거: 같은 ID 로 세션을 되살리는 길을 만질 때 — 먼저 재현한다.
 - **다시 연결된 뒤 화면이 오기 전의 첫 입력은 옛 화면을 보고 들어감** (2026-12-22 입력을 붙은 터미널에 묶는 고침의 합격 시험에서 재현, 전부터) — `src/main/ptyDaemon/PtyDaemonClient.ts` 의 `writable` 은 연결만 보고, 재부착과 이력 복원은 그 뒤에 끝난다. 그 사이 API·봇·Loop 의 첫 쓰기는 새로 뜬 질문을 모르고 Enter 를 보낸다. 모의 호스트에서 화면을 460ms 늦춰 재현했고 실제 빈도는 재지 않았다. 트리거: 재연결을 다시 만질 때 — 화면을 받은 뒤에만 제어 입력을 받을지 정한다.
-- **Loop 실행 기록이 본문만 들어간 실패를 구별하지 못함** (2026-12-22 같은 고침, 전부터) — 본문이 써지고 Enter 가 거절돼도 `src/main/CronService.ts` 는 「the loop terminal is gone」만 적는다. 입력창에 글이 남은 것을 알 수 없다. 트리거: Loop 실행 기록 문구나 결과 종류를 만질 때.
 - **공지의 「Left in its input box」가 셸이 바뀐 뒤에는 사실이 아님** (2026-12-22 같은 고침, 코드로만 확인) — 본문이 앞 셸에 들어가고 Enter 전에 다른 셸이 붙으면 공지는 `left` 로 남는데, 글은 새 셸의 입력창에 없다. 맞는 문구가 아직 없다. 다시 자동으로 쓰지는 않는다. 트리거: 공지 결과 문구를 만질 때.
 - **봇 웹훅은 본문이 들어간 뒤의 거절도 409 로 답함** (2026-12-22 같은 고침, 코드로만 확인) — `src/main/BotWebhooks.ts` 는 거절을 숫자로만 답해, 409 를 다시 보내는 발신자라면 같은 일이 두 번 들어갈 수 있다. 이제 거절된 Enter 도 409 라 이 경우가 늘었다. 트리거: 웹훅 응답을 다시 만지거나 재시도하는 발신자를 붙일 때 — 본문이 들어간 거절을 다른 코드로 답할지 정한다.
 - **새 세션의 첫 글이 쓰기 직전 질문이나 원격 끊김으로 거절되면 세션 ID 없이 409 로 답함** (2026-12-22 같은 고침에서 이유별로 재 봄, 전부터) — `src/main/ControlApiService.ts` 의 세션 열기는 해제와 `not_started` 만 `promptRefused` 로 답한다. 위 두 경우 세션은 열린 채라 부른 쪽이 다시 열면 둘이 된다. `refuseDraft` 를 주면 세션을 돌려준다(코드로 읽음). 트리거: `POST /v1/sessions` 의 응답을 다시 만질 때 — 첫 글이 거절된 모든 경우에 열린 세션을 돌려준다.
@@ -1568,7 +1567,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ### `src/main/ControlApiService.ts` — API 를 켠 채로 특정 세션만 AI 에게서 잠글 방법이 없다
 - Discovered: 2026-09-30, 같은 작업
-- Why deferred: 0006 에서 "켜져 있으면 전부 열림"으로 정했다. Disconnect AI 는 걸려 있던 `wait` 만 끊는다.
+- Why deferred: 0006 에서 "켜져 있으면 전부 열림"으로 정했다. 해제(release)는 걸려 있던 `wait` 와 아직 다 쓰지 않은 입력만 끊고, 다음 호출은 다시 잡는다.
 - Trigger: 사용자가 API 를 끄지 않고 세션 하나를 AI 로부터 지키고 싶다고 할 때
 - Evidence: `connect()` 가 표시 없는 세션을 첫 접근에서 다시 표시한다. 0006 의 Reversal 에 설계(세션별 차단 +
   "Connect to AI")를 적어 뒀다.
