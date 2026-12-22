@@ -167,6 +167,7 @@ test.describe('T192 sidebar View menu', () => {
         await expect(page.getByTestId('sidebar-session-tree')).toBeVisible()
         await expect(chip).toHaveAttribute('data-view', 'tree')
         expect(await storage(page)).toEqual({ view: 'all', layout: 'tree' })
+        expect(await toolbarFit(page)).toMatchObject({ barFits: true, labelWhole: true, newSessionInside: true })
         await shot(page, 'tree', 1280)
 
         // The toolbar does not scroll away with a long list: it sits above the scrolling part.

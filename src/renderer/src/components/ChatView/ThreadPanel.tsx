@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { ExternalLink, MessageSquareText, MessagesSquare, X } from 'lucide-react'
+import { ExternalLink, MessageSquareText, MessagesSquare, Trash2, X } from 'lucide-react'
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadDisplayName } from './threadTurns'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
@@ -109,11 +109,13 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
  * A shell around a child ChatView: keeping it as children avoids a recursive view import. The Board's and the Map's
  * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
  */
-export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, icon, titleExtra, statusExtra, children }: {
+export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, session = false, icon, titleExtra, statusExtra, children }: {
     thread: Pick<ChatThread, 'childId' | 'name'> & { status: PanelStatus }
     onClose: () => void
     onOpenSession?: () => void
     onRename?: (name: string) => Promise<boolean>
+    /** Ends the thread's session, as the sidebar's Delete does (2dad0b27). Absent: no button. */
+    onEnd?: () => void
     /** a whole session beside a page tab, not a reply thread */
     session?: boolean
     /** In place of the speech bubble before the name — a shell's panel draws a terminal. */
@@ -238,7 +240,10 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
                     {onOpenSession && <button type="button" className="chat-thread-open-session" data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
                         <ExternalLink size={12} aria-hidden="true" /> {session ? 'Go to session' : 'Open as session'}
                     </button>}
-                    <button type="button" className="chat-thread-panel-close" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close thread'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
+                    {onEnd && <button type="button" className="chat-thread-open-session chat-thread-panel-end" data-testid="chat-thread-end" title="End the thread's session — asks first while its agent runs" onClick={onEnd}>
+                        <Trash2 size={12} aria-hidden="true" /> End thread
+                    </button>}
+                    <button type="button" className="chat-thread-panel-close" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close the panel (Esc) — the thread stays'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
                         <X size={16} aria-hidden="true" />
                     </button>
                 </div>

@@ -85,6 +85,8 @@ export interface ChatViewProps {
     onOpenSessionTerminal?: (sessionId: string, command?: string) => void
     /** Rename a session from the chat — the thread panel's name (b808043e). Absent: the name is only shown. */
     onRenameSession?: (sessionId: string, name: string) => Promise<boolean>
+    /** End a thread from its panel (2dad0b27) — the app asks as its own Delete does. Absent: no button. */
+    onEndSession?: (sessionId: string) => void
     /**
      * This session is a reply thread (threadSessionIds — an `opened` relation with an answer anchor): no «Reply in
      * thread» under its answers and no thread chips, so a thread does not grow threads of its own (12bf830d).
@@ -192,7 +194,7 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
     return wrapped
 }
 
-export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession, onShowCopied }: ChatViewProps) {
+export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, placeholder, onOpenSessionTerminal, onRenameSession, onEndSession, isThread = false, lead, onOpenThreadSession, onShowCopied }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
     // The panel beside the Board or the Map keeps its own place: the same session's Chat may be open in the main
@@ -1205,6 +1207,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 {selectedThread && (
                     <ThreadPanel thread={selectedThread} onClose={closeThread}
                         onRename={onRenameSession && !readOnly ? (name) => onRenameSession(selectedThread.childId, name) : undefined}
+                        onEnd={onEndSession && !readOnly ? () => onEndSession(selectedThread.childId) : undefined}
                         onOpenSession={onSessionLink ? () => onSessionLink(`climanager://session/${selectedThread.childId}`) : undefined}>
                         <ChatView key={selectedThread.childId} sessionId={selectedThread.childId} transport={transport}
                             onOpenTerminal={(command) => onOpenSessionTerminal ? onOpenSessionTerminal(selectedThread.childId, command) : onSessionLink?.(`climanager://session/${selectedThread.childId}`)}
