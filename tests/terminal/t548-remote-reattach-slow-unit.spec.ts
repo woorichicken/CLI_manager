@@ -152,6 +152,7 @@ class Gate {
     arm(now = false): void {
         this.armed = true
         this.helloSeen = now
+        this.held = []
     }
 
     release(): void {
@@ -373,7 +374,8 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         tm.killTerminal('r1')
     })
 
-    test('work on a host that dropped is not closed from its last screen, and no close waits for the host to come back', async () => {
+    /** Work `lead` opened on the host, idle, and what `close-owned-work` answers for it. */
+    async function ownedWork() {
         const userData = tempDir('ud')
         const host = await hostApp(userData)
         const gate = new Gate()
@@ -406,17 +408,22 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         await expect.poll(state, { timeout: 15_000 }).toBe('idle')
         const shell = await running()
         expect(shell).toHaveLength(1)
+        return { host, gate, pipes, tm, mirror, state, close, running, connection, shell }
+    }
+    const refused = { status: 409, code: 'unsafe_close' }
 
+    test('work on a host that dropped is not closed from its last screen, and no close waits for the host to come back', async () => {
+        const { gate, pipes, tm, state, close, running, connection, shell } = await ownedWork()
         gate.down = true
         pipes[0].destroy()
         await expect.poll(connection).toBe(false)
         expect.soft(state(), 'its last screen still reads idle').toBe('idle')
-        expect.soft(close(), 'the host cannot be reached').toMatchObject({ status: 409, code: 'unsafe_close' })
+        expect.soft(close(), 'the host cannot be reached').toMatchObject(refused)
 
         gate.arm()
         gate.down = false
         await expect.poll(connection, { timeout: 20_000 }).toBe(true)
-        expect.soft(close(), 'connected, but its screen has not come yet').toMatchObject({ status: 409, code: 'unsafe_close' })
+        expect.soft(close(), 'connected, but its screen has not come yet').toMatchObject(refused)
         gate.release()
         await sleep(2_000)
         expect(await running(), 'the same shell runs on').toEqual(shell)
@@ -424,6 +431,168 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         await expect.poll(close, { timeout: 15_000 }).toEqual({ ok: true })
         await expect.poll(running, { timeout: 10_000 }).toEqual([])
         tm.killTerminal('lead')
+    })
+
+    for (const drops of [2, 3]) {
+        test(`${drops} drops while one screen is still being laid down: the last connection brings its own, and nothing closes before it`, async () => {
+            const { host, gate, pipes, tm, mirror, close, running, connection, shell } = await ownedWork()
+            const adopt = mirror.adopt.bind(mirror)
+            let laidDown = (): void => undefined
+            let adopting = false
+            mirror.adopt = async (...args) => {
+                await adopt(...args)
+                if (args[0] !== 'work' || adopting) return
+                adopting = true
+                await new Promise<void>((resolve) => { laidDown = resolve })
+            }
+            pipes[0].destroy()
+            await expect.poll(() => adopting, { timeout: 15_000 }).toBe(true)
+            for (let drop = 2; drop <= drops; drop++) {
+                if (drop === drops) gate.arm()
+                pipes[drop - 1].destroy()
+                await expect.poll(() => pipes.length > drop && connection(), { timeout: 15_000 }).toBe(true)
+                expect.soft(close(), `connection ${drop + 1} is up, the first screen is not done`).toMatchObject(refused)
+            }
+            const seen = await host.attach('work')
+            const onHost = collect(seen!.pty)
+            seen!.pty.confirmAttached()
+            seen!.pty.write('echo WHILE-AWAY-$((30+12))\n')
+            await until(onHost, 'WHILE-AWAY-42')
+            host.detach(seen!.pty)
+
+            laidDown()
+            await sleep(2_000)
+            expect.soft(close(), 'an earlier connection\'s screen is no reason to close').toMatchObject(refused)
+            expect(await running(), 'nothing was ended').toEqual(shell)
+
+            gate.release()
+            const screen = (): string => mirror.screen('work').join('\n')
+            await until(screen, 'WHILE-AWAY-42')
+            tm.writeInput('work', 'echo LIVE-$((40+2))\r', 'control')
+            await until(screen, 'LIVE-42')
+            await sleep(500)
+            expect(await running(), 'no refused close was kept for later').toEqual(shell)
+            await expect.poll(close, { timeout: 15_000 }).toEqual({ ok: true })
+            await expect.poll(running, { timeout: 10_000 }).toEqual([])
+            tm.killTerminal('lead')
+        })
+    }
+
+    /** A pty whose reattach is held after its first screen came, and every attach its client asks. */
+    async function heldReattach(id: string) {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const gate = new Gate()
+        const pipes: Duplex[] = []
+        const remote = remoteMac(userData, tempDir('home'), gate, pipes)
+        const pty = await spawnRemote(remote, id)
+        const seen = exits(pty)
+        const attaches: string[] = []
+        const send = remote.send.bind(remote)
+        remote.send = (message) => {
+            if (message.t === 'attach') attaches.push(message.id)
+            return send(message)
+        }
+        let finish = (): void => undefined
+        const held = new Promise<void>((resolve) => { finish = resolve })
+        let screens = 0
+        pty.onReattached = async () => {
+            screens++
+            await held
+            pty.confirmAttached()
+        }
+        const cut = async (): Promise<void> => {
+            const before = pipes.length
+            pipes[before - 1].destroy()
+            await expect.poll(() => pipes.length > before && remote.connected, { timeout: 15_000 }).toBe(true)
+            await sleep(100)
+        }
+        const running = async (): Promise<string[]> => ((await host.list()) ?? []).filter((t) => t.id === id && !t.exited).map((t) => t.gen)
+        await cut()
+        await expect.poll(() => screens, { timeout: 10_000 }).toBe(1)
+        return { host, gate, remote, pty, seen, attaches, finish, cut, running }
+    }
+
+    test('drops while a screen is laid down ask for one more attach, not one per drop and not for ever', async () => {
+        const { remote, pty, seen, attaches, finish, cut } = await heldReattach('once-more')
+        const out = collect(pty)
+        await cut()
+        await cut()
+        expect(attaches).toHaveLength(1)
+        finish()
+        await expect.poll(() => pty.attached, { timeout: 10_000 }).toBe(true)
+        await sleep(500)
+        expect(attaches).toHaveLength(2)
+        pty.write('echo AGAIN-$((5+4))\n')
+        await until(out, 'AGAIN-9')
+        expect(seen).toEqual([])
+        expect(remote.connected).toBe(true)
+    })
+
+    test('a gap told while its screen is being laid down asks for no second attach', async () => {
+        const { remote, pty, attaches, finish } = await heldReattach('gap-meanwhile')
+        await remote.reattach(pty)
+        finish()
+        await expect.poll(() => pty.attached, { timeout: 10_000 }).toBe(true)
+        await sleep(300)
+        expect(attaches).toHaveLength(1)
+    })
+
+    test('a size asked between two drops reaches the host\'s pty', async () => {
+        const { host, pty, finish, cut } = await heldReattach('size-meanwhile')
+        const drop = cut()
+        pty.resize(101, 31)
+        await drop
+        finish()
+        await expect.poll(async () => {
+            const t = (await host.list())?.find((x) => x.id === 'size-meanwhile')
+            return `${t?.cols}x${t?.rows}`
+        }, { timeout: 10_000 }).toBe('101x31')
+    })
+
+    for (const [how, end] of [
+        ['closed', (pty: DaemonPty) => pty.kill()],
+        ['let go of', (pty: DaemonPty, remote: PtyDaemonClient) => remote.detach(pty)],
+        ['left by the app quitting', (_pty: DaemonPty, remote: PtyDaemonClient) => remote.disconnect()]
+    ] as const) {
+        test(`a session ${how} between two drops is not attached again`, async () => {
+            const { remote, pty, seen, attaches, finish, cut, running } = await heldReattach('ended-meanwhile')
+            await cut()
+            const before = await running()
+            end(pty, remote)
+            finish()
+            await sleep(500)
+            expect(attaches).toHaveLength(1)
+            expect(seen).toEqual([])
+            expect(pty.attached).toBe(false)
+            expect(await running()).toEqual(how === 'closed' ? [] : before)
+        })
+    }
+
+    test('another shell took the id between two drops: this one ended, and the other runs on', async () => {
+        const { host, pty, seen, finish, cut, running } = await heldReattach('replaced-meanwhile')
+        host.killDetached('replaced-meanwhile', pty.gen!)
+        await expect.poll(running, { timeout: 10_000 }).toEqual([])
+        const other = await host.spawn({ id: 'replaced-meanwhile', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+        await cut()
+        finish()
+        await expect.poll(() => seen.length, { timeout: 10_000 }).toBe(1)
+        expect(pty.attached).toBe(false)
+        expect(await running()).toEqual([other.gen])
+    })
+
+    test('a drop while the attach has no answer yet does not end the session', async () => {
+        const { gate, pty, seen, finish, cut } = await heldReattach('unanswered')
+        finish()
+        await expect.poll(() => pty.attached).toBe(true)
+        gate.arm()
+        await cut()
+        expect(pty.attached).toBe(false)
+        gate.arm()
+        await cut()
+        gate.release()
+        await expect.poll(() => pty.attached, { timeout: 15_000 }).toBe(true)
+        expect(seen).toEqual([])
     })
 
     test('the session\'s route is gone when it is checked: no shell is started on this Mac, on the check or on Enter', async () => {
