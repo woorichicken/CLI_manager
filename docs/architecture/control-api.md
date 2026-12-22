@@ -726,7 +726,7 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 | POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, the AI mark is checked on receipt and again immediately before every write (text, the automatic Enter, each Enter retry, each key); once it is missing nothing more is written and the call returns 409 `disconnected` without reconnecting. Text written before the release stays in the input box, unsubmitted. |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it, with or without the option — see [Input and release](#input-and-release). |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
@@ -787,6 +787,17 @@ Status codes that carry meaning: `409 disconnected` (the session was released du
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.
+
+### Input and release
+
+A release stops every input to that session received before it, whether it is being typed or waiting its turn, and
+whether or not it passed `controlledOnly` (a Chat message takes the same turn and stops too): nothing more is written, automatic Enter and its retries included, and the
+call returns 409 `disconnected`. Another call that puts the AI mark back does not revive it. The body carries
+`written`: `false` when nothing was typed, `true` when part of the input was.
+
+Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
+**after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
+its Enter submits both. After `written: true`, read the screen before sending again.
 
 ### Showing a session costs the user's caret
 

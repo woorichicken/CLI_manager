@@ -6,14 +6,17 @@ import type { Workspace } from '../../src/shared/types'
 
 const original = { client: 'lead', since: 1234 }
 const disconnected = { status: 409, code: 'disconnected' }
+const stopped = (written: boolean) => ({ ...disconnected, details: { written } })
 
 interface FixtureOptions {
     agent?: 'claude' | 'opencode'
     /** The typed text stays in the input box until this many Enters arrived. */
     entersToSubmit?: number
+    /** Another caller's plain read puts the AI mark back right after the release. */
+    reattach?: boolean
 }
 
-function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { agent, entersToSubmit }: FixtureOptions = {}) {
+function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { agent, entersToSubmit, reattach }: FixtureOptions = {}) {
     const data: Record<string, unknown> = {
         workspaces: [{ id: 'ws', name: 'test', sessions: [{ id: 'lead', cliToolName: agent, aiControl: { ...original } }] }]
     }
@@ -42,8 +45,8 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
             writeInput(_id: string, value: string) {
                 controlledAtWrite.push(!!mark())
                 writes.push(value)
-                if (releaseAt === 'afterFirstWrite' && writes.length === 1) queueMicrotask(release)
-                if (releaseAt === 'afterFirstEnter' && value === '\r' && enters() === 1) queueMicrotask(release)
+                if (releaseAt === 'afterFirstWrite' && writes.length === 1) queueMicrotask(handBack)
+                if (releaseAt === 'afterFirstEnter' && value === '\r' && enters() === 1) queueMicrotask(handBack)
                 return true
             }
         },
@@ -59,10 +62,15 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
             showsAwaitingInput: () => false,
             isPartial: () => false
         },
+        conversationSnapshot: async () => ({ agent: 'claude', turns: [], totalTurns: 0, truncated: false, working: false }),
         hookStatus: () => null,
         broadcast() {}
     } as unknown as ControlApiDeps)
     const release = () => service.releaseSession('lead')
+    const handBack = () => {
+        release()
+        if (reattach) void service.readTurns('lead', { client: 'reader' })
+    }
     const server = new ControlApiServer({ service, store, appVersion: 't760' })
     const route = server['routes'].find(r => r.method === 'POST' && r.pattern.test('/v1/sessions/lead/input'))!
     const post = async (body: Record<string, unknown>) => route.handler({
@@ -78,13 +86,13 @@ test('T760 controlledOnly input never reconnects or types into a released sessio
     expect(f.mark()).toBeUndefined()
     const result = await f.post({ text: 'resume', controlledOnly: true }).catch(error => error)
     expect({ mark: f.mark(), attached: f.attached, writes: f.writes }).toEqual({ mark: undefined, attached: [], writes: [] })
-    expect(result).toMatchObject(disconnected)
+    expect(result).toMatchObject(stopped(false))
     expect(f.ptyChecks()).toBe(0)
 })
 
 test('T760 release during the mirror flush stops the text before it is written', async () => {
     const f = fixture('flush')
-    await expect(f.post({ text: 'draft', submit: false, controlledOnly: true })).rejects.toMatchObject(disconnected)
+    await expect(f.post({ text: 'draft', submit: false, controlledOnly: true })).rejects.toMatchObject(stopped(false))
     expect(f.mark()).toBeUndefined()
     expect(f.writes).toEqual([])
     expect(f.attached).toEqual([])
@@ -95,8 +103,8 @@ for (const body of [{ keys: ['enter'] }, { text: '' }, { text: 'forced', force: 
         const f = fixture()
         const pending = f.post({ ...body, controlledOnly: true })
         f.release()
-        await expect(pending).rejects.toMatchObject(disconnected)
-        await expect(f.post({ ...body, controlledOnly: true })).rejects.toMatchObject(disconnected)
+        await expect(pending).rejects.toMatchObject(stopped(false))
+        await expect(f.post({ ...body, controlledOnly: true })).rejects.toMatchObject(stopped(false))
         expect(f.mark()).toBeUndefined()
         expect(f.writes).toEqual([])
         expect(f.attached).toEqual([])
@@ -114,7 +122,7 @@ test('T760 controlledOnly preserves the existing mark for text and keys', async 
 
 test('T760 release between explicit keys stops the next key', async () => {
     const f = fixture('afterFirstWrite')
-    await expect(f.post({ keys: ['a', 'enter'], controlledOnly: true })).rejects.toMatchObject(disconnected)
+    await expect(f.post({ keys: ['a', 'enter'], controlledOnly: true })).rejects.toMatchObject(stopped(true))
     expect(f.writes).toEqual(['a'])
     expect(f.mark()).toBeUndefined()
     expect(f.attached).toEqual([])
@@ -147,7 +155,7 @@ test('T760 release after the text stops the automatic Enter', async () => {
     const f = fixture('afterFirstWrite')
     const result = await f.post({ text: 'resume', controlledOnly: true }).catch(error => error)
     expect({ writes: f.writes, controlledAtWrite: f.controlledAtWrite }).toEqual({ writes: ['resume'], controlledAtWrite: [true] })
-    expect(result).toMatchObject(disconnected)
+    expect(result).toMatchObject(stopped(true))
     expect(f.mark()).toBeUndefined()
     expect(f.attached).toEqual([])
 })
@@ -156,7 +164,7 @@ test('T760 release after the text also stops the keys that follow it', async () 
     const f = fixture('afterFirstWrite')
     const result = await f.post({ text: 'draft', submit: false, keys: ['enter'], controlledOnly: true }).catch(error => error)
     expect(f.writes).toEqual(['draft'])
-    expect(result).toMatchObject(disconnected)
+    expect(result).toMatchObject(stopped(true))
 })
 
 for (const agent of ['claude', 'opencode'] as const) {
@@ -164,7 +172,7 @@ for (const agent of ['claude', 'opencode'] as const) {
         const f = fixture('afterFirstEnter', { agent, entersToSubmit: 2 })
         const result = await f.post({ text: 'resume', controlledOnly: true }).catch(error => error)
         expect({ writes: f.writes, controlledAtWrite: f.controlledAtWrite }).toEqual({ writes: ['resume', '\r'], controlledAtWrite: [true, true] })
-        expect(result).toMatchObject(disconnected)
+        expect(result).toMatchObject(stopped(true))
         expect(f.mark()).toBeUndefined()
         expect(f.attached).toEqual([])
     })
@@ -184,9 +192,45 @@ test('T760 release after a taken Enter is still a success', async () => {
     expect(f.writes).toEqual(['resume', '\r'])
 })
 
-test('T760 without controlledOnly a release leaves the automatic Enter and its retry unchanged', async () => {
-    const f = fixture('afterFirstWrite', { agent: 'claude', entersToSubmit: 2 })
-    await expect(f.post({ text: 'resume' })).resolves.toMatchObject({ aiControlled: false })
-    expect(f.writes).toEqual(['resume', '\r', '\r'])
-    expect(f.controlledAtWrite).toEqual([true, false, false])
+for (const [releaseAt, agent, writes] of [
+    ['afterFirstWrite', 'claude', ['resume']],
+    ['afterFirstEnter', 'claude', ['resume', '\r']],
+    ['afterFirstEnter', 'opencode', ['resume', '\r']]
+] as const) {
+    test(`T760 a mark put back by another read does not revive the ${agent} input stopped ${releaseAt}`, async () => {
+        const f = fixture(releaseAt, { agent, entersToSubmit: 2, reattach: true })
+        const result = await f.post({ text: 'resume', controlledOnly: true }).catch(error => error)
+        expect(f.writes).toEqual(writes)
+        expect(result).toMatchObject(stopped(true))
+        expect(f.mark()?.client).toBe('reader')
+    })
+}
+
+test('T760 a release stops the input being typed and the one waiting behind it, with or without the option', async () => {
+    for (const first of [{ controlledOnly: true }, {}]) {
+        const f = fixture('afterFirstWrite')
+        const results = await Promise.all([
+            f.post({ text: 'echo A', ...first }).catch(error => error),
+            f.post({ text: 'echo B' }).catch(error => error)
+        ])
+        expect(f.writes).toEqual(['echo A'])
+        expect(results).toMatchObject([stopped(true), stopped(false)])
+        expect(f.mark()).toBeUndefined()
+    }
+})
+
+test('T760 an input received after the release is typed, behind whatever the stopped one left', async () => {
+    const f = fixture('afterFirstWrite')
+    await expect(f.post({ text: 'echo A', controlledOnly: true })).rejects.toMatchObject(stopped(true))
+    await expect(f.post({ text: 'echo B' })).resolves.toMatchObject({ controlledBy: 'watcher' })
+    expect(f.writes).toEqual(['echo A', 'echo B', '\r'])
+})
+
+test('T760 without a release two inputs keep their order and the lost Enter is pressed again without the option', async () => {
+    const queued = fixture()
+    await Promise.all([queued.post({ text: 'echo A', controlledOnly: true }), queued.post({ text: 'echo B' })])
+    expect(queued.writes).toEqual(['echo A', '\r', 'echo B', '\r'])
+    const retried = fixture(undefined, { agent: 'claude', entersToSubmit: 2 })
+    await retried.post({ text: 'resume' })
+    expect(retried.writes).toEqual(['resume', '\r', '\r'])
 })

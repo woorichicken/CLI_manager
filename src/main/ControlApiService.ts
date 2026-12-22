@@ -163,6 +163,11 @@ export class ControlApiError extends Error {
     }
 }
 
+function disconnected(details?: { written: boolean }): ControlApiError {
+    const typed = details?.written ? ' Part of this input was already typed; read the screen before sending again.' : ''
+    return new ControlApiError(409, 'disconnected', `The session is no longer AI controlled.${typed}`, details)
+}
+
 export interface ApiFolderRef {
     id: string
     name: string
@@ -681,6 +686,7 @@ export interface ControlApiStore {
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
+    private readonly releases = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
 
@@ -1335,7 +1341,7 @@ export class ControlApiService {
     }
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        if (input.controlledOnly) this.controlled(sessionId)
+        if (input.controlledOnly) this.controlled(sessionId, { written: false })
         else this.markAiControlled(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
@@ -1392,21 +1398,26 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
-        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks, agent))
+        const received = this.releases.get(sessionId)
+        const released = (): boolean => this.releases.get(sessionId) !== received
+        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent))
     }
 
     private async typeAndSubmitNow(
         sessionId: string,
         input: SendInputInput,
+        released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
         agent?: string
     ): Promise<boolean> {
+        let written = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
-            if (input.controlledOnly) this.controlled(sessionId)
+            if (released()) throw disconnected({ written })
         }
         this.requireSession(sessionId)
+        stillAllowed()
         const keys = (input.keys ?? []).map((key) => resolveKey(key))
 
         if (input.text === undefined && keys.length === 0) {
@@ -1441,7 +1452,9 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
-            if (this.write(sessionId, data)) this.noteWorkInput(sessionId, input.caller)
+            if (!this.write(sessionId, data)) return
+            written = true
+            this.noteWorkInput(sessionId, input.caller)
         }
         let target: string | null = null
         const checkBot = async (): Promise<void> => {
@@ -2906,6 +2919,7 @@ export class ControlApiService {
             const session = workspace.sessions?.find((s) => s.id === sessionId)
             if (!session?.aiControl) continue
             this.noteWorkInput(sessionId)
+            this.releases.set(sessionId, (this.releases.get(sessionId) ?? 0) + 1)
             delete session.aiControl
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
@@ -3117,9 +3131,9 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    private controlled(sessionId: string): { workspace: Workspace; session: TerminalSession } {
+    private controlled(sessionId: string, details?: { written: boolean }): { workspace: Workspace; session: TerminalSession } {
         const found = this.requireSession(sessionId)
-        if (!found.session.aiControl) throw new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.')
+        if (!found.session.aiControl) throw disconnected(details)
         return found
     }
 
