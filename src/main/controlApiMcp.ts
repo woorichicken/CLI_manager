@@ -879,11 +879,12 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'close_session',
         description:
-            'Stop a session and remove it from CLI Manager. Whatever runs in it is killed. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first.',
+            'Stop a session and remove it from CLI Manager. Whatever runs in it is killed. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft. Use force only if the user explicitly agreed to discard that draft.',
         inputSchema: {
             type: 'object',
             properties: {
                 ...sessionIdProperty,
+                force: { type: 'boolean', description: 'Discard an unsent draft with the user\'s explicit permission.' },
                 hand_to: { type: 'string', description: 'Id of the session that takes over this session\'s Related pairs. Refused (nothing closed) when it does not exist.' }
             },
             required: ['session_id']
@@ -1213,7 +1214,11 @@ async function callTool(
             service.unregisterWorkspace(str(args, 'workspace_id', true)!)
             return 'Unregistered. The folder on disk is untouched.'
         case 'close_session': {
-            const { handedOver } = service.closeSession(str(args, 'session_id', true)!, str(args, 'hand_to'))
+            const id = str(args, 'session_id', true)!
+            const handTo = str(args, 'hand_to')
+            const { handedOver } = bool(args, 'force') === true
+                ? service.closeSession(id, handTo)
+                : await service.closeSessionUnlessDraft(id, handTo)
             return handedOver > 0 ? `Closed. ${handedOver} Related pair(s) went to the other session.` : 'Closed.'
         }
         case 'list_session_folders':

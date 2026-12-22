@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { SessionRelations } from '../../src/main/SessionRelations'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { DEFAULT_CONTROL_API, type ControlApiSessionEvent } from '../../src/shared/types'
@@ -62,7 +63,10 @@ function setup(home: string) {
         return { status: res.status, body: await res.json() }
     }
     const close = (path: string) => request(path, undefined, 'DELETE')
-    return { server, mirror, writes, show, request, close, killed, relations, data }
+    const mcp = (args: Record<string, unknown>, forwarded = false) => handleMcpBody(service, JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_session', arguments: args }
+    }), 't757', 'test', new AbortController().signal, undefined, forwarded)
+    return { server, mirror, writes, show, request, close, killed, relations, data, mcp }
 }
 
 const test = base.extend<{ api: ReturnType<typeof setup> }>({
@@ -86,6 +90,34 @@ const test = base.extend<{ api: ReturnType<typeof setup> }>({
 
 const guarded = { text: 'api message', refuseDraft: true }
 const busy = { status: 409, body: { error: { code: 'input_busy' } } }
+
+for (const forwarded of [false, true]) {
+    test(`T757 MCP close_session protects a draft before handover (forwarded=${forwarded})`, async ({ api }) => {
+        api.relations.recordOpened('codex', 'child')
+        api.show('codex', fixture('prompts/codex-0.166-typed.ans'))
+        const before = structuredClone(api.data)
+        const args = { session_id: 'codex', hand_to: 'heir' }
+        for (const input of [args, { ...args, force: false }]) {
+            expect(await api.mcp(input, forwarded)).toMatchObject({
+                result: { isError: true, content: [{ type: 'text', text: expect.stringMatching(/^input_busy:/) }] }
+            })
+        }
+        expect(await api.mcp({ ...args, force: 'true' }, forwarded)).toMatchObject({ error: { code: -32602 } })
+        expect(api.data).toEqual(before)
+        expect(api.killed).toEqual([])
+        expect(api.writes).toEqual([])
+        expect(await api.mcp({ ...args, force: true }, forwarded)).toMatchObject({
+            result: { content: [{ text: 'Closed. 1 Related pair(s) went to the other session.' }] }
+        })
+        expect(api.killed).toEqual(['codex'])
+    })
+}
+
+test('T757 MCP close_session closes an idle composer without force', async ({ api }) => {
+    api.show('codex', fixture('prompts/codex-0.166-table-idle.ans'))
+    expect(await api.mcp({ session_id: 'codex' })).toMatchObject({ result: { content: [{ text: 'Closed.' }] } })
+    expect(api.killed).toEqual(['codex'])
+})
 
 function claudeAt(ms: number): string {
     const bytes = readFileSync(join(__dirname, 'fixtures/claude-345/background-wait.jsonl.gz'))
