@@ -451,7 +451,7 @@ export interface SendInputInput {
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
     checkCronTarget?: () => void
-    /** Internal (a new session's first message): the control generation it belongs to — the one on receipt when absent. */
+    /** Internal (first message or input with a wait): the control generation on receipt. */
     generation?: number
     /** Internal (the Chat): the terminal it is for (TerminalManager.attachedPty) — it goes into no other. */
     pty?: unknown
@@ -707,12 +707,12 @@ export class ControlApiService {
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
 
-    private controlGeneration(sessionId: string): number {
+    controlGeneration(sessionId: string): number {
         return this.controlGenerations.get(sessionId) ?? 0
     }
 
     /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
-    private endControlGeneration(sessionId: string): void {
+    endControlGeneration(sessionId: string): void {
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
@@ -1406,6 +1406,17 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
+    async sendInputAndWait(
+        sessionId: string, input: SendInputInput, timeoutMs: number, signal: AbortSignal
+    ): Promise<{ output: ApiWaitResult; submitted?: false }> {
+        const generation = this.controlGeneration(sessionId)
+        const { submitted } = await this.sendInput(sessionId, { ...input, generation })
+        const output = await this.waitForIdle(sessionId, {
+            timeoutMs, signal, client: input.client, caller: input.caller
+        }, { generation })
+        return { output, submitted }
+    }
+
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
@@ -1416,15 +1427,23 @@ export class ControlApiService {
         )
     }
 
-    /** `pty`: the terminal the prompt is for (TerminalManager.attachedPty when it was asked) — it goes into no other. */
-    async typeIntoLoop(terminalId: string, text: string, agent?: string, pty: unknown = this.deps.terminals.attachedPty(terminalId)): Promise<LoopTypeResult> {
-        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent))
+    /** Autocron captures both before it queues the run. Restarting a loop can keep its PTY. */
+    async typeIntoLoop(
+        terminalId: string, text: string, agent?: string,
+        pty: unknown = this.deps.terminals.attachedPty(terminalId), generation?: number
+    ): Promise<LoopTypeResult> {
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent, generation))
     }
 
-    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string): Promise<LoopTypeResult> {
-        const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
-        const write = (data: string): boolean => running() && this.deps.terminals.attachedPty(terminalId) === pty && this.write(terminalId, data, data === '\r')
-        if (!running()) return 'gone'
+    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string, generation?: number): Promise<LoopTypeResult> {
+        const stopped = (): 'gone' | 'released' | null => {
+            const { terminals, mirror } = this.deps
+            if (!terminals.hasTerminal(terminalId) || mirror.hasExited(terminalId) || terminals.attachedPty(terminalId) !== pty) return 'gone'
+            return generation !== undefined && this.controlGeneration(terminalId) !== generation ? 'released' : null
+        }
+        const write = (data: string): boolean => !stopped() && this.write(terminalId, data, data === '\r')
+        const before = stopped()
+        if (before) return before
         await this.deps.mirror.flush(terminalId)
         const box = this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
@@ -1433,10 +1452,14 @@ export class ControlApiService {
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
         const typedAt = Date.now()
-        if (!write(line)) return 'gone'
+        if (!write(line)) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
-        if (!write('\r')) return 'gone'
-        if (!(await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop))) return 'stuck'
+        if (!write('\r')) return stopped() === 'released' ? 'released' : 'lost'
+        const submitted = await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop)
+        // A new or closed terminal also has an empty box. That does not confirm the old prompt.
+        const after = stopped()
+        if (after) return after === 'gone' ? 'lost' : after
+        if (!submitted) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1750,8 +1773,24 @@ export class ControlApiService {
         return status.busy || status.question !== null
     }
 
-    async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
-        this.markAiControlled(sessionId, input.client)
+    async waitForIdle(sessionId: string, input: WaitInput = {}, afterInput?: { generation: number }): Promise<ApiWaitResult> {
+        // Only a new wait may take control. A release during submission ends the whole request.
+        if (!afterInput) this.markAiControlled(sessionId, input.client)
+        const generation = afterInput?.generation ?? this.controlGeneration(sessionId)
+        const checkWait = (): void => {
+            const { session } = this.requireSession(sessionId)
+            if (!session.aiControl || this.controlGeneration(sessionId) !== generation) {
+                const advice = afterInput
+                    ? 'Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
+                    : 'Stop working in it unless the user asks you to continue.'
+                throw new ControlApiError(
+                    409,
+                    'disconnected',
+                    `The user disconnected this session while you were waiting, or its terminal was replaced by a new one. ${advice}`
+                )
+            }
+        }
+        if (afterInput) checkWait()
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
         const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, MIN_QUIET_MS)
         const started = Date.now()
@@ -1761,6 +1800,7 @@ export class ControlApiService {
         let timedOut = false
         for (;;) {
             await this.deps.mirror.flush(sessionId)
+            checkWait()
             const state = this.stateOf(sessionId, quietMs)
             const settled = (state === 'idle' && elapsed() >= quietMs) || state === 'exited'
             if (settled) break
@@ -1773,16 +1813,16 @@ export class ControlApiService {
             await sleep(WAIT_POLL_MS)
             const gap = Date.now() - before - WAIT_POLL_MS
             if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
-            if (!this.requireSession(sessionId).session.aiControl) {
-                throw new ControlApiError(
-                    409,
-                    'disconnected',
-                    'The user disconnected this session while you were waiting. Stop working in it unless the user asks you to continue.'
-                )
-            }
         }
 
-        const output = await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, caller: input.caller })
+        let output: ApiOutput
+        try {
+            output = await this.readOutput(sessionId, {
+                lines: input.lines, mode: 'screen', client: input.client, caller: input.caller, controlledOnly: true
+            })
+        } finally {
+            checkWait()
+        }
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
     }
 
