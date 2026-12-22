@@ -288,8 +288,9 @@ export class TerminalManager {
     /**
      * Sessions closed while their pty was still starting (cross review R9): the start, when it lands, ends that pty
      * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
+     * The value is the pty the session had been attached to (`attachedPtys`), undefined when to none.
      */
-    private cancelledStarts = new Set<string>()
+    private cancelledStarts = new Map<string, unknown>()
     /** performance.now() of the last input to each session that the Control API did not write. */
     private personTypedAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
@@ -592,7 +593,7 @@ export class TerminalManager {
                 await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
                 if (this.cancelledStarts.has(id)) {
                     if (route.attachOnly) client.detach(taken.pty)
-                    else taken.pty.kill()
+                    else this.endCancelled(id, taken.pty, client)
                     return true
                 }
                 this.remotePtys.set(id, route.target)
@@ -673,7 +674,8 @@ export class TerminalManager {
 
     /**
      * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
-     * it over yet (it ran on from an earlier run). Never waits on the network for the caller.
+     * it over yet (it ran on from an earlier run). Never waits on the network for the caller. Once one was attached here,
+     * only that one: the id may be another shell's by the time the host answers.
      */
     endRemoteSession(id: string): void {
         if (this.terminals.has(id) || this.spawning.has(id)) {
@@ -684,11 +686,12 @@ export class TerminalManager {
         const route = this.remoteRoute?.(id)
         if (!route || route.attachOnly) return
         const client = this.remoteClient(route.target)
+        const closed = this.attachedPtys.get(id)
         void client
             .list()
             .then((listed) => {
                 const held = listed?.find((t) => t.id === id)
-                if (held) client.killDetached(id, held.gen)
+                if (held && (closed === undefined || held.gen === closed)) client.killDetached(id, held.gen)
             })
             .catch((e) => console.warn(`[TerminalManager] could not end remote session ${id} on ${route.target}:`, e))
     }
@@ -974,7 +977,7 @@ export class TerminalManager {
         if (!ptyProcess) {
             this.remoteFailed.delete(id)
             if (this.spawning.has(id)) {
-                this.cancelledStarts.add(id)
+                if (!this.cancelledStarts.has(id)) this.cancelledStarts.set(id, this.attachedPtys.get(id))
                 this.daemonStartInput.delete(id)
             } else if (this.daemon && this.adoptable) {
                 // Kept from the previous run and not taken over yet (no view asked for it): nothing else would ever
@@ -1248,6 +1251,13 @@ export class TerminalManager {
         return started
     }
 
+    /** Taken over for a session closed meanwhile: a close ends the pty it was about, not another one found under the id. */
+    private endCancelled(id: string, pty: DaemonPty, client: PtyDaemonClient): void {
+        const closed = this.cancelledStarts.get(id)
+        if (closed === undefined || closed === pty.gen) pty.kill()
+        else client.detach(pty)
+    }
+
     private async adoptFromDaemon(id: string): Promise<boolean> {
         let taken: Awaited<ReturnType<PtyDaemonClient['attach']>> = null
         for (;;) {
@@ -1285,7 +1295,7 @@ export class TerminalManager {
             return false
         }
         if (this.cancelledStarts.has(id)) {
-            daemonPty.kill()
+            this.endCancelled(id, daemonPty, this.daemon!)
             return true
         }
         try {
@@ -1295,7 +1305,7 @@ export class TerminalManager {
         }
         // Deleted while its history was laid down (second review #6).
         if (this.cancelledStarts.has(id)) {
-            daemonPty.kill()
+            this.endCancelled(id, daemonPty, this.daemon!)
             return true
         }
         this.registerPty(id, daemonPty, attach.cols, attach.rows, false)

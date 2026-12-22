@@ -134,7 +134,8 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
         terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} },
         broadcast(_channel: string, event: { type?: string; sessionId?: string }) {
             if (event.type === 'opened' && event.sessionId) void tm.attachView(event.sessionId, os.tmpdir(), 80, 24)
-        }
+        },
+        onSessionForgotten: (id: string) => tm.endRemoteSession(id)
     } as unknown as ControlApiDeps)
     const pty = (): DaemonPty | undefined => tm.terminals.get(SESSION)
     const flush = mirror.flush.bind(mirror)
@@ -770,5 +771,66 @@ for (const { name, kind, back } of returns) {
         await expect.poll(() => a.tm.showsLiveScreen(SESSION)).toBe(true)
         expect(await finish()).toMatchObject({ status: 'started' })
         expect(host.typed()).toEqual([`${first}:second`, `${first}:\r`])
+    })
+}
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 100))
+
+test('T805 a close ends the shell it was about, not the one that started while the host was asked what is left', async () => {
+    const { host, a } = await shown('remote')
+    const list = a.client.list.bind(a.client)
+    let answered = (): void => {}
+    const asked = new Promise<void>((resolve) => { answered = resolve })
+    a.client.list = async () => {
+        await asked
+        return list()
+    }
+    a.service.closeSession(SESSION)
+    expect(host.ptys.has(SESSION)).toBe(false)
+    const next = host.start(SESSION)
+    answered()
+    await settled()
+    expect(host.ptys.get(SESSION)?.gen).toBe(next)
+})
+
+test('T805 a close does not end the shell that took the place of the one shown, before the host said so', async () => {
+    const { host, a } = await shown('remote')
+    const next = host.start(SESSION)
+    a.service.closeSession(SESSION)
+    await settled()
+    expect(host.ptys.get(SESSION)?.gen).toBe(next)
+})
+
+test('T805 control: a close that did not reach the host ends the shell once the host is asked', async () => {
+    const { host, a } = await shown('remote')
+    a.client.closeConnection()
+    a.service.closeSession(SESSION)
+    expect(host.ptys.has(SESSION)).toBe(true)
+    await expect.poll(() => host.ptys.has(SESSION)).toBe(false)
+})
+
+test('T805 control: a close of a session no view of this run took over ends its shell on the host', async () => {
+    const host = new Host()
+    host.start(SESSION)
+    const a = app('remote', host)
+    a.service.closeSession(SESSION)
+    await expect.poll(() => host.ptys.has(SESSION)).toBe(false)
+})
+
+for (const kind of ['remote', 'local'] as const) for (const same of [false, true]) {
+    test(`T805 ${same ? 'control: a close while the same shell is attached to again ends it' : 'a close while another shell is attached to does not end that one'} (${kind})`, async () => {
+        const { host, a, first } = await shown(kind)
+        await a.lose()
+        const there = same ? first : host.start(SESSION)
+        let answered = (): void => {}
+        host.slow = new Promise<void>((resolve) => { answered = resolve })
+        a.enter()
+        await expect.poll(() => a.tm.spawning.has(SESSION)).toBe(true)
+        a.service.closeSession(SESSION)
+        answered()
+        await expect.poll(() => a.tm.spawning.has(SESSION)).toBe(false)
+        await settled()
+        expect(a.tm.hasTerminal(SESSION)).toBe(false)
+        expect(host.ptys.get(SESSION)?.gen).toBe(same ? undefined : there)
     })
 }
