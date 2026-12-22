@@ -76,11 +76,12 @@ test('T834 another Mac\'s session keeps its lines whole in a narrower and a wide
         /** Every table row in one piece: its left edge, its number and its right edge on the same screen line. */
         const wholeRows = async (): Promise<number> =>
             (await termText(mac.page, 'mini-seed')).split('\n').filter((l) => /^│ row \d+ .*end ?\d+ │$/.test(l.trimEnd())).length
-        const insideTheView = (): Promise<boolean> => mac.page.evaluate(() => {
+        /** Painted, not only in the buffer: every row lies inside the part of the pane that shows. */
+        const insideTheView = (): Promise<string> => mac.page.evaluate(() => {
             const screen = Array.from(document.querySelectorAll<HTMLElement>('.xterm-screen')).find((e) => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0)!
-            const holder = screen.closest('.xterm')!.parentElement!
-            const s = screen.getBoundingClientRect(), h = holder.getBoundingClientRect()
-            return s.right <= h.right + 1 && s.bottom <= h.bottom + 1
+            const s = screen.getBoundingClientRect(), pane = screen.closest('.overflow-hidden')!.getBoundingClientRect()
+            const past = { left: pane.left - s.left, top: pane.top - s.top, right: s.right - pane.right, bottom: s.bottom - pane.bottom }
+            return Object.entries(past).filter(([, by]) => by > 1).map(([side, by]) => `${side} ${Math.round(by)}px`).join(', ')
         })
         const shot = async (name: string): Promise<void> => {
             if (process.env.T834_SHOTS) await mac.page.screenshot({ path: path.join(process.env.T834_SHOTS, `5653fe95-${name}-${process.env.T834_LABEL ?? 'after'}.png`) })
@@ -93,11 +94,12 @@ test('T834 another Mac\'s session keeps its lines whole in a narrower and a wide
         await shot('narrow')
         expect.soft(await grid(mac), 'narrow window: the Mini\'s grid').toEqual(host)
         expect.soft(await wholeRows(), 'narrow window: rows in one piece').toBe(host.rows - 6)
-        expect.soft(await insideTheView(), 'narrow window: nothing past the edge').toBe(true)
+        expect.soft(await insideTheView(), 'narrow window: nothing past the edge').toBe('')
 
         await resizeMainWindow(mac.app, 1400, 824)
         await mac.page.waitForTimeout(1500)
         await shot('wide')
+        expect.soft(await insideTheView(), 'wide window: nothing past the edge').toBe('')
         expect.soft(await grid(mac), 'wide window: the Mini\'s grid').toEqual(host)
         expect.soft(await mac.page.evaluate(() => (window as any).__termDebug.fontSize('mini-seed')), 'wide window: the person\'s font').toBe(own)
         await expect.soft(mac.page.locator('[data-host-size-note]:visible')).toContainText(`${host.cols} × ${host.rows}`)

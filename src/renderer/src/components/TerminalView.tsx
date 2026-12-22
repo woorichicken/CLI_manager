@@ -1137,7 +1137,9 @@ export function TerminalView({
 
     return (
         <div
-            className="w-full h-full relative"
+            // clip, not hidden: a grid larger than the box (another Mac's size, a hidden terminal) must not make an
+            // ancestor scrollable, or focusing the cursor scrolls the whole pane away.
+            className="w-full h-full relative overflow-clip"
             onDragOver={handleDragOver}
             onDrop={handleDrop}
             onClick={() => onFocus?.(id)}
