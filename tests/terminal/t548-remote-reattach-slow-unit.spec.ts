@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import Module from 'module'
+import net from 'net'
 import os from 'os'
 import path from 'path'
 import { Duplex } from 'stream'
@@ -375,7 +376,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
     })
 
     /** Work `lead` opened on the host, idle, and what `close-owned-work` answers for it. */
-    async function ownedWork() {
+    async function ownedWork(where: 'remote' | 'here' = 'remote') {
         const userData = tempDir('ud')
         const host = await hostApp(userData)
         const gate = new Gate()
@@ -383,7 +384,11 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         const { tm, mirror } = macApp(userData, { on: true }, gate, pipes)
         const remotes = new RemoteSessions({ dir: tempDir('remote') })
         tm.onRemoteConnection = (id, connected) => remotes.noteDaemonConnection(id, connected)
-        const remote = { host: 'macmini-company', via: 'daemon' }
+        const remote = where === 'remote' ? { host: 'macmini-company', via: 'daemon' } : undefined
+        if (where === 'here') {
+            tm.setRemoteDaemons({ route: () => null, client: () => { throw new Error('a session here has no remote host') } })
+            ;(tm as any).setPtyDaemon(host, { spawnNew: true })
+        }
         const data: Record<string, unknown> = {
             workspaces: [{
                 id: 'w', name: 'w', path: os.tmpdir(),
@@ -393,7 +398,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         const service = new ControlApiService({
             store: { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } },
             terminals: tm, mirror, hookStatus: () => null, broadcast() {}, relations: { recordOpened() {}, forget() {} },
-            remoteInputRefusal: (id: string) => remotes.inputRefusal(id, true)
+            remoteInputRefusal: (id: string) => (where === 'remote' ? remotes.inputRefusal(id, true) : null)
         } as unknown as ControlApiDeps)
         for (const id of ['lead', 'work']) await (tm as any).attachView(id, os.tmpdir(), 90, 24)
         service['recordOpened']('lead', 'work', 'lead')
@@ -408,7 +413,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         await expect.poll(state, { timeout: 15_000 }).toBe('idle')
         const shell = await running()
         expect(shell).toHaveLength(1)
-        return { host, gate, pipes, tm, mirror, state, close, running, connection, shell }
+        return { userData, service, host, gate, pipes, tm, mirror, state, close, running, connection, shell }
     }
     const refused = { status: 409, code: 'unsafe_close' }
 
@@ -474,6 +479,112 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
             expect(await running(), 'no refused close was kept for later').toEqual(shell)
             await expect.poll(close, { timeout: 15_000 }).toEqual({ ok: true })
             await expect.poll(running, { timeout: 10_000 }).toEqual([])
+            tm.killTerminal('lead')
+        })
+    }
+
+    for (const drops of [1, 2]) {
+        test(`another shell took the id while the connection was down (drop ${drops}): who opened the work before does not close it`, async () => {
+            const { host, gate, pipes, tm, mirror, state, close, running, connection } = await ownedWork()
+            const mine = (): DaemonPty => (tm as any).terminals.get('work')
+            const first = mine().gen
+            const client = (mine() as any).client as PtyDaemonClient
+            const kills: string[] = []
+            const send = client.send.bind(client)
+            client.send = (message) => {
+                if (message.t === 'kill') kills.push(message.id)
+                return send(message)
+            }
+            const adopt = mirror.adopt.bind(mirror)
+            let laidDown = (): void => undefined
+            let adopting = drops === 1
+            mirror.adopt = async (...args) => {
+                await adopt(...args)
+                if (args[0] !== 'work' || adopting) return
+                adopting = true
+                await new Promise<void>((resolve) => { laidDown = resolve })
+            }
+            if (drops === 2) {
+                pipes[0].destroy()
+                await expect.poll(() => adopting, { timeout: 15_000 }).toBe(true)
+            }
+            gate.down = true
+            pipes.at(-1)!.destroy()
+            await expect.poll(connection).toBe(false)
+            expect.soft(close(), 'the host cannot be reached').toMatchObject(refused)
+            host.killDetached('work', first!)
+            await expect.poll(running, { timeout: 10_000 }).toEqual([])
+            const other = await host.spawn({ id: 'work', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+            gate.down = false
+            await expect.poll(connection, { timeout: 20_000 }).toBe(true)
+            laidDown()
+            await expect.poll(() => mine()?.gen, { timeout: 15_000 }).toBe(other.gen)
+            await expect.poll(() => state() === 'idle' && tm.showsLiveScreen('work'), { timeout: 15_000 }).toBe(true)
+
+            expect.soft(close()).toMatchObject(refused)
+            await sleep(700)
+            expect(kills).toEqual([])
+            expect(await running(), 'the other shell runs on').toEqual([other.pid])
+            tm.killTerminal('work')
+            tm.killTerminal('lead')
+        })
+    }
+
+    /** The next connections to the daemon's socket are accepted and never answered, until it is called. */
+    function silence(socketPath: string): () => void {
+        const real = net.connect
+        const held: Duplex[] = []
+        const stand = net as { connect: unknown }
+        stand.connect = (...args: unknown[]) => {
+            if (args[0] !== socketPath) return (real as (...args: unknown[]) => net.Socket)(...args)
+            const socket = new Duplex({ read() {}, write(_chunk, _encoding, done) { done() } })
+            held.push(socket)
+            return socket
+        }
+        return () => {
+            stand.connect = real
+            for (const socket of held) socket.destroy()
+        }
+    }
+
+    for (const other of [false, true]) {
+        test(`the daemon here gave no answer five times and Enter connects again: ${other ? 'another shell is not closed by who opened the work before' : 'who opened the work still closes the same shell'}`, async () => {
+            const { userData, service, host, tm, mirror, state, close, shell } = await ownedWork('here')
+            const observer = await hostApp(userData)
+            const running = async (): Promise<number[]> => ((await observer.list()) ?? []).filter((t) => t.id === 'work' && !t.exited).map((t) => t.pid)
+            const mine = (): DaemonPty => (tm as any).terminals.get('work')
+            const first = mine().gen!
+            const daemon = host.daemon!.generation
+            const openedBy = (): unknown => service.getSession('work').openedBy
+            const generation = service['controlGeneration']('work')
+            const answer = silence(ptyDaemonPaths(userData).socket)
+            let expected = shell
+            try {
+                ;(host as any).socket.destroy()
+                await expect.poll(() => tm.awaitsNewShell('work') && tm.awaitsNewShell('lead'), { timeout: 30_000 }).toBe(true)
+                expect.soft(close(), 'the daemon does not answer').toMatchObject(refused)
+                if (other) {
+                    observer.killDetached('work', first)
+                    await expect.poll(running, { timeout: 10_000 }).toEqual([])
+                    expected = [(await observer.spawn({ id: 'work', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 90, rows: 24, env: { PATH: '/usr/bin:/bin' } })).pid]
+                }
+            } finally {
+                answer()
+            }
+            for (const id of ['lead', 'work']) tm.writeInput(id, '\r', 'direct')
+            await expect.poll(() => tm.showsLiveScreen('work') && tm.showsLiveScreen('lead') && !mirror.hasExited('lead') && state() === 'idle', { timeout: 20_000 }).toBe(true)
+
+            expect(host.daemon!.generation, 'the same daemon all along').toBe(daemon)
+            expect(await running()).toEqual(expected)
+            expect(mine().gen === first).toBe(!other)
+            expect.soft(openedBy()).toBe(other ? null : 'lead')
+            expect.soft(service['controlGeneration']('work')).toBe(other ? generation + 1 : generation)
+            if (other) {
+                expect(close()).toMatchObject(refused)
+                await sleep(700)
+                expect(await running(), 'the other shell runs on').toEqual(expected)
+                tm.killTerminal('work')
+            } else expect(close()).toEqual({ ok: true })
             tm.killTerminal('lead')
         })
     }

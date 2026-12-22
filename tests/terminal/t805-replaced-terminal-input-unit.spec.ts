@@ -1,0 +1,630 @@
+import { expect, test } from '@playwright/test'
+import Module from 'module'
+import os from 'os'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import type { TerminalSession, Workspace } from '../../src/shared/types'
+
+/**
+ * T805 — a request belongs to the terminal its session had when it was received. A host that restarted between two looks
+ * starts the session's shell again under the same id, and the Mac that shows it never closed it: input received before
+ * another pty attached is not typed into that one, and who opened the work may not close it. The same pty attached to
+ * again, however long the host was away, keeps both. A session's first terminal is waited for.
+ *
+ * The real TerminalManager, TerminalMirror, PtyDaemonClient recovery and ControlApiService; the daemon's answers and its
+ * ptys are a double. node-pty and Electron are not loaded.
+ */
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+const { TerminalManager, TerminalMirror } = (() => {
+    const key = require.resolve('../../src/main/TerminalManager')
+    const previous = require.cache[key]
+    delete require.cache[key]
+    try {
+        moduleWithLoad._load = function (request, parent, isMain) {
+            if (request === 'node-pty') return {}
+            if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
+            return realLoad.call(this, request, parent, isMain)
+        }
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
+        return { TerminalManager, TerminalMirror }
+    } finally {
+        moduleWithLoad._load = realLoad
+        if (previous) require.cache[key] = previous
+        else delete require.cache[key]
+    }
+})()
+
+interface HostedPty { gen: string; pid: number; exited?: { exitCode: number } }
+interface Write { gen: string; data: string }
+
+/** One Mac's terminal daemon: which ptys run under which id, and what was typed into each. */
+class Host {
+    generation = 'daemon-1'
+    readonly ptys = new Map<string, HostedPty>()
+    readonly writes: Write[] = []
+    /** Set: `list` gets no answer. */
+    silent = false
+    /** Set: nothing listens at the daemon's socket — it ended, or runs on without its socket name for a moment. */
+    unheard = false
+    /** Set: an attach and a spawn wait for it. */
+    slow: Promise<void> | null = null
+    private made = 0
+
+    start(id: string, gen = `shell-${this.made + 1}`): string {
+        this.ptys.set(id, { gen, pid: 100 + ++this.made })
+        return gen
+    }
+
+    /** The daemon is another one: its ptys are gone, and `id` runs in a new shell when the host's app restored it. */
+    restart(id?: string): string | null {
+        this.generation = 'daemon-2'
+        this.ptys.clear()
+        return id ? this.start(id) : null
+    }
+
+    typed(): string[] {
+        return this.writes.map((w) => `${w.gen}:${w.data}`)
+    }
+
+    client(): PtyDaemonClient {
+        const client = new PtyDaemonClient(ptyDaemonPaths(os.tmpdir()), { execPath: '', entry: '' }) as any
+        client.features = ['host-sessions', 'foreign', 'mouse-encoding']
+        client.daemon = { generation: this.generation, pid: 1 }
+        client.closeConnection = () => { client.daemon = null }
+        Object.defineProperty(client, 'connected', { get: () => client.daemon !== null })
+        client.connectExisting = client.ensure = client.connectOrReclaim = async () => {
+            if (this.unheard) throw Object.assign(new Error('connect ENOENT'), { code: 'ENOENT' })
+            if (!client.daemon) client.daemon = { generation: this.generation, pid: 1 }
+        }
+        client.abandonedIds = () => new Set()
+        client.request = async (m: any) => {
+            if (m.t === 'list') {
+                return this.silent ? { ok: false, error: 'timeout' } : { ok: true, terminals: [...this.ptys].map(([id, p]) => ({ exited: false, id, ...p, cols: 80, rows: 24 })) }
+            }
+            await this.slow
+            if (m.t === 'spawn') {
+                if (this.ptys.has(m.id) && !this.ptys.get(m.id)!.exited) return { ok: false, error: `terminal ${m.id} is already running` }
+                this.start(m.id, m.gen)
+                return { ok: true, pid: this.ptys.get(m.id)!.pid }
+            }
+            const held = this.ptys.get(m.id)
+            return held ? { ok: true, attach: { id: m.id, ...held, cols: 80, rows: 24, snapshot: '' } } : { ok: false, error: 'unknown_terminal' }
+        }
+        client.send = (m: any) => {
+            if (!client.connected) return false
+            const held = this.ptys.get(m.id)
+            if (m.t === 'input' && held?.gen === m.gen) this.writes.push({ gen: m.gen, data: m.data })
+            if (m.t === 'kill' && held?.gen === m.gen) this.ptys.delete(m.id)
+            return true
+        }
+        return client
+    }
+}
+
+/** `viewer`: another Mac's own session shown here · `remote`: this Mac's session on that host · `local`: here. */
+type Kind = 'viewer' | 'remote' | 'local'
+
+const SESSION = 's'
+/** Long enough that Enter waits 1.5 s after it. */
+const SLOW_TEXT = 'x'.repeat(70_000)
+const refusedUnwritten = { status: 409, code: 'disconnected', details: { written: false } }
+const refusedHalfWay = { status: 409, code: 'disconnected', details: { written: true } }
+
+function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ id: SESSION, name: 'work' }]) {
+    const tm = new TerminalManager() as any
+    const mirror = new TerminalMirror(tm)
+    const client = host.client() as any
+    tm.setHistoryProvider({ prepare: async () => {}, snapshot: async () => null, clear() {}, adopt: async () => {} })
+    tm.hasChildProcess = async () => true
+    if (kind === 'local') tm.setPtyDaemon(client, { spawnNew: true })
+    else {
+        const route = { target: 'host', meta: { name: 'work', from: 'this Mac' }, ...(kind === 'viewer' ? { attachOnly: true as const } : {}) }
+        tm.setRemoteDaemons({ client: () => client, route: () => route })
+    }
+    const state: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: os.tmpdir(), sessions }] }
+    const service = new ControlApiService({
+        store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = value } },
+        terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} },
+        broadcast(_channel: string, event: { type?: string; sessionId?: string }) {
+            if (event.type === 'opened' && event.sessionId) void tm.attachView(event.sessionId, os.tmpdir(), 80, 24)
+        }
+    } as unknown as ControlApiDeps)
+    const pty = (): DaemonPty | undefined => tm.terminals.get(SESSION)
+    const flush = mirror.flush.bind(mirror)
+    return {
+        tm, mirror, client, service, pty,
+        sessions: () => (state.workspaces as Workspace[])[0].sessions,
+        show: async () => {
+            await tm.attachView(SESSION, os.tmpdir(), 80, 24)
+            expect(tm.hasTerminal(SESSION)).toBe(true)
+        },
+        send: (input: Record<string, unknown>) => service.sendInput(SESSION, input as never).then(() => 'sent' as const, (error) => error),
+        /** Input received now that waits at its first look at the screen until the answer is called. */
+        hold: async (input: Record<string, unknown>) => {
+            let release = (): void => {}
+            const held = new Promise<void>((resolve) => { release = resolve })
+            const reached = new Promise<void>((entered) => {
+                mirror.flush = async (id: string) => {
+                    entered()
+                    await held
+                    return flush(id)
+                }
+            })
+            const answer = service.sendInput(SESSION, input as never).then(() => 'sent' as const, (error) => error)
+            await reached
+            mirror.flush = flush
+            return () => {
+                release()
+                return answer
+            }
+        },
+        /** The connection drops and nothing listens for a while: whether the shell still runs is not known. */
+        lose: async () => {
+            host.unheard = true
+            const lost = [...client.ptys.values()]
+            const generation = client.daemon.generation
+            client.daemon = null
+            client.ptys.clear()
+            await client.recover(lost, generation)
+            expect(tm.awaitsNewShell(SESSION)).toBe(true)
+            host.unheard = false
+        },
+        /** The connection drops and comes back, to the same daemon or to the one that took its place. */
+        reconnect: async () => {
+            const lost = [...client.ptys.values()]
+            const generation = client.daemon.generation
+            client.daemon = null
+            client.ptys.clear()
+            await client.recover(lost, generation)
+        },
+        enter: () => tm.writeInput(SESSION, '\r', 'direct')
+    }
+}
+
+type App = ReturnType<typeof app>
+const text = (value: string) => ({ text: value, submit: false })
+const shell = (a: App) => () => a.pty()?.gen
+
+async function shown(kind: Kind) {
+    const host = new Host()
+    if (kind === 'viewer') host.start(SESSION)
+    const a = app(kind, host)
+    await a.show()
+    return { host, a, first: host.ptys.get(SESSION)!.gen }
+}
+
+/** Enter asked for the session's shell again; it is attached when the answer is called. */
+async function starting(a: App, host: Host): Promise<() => void> {
+    let answered = (): void => {}
+    host.slow = new Promise<void>((resolve) => { answered = resolve })
+    a.enter()
+    await expect.poll(() => a.tm.daemonStartInput.has(SESSION)).toBe(true)
+    return answered
+}
+
+/** How the terminal here becomes another one without the session ever closing. */
+const replacements: { name: string; kind: Kind; replace: (a: App, host: Host) => Promise<unknown> }[] = [
+    {
+        name: 'the host\'s daemon was replaced, Enter connects to the shell it started again', kind: 'viewer',
+        replace: async (a, host) => {
+            host.restart(SESSION)
+            await a.reconnect()
+            expect(a.tm.awaitsNewShell(SESSION)).toBe(true)
+            a.enter()
+        }
+    },
+    {
+        name: 'the same daemon runs another shell under the id, seen when the lost one is looked up', kind: 'viewer',
+        replace: async (a, host) => {
+            host.start(SESSION)
+            a.pty()!['emitExit']({ exitCode: -1 })
+        }
+    },
+    {
+        name: 'the same daemon runs another shell under the id, seen on the attach after a gap', kind: 'viewer',
+        replace: async (a, host) => {
+            host.start(SESSION)
+            await a.client.reattach(a.pty())
+        }
+    },
+    {
+        name: 'the host still lists the shell, and another one is there when it is attached to', kind: 'viewer',
+        replace: async (a, host) => {
+            const request = a.client.request
+            a.client.request = async (m: { t: string }) => {
+                if (m.t === 'attach') {
+                    a.client.request = request
+                    host.start(SESSION)
+                }
+                return request(m)
+            }
+            a.pty()!['emitExit']({ exitCode: -1 })
+        }
+    },
+    {
+        name: 'the host did not answer, Enter connects to another shell', kind: 'viewer',
+        replace: async (a, host) => {
+            host.silent = true
+            a.pty()!['emitExit']({ exitCode: -1 })
+            await expect.poll(() => a.mirror.hasExited(SESSION)).toBe(true)
+            host.start(SESSION)
+            a.enter()
+        }
+    },
+    {
+        name: 'this Mac\'s session on a host whose daemon was replaced, Enter starts a shell there', kind: 'remote',
+        replace: async (a, host) => {
+            host.restart()
+            await a.reconnect()
+            a.enter()
+        }
+    },
+    {
+        name: 'the host could not be reached, and another shell is there on Enter', kind: 'viewer',
+        replace: async (a, host) => {
+            await a.lose()
+            host.start(SESSION)
+            a.enter()
+        }
+    },
+    {
+        name: 'the daemon here could not be reached, its shell ended meanwhile, Enter starts one', kind: 'local',
+        replace: async (a, host) => {
+            await a.lose()
+            host.ptys.delete(SESSION)
+            a.enter()
+        }
+    },
+    {
+        name: 'a session here whose daemon was replaced, Enter starts a shell', kind: 'local',
+        replace: async (a, host) => {
+            host.restart()
+            await a.reconnect()
+            a.enter()
+        }
+    }
+]
+
+for (const { name, kind, replace } of replacements) {
+    test(`T805 input received before is not typed into the new terminal: ${name}`, async () => {
+        const { host, a, first } = await shown(kind)
+        const finish = await a.hold(text('old'))
+        await replace(a, host)
+        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        const second = host.ptys.get(SESSION)!.gen
+        expect(second).not.toBe(first)
+        expect(await finish()).toMatchObject(refusedUnwritten)
+        expect(host.typed()).toEqual([])
+        expect(await a.send(text('fresh'))).toBe('sent')
+        expect(host.typed()).toEqual([`${second}:fresh`])
+    })
+
+    test(`T805 the Enter of text already typed is not pressed in the new terminal: ${name}`, async () => {
+        const { host, a, first } = await shown(kind)
+        const write = a.tm.writeInput.bind(a.tm)
+        let replaced: Promise<unknown> | undefined
+        a.tm.writeInput = (id: string, data: string, source: string) => {
+            const written = write(id, data, source)
+            if (data === SLOW_TEXT) replaced = replace(a, host)
+            return written
+        }
+        const answer = a.send({ text: SLOW_TEXT })
+        await expect.poll(() => replaced !== undefined).toBe(true)
+        await replaced
+        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        expect(await answer).toMatchObject(refusedHalfWay)
+        expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
+    })
+}
+
+/** `shown`, with the session as idle work that the running session `lead` opened. */
+async function owned(kind: Kind) {
+    const host = new Host()
+    if (kind === 'viewer') for (const id of [SESSION, 'lead']) host.start(id)
+    const a = app(kind, host, [{ id: 'lead', name: 'lead' }, { id: SESSION, name: 'work', role: 'work', aiControl: { client: 'lead', since: 1 } }])
+    await a.tm.attachView('lead', os.tmpdir(), 80, 24)
+    await a.show()
+    a.service['recordOpened']('lead', SESSION, 'lead')
+    const close = (): unknown => {
+        try { return a.service.closeOwnedWork(SESSION, 'lead') } catch (error) { return error }
+    }
+    return { host, a, close, first: host.ptys.get(SESSION)!.gen, openedBy: () => a.service.getSession(SESSION).openedBy }
+}
+
+for (const { name, kind, replace } of replacements) {
+    test(`T805 who opened the work before may not close the new terminal: ${name}`, async () => {
+        const { host, a, close, first, openedBy } = await owned(kind)
+        expect(openedBy()).toBe('lead')
+        await replace(a, host)
+        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        const second = host.ptys.get(SESSION)!.gen
+        expect(second).not.toBe(first)
+        expect(openedBy()).toBeNull()
+        expect(close()).toMatchObject({ status: 409, code: 'unsafe_close' })
+        expect(host.ptys.get(SESSION)?.gen).toBe(second)
+    })
+}
+
+/** The same pty is there again: the input received before goes on. */
+const returns: { name: string; kind: Kind; back: (a: App, host: Host) => Promise<unknown> }[] = [
+    { name: 'the connection dropped and came back', kind: 'viewer', back: (a) => a.reconnect() },
+    { name: 'the connection of a session here dropped and came back', kind: 'local', back: (a) => a.reconnect() },
+    { name: 'attached again after a gap', kind: 'viewer', back: (a) => a.client.reattach(a.pty()) },
+    { name: 'read as lost and found on the host', kind: 'viewer', back: async (a) => a.pty()!['emitExit']({ exitCode: -1 }) },
+    {
+        name: 'the host did not answer, and Enter connected to it', kind: 'viewer',
+        back: async (a, host) => {
+            host.silent = true
+            a.pty()!['emitExit']({ exitCode: -1 })
+            await expect.poll(() => a.mirror.hasExited(SESSION)).toBe(true)
+            a.enter()
+        }
+    },
+    ...(['viewer', 'local'] as const).map((kind) => ({
+        name: `the daemon could not be reached, and Enter connected to it (${kind})`, kind,
+        back: async (a: App) => {
+            await a.lose()
+            a.enter()
+        }
+    }))
+]
+
+for (const { name, kind, back } of returns) {
+    test(`T805 control: input received before still goes into the same pty: ${name}`, async () => {
+        const { host, a, first } = await shown(kind)
+        const finish = await a.hold(text('old'))
+        await back(a, host)
+        await expect.poll(() => a.tm.showsLiveScreen(SESSION)).toBe(true)
+        expect(a.pty()!.gen).toBe(first)
+        expect(await finish()).toBe('sent')
+        expect(host.typed()).toEqual([`${first}:old`])
+    })
+}
+
+for (const { name, kind, back } of returns) {
+    test(`T805 control: who opened the work still closes it on the same pty: ${name}`, async () => {
+        const { host, a, close, first, openedBy } = await owned(kind)
+        await back(a, host)
+        if (a.tm.awaitsNewShell('lead')) a.tm.writeInput('lead', '\r', 'direct')
+        await expect.poll(() => a.tm.showsLiveScreen(SESSION) && a.tm.showsLiveScreen('lead') && !a.mirror.hasExited('lead')).toBe(true)
+        expect(a.pty()!.gen).toBe(first)
+        expect(openedBy()).toBe('lead')
+        await expect.poll(close, { timeout: 10_000 }).toEqual({ ok: true })
+        expect(a.sessions().map((session) => session.id)).toEqual(['lead'])
+    })
+}
+
+test('T805 control: the next app takes over the pty, and input received before a view opened goes into it', async () => {
+    const { host, a, first } = await shown('viewer')
+    a.client.closeConnection()
+    const next = app('viewer', host)
+    const early = next.send(text('early'))
+    await next.show()
+    expect(await early).toBe('sent')
+    expect(host.typed()).toEqual([`${first}:early`])
+})
+
+test('T805 a shell started before it is known what became of the last one gets the keys typed meanwhile, not the input from before', async () => {
+    const { host, a, first } = await shown('local')
+    const finishOld = await a.hold(text('old'))
+    await a.lose()
+    host.ptys.delete(SESSION)
+    const answered = await starting(a, host)
+    const old = finishOld()
+    a.tm.writeInput(SESSION, 'typed', 'direct')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    answered()
+    expect(await old).toMatchObject(refusedUnwritten)
+    expect(a.pty()!.gen).not.toBe(first)
+    expect(host.typed()).toEqual([`${a.pty()!.gen}:typed`])
+})
+
+/** The last terminal is over or out of reach, and the next one is on its way (an attach or a spawn waits for its answer). */
+const between: { name: string; kinds: Kind[]; next: (a: App, host: Host, kind: Kind) => Promise<unknown> }[] = [
+    {
+        name: 'the daemon was replaced', kinds: ['viewer', 'remote', 'local'],
+        next: async (a, host, kind) => {
+            host.restart(kind === 'viewer' ? SESSION : undefined)
+            await a.reconnect()
+            a.enter()
+        }
+    },
+    {
+        name: 'nothing listened, then a new daemon answered', kinds: ['local'],
+        next: async (a, host) => {
+            await a.lose()
+            host.restart()
+            await a.client.ensure()
+            a.enter()
+        }
+    },
+    ...[
+        { name: 'the host no longer lists the shell', answer: (host: Host) => { host.ptys.delete(SESSION) } },
+        { name: 'the host lists the shell as ended', answer: (host: Host) => { host.ptys.get(SESSION)!.exited = { exitCode: 0 } } },
+        { name: 'the host did not answer', answer: (host: Host) => { host.silent = true } }
+    ].map(({ name, answer }) => ({
+        name, kinds: ['viewer', 'remote'] as Kind[],
+        next: async (a: App, host: Host) => {
+            answer(host)
+            a.pty()!['emitExit']({ exitCode: -1 })
+            await expect.poll(() => a.mirror.hasExited(SESSION)).toBe(true)
+            host.start(SESSION)
+            a.enter()
+        }
+    })),
+    {
+        name: 'the host lists another shell under the id', kinds: ['viewer', 'remote'],
+        next: async (a, host) => {
+            host.start(SESSION)
+            a.pty()!['emitExit']({ exitCode: -1 })
+        }
+    }
+]
+
+for (const { name, kinds, next } of between) for (const kind of kinds) {
+    test(`T805 input sent before the next terminal is attached is refused, and typed when sent again: ${name} (${kind})`, async () => {
+        const { host, a, first } = await shown(kind)
+        const finishOld = await a.hold(text('old'))
+        let answered = (): void => {}
+        host.slow = new Promise<void>((resolve) => { answered = resolve })
+        await next(a, host, kind)
+        await expect.poll(() => a.tm.hasTerminal(SESSION)).toBe(false)
+        const sent = a.send(text('new'))
+        answered()
+        await expect.poll(shell(a)).toBeTruthy()
+        const { gen } = a.pty()!
+        expect(gen).not.toBe(first)
+        expect(await finishOld()).toMatchObject(refusedUnwritten)
+        expect(await sent).toMatchObject(refusedUnwritten)
+        expect(host.typed()).toEqual([])
+        expect(await a.send(text('again'))).toBe('sent')
+        expect(host.typed()).toEqual([`${gen}:again`])
+    })
+}
+
+for (const kind of ['viewer', 'remote'] as const) {
+    test(`T805 input sent while the host lists a second shell is not typed into the third that attaches (${kind})`, async () => {
+        const { host, a, first } = await shown(kind)
+        let answered = (): void => {}
+        host.slow = new Promise<void>((resolve) => { answered = resolve })
+        const second = host.start(SESSION)
+        a.pty()!['emitExit']({ exitCode: -1 })
+        await expect.poll(() => a.tm.hasTerminal(SESSION)).toBe(false)
+        const sent = a.send({ text: 'while the second ran' })
+        host.ptys.get(SESSION)!.exited = { exitCode: 0 }
+        if (kind === 'viewer') host.start(SESSION)
+        answered()
+        expect(await sent).toMatchObject(refusedUnwritten)
+        expect([first, second]).not.toContain(a.pty()!.gen)
+        expect(host.typed()).toEqual([])
+    })
+}
+
+for (const { name, input, wrote } of [
+    { name: 'text', input: { text: 'old' }, wrote: ['old', '\r'] },
+    { name: 'keys', input: { keys: ['up', 'enter'] }, wrote: ['\x1b[A', '\r'] }
+]) {
+    test(`T805 control: ${name} that meets the shell starting again is typed once the same one is attached, and answered then`, async () => {
+        const { host, a, first } = await shown('local')
+        const finish = await a.hold(text('before,'))
+        const sent = a.send(input)
+        let done = false
+        void sent.then(() => { done = true })
+        await a.lose()
+        const answered = await starting(a, host)
+        const old = finish()
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(done).toBe(false)
+        expect(host.typed()).toEqual([])
+        answered()
+        expect(await old).toBe('sent')
+        expect(await sent).toBe('sent')
+        expect(host.typed()).toEqual(['before,', ...wrote].map((data) => `${first}:${data}`))
+    })
+}
+
+test('T805 the Enter that meets the shell starting again is not pressed in another one, and the answer says the text was typed', async () => {
+    const { host, a, first } = await shown('local')
+    const sent = a.send({ text: SLOW_TEXT })
+    await expect.poll(() => host.writes.length).toBe(1)
+    await a.lose()
+    host.ptys.delete(SESSION)
+    const answered = await starting(a, host)
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    answered()
+    expect(await sent).toMatchObject(refusedHalfWay)
+    expect(a.pty()!.gen).not.toBe(first)
+    expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
+})
+
+test('T805 input whose terminal does not come back is answered as not typed, and stays out of the one that comes later', async () => {
+    test.setTimeout(30_000)
+    const { host, a, first } = await shown('local')
+    const finish = await a.hold(text('old'))
+    await a.lose()
+    const answered = await starting(a, host)
+    expect(await finish()).toMatchObject({ status: 409, code: 'not_started', details: { written: false } })
+    answered()
+    await expect.poll(shell(a)).toBe(first)
+    expect(host.typed()).toEqual([])
+})
+
+test('T805 text that met a gap is not typed under a question that came up meanwhile', async () => {
+    const { host, a } = await shown('local')
+    const write = a.tm.writeInput.bind(a.tm)
+    let asks = false
+    a.mirror.showsAwaitingInput = () => asks
+    a.tm.writeInput = (id: string, data: string, source: string) => {
+        if (asks) return write(id, data, source)
+        asks = true
+        return false
+    }
+    expect(await a.send({ text: 'old' })).toMatchObject({ status: 409, code: 'awaiting_input' })
+    expect(host.typed()).toEqual([])
+})
+
+test('T805 control: a session closed here and shown again under its id takes input while its new shell is attached', async () => {
+    const { host, a, first } = await shown('viewer')
+    a.service.closeSession(SESSION)
+    host.start(SESSION)
+    const reopened = a.service.openSession({ workspaceId: 'w', name: 'again', client: 'other-macs', fixedId: SESSION, prompt: 'first message' })
+    expect(await reopened).toMatchObject({ promptSent: true })
+    expect(a.pty()!.gen).not.toBe(first)
+    expect(host.typed()).toEqual([`${a.pty()!.gen}:first message`, `${a.pty()!.gen}:\r`])
+})
+
+/** Sessions whose generation is read before their first terminal exists. */
+const starts: { name: string; open: (a: App) => Promise<{ id: string; sent: boolean }> }[] = [
+    {
+        name: 'a new session\'s prompt',
+        open: async ({ service }) => {
+            const opened = await service.openSession({ workspaceId: 'w', name: 'new', client: 'api', prompt: 'hello' })
+            return { id: opened.session.id, sent: opened.promptSent }
+        }
+    },
+    {
+        name: 'a bot\'s first instruction',
+        open: async ({ service }) => {
+            const opened = await service.openSession({ workspaceId: 'w', name: 'bot', client: 'autocron', bot: 'scout', botPreamble: true, prompt: 'hello', promptGuard: { refuseDraft: true } })
+            return { id: opened.session.id, sent: opened.promptSent }
+        }
+    },
+    {
+        name: 'a fork\'s first message',
+        open: async ({ service, tm }) => {
+            tm.foregroundProgram = async () => null
+            const opened = await service.openFork({ parentId: SESSION, name: 'fork', command: 'claude', agent: 'claude', cliCommand: 'claude', prompt: 'hello' } as never)
+            return { id: opened.sessionId, sent: opened.messageSent }
+        }
+    }
+]
+
+for (const { name, open } of starts) {
+    test(`T805 control: ${name} goes into the first terminal of its session`, async () => {
+        const { host, a } = await shown('local')
+        const { id, sent } = await open(a)
+        expect(sent).toBe(true)
+        const { gen } = host.ptys.get(id)!
+        expect(host.writes.map((write) => write.gen)).toEqual([gen, gen])
+        expect(host.writes[0].data).toContain('hello')
+        expect(host.writes[1].data).toBe('\r')
+    })
+}
+
+test('T805 a new session\'s prompt is not typed into the shell that replaced its first one while the program started', async () => {
+    const { host, a } = await shown('local')
+    const opening = a.service.openSession({ workspaceId: 'w', name: 'new', client: 'api', prompt: 'hello' })
+    await expect.poll(() => host.ptys.size).toBe(2)
+    const id = a.sessions().at(-1)!.id
+    await expect.poll(() => a.tm.hasTerminal(id)).toBe(true)
+    host.restart()
+    await a.reconnect()
+    a.tm.writeInput(id, '\r', 'direct')
+    expect(await opening).toMatchObject({ promptSent: false, promptRefused: { status: 409, code: 'disconnected', written: false } })
+    expect(host.typed()).toEqual([])
+})

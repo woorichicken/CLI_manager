@@ -806,14 +806,18 @@ for (const [name, event] of Object.entries(duringTheLook)) {
     }
 }
 
-test('T756 ordinary manual, scheduled and webhook responses stay unchanged on refused writes', async () => {
+test('T756 ordinary manual, scheduled and webhook prompts wait for a terminal that refuses writes and are typed once it takes them', async () => {
     const h = fixture()
-    h.terminals.writeInput = () => false
+    const take = h.terminals.writeInput.bind(h.terminals)
+    let refusals = 0
+    h.terminals.writeInput = (...input: Parameters<typeof take>) => refusals++ % 3 === 2 ? take(...input) : false
     expect(await h.run({})).toMatchObject({ run: { trigger: 'manual', status: 'started' } })
+    expect(h.effects().writes).toHaveLength(2)
     await h.crons.tick()
     h.advance()
     await h.crons.tick()
     expect(h.effects().runs).toContainEqual(expect.objectContaining({ trigger: 'scheduled', status: 'started' }))
+    expect(h.effects().writes).toHaveLength(4)
     expect(await h.webhook()).toMatchObject({ status: 'typed', promptSent: true })
-    expect(h.effects().writes).toEqual([])
+    expect(h.effects().writes).toHaveLength(6)
 })

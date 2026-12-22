@@ -87,6 +87,8 @@ import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE,
 const DEFAULT_QUIET_MS = 1500
 
 const PTY_START_TIMEOUT_MS = 15_000
+/** How often a write is tried again while its terminal is out of reach or starting again. */
+const PTY_AWAY_POLL_MS = 50
 
 const STARTUP_MIN_MS = 1_500
 const STARTUP_QUIET_MS = 2_000
@@ -171,7 +173,7 @@ function disconnected(details?: { written: boolean }): ControlApiError {
 
 function stoppedByRelease(written: boolean): ControlApiError {
     const typed = written ? ' Part of it was already typed; read the screen before sending again.' : ''
-    return new ControlApiError(409, 'disconnected', `The session was released or closed after this input was received, so the input stopped.${typed}`, { written })
+    return new ControlApiError(409, 'disconnected', `The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.${typed}`, { written })
 }
 
 export interface ApiFolderRef {
@@ -706,7 +708,7 @@ export class ControlApiService {
         return this.controlGenerations.get(sessionId) ?? 0
     }
 
-    /** A release, a close and a removal: input received before it is not typed any more. */
+    /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
     private endControlGeneration(sessionId: string): void {
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
@@ -750,6 +752,10 @@ export class ControlApiService {
 
     constructor(private readonly deps: ControlApiDeps) {
         deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
+        deps.terminals.events.on('replaced', (id: string) => {
+            this.endControlGeneration(id)
+            this.openedBy.delete(id)
+        })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
     }
 
@@ -1490,7 +1496,8 @@ export class ControlApiService {
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
-        if (input.text !== undefined && !input.force) {
+        const refuseQuestion = async (): Promise<void> => {
+            if (input.text === undefined || input.force) return
             await this.deps.mirror.flush(sessionId)
             stillAllowed()
             if (asks(sessionId)) {
@@ -1503,13 +1510,21 @@ export class ControlApiService {
             }
             this.refuseUnwanted(sessionId, input, agent)
         }
+        await refuseQuestion()
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
-        const write = (data: string): void => {
-            stillAllowed()
-            if (!this.write(sessionId, data)) {
+        /** Tried again while the terminal is away, each time from `prepare` on: what comes back may show something else. */
+        const write = async (data: string | (() => string), prepare?: () => Promise<void>, refuse?: () => void): Promise<void> => {
+            const until = Date.now() + PTY_START_TIMEOUT_MS
+            for (;;) {
+                await prepare?.()
+                stillAllowed()
+                refuse?.()
+                if (this.write(sessionId, typeof data === 'string' ? data : data())) break
                 if (input.checkCronTarget) throw new CronChangedError('refused')
-                return
+                if (Date.now() >= until) throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.', { written })
+                await sleep(PTY_AWAY_POLL_MS)
+                if (!written) await refuseQuestion()
             }
             written = true
             this.noteWorkInput(sessionId, input.caller)
@@ -1533,6 +1548,7 @@ export class ControlApiService {
             if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
             if (input.requireForeground) await checkBot()
         }
+        const refuseFinal = (): void => this.refuseUnwanted(sessionId, finalCheck, agent)
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1549,19 +1565,12 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    await refreshBeforeWrite()
-                    stillAllowed()
-                    this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write(this.encodeText(sessionId, text, !!input.checkCronTarget))
+                    await write(() => this.encodeText(sessionId, text, !!input.checkCronTarget), refreshBeforeWrite, refuseFinal)
                     typed = true
                 }
-                const pressEnter = async (): Promise<void> => {
-                    if (text.length === 0) await refreshBeforeWrite()
-                    else if (input.requireForeground) await checkBot()
-                    stillAllowed()
-                    if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write('\r')
-                }
+                const pressEnter = (): Promise<void> => text.length === 0
+                    ? write('\r', refreshBeforeWrite, refuseFinal)
+                    : write('\r', input.requireForeground ? checkBot : undefined)
                 if (submit) {
                     await sleep(submitDelay(text.length))
                     await pressEnter()
@@ -1584,7 +1593,7 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
-            write(key)
+            await write(key)
         }
 
         return submitted
@@ -2253,6 +2262,7 @@ export class ControlApiService {
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
+        this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
@@ -3028,6 +3038,7 @@ export class ControlApiService {
         this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
+        this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds() })
@@ -3237,7 +3248,7 @@ export class ControlApiService {
     private controlledSince(sessionId: string, generation: number): { workspace: Workspace; session: TerminalSession } {
         const found = this.controlled(sessionId)
         if (this.controlGeneration(sessionId) !== generation) {
-            throw new ControlApiError(409, 'disconnected', 'The session was released or closed while it was being read.')
+            throw new ControlApiError(409, 'disconnected', 'The session was released or closed, or its terminal was replaced by a new one, while it was being read.')
         }
         return found
     }

@@ -41,7 +41,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const service = new ControlApiService({
         store,
         terminals: {
-            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', killTerminal() {}, hasChildProcess: () => start !== 'not ready',
+            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', killTerminal() {}, forgetSession() {}, hasChildProcess: () => start !== 'not ready',
             writeInput(id: string, value: string) {
                 writes.push({ value, to: sessions().find(s => s.id === id)?.name ?? 'nobody' })
                 typed.set(id, value === '\r' ? '' : (typed.get(id) ?? '') + value)

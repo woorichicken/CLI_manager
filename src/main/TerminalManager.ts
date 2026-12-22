@@ -121,6 +121,8 @@ export interface TerminalEvents {
     /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
     resized: (id: string, cols: number, rows: number, afterOutput?: boolean) => void
     exited: (id: string, exit: TerminalExit) => void
+    /** Another pty than the last one attaches under this id: input and rights on that one are not on this one. */
+    replaced: (id: string) => void
     /** A pty the terminal daemon kept from an earlier app run was taken over (decision 0023). */
     adopted: (id: string, remote: PtyDaemonRemoteState | null) => void
     /** A view attached; `existed` when the pty was already running (reload, reopened window, remount). */
@@ -218,6 +220,8 @@ export class TerminalManager {
     private sizes: Map<string, { cols: number; rows: number }> = new Map()
     /** ptys whose program has exited — they stay in `terminals` (the view keeps showing them) but their fd is closed. */
     private exitedPtys: WeakSet<object> = new WeakSet()
+    /** The pty last attached under each id (a daemon pty by its incarnation). Only another one attaching changes it. */
+    private readonly attachedPtys = new Map<string, unknown>()
     private history: TerminalHistoryProvider | null = null
     /** Ptys being spawned, so a second view asking at the same time waits instead of spawning again. */
     private spawning: Map<string, Promise<void>> = new Map()
@@ -918,6 +922,8 @@ export class TerminalManager {
      * Returns false when the terminal does not exist (yet).
      */
     writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
+        // Never kept for a terminal that is to come: the Control API waits, and looks which one it is before it writes.
+        if (source === 'control' && (!this.terminals.has(id) || this.hostLost.has(id))) return false
         if (this.remoteFailed.has(id) && !this.terminals.has(id)) {
             if (/[\r\n]/.test(data) && !this.spawning.has(id)) {
                 this.hostLost.add(id)
@@ -1006,6 +1012,11 @@ export class TerminalManager {
         this.clearWipeGuard(id)
         this.cliTracker?.cleanup(id)
         this.events.emit('exited', id, { by: 'app' })
+    }
+
+    /** The session is over: what attaches under its id later is the first terminal of another session. */
+    forgetSession(id: string): void {
+        this.attachedPtys.delete(id)
     }
 
     hasTerminal(id: string): boolean {
@@ -1709,6 +1720,7 @@ export class TerminalManager {
      * in the daemon — its output reaches the daemon first, also while no app is attached — so not twice.
      */
     private registerPty(id: string, ptyProcess: any, cols: number, rows: number, guarded: boolean): void {
+        this.noteAttached(id, (ptyProcess as Partial<DaemonPty>).gen ?? ptyProcess)
         this.clearWipeGuard(id)
         if (!guarded) {
             // Registered and announced first: a daemon pty may already have printed (its output waits in the
@@ -1812,6 +1824,12 @@ export class TerminalManager {
         this.terminals.set(id, ptyProcess)
         this.sizes.set(id, { cols, rows })
         this.events.emit('created', id, cols, rows)
+    }
+
+    private noteAttached(id: string, pty: unknown): void {
+        const last = this.attachedPtys.get(id)
+        this.attachedPtys.set(id, pty)
+        if (last !== undefined && last !== pty) this.events.emit('replaced', id)
     }
 
     /** A pty chunk, after the wipe guard, to every reader. */
