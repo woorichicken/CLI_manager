@@ -7,28 +7,77 @@ import type { Workspace } from '../../src/shared/types'
 
 // Run the main-process functions without starting Electron. Each store read returns a snapshot.
 const source = ts.createSourceFile('index.ts', readFileSync(require.resolve('../../src/main/index.ts'), 'utf8'), ts.ScriptTarget.Latest)
-const functions = ['storedWorkspaces', 'ensureHomeWorkspace', 'parseWorktreeListPorcelain', 'syncWorktreeWorkspaces']
+const functions = ['storedWorkspaces', 'parseWorktreeListPorcelain', 'syncWorktreeWorkspaces']
 const body = source.statements
     .filter(node => ts.isFunctionDeclaration(node) && functions.includes(node.name?.text ?? ''))
     .map(node => node.getText(source)).join('\n')
-const script = ts.transpileModule(body, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+const channels = ['add-workspace', 'add-worktree-workspace', 'remove-workspace']
+const handlers: string[] = []
+const collectHandlers = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.expression.getText(source) === 'ipcMain.handle'
+        && ts.isStringLiteral(node.arguments[0]) && channels.includes(node.arguments[0].text)) handlers.push(node.getText(source))
+    ts.forEachChild(node, collectHandlers)
+}
+collectHandlers(source)
+const script = ts.transpileModule([body, ...handlers].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
 const parent: Workspace = { id: 'repo', path: '/repo', name: 'repo', createdAt: 1, sessions: [] }
-const child: Workspace = { ...parent, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', branchName: 'topic' }
+const child: Workspace = { ...parent, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', branchName: 'topic', sessions: [] }
 const session = { id: 'task', name: 'task', cwd: child.path, type: 'regular' as const }
 
 function fixture(initial: Workspace[], scan: () => Promise<string> = async () => '') {
-    const state = { workspaces: structuredClone(initial), settings: { showHomeWorkspace: false } }
+    const state = { workspaces: structuredClone(initial), settings: {} }
     const store = {
         get: (key: keyof typeof state) => structuredClone(state[key]),
         set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
     }
     const simpleGit = () => ({ checkIsRepo: async () => true, raw: scan })
-    const { syncWorktreeWorkspaces: sync, ensureHomeWorkspace: home } = runInNewContext(
-        script + '\n;({syncWorktreeWorkspaces, ensureHomeWorkspace})',
-        { store, simpleGit, path, uuidv4: () => 'imported' }
+    const { syncWorktreeWorkspaces: sync } = runInNewContext(
+        script + '\n;({syncWorktreeWorkspaces})',
+        { store, simpleGit, path, uuidv4: () => 'imported', ipcMain: { handle: () => undefined } }
     )
-    return { state, sync, home }
+    return { state, sync }
+}
+
+/** The three handlers that wait before they save. `during` runs while the folder dialog or Git is still busy. */
+function editFixture(initial: Workspace[], during: (state: { workspaces: Workspace[] }) => void, removeFails = false) {
+    const state = { workspaces: structuredClone(initial), settings: {} }
+    const calls: Record<string, (event: unknown, ...args: unknown[]) => Promise<unknown>> = {}
+    const deletedBranches: string[] = []
+    const forgotten: string[] = []
+    let ids = 0
+    runInNewContext(script, {
+        store: {
+            get: (key: keyof typeof state) => structuredClone(state[key]),
+            set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
+        },
+        simpleGit: () => ({
+            checkIsRepo: async () => true,
+            raw: async () => {
+                during(state)
+                if (removeFails) throw new Error('is not a working tree')
+            },
+            branch: async (args?: string[]) => {
+                if (args) deletedBranches.push(args[1])
+                return { all: ['main'], current: 'main' }
+            }
+        }),
+        dialog: {
+            showOpenDialog: async () => {
+                during(state)
+                return { canceled: false, filePaths: ['/picked'] }
+            }
+        },
+        ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
+        controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
+        checklists: { forgetWorkspace: () => undefined },
+        existsSync: () => false,
+        mkdirSync: () => undefined,
+        console: { log: () => undefined, error: () => undefined },
+        path,
+        uuidv4: () => `new-${++ids}`
+    })
+    return { state, deletedBranches, forgotten, call: (channel: string, ...args: unknown[]) => calls[channel]({}, ...args) }
 }
 
 test('a missing worktree stays until its last session, even a hidden one, closes', async () => {
@@ -64,12 +113,10 @@ test('a prunable worktree keeps its saved name and position while the folder is 
     expect(state.workspaces).toEqual(saved)
 })
 
-test('startup treats missing sessions as empty during worktree sync and Home cleanup', async () => {
-    const { sync, home, state } = fixture([parent, child, { ...parent, id: 'home', isHome: true }])
+test('startup treats missing sessions as empty during worktree sync', async () => {
+    const { sync, state } = fixture([parent, child])
     for (const workspace of state.workspaces) Reflect.deleteProperty(workspace, 'sessions')
     expect((await sync()).removed).toBe(1)
-    expect(state.workspaces.map(w => w.id)).toEqual(['repo', 'home'])
-    home()
     expect(state.workspaces.map(w => w.id)).toEqual(['repo'])
 })
 
@@ -91,11 +138,71 @@ test('a failed scan keeps the tree, a new branch imports without a shell', async
     expect(fresh.state.workspaces[1]).toMatchObject({ path: child.path, branchName: 'topic', sessions: [] })
 })
 
-test('turning Home off only removes it once its sessions are gone', () => {
-    const { home, state } = fixture([{ ...parent, isHome: true, sessions: [session] }])
-    home()
-    expect(state.workspaces[0]?.sessions).toEqual([session])
-    state.workspaces[0].sessions = []
-    home()
+const openSession = (state: { workspaces: Workspace[] }, id = parent.id): void => {
+    state.workspaces.find(w => w.id === id)?.sessions.push(session)
+}
+const sessionIds = (state: { workspaces: Workspace[] }): string[] => state.workspaces.flatMap(w => w.sessions.map(s => s.id))
+
+test('a session opened while the folder dialog is up survives adding the workspace', async () => {
+    const { state, call } = editFixture([parent], openSession)
+    await call('add-workspace')
+    expect(state.workspaces.map(w => w.path)).toEqual(['/repo', '/picked'])
+    expect(sessionIds(state)).toContain(session.id)
+})
+
+test('a folder registered while its dialog is up keeps both rows, as adding it twice always did', async () => {
+    const { state, call } = editFixture([parent], now => now.workspaces.push({ ...parent, id: 'other', path: '/picked', sessions: [session] }))
+    await call('add-workspace')
+    expect(state.workspaces.map(w => w.path)).toEqual(['/repo', '/picked', '/picked'])
+    expect(sessionIds(state)).toContain(session.id)
+})
+
+test('a session opened while Git creates a worktree survives', async () => {
+    const { state, call } = editFixture([parent], openSession)
+    expect(await call('add-worktree-workspace', parent.id, 'topic')).toMatchObject({ success: true })
+    expect(state.workspaces).toHaveLength(2)
+    expect(sessionIds(state)).toContain(session.id)
+})
+
+test('a worktree the sync imported first ends up as one row, but never at the cost of a session', async () => {
+    const imported = { ...child, id: 'imported', path: '/repo-worktrees/topic' }
+    const empty = editFixture([parent], now => now.workspaces.push(structuredClone(imported)))
+    await empty.call('add-worktree-workspace', parent.id, 'topic')
+    expect(empty.state.workspaces.map(w => [w.path, w.sessions.length])).toEqual([['/repo', 0], [imported.path, 1]])
+    const used = editFixture([parent], now => now.workspaces.push({ ...imported, sessions: [session] }))
+    await used.call('add-worktree-workspace', parent.id, 'topic')
+    expect(sessionIds(used.state)).toContain(session.id)
+})
+
+test('a parent removed while Git creates its worktree does not come back', async () => {
+    const { state, call } = editFixture([parent], now => { now.workspaces = [] })
+    expect(await call('add-worktree-workspace', parent.id, 'topic')).toMatchObject({ success: false, error: 'Parent workspace not found' })
     expect(state.workspaces).toEqual([])
+})
+
+test('removing a worktree keeps a session opened elsewhere and ends one opened in it meanwhile', async () => {
+    const { state, call, forgotten } = editFixture([parent, child], now => {
+        openSession(now)
+        now.workspaces[1].sessions.push({ ...session, id: 'late' })
+    })
+    expect(await call('remove-workspace', child.id)).toBe(true)
+    expect(state.workspaces).toEqual([{ ...parent, sessions: [session] }])
+    expect(forgotten).toEqual(['late'])
+})
+
+test('a worktree already removed meanwhile stays removed, and a new row at its path stays', async () => {
+    const again = { ...child, id: 'again', sessions: [session] }
+    const { state, call } = editFixture([parent, child], now => { now.workspaces = [parent, again] })
+    expect(await call('remove-workspace', child.id)).toBe(true)
+    expect(state.workspaces).toEqual([parent, again])
+})
+
+test('the branch is deleted only when Git removed the worktree', async () => {
+    const removed = editFixture([parent, child], () => undefined)
+    await removed.call('remove-workspace', child.id)
+    expect(removed.deletedBranches).toEqual(['topic'])
+    const gone = editFixture([parent, child], () => undefined, true)
+    expect(await gone.call('remove-workspace', child.id)).toBe(true)
+    expect(gone.state.workspaces).toEqual([parent])
+    expect(gone.deletedBranches).toEqual([])
 })

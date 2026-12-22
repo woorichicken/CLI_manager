@@ -1906,8 +1906,8 @@ function ensureHomeWorkspace(): Workspace | null {
 
         if (!showHomeWorkspace) {
             // Remove existing home workspace if disabled
-            if (workspaces.some(w => w.isHome && !(w.sessions ?? []).length)) {
-                const filtered = workspaces.filter(w => !w.isHome || (w.sessions ?? []).length > 0)
+            if (existingHome) {
+                const filtered = workspaces.filter(w => !w.isHome)
                 store.set('workspaces', filtered)
                 console.log('[Home Workspace] Removed (disabled in settings)')
             }
@@ -2996,8 +2996,6 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('add-workspace', async (): Promise<IPCResult<Workspace> | null> => {
-        const workspaces = store.get('workspaces') as Workspace[]
-
         const result = await dialog.showOpenDialog({
             properties: ['openDirectory']
         })
@@ -3024,7 +3022,7 @@ app.whenReady().then(async () => {
             createdAt: Date.now()
         }
 
-        store.set('workspaces', [...workspaces, newWorkspace])
+        store.set('workspaces', [...storedWorkspaces(), newWorkspace])
         return { success: true, data: newWorkspace }
     })
 
@@ -3196,7 +3194,13 @@ app.whenReady().then(async () => {
                 baseBranch: branches.current || 'main'  // The branch we branched from
             }
 
-            store.set('workspaces', [...workspaces, newWorktreeWorkspace])
+            const latest = storedWorkspaces()
+            if (!latest.some((w) => w.id === parentWorkspaceId)) {
+                return { success: false, error: 'Parent workspace not found', errorType: 'UNKNOWN_ERROR' }
+            }
+            const importedBySync = (w: Workspace): boolean =>
+                w.parentWorkspaceId === parentWorkspaceId && path.resolve(w.path) === path.resolve(worktreePath) && !(w.sessions ?? []).length
+            store.set('workspaces', [...latest.filter((w) => !importedBySync(w)), newWorktreeWorkspace])
             return { success: true, data: newWorktreeWorkspace }
         } catch (e: any) {
             console.error('Failed to create worktree:', e)
@@ -3223,17 +3227,19 @@ app.whenReady().then(async () => {
             if (parentWorkspace) {
                 const git = simpleGit(parentWorkspace.path)
 
+                let worktreeRemoved = false
                 try {
                     // 1. git worktree remove <path>
                     await git.raw(['worktree', 'remove', workspace.path, '--force'])
+                    worktreeRemoved = true
                     console.log(`Removed worktree: ${workspace.path}`)
                 } catch (e) {
                     console.error('Failed to remove worktree:', e)
                     // Continue even if failed (may already be deleted)
                 }
 
-                // 2. Delete local branch (if deleteBranch is true)
-                if (deleteBranch) {
+                // 2. Delete local branch (if deleteBranch is true and its worktree went with it)
+                if (deleteBranch && worktreeRemoved) {
                     try {
                         // -D flag for force delete (including unmerged branches)
                         await git.branch(['-D', workspace.branchName])
@@ -3248,8 +3254,8 @@ app.whenReady().then(async () => {
 
         // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
         // target from the store, and after the filter below it is gone — its tmux session would keep running.
-        for (const session of workspace.sessions ?? []) controlApiService.forgetSession(session.id)
-        store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
+        for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
+        store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
         checklists.forgetWorkspace(id)
         return true
     })
