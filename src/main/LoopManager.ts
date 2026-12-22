@@ -85,6 +85,7 @@ export class LoopManager {
         terminalManager: TerminalManager,
         cliSessionTracker: CLISessionTracker,
         broadcast: (payload: LoopUpdatePayload) => void,
+        private readonly stopInput?: (terminalId: string) => void,
     ) {
         this.store = store
         this.terminalManager = terminalManager
@@ -298,6 +299,7 @@ export class LoopManager {
         // timer set before the restart can fire afterward and wrongly flip the
         // freshly-restarted session to 'stopped' or emit a stale settle.
         this.clearTimers(session.terminalId)
+        this.stopInput?.(session.terminalId)
 
         // Reset counter state for this terminal (re-arms skip-first too).
         this.loopCounter.reset(session.terminalId)
@@ -356,6 +358,7 @@ export class LoopManager {
         const removedSessions = sessions.filter((s) => s.loopProjectId === loopProjectId)
 
         for (const s of removedSessions) {
+            this.stopInput?.(s.terminalId)
             this.loopCounter.unregister(s.terminalId)
             this.clearTimers(s.terminalId)
         }
