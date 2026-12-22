@@ -1,7 +1,7 @@
-import { commandAgent, commandWords, decideAgentCommand, agentResumeInput, isInteractiveClaudeOrCodex, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
+import { commandAgent, commandWords, decideAgentCommand, agentResumeInput, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
 import type { RemoteConversation, RemoteTarget } from '../shared/remoteSession'
-import { agyStartCommand, isInteractiveAgy } from './AgySessionSync'
-import { isInteractiveOpencode, opencodeStartCommand } from './OpencodeSessionSync'
+import { agyStartCommand } from './AgySessionSync'
+import { opencodeStartCommand } from './OpencodeSessionSync'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 
 const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -43,11 +43,22 @@ function preparesOnly(lines: string): boolean {
     return (PREPARES_SHELL.has(last.words[0].text) || last.words.every((word) => ASSIGNMENT.test(word.text))) && preparesOnly(rest.slice(0, last.start))
 }
 
+/** The words of a command, and what they become with each alias this Mac knows. */
+function readings(words: string[], resolveAlias?: AliasResolver, depth = 0): string[][] {
+    const alias = depth < 4 && words.length > 0 ? resolveAlias?.(words[0]) : undefined
+    return [words, ...(alias ? readings([...commandWords(alias), ...words.slice(1)], resolveAlias, depth + 1) : [])]
+}
+
+/** The agent these words run, by its program's name, and the run as `ps` shows it: no quotes, whichever program starts it. */
+function agentRun(words: readonly string[]): { agent: RemoteConversation['agent']; line: string } | null {
+    const at = /^(?:.*\/)?(?:node|nodejs|bun)$/.test(words[0] ?? '') ? 1 : 0
+    const name = words[at]?.split('/').pop() ?? ''
+    const agent = commandAgent(name) ?? (name === 'agy' ? 'agy' : /^opencode(?:\.exe)?$/.test(name) ? 'opencode' : null)
+    return agent && { agent, line: [agent, ...words.slice(at + 1)].join(' ').trim().replace(/\s+/g, ' ') }
+}
+
 function programAgent(command: string, resolveAlias?: AliasResolver): RemoteConversation['agent'] | null {
-    const known = commandAgent(command, resolveAlias)
-    if (known) return known
-    const name = readAgentCommand(command)?.program.split('/').pop()
-    return name === 'agy' || name === 'opencode' ? name : null
+    return readings(commandWords(command), resolveAlias).map(agentRun).find((run) => run !== null)?.agent ?? null
 }
 
 /**
@@ -101,25 +112,19 @@ export interface RemoteStart {
     command: string | undefined
     conversation: string | undefined
     at: number
-    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. */
-    shell?: { mark: string | null; since: number; agent: boolean; taken?: true }
+    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. `typed`: the command once it went in, '' while that is being decided. */
+    shell?: { mark: string | null; since: number; agent: boolean; typed?: string }
 }
 
-/** These words start an agent to talk to: asked of a session's command, and of what is in front on its Mac. */
-export function isInteractiveAgent(words: readonly string[]): boolean {
-    const own = /^(?:.*\/)?(?:node|nodejs|bun)$/.test(words[0] ?? '') ? words.slice(1) : words
-    return isInteractiveClaudeOrCodex(own) || isInteractiveOpencode(own) || isInteractiveAgy(own)
-}
-
-function opensAgent(words: readonly string[], resolveAlias?: AliasResolver, depth = 0): boolean {
-    if (isInteractiveAgent(words)) return true
-    const alias = depth < 4 && words.length > 0 ? resolveAlias?.(words[0]) : undefined
-    return alias !== undefined && opensAgent([...commandWords(alias), ...words.slice(1)], resolveAlias, depth + 1)
+/** One of the command lines in front is the command this app typed into that shell: its agent is there. Any other may be a helper. */
+export function showsTyped(shell: RemoteStart['shell'], front: readonly string[], resolveAlias?: AliasResolver): boolean {
+    const typed = readings(commandWords(shell?.typed ?? ''), resolveAlias).flatMap((words) => agentRun(words)?.line ?? [])
+    return front.some((line) => typed.includes(agentRun(line.trim().split(/\s+/))?.line ?? ''))
 }
 
 /** The command opens an agent, as far as this Mac knows. An agent was seen under it when a conversation was saved. */
 export function startsAgent(remote: RemoteTarget, resolveAlias?: AliasResolver): boolean {
-    return remote.conversation !== undefined || (remote.command !== undefined && opensAgent(commandWords(remote.command), resolveAlias))
+    return remote.conversation !== undefined || (remote.command !== undefined && programAgent(remote.command, resolveAlias) !== null)
 }
 
 /** The new shell still waits for its agent: what is meant for the agent would be run as a command. */
@@ -130,14 +135,15 @@ export function awaitsAgent(shell: RemoteStart['shell'], mark: string | null): b
 /** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. `type`: false when the terminal did not take it. */
 export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: ShellWatch, type: (command: string) => boolean): Promise<void> {
     const { shell, command } = start
-    if (!shell || !command || shell.taken) return
-    shell.taken = true
+    if (!shell || !command || shell.typed !== undefined) return
+    shell.typed = ''
     const free = look ? await shellTakesCommand(watch, shell.mark) : shell.mark !== null && watch.mark() === shell.mark
     if (!free) {
         shell.mark = null
         return
     }
     start.at = Date.now()
+    shell.typed = command
     const taken = type(command)
     if (shell.mark !== null) shell.mark = taken ? watch.mark() : null
     while (awaitsAgent(shell, watch.mark())) {

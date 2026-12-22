@@ -38,7 +38,7 @@ import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
 import { settleHookAwaiting } from './hookRunning'
-import { awaitsAgent, launchStep, remoteStartCommand, startsAgent, typeRemoteStart, REMOTE_AGENT_STARTING, REMOTE_RESUME_GRACE_MS, type RemoteStart } from './remoteResume'
+import { awaitsAgent, launchStep, remoteStartCommand, showsTyped, startsAgent, typeRemoteStart, REMOTE_AGENT_STARTING, REMOTE_RESUME_GRACE_MS, type RemoteStart } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -807,7 +807,9 @@ const remoteTranscripts = new RemoteTranscripts({
             })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
-    onAgent: (sessionId) => endAgentWait(sessionId),
+    onAgent: (sessionId, front) => {
+        if (!front || showsTyped(remoteStarts.get(sessionId)?.shell, front, (name) => cliSessionTracker.resolveAlias(name))) endAgentWait(sessionId)
+    },
     keeps: (sessionId) => keepsRemoteConversation(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it

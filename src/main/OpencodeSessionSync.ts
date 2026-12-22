@@ -241,8 +241,8 @@ function words(args: string): string[] {
 }
 
 /** The words after the opencode program — the native `opencode` (Homebrew runs `opencode.exe`), or a script run by node/bun — or null. */
-function opencodeArguments(args: string | readonly string[]): string[] | null {
-    const all = typeof args === 'string' ? words(args) : args
+function opencodeArguments(args: string): string[] | null {
+    const all = words(args)
     const program = all[0] ? path.basename(all[0]) : ''
     if (program === 'opencode' || program === 'opencode.exe') return all.slice(1)
     if ((program === 'node' || program === 'bun') && all[1] && path.basename(all[1]) === 'opencode') return all.slice(2)
@@ -261,7 +261,7 @@ function storeFromFiles(files: string[]): string | undefined {
 }
 
 /** An opencode that shows a session in its TUI: not a subcommand (`run`, `serve`, `session list` …). */
-export function isInteractiveOpencode(args: string | readonly string[]): boolean {
+export function isInteractiveOpencode(args: string): boolean {
     const rest = opencodeArguments(args)
     if (rest === null) return false
     if (rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]) && word.startsWith('-'))) return false

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { parseRemoteSync, RemoteTranscripts } from '../../src/main/RemoteTranscripts'
+import { showsTyped } from '../../src/main/remoteResume'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { shQuote } from '../../src/shared/remoteSession'
 import { sandbox } from './fixtures/fake-ssh-host'
@@ -153,36 +154,46 @@ test('T761 a stalled OpenCode snapshot does not block Claude on the same host', 
 })
 
 for (const python of [true, false]) {
-    test(`T761 an agent in front that has no conversation yet is told apart from none (${python ? 'python' : 'no python on the host'})`, async () => {
+    test(`T761 the command this app typed is known in front before it has a conversation, and nothing else is (${python ? 'python' : 'no python on the host'})`, async () => {
         const box = sandbox()
         const seen: unknown[] = []
+        let typed = ''
         const remote = new RemoteTranscripts({
             sessions: () => [{ sessionId: 's', pid: 20, target: { host: 'fakehost' } }],
-            onConversation: (_, conversation) => seen.push(conversation), onAgent: (sessionId) => seen.push(sessionId),
+            onConversation: (_, conversation) => seen.push(conversation),
+            onAgent: (sessionId, front) => {
+                if (!front || showsTyped({ mark: '', since: 0, agent: true, typed }, front)) seen.push(sessionId)
+            },
             dir: join(box.root, 'copies'), controlDir: join(box.root, 'cm'), sshBinary: join(box.bin, 'ssh')
         })
         try {
             if (!python) writeFileSync(join(box.bin, 'python3'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
             writeFileSync(join(box.bin, 'lsof'), '#!/bin/sh\nprintf "p21\\nfcwd\\nn/tmp\\n"\n', { mode: 0o755 })
-            const look = async (group: number, command: string, child?: string): Promise<unknown[]> => {
+            const look = async (own: string, group: number, command: string, child?: string): Promise<unknown[]> => {
+                typed = own
                 // pid, ppid, pgid, tpgid and the arguments; the plain fallback first asks for the first two alone
                 writeFileSync(join(box.bin, 'ps'), `#!/bin/sh\ncase "$*" in *args=*) printf '20 1 20 21 -zsh\\n21 20 ${group} 21 ${command}\\n${child ? `22 21 ${group} 21 ${child}\\n` : ''}' ;; *) printf '20 1\\n21 20\\n' ;; esac\n`, { mode: 0o755 })
                 seen.length = 0
                 await remote.tick()
                 return [...seen]
             }
-            for (const agent of ['codex', 'node /opt/bin/codex --model x', '/v/codex-aarch64-apple-darwin', 'opencode', 'opencode.exe', 'node /opt/bin/opencode', 'bun /opt/bin/opencode', 'agy', 'claude --model haiku', 'node /opt/bin/claude', 'codex resume --last', 'claude --model update']) {
-                expect.soft(await look(21, agent), agent).toEqual(['s'])
-            }
-            for (const other of [
-                'vim codex', 'vim opencode', 'claude -p hello', 'claude hello --print', 'claude --output-format stream-json', 'claude mcp list', 'codex completion zsh', 'codex --version', 'codex -m x exec hi',
-                'opencode serve', 'opencode --version', 'node /opt/bin/opencode run hi', 'agy -p hi', 'node server.js', 'claude-helper', `codex ${'x'.repeat(5000)}`
+            for (const [own, front] of [
+                ['codex', 'codex'], ['codex --model x', 'node /opt/bin/codex --model x'], ['codex', '/v/codex-aarch64-apple-darwin'], ['codex resume --last', 'codex resume --last'],
+                ['codex "fix  the bug; then run it"', 'codex fix  the bug; then run it'], ['opencode', 'opencode'], ['opencode', 'opencode.exe'], ['node /opt/bin/opencode', 'opencode'],
+                ['opencode --prompt "please run it"', 'bun /opt/bin/opencode --prompt please run it'], ['agy', 'agy'], ['claude --worktree mcp', 'node /opt/bin/claude --worktree mcp']
             ]) {
-                expect.soft(await look(21, other), other).toEqual([])
+                expect.soft(await look(own, 21, front), front).toEqual(['s'])
             }
-            expect.soft(await look(22, 'codex'), 'in the background').toEqual([])
-            expect.soft(await look(21, 'vim', 'codex app-server'), 'the server of an editor').toEqual([])
-            expect.soft(await look(21, 'node /opt/bin/codex', '/v/codex-aarch64-apple-darwin'), 'its launcher and itself').toEqual(['s'])
+            for (const [own, front] of [
+                ['codex', 'vim codex'], ['codex', 'codex completion zsh'], ['codex', 'codex --version'], ['codex', 'opencode'], ['opencode', 'opencode --version'], ['opencode', 'opencode serve'],
+                ['claude', 'claude auth status --json'], ['claude', 'claude -p hello'], ['claude', 'claude-helper'], ['codex', 'node server.js'], ['', 'codex'],
+                [`codex ${'x'.repeat(5000)}`, `codex ${'x'.repeat(5000)}`]
+            ]) {
+                expect.soft(await look(own, 21, front), front).toEqual([])
+            }
+            expect.soft(await look('codex', 22, 'codex'), 'in the background').toEqual([])
+            expect.soft(await look('codex', 21, 'vim', 'codex app-server'), 'the server of an editor').toEqual([])
+            expect.soft(await look('codex', 21, 'node /opt/bin/codex', '/v/codex-aarch64-apple-darwin'), 'its launcher and itself').toEqual(['s'])
             expect(existsSync(join(box.root, 'copies')), 'what runs there is not written down').toBe(false)
         } finally {
             rmSync(box.root, { recursive: true, force: true })

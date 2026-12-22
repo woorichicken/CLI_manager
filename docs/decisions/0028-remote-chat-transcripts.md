@@ -37,7 +37,8 @@ and carries exactly `count` bytes. The version is a file inode for logs and a
 signature of row counts, update times and undo state for OpenCode. JSONL logs
 travel in 4 MiB chunks. OpenCode snapshots are limited to 10,000 rows and 64 MiB.
 A frame without a conversation carries the command lines in front instead (at most 16, of 1,024 characters each). This
-Mac judges whether one is an agent to talk to, with the function it asks of a session's own command. They are not stored or logged.
+Mac takes the agent as started only when one is the command it typed into that shell: another may be a helper (`codex
+app-server` under an editor). Lists of subcommands and options were tried and missed cases. The lines are not stored or logged.
 An answer counts only while the session is attached to the terminal it was asked about.
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout

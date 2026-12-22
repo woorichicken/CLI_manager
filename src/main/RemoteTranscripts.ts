@@ -3,7 +3,6 @@ import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, r
 import { join } from 'path'
 import type { RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
-import { isInteractiveAgent } from './remoteResume'
 import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
@@ -44,8 +43,8 @@ export interface RemoteSyncFrame {
     size: number
     offset: number
     bytes: Buffer
-    /** An agent is in front there and has no conversation to be found yet (Codex and OpenCode, until the first message). */
-    fresh?: boolean
+    /** No conversation was found: the command lines in front there. Not to be kept or logged. */
+    front?: string[]
 }
 
 export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES): string {
@@ -66,7 +65,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  done',
         '  return 1',
         '}',
-        // every command line in front there, nearest to the shell first; which of them is an agent is judged on this Mac
+        // every command line in front there, nearest to the shell first
         'front_of() {',
         `  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" '{ p = $1; c[$2] = c[$2] " " p; g[p] = $3; if (p == r) t = $4; $1 = $2 = $3 = $4 = ""; a[p] = substr($0, 5) } END { q = r; while (q != "") { m = split(q, b, " "); q = ""; for (i = 1; i <= m; i++) { p = b[i]; if ((t <= 0 || g[p] == t) && length(a[p]) <= ${FRONT_LINE_CHARS} && n++ < ${FRONT_LINES}) print a[p]; q = q c[p] } } }'`,
         '}',
@@ -139,9 +138,8 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
         // a session answers once — a flood of frames cannot grow this list (review)
         if (wanted && (!wanted.has(sessionId) || frames.some((frame) => frame.sessionId === sessionId))) continue
         const bytes = output.subarray(newline + 1, end)
-        // what is in front there is judged here and kept nowhere
         if (conversation) frames.push({ sessionId, agent, conversation, version, size, offset, bytes })
-        else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), fresh: bytes.toString('utf8').split('\n').some((line) => isInteractiveAgent(line.trim().split(/\s+/))) })
+        else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), front: bytes.toString('utf8').split('\n') })
         if (wanted && frames.length === wanted.size) break
     }
     return frames
@@ -162,8 +160,8 @@ export interface RemoteTranscriptsDeps {
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
     onConversation: (sessionId: string, conversation: RemoteConversation | null) => void
-    /** An agent of that session was seen in front, whether or not its conversation changed. */
-    onAgent?: (sessionId: string) => void
+    /** What was seen in front: an agent with its conversation, or, without one, the command lines (`front`). */
+    onAgent?: (sessionId: string, front?: string[]) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
     keeps?: (sessionId: string) => boolean
     /** Folder for the copies. */
@@ -289,7 +287,7 @@ export class RemoteTranscripts {
         }
         const changed = new Set<string>()
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
-            if (frame.agent || frame.fresh) this.deps.onAgent?.(frame.sessionId)
+            this.deps.onAgent?.(frame.sessionId, frame.front)
             if (frame.agent === 'opencode' && frame.size === 0) changed.add(frame.sessionId)
             else this.apply(frame)
         }

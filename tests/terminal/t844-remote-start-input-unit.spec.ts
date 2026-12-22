@@ -119,7 +119,7 @@ class OtherMac {
         client.send = (m: any) => {
             if (m.t === 'input' && this.ptys.get(m.id)?.gen === m.gen) {
                 this.writes.push({ gen: m.gen, data: m.data })
-                if (/^(claude|codex|npm)/.test(m.data)) this.front = this.afterCommand
+                if (m.data.endsWith('\n')) this.front = this.afterCommand
             }
             return true
         }
@@ -186,13 +186,15 @@ function app(kind: Kind, own?: string) {
     const sessionById = (id: string): TerminalSession | undefined => (data.workspaces as Workspace[])[0].sessions.find((s) => s.id === id)
     class Transcripts extends RemoteTranscripts {}
     Object.assign(Transcripts.prototype, { run: (_host: string, script: string) => mac.answer(script) })
+    const cliSessionTracker = new CLISessionTracker()
+    cliSessionTracker.setAliases({ cc: 'claude --verbose' })
     const handlers: Record<string, (event: unknown, id: string) => Promise<string | undefined>> = {}
     const remoteSessions = new RemoteSessions()
     const scope: Record<string, unknown> = {
         ...remoteResume,
         terminalManager: tm, terminalMirror: mirror, remoteSessions, store, sessionById, statSync: () => ({ size: 1 }), path, os, process,
         RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't844-none') },
-        broadcast: () => {}, cliSessionTracker: new CLISessionTracker(), hostCatalog: { inputRefusal: () => null },
+        broadcast: () => {}, cliSessionTracker, hostCatalog: { inputRefusal: () => null },
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
     }
@@ -459,30 +461,68 @@ for (const way of ways) {
         expect(await a.api(text('hello'))).toBe('sent')
     })
 
-    test(`T844 ${way.name}: a helper of the same agent in front, run by the shell's start file, does not end the wait`, async () => {
-        for (const helper of ['codex completion zsh', 'opencode --version', 'vim\ncodex app-server']) {
-            const a = app('codex')
-            await way.start(a)
-            a.mac.fresh = helper
-            await a.remoteTranscripts.tick()
-            expect(await a.api(text('hello')), helper).toMatchObject(refused)
-            await commandTyped(a, 'codex')
-            expect(a.typed(), helper).toEqual(['codex\n'])
-        }
-    })
-
-    for (const [own, opens] of [
-        ['opencode', true], ['opencode.exe', true], ['node /opt/bin/opencode', true], ['bun /opt/bin/opencode', true], ['export A=1; opencode --prompt "please run it"', true],
-        ['codex "fix it', true], ['codex -m x "update the docs"', true], ['claude 2>/tmp/log', true], ['agy', true],
-        ['opencode serve', false], ['opencode run example', false], ['opencode --version', false], ['codex completion zsh', false], ['codex app-server', false], ['claude -p hello', false], ['vim codex', false]
-    ] as const) {
-        test(`T844 ${way.name}: «${own}» ${opens ? 'opens an agent: refused until it is there' : 'opens none: never refused'}`, async () => {
+    for (const [own, front] of [
+        ['codex', 'codex'], ['codex', 'node /opt/bin/codex\n/v/codex-aarch64-apple-darwin'], ['codex --model x', 'codex --model x'],
+        ['codex "fix  the bug; then run it"', 'node /opt/bin/codex fix  the bug; then run it'], [`codex resume ${CONVERSATION}`, `codex resume ${CONVERSATION}`],
+        ['opencode', 'opencode.exe'], ['node /opt/bin/opencode', 'opencode'], ['export A=1; opencode --prompt "please run it"', 'bun /opt/bin/opencode --prompt please run it'],
+        ['cd repo && env X=1 claude -w mcp', 'claude -w mcp'], ['cc -w mcp', 'claude --verbose -w mcp'], ['agy', 'agy']
+    ]) {
+        test(`T844 ${way.name}: «${own}» in front as «${front.split('\n')[0]}» is the agent once it was typed, not before`, async () => {
             const a = app('own', own)
             await way.start(a)
-            if (opens) expect(await a.api(text('PROBE'))).toMatchObject(refused)
-            else expect(await a.api(text('PROBE'))).toBe('sent')
+            a.mac.fresh = front
+            await a.remoteTranscripts.tick()
+            expect(a.typed()).toEqual([])
+            expect(await a.api(text('hello')), 'the same command, run by a start file').toMatchObject(refused)
+            await expect.poll(() => a.typed(), { intervals: [5], timeout: 3000 }).toEqual([`${own}\n`])
+            await a.remoteTranscripts.tick()
+            expect(await a.api(text('hello'))).toBe('sent')
+        })
+    }
+
+    for (const [own, front] of [
+        ['claude', 'claude auth status --json'], ['claude', 'claude -p hello'], ['codex', 'codex completion zsh'], ['codex', 'vim\ncodex app-server'], ['codex', 'vim codex'],
+        ['codex', 'opencode'], ['codex "fix it"', 'codex'], ['opencode', 'opencode --version'], ['opencode', 'opencode serve']
+    ]) {
+        test(`T844 ${way.name}: «${front.replace('\n', ' → ')}» in front of «${own}» does not end the wait`, async () => {
+            const a = app('own', own)
+            await way.start(a)
+            a.mac.fresh = front
+            await a.remoteTranscripts.tick()
+            expect(await a.api(text('hello')), 'before the command').toMatchObject(refused)
+            await expect.poll(() => a.typed(), { intervals: [5], timeout: 3000 }).toEqual([`${own}\n`])
+            await a.remoteTranscripts.tick()
+            expect(await a.api(text('hello')), 'after the command').toMatchObject(refused)
+        })
+    }
+
+    for (const own of [
+        'claude --worktree mcp', 'claude -w config', 'claude --resume update', 'cc -w mcp', 'codex fork', 'cd repo && env X=1 claude -w mcp', 'claude 2>/tmp/log', 'codex "fix it',
+        'opencode.exe', 'node /opt/bin/opencode', 'bun /opt/bin/opencode', 'agy', 'codex completion zsh', 'opencode serve'
+    ]) {
+        test(`T844 ${way.name}: «${own}» runs an agent's program: refused`, async () => {
+            const a = app('own', own)
+            await way.start(a)
+            expect(await a.api(text('PROBE'))).toMatchObject(refused)
             await wait(LOOK_MS * 5)
-            expect(a.typed()).toEqual([opens ? `${own}\n` : 'PROBE'])
+            expect(a.typed()).toEqual([`${own}\n`])
+        })
+    }
+
+    test(`T844 ${way.name}: an agent's program that prints and ends is refused no longer once the shell is back`, async () => {
+        const a = app('own', 'codex completion zsh')
+        a.mac.afterCommand = 'shell'
+        await way.start(a)
+        expect(await a.api(text('hello'))).toMatchObject(refused)
+        await expect.poll(() => a.api(text('later')), { intervals: [LOOK_MS] }).toBe('sent')
+        expect(a.typed()).toEqual(['codex completion zsh\n', 'later'])
+    })
+
+    for (const own of ['vim codex', 'echo claude']) {
+        test(`T844 ${way.name}: «${own}» runs none: never refused`, async () => {
+            const a = app('own', own)
+            await way.start(a)
+            expect(await a.api(text('PROBE'))).toBe('sent')
         })
     }
 
@@ -549,7 +589,7 @@ const answers: { name: string; samePid?: boolean; say: (mac: OtherMac) => void }
     { name: 'the same conversation', say: (mac) => { mac.agent = CONVERSATION } },
     { name: 'another conversation, its pid used again', samePid: true, say: (mac) => { mac.agent = OTHER } },
     { name: 'the same conversation, its pid used again', samePid: true, say: (mac) => { mac.agent = CONVERSATION } },
-    { name: 'an agent with no conversation yet, its pid used again', samePid: true, say: (mac) => { mac.fresh = 'codex' } },
+    { name: 'an agent with no conversation yet, its pid used again', samePid: true, say: (mac) => { mac.fresh = RESUME.trim() } },
     { name: 'an OpenCode snapshot', samePid: true, say: (mac) => { mac.opencode = 'ses_t844late0000000000000000' } }
 ]
 for (const { name, samePid = false, say } of answers) {
