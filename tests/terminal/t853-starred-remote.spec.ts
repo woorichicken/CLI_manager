@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -14,6 +14,8 @@ import { shQuote } from '../../src/shared/remoteSession'
 
 const REMOTE = 's-t853-remote'
 const CONVERSATION = '4f75e0a1-2b3c-4d5e-8f90-a1b2c3d4e853'
+
+const mine = (page: Page) => turnWith(page, 'said on the mini').and(page.locator('[data-role="user"]'))
 
 let result: LaunchResult | null = null
 const temps: string[] = []
@@ -48,14 +50,14 @@ test('T853: another Mac\'s message is starred, found, and kept after its session
     await expect.poll(() => stored()?.remote?.conversation?.id, { timeout: 25_000 }).toBe(CONVERSATION)
     await expect.poll(() => page.evaluate(async (id) => (await (window as any).api.sendChatMessage(id, 'said on the mini')).status, REMOTE), { timeout: 25_000 }).toBe('sent')
     await showChat(page, REMOTE)
-    await expect(turnWith(page, 'ANSWER')).toHaveCount(1, { timeout: 25_000 })
-    await starOf(page, 'said on the mini').first().click()
+    await expect(turnWith(page, 'Echo: said on the mini')).toHaveCount(1, { timeout: 25_000 })
+    await mine(page).getByTestId('chat-star').click()
     await expect.poll(() => storedStars(result!).map((star) => [star.remoteHost, star.conversationId, star.text])).toEqual([['fakehost', CONVERSATION, 'said on the mini']])
     expect(storedStars(result)[0].cwd).toBeUndefined()
 
     await page.getByTestId('sidebar-starred-toggle').click()
     await rows(page).click()
-    await expect(turnWith(page, 'said on the mini').first()).toHaveClass(/chat-turn-found/)
+    await expect(mine(page)).toHaveClass(/chat-turn-found/)
 
     await page.evaluate((id) => (window as any).api.removeSession('w-t853', id), REMOTE)
     await page.reload()

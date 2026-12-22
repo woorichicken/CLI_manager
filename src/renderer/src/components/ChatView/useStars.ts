@@ -73,7 +73,7 @@ export function useWantedStar({ stars, sessionId, source, readTurns, show }: {
             return () => window.clearTimeout(timer)
         }
         waiting.current = { starId: '', since: 0 }
-        if (source.unavailable) return stars.settle(star.id, 'no-record')
+        if (source.unavailable) return stars.settle(star.id, source.unavailable === 'read-failed' ? 'unreadable' : 'no-record')
         const index = findStarredTurn(star, source)
         if (index >= 0) {
             stars.settle(star.id, latest.current.show(index) ? undefined : 'hidden')

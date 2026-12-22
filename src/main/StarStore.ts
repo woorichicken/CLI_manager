@@ -40,7 +40,9 @@ export class StarStore {
 
     add(star: StoredStar): void {
         if (this.stars.length >= STAR_MAX) throw new Error(`The app keeps ${STAR_MAX} stars. Remove some first.`)
-        this.save([star, ...this.stars])
+        // a clock set back must not file a new star under older ones
+        const starredAt = Math.max(star.starredAt, (this.stars[0]?.starredAt ?? 0) + 1)
+        this.save([{ ...star, starredAt }, ...this.stars])
     }
 
     remove(id: string): void {

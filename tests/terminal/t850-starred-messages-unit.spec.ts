@@ -90,6 +90,17 @@ test.describe('T850 the file', () => {
         expect(fs.readdirSync(dir)).toEqual(['starred-messages.json'])
     })
 
+    test('the clock set back: the newest star is still first, also once taken off and put back', () => {
+        const store = new StarStore(file())
+        store.add(starOn(said, 1, { starredAt: 9_000 }))
+        store.add(starOn(said, 2, { starredAt: 5_000 }))
+        const times = store.list().map((star) => star.starredAt)
+        expect(times[0]).toBeGreaterThan(times[1])
+        store.remove('s-2')
+        store.restore('s-2')
+        expect(store.list().map((star) => star.id)).toEqual(['s-2', 's-1'])
+    })
+
     test('a star taken off comes back where it was', () => {
         const store = new StarStore(file())
         for (const n of [1, 2, 3]) store.add(starOn(said, n))

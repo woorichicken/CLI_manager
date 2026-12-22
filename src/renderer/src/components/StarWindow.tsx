@@ -26,6 +26,7 @@ function wordsFor(shown: Shown): { title: string; body: string } {
         case 'remote': return { title: 'This conversation can’t be opened again', body: `It ran on ${remoteHostLabel(star.remoteHost ?? '')}, and its session is not open here. ${KEPT_HERE}` }
         case 'older': return { title: 'This message is too far back to show', body: `Chat reads the latest part of a very long conversation, and this was said before it. ${KEPT_HERE}` }
         case 'missing': return { title: 'This message was not found', body: `It is no longer in the conversation as ${agent} keeps it. ${KEPT_HERE}` }
+        case 'unreadable': return { title: 'This conversation can’t be read right now', body: `${agent}’s record of it is on this Mac, but could not be read. ${KEPT_HERE}` }
         case 'hidden': return { title: 'This message is hidden in Chat', body: `It is among the messages Chat leaves out — other sessions’ messages, for example. ${KEPT_HERE}` }
     }
 }

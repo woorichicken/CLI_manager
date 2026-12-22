@@ -800,7 +800,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const turn = scroller.current?.querySelector<HTMLElement>(`[data-turn-index="${index}"]`)
         if (!turn) return
         turn.toggleAttribute('data-star-found', revealsStar.current)
-        if (revealsStar.current && scroller.current) scroller.current.scrollTop -= Math.max(STAR_ROOM_ABOVE_PX, (scroller.current.clientHeight - turn.offsetHeight) / 2)
+        if (revealsStar.current && scroller.current) {
+            const box = scroller.current
+            const room = Math.max(STAR_ROOM_ABOVE_PX, (box.clientHeight - turn.offsetHeight) / 2)
+            // near either end the turn cannot reach that height: measured from where it is, it still stays in view
+            box.scrollTop += turn.getBoundingClientRect().top - box.getBoundingClientRect().top - room
+        }
         turn.classList.remove('chat-turn-found')
         void turn.offsetWidth
         turn.classList.add('chat-turn-found')

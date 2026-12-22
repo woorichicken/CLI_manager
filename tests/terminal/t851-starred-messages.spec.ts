@@ -99,7 +99,8 @@ test('T851: star, list, go there, reopen a closed session, keep the text when it
 
     await page.getByTestId('sidebar-starred-toggle').click()
     await expect(rows(page)).toHaveCount(4)
-    await expect(page.getByTestId('sidebar-starred-words').nth(0)).toHaveText('The very first answer: cache goes first.')
+    expect(storedStars(result).map((star) => star.starredAt)).toEqual(storedStars(result).map((star) => star.starredAt).sort((a, b) => b - a))
+    await expect(page.getByTestId('sidebar-starred-words')).toHaveText(['The very first answer: cache goes first.', 'Use this key for staging: [REDACTED]', 'Member discount first, then the coupon.', 'Clear the image cache first.'])
     await expect(page.getByTestId('sidebar-starred-where').nth(0)).toHaveText('Claude · Parser · shop-web')
     await expect(page.getByTestId('sidebar-starred-where').nth(1)).toHaveText('You · Parser · shop-web')
     await expect(page.locator('[data-closed]')).toHaveCount(0)

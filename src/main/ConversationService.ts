@@ -507,7 +507,9 @@ export class ConversationService {
         } catch (error) {
             console.error('[conversation] read failed', sessionId, error)
             this.dropIfIdle(sessionId, entry)
-            return { ...base, agent, unavailable: 'read-failed', turns: [], totalTurns: 0, truncated: false }
+            // deleted while it was being followed: gone, as it would be on a first read
+            const deleted = (error as NodeJS.ErrnoException).code === 'ENOENT'
+            return { ...base, agent, conversationId: info.cliSessionId, unavailable: deleted ? 'not-found' : 'read-failed', turns: [], totalTurns: 0, truncated: false }
         }
     }
 

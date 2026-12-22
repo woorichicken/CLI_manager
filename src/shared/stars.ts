@@ -43,8 +43,8 @@ export type StarResult = { ok: true } | { ok: false; message: string }
  */
 export type StarReach = 'closed' | 'no-record' | 'no-folder' | 'remote'
 
-/** Why Chat could not go to a star in the open conversation: said before the part it reads, no longer there, hidden, or the record is gone. */
-export type StarMiss = 'older' | 'missing' | 'hidden' | 'no-record'
+/** Why Chat could not go to a star in the open conversation: said before the part it reads, no longer there, hidden, or its record gone or unreadable. */
+export type StarMiss = 'older' | 'missing' | 'hidden' | 'no-record' | 'unreadable'
 
 export type StarReopenResult = { ok: true; sessionId: string } | { ok: false; message: string }
 

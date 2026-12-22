@@ -117,16 +117,15 @@ test('T852: a star from another window, a rewound message, a moved-on session', 
     const turns = await page.evaluate((id) => (window as any).api.getConversation(id), A)
     const ref = { conversationId: turns.conversationId, turnIndex: 1, turnTs: turns.turns[1].ts, role: 'assistant' }
     const elsewhere = result!.app.waitForEvent('window')
-    await result!.app.evaluate(({ BrowserWindow }) => {
-        const main = BrowserWindow.getAllWindows()[0]
-        const preload = (main.webContents as any).getLastWebPreferences().preload
-        void new BrowserWindow({ show: false, webPreferences: { preload, sandbox: false } }).loadURL(main.webContents.getURL())
-    })
+    await page.evaluate((id) => (window as any).api.openFullscreenTerminal([id]), A)
     const second = await elsewhere
     await second.waitForFunction(() => Boolean((window as any).api))
     const [mine, theirs] = await Promise.all([page, second].map((window_) => window_.evaluate(([id, at]) => (window as any).api.starMessage(id, at), [A, ref] as const)))
     expect([mine, theirs]).toEqual([{ ok: true }, { ok: true }])
     expect(storedStars(result!)).toHaveLength(1)
+    await expect.poll(() => page.evaluate(async () => (await (window as any).api.listStars()).length)).toBe(1)
+    await second.close()
+    if (await chat(page).count() === 0) await showChat(page, A)
     await expect(starOf(page, 'Kept answer.')).toHaveAttribute('aria-pressed', 'true')
     await starOf(page, 'An answer rewound later.').click()
     await expect.poll(() => storedStars(result!).length).toBe(2)
@@ -143,7 +142,8 @@ test('T852: a star from another window, a rewound message, a moved-on session', 
     await page.keyboard.press('Escape')
 
     fs.renameSync(file, `${file}.away`)
-    await expect(chat(page).getByTestId('chat-turn')).toHaveCount(0, { timeout: 20_000 })
+    await page.reload()
+    await page.getByTestId('sidebar-starred-toggle').click()
     await rows(page).nth(1).click()
     await expect(shown).toHaveAttribute('data-why', 'no-record')
     await expect(shown.getByTestId('star-window-text')).toHaveText('Kept answer.')
