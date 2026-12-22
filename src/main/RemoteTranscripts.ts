@@ -3,7 +3,8 @@ import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, r
 import { join } from 'path'
 import type { RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
-import { remoteTranscriptProbe } from './remoteTranscriptProbe'
+import { isInteractiveAgent } from './remoteResume'
+import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
 
@@ -44,7 +45,7 @@ export interface RemoteSyncFrame {
     offset: number
     bytes: Buffer
     /** An agent is in front there and has no conversation to be found yet (Codex and OpenCode, until the first message). */
-    fresh?: true
+    fresh?: boolean
 }
 
 export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES): string {
@@ -65,8 +66,9 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  done',
         '  return 1',
         '}',
-        'fresh_of() {',
-        '  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" \'{ c[$2] = c[$2] " " $1; g[$1] = $3; if ($1 == r) t = $4; k = 5; if ($5 ~ /(^|\\/)(node|nodejs|bun)$/) k = 6; n = $k; sub(/.*\\//, "", n); if (n ~ /^codex(\\.js|-(aarch64|x86_64|arm64)[A-Za-z0-9_-]*)?$/) n = "codex"; else if (n ~ /^opencode(\\.exe)?$/ && $(k + 1) !~ /^(serve|run)$/) n = "opencode"; else if (n != "agy" && (n != "claude" || / (-p|--print)( |$)/)) n = ""; a[$1] = n } END { q = r; while (q != "") { m = split(q, p, " "); q = ""; for (i = 1; i <= m; i++) { if (a[p[i]] != "" && (t <= 0 || g[p[i]] == t)) { print a[p[i]]; exit } q = q c[p[i]] } } }\'',
+        // every command line in front there, nearest to the shell first; which of them is an agent is judged on this Mac
+        'front_of() {',
+        `  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" '{ p = $1; c[$2] = c[$2] " " p; g[p] = $3; if (p == r) t = $4; $1 = $2 = $3 = $4 = ""; a[p] = substr($0, 5) } END { q = r; while (q != "") { m = split(q, b, " "); q = ""; for (i = 1; i <= m; i++) { p = b[i]; if ((t <= 0 || g[p] == t) && length(a[p]) <= ${FRONT_LINE_CHARS} && n++ < ${FRONT_LINES}) print a[p]; q = q c[p] } } }'`,
         '}',
         // our socket, or the person's own tmux (an attached session, ④)
         `tm() { if [ "$1" = default ]; then shift; tmux "$@"; else shift; tmux -L ${REMOTE_TMUX_SOCKET} "$@"; fi; }`,
@@ -75,7 +77,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  if [ "$socket" = pid ]; then pane=$name; else pane=$(tm "$socket" list-panes -t "=$name" -F \'#{pane_pid}\' 2>/dev/null | head -n 1); fi',
         '  conv=""',
         '  [ -n "$pane" ] && conv=$(conv_of "$pane")',
-        '  if [ -z "$conv" ]; then fresh=; [ -n "$pane" ] && fresh=$(fresh_of "$pane"); printf \'@@ %s %s - 0 0 0\\n\' "$sid" "${fresh:--}"; return; fi',
+        '  if [ -z "$conv" ]; then front=; [ -n "$pane" ] && front=$(front_of "$pane"); n=$(printf %s "$front" | wc -c | tr -d \' \'); printf \'@@ %s - - %s 0 %s\\n%s\' "$sid" "$n" "$n" "$front"; return; fi',
         '  file=$(ls "$HOME"/.claude/projects/*/"$conv".jsonl 2>/dev/null | head -n 1)',
         '  if [ -z "$file" ]; then printf \'@@ %s claude %s 0 0 0\\n\' "$sid" "$conv"; return; fi',
         '  [ "$conv" = "$known" ] || off=0',
@@ -129,14 +131,17 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
         const conversation = id === '-' ? null : id
         const agent = conversation ? (kind ?? 'claude') as Agent : null
         if (conversation && (kind === '-' || !(agent === 'opencode' ? OPENCODE_SESSION_ID : UUID).test(id))) break
-        if (!conversation && (size || offset || count)) break
+        if (!conversation && ((kind && kind !== '-') || offset || size !== count)) break
         if (!Number.isSafeInteger(size) || offset + count > size || end > output.length) break
         if (agent === 'opencode' ? size > MAX_SESSION_BYTES || (count !== 0 && count !== size) : count > REMOTE_SYNC_CHUNK_BYTES) break
         at = end
         // `wanted`: the sessions asked about. A host's other frames are skipped without being kept, and
         // a session answers once — a flood of frames cannot grow this list (review)
         if (wanted && (!wanted.has(sessionId) || frames.some((frame) => frame.sessionId === sessionId))) continue
-        frames.push({ sessionId, agent, conversation, version, size, offset, bytes: output.subarray(newline + 1, end), ...(!conversation && kind && kind !== '-' ? { fresh: true as const } : {}) })
+        const bytes = output.subarray(newline + 1, end)
+        // what is in front there is judged here and kept nowhere
+        if (conversation) frames.push({ sessionId, agent, conversation, version, size, offset, bytes })
+        else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), fresh: bytes.toString('utf8').split('\n').some((line) => isInteractiveAgent(line.trim().split(/\s+/))) })
         if (wanted && frames.length === wanted.size) break
     }
     return frames

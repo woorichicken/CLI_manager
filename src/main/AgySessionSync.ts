@@ -162,14 +162,14 @@ function words(args: string): string[] {
 }
 
 /** An agy that holds a conversation on screen: not a subcommand, not a one-shot print. */
-export function isInteractiveAgy(args: string): boolean {
+export function isInteractiveAgy(args: string | readonly string[]): boolean {
     const rest = agyArguments(args)
     return rest !== null && !rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]))
 }
 
 /** The words after the agy program — a native `agy`, or an `agy` script run by node/bun — or null. */
-function agyArguments(args: string): string[] | null {
-    const all = words(args)
+function agyArguments(args: string | readonly string[]): string[] | null {
+    const all = typeof args === 'string' ? words(args) : args
     const program = all[0] ? path.basename(all[0]) : ''
     if (program === 'agy') return all.slice(1)
     if ((program === 'node' || program === 'bun') && all[1] && path.basename(all[1]) === 'agy') return all.slice(2)

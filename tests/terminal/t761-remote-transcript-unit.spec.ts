@@ -164,20 +164,26 @@ for (const python of [true, false]) {
         try {
             if (!python) writeFileSync(join(box.bin, 'python3'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
             writeFileSync(join(box.bin, 'lsof'), '#!/bin/sh\nprintf "p21\\nfcwd\\nn/tmp\\n"\n', { mode: 0o755 })
-            const look = async (group: number, command: string): Promise<unknown[]> => {
+            const look = async (group: number, command: string, child?: string): Promise<unknown[]> => {
                 // pid, ppid, pgid, tpgid and the arguments; the plain fallback first asks for the first two alone
-                writeFileSync(join(box.bin, 'ps'), `#!/bin/sh\ncase "$*" in *args=*) printf '20 1 20 21 -zsh\\n21 20 ${group} 21 ${command}\\n' ;; *) printf '20 1\\n21 20\\n' ;; esac\n`, { mode: 0o755 })
+                writeFileSync(join(box.bin, 'ps'), `#!/bin/sh\ncase "$*" in *args=*) printf '20 1 20 21 -zsh\\n21 20 ${group} 21 ${command}\\n${child ? `22 21 ${group} 21 ${child}\\n` : ''}' ;; *) printf '20 1\\n21 20\\n' ;; esac\n`, { mode: 0o755 })
                 seen.length = 0
                 await remote.tick()
                 return [...seen]
             }
-            for (const agent of ['codex', 'node /opt/bin/codex --model x', '/v/codex-aarch64-apple-darwin', 'opencode', 'agy', 'claude --model haiku', 'node /opt/bin/claude']) {
-                expect(await look(21, agent), agent).toEqual(['s'])
+            for (const agent of ['codex', 'node /opt/bin/codex --model x', '/v/codex-aarch64-apple-darwin', 'opencode', 'opencode.exe', 'node /opt/bin/opencode', 'bun /opt/bin/opencode', 'agy', 'claude --model haiku', 'node /opt/bin/claude', 'codex resume --last', 'claude --model update']) {
+                expect.soft(await look(21, agent), agent).toEqual(['s'])
             }
-            for (const other of ['vim codex', 'claude -p hello', 'opencode serve', 'node server.js', 'claude-helper']) {
-                expect(await look(21, other), other).toEqual([])
+            for (const other of [
+                'vim codex', 'vim opencode', 'claude -p hello', 'claude hello --print', 'claude --output-format stream-json', 'claude mcp list', 'codex completion zsh', 'codex --version', 'codex -m x exec hi',
+                'opencode serve', 'opencode --version', 'node /opt/bin/opencode run hi', 'agy -p hi', 'node server.js', 'claude-helper', `codex ${'x'.repeat(5000)}`
+            ]) {
+                expect.soft(await look(21, other), other).toEqual([])
             }
-            expect(await look(22, 'codex'), 'in the background').toEqual([])
+            expect.soft(await look(22, 'codex'), 'in the background').toEqual([])
+            expect.soft(await look(21, 'vim', 'codex app-server'), 'the server of an editor').toEqual([])
+            expect.soft(await look(21, 'node /opt/bin/codex', '/v/codex-aarch64-apple-darwin'), 'its launcher and itself').toEqual(['s'])
+            expect(existsSync(join(box.root, 'copies')), 'what runs there is not written down').toBe(false)
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }

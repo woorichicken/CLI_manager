@@ -1,7 +1,7 @@
-import { commandAgent, decideAgentCommand, agentResumeInput, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
+import { commandAgent, commandWords, decideAgentCommand, agentResumeInput, isInteractiveClaudeOrCodex, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
 import type { RemoteConversation, RemoteTarget } from '../shared/remoteSession'
-import { agyStartCommand } from './AgySessionSync'
-import { opencodeStartCommand } from './OpencodeSessionSync'
+import { agyStartCommand, isInteractiveAgy } from './AgySessionSync'
+import { isInteractiveOpencode, opencodeStartCommand } from './OpencodeSessionSync'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 
 const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -105,9 +105,21 @@ export interface RemoteStart {
     shell?: { mark: string | null; since: number; agent: boolean; taken?: true }
 }
 
+/** These words start an agent to talk to: asked of a session's command, and of what is in front on its Mac. */
+export function isInteractiveAgent(words: readonly string[]): boolean {
+    const own = /^(?:.*\/)?(?:node|nodejs|bun)$/.test(words[0] ?? '') ? words.slice(1) : words
+    return isInteractiveClaudeOrCodex(own) || isInteractiveOpencode(own) || isInteractiveAgy(own)
+}
+
+function opensAgent(words: readonly string[], resolveAlias?: AliasResolver, depth = 0): boolean {
+    if (isInteractiveAgent(words)) return true
+    const alias = depth < 4 && words.length > 0 ? resolveAlias?.(words[0]) : undefined
+    return alias !== undefined && opensAgent([...commandWords(alias), ...words.slice(1)], resolveAlias, depth + 1)
+}
+
 /** The command opens an agent, as far as this Mac knows. An agent was seen under it when a conversation was saved. */
 export function startsAgent(remote: RemoteTarget, resolveAlias?: AliasResolver): boolean {
-    return remote.conversation !== undefined || (remote.command !== undefined && programAgent(remote.command, resolveAlias) !== null)
+    return remote.conversation !== undefined || (remote.command !== undefined && opensAgent(commandWords(remote.command), resolveAlias))
 }
 
 /** The new shell still waits for its agent: what is meant for the agent would be run as a command. */

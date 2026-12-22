@@ -1,6 +1,10 @@
 import { REMOTE_TMUX_SOCKET } from '../shared/remoteSession'
 import { MAX_SESSION_BYTES, MAX_SESSION_ROWS } from './transcript/opencodeStore'
 
+/** The command lines sent for a session with no conversation: longer ones, and those past the count, are left out. */
+export const FRONT_LINE_CHARS = 1024
+export const FRONT_LINES = 16
+
 export const remoteTranscriptProbe = String.raw`
 import collections, contextlib, hashlib, json, os, pathlib, re, shutil, subprocess, sys
 
@@ -36,14 +40,12 @@ def pane(row):
             row['title'] = title
             return int(pid)
 
-def name(argv):
-    exe = os.path.basename(argv[0]) if argv else ''
+def program(argv):
+    if not argv:
+        return ''
+    exe = os.path.basename(argv[0])
     if exe in ('node', 'nodejs', 'bun') and len(argv) > 1:
         exe = os.path.basename(argv[1])
-    return exe
-
-def program(argv):
-    exe = name(argv)
     if re.fullmatch(r'codex(?:\.js|-(?:aarch64|x86_64|arm64)[\w-]*)?', exe):
         return 'codex'
     if exe in ('opencode', 'opencode.exe'):
@@ -198,13 +200,16 @@ def snapshot(row, pid):
             return key, version, data
 
 def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b''):
+    if key == '-':
+        lines = [line for line in (' '.join(commands[pid]) for pid in row['tree']) if len(line) <= ${FRONT_LINE_CHARS}]
+        data = '\n'.join(lines[:${FRONT_LINES}]).encode()
+        size = len(data)
     header = '@@ %s %s %s %d %d %d %s\n' % (row['sessionId'], agent, key, size, offset, len(data), version)
     sys.stdout.buffer.write(header.encode())
     sys.stdout.buffer.write(data)
 
 def copy(row):
     config = Path(os.getenv('CLAUDE_CONFIG_DIR') or home / '.claude')
-    fresh = '-'
     for pid in row['tree']:
         agent = program(commands[pid])
         registry = config / 'sessions' / (str(pid) + '.json')
@@ -224,7 +229,7 @@ def copy(row):
             if not result:
                 if any(program(commands[child]) == agent for child in children[pid]):
                     continue
-                return frame(row, agent)
+                return frame(row)
             key, version, data = result
             if data is None:
                 return frame(row, agent, key, version, row['offset'], row['offset'])
@@ -234,11 +239,9 @@ def copy(row):
             if not result:
                 if any(program(commands[child]) == agent for child in children[pid]):
                     continue
-                return frame(row, agent) if pid in folders or pid in opened else None
+                return frame(row) if pid in folders or pid in opened else None
             key, file = result
         else:
-            if name(commands[pid]) == 'claude' and not {'-p', '--print'} & set(commands[pid]):
-                fresh = 'claude'
             continue
         if not file or not file.is_file():
             return frame(row, agent, key)
@@ -252,7 +255,7 @@ def copy(row):
                 offset = 0
             stream.seek(offset)
             return frame(row, agent, key, version, size, offset, stream.read(min(chunk, size - offset)))
-    frame(row, fresh)
+    frame(row)
 
 for line in command(['ps', '-axww', '-o', 'pid=,ppid=,pgid=,tpgid=,args='], check=False):
     fields = line.split()

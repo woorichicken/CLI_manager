@@ -85,7 +85,7 @@ class OtherMac {
     /** The front once the command was typed. */
     afterCommand: Front = 'busy'
     agent: string | null = null
-    /** An agent in front that has no conversation yet. */
+    /** The command line of what is in front, when no conversation was found. */
     fresh: string | null = null
     opencode: string | null = null
     /** Asked again after the first answer, OpenCode's store is sent whole. */
@@ -152,7 +152,9 @@ class OtherMac {
         }
         const sync = /__CLIM_SYNC_\w+__/.exec(script)![0]
         if (this.opencode) return Buffer.from(`${sync}\n@@ ${SESSION} opencode ${this.opencode} ${this.snapshot ? '2 0 2 a1\n{}' : '0 0 0 a1'}\n`)
-        return Buffer.from(`${sync}\n@@ ${SESSION} ${this.agent ? `claude ${this.agent}` : `${this.fresh ?? '-'} -`} 0 0 0 -\n`)
+        if (this.agent) return Buffer.from(`${sync}\n@@ ${SESSION} claude ${this.agent} 0 0 0 -\n`)
+        const inFront = `-zsh\n${this.fresh ?? ''}`
+        return Buffer.from(`${sync}\n@@ ${SESSION} - - ${inFront.length} 0 ${inFront.length} -\n${inFront}`)
     }
 }
 
@@ -168,7 +170,7 @@ const remoteOf: Record<Kind, TerminalSession['remote']> = {
     local: undefined
 }
 
-function app(kind: Kind) {
+function app(kind: Kind, own?: string) {
     const mac = new OtherMac()
     const tm = new TerminalManager() as any
     const mirror = new TerminalMirror(tm)
@@ -176,7 +178,7 @@ function app(kind: Kind) {
     tm.setHistoryProvider({ prepare: async () => {}, snapshot: async () => null, clear() {}, adopt: async () => {} })
     if (kind === 'local') tm.setPtyDaemon(client, { spawnNew: true })
     else tm.setRemoteDaemons({ client: () => client, route: () => ({ target: 'mini', meta: { name: 'work', from: 'this Mac' }, ...(kind === 'hostOwned' ? { attachOnly: true } : {}) }) })
-    const remote = remoteOf[kind]
+    const remote = own ? { ...remoteOf[kind]!, command: own } : remoteOf[kind]
     const data: Record<string, any> = {
         workspaces: [{ id: 'w', name: 'w', path: os.tmpdir(), sessions: [{ id: SESSION, name: 'work', type: 'regular', cwd: os.tmpdir(), ...(remote ? { remote } : {}) }] }]
     }
@@ -456,6 +458,33 @@ for (const way of ways) {
         await a.remoteTranscripts.tick()
         expect(await a.api(text('hello'))).toBe('sent')
     })
+
+    test(`T840 ${way.name}: a helper of the same agent in front, run by the shell's start file, does not end the wait`, async () => {
+        for (const helper of ['codex completion zsh', 'opencode --version', 'vim\ncodex app-server']) {
+            const a = app('codex')
+            await way.start(a)
+            a.mac.fresh = helper
+            await a.remoteTranscripts.tick()
+            expect(await a.api(text('hello')), helper).toMatchObject(refused)
+            await commandTyped(a, 'codex')
+            expect(a.typed(), helper).toEqual(['codex\n'])
+        }
+    })
+
+    for (const [own, opens] of [
+        ['opencode', true], ['opencode.exe', true], ['node /opt/bin/opencode', true], ['bun /opt/bin/opencode', true], ['export A=1; opencode --prompt "please run it"', true],
+        ['codex "fix it', true], ['codex -m x "update the docs"', true], ['claude 2>/tmp/log', true], ['agy', true],
+        ['opencode serve', false], ['opencode run example', false], ['opencode --version', false], ['codex completion zsh', false], ['codex app-server', false], ['claude -p hello', false], ['vim codex', false]
+    ] as const) {
+        test(`T840 ${way.name}: «${own}» ${opens ? 'opens an agent: refused until it is there' : 'opens none: never refused'}`, async () => {
+            const a = app('own', own)
+            await way.start(a)
+            if (opens) expect(await a.api(text('PROBE'))).toMatchObject(refused)
+            else expect(await a.api(text('PROBE'))).toBe('sent')
+            await wait(LOOK_MS * 5)
+            expect(a.typed()).toEqual([opens ? `${own}\n` : 'PROBE'])
+        })
+    }
 
     test(`T840 ${way.name}: a command that opens no agent is typed, and nothing is refused`, async () => {
         const a = app('server')

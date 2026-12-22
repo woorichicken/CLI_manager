@@ -30,6 +30,10 @@ const NONINTERACTIVE: Record<ConversationAgent, Set<string>> = {
     claude: new Set(['install', 'uninstall', 'update', 'config', 'mcp', 'doctor', 'api-key'])
 }
 
+/** Claude options that only go with `--print`. */
+const CLAUDE_PRINTS = /^(?:-p|--print$|--(?:in|out)put-format\b)/
+const TELLS_AND_EXITS = new Set(['--help', '-h', '--version', '-V', '-v'])
+
 interface Token {
     text: string
     raw: string
@@ -152,6 +156,22 @@ export function commandAgent(command: string | undefined, resolveAlias?: AliasRe
     const executable = tokens[commandStart(tokens)]
     if (!executable || executable.kind !== 'word' || executable.dynamic) return null
     return executableAgent(executable.text) ?? commandAgent(resolveAlias?.(executable.text), resolveAlias, depth + 1)
+}
+
+/** The words of a line's last command from its program on: without the `X=…`, `env` or `node` before it and what follows a pipe or a redirection. */
+export function commandWords(command: string): string[] {
+    const { tokens } = lex(command)
+    const words = tokens.slice(commandStart(tokens))
+    const end = words.findIndex((token) => token.kind !== 'word')
+    return (end < 0 ? words : words.slice(0, end)).map((token) => token.text)
+}
+
+/** Claude or Codex to talk to, not a subcommand or a one-off run. */
+export function isInteractiveClaudeOrCodex([program = '', ...rest]: readonly string[]): boolean {
+    const agent = executableAgent(program)
+    if (!agent || rest.some((word) => TELLS_AND_EXITS.has(word) || (agent === 'claude' && CLAUDE_PRINTS.test(word)))) return false
+    const first = rest.find((word, i) => !word.startsWith('-') && !ONE_VALUE[agent].has(rest[i - 1] ?? '') && !MANY_VALUES[agent].has(rest[i - 1] ?? ''))
+    return first === undefined || !NONINTERACTIVE[agent].has(first)
 }
 
 /**
