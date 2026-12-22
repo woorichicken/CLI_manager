@@ -15,7 +15,7 @@ import { applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadat
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
-import { newSessionOpensInChat } from '../shared/agentCommand'
+import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -1485,6 +1485,7 @@ export class ControlApiService {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
 
+        if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
             if (asks(sessionId)) {
@@ -1509,7 +1510,8 @@ export class ControlApiService {
         const checkBot = async (): Promise<void> => {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
-            const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
+            const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
+            const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand, expectedAgent)
             if (!current || (target && target !== current)) {
                 if (input.checkCronTarget) throw new CronChangedError()
                 throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')

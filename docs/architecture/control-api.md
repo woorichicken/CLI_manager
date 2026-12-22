@@ -532,7 +532,8 @@ on that bot's live, AI-controlled `lead` in its home workspace. The server check
 and control pair on receipt, before typing and before each Enter attempt. A mismatch or overlapping run
 returns `409 cron_changed`. The server never opens a replacement session.
 
-The bot's program must also be in front of the terminal, by the same check a webhook wake uses. The process (its pid and
+Conditional runs require the agent identified by the command and its aliases, or a matching executable with no agent
+in front, so an agent launched through an unresolved npx command, shell wrapper or function is refused. The process (its pid and
 start time) read right before the prompt is written must still be there before each Enter. Only the shell left, another
 program, the same agent started again, or a process list that cannot be read returns `409 cron_changed`. A session that
 runs on another machine cannot be checked, so **its conditional runs are always refused**, with nothing typed.

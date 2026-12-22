@@ -5,7 +5,7 @@ import { execFile, execSync } from 'child_process'
 import { existsSync } from 'fs'
 import { CLISessionTracker } from './CLISessionTracker'
 import { readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
-import type { AgentConversationFront } from '../shared/conversation'
+import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
 import { readFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
@@ -1433,7 +1433,7 @@ export class TerminalManager {
 
     /** A webhook may only type into the bot program. A shell or another interactive job
      * can take over a live session. Bind Enter (including retries) to the same process. */
-    async foregroundBotProcess(id: string, command: string | undefined): Promise<string | null> {
+    async foregroundBotProcess(id: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | null> {
         const pty = this.terminals.get(id)
         if (!pty || this.remotePtys.has(id)) return null
         const rows = await readAgentProcesses()
@@ -1444,6 +1444,8 @@ export class TerminalManager {
         if (SHELL_NAMES.test(name)) return null
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
         const agent = classifyAgentProcess(front)
+        // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
+        if (expectedAgent !== undefined && agent !== expectedAgent) return null
         if (expected === 'claude' || expected === 'codex') {
             if (agent !== expected) return null
         } else if (!agent && (!expected || name !== expected)) {

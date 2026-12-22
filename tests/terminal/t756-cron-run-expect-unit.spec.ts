@@ -40,7 +40,7 @@ function fixture() {
     const root = test.info().outputPath('fake-bots')
     let now = Date.UTC(2026, 11, 21, 12)
     const lead = (bot: string, id: string): TerminalSession => ({
-        id, bot, name: bot, cwd: join(root, bot), type: 'regular', role: 'lead',
+        id, bot, name: bot, initialCommand: 'claude', cwd: join(root, bot), type: 'regular', role: 'lead',
         aiControl: { client: 'observer', since: now - 1000 }
     })
     const session = lead('keeper', 'original')
@@ -72,7 +72,7 @@ function fixture() {
         },
         resumeCommand: async () => 'fake',
         send: async (id, text, client, caller, guard) => {
-            const sent = await service.sendInput(id, { text, client, caller, submit: true, refuseDraft: true, botPreamble: true, stillWanted: guard.stillWanted })
+            const sent = await service.sendInput(id, { text, client, caller, submit: true, refuseDraft: true, botPreamble: true, ...guard })
             return sent.submitted !== false
         }
     })
@@ -150,6 +150,7 @@ function fixture() {
     const effects = () => ({ writes, opened, closed, notifications, runs: records.runs().filter(r => r.id !== last.id) })
     return {
         crons, records, observed, id, last, prompt, session, state, health, run, effects, service, terminals, passedOn, front,
+        webhook: (text = prompt) => bots.wake(observed.bot, text, 'webhook', { client: 'webhook' }),
         goesRemote: () => { terminals['remotePtys'].set(session.id, 'another-mac') },
         types: (data = 'x', restoring?: boolean, sessionId = session.id) => asPerson(() => sendToApp({}, sessionId, data, restoring)),
         typesFromPhone: () => asPerson(() => { terminals.writeInput(session.id, 'x') }),
@@ -589,6 +590,56 @@ test('T756 tick still opens a missing bot session on time', async () => {
     await h.crons.tick()
     expect(h.effects().opened).toEqual([h.observed.bot])
     expect(h.effects().runs).toEqual([expect.objectContaining({ trigger: 'scheduled', status: 'started', sessionId: 'new-session' })])
+})
+
+const aliasCommand = 'cldy --model opus --effort high'
+for (const [command, front, accepted] of [
+    [aliasCommand, 'claude', true],
+    [aliasCommand, 'codex', false],
+    ['/opt/bin/other-bot', 'claude', false],
+    ['/opt/bin/other-bot', 'codex', false],
+    ['/opt/bin/other-bot', 'other-bot', true],
+    ['sh -c claude', 'claude', false],
+    ['npx -y @openai/codex@latest', 'codex', false],
+    ['env FOO=1 claude', 'claude', true],
+    ['node /opt/codex.js', 'codex', true]
+] as const) {
+    test(`T756 foreground policy: ${command} with ${front} in front`, async () => {
+        const h = fixture()
+        h.session.initialCommand = command
+        h.front.rows = processes(front)
+        let loaded = false
+        h.service['deps'].aliasesReady = async () => { await Promise.resolve(); loaded = true }
+        h.service['deps'].resolveAlias = name => loaded && name === 'cldy' ? 'claude --dangerously-skip-permissions' : undefined
+        if (accepted) {
+            expect(await h.run()).toMatchObject({ run: { status: 'started' } })
+        } else {
+            await expect(h.run()).rejects.toMatchObject(changed)
+            expect(h.effects()).toEqual(noEffects)
+        }
+        loaded = false
+        expect(await h.webhook()).toMatchObject({ status: 'typed', promptSent: true })
+        expect(loaded).toBe(false)
+    })
+}
+
+test('T756 foreground policy: alias loading fails closed only for conditional runs', async () => {
+    const h = fixture()
+    h.session.initialCommand = aliasCommand
+    h.service['deps'].aliasesReady = async () => { throw new Error('alias read failed') }
+    await expect(h.run()).rejects.toMatchObject(changed)
+    expect(h.effects()).toEqual(noEffects)
+    expect(await h.webhook()).toMatchObject({ status: 'typed', promptSent: true })
+})
+
+test('T756 foreground policy: a person types while aliases load', async () => {
+    const h = fixture()
+    h.session.initialCommand = aliasCommand
+    h.service['deps'].aliasesReady = async () => { h.types() }
+    h.service['deps'].resolveAlias = name => name === 'cldy' ? 'claude' : undefined
+    await expect(h.run()).rejects.toMatchObject(changed)
+    expect(h.passedOn).toEqual(['x'])
+    expect(h.effects()).toEqual(noEffects)
 })
 
 const notTheObservedProgram: Record<string, (h: Fixture) => void> = {

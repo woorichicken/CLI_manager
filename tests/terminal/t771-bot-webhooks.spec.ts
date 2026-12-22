@@ -42,7 +42,10 @@ function prompts(file: string): string[] {
     })
 }
 
-test('T771 Settings › Bots starts a separate listener and only a signed delivery wakes its bot', async () => {
+test('T771 Settings › Bots starts a separate listener and only a signed delivery wakes its bot', () => checkDelivery(false))
+test('T771 a signed webhook wakes a bot launched through a shell alias', () => checkDelivery(true))
+
+async function checkDelivery(useAlias: boolean) {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clim-t771-')))
     let ctx: LaunchResult | undefined
     try {
@@ -52,6 +55,7 @@ test('T771 Settings › Bots starts a separate listener and only a signed delive
         const agent = path.join(root, 'claude')
         fs.copyFileSync(MOCK, agent + '.js')
         fs.writeFileSync(agent, `#!/bin/sh\nexec node "${agent}.js" --transcript "${transcript}" --work-ms 300 "$@"\n`, { mode: 0o755 })
+        if (useAlias) fs.appendFileSync(path.join(fake.env.ZDOTDIR, '.zshrc'), `alias cldy='${agent}'\n`)
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T771WS', path: root, sessions: [{ id: 't771-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 }, keepSessionsAcrossRestarts: false },
             env: {
@@ -75,7 +79,7 @@ test('T771 Settings › Bots starts a separate listener and only a signed delive
         expect(initial.status, 'GET /v1/webhooks').toBe(200)
         expect(initial.json).toMatchObject({ enabled: false, listening: false, hooks: [] })
         await expectFakeAgents(api, 't771-person', fake.bin)
-        expect((await api('POST', '/v1/bots', { name: BOT, command: agent })).status).toBe(201)
+        expect((await api('POST', '/v1/bots', { name: BOT, command: useAlias ? 'cldy --model opus --effort high' : agent })).status).toBe(201)
         const port = await freePort()
         await resizeMainWindow(ctx.app, 1280, 860)
         await page.locator('button[title^="Settings"]').first().click()
@@ -190,4 +194,4 @@ test('T771 Settings › Bots starts a separate listener and only a signed delive
         if (ctx) await closeApp(ctx)
         fs.rmSync(root, { recursive: true, force: true })
     }
-})
+}

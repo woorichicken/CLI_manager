@@ -15,6 +15,8 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- `src/main/TerminalManager.ts`의 `foregroundBotProcess`는 웹훅에서 `other-bot` 앞에 뜬 Claude·Codex도 허용한다. npx·셸 함수·실행 스크립트로 시작한 정상 봇을 구별할 수 있을 때 웹훅의 명령 일치 검사를 강화한다.
+
 ### Chat 이 터미널 대화가 아닌 백그라운드 `claude -p` 대화에 붙음 — `conversation_not_found` (2026-12-22 세션 143b6506 보고)
 
 - 관찰 — 앱 1.56.0. Codex 터미널 세션(143b6506)은 살아 있었는데, Chat 이 그 세션 안에서 돈 백그라운드 Opus 검토 실행(`claude -p --no-session-persistence`)의 대화 id `b6f0e8b8` 에 연결돼 `conversation_not_found` 가 났다. 그 id 는 세션이 남긴 `hunt/review-integration.json` 의 값과 같다. 원래 Codex 대화 `01a29b74` 로 다시 잇자 `clim current` 일치 · 12턴 조회가 됐다.
