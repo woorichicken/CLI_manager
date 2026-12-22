@@ -8,7 +8,7 @@ last-reviewed: 2026-12-22
 
 # 0030. Every Mac shows every Mac's sessions; a Mac it cannot reach is shown as of its last answer
 
-**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); being built on `feat/host-catalog-1222`, not released.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
+**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); slices 1–3 and the Board/Map mark of 4 built on `feat/host-catalog-1222` (2026-12-22); slice 5 (merge by version, passed on) on `feat/host-catalog-upsert-1222` (2026-12-22); not released, not tried on a real pair.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
 
 ## Context
 
@@ -70,10 +70,39 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 | # | Slice | Proves |
 |---|---|---|
 | 0 | This record, the relay in the backlog | — |
-| 1 | List copy: the host's `view=catalog`, the reader, the file | unit: read, save (0600, masked), kept on failure |
-| 2 | A host that does not answer: dimmed rows, the mark, the band with Retry | unit: time words, when to dim · two apps: quit the host → rows stay with «Can't reach» · as of · Retry; start it → cleared |
-| 3 | List rows for sessions the daemon cannot give | two apps: a host session held by its app shows as a list row |
-| 4 | The same marks on Board and Map; the phone later (backlog) | — |
+| 1 ✓ | List copy: the host's `view=catalog`, the reader (`HostCatalog`), the file | T803: read, save (0600, masked), kept on failure, read back at start |
+| 2 ✓ | A host that does not answer: dimmed rows, the grey host mark, the band with Retry, input refused | T803: time words, when it counts as unreachable · T804: the Mini frozen (SIGSTOP, as asleep) → rows stay, «Can't reach Mini · as of …», Retry; resumed → cleared, same sessions |
+| 3 ✓ | List rows («OTHER MACS») for sessions the daemon cannot give | T804: a Mini session held by its app (its daemon switch off) is a list row, not a session here |
+| 4 ½ | The same mark on Board and Map (they draw the sidebar's host mark — T804 checks the Board card); the phone later (backlog) | — |
+
+### Built (2026-12-22)
+
+- **Unreachable** = the host's daemon did not answer (`HostSessions` now tells a throw from a daemon too old to list)
+  and its API did not either (or was not asked: no window showing). The Mini's app closed with its daemon running is
+  reachable (its sessions work); its daemon switch off with its app running is reachable (the API answers).
+- The list is asked only while a window shows (Retry asks anyway); the daemon look keeps its 10 s as before. An
+  unchanged list is written again at most once a minute — enough for «as of» after a restart.
+- The row mark keeps the host's width (the session name is not squeezed); «as of» is in its title and on the host's
+  line in «OTHER MACS». The session band is the same place as the dropped-connection band (0018).
+- List rows leave out the host's bots (the Bots section shows them), its hidden Autocron sessions and sessions the
+  person closed here.
+- Review (2026-12-22): only sessions in the host's daemon are greyed and refused — an ssh + tmux session (0018) to the
+  same Mac keeps its own connection marks; a bridge that answers and refuses (no daemon, too old, no app) means the host
+  is there; a daemon not looked at yet gives no verdict; a verdict not renewed for three looks is dropped.
+- Slice 5 (see «Slice 5» in this record on main): `src/main/hostCatalogStore.ts` (the store: versions, «gone» marks,
+  `since`, the floor rule), `HostCatalog` exchanges through `POST /v1/host-catalog` and keeps `store.json` (slice 1's
+  per-host files are removed at start). A Mac known only through another shows under «OTHER MACS» with a note that
+  this Mac does not reach it itself. Removing a Remote host forgets that Mac here; it comes back only if another Mac
+  still passes it on. Load before/after: T802 (in-process) and T804's opt-in window count.
+- Slice 5 review (2026-12-22, an independent reviewer; each case is a T800 test that failed before): the «refuse an
+  unknown row at or below what this Mac knew of its owner» rule assumed every Mac held all of an owner's rows, which a
+  removed-then-relearned host, a lost store at an address or a push-only Mac breaks. Now the owner keeps its live rows
+  above `purgedUpTo` (it drops old «gone» marks once a day and gives the live rows newer versions), so the floor is the
+  owner's own `purgedUpTo`; a Mac new here that came without all its rows (`whole`) is read whole from the sender (or
+  pushed whole: `resend`); another Mac at an address resets both directions. Each side sends the highest pulse it knows
+  of the other: a Mac known ahead of its own counter (a restored store, a copied userData) takes a new id and lists the
+  old one in `formerIds`. A Mac nobody looks at says so once and checks in every 5 minutes (`resting`), judged after
+  11 minutes. An entry dated more than a day ahead is refused; the row cap counts live rows only.
 
 ## Not known yet
 

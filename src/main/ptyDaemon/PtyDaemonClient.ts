@@ -626,10 +626,15 @@ export class PtyDaemonClient {
     }
 
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
+    /** Why the last `list` got no answer, or null when it did. */
+    lastListError: string | null = null
+
     async list(): Promise<PtyDaemonTerminalInfo[] | null> {
         try {
             await this.connectOrReclaim()
-        } catch {
+            this.lastListError = null
+        } catch (e) {
+            this.lastListError = String((e as Error)?.message ?? e)
             return null
         }
         const reply = await this.request({ t: 'list', rid: 0 })

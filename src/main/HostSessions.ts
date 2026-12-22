@@ -105,8 +105,8 @@ export interface HostSessionsDeps {
     store: { get(key: string): unknown; set(key: string, value: unknown): void }
     hosts(): HostSessionsHost[]
     /**
-     * The host's daemon's ptys, or null when it does not answer or cannot show the host's own sessions (a daemon from
-     * before the `host-sessions` feature) — then nothing is shown or closed for that host.
+     * The host's daemon's ptys, or null when it cannot show the host's own sessions (a daemon from before the
+     * `host-sessions` feature); throws when it does not answer. Either way nothing is shown or closed for that host.
      */
     list(target: string): Promise<PtyDaemonTerminalInfo[] | null>
     open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
@@ -119,6 +119,8 @@ export interface HostSessionsDeps {
     bringRelationsBack?(): void
     refreshMetadata?(host: HostSessionsHost): void
     expireHostAiMarks?(): void
+    /** How the look at a host's daemon went (decision 0030): it answered, it did not, or it cannot list (too old). */
+    noteLook?(host: HostSessionsHost, look: 'ok' | 'down' | 'unsupported'): void
     pollMs?: number
 }
 
@@ -188,7 +190,12 @@ export class HostSessions {
         this.ticking = true
         try {
             for (const host of this.deps.hosts()) {
-                const live = await this.deps.list(host.target).catch(() => null)
+                let down = false
+                const live = await this.deps.list(host.target).catch(() => {
+                    down = true
+                    return null
+                })
+                this.deps.noteLook?.(host, down ? 'down' : live === null ? 'unsupported' : 'ok')
                 if (live === null) continue
                 const settings = this.settings()
                 const dismissed = settings.dismissed[host.target] ?? []
