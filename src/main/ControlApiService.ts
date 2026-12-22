@@ -2110,7 +2110,7 @@ export class ControlApiService {
         if (
             !caller || caller === sessionId || !this.findSession(caller) ||
             !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
-            !current || current.openedBy !== caller || !current.aiControlled ||
+            !current || current.openedBy !== caller || !target?.session.aiControl ||
             current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
             current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
             this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||

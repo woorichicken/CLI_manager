@@ -87,6 +87,16 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             sessions()[targetIndex] = { ...target, ...patch }
             await refused()
         }
+        sessions()[targetIndex] = {
+            ...target,
+            aiControl: undefined,
+            hostAiControl: { client: 'host-ai', since: Date.now() },
+            remote: { host: 'example.invalid', via: 'daemon', hostOwned: true }
+        }
+        expect(await (await request(id, 'lead', 'GET')).json()).toMatchObject({
+            openedBy: 'lead', role: 'work', aiControlled: true, controlledBy: 'host-ai', state: 'idle'
+        })
+        await refused()
         sessions()[targetIndex] = target
 
         const watch = () => request(id + '/output?controlledOnly=1', 'lead', 'GET')
