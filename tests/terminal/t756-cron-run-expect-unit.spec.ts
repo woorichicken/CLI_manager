@@ -72,9 +72,10 @@ function fixture() {
     const terminals = new FakeTerminals()
     const sendToApp = terminalInput
     let byPerson = false
+    const passedOn: string[] = []
     for (const id of ['original', 'replacement', 'other-session']) {
         const write = (text: string) => {
-            if (byPerson) return
+            if (byPerson) return void passedOn.push(text)
             writes.push([id, text])
             state.afterWrite()
         }
@@ -131,7 +132,7 @@ function fixture() {
     const run = async (body: Record<string, unknown> = { expect: observed }, cron = id) => route.handler(context({ cron }, body))
     const effects = () => ({ writes, opened, closed, notifications, runs: records.runs().filter(r => r.id !== last.id) })
     return {
-        crons, records, observed, id, last, prompt, session, state, health, run, effects, service,
+        crons, records, observed, id, last, prompt, session, state, health, run, effects, service, passedOn,
         types: (data = 'x', restoring?: boolean, sessionId = session.id) => asPerson(() => sendToApp({}, sessionId, data, restoring)),
         typesFromPhone: () => asPerson(() => { terminals.writeInput(session.id, 'x') }),
         rebind: () => { workspaces[0].sessions = [lead('keeper', 'replacement')] },
@@ -427,7 +428,40 @@ const fromAPerson = {
     'Shift+F3': '\x1b[1;2R',
     'Ctrl+F3': '\x1b[1;5R',
     'Ctrl+Alt+F3': '\x1b[1;7R',
-    'a mouse report': '\x1b[<35;10;4M'
+    'a click': '\x1b[<0;2;3M',
+    'a button release': '\x1b[<0;2;3m',
+    'a drag': '\x1b[<32;2;3M',
+    'the wheel up': '\x1b[<64;2;3M',
+    'the wheel down': '\x1b[<65;2;3M',
+    'a pointer move with a letter': '\x1b[<35;10;4Mx',
+    'two pointer moves in one piece': '\x1b[<35;10;4M\x1b[<35;11;4M'
+}
+
+const POINTER_MOVES = [35, 39, 43, 47, 51, 55, 59, 63].map(code => `\x1b[<${code};10;4M`)
+
+for (const move of POINTER_MOVES) {
+    test(`T756 the pointer passing over after typing (${move.slice(1)}) does not stop Enter`, async () => {
+        const { h, result, enters } = await runShowing({ box: 'continue' }, h => h.types(move))
+        expect(result).toMatchObject({ run: { status: 'started' } })
+        expect(enters).toBe(1)
+        expect(h.passedOn).toEqual([move])
+    })
+}
+
+test('T756 the pointer passing over after a lost Enter does not stop the retry', async () => {
+    const { h, result, enters } = await runShowing({ box: 'continue', lostEnter: true }, h => POINTER_MOVES.forEach(move => h.types(move)))
+    expect(result).toMatchObject({ run: { status: 'started' } })
+    expect(enters).toBe(2)
+    expect(h.passedOn).toEqual(POINTER_MOVES)
+})
+
+for (const order of [[POINTER_MOVES[0], 'x'], ['x', POINTER_MOVES[0]]]) {
+    test(`T756 a key ${order[0] === 'x' ? 'before' : 'after'} a pointer move stops Enter`, async () => {
+        const { h, result, enters } = await runShowing({ box: 'continue' }, h => order.forEach(data => h.types(data)))
+        expect(result).toMatchObject(typedConflict)
+        expect(enters).toBe(0)
+        expect(h.passedOn).toEqual(order)
+    })
 }
 
 for (const [name, data] of Object.entries(fromAPerson)) {

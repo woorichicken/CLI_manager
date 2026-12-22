@@ -534,11 +534,12 @@ returns `409 cron_changed`. The server never opens a replacement session.
 
 The run is also refused if a person typed into the session after the server wrote the prompt: before each Enter
 the server checks the last input that reached the session through this app (its terminal, its Chat or the phone).
-It does not read the input box, so a slow or cut-off drawing does not matter. Two limits:
+It does not read the input box, so a slow or cut-off drawing does not matter. Three limits:
 
-- Of what the terminal sends by itself, only focus changes are left out. Mouse reports and replies to the agent's
-  queries count as typing (a cursor position reply has the same bytes as Shift+F3), so one arriving between the
-  prompt and Enter refuses a run nobody edited.
+- Of what the terminal sends by itself, only focus changes and the pointer moving with no button held are left out.
+  Clicks, drags, the wheel and replies to the agent's queries count as typing (a cursor position reply has the same
+  bytes as Shift+F3), so one arriving between the prompt and Enter refuses a run nobody edited.
+- Exactly those focus or pointer bytes pasted without bracketed paste are not seen as typing.
 - Input that does not pass through this app is not seen: a keyboard attached to the tmux session on a remote host,
   or another Mac showing the same session.
 
