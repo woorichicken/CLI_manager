@@ -112,13 +112,16 @@ test('a title that shows a sign-in code is left out, its address stays', () => {
         return visits.suggest('', 10_000).find((visit) => visit.url === url)?.title
     }
     for (const [i, title] of [
-        'Verify your sign-in · Code: 731942', '인증번호 731942', '확인 코드: 7319', 'Your code is 731 942', 'OTP 731-942', '731942', 'Login code A7K9QX', '코드 ７３１９４２'
+        'Verify your sign-in · Code: 731942', '인증번호 731942', '확인 코드: 7319', 'Your code is 731 942', 'OTP 731-942', '731942', 'Login code A7K9QX', '코드 ７３１９４２',
+        'Your Acme number: 731942', '731942 입니다', 'Welcome back 731 942', 'Acme 7319-4200', 'G-731942', '7 3 1 9 4 2', '731–942 for Acme', '2026-12-22 · 731942', 'Room 12 34 731942',
+        'Authenticate 7319', 'Two-step 73194', 'Step 2: A7K9QX'
     ].entries()) expect.soft(titleOf(`https://a.test/code-page-${i}`, title), title).toBe('')
     for (const [i, title] of [
-        'PR #465 · End thread', '2026-12-22 회의록', 'Annual report 2026', 'VS Code 1.96', '코드 리뷰 가이드', 'Order 20261222 shipped', '장바구니 — 결제'
+        'PR #465 · End thread', '2026-12-22 회의록', 'Annual report 2026', 'VS Code 1.96', '코드 리뷰 가이드', 'Order 20261222 shipped', '장바구니 — 결제',
+        '2026-12 결산', '2026.1.5 회의록', '22-12-2026 minutes', '2024-2026 계획', '1234 views', 'Ticket ABC123456', 'Build 1766400000123', 'Release 1.58.0'
     ].entries()) expect.soft(titleOf(`https://a.test/plain-${i}`, title), title).toBe(title)
     visits.flush()
-    expect.soft(fs.readFileSync(file, 'utf8')).not.toMatch(/731942|731 942|731-942|A7K9QX/)
+    expect.soft(fs.readFileSync(file, 'utf8')).not.toMatch(/731942|731 942|731-942|731–942|7319|73194|7 3 1|A7K9QX/)
     fs.writeFileSync(file, JSON.stringify([{ url: 'https://a.test/old', title: 'Code: 731942', count: 1, at: 1 }]))
     expect.soft(new BrowserVisits(dir).suggest('', 8)).toEqual([{ url: 'https://a.test/old', title: '', count: 1, at: 1 }])
 })

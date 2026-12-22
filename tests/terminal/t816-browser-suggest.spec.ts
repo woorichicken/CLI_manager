@@ -215,3 +215,25 @@ test('the picked row stays the picked page when the list changes under it', asyn
     await address(page).press('Enter')
     await expect.soft(activeTitle(page)).toHaveText('Typed page', { timeout: 10_000 })
 })
+
+test('a page that comes back broken does not rename the visit', async () => {
+    test.setTimeout(120_000)
+    const titles: Record<string, string> = { '/report': 'Quarterly report', '/other': 'Other page' }
+    const { page, base, file, go } = await openBrowserWith(titles)
+    const saved = (): [string, string, number][] => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; title: string; count: number }[] : []).map(({ url, title, count }) => [url, title, count] as [string, string, number]).sort()
+    await go('/report', 'Quarterly report')
+    await go('/other', 'Other page')
+    const kept: [string, string, number][] = [[`${base}/other`, 'Other page', 1], [`${base}/report`, 'Quarterly report', 1]]
+    await expect.poll(saved, { timeout: 5000 }).toEqual(kept)
+    delete titles['/report']
+    await go('/report', 'Not found')
+    await page.waitForTimeout(1500)
+    expect.soft(saved()).toEqual(kept)
+    server!.closeAllConnections()
+    await new Promise<void>((resolve) => server!.close(() => resolve()))
+    server = null
+    await address(page).fill(`${base}/other`)
+    await address(page).press('Enter')
+    await page.waitForTimeout(2000)
+    expect.soft(saved()).toEqual(kept)
+})

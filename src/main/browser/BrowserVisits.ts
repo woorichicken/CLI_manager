@@ -17,9 +17,18 @@ const DECODE_ROUNDS = 3
 const NESTED_URL_DEPTH = 3
 const NESTED_BASE = 'http://nested.invalid/'
 
-const SIGN_IN_TITLE = /인증|확인|코드|로그인|비밀번호|일회용|보안|code|verif|confirm|password|otp|2fa|one-time|security|log[- ]?in|sign[- ]?in|\bpin\b/i
+const SIGN_IN_TITLE = /인증|확인|코드|로그인|비밀번호|일회용|보안|code|verif|confirm|password|otp|2fa|one-time|security|authenticat|step|log[- ]?in|sign[- ]?in|\bpin\b/i
 const CODE_IN_TITLE = /(?<![A-Za-z0-9])(?=[A-Za-z-]*\d)[A-Za-z0-9-]{4,}|\d(?:[ .-]?\d){3,7}/
 const ONLY_A_CODE = /^\d(?:[ -]?\d){3,7}$/
+const DATES = [
+    /(?<!\d)(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)/g,
+    /(?<!\d)(?:19|20)\d{2}([-./])(?:0?[1-9]|1[0-2])(?:\1(?:0?[1-9]|[12]\d|3[01]))?(?!\d)/g,
+    /(?<!\d)\d{1,2}([-./])\d{1,2}\1(?:19|20)\d{2}(?!\d)/g,
+    /(?<!\d)(?:19|20)\d{2} ?[-~\u2010-\u2015] ?(?:19|20)\d{2}(?!\d)/g
+]
+const LONE_NUMBER = /(?<![A-Za-z0-9])\d(?:[ \u2010-\u2015-]?\d)*(?![A-Za-z0-9])/g
+const LONE_CODE_DIGITS = 6
+const LONE_ID_DIGITS = 9
 
 function decoded(text: string): string {
     let current = text
@@ -59,11 +68,19 @@ function signsSomeoneIn(url: URL, depth = NESTED_URL_DEPTH): boolean {
     })
 }
 
-/** The title kept for a visit, empty when it shows a sign-in code. */
+function showsLoneCode(title: string): boolean {
+    const undated = DATES.reduce((text, date) => text.replace(date, ' · '), title)
+    return (undated.match(LONE_NUMBER) ?? []).some((number) => {
+        const groups = number.split(/\D/)
+        return groups.join('').length >= LONE_CODE_DIGITS && (groups.length > 1 || number.length < LONE_ID_DIGITS)
+    })
+}
+
+/** The title kept for a visit, empty when it may show a sign-in code. */
 export function visitTitle(raw: string): string {
     const title = raw.replace(/\s+/g, ' ').trim()
     const plain = title.normalize('NFKC')
-    if (ONLY_A_CODE.test(plain) || (SIGN_IN_TITLE.test(plain) && CODE_IN_TITLE.test(plain))) return ''
+    if (ONLY_A_CODE.test(plain) || showsLoneCode(plain) || (SIGN_IN_TITLE.test(plain) && CODE_IN_TITLE.test(plain))) return ''
     return maskSecretLines([title], { joinLines: false }).lines[0].slice(0, TITLE_MAX)
 }
 

@@ -21,6 +21,9 @@ function cookieKey(service: string, account: string): Promise<string> {
 /** Permissions a page in the Browser tab gets without asking: none that reach the camera, microphone, location or files. */
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
 
+/** Chromium's ERR_ABORTED: a download or a cancelled navigation, the page on screen stays. */
+const NAVIGATION_ABORTED = -3
+
 export interface BrowserSetupDeps {
     mainContents: () => WebContents | null
     sessionName: (sessionId: string) => string | undefined
@@ -57,11 +60,16 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     app.on('web-contents-created', (_event, contents) => {
         // from its creation: a tab's guest is reported to BrowserService only at dom-ready, after its first navigation
         const isBrowserPage = (): boolean => contents.getType() === 'webview' && contents.session === browserSession
+        let opened = false
         contents.on('did-navigate', (_navigated, url, httpResponseCode) => {
-            if (httpResponseCode < 400 && isBrowserPage()) visits.note(url)
+            opened = httpResponseCode < 400 && isBrowserPage()
+            if (opened) visits.note(url)
+        })
+        contents.on('did-fail-load', (_failed, errorCode, _description, _url, isMainFrame) => {
+            if (isMainFrame && errorCode !== NAVIGATION_ABORTED) opened = false
         })
         contents.on('page-title-updated', (_titled, title) => {
-            if (isBrowserPage()) visits.title(contents.getURL(), title)
+            if (opened) visits.title(contents.getURL(), title)
         })
         contents.on('will-attach-webview', (event, webPreferences, params) => {
             const host = deps.mainContents()
