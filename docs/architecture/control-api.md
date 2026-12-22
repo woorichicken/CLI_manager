@@ -910,7 +910,9 @@ notices do not type a message again on their own after `written: true`: it is ke
 While this app starts a session's shell again on another Mac and its command (the agent) is not running yet, text, keys,
 a Loop's prompt and Autocron's get 409 `agent_starting`, `written: false`: send again in a few seconds. It ends once the
 agent is seen there, the command is not typed or ended, the person types, or after 20 seconds. `POST /v1/crons/:cron/run`
-answers the same 409 (the run is in its history as `failed`); a session without a command is never refused.
+answers the same 409 (the run is in its history as `failed`). An agent counts as seen before it has a conversation
+(Codex and OpenCode get one with their first message). A session without a command, or whose command this Mac does not
+know to open an agent, is never refused. A Chat message waiting its turn stays queued and goes once the agent is there.
 
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
 **after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and

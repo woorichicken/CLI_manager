@@ -94,6 +94,7 @@ export function launchStep(ready: { command: string | undefined; conversation: s
 
 /** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
 export const REMOTE_RESUME_GRACE_MS = 20_000
+export const AGENT_STARTING_CODE = 'agent_starting'
 export const REMOTE_AGENT_STARTING = 'The agent in this session is still starting on the other Mac, so nothing was typed. Send it again in a few seconds.'
 
 export interface RemoteStart {
@@ -101,12 +102,17 @@ export interface RemoteStart {
     conversation: string | undefined
     at: number
     /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. */
-    shell?: { mark: string | null; since: number; taken?: true }
+    shell?: { mark: string | null; since: number; agent: boolean; taken?: true }
+}
+
+/** The command opens an agent, as far as this Mac knows. An agent was seen under it when a conversation was saved. */
+export function startsAgent(remote: RemoteTarget, resolveAlias?: AliasResolver): boolean {
+    return remote.conversation !== undefined || (remote.command !== undefined && programAgent(remote.command, resolveAlias) !== null)
 }
 
 /** The new shell still waits for its agent: what is meant for the agent would be run as a command. */
 export function awaitsAgent(shell: RemoteStart['shell'], mark: string | null): boolean {
-    return shell !== undefined && mark !== null && shell.mark === mark && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS
+    return shell !== undefined && shell.agent && mark !== null && shell.mark === mark && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS
 }
 
 /** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. */

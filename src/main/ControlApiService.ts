@@ -23,7 +23,7 @@ import { AgentConversations, AgentConversationError } from './agentConversations
 import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
-import { REMOTE_AGENT_STARTING } from './remoteResume'
+import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
 import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
@@ -165,8 +165,6 @@ export class ControlApiError extends Error {
         super(message)
     }
 }
-
-export const AGENT_STARTING_CODE = 'agent_starting'
 
 function disconnected(details?: { written: boolean }): ControlApiError {
     return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)

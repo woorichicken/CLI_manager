@@ -38,7 +38,7 @@ import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
 import { settleHookAwaiting } from './hookRunning'
-import { awaitsAgent, launchStep, remoteStartCommand, typeRemoteStart, REMOTE_AGENT_STARTING, REMOTE_RESUME_GRACE_MS, type RemoteStart } from './remoteResume'
+import { awaitsAgent, launchStep, remoteStartCommand, startsAgent, typeRemoteStart, REMOTE_AGENT_STARTING, REMOTE_RESUME_GRACE_MS, type RemoteStart } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -798,7 +798,7 @@ const remoteTranscripts = new RemoteTranscripts({
             .flatMap((w) => w.sessions ?? [])
             .filter((s) => s.remote && states[s.id] === 'connected')
             .flatMap((s) => {
-                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id) }
+                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id), pty: terminalManager.attachedPty(s.id) }
                 if (s.remote!.via !== 'daemon') return [row]
                 // in the host's daemon: the pty's pid is the shell there (decision 0024)
                 const pid = terminalManager.remotePtyPid(s.id)
@@ -806,9 +806,7 @@ const remoteTranscripts = new RemoteTranscripts({
             })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
-    onAgent: (sessionId, pid) => {
-        if (pid === terminalManager.remotePtyPid(sessionId)) endAgentWait(sessionId)
-    },
+    onAgent: (sessionId) => endAgentWait(sessionId),
     keeps: (sessionId) => keepsRemoteConversation(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
@@ -892,8 +890,9 @@ function noteRemoteStart(sessionId: string, newShell: boolean): void {
         written = statSync(remoteTranscripts.copyPath(sessionId)).size > 0
     } catch { /* no copy: nothing was ever read of a conversation there */ }
     const now = Date.now()
-    const shell = newShell ? { mark: remoteStartMark(sessionId), since: now } : remoteStarts.get(sessionId)?.shell
-    const command = remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name))
+    const resolveAlias = (name: string): string | undefined => cliSessionTracker.resolveAlias(name)
+    const shell = newShell ? { mark: remoteStartMark(sessionId), since: now, agent: startsAgent(remote, resolveAlias) } : remoteStarts.get(sessionId)?.shell
+    const command = remoteStartCommand(remote, written, resolveAlias)
     remoteStarts.set(sessionId, { command, conversation: savedRemoteConversation(sessionId), at: now, ...(command ? { shell } : {}) })
 }
 

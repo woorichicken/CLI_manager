@@ -36,6 +36,8 @@ The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <cou
 and carries exactly `count` bytes. The version is a file inode for logs and a
 signature of row counts, update times and undo state for OpenCode. JSONL logs
 travel in 4 MiB chunks. OpenCode snapshots are limited to 10,000 rows and 64 MiB.
+A frame with an agent but `-` for its conversation means: in front, with no conversation yet.
+An answer counts only while the session is attached to the terminal it was asked about.
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout
 cannot hold up the next poll for Claude, Codex or agy. Keep the previous copy until the transfer succeeds.

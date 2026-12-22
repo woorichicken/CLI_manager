@@ -43,6 +43,8 @@ export interface RemoteSyncFrame {
     size: number
     offset: number
     bytes: Buffer
+    /** An agent is in front there and has no conversation to be found yet (Codex and OpenCode, until the first message). */
+    fresh?: true
 }
 
 export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES): string {
@@ -63,6 +65,9 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  done',
         '  return 1',
         '}',
+        'fresh_of() {',
+        '  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" \'{ c[$2] = c[$2] " " $1; g[$1] = $3; if ($1 == r) t = $4; k = 5; if ($5 ~ /(^|\\/)(node|nodejs|bun)$/) k = 6; n = $k; sub(/.*\\//, "", n); if (n ~ /^codex(\\.js|-(aarch64|x86_64|arm64)[A-Za-z0-9_-]*)?$/) n = "codex"; else if (n ~ /^opencode(\\.exe)?$/ && $(k + 1) !~ /^(serve|run)$/) n = "opencode"; else if (n != "agy" && (n != "claude" || / (-p|--print)( |$)/)) n = ""; a[$1] = n } END { q = r; while (q != "") { m = split(q, p, " "); q = ""; for (i = 1; i <= m; i++) { if (a[p[i]] != "" && (t <= 0 || g[p[i]] == t)) { print a[p[i]]; exit } q = q c[p[i]] } } }\'',
+        '}',
         // our socket, or the person's own tmux (an attached session, ④)
         `tm() { if [ "$1" = default ]; then shift; tmux "$@"; else shift; tmux -L ${REMOTE_TMUX_SOCKET} "$@"; fi; }`,
         'row() {',
@@ -70,7 +75,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  if [ "$socket" = pid ]; then pane=$name; else pane=$(tm "$socket" list-panes -t "=$name" -F \'#{pane_pid}\' 2>/dev/null | head -n 1); fi',
         '  conv=""',
         '  [ -n "$pane" ] && conv=$(conv_of "$pane")',
-        '  if [ -z "$conv" ]; then printf \'@@ %s - - 0 0 0\\n\' "$sid"; return; fi',
+        '  if [ -z "$conv" ]; then fresh=; [ -n "$pane" ] && fresh=$(fresh_of "$pane"); printf \'@@ %s %s - 0 0 0\\n\' "$sid" "${fresh:--}"; return; fi',
         '  file=$(ls "$HOME"/.claude/projects/*/"$conv".jsonl 2>/dev/null | head -n 1)',
         '  if [ -z "$file" ]; then printf \'@@ %s claude %s 0 0 0\\n\' "$sid" "$conv"; return; fi',
         '  [ "$conv" = "$known" ] || off=0',
@@ -124,14 +129,14 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
         const conversation = id === '-' ? null : id
         const agent = conversation ? (kind ?? 'claude') as Agent : null
         if (conversation && (kind === '-' || !(agent === 'opencode' ? OPENCODE_SESSION_ID : UUID).test(id))) break
-        if (!conversation && (size || offset || count || (kind && kind !== '-'))) break
+        if (!conversation && (size || offset || count)) break
         if (!Number.isSafeInteger(size) || offset + count > size || end > output.length) break
         if (agent === 'opencode' ? size > MAX_SESSION_BYTES || (count !== 0 && count !== size) : count > REMOTE_SYNC_CHUNK_BYTES) break
         at = end
         // `wanted`: the sessions asked about. A host's other frames are skipped without being kept, and
         // a session answers once — a flood of frames cannot grow this list (review)
         if (wanted && (!wanted.has(sessionId) || frames.some((frame) => frame.sessionId === sessionId))) continue
-        frames.push({ sessionId, agent, conversation, version, size, offset, bytes: output.subarray(newline + 1, end) })
+        frames.push({ sessionId, agent, conversation, version, size, offset, bytes: output.subarray(newline + 1, end), ...(!conversation && kind && kind !== '-' ? { fresh: true as const } : {}) })
         if (wanted && frames.length === wanted.size) break
     }
     return frames
@@ -143,15 +148,17 @@ export interface RemoteTranscriptSession {
     title?: string | null
     /** In the host's terminal daemon: the shell's pid there (decision 0024). */
     pid?: number
+    /** The terminal it is attached to (TerminalManager.attachedPty): an answer asked under another one is dropped. */
+    pty?: unknown
 }
 
 export interface RemoteTranscriptsDeps {
-    /** Remote sessions whose connection is up right now (a waiting one is left until it is back). */
+    /** Remote sessions whose connection is up right now (a waiting one is left until it is back). Asked again when an answer comes. */
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
     onConversation: (sessionId: string, conversation: RemoteConversation | null) => void
-    /** An agent of that session was seen in front under the shell `pid`, whether or not its conversation changed. */
-    onAgent?: (sessionId: string, pid: number | undefined) => void
+    /** An agent of that session was seen in front, whether or not its conversation changed. */
+    onAgent?: (sessionId: string) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
     keeps?: (sessionId: string) => boolean
     /** Folder for the copies. */
@@ -243,28 +250,33 @@ export class RemoteTranscripts {
         return answer === 'shell' ? true : answer === 'busy' ? false : null
     }
 
-    private async request(host: string, rows: RemoteSyncRow[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
+    /** Frames of the sessions still attached to the terminal they were asked about. */
+    private async request(host: string, rows: (RemoteSyncRow & { pty: unknown })[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
         if (!rows.length || pending.has(host)) return []
         const wanted = new Set(rows.map(row => row.sessionId))
         pending.set(host, wanted)
         try {
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
             const output = await this.run(host, remoteSyncScript(rows, sentinel))
-            return output ? parseRemoteSync(output, sentinel, wanted) : []
+            if (!output) return []
+            const asked = new Map(rows.map(row => [row.sessionId, row.pty]))
+            const attached = new Map(this.deps.sessions().map(session => [session.sessionId, session.pty]))
+            return parseRemoteSync(output, sentinel, wanted)
+                .filter(({ sessionId }) => attached.has(sessionId) && attached.get(sessionId) === asked.get(sessionId))
         } finally {
             pending.delete(host)
         }
     }
 
     private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
-        const rows: RemoteSyncRow[] = []
+        const rows: (RemoteSyncRow & { pty: unknown })[] = []
         for (const session of sessions) {
             if (this.pendingSnapshots.get(host)?.has(session.sessionId)) continue
             const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
             if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
             const copy = this.copies.get(session.sessionId)
             rows.push({
-                sessionId: session.sessionId, tmux, pid: session.pid,
+                sessionId: session.sessionId, tmux, pid: session.pid, pty: session.pty,
                 title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
                 agent: copy?.agent ?? undefined, version: copy?.version,
                 known: copy?.conversation ?? '-', offset: copy?.offset ?? 0
@@ -272,7 +284,7 @@ export class RemoteTranscripts {
         }
         const changed = new Set<string>()
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
-            if (frame.agent) this.deps.onAgent?.(frame.sessionId, rows.find(row => row.sessionId === frame.sessionId)?.pid)
+            if (frame.agent || frame.fresh) this.deps.onAgent?.(frame.sessionId)
             if (frame.agent === 'opencode' && frame.size === 0) changed.add(frame.sessionId)
             else this.apply(frame)
         }

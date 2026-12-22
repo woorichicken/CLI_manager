@@ -8,9 +8,11 @@ import { CLISessionTracker } from '../../src/main/CLISessionTracker'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { CronStore } from '../../src/main/CronStore'
 import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import * as remoteResume from '../../src/main/remoteResume'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
@@ -65,7 +67,7 @@ function lines(from: string, to: string): string {
 }
 const wiring = ts.transpile([
     lines('const remoteTranscripts = new RemoteTranscripts(', 'for (const session of'),
-    lines('const remoteStarts =', '/** The conversation found on the host is stored'),
+    lines('const remoteStarts =', 'const allSessionIds ='),
     lines('const remoteRefusal =', 'const sessionById ='),
     lines('terminalManager.onRemoteConnection =', "// This Mac's own daemon"),
     lines("terminalManager.events.on('output', (id: string, data: string) => remoteSessions", '// A remote terminal the daemon kept'),
@@ -83,6 +85,12 @@ class OtherMac {
     /** The front once the command was typed. */
     afterCommand: Front = 'busy'
     agent: string | null = null
+    /** An agent in front that has no conversation yet. */
+    fresh: string | null = null
+    opencode: string | null = null
+    /** Asked again after the first answer, OpenCode's store is sent whole. */
+    snapshot = false
+    samePid = false
     looks = 0
     unheard = false
     daemon = 'daemon-1'
@@ -102,7 +110,7 @@ class OtherMac {
         client.request = async (m: any) => {
             if (m.t === 'list') return { ok: true, terminals: [...this.ptys].map(([id, p]) => ({ exited: false, id, ...p, cols: 80, rows: 24 })) }
             if (m.t === 'spawn') {
-                this.ptys.set(m.id, { gen: m.gen, pid: 100 + ++this.made })
+                this.ptys.set(m.id, { gen: m.gen, pid: this.samePid ? 101 : 100 + ++this.made })
                 return { ok: true, pid: this.ptys.get(m.id)!.pid }
             }
             const held = this.ptys.get(m.id)
@@ -111,11 +119,28 @@ class OtherMac {
         client.send = (m: any) => {
             if (m.t === 'input' && this.ptys.get(m.id)?.gen === m.gen) {
                 this.writes.push({ gen: m.gen, data: m.data })
-                if (m.data.startsWith('claude')) this.front = this.afterCommand
+                if (/^(claude|codex|npm)/.test(m.data)) this.front = this.afterCommand
             }
             return true
         }
         return client
+    }
+
+    /** Answers about conversations wait for `release`: what was true when they were asked. */
+    hold = false
+    private held: (() => void)[] = []
+
+    answer(script: string): Promise<Buffer | null> {
+        const said = this.ssh(script)
+        if (!this.hold || !script.includes('__CLIM_SYNC_')) return Promise.resolve(said)
+        return new Promise((resolve) => this.held.push(() => resolve(said)))
+    }
+
+    waiting = (): number => this.held.length
+
+    release(): void {
+        this.hold = false
+        for (const answer of this.held.splice(0)) answer()
     }
 
     /** What `RemoteTranscripts` gets for the script it runs there. */
@@ -126,15 +151,18 @@ class OtherMac {
             return this.front === 'silent' ? null : Buffer.from(`${front} ${this.front}\n`)
         }
         const sync = /__CLIM_SYNC_\w+__/.exec(script)![0]
-        return Buffer.from(`${sync}\n@@ ${SESSION} ${this.agent ? `claude ${this.agent}` : '- -'} 0 0 0 -\n`)
+        if (this.opencode) return Buffer.from(`${sync}\n@@ ${SESSION} opencode ${this.opencode} ${this.snapshot ? '2 0 2 a1\n{}' : '0 0 0 a1'}\n`)
+        return Buffer.from(`${sync}\n@@ ${SESSION} ${this.agent ? `claude ${this.agent}` : `${this.fresh ?? '-'} -`} 0 0 0 -\n`)
     }
 }
 
-type Kind = 'resume' | 'own' | 'shell' | 'hostOwned' | 'local'
+type Kind = 'resume' | 'own' | 'codex' | 'server' | 'shell' | 'hostOwned' | 'local'
 
 const remoteOf: Record<Kind, TerminalSession['remote']> = {
     resume: { host: 'mini', via: 'daemon', command: 'claude', conversation: { agent: 'claude', id: CONVERSATION } },
     own: { host: 'mini', via: 'daemon', command: 'claude --model haiku' },
+    codex: { host: 'mini', via: 'daemon', command: 'codex' },
+    server: { host: 'mini', via: 'daemon', command: 'npm run dev' },
     shell: { host: 'mini', via: 'daemon' },
     hostOwned: { host: 'mini', via: 'daemon', command: 'claude', hostOwned: true } as TerminalSession['remote'],
     local: undefined
@@ -155,14 +183,14 @@ function app(kind: Kind) {
     const store = { get: (key: string) => structuredClone(data[key]), set: (key: string, value: unknown) => { data[key] = structuredClone(value) } }
     const sessionById = (id: string): TerminalSession | undefined => (data.workspaces as Workspace[])[0].sessions.find((s) => s.id === id)
     class Transcripts extends RemoteTranscripts {}
-    Object.assign(Transcripts.prototype, { run: async (_host: string, script: string) => mac.ssh(script) })
+    Object.assign(Transcripts.prototype, { run: (_host: string, script: string) => mac.answer(script) })
     const handlers: Record<string, (event: unknown, id: string) => Promise<string | undefined>> = {}
     const remoteSessions = new RemoteSessions()
     const scope: Record<string, unknown> = {
         ...remoteResume,
         terminalManager: tm, terminalMirror: mirror, remoteSessions, store, sessionById, statSync: () => ({ size: 1 }), path, os, process,
         RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't840-none') },
-        persistRemoteConversation: () => {}, cliSessionTracker: new CLISessionTracker(), hostCatalog: { inputRefusal: () => null },
+        broadcast: () => {}, cliSessionTracker: new CLISessionTracker(), hostCatalog: { inputRefusal: () => null },
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
     }
@@ -197,7 +225,7 @@ function app(kind: Kind) {
     let jobs = 0
     const job = (mode: 'attach' | 'bot') => ({ name: `job ${++jobs}`, schedule: '* * * * *', mode, prompt: 'go on', ...(mode === 'attach' ? { loopProjectId: 'loop' } : { bot: 'keeper' }) })
     return {
-        mac, tm, client, remoteTranscripts,
+        mac, tm, client, service, remoteTranscripts, refusal: remoteRefusal,
         /** The view opens the session: a new shell, or the one that runs there. The app's own start then asks for the command. */
         open: () => tm.attachView(SESSION, os.tmpdir(), 80, 24),
         /** What the view does half a second after it opened the shell. */
@@ -229,6 +257,7 @@ function app(kind: Kind) {
         person: (data: string) => tm.writeInput(SESSION, data, 'direct'),
         api: (input: Record<string, unknown>) => service.sendInput(SESSION, input as never).then(() => 'sent', (error) => error),
         typed: () => mac.writes.map((w) => w.data),
+        saved: () => sessionById(SESSION)!.remote!.conversation?.id,
         /** Autocron's minute comes. */
         scheduled: async (mode: 'attach' | 'bot') => {
             const made = crons.create(job(mode) as never, 'app')
@@ -270,7 +299,7 @@ const ways: { name: string; start: (a: App) => Promise<void> }[] = [
         }
     }
 ]
-const command = (kind: Kind): string => (kind === 'own' ? 'claude --model haiku\n' : RESUME)
+const command = (kind: Kind): string => (kind === 'resume' ? RESUME : `${remoteOf[kind]!.command}\n`)
 const commandTyped = (a: App, kind: Kind = 'resume') => expect.poll(() => a.typed(), { intervals: [5], timeout: 3000 }).toContain(command(kind))
 
 for (const way of ways) {
@@ -312,20 +341,13 @@ for (const way of ways) {
         })
     }
 
-    test(`T840 ${way.name}: a program in front that is not the agent, and an answer about the shell before, end nothing`, async () => {
+    test(`T840 ${way.name}: a program in front that is not the agent ends nothing`, async () => {
         const a = app('resume')
         await way.start(a)
         await commandTyped(a)
         await a.remoteTranscripts.tick()
         await wait(LOOK_MS * 4)
         expect(a.mac.front).toBe('busy')
-        expect(await a.api(text('hello'))).toMatchObject(refused)
-
-        const late = a.remoteTranscripts as unknown as { deps: { sessions: () => { pid?: number }[] } }
-        const { sessions } = late.deps
-        late.deps.sessions = () => sessions().map((s) => ({ ...s, pid: 1 }))
-        a.mac.agent = CONVERSATION
-        await a.remoteTranscripts.tick()
         expect(await a.api(text('hello'))).toMatchObject(refused)
         expect(a.typed()).toEqual([RESUME])
     })
@@ -407,6 +429,61 @@ for (const way of ways) {
         expect(a.typed()).toEqual([RESUME])
     })
 
+    test(`T840 ${way.name}: a new Codex, whose conversation comes with its first message, takes input once it is in front`, async () => {
+        const a = app('codex')
+        await way.start(a)
+        await commandTyped(a, 'codex')
+        expect(await a.api(text('hello'))).toMatchObject(refused)
+        a.mac.fresh = 'codex'
+        await a.remoteTranscripts.tick()
+        expect(await a.api(text('hello'))).toBe('sent')
+    })
+
+    test(`T840 ${way.name}: a command that opens no agent is typed, and nothing is refused`, async () => {
+        const a = app('server')
+        await way.start(a)
+        await commandTyped(a, 'server')
+        expect(await a.api(text('rs'))).toBe('sent')
+        expect(a.typed()).toEqual(['npm run dev\n', 'rs'])
+    })
+
+    test(`T840 ${way.name}: a Chat message that waits its turn stays queued until the agent is there, and goes once`, async () => {
+        const a = app('resume')
+        let working = true
+        let tries = 0
+        const conversations = new ConversationService({
+            session: () => ({ cwd: '/w', cliToolName: 'claude' }),
+            reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+            mirror: {
+                screen: () => (working ? ['✻ Working… (3s · esc to interrupt)'] : []), flush: async () => undefined, lastOutputAt: () => 0, outputCount: () => (working ? 1 : 2),
+                hasExited: () => false, showsAwaitingInput: () => false, asksQuestion: () => false, inputBox: () => ({ typed: '' }), codexInput: () => null, opencodeInput: () => null
+            },
+            hasTerminal: () => true, writeInput: () => undefined, onChange: () => undefined,
+            type: (id: string, words: string, allowed?: () => boolean) => {
+                tries++
+                return a.service.typeForChat(id, words, allowed)
+            }
+        } as unknown as ConversationServiceDeps)
+        const inside = conversations as unknown as { pollRound(): Promise<void>; watched: Map<string, { queue: { text: string }[] }>; unsent: Map<string, unknown[]> }
+        await way.start(a)
+        conversations.subscribe(SESSION)
+        expect(await conversations.send(SESSION, 'from the Chat')).toEqual({ status: 'queued' })
+        working = false
+        await commandTyped(a)
+        for (let round = 0; round < 3; round++) await inside.pollRound()
+        expect(tries, 'its turn came, and it was refused').toBeGreaterThan(0)
+        expect(inside.unsent.get(SESSION) ?? [], 'no «Not sent» row').toEqual([])
+        expect(inside.watched.get(SESSION)!.queue.map((item) => item.text)).toEqual(['from the Chat'])
+        expect(a.typed()).toEqual([RESUME])
+
+        a.mac.agent = CONVERSATION
+        await a.remoteTranscripts.tick()
+        await expect.poll(() => a.typed(), { timeout: 10_000 }).toEqual([RESUME, 'from the Chat', '\r'])
+        for (let round = 0; round < 3; round++) await inside.pollRound()
+        expect(a.typed(), 'once').toEqual([RESUME, 'from the Chat', '\r'])
+        expect(inside.unsent.get(SESSION) ?? []).toEqual([])
+    })
+
     test(`T840 ${way.name}: a session with no command is never refused`, async () => {
         const a = app('shell')
         await way.start(a)
@@ -418,6 +495,76 @@ for (const way of ways) {
         expect(a.typed().slice(0, 3)).toEqual(['a', 'b', 'c'])
     })
 }
+
+const OTHER = '11111111-2222-4333-8444-555555555555'
+const answers: { name: string; samePid?: boolean; say: (mac: OtherMac) => void }[] = [
+    { name: 'another conversation', say: (mac) => { mac.agent = OTHER } },
+    { name: 'the same conversation', say: (mac) => { mac.agent = CONVERSATION } },
+    { name: 'another conversation, its pid used again', samePid: true, say: (mac) => { mac.agent = OTHER } },
+    { name: 'the same conversation, its pid used again', samePid: true, say: (mac) => { mac.agent = CONVERSATION } },
+    { name: 'an agent with no conversation yet, its pid used again', samePid: true, say: (mac) => { mac.fresh = 'codex' } },
+    { name: 'an OpenCode snapshot', samePid: true, say: (mac) => { mac.opencode = 'ses_t840late0000000000000000' } }
+]
+for (const { name, samePid = false, say } of answers) {
+    for (const when of ['before', 'after'] as const) {
+        test(`T840 a late answer about the shell before (${name}), ${when} the command is typed: dropped`, async () => {
+            const a = app('resume')
+            a.mac.samePid = samePid
+            await a.open()
+            say(a.mac)
+            // OpenCode answers twice: the first is let through here, its snapshot is the late one
+            if (a.mac.opencode) {
+                const { answer } = a.mac
+                a.mac.answer = function (script) {
+                    const said = answer.call(this, script)
+                    this.snapshot = this.hold = true
+                    return said
+                }
+            } else a.mac.hold = true
+            const asked = a.remoteTranscripts.tick()
+            await expect.poll(() => a.mac.waiting(), { intervals: [1] }).toBe(1)
+            await a.lose()
+            a.person('\r')
+            await expect.poll(() => a.tm.awaitsNewShell(SESSION) || !a.tm.hasTerminal(SESSION), { intervals: [1] }).toBe(false)
+            if (when === 'after') await commandTyped(a)
+            else expect(a.typed()).toEqual([])
+            a.mac.agent = a.mac.fresh = a.mac.opencode = null
+            a.mac.answer = OtherMac.prototype.answer
+            a.mac.release()
+            await asked
+            expect.soft(a.saved(), 'the saved conversation').toBe(CONVERSATION)
+            expect.soft(await a.api(text('PROBE'))).toMatchObject(refused)
+            await commandTyped(a)
+            await wait(LOOK_MS * 4)
+            expect(a.typed()).toEqual([RESUME])
+
+            a.mac.agent = CONVERSATION
+            await a.remoteTranscripts.tick()
+            expect(await a.api(text('hello'))).toBe('sent')
+        })
+    }
+}
+
+test('T840 another conversation opened in the same shell is saved', async () => {
+    const a = app('resume')
+    await a.open()
+    a.mac.agent = CONVERSATION
+    await a.remoteTranscripts.tick()
+    a.mac.agent = OTHER
+    await a.remoteTranscripts.tick()
+    expect(a.saved()).toBe(OTHER)
+})
+
+test('T840 a notice for a session whose agent is still starting waits as «starting»', async () => {
+    const a = app('resume')
+    await a.open()
+    const conversations = new ConversationService({
+        session: () => ({ cwd: '/w', cliToolName: 'claude' }), hasTerminal: () => true, mirror: { hasExited: () => false }, inputRefusal: a.refusal
+    } as unknown as ConversationServiceDeps)
+    expect(await conversations.deliverNotice(SESSION, 'notice', 0)).toEqual({ status: 'waiting', reason: 'starting' })
+    a.client.onConnection?.(false)
+    expect(await conversations.deliverNotice(SESSION, 'notice', 0)).toEqual({ status: 'waiting', reason: 'remote_disconnected' })
+})
 
 test('T840 a shell that already ran there, one that is another Mac\'s, and one of this Mac are never refused', async () => {
     for (const kind of ['resume', 'hostOwned', 'local'] as const) {

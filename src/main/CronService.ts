@@ -1,7 +1,8 @@
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
-import { AGENT_STARTING_CODE, ControlApiError } from './ControlApiService'
+import { ControlApiError } from './ControlApiService'
+import { AGENT_STARTING_CODE } from './remoteResume'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
 import {
