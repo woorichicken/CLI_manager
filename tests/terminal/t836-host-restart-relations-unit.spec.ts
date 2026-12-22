@@ -291,6 +291,19 @@ test.describe('T836 review: chains, hands and time', () => {
         })
     }
 
+    test('a workspace goes with a bot and another session in it: the bot keeps what hung under it', () => {
+        const w = world('host', ['top', 'bot', 'kid', 'other', 'leaf'], [])
+        w.pairs.noteBotSession('bot', 'bot:scout', w.present(), 5)
+        w.pairs.add('top', 'other', 1)
+        w.pairs.add('other', 'leaf', 2)
+        w.pairs.add('bot', 'kid', 3)
+        const left = new Set(['top', 'kid', 'leaf'])
+        w.pairs.forget('other', { present: left })
+        w.pairs.forget('bot', { present: left })
+        expect(w.shown()).toEqual(['top>leaf@2'])
+        expect(w.pairs.parkedFor('bot:scout').map((p) => p.to)).toEqual(['kid'])
+    })
+
     test('the bot comes back as another session: its children go there, and the old one does not take them back', async () => {
         const w = world('host', ['k1', 'k2'], [])
         await w.look([w.pty('bot')])

@@ -361,6 +361,7 @@ export class SessionRelations {
         const next: SessionRelation[] = []
         for (const relation of relations) {
             if (relation.from in away || relation.to in away) {
+                if (![relation.from, relation.to].every((id) => id in still || present.has(id))) continue
                 if (next.some((r) => samePair(r, relation.from, relation.to))) continue
                 if (!relation.dismissed && wouldMakeLoopAmong(next.filter((r) => !r.dismissed), relation.from, relation.to, isHere)) continue
             }
@@ -450,7 +451,8 @@ export class SessionRelations {
 
     /** Stores what `everything` read back: the pairs of sessions that are here, with the stand-ins, and those that wait. */
     private settle(state: Everything, isHere: (id: string) => boolean): void {
-        const live = state.relations.filter((r) => isHere(r.from) && isHere(r.to))
+        // a session that is gone from the list but not closed yet (its workspace went) keeps its pairs until it is
+        const live = state.relations.filter((r) => !(r.from in state.away) && !(r.to in state.away))
         const next = [...live, ...standInsFor(state, isHere)]
         if (JSON.stringify(next) !== JSON.stringify(this.all())) this.save(next)
         const pairs = state.relations.filter((r) => (r.from in state.away || r.to in state.away) && [r.from, r.to].every((id) => id in state.away || isHere(id)))
