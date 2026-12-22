@@ -1,21 +1,28 @@
 import { createHash, randomBytes } from 'crypto'
-import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
+import { closeSync, constants as fsConstants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, isAbsolute, join, relative, sep } from 'path'
 import {
-    BOT_COMMAND_MAX,
+    BOT_COMMAND_RULE,
     BOT_CONFIG_FILE,
     BOT_DEFAULT_COMMAND,
     BOT_MEMORY_FILE,
     BOT_SESSION_FILE,
     BOT_SOUL_FILE,
     BOT_SOUL_MAX,
+    BOT_TEXT_SHOWN_MAX,
     botCommandProgram,
     isBotsFolder,
     isBotCommand,
     isBotName,
-    type BotSessionRecord
+    type BotCommandFixed,
+    type BotDetails,
+    type BotSessionRecord,
+    type BotTextFile,
+    type BotTextFixed
 } from '../shared/bots'
+import { botTextRevision, shownBotLines } from './botText'
+import { maskSecretLines } from './maskSecrets'
 
 const PRIVATE_DIR_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
@@ -344,7 +351,7 @@ export function createBotHome(
             return {
                 ok: false,
                 code: 'bad_request',
-                message: `command must be one program and plain arguments (letters, digits, _ . / ~ @ % + = : , -), at most ${BOT_COMMAND_MAX} characters — no ; && || | $( ) backticks > < quotes or a leading NAME=value.`
+                message: BOT_COMMAND_RULE
             }
         }
         command = input.command.trim()
@@ -478,5 +485,104 @@ export function writeBotSession(home: string, record: BotSessionRecord): void {
         renameSync(temp, file)
     } finally {
         rmSync(temp, { force: true })
+    }
+}
+
+/** A UTF-8 character is at most this many bytes: reading this many per shown character can only cut the end. */
+const UTF8_MAX_BYTES = 4
+export const BOT_TEXT_READ_MAX = BOT_TEXT_SHOWN_MAX * UTF8_MAX_BYTES
+
+/** A plain file's first `BOT_TEXT_READ_MAX` bytes through one descriptor that never follows a link; null otherwise. */
+export function readPlainStart(path: string): { bytes: Buffer; cut: boolean } | null {
+    let fd: number
+    try {
+        fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+    } catch {
+        return null
+    }
+    try {
+        const stat = fstatSync(fd)
+        if (!stat.isFile()) return null
+        const buffer = Buffer.alloc(Math.min(stat.size, BOT_TEXT_READ_MAX))
+        const read = readSync(fd, buffer, 0, buffer.length, 0)
+        return { bytes: buffer.subarray(0, read), cut: stat.size > read }
+    } catch {
+        return null
+    } finally {
+        closeSync(fd)
+    }
+}
+
+export interface EditableText {
+    /** The file as it is. */
+    raw: string
+    /** The same with `\n` line ends, as a text box holds it. */
+    text: string
+    eol: '\n' | '\r\n'
+}
+
+/** A file's text when a text box can hold it and give it back byte for byte, or why not. */
+export function editableText(start: { bytes: Buffer; cut: boolean }): EditableText | { fixed: BotTextFixed } {
+    if (start.cut) return { fixed: 'too_long' }
+    const raw = start.bytes.toString('utf-8')
+    if (!Buffer.from(raw, 'utf-8').equals(start.bytes) || raw.includes('\0')) return { fixed: 'not_text' }
+    const text = raw.replace(/\r\n/g, '\n')
+    if (text.includes('\r')) return { fixed: 'line_ends' }
+    if (text === raw) return { raw, text, eol: '\n' }
+    return text.replace(/\n/g, '\r\n') === raw ? { raw, text, eol: '\r\n' } : { fixed: 'line_ends' }
+}
+
+/**
+ * A home file as the bot screen shows it: a plain file only (a link is not followed), secrets masked line by line (the
+ * screen is read from other Macs too) — masked before it is cut, so a secret across the cut shows no piece of it —
+ * then the first BOT_TEXT_SHOWN_MAX characters. With its version when it can be edited there (all of it is shown).
+ * Null when missing or not plain.
+ */
+export function readBotText(home: string, file: string): BotTextFile | null {
+    const start = readPlainStart(join(home, file))
+    if (!start) return null
+    const editable = editableText(start)
+    const lines = ('fixed' in editable ? start.bytes.toString('utf-8') : editable.text).split('\n')
+    // the read stopped inside a line: that piece is left out, it could be half a secret
+    if (start.cut && lines.length > 1) lines.pop()
+    const chars = Array.from(shownBotLines(lines).lines.join('\n'))
+    const truncated = start.cut || chars.length > BOT_TEXT_SHOWN_MAX
+    const text = chars.slice(0, BOT_TEXT_SHOWN_MAX).join('')
+    if (truncated) return { text, truncated, fixed: 'too_long' }
+    if ('fixed' in editable) return { text, truncated, fixed: editable.fixed }
+    return { text, truncated, revision: botTextRevision(editable.raw) }
+}
+
+/** bot.json as an edit of its command needs it: its text (null: no file) and object, or why it is left alone. */
+export function readBotConfig(home: string): { raw: string | null; config: Record<string, unknown> } | { fixed: BotCommandFixed } {
+    const path = join(home, BOT_CONFIG_FILE)
+    if (!entryExists(path)) return { raw: null, config: {} }
+    const start = readPlainStart(path)
+    if (!start || start.cut) return { fixed: 'bad_config' }
+    const raw = start.bytes.toString('utf-8')
+    try {
+        const config = JSON.parse(raw) as unknown
+        if (!config || typeof config !== 'object' || Array.isArray(config)) return { fixed: 'bad_config' }
+        const command = (config as { command?: unknown }).command
+        if (typeof command === 'string' && maskSecretLines([command]).masked > 0) return { fixed: 'hidden' }
+        return { raw, config: config as Record<string, unknown> }
+    } catch {
+        return { fixed: 'bad_config' }
+    }
+}
+
+/** What the bot screen shows of a bot's home beyond its row: the command a wake starts, SOUL.md and MEMORY.md. */
+export function readBotDetails(root: string, name: string): BotDetails {
+    const home = botHome(root, name)
+    const configured = readBotConfigCommand(home)
+    const config = readBotConfig(home)
+    return {
+        name,
+        home,
+        command: maskSecretLines([configured ?? BOT_DEFAULT_COMMAND]).lines[0],
+        commandFromConfig: configured !== undefined,
+        ...('fixed' in config ? { commandFixed: config.fixed } : { commandRevision: botTextRevision(config.raw) }),
+        soul: readBotText(home, BOT_SOUL_FILE),
+        memory: readBotText(home, BOT_MEMORY_FILE)
     }
 }

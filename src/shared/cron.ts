@@ -219,3 +219,58 @@ export function planTick(
     }
     return actions
 }
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const NUMBER = /^\d+$/
+const NUMBERS = /^\d+(?:,\d+)*$/
+const EVERY = /^\*\/(\d+)$/
+
+function twoDigits(value: string | number): string {
+    return String(value).padStart(2, '0')
+}
+
+/** A day-of-week field in words: `1-5` Weekdays, `0,6` Weekends, `1` Mondays, `1,4` Mondays and Thursdays, `2-4` Tuesday to Thursday. */
+function daysInWords(field: string): string | null {
+    const day = (value: string): string => DAY_NAMES[Number(value) % 7]
+    if (field === '1-5') return 'Weekdays'
+    const range = /^(\d)-(\d)$/.exec(field)
+    if (range) return `${day(range[1])} to ${day(range[2])}`
+    if (!NUMBERS.test(field)) return null
+    const days = [...new Set(field.split(',').map((value) => Number(value) % 7))].sort((a, b) => a - b)
+    if (days.length === 2 && days[0] === 0 && days[1] === 6) return 'Weekends'
+    const names = days.map((value) => `${DAY_NAMES[value]}s`)
+    return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/**
+ * A schedule in plain words for a person (the bot screen's job list): `0 8 * * *` → «Every day at 08:00», `0 9 * * 1-5`
+ * → «Weekdays at 09:00», `*\/30 * * * *` → «Every 30 minutes». A shape it has no words for reads «Cron <expression>»;
+ * an expression parseCron refuses reads «Not a schedule: <why>».
+ */
+export function describeSchedule(expression: string): string {
+    const trimmed = expression.trim()
+    const parsed = parseCron(trimmed)
+    if (!parsed.ok) return `Not a schedule: ${parsed.message}`
+    const [minute, hour, dayOfMonth, month, dayOfWeek] = (ALIASES.get(trimmed) ?? trimmed).split(/\s+/)
+    const anyDay = dayOfMonth === '*' && month === '*' && dayOfWeek === '*'
+    const minuteStep = EVERY.exec(minute)
+    if (anyDay && hour === '*') {
+        if (minute === '*') return 'Every minute'
+        if (minuteStep) return Number(minuteStep[1]) === 1 ? 'Every minute' : `Every ${minuteStep[1]} minutes`
+        if (NUMBER.test(minute)) return Number(minute) === 0 ? 'Every hour' : `Every hour at :${twoDigits(minute)}`
+    }
+    const hourStep = EVERY.exec(hour)
+    if (anyDay && hourStep && NUMBER.test(minute)) return `Every ${hourStep[1]} hours at :${twoDigits(minute)}`
+    if (!NUMBER.test(minute) || !NUMBERS.test(hour) || month !== '*') return `Cron ${trimmed}`
+    const times = hour.split(',').map((value) => `${twoDigits(value)}:${twoDigits(minute)}`).join(', ')
+    if (dayOfMonth === '*' && dayOfWeek === '*') return `Every day at ${times}`
+    if (dayOfMonth === '*') {
+        const days = daysInWords(dayOfWeek)
+        return days ? `${days} at ${times}` : `Cron ${trimmed}`
+    }
+    if (dayOfWeek === '*' && NUMBERS.test(dayOfMonth)) {
+        const days = dayOfMonth.split(',')
+        return `${days.length === 1 ? 'Day' : 'Days'} ${days.join(', ')} of every month at ${times}`
+    }
+    return `Cron ${trimmed}`
+}

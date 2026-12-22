@@ -45,6 +45,7 @@ import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { NoticesPage } from './components/Notices/NoticesPage'
+import { BotsPage } from './components/Bots/BotsPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { FirstRun, type WizardResult } from './components/Onboarding'
@@ -80,7 +81,7 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { browserTabLabel } from '../../shared/browser'
 import { appendDraft } from './components/ChatView/draftStore'
@@ -2776,6 +2777,17 @@ function App() {
                             />
                         ) : tab.pluginId === NOTICES_TAB_ID ? (
                             <NoticesPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={sortedWorkspaces}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
+                                onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === BOTS_TAB_ID ? (
+                            <BotsPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
                                 workspaces={sortedWorkspaces}

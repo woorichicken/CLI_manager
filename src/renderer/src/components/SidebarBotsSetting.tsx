@@ -44,7 +44,7 @@ export function SidebarBotsSetting({ settings, setSettings }: SidebarBotsSetting
                     <p className="text-xs text-gray-500">Removed from the sidebar:</p>
                     {hidden.map((name) => (
                         <div key={name} className="flex items-center justify-between text-xs text-gray-300" data-hidden-bot={name}>
-                            <span className="truncate">{name}</span>
+                            <span className="truncate" title={name}>{name.includes('/') ? `${name.slice(name.indexOf('/') + 1)} (on another Mac)` : name}</span>
                             <button
                                 type="button"
                                 data-hidden-bot-show={name}

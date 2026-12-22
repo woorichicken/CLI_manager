@@ -1,3 +1,4 @@
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
@@ -13,8 +14,8 @@ import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPush
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotView } from '../shared/bots'
-import type { RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
+import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
+import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
@@ -71,6 +72,13 @@ const api = {
         const handler = (_: unknown, enabled: boolean): void => callback(enabled === true)
         ipcRenderer.on('sessions-from-other-macs-changed', handler)
         return () => ipcRenderer.removeListener('sessions-from-other-macs-changed', handler)
+    },
+    getBotWebhooks: () => ipcRenderer.invoke('bot-webhooks-get'),
+    changeBotWebhooks: (change: import('../shared/botWebhooks').BotWebhookChange) => ipcRenderer.invoke('bot-webhooks-change', change),
+    onBotWebhooksChanged: (callback: () => void) => {
+        const handler = () => callback()
+        ipcRenderer.on('bot-webhooks-changed', handler)
+        return () => ipcRenderer.removeListener('bot-webhooks-changed', handler)
     },
     // Settings › Agents «Claude account on this Mac» (decision 0021): a name only, saved through these calls.
     getLocalClaudeAccount: (): Promise<LocalClaudeAccountView> => ipcRenderer.invoke('local-claude-account-get'),
@@ -551,6 +559,18 @@ const api = {
     clearSessionBot: (sessionId: string): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('set-session-bot', sessionId, null),
     listRemoteBots: (): Promise<RemoteBotHost[]> => ipcRenderer.invoke('list-remote-bots'),
+    remoteBotDetails: (hostId: string, name: string): Promise<RemoteBotDetails> => ipcRenderer.invoke('remote-bot-details', hostId, name),
+    remoteBotMemory: (hostId: string, name: string): Promise<{ memory: BotMemoryView | null; problem: string | null }> => ipcRenderer.invoke('remote-bot-memory', hostId, name),
+    wakeRemoteBot: (hostId: string, name: string, prompt: string): Promise<RemoteBotActionResult> => ipcRenderer.invoke('wake-remote-bot', hostId, name, prompt),
+    undoRemoteBotMemoryTidy: (hostId: string, name: string): Promise<RemoteBotActionResult> => ipcRenderer.invoke('undo-remote-bot-memory-tidy', hostId, name),
+    remoteBotCron: (hostId: string, cronId: string, action: 'run' | 'pause' | 'resume'): Promise<RemoteBotActionResult> => ipcRenderer.invoke('remote-bot-cron', hostId, cronId, action),
+    saveBotText: (name: string, file: BotTextName, text: string, revision: string): Promise<BotSaveResult> => ipcRenderer.invoke('save-bot-text', name, file, text, revision),
+    saveBotCommand: (name: string, command: string, revision: string): Promise<BotSaveResult> => ipcRenderer.invoke('save-bot-command', name, command, revision),
+    saveRemoteBotText: (hostId: string, name: string, file: BotTextName, text: string, revision: string): Promise<BotSaveResult> =>
+        ipcRenderer.invoke('save-remote-bot-text', hostId, name, file, text, revision),
+    saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string): Promise<BotSaveResult> =>
+        ipcRenderer.invoke('save-remote-bot-command', hostId, name, command, revision),
+    botDetails: (name: string): Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }> => ipcRenderer.invoke('bot-details', name),
     openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
     listRemoteBotItems: (hostId: string, name: string): Promise<RemoteBotItems> => ipcRenderer.invoke('list-remote-bot-items', hostId, name),
     answerRemoteBotItem: (hostId: string, name: string, checklistId: string, itemId: string, text: string, askId?: string | null): Promise<RemoteBotAnswerResult> =>

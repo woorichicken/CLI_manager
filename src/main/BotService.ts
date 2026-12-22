@@ -1,9 +1,10 @@
-import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotDetails, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
-import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
+import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotDetails, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
+import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
 import type { TidyRunState } from './CronService'
@@ -26,6 +27,7 @@ export interface BotSessionInfo {
 
 /** What a wake's typing goes by: the input box must be empty, and (stillWanted) the request still current. */
 export interface BotTypeGuard {
+    requireForeground?: boolean
     stillWanted?: () => boolean
 }
 
@@ -257,6 +259,26 @@ export class BotService {
         }
     }
 
+    /** The bot screen's read of the home: the command a wake starts, SOUL.md and MEMORY.md (masked, cut). */
+    details(name: unknown): BotDetails {
+        return readBotDetails(this.deps.root(), this.requireBot(name))
+    }
+
+    /** A person's edit of SOUL.md or MEMORY.md on the bot screen (src/main/botEdit.ts), on the lane its tidy-ups take. */
+    async saveText(name: unknown, file: unknown, input: { text: unknown; revision: unknown }): Promise<BotDetails> {
+        const bot = this.requireBot(name)
+        if (!isBotTextName(file)) throw new ControlApiError(404, 'unknown_file', 'The files edited here are memory (MEMORY.md) and soul (SOUL.md).')
+        await this.onLane(`${bot}#memory`, async () => saveBotText(botHome(this.deps.root(), bot), file, input))
+        return this.details(bot)
+    }
+
+    /** The command a wake starts, in bot.json — used from the next session the bot opens. */
+    async saveCommand(name: unknown, input: { command: unknown; revision: unknown }): Promise<BotDetails> {
+        const bot = this.requireBot(name)
+        await this.onLane(`${bot}#memory`, async () => saveBotCommand(botHome(this.deps.root(), bot), input))
+        return this.details(bot)
+    }
+
     /** MEMORY.md's size and its last tidy-up. */
     memory(name: unknown): BotMemoryView {
         const bot = this.requireBot(name)
@@ -424,7 +446,7 @@ export class BotService {
             if (guard.stillWanted && !guard.stillWanted()) {
                 throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before its turn came.')
             }
-            return this.wakeNow(bot, prompt.trim(), why, origin, guard, WAKE_RECHECKS)
+            return this.wakeNow(bot, prompt.trim(), why, origin, why === 'webhook' ? { ...guard, requireForeground: true } : guard, WAKE_RECHECKS)
         })
     }
 

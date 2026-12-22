@@ -16,6 +16,20 @@ export function isBotName(value: unknown): value is string {
     return typeof value === 'string' && BOT_NAME_PATTERN.test(value) && !RESERVED_BOT_NAMES.has(value)
 }
 
+/** A Remote hosts entry's id (a UUID, or a test's short name) — the part before the slash of a hidden remote bot. */
+const HOST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+/**
+ * An entry of Settings `hiddenBots`: a bot of this Mac by name, or one on another Mac by `<host id>/<name>` (the
+ * sidebar's remote row key, remoteBotKey) — the same name can live on both, and hiding one leaves the other.
+ */
+export function isHiddenBotEntry(value: unknown): value is string {
+    if (isBotName(value)) return true
+    if (typeof value !== 'string') return false
+    const slash = value.indexOf('/')
+    return slash > 0 && HOST_ID_PATTERN.test(value.slice(0, slash)) && isBotName(value.slice(slash + 1))
+}
+
 /** The six states of a checklist item, the same words as Orca's bot items. */
 export const ITEM_STATES = ['planned', 'working', 'waiting', 'needs_you', 'done', 'canceled'] as const
 export type ItemState = (typeof ITEM_STATES)[number]
@@ -101,7 +115,72 @@ export const BOT_CONFIG_FILE = 'bot.json'
 /** The bot's last conversation, kept with the bot (the machine it lives on), not in the app's store. */
 export const BOT_SESSION_FILE = '.climanager/session.json'
 export const BOT_DEFAULT_COMMAND = 'claude'
+
+/** The bot screen shows SOUL.md and MEMORY.md up to this many characters (the rest is cut and says so). */
+export const BOT_TEXT_SHOWN_MAX = 32_000
+
+/** The home files the bot screen edits. */
+export type BotTextName = 'memory' | 'soul'
+export const BOT_TEXT_FILES: Readonly<Record<BotTextName, string>> = { memory: BOT_MEMORY_FILE, soul: BOT_SOUL_FILE }
+
+/** The mark of a line that hides a secret on the bot screen: `[REDACTED ` and an id made from the line. */
+export const BOT_LOCKED_MARK = /\[REDACTED [0-9a-f]{8}\]/
+
+/** The locked lines of a shown text, sorted: an edit may move them, not change, remove or double them. */
+export function botLockedLines(text: string): string[] {
+    return text.split('\n').filter((line) => BOT_LOCKED_MARK.test(line)).sort()
+}
+
+export function keepsLockedLines(shown: string, edited: string): boolean {
+    const before = botLockedLines(shown)
+    const after = botLockedLines(edited)
+    return before.length === after.length && before.every((line, i) => line === after[i])
+}
+
+/**
+ * Why a file is not edited on the bot screen: longer than it shows, not UTF-8 text, or line ends of more than one kind
+ * (a text box keeps one kind only).
+ */
+export type BotTextFixed = 'too_long' | 'not_text' | 'line_ends'
+
+/** A home file as the bot screen shows it: secrets masked (each hidden line locked), cut at BOT_TEXT_SHOWN_MAX. */
+export interface BotTextFile {
+    text: string
+    truncated: boolean
+    /** The file's version, given back with an edit of it. Absent when it cannot be edited here (`fixed` says why). */
+    revision?: string
+    fixed?: BotTextFixed
+}
+
+/** Refusals of an edit made on another version of the file, and of one that touched a hidden line. */
+export const BOT_FILE_CHANGED_CODE = 'bot_file_changed'
+export const BOT_HIDDEN_TEXT_CODE = 'hidden_text'
+
+export type BotSaveResult = { ok: true } | { ok: false; message: string; changed?: true }
+
+/** Why bot.json's command is not edited on the bot screen: it holds a secret, or bot.json is a link or no JSON object. */
+export type BotCommandFixed = 'hidden' | 'bad_config'
+
+/**
+ * What the bot screen (app tab `app:bots`) shows of a bot beyond its list row: what a wake starts and its two notes.
+ * Over the Control API as `GET /v1/bots/:name` (another Mac's bot screen reads it there). A file that is
+ * missing or not a plain file (a link) is null.
+ */
+export interface BotDetails {
+    name: string
+    home: string
+    /** What a wake starts in the home: bot.json's `command`, else BOT_DEFAULT_COMMAND. */
+    command: string
+    /** bot.json names the command (false: the default). */
+    commandFromConfig: boolean
+    /** bot.json's version, given back with a new command. Absent when it is not edited here (`commandFixed` says why). */
+    commandRevision?: string
+    commandFixed?: BotCommandFixed
+    soul: BotTextFile | null
+    memory: BotTextFile | null
+}
 export const BOT_COMMAND_MAX = 200
+export const BOT_COMMAND_RULE = `command must be one program and plain arguments (letters, digits, _ . / ~ @ % + = : , -), at most ${BOT_COMMAND_MAX} characters — no ; && || | $( ) backticks > < quotes or a leading NAME=value.`
 export const BOTS_FOLDER_MAX = 1000
 
 /** A Settings `botsFolder` the app can use: an absolute path, `~` or `~/…`, one line. Anything else is refused. */
@@ -283,7 +362,7 @@ export function itemAnsweredLine(n: number, title: string, answer: string): stri
  */
 export type BotWakeStatus = 'typed' | 'opened' | 'resumed'
 /** Who woke it: another session or client over the Control API, an Autocron job, an answered item. */
-export type BotWakeWhy = 'api' | 'autocron' | 'answer'
+export type BotWakeWhy = 'api' | 'autocron' | 'answer' | 'webhook'
 
 export interface BotWakeResult {
     status: BotWakeStatus

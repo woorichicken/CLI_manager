@@ -4,7 +4,7 @@ import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown } from '../../../shared/types'
-import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
+import { BotMessageSquare, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
 import { v4 as uuidv4 } from 'uuid'
@@ -12,6 +12,7 @@ import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { BotWebhookSettings } from './Bots/BotWebhookSettings'
 import { BotsFolderSetting } from './BotsFolderSetting'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
@@ -381,6 +382,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                 { id: 'chat', label: 'Chat', icon: <MessageSquare size={16} /> },
                 { id: 'templates', label: 'Templates', icon: <Play size={16} /> },
                 { id: 'agents', label: 'Agents', icon: <Bot size={16} /> },
+                { id: 'bots', label: 'Bots', icon: <BotMessageSquare size={16} /> },
             ],
         },
         {
@@ -1614,6 +1616,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         </div>
                                 </div>
                             )}
+
+                            {activeCategory === 'bots' && <BotWebhookSettings />}
 
                             {activeCategory === 'plugins' && (
                                 <PluginSettings

@@ -16,12 +16,12 @@ import { HostSessions, type HostSessionsHost } from '../../src/main/HostSessions
 import type { PtyDaemonTerminalInfo } from '../../src/main/ptyDaemon/protocol'
 
 /**
- * T770 — decision 0030 (2026-12-21): each Mac keeps the last session list of each Remote host that runs CLI Manager,
+ * T803 — decision 0030 (2026-12-21): each Mac keeps the last session list of each Remote host that runs CLI Manager,
  * and a host that does not answer is shown as of its last answer. No Electron: the host's Control API is a function,
  * the copy goes to a temp folder. Fails on the code before 0030: the modules do not exist.
  */
 
-const KEY = ['sk', 'ant', 'api03', 'T770abcdefghijklmnopqrstuvwxyz0123456789'].join('-')
+const KEY = ['sk', 'ant', 'api03', 'T803abcdefghijklmnopqrstuvwxyz0123456789'].join('-')
 
 const catalogRow = (id: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     id,
@@ -43,10 +43,10 @@ const catalogRow = (id: string, extra: Record<string, unknown> = {}): Record<str
 const HOST: HostSessionsHost = { target: 'mini', hostId: 'h-mini', name: 'Mac mini' }
 
 function tempDir(): string {
-    return fs.mkdtempSync(path.join(os.tmpdir(), 't770-'))
+    return fs.mkdtempSync(path.join(os.tmpdir(), 't803-'))
 }
 
-test.describe('T770 host catalog rows', () => {
+test.describe('T803 host catalog rows', () => {
     test('the catalog view and an older host’s full records read the same; other Macs’ rows and bad ids are dropped', () => {
         const rows = readHostCatalogRows([
             catalogRow('aaaa1111', { lastLine: `export TOKEN=${KEY}`, lastOutputAt: 1234, sessionFolder: 'Work', from: 'MacBook' }),
@@ -105,7 +105,7 @@ test.describe('T770 host catalog rows', () => {
     })
 })
 
-test.describe('T770 HostCatalog', () => {
+test.describe('T803 HostCatalog', () => {
     function make(options: { dir?: string; visible?: boolean; here?: Array<string | { id: string; remote: { host: string; via?: string } }>; hosts?: HostSessionsHost[] } = {}) {
         const dir = options.dir ?? path.join(tempDir(), 'host-catalog')
         const calls: string[] = []
@@ -217,7 +217,7 @@ test.describe('T770 HostCatalog', () => {
     })
 })
 
-test.describe('T770 review fixes', () => {
+test.describe('T803 review fixes', () => {
     test('only sessions in the host\'s daemon are greyed and refused; an ssh + tmux one to the same Mac is not', async () => {
         const dir = path.join(tempDir(), 'host-catalog')
         let now = 1_000_000
@@ -289,7 +289,7 @@ test.describe('T770 review fixes', () => {
     })
 })
 
-test.describe('T770 HostSessions tells how its look went', () => {
+test.describe('T803 HostSessions tells how its look went', () => {
     test('ok · down (threw) · unsupported (null)', async () => {
         const looks: string[] = []
         let list: () => Promise<PtyDaemonTerminalInfo[] | null> = async () => []
