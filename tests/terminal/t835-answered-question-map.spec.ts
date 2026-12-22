@@ -72,8 +72,6 @@ test('T835 a question that was answered leaves no yellow while Claude works on',
     const pill = page.locator(`[data-map-node="${AGENT}"]`)
     await pill.waitFor({ timeout: 15_000 })
     await page.waitForTimeout(1500)
-    await pill.hover()
-    await page.waitForTimeout(700)
     await shot(page, 'a594e663-map')
     expect.soft(await pill.getAttribute('data-map-state')).toBe('working')
     await expect.soft(page.locator(`[data-session-item="${AGENT}"] [data-session-status]`)).toHaveAttribute('data-session-status', 'working')

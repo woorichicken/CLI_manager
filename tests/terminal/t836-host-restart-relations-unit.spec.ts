@@ -13,7 +13,8 @@ import type { SessionRelation, TerminalSession, Workspace } from '../../src/shar
 
 type Mode = 'host' | 'foreign'
 
-function world(mode: Mode, local: string[], relations: SessionRelation[]) {
+/** `waits: false` leaves the drop to `forget` alone, as 1.58.0 did. */
+function world(mode: Mode, local: string[], relations: SessionRelation[], waits = true) {
     const data: Record<string, unknown> = {
         workspaces: [{ id: 'w', name: 'w', path: '/', sessions: local.map((id) => ({ id, name: id, cwd: '/', type: 'regular' })) }],
         [SESSION_RELATIONS_KEY]: relations,
@@ -32,8 +33,7 @@ function world(mode: Mode, local: string[], relations: SessionRelation[]) {
             pairs.forget(id, { present: present() })
         },
         relateOpener: (opener: string, id: string) => { pairs.recordOpenedElsewhere(opener, id, data.workspaces as Workspace[], 9999) },
-        setRelationsAside: (id: string) => pairs.setAside(id, present()),
-        bringRelationsBack: () => pairs.bringBack(present())
+        ...(waits ? { setRelationsAside: (id: string) => pairs.setAside(id, present()), bringRelationsBack: () => pairs.bringBack(present()) } : {})
     }
     const show = (id: string, extra: Partial<TerminalSession>): void => setSessions([...sessions(), { id, name: id, cwd: '/', type: 'regular', ...extra }])
     const make = () => mode === 'host'
@@ -46,7 +46,7 @@ function world(mode: Mode, local: string[], relations: SessionRelation[]) {
         meta: { name: id, ...(mode === 'foreign' ? { from: 'Mini' } : {}), ...(openedBy ? { openedBy: { id: openedBy, name: openedBy } } : {}) }
     } as PtyDaemonTerminalInfo)
     return {
-        pairs, pty,
+        pairs, pty, present,
         look: async (next: PtyDaemonTerminalInfo[] | null) => { live = next; await looker.tick() },
         restartApp: () => { looker = make(); pairs.prune(present()) },
         shown: () => pairs.list().map((r) => `${r.from}>${r.to}@${r.at}`).sort(),
@@ -126,3 +126,56 @@ for (const mode of ['host', 'foreign'] as const) {
         })
     })
 }
+
+/**
+ * The person's case (2026-12-22): six MacBook sessions put by hand under the Mini's bot `cli` ended under the bot's own
+ * parent, and the children of three bots with nothing above became roots, each time the bot left the list.
+ */
+test.describe('T836 a bot of another Mac leaves the list and comes back under the same id', () => {
+    const KIDS = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6']
+    const KEY = 'h-mini/cli'
+
+    /** Five times away and back; `noted`: this Mac has read that the session is the bot's (RemoteBots). */
+    async function fiveTimes(options: { boss: boolean; noted: boolean; waits: boolean }): Promise<{ away: string[][]; back: string[][]; first: string[] }> {
+        const w = world('host', [...(options.boss ? ['hq'] : []), ...KIDS], [], options.waits)
+        const note = (): void => { if (options.noted) w.pairs.noteBotSession('bot', KEY, w.present(), 50) }
+        await w.look([w.pty('bot')])
+        note()
+        if (options.boss) w.pairs.add('hq', 'bot', 10)
+        KIDS.forEach((id, i) => w.pairs.add('bot', id, 100 + i))
+        const first = w.shown()
+        const away: string[][] = []
+        const back: string[][] = []
+        for (let i = 0; i < 5; i++) {
+            await w.look([])
+            away.push(w.shown())
+            await w.look([w.pty('bot')])
+            note()
+            await w.look([w.pty('bot')])
+            back.push(w.shown())
+        }
+        return { away, back, first }
+    }
+
+    for (const boss of [true, false]) for (const noted of [true, false]) {
+        test(`${boss ? 'with a session above it' : 'with nothing above it'}, ${noted ? 'known as a bot' : 'not yet known as a bot'}: its children are under it again, five times over`, async () => {
+            const { back, first } = await fiveTimes({ boss, noted, waits: true })
+            expect(first).toHaveLength(boss ? 7 : 6)
+            for (const shown of back) expect(shown).toEqual(first)
+        })
+    }
+
+    test('known as a bot, its children never hang under what is above it, not even while it is away', async () => {
+        const { away } = await fiveTimes({ boss: true, noted: true, waits: true })
+        for (const shown of away) expect(shown).toEqual([])
+    })
+
+    test('what 1.58.0 did: the bot\'s own place above was lost, and unknown as a bot its children stayed one up', async () => {
+        const known = await fiveTimes({ boss: true, noted: true, waits: false })
+        expect(known.back[0]).toEqual(known.first.filter((p) => !p.startsWith('hq>')))
+        const unknown = await fiveTimes({ boss: true, noted: false, waits: false })
+        expect(unknown.back[4]).toEqual(KIDS.map((id, i) => `hq>${id}@${100 + i}`))
+        const rootless = await fiveTimes({ boss: false, noted: false, waits: false })
+        expect(rootless.back[4]).toEqual([])
+    })
+})
