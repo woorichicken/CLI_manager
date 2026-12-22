@@ -14,6 +14,7 @@ import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, la
  *    bot (config.json · the sidebar row's mark), and its first message is the preamble + the prompt
  *    (read from the transcript the mock wrote).
  * 3. Run again: typed into the same session — no second session.
+ *    Then once more with `expect`: the same session takes it (T756 has the refusals).
  * 4. A question on screen (`ASK`, woken over the API): the next run is recorded failed, with the reason.
  * 5. The session closed: its conversation is in the bot's `.climanager/session.json`; a wake resumes it
  *    (`ARGS: --resume <id>`).
@@ -137,6 +138,15 @@ test.describe('T618 bot wake', () => {
         await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[2]: hello bot')
         expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).length).toBe(1)
         expect(sessionsIn(c.userDataDir).length).toBe(sessionCount)
+
+        // 3b. run with `expect` (T756): the prompt drawn in the agent's real box is recognised and submitted once
+        const cron = (await api('GET', `/v1/crons/${job.json.cron.id}`)).json.cron
+        const lead = (await api('GET', `/v1/sessions/${sessionId}`)).json
+        const conditional = await api('POST', `/v1/crons/${cron.id}/run`, {
+            expect: { updatedAt: cron.updatedAt, bot: BOT, lastRunId: again.json.run.id, sessionId, controlledBy: lead.controlledBy, connectedAt: lead.connectedAt }
+        })
+        expect(conditional.json).toMatchObject({ run: { status: 'started', sessionId } })
+        await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[3]: hello bot')
 
         // 4. a question on screen: the next run is failed, with why
         const ask = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'ASK' })

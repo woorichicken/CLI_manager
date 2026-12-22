@@ -25,7 +25,7 @@ function fixture() {
     const closed: string[] = []
     const notifications: Array<[string, string]> = []
     const state = {
-        exited: false, apiOn: true, flushes: 0, terminal: true, question: false, draft: '',
+        exited: false, apiOn: true, flushes: 0, terminal: true, question: false, draft: '', boxDrawn: false,
         remoteRefusal: null as string | null, beforeWrite: () => {}, afterWrite: () => {}
     }
     class FakeBots extends BotService {
@@ -48,6 +48,7 @@ function fixture() {
             return sent.submitted !== false
         }
     })
+    const box = () => state.draft || state.boxDrawn ? { typed: state.draft } : null
     const service = new ControlApiService({
         store, bots: () => bots, hookStatus: () => null, remoteInputRefusal: () => state.remoteRefusal,
         terminals: {
@@ -60,7 +61,7 @@ function fixture() {
         mirror: {
             attach: () => {}, hasExited: () => state.exited,
             flush: async () => { if (++state.flushes === 3) state.beforeWrite() },
-            inputBox: () => state.draft ? { typed: state.draft } : null, lastOutputAt: () => 0, lastScreenChangeAt: () => 0, showsIdleInputBox: () => true,
+            inputBox: box, codexInput: box, bracketedPaste: () => true, lastOutputAt: () => 0, lastScreenChangeAt: () => 0, showsIdleInputBox: () => true,
             showsBusy: () => false, showsAwaitingInput: () => state.question, isPartial: () => false
         }
     } as unknown as ControlApiDeps)
@@ -91,13 +92,13 @@ function fixture() {
         controlledBy: session.aiControl!.client, connectedAt: new Date(session.aiControl!.since).toISOString()
     }
     const server = new ControlApiServer({ service, crons, store, appVersion: 'test', homeDir: root })
-    const health = () => server['routes'].find(r => r.method === 'GET' && r.pattern.test('/v1/health'))!.handler({
-        params: {}, body: {}, query: new URLSearchParams(), client: 'tester', signal: new AbortController().signal
-    })
+    const context = (params: Record<string, string>, body: Record<string, unknown>) => {
+        const request = { params, body, query: new URLSearchParams(), client: 'tester', signal: new AbortController().signal, forwarded: false }
+        return request
+    }
+    const health = () => server['routes'].find(r => r.method === 'GET' && r.pattern.test('/v1/health'))!.handler(context({}, {}))
     const route = server['routes'].find(r => r.method === 'POST' && r.pattern.test(`/v1/crons/${id}/run`))!
-    const run = async (body: Record<string, unknown> = { expect: observed }, cron = id) => route.handler({
-        params: { cron }, body, query: new URLSearchParams(), client: 'tester', signal: new AbortController().signal
-    })
+    const run = async (body: Record<string, unknown> = { expect: observed }, cron = id) => route.handler(context({ cron }, body))
     const effects = () => ({ writes, opened, closed, notifications, runs: records.runs().filter(r => r.id !== last.id) })
     return {
         crons, records, observed, id, last, prompt, session, state, health, run, effects, service,
@@ -301,6 +302,86 @@ test('T756 a controller replacement before an Enter retry stops the retry and re
     expectTypedFailure(h, [h.prompt, '\r'])
     expect(h.session.aiControl?.client).toBe('replacement')
 })
+
+const edits: Record<string, (prompt: string) => string> = {
+    'words added at the end': prompt => `${prompt} with edits`,
+    'words added in front': prompt => `do not ${prompt}`,
+    'a letter removed': prompt => prompt.slice(0, -1),
+    'the text replaced': () => 'my own words',
+    'a paste added to the text': prompt => `${prompt} [Pasted text #1 +2 lines]`,
+    'the text replaced by a paste': () => '[Pasted text #1 +2 lines]'
+}
+
+for (const [name, edit] of Object.entries(edits)) {
+    test(`T756 a person's edit after typing (${name}) is kept and never submitted`, async () => {
+        const h = fixture()
+        const edited = edit(h.prompt)
+        h.state.afterWrite = () => { h.state.draft = h.effects().writes.at(-1)?.[1] === '\r' ? '' : edited }
+        await expect(h.run()).rejects.toMatchObject(typedConflict)
+        expectTypedFailure(h, [h.prompt])
+        expect(h.state.draft).toBe(edited)
+    })
+}
+
+test('T756 text a person cleared after typing is not reported as started', async () => {
+    const h = fixture()
+    h.state.boxDrawn = true
+    await expect(h.run()).rejects.toMatchObject(typedConflict)
+    expectTypedFailure(h, [h.prompt])
+})
+
+test('T756 an edit after a lost Enter stops the retry', async () => {
+    const h = fixture()
+    const edited = `${h.prompt} with edits`
+    h.state.afterWrite = () => {
+        h.state.draft = h.prompt
+        h.state.afterWrite = () => { h.state.draft = edited }
+    }
+    await expect(h.run()).rejects.toMatchObject(typedConflict)
+    expectTypedFailure(h, [h.prompt, '\r'])
+    expect(h.state.draft).toBe(edited)
+})
+
+test('T756 a known agent whose box cannot be read after typing gets no Enter', async () => {
+    const h = fixture()
+    h.session.cliToolName = 'claude'
+    h.state.boxDrawn = true
+    h.state.afterWrite = () => { h.state.boxDrawn = false }
+    await expect(h.run()).rejects.toMatchObject(typedConflict)
+    expectTypedFailure(h, [h.prompt])
+})
+
+test('T756 a slow agent that draws the prompt late still gets one Enter', async () => {
+    const h = fixture()
+    h.state.boxDrawn = true
+    h.state.afterWrite = () => {
+        setTimeout(() => { h.state.draft = h.prompt }, 600)
+        h.state.afterWrite = () => { h.state.draft = '' }
+    }
+    expect(await h.run()).toMatchObject({ run: { status: 'started' } })
+    expect(h.effects().writes).toEqual([[h.session.id, h.prompt], [h.session.id, '\r']])
+})
+
+const multiline = 'first line\nsecond 줄입니다\nthird line'
+const drawings: Record<string, { prompt: string; box: string; agent?: string }> = {
+    'wrapped inside a word': { prompt: 'continue the 작업입니다', box: 'conti nue the 작업 입니다' },
+    'folded by Claude': { prompt: multiline, box: '[Pasted text #3 +2 lines]' },
+    'one long line folded by Claude': { prompt: 'word '.repeat(300).trim(), box: '[Pasted text #1]' },
+    'folded by Codex': { prompt: multiline, box: `[Pasted Content ${[...multiline].length} chars]`, agent: 'codex' }
+}
+
+for (const [name, { prompt, box, agent }] of Object.entries(drawings)) {
+    test(`T756 an untouched prompt ${name} is submitted once`, async () => {
+        const h = fixture()
+        if (agent) h.session.cliToolName = agent
+        h.state.boxDrawn = true
+        const edited = h.crons.update(h.id, { prompt })
+        if (!edited.ok) throw new Error(edited.message)
+        h.state.afterWrite = () => { h.state.draft = h.effects().writes.length === 1 ? box : '' }
+        expect(await h.run({ expect: { ...h.observed, updatedAt: edited.cron.updatedAt } })).toMatchObject({ run: { status: 'started' } })
+        expect(h.effects().writes.map(([, text]) => text).slice(1)).toEqual(['\r'])
+    })
+}
 
 test('T756 input guards and the job lock survive refusals', async () => {
     const h = fixture()
