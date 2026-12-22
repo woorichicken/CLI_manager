@@ -686,7 +686,8 @@ export interface ControlApiStore {
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
-    private readonly releases = new Map<string, number>()
+    /** The input received for a session is typed only while its pass stands: a release, a close and a removal take it away. */
+    private readonly inputPasses = new Map<string, symbol>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
 
@@ -1398,8 +1399,9 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
-        const received = this.releases.get(sessionId)
-        const released = (): boolean => this.releases.get(sessionId) !== received
+        const pass = this.inputPasses.get(sessionId) ?? Symbol(sessionId)
+        this.inputPasses.set(sessionId, pass)
+        const released = (): boolean => this.inputPasses.get(sessionId) !== pass
         return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent))
     }
 
@@ -1414,7 +1416,10 @@ export class ControlApiService {
         let written = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
-            if (released()) throw disconnected({ written })
+            if (released()) {
+                this.requireSession(sessionId)
+                throw disconnected({ written })
+            }
         }
         this.requireSession(sessionId)
         stillAllowed()
@@ -2154,6 +2159,7 @@ export class ControlApiService {
             this.requireSession(handTo)
         }
         const handedOver = handTo !== undefined ? this.deps.relations.inherit(sessionId, handTo) : 0
+        this.inputPasses.delete(sessionId)
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
@@ -2919,7 +2925,7 @@ export class ControlApiService {
             const session = workspace.sessions?.find((s) => s.id === sessionId)
             if (!session?.aiControl) continue
             this.noteWorkInput(sessionId)
-            this.releases.set(sessionId, (this.releases.get(sessionId) ?? 0) + 1)
+            this.inputPasses.delete(sessionId)
             delete session.aiControl
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
@@ -2929,6 +2935,7 @@ export class ControlApiService {
     }
 
     forgetSession(sessionId: string): void {
+        this.inputPasses.delete(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)

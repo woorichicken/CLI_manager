@@ -795,6 +795,10 @@ whether or not it passed `controlledOnly` (a Chat message takes the same turn an
 call returns 409 `disconnected`. Another call that puts the AI mark back does not revive it. The body carries
 `written`: `false` when nothing was typed, `true` when part of the input was.
 
+Closing or removing the session stops them the same way, so nothing reaches a session opened later under the same id
+(sessions shown from another Mac keep theirs). The call then returns 409 `disconnected` when such a session is there,
+404 `not_found` when none is.
+
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
 **after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
 its Enter submits both. After `written: true`, read the screen before sending again.

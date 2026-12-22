@@ -14,9 +14,13 @@ interface FixtureOptions {
     entersToSubmit?: number
     /** Another caller's plain read puts the AI mark back right after the release. */
     reattach?: boolean
+    /** Instead of a release, the session goes: closed over the API, or removed in the window. */
+    goneBy?: 'close' | 'remove'
+    /** A session without the AI mark is opened under the same id right after. */
+    reopened?: boolean
 }
 
-function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { agent, entersToSubmit, reattach }: FixtureOptions = {}) {
+function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { agent, entersToSubmit, reattach, goneBy, reopened }: FixtureOptions = {}) {
     const data: Record<string, unknown> = {
         workspaces: [{ id: 'ws', name: 'test', sessions: [{ id: 'lead', cliToolName: agent, aiControl: { ...original } }] }]
     }
@@ -28,6 +32,8 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
     const attached: string[] = []
     const writes: string[] = []
     const controlledAtWrite: boolean[] = []
+    let opened = 'first'
+    const reached: string[] = []
     let ptyChecks = 0
     const enters = () => writes.filter(value => value === '\r').length
     const box = () => {
@@ -45,13 +51,17 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
             writeInput(_id: string, value: string) {
                 controlledAtWrite.push(!!mark())
                 writes.push(value)
+                reached.push(opened)
                 if (releaseAt === 'afterFirstWrite' && writes.length === 1) queueMicrotask(handBack)
                 if (releaseAt === 'afterFirstEnter' && value === '\r' && enters() === 1) queueMicrotask(handBack)
                 return true
-            }
+            },
+            killTerminal() {}
         },
+        relations: { forget() {} },
         mirror: {
             attach: (id: string) => attached.push(id),
+            detach() {},
             flush() { if (releaseAt === 'flush') release() },
             inputBox: box,
             opencodeInput: box,
@@ -67,7 +77,16 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
         broadcast() {}
     } as unknown as ControlApiDeps)
     const release = () => service.releaseSession('lead')
+    const leave = () => {
+        if (goneBy === 'close') service.closeSession('lead')
+        else service.forgetSession('lead')
+        const [workspace] = structuredClone(data.workspaces) as Workspace[]
+        workspace.sessions = reopened ? [{ id: 'lead', cliToolName: agent } as Workspace['sessions'][number]] : []
+        data.workspaces = [workspace]
+        opened = 'second'
+    }
     const handBack = () => {
+        if (goneBy) return leave()
         release()
         if (reattach) void service.readTurns('lead', { client: 'reader' })
     }
@@ -77,7 +96,7 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
         params: { id: 'lead' }, query: new URLSearchParams(), body,
         client: 'watcher', forwarded: false, signal: new AbortController().signal
     })
-    return { post, release, mark, attached, writes, controlledAtWrite, ptyChecks: () => ptyChecks }
+    return { post, release, leave, reached, mark, attached, writes, controlledAtWrite, ptyChecks: () => ptyChecks }
 }
 
 test('T760 controlledOnly input never reconnects or types into a released session', async () => {
@@ -234,3 +253,38 @@ test('T760 without a release two inputs keep their order and the lost Enter is p
     await retried.post({ text: 'resume' })
     expect(retried.writes).toEqual(['resume', '\r', '\r'])
 })
+
+for (const goneBy of ['close', 'remove'] as const) {
+    test(`T760 input to a session gone by ${goneBy} never reaches the next one with its id`, async () => {
+        for (const option of [{ controlledOnly: true }, {}]) {
+            const waiting = fixture(undefined, { goneBy, reopened: true })
+            const pending = waiting.post({ text: 'echo A', ...option }).catch(error => error)
+            waiting.leave()
+            expect(await pending).toMatchObject(stopped(false))
+            expect(waiting.writes).toEqual([])
+            await waiting.post({ text: 'fresh' })
+            expect(waiting.reached).toEqual(['second', 'second'])
+
+            const keys = fixture('afterFirstWrite', { goneBy, reopened: true })
+            expect(await keys.post({ keys: ['a', 'enter'], ...option }).catch(error => error)).toMatchObject(stopped(true))
+            expect([keys.writes, keys.reached]).toEqual([['a'], ['first']])
+        }
+    })
+
+    for (const agent of ['claude', 'opencode'] as const) {
+        test(`T760 no Enter follows into the next session with the id after ${goneBy} (${agent})`, async () => {
+            const [typed, entered] = [fixture('afterFirstWrite', { goneBy, reopened: true, agent, entersToSubmit: 2 }),
+                fixture('afterFirstEnter', { goneBy, reopened: true, agent, entersToSubmit: 2 })]
+            const results = await Promise.all([typed, entered].map(f => f.post({ text: 'resume', controlledOnly: true }).catch(error => error)))
+            expect(results).toMatchObject([stopped(true), stopped(true)])
+            expect([typed.writes, typed.reached]).toEqual([['resume'], ['first']])
+            expect([entered.writes, entered.reached]).toEqual([['resume', '\r'], ['first', 'first']])
+        })
+    }
+
+    test(`T760 a session gone by ${goneBy} with none after it answers not_found`, async () => {
+        const f = fixture('afterFirstWrite', { goneBy })
+        await expect(f.post({ keys: ['a', 'enter'], controlledOnly: true })).rejects.toMatchObject({ status: 404, code: 'not_found' })
+        expect(f.writes).toEqual(['a'])
+    })
+}
