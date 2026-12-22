@@ -40,7 +40,7 @@ function fixture() {
     const route = server['routes'].find(r => r.method === 'GET' && r.pattern.test('/v1/sessions/lead/turns'))!
     const get = async (query: string) => route.handler({
         params: { id: 'lead' }, query: new URLSearchParams(query), body: {},
-        client: 'watcher', signal: new AbortController().signal
+        client: 'watcher', forwarded: false, signal: new AbortController().signal
     })
     return { get, mark, limits, attached, release: () => service.releaseSession('lead') }
 }
