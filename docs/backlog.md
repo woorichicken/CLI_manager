@@ -53,12 +53,13 @@ Any session may append to `## Open` without running a curation skill.
 - 근거 — `~/briefs/feature-review-1222/report-b.md`(june).
 - 트리거 — 스레드에서 `/resume` 을 쓴 사람이 대화가 짧다고 하거나, 스레드에 그 스레드 것이 아닌 답이 보일 때. 방향: 관계에 갈라진 때의 대화 id 를 같이 적고, 지금 대화가 다르면 접지 않는다.
 
-### Browser 주소 칸 — 키보드로 Clear history 에 못 가고, 한글 조합 중 Enter 가 바로 제출된다 (2026-12-22 #465 검수)
+### Browser 주소 칸 — Clear history 키보드 접근 · 한글 조합 중 Enter · 늦은 추천 행 (2026-12-22 #465 검수)
 
 - 관찰 1 — 주소 칸에서 Tab 을 누르면 추천 목록이 닫히고 포커스가 body 로 간다. 목록 맨 아래 「Clear history」는 마우스로만 누를 수 있다(`components/Browser/BrowserPage.tsx` 주소 칸 `onBlur` 가 목록을 닫음, #465).
 - 관찰 2 — 한글을 조합하는 중에 Enter 를 누르면 조합이 끝나기를 기다리지 않고 주소가 제출된다. main 에도 있다. Chromium 에 CDP 로 조합을 넣어 확인했고, 실제 입력기로는 아직 안 눌러 봤다.
-- 근거 — june `~/briefs/feature-review-1222/report-a.md`.
-- 트리거 — 주소 칸을 다시 만지거나, 주소 칸에 한글을 치다 엉뚱한 곳으로 간다는 제보가 올 때. 방향: 목록 안으로 가는 포커스에서는 닫지 않기 · 폼 제출 전에 `isComposing` 확인(먼저 실제 입력기로 재현).
+- 관찰 3 — 글자를 바꾼 뒤 새 조회의 답을 기다리는 동안 이전 조회의 행이 남아 있어 ↓ 로 고를 수 있다(`components/Browser/AddressSuggestions.tsx` `useAddressSuggestions`, #465). 답을 늦춰 확인했고, 실제 타자에서 얼마나 자주 나는지는 재지 않았다.
+- 근거 — june `~/briefs/feature-review-1222/report-a.md` · `report-a2.md`.
+- 트리거 — 주소 칸을 다시 만지거나, 주소 칸에 한글을 치다 엉뚱한 곳으로 간다는 제보가 올 때. 방향: 목록 안으로 가는 포커스에서는 닫지 않기 · 폼 제출 전에 `isComposing` 확인(먼저 실제 입력기로 재현) · 지금 글자의 답이 아닌 행은 고르지 못하게.
 
 ### 시험 번호(T번호)가 겹쳐도 아무것도 막지 않는다 (2026-12-22 #453 머지 중 발견)
 
