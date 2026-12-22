@@ -24,6 +24,7 @@ export function SessionChatSlot({
     preferences,
     onSessionLink,
     onRenameSession,
+    onEndSession,
     isThread = false
 }: {
     sessionId: string
@@ -36,6 +37,8 @@ export function SessionChatSlot({
     onSessionLink?: (uri: string) => void
     /** a session renamed from the chat (a thread panel's name) */
     onRenameSession?: (sessionId: string, name: string) => Promise<boolean>
+    /** a thread ended from its panel */
+    onEndSession?: (sessionId: string) => void
     /** a reply thread: its chat starts no threads of its own (12bf830d) */
     isThread?: boolean
 }) {
@@ -68,6 +71,7 @@ export function SessionChatSlot({
             preferences={preferences}
             onSessionLink={onSessionLink}
             onRenameSession={onRenameSession}
+            onEndSession={onEndSession}
             isThread={isThread}
             onOpenSessionTerminal={(childId, command) => {
                 setSessionViewMode(childId, 'terminal')
