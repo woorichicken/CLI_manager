@@ -75,6 +75,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-thread-panel-actions button:hover { color: var(--chat-fg); background: var(--chat-soft); }
 .chat-thread-open-session { padding: 4px 5px; font-size: 0.72em; white-space: nowrap; }
 .chat-thread-panel-close { position: absolute; top: 8px; right: 8px; padding: 5px; }
+.chat-thread-panel-actions .chat-thread-panel-end:hover { color: #fca5a5; }
 .chat-thread-panel-status { grid-row: 2; grid-column: 1; display: flex; align-items: center; gap: 7px; color: var(--chat-dim); font-size: 0.76em; }
 /* first in the thread conversation's column (271a1e32): it scrolls with the replies */
 .chat-thread-quote { padding: 2px 0 12px; margin-bottom: 14px; border-bottom: 1px solid var(--chat-line); }

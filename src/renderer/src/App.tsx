@@ -3103,6 +3103,10 @@ function App() {
                                             preferences={settings.chat}
                                             onSessionLink={handleSessionLink}
                                             onRenameSession={renameSessionById}
+                                            onEndSession={(id) => {
+                                                const owner = sessionOwnerById.get(id)
+                                                if (owner) void handleRemoveSession(owner.workspace.id, id, false, 'recent')
+                                            }}
                                             isThread={replyThreadIds.has(session.id)}
                                         />
                                         <SessionMemo

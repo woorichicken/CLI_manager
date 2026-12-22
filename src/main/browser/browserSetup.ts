@@ -1,6 +1,7 @@
 import { app, ipcMain, session, webContents, type WebContents } from 'electron'
-import { BROWSER_PARTITION, isAllowedBrowserUrl, type BrowserOpener } from '../../shared/browser'
+import { BROWSER_PARTITION, BROWSER_SUGGESTIONS_MAX, isAllowedBrowserUrl, type BrowserOpener } from '../../shared/browser'
 import { BrowserError, BrowserService } from './BrowserService'
+import { BrowserVisits } from './BrowserVisits'
 import { cleanDomains, defaultBrowserRoot, listCookieSources, readChromiumCookies, readKeychainPassword } from './cookieImport'
 
 /** Tests point at a fake browser folder and key; in test mode without them nothing of the real browsers is read. */
@@ -19,6 +20,9 @@ function cookieKey(service: string, account: string): Promise<string> {
 
 /** Permissions a page in the Browser tab gets without asking: none that reach the camera, microphone, location or files. */
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
+
+/** Chromium's ERR_ABORTED: a download or a cancelled navigation, the page on screen stays. */
+const NAVIGATION_ABORTED = -3
 
 export interface BrowserSetupDeps {
     mainContents: () => WebContents | null
@@ -39,6 +43,8 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission))
 
+    const visits = new BrowserVisits(app.getPath('userData'))
+    app.on('before-quit', () => visits.flush())
     const service = new BrowserService({
         send: (channel, payload) => {
             const contents = deps.mainContents()
@@ -52,6 +58,19 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     })
 
     app.on('web-contents-created', (_event, contents) => {
+        // from its creation: a tab's guest is reported to BrowserService only at dom-ready, after its first navigation
+        const isBrowserPage = (): boolean => contents.getType() === 'webview' && contents.session === browserSession
+        let opened = false
+        contents.on('did-navigate', (_navigated, url, httpResponseCode) => {
+            opened = httpResponseCode < 400 && isBrowserPage()
+            if (opened) visits.note(url)
+        })
+        contents.on('did-fail-load', (_failed, errorCode, _description, _url, isMainFrame) => {
+            if (isMainFrame && errorCode !== NAVIGATION_ABORTED) opened = false
+        })
+        contents.on('page-title-updated', (_titled, title) => {
+            if (opened) visits.title(contents.getURL(), title)
+        })
         contents.on('will-attach-webview', (event, webPreferences, params) => {
             const host = deps.mainContents()
             if (contents !== host || params.partition !== BROWSER_PARTITION || !isAllowedBrowserUrl(params.src)) {
@@ -126,6 +145,11 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     })
     handle('browser-clear-cookies', async () => {
         await browserSession.clearStorageData()
+        return true
+    })
+    handle('browser-suggest', (query) => visits.suggest(String(query ?? ''), BROWSER_SUGGESTIONS_MAX))
+    handle('browser-clear-visits', () => {
+        visits.clear()
         return true
     })
     return service
