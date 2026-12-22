@@ -938,16 +938,16 @@ export class PtyDaemonClient {
                 process.kill(pid, 'SIGUSR1')
             } catch { /* gone meanwhile */ }
         }
-        const until = Date.now() + RECLAIM_WAIT_MS
-        while (Date.now() < until) {
+        for (let remaining = RECLAIM_WAIT_MS; remaining > 0; remaining -= CONNECT_RETRY_MS) {
             if (fs.existsSync(this.paths.socket)) return true
             if (!pidAlive(pid)) return false
             await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS))
         }
-        console.warn(`[pty-daemon] daemon ${pid} runs but did not listen again within ${RECLAIM_WAIT_MS}ms; ending it and its terminals`)
         // Its terminals' process groups, read now: SIGKILL ends the daemon without ending them, and a shell that
         // ignores the hangup would stay outside every app.
         const groups = childProcessGroups(pid)
+        if (fs.existsSync(this.paths.socket)) return true
+        console.warn(`[pty-daemon] daemon ${pid} runs but did not listen again within ${RECLAIM_WAIT_MS}ms; ending it and its terminals`)
         try {
             process.kill(pid, 'SIGTERM')
         } catch { /* gone */ }
