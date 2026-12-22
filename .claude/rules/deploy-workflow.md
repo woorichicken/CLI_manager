@@ -3,6 +3,9 @@
 Deployment runs only when the user explicitly asks for it — "배포", "deploy", "release too",
 "publish". A commit request alone never triggers it.
 
+One standing exception (the person, 2026-12-22): the nightly Autocron run «cli 새벽 릴리즈» (03:05, june) may release what is
+already on `main` without asking, after the full suite. Any other run or session still needs the words above.
+
 Everything below is scripted. Do not perform these steps by hand: the scripts carry preconditions
 and verifications that are easy to skip and expensive to miss.
 
