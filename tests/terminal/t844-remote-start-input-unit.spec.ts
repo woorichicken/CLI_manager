@@ -19,7 +19,7 @@ import type { TerminalSession, Workspace } from '../../src/shared/types'
 import { REPO_ROOT } from './helpers'
 
 /**
- * T840 — input for the agent while this app starts a session's shell again on another Mac: until the agent is seen there,
+ * T844 — input for the agent while this app starts a session's shell again on another Mac: until the agent is seen there,
  * the Control API, a Loop and Autocron are refused (409, nothing typed), and the agent's command still goes in. What the
  * person types goes in, and the command does not. Sessions with no command, of another Mac or of this one are never refused.
  *
@@ -191,7 +191,7 @@ function app(kind: Kind, own?: string) {
     const scope: Record<string, unknown> = {
         ...remoteResume,
         terminalManager: tm, terminalMirror: mirror, remoteSessions, store, sessionById, statSync: () => ({ size: 1 }), path, os, process,
-        RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't840-none') },
+        RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't844-none') },
         broadcast: () => {}, cliSessionTracker: new CLISessionTracker(), hostCatalog: { inputRefusal: () => null },
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
@@ -306,7 +306,7 @@ const commandTyped = (a: App, kind: Kind = 'resume') => expect.poll(() => a.type
 
 for (const way of ways) {
     for (const kind of ['resume', 'own'] as const) {
-        test(`T840 ${way.name} (${kind}): nothing for the agent reaches the shell before it is seen, and its command goes in`, async () => {
+        test(`T844 ${way.name} (${kind}): nothing for the agent reaches the shell before it is seen, and its command goes in`, async () => {
             const a = app(kind)
             await way.start(a)
             expect(a.typed()).toEqual([])
@@ -328,7 +328,7 @@ for (const way of ways) {
     }
 
     for (const mode of ['attach', 'bot'] as const) {
-        test(`T840 ${way.name}: ${mode === 'attach' ? 'a Loop job' : 'a bot job'} is refused too, by its minute and by hand`, async () => {
+        test(`T844 ${way.name}: ${mode === 'attach' ? 'a Loop job' : 'a bot job'} is refused too, by its minute and by hand`, async () => {
             const a = app('resume')
             await way.start(a)
             const run = await a.scheduled(mode)
@@ -343,7 +343,7 @@ for (const way of ways) {
         })
     }
 
-    test(`T840 ${way.name}: a program in front that is not the agent ends nothing`, async () => {
+    test(`T844 ${way.name}: a program in front that is not the agent ends nothing`, async () => {
         const a = app('resume')
         await way.start(a)
         await commandTyped(a)
@@ -354,7 +354,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual([RESUME])
     })
 
-    test(`T840 ${way.name}: a command that ended leaves a shell, and input goes there again`, async () => {
+    test(`T844 ${way.name}: a command that ended leaves a shell, and input goes there again`, async () => {
         const a = app('resume')
         a.mac.afterCommand = 'shell'
         await way.start(a)
@@ -364,7 +364,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual([RESUME, 'later'])
     })
 
-    test(`T840 ${way.name}: a program the profile opened is waited for, then nothing is typed and input goes in`, async () => {
+    test(`T844 ${way.name}: a program the profile opened is waited for, then nothing is typed and input goes in`, async () => {
         const a = app('resume')
         a.mac.front = 'busy'
         await way.start(a)
@@ -375,7 +375,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual(['later'])
     })
 
-    test(`T840 ${way.name}: the shell ending ends it`, async () => {
+    test(`T844 ${way.name}: the shell ending ends it`, async () => {
         const a = app('resume')
         await way.start(a)
         expect(await a.api(text('hello'))).toMatchObject(refused)
@@ -384,7 +384,7 @@ for (const way of ways) {
         expect((a.tm.inputMark(SESSION) as string).endsWith(' 0'), 'the same pty, nothing typed').toBe(true)
     })
 
-    test(`T840 ${way.name}: 20 seconds at most, also when the other Mac answers nothing`, async () => {
+    test(`T844 ${way.name}: 20 seconds at most, also when the other Mac answers nothing`, async () => {
         const a = app('resume')
         a.mac.front = 'silent'
         await way.start(a)
@@ -402,7 +402,7 @@ for (const way of ways) {
     })
 
     for (const kind of ['resume', 'own'] as const) {
-        test(`T840 ${way.name} (${kind}): the person's first key goes in, and the command is not typed behind it`, async () => {
+        test(`T844 ${way.name} (${kind}): the person's first key goes in, and the command is not typed behind it`, async () => {
             const a = app(kind)
             await way.start(a)
             a.person('l')
@@ -412,7 +412,7 @@ for (const way of ways) {
         })
     }
 
-    test(`T840 ${way.name}: the person types after the command: input is no longer refused`, async () => {
+    test(`T844 ${way.name}: the person types after the command: input is no longer refused`, async () => {
         const a = app('resume')
         await way.start(a)
         await commandTyped(a)
@@ -421,7 +421,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual([RESUME, 'y', 'es'])
     })
 
-    test(`T840 ${way.name}: the connection drops and comes back to the same shell: still refused, and the command goes in once`, async () => {
+    test(`T844 ${way.name}: the connection drops and comes back to the same shell: still refused, and the command goes in once`, async () => {
         const a = app('resume')
         await way.start(a)
         await a.reconnect()
@@ -431,7 +431,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual([RESUME])
     })
 
-    test(`T840 ${way.name}: the connection drops as the command goes out: it is not typed later, and input goes in once back`, async () => {
+    test(`T844 ${way.name}: the connection drops as the command goes out: it is not typed later, and input goes in once back`, async () => {
         const a = app('resume')
         const write = a.tm.writeInput.bind(a.tm)
         let taken: boolean | undefined
@@ -449,7 +449,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual(['hello'])
     })
 
-    test(`T840 ${way.name}: a new Codex, whose conversation comes with its first message, takes input once it is in front`, async () => {
+    test(`T844 ${way.name}: a new Codex, whose conversation comes with its first message, takes input once it is in front`, async () => {
         const a = app('codex')
         await way.start(a)
         await commandTyped(a, 'codex')
@@ -459,7 +459,7 @@ for (const way of ways) {
         expect(await a.api(text('hello'))).toBe('sent')
     })
 
-    test(`T840 ${way.name}: a helper of the same agent in front, run by the shell's start file, does not end the wait`, async () => {
+    test(`T844 ${way.name}: a helper of the same agent in front, run by the shell's start file, does not end the wait`, async () => {
         for (const helper of ['codex completion zsh', 'opencode --version', 'vim\ncodex app-server']) {
             const a = app('codex')
             await way.start(a)
@@ -476,7 +476,7 @@ for (const way of ways) {
         ['codex "fix it', true], ['codex -m x "update the docs"', true], ['claude 2>/tmp/log', true], ['agy', true],
         ['opencode serve', false], ['opencode run example', false], ['opencode --version', false], ['codex completion zsh', false], ['codex app-server', false], ['claude -p hello', false], ['vim codex', false]
     ] as const) {
-        test(`T840 ${way.name}: «${own}» ${opens ? 'opens an agent: refused until it is there' : 'opens none: never refused'}`, async () => {
+        test(`T844 ${way.name}: «${own}» ${opens ? 'opens an agent: refused until it is there' : 'opens none: never refused'}`, async () => {
             const a = app('own', own)
             await way.start(a)
             if (opens) expect(await a.api(text('PROBE'))).toMatchObject(refused)
@@ -486,7 +486,7 @@ for (const way of ways) {
         })
     }
 
-    test(`T840 ${way.name}: a command that opens no agent is typed, and nothing is refused`, async () => {
+    test(`T844 ${way.name}: a command that opens no agent is typed, and nothing is refused`, async () => {
         const a = app('server')
         await way.start(a)
         await commandTyped(a, 'server')
@@ -494,7 +494,7 @@ for (const way of ways) {
         expect(a.typed()).toEqual(['npm run dev\n', 'rs'])
     })
 
-    test(`T840 ${way.name}: a Chat message that waits its turn stays queued until the agent is there, and goes once`, async () => {
+    test(`T844 ${way.name}: a Chat message that waits its turn stays queued until the agent is there, and goes once`, async () => {
         const a = app('resume')
         let working = true
         let tries = 0
@@ -531,7 +531,7 @@ for (const way of ways) {
         expect(inside.unsent.get(SESSION) ?? []).toEqual([])
     })
 
-    test(`T840 ${way.name}: a session with no command is never refused`, async () => {
+    test(`T844 ${way.name}: a session with no command is never refused`, async () => {
         const a = app('shell')
         await way.start(a)
         for (const word of ['a', 'b', 'c']) {
@@ -550,11 +550,11 @@ const answers: { name: string; samePid?: boolean; say: (mac: OtherMac) => void }
     { name: 'another conversation, its pid used again', samePid: true, say: (mac) => { mac.agent = OTHER } },
     { name: 'the same conversation, its pid used again', samePid: true, say: (mac) => { mac.agent = CONVERSATION } },
     { name: 'an agent with no conversation yet, its pid used again', samePid: true, say: (mac) => { mac.fresh = 'codex' } },
-    { name: 'an OpenCode snapshot', samePid: true, say: (mac) => { mac.opencode = 'ses_t840late0000000000000000' } }
+    { name: 'an OpenCode snapshot', samePid: true, say: (mac) => { mac.opencode = 'ses_t844late0000000000000000' } }
 ]
 for (const { name, samePid = false, say } of answers) {
     for (const when of ['before', 'after'] as const) {
-        test(`T840 a late answer about the shell before (${name}), ${when} the command is typed: dropped`, async () => {
+        test(`T844 a late answer about the shell before (${name}), ${when} the command is typed: dropped`, async () => {
             const a = app('resume')
             a.mac.samePid = samePid
             await a.open()
@@ -592,7 +592,7 @@ for (const { name, samePid = false, say } of answers) {
     }
 }
 
-test('T840 another conversation opened in the same shell is saved', async () => {
+test('T844 another conversation opened in the same shell is saved', async () => {
     const a = app('resume')
     await a.open()
     a.mac.agent = CONVERSATION
@@ -602,7 +602,7 @@ test('T840 another conversation opened in the same shell is saved', async () => 
     expect(a.saved()).toBe(OTHER)
 })
 
-test('T840 a notice for a session whose agent is still starting waits as «starting»', async () => {
+test('T844 a notice for a session whose agent is still starting waits as «starting»', async () => {
     const a = app('resume')
     await a.open()
     const conversations = new ConversationService({
@@ -613,7 +613,7 @@ test('T840 a notice for a session whose agent is still starting waits as «start
     expect(await conversations.deliverNotice(SESSION, 'notice', 0)).toEqual({ status: 'waiting', reason: 'remote_disconnected' })
 })
 
-test('T840 a shell that already ran there, one that is another Mac\'s, and one of this Mac are never refused', async () => {
+test('T844 a shell that already ran there, one that is another Mac\'s, and one of this Mac are never refused', async () => {
     for (const kind of ['resume', 'hostOwned', 'local'] as const) {
         const a = app(kind)
         if (kind !== 'local') a.mac.ptys.set(SESSION, { gen: 'kept', pid: 7 })

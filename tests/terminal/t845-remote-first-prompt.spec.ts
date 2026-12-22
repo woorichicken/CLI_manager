@@ -6,7 +6,7 @@ import { sandbox } from './fixtures/fake-ssh-host'
 import { launchAppWithWorkspaces, closeApp, type LaunchResult, APP_ROOT, REPO_ROOT } from './helpers'
 
 /**
- * T841 — the first words for an agent this Mac just opened on another Mac: the prompt given with `POST /v1/sessions`, and
+ * T845 — the first words for an agent this Mac just opened on another Mac: the prompt given with `POST /v1/sessions`, and
  * input sent as soon as that call answers. Both reach the agent, once, soon after it is up — also Codex and OpenCode,
  * which have no conversation to be found until their first message. Two real apps as T838; the agents are the mocks under
  * their real names.
@@ -37,7 +37,7 @@ require(${JSON.stringify(path.join(mocks, 'opencode-mock.cjs'))})`
 }
 
 for (const agent of ['claude', 'codex', 'opencode'] as const) {
-    test(`T841 the first words for a new ${agent} on another Mac reach it soon`, async () => {
+    test(`T845 the first words for a new ${agent} on another Mac reach it soon`, async () => {
         test.setTimeout(150_000)
         const apps: LaunchResult[] = []
         const temps: string[] = []
@@ -53,7 +53,7 @@ for (const agent of ['claude', 'codex', 'opencode'] as const) {
             const program = path.join(box.home, agent)
             fs.writeFileSync(program, `#!${process.execPath}\nconst fs = require('fs')\nconst home = ${JSON.stringify(box.home)}\n${agents[agent]}\n`, { mode: 0o755 })
             fs.writeFileSync(path.join(box.home, '.zshrc'), '')
-            const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t841-mini-'), name: 'Mini work', sessions: [{ id: 'mini-lead', name: 'Mini lead' }] }], {
+            const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t845-mini-'), name: 'Mini work', sessions: [{ id: 'mini-lead', name: 'Mini lead' }] }], {
                 env: { HOME: box.home, ZDOTDIR: box.home, CLIMANAGER_HOME: path.join(box.home, '.climanager'), CLIMANAGER_TEST_PTY_DAEMON: '1', XDG_DATA_HOME: '', OPENCODE_DB: '', CODEX_HOME: '' }
             })
             apps.push(mini)
@@ -61,11 +61,11 @@ for (const agent of ['claude', 'codex', 'opencode'] as const) {
             const daemonPid = (): number => { try { return Number(fs.readFileSync(pidFile, 'utf8').split('\n')[0]) } catch { return 0 } }
             await expect.poll(daemonPid, { timeout: 15_000 }).toBeGreaterThan(0)
             pids.push(daemonPid())
-            const macApi = temp('climanager-t841-api-')
-            const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t841-mac-'), name: 'MacBook work', sessions: [{ id: 'mac-boss', name: 'Boss' }] }], {
+            const macApi = temp('climanager-t845-api-')
+            const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t845-mac-'), name: 'MacBook work', sessions: [{ id: 'mac-boss', name: 'Boss' }] }], {
                 settings: { controlApi: { enabled: true, port: 0 } },
                 env: {
-                    HOME: temp('climanager-t841-home-'), CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'),
+                    HOME: temp('climanager-t845-home-'), CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'),
                     CLIMANAGER_TEST_REMOTE_BRIDGE: `HOME=${q(box.home)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
                 },
                 config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
