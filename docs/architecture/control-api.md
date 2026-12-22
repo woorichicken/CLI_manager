@@ -537,6 +537,8 @@ in front, so an agent launched through an unresolved npx command, shell wrapper 
 start time) read right before the prompt is written must still be there before each Enter. Only the shell left, another
 program, the same agent started again, or a process list that cannot be read returns `409 cron_changed`. A session that
 runs on another machine cannot be checked, so **its conditional runs are always refused**, with nothing typed.
+Aliases are read once per app run. A bot started through an alias that could not be read, or was added since, is refused
+until the app restarts.
 
 A multiline prompt requires bracketed paste. If it is off at write time, the server returns `409 cron_changed`
 without sending any input.
