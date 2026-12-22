@@ -1493,6 +1493,7 @@ const conversationService: ConversationService = new ConversationService({
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
+    attachedPty: (id) => terminalManager.attachedPty(id),
     inputRefusal: (id) => remoteRefusal(id),
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote

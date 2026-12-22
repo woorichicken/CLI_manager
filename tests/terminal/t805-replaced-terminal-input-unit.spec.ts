@@ -10,6 +10,7 @@ import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../s
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
+import { readPrompt } from '../../src/main/promptScreen'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { RemoteBots } from '../../src/main/RemoteBots'
 import { RemoteApiError } from '../../src/main/RemoteControlApi'
@@ -856,12 +857,12 @@ const WORKING_SCREEN = ['\u273b Working\u2026 (esc to interrupt)', ...IDLE_SCREE
 const WORDS = 'the words'
 
 /** The Chat over a Claude session, whose input box holds what was typed into its shell since the last Enter. */
-async function chatting(kind: Kind, session: Partial<TerminalSession> = {}, folder?: string) {
+async function chatting(kind: Kind, session: Partial<TerminalSession> = {}, folder?: string, agent = 'claude') {
     const host = new Host()
     if (kind === 'viewer') host.start(SESSION)
     const a = app(kind, host, [{ id: SESSION, name: 'work', cliToolName: 'claude', ...session }], folder)
     await a.show()
-    const state = { working: false, refusal: null as string | null }
+    const state = { working: false, refusal: null as string | null, screen: null as (() => string[]) | null, inputShown: true, atFront: async () => {} }
     const into = (gen?: string | null) => {
         const sent: string[] = []
         let box = ''
@@ -876,19 +877,23 @@ async function chatting(kind: Kind, session: Partial<TerminalSession> = {}, fold
         return { box, sent }
     }
     a.tm.foregroundProgram = async () => 'claude'
-    a.mirror.inputBox = () => ({ typed: into(a.pty()?.gen).box, suggestion: '' }) as never
-    a.mirror.screen = () => state.working ? WORKING_SCREEN : IDLE_SCREEN
+    a.mirror.inputBox = a.mirror.opencodeInput = () => (state.inputShown ? { typed: into(a.pty()?.gen).box, suggestion: '' } : null) as never
+    a.mirror.screen = () => state.screen?.() ?? (state.working ? WORKING_SCREEN : IDLE_SCREEN)
     a.mirror.lastOutputAt = () => 0
     let looks = 0
     a.mirror.outputCount = () => ++looks
     a.service['deps'].remoteInputRefusal = () => state.refusal
     const chat = new ConversationService({
-        session: () => ({ cwd: '/w', cliSessionId: 'c', cliToolName: 'claude' }),
+        session: () => ({ cwd: '/w', cliSessionId: 'c', cliToolName: agent }),
         reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
-        mirror: a.mirror, hasTerminal: (id: string) => a.tm.hasTerminal(id), inputRefusal: () => state.refusal,
+        mirror: a.mirror, hasTerminal: (id: string) => a.tm.hasTerminal(id), inputRefusal: () => state.refusal, attachedPty: (id: string) => a.tm.attachedPty(id),
         writeInput: (id: string, data: string) => { a.tm.writeInput(id, data) },
-        type: (id: string, words: string, allowed?: () => boolean, agent?: string) => a.service.typeForChat(id, words, allowed, agent),
-        agentProcess: async () => '4242', onChange: () => undefined
+        type: (...message: Parameters<ControlApiService['typeForChat']>) => a.service.typeForChat(...message),
+        agentProcess: async () => {
+            await state.atFront()
+            return '4242'
+        },
+        onChange: () => undefined
     } as unknown as ConversationServiceDeps)
     const queue = async (): Promise<string> => {
         state.working = true
@@ -1038,6 +1043,101 @@ for (const { way, go, later, again, done } of messages) {
         await c.poll()
         expect(c.host.typed()).toEqual([`${c.first}:${WORDS}`, `${c.first}:\r`])
         expect(await c.unsent()).toEqual([])
+    })
+}
+
+/** Another shell takes the session's place under its id, in the terminal shown here. */
+async function replaceShell(c: Chatting): Promise<string> {
+    c.host.start(SESSION)
+    void c.a.client.reattach(c.a.pty())
+    await anotherThan(c.first, c.a)
+    return c.host.ptys.get(SESSION)!.gen
+}
+
+for (const { way, go, later } of messages) {
+    test(`T805 ${way} whose shell is replaced before anything is typed waits for its agent in the new one`, async () => {
+        const c = await chatting('viewer')
+        let second = ''
+        // a waiting message looks at the program in front once more when it is queued
+        let looks = way === 'Send now' || way === 'the queue' ? 2 : 1
+        c.state.atFront = async () => { if (--looks === 0) second = await replaceShell(c) }
+        const answer = await go(c)
+        expect(second).not.toBe('')
+        expect.soft(c.host.typed()).toEqual([])
+        c.state.working = false
+        c.state.inputShown = false
+        c.state.screen = () => ['mini:~ june$ ']
+        await c.poll()
+        await later?.(c, answer)
+        expect.soft(c.host.typed()).toEqual([])
+        c.state.inputShown = true
+        c.state.screen = null
+        await c.poll()
+        await later?.(c, answer)
+        await c.poll()
+        expect(c.host.typed()).toEqual([`${second}:${WORDS}`, `${second}:\r`])
+        expect(await c.unsent()).toEqual([])
+    })
+}
+
+for (const agent of ['claude', 'opencode']) for (const sent of ['by itself', 'with Send now'] as const) {
+    if (agent === 'claude' && sent === 'by itself') continue
+    test(`T805 a waiting message is not typed ${sent} into a new shell before ${agent} shows its input there`, async () => {
+        const c = await chatting('viewer', {}, undefined, agent)
+        c.state.screen = () => ['  \u2b1d\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u2b1d  esc interrupt', '']
+        const id = await c.queue()
+        c.state.working = false
+        const second = await replaceShell(c)
+        c.state.inputShown = false
+        c.state.screen = () => ['mini:~ june$ ']
+        const send = () => sent === 'by itself' ? c.poll() : c.chat.sendQueuedNow(SESSION, id)
+        await send()
+        expect(c.host.typed()).toEqual([])
+        expect((await c.chat.getConversation(SESSION)).queued).toMatchObject([{ id }])
+        c.state.inputShown = true
+        c.state.screen = () => IDLE_SCREEN
+        await send()
+        expect(c.host.typed()).toEqual([`${second}:${WORDS}`, `${second}:\r`])
+    })
+}
+
+const PERMISSION = fs.readFileSync(path.join(__dirname, 'fixtures/prompts/claude-2.1.312-permission.txt'), 'utf8').trimEnd().split('\n')
+/** The dialog with the option highlighted that the arrows typed so far moved to. */
+const permission = (c: Chatting) => (): string[] => {
+    const at = 1 + c.host.writes.filter((write) => write.data === '\x1b[B').length
+    return PERMISSION.map((row) => /^ [\u276f ] \d\. /.test(row) ? ` ${row[3] === String(at) ? '\u276f' : ' '}${row.slice(2)}` : row)
+}
+const opencodeWorking = (c: Chatting) => (): string[] =>
+    [`  \u2b1d\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u2b1d  esc ${c.host.writes.length > 0 ? 'again to ' : ''}interrupt`, '']
+const pickSecond = (c: Chatting) => {
+    c.state.screen = permission(c)
+    return c.chat.answerPrompt(SESSION, { signature: readPrompt(c.state.screen(), 'claude')!.signature, optionIndex: 1 })
+}
+const leaveDraft = (c: Chatting) => { c.host.writes.push({ gen: c.first, data: 'DRAFT' }) }
+/** What a person does to the screen they see. `after`: how many keys are in when the shell is replaced; the screen here still looks the same. */
+const onScreen: { does: string; agent?: string; after: number; keys: string[]; before?: (c: Chatting) => void; go: (c: Chatting) => Promise<unknown>; answer: Record<string, unknown> }[] = [
+    { does: 'picking an option', after: 0, keys: [], go: pickSecond, answer: { status: 'rejected', reason: 'not_running' } },
+    { does: 'the Enter of a picked option', after: 1, keys: ['\x1b[B'], go: pickSecond, answer: { status: 'rejected', reason: 'not_running' } },
+    { does: 'Stop', after: 0, keys: [], before: (c) => { c.state.working = true }, go: (c) => c.chat.interrupt(SESSION), answer: { status: 'rejected', reason: 'not_running' } },
+    { does: 'the second Esc of Stop', agent: 'opencode', after: 1, keys: ['\x1b'], before: (c) => { c.state.screen = opencodeWorking(c) }, go: (c) => c.chat.interrupt(SESSION), answer: { status: 'stopped' } },
+    { does: 'moving a draft to the terminal', after: 0, keys: [], go: (c) => c.chat.placeDraftInTerminal(SESSION, WORDS), answer: { status: 'refused', reason: 'not_running' } },
+    { does: 'moving a draft to the Chat', after: 0, keys: [], before: leaveDraft, go: (c) => c.chat.takeTerminalDraft(SESSION), answer: { status: 'left' } }
+]
+for (const { does, agent, after, keys, before, go, answer } of onScreen) {
+    test(`T805 ${does} is not done in the shell that took the place of the one on screen`, async () => {
+        const c = await chatting('viewer', {}, undefined, agent)
+        before?.(c)
+        const drafts = c.host.writes.length
+        c.a.mirror.inputBox = () => ({ typed: c.host.writes.map((write) => write.data).filter((data) => !data.startsWith('\x1b')).join(''), typedRows: 1, suggestion: '' }) as never
+        let replaced: Promise<string> | null = null
+        const flush = c.a.mirror.flush.bind(c.a.mirror)
+        c.a.mirror.flush = async (id: string) => {
+            if (c.host.writes.length - drafts === after) await (replaced ??= replaceShell(c))
+            return flush(id)
+        }
+        expect.soft(await go(c)).toMatchObject(answer)
+        expect(replaced).not.toBeNull()
+        expect(c.host.typed().slice(drafts)).toEqual(keys.map((key) => `${c.first}:${key}`))
     })
 }
 
