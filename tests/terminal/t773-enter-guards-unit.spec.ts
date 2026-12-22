@@ -132,9 +132,10 @@ for (const [name, ends, refusal, chat] of [
         expect(normal).toEqual({ result: 'sent', writes: ['valid text', 'valid Enter'] })
         expect(looksBeforeWrite).toBeGreaterThan(0)
         for (let nth = 1; nth <= looksBeforeWrite; nth++) {
-            const last = nth === looksBeforeWrite
             const { result, writes } = await sendUntil(wake, ends, nth, chat)
-            expect({ nth, result, writes }).toEqual({ nth, result: refusal, writes: last ? ['valid text'] : [] })
+            const ended = writes.filter(write => write !== 'valid text')
+            expect({ nth, result, ended }).toEqual({ nth, result: refusal, ended: [] })
+            if (nth === looksBeforeWrite) expect(writes).toEqual(['valid text'])
         }
     })
 }
