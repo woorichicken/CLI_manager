@@ -107,9 +107,10 @@ const FLUSH_TIMEOUT_MS = 1000
 /**
  * Sequences that take the cursor back to rows already drawn (CUP, HVP, VPA, CUU, CPL, save/restore, reverse index): a
  * program repainting its screen needs one, printing the next line does not. Erasing to the end of a row (CSI K) is not
- * here: coloured grep output has it on every line.
+ * here: coloured grep output has it on every line. Clearing the whole screen (CSI 2 J, CSI ? 2 J) is: it scrolls the
+ * rows away itself, and a program writing on the first row again needs only a carriage return after it.
  */
-const REPAINT_SEQUENCES = { csi: ['H', 'f', 'd', 'A', 'F', 'u'], esc: ['7', '8', 'M'] }
+const REPAINT_SEQUENCES = { csi: ['H', 'f', 'd', 'A', 'F', 'u'], eraseDisplay: 2, esc: ['7', '8', 'M'] }
 
 /**
  * Rows scrolled this soon after such a sequence belong to the repaint. Keep it well under the Control API's quiet time:
@@ -271,6 +272,10 @@ export class TerminalMirror {
         }
         term.buffer.onBufferChange(noteRepaint)
         for (const final of REPAINT_SEQUENCES.csi) term.parser.registerCsiHandler({ final }, noteRepaint)
+        for (const prefix of ['', '?']) {
+            term.parser.registerCsiHandler({ prefix, final: 'J' }, (params) =>
+                csiParam(params) === REPAINT_SEQUENCES.eraseDisplay && noteRepaint())
+        }
         for (const final of REPAINT_SEQUENCES.esc) term.parser.registerEscHandler({ final }, noteRepaint)
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.

@@ -616,8 +616,8 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 
 Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
 Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`
-like a shell repeating one line, even though the screen looks the same. A repaint whose rows arrive more than
-500ms after its cursor move also reads `busy`, and a shell repeating one line every 1.0–1.5s can read `idle`
+like a shell repeating one line, even though the screen looks the same. A repaint whose rows arrive 500ms
+or more after its cursor move also reads `busy`, and a shell repeating one line every 1.0–1.5s can read `idle`
 for a moment right after a repaint such as `clear`.
 
 `awaitingInput: true` — the last 15 nonblank screen lines show a question (permission prompt,

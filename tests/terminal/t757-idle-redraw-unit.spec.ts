@@ -227,7 +227,12 @@ const scrollingRepaints: { name: string, before: string, frame: string, thenBody
     { name: 'after moving the cursor up', before: panel, frame: cursorUp + panel },
     { name: 'when the cursor move arrives before the rows', before: panel, frame: cursorUp, thenBody: panel },
     { name: 'after restoring a saved cursor', before: '\x1b7', frame: '\x1b8' + panel },
-    { name: 'after reverse index', before: panel, frame: '\x1bM'.repeat(size.rows - 1) + panel }
+    { name: 'after reverse index', before: panel, frame: '\x1bM'.repeat(size.rows - 1) + panel },
+    { name: 'after clearing the screen without going home', before: '', frame: '\x1b[2J\rReady' },
+    { name: 'after clearing the screen and moving to column 1', before: '', frame: '\x1b[2J\x1b[1GReady' },
+    { name: 'after a selective clear of the screen', before: '', frame: '\x1b[?2J\rReady' },
+    { name: 'after clearing the screen over a full scrollback', before: 'old line\r\n'.repeat(2100), frame: '\x1b[2J\rReady' },
+    { name: 'when the clear sequence is split between chunks', before: 'old line\r\n'.repeat(2100), frame: '\x1b[2', thenBody: 'J\rReady' }
 ]
 const CHUNK_GAP_MS = 80
 for (const { name, before, frame, thenBody } of scrollingRepaints) {
@@ -278,9 +283,9 @@ test('T757 a progress bar one column wider than the screen pushes a row into the
     expect(api.getSession('s').state).toBe('idle')
 })
 
-test('T757 a shell that fills a cleared screen with one line and goes on printing it never reads idle in between', async () => {
+for (const clear of ['\x1b[H\x1b[2J', '\x1b[2J\r']) test(`T757 a shell that fills a screen cleared by ${JSON.stringify(clear)} with one line and goes on printing it never reads idle in between`, async () => {
     const { mirror, api, output } = harness
-    await output('\x1b[H\x1b[2J' + SAME_LINE.repeat(size.rows))
+    await output(clear + SAME_LINE.repeat(size.rows))
     const settled = mirror.screen('s')
     const pollMs = 20
     for (let i = 0; i < 6; i++) {
@@ -290,6 +295,19 @@ test('T757 a shell that fills a cleared screen with one line and goes on printin
         }
         await output(SAME_LINE)
         expect(mirror.screen('s')).toEqual(settled)
+    }
+    now += quietMs
+    expect(api.getSession('s').state).toBe('idle')
+})
+
+test('T757 a shell that clears the screen once and adds a new line every 600ms stays busy past the bottom row', async () => {
+    const { api, output } = harness
+    await output('\x1b[2J\r')
+    for (let line = 0; line < size.rows + 5; line++) {
+        await output(`step ${line}\r\n`)
+        expect(api.getSession('s').state).toBe('busy')
+        now += PRINT_EVERY_MS
+        expect(api.getSession('s').state).toBe('busy')
     }
     now += quietMs
     expect(api.getSession('s').state).toBe('idle')
