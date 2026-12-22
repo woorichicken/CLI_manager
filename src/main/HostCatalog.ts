@@ -127,6 +127,8 @@ export class HostCatalog {
     private lookingSince: number | null = null
     /** This Mac's clock when a Mac's pulse last went up here — the others' clocks never decide reachability. */
     private readonly riseAt = new Map<string, number>()
+    /** Macs the last state sent showed as unreachable (by Mac id, when known). */
+    private shownUnreachable = new Set<string>()
 
     constructor(private readonly deps: HostCatalogDeps) {
         this.store = this.freshStore()
@@ -353,12 +355,15 @@ export class HostCatalog {
         const since = isCount(raw.since) ? raw.since : 0
         const full = since === 0 || since > this.store.seq
         const out = this.store.delta(full ? 0 : since, peer)
+        let shows = false
         if (peer) {
             const result = this.store.merge(readCatalogBatch(raw, maskLine), peer, now)
             this.noteMerge(result, now)
+            // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
+            shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
         }
         this.saveIfDue()
-        this.emit()
+        if (shows) this.emit()
         return { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, macs: out.macs, rows: out.rows }
     }
 
@@ -473,6 +478,8 @@ export class HostCatalog {
         const text = JSON.stringify(state)
         if (text === this.lastSent) return
         this.lastSent = text
+        this.shownUnreachable = new Set(state.hosts.filter((host) => host.unreachable).map((host) =>
+            host.hostId.startsWith('mac:') ? host.hostId.slice(4) : this.entries.get(host.hostId)?.macId ?? host.hostId))
         this.deps.onChange(state)
     }
 }
