@@ -279,6 +279,16 @@ for (const [agent, rows, idle, draft] of [
     })
 }
 
+test('T757 a refused close says how to discard the draft, and a refused input does not', async ({ api }) => {
+    api.show('claude', typedClaude)
+    const { body } = await api.close('/claude?refuseDraft=1')
+    expect(body.error.message).toContain('the session was not closed')
+    for (const way of ['force: true (MCP)', '--force (clim)', 'no refuseDraft (REST)']) expect(body.error.message).toContain(way)
+    expect(await api.mcp({ session_id: 'claude' })).toMatchObject({ result: { content: [{ text: `input_busy: ${body.error.message}` }] } })
+    expect((await api.request('/claude/input', guarded)).body.error.message)
+        .toBe('The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
+})
+
 test('T757 DELETE with refuseDraft accepts a screen without an input box', async ({ api }) => {
     api.show('heir', '$ ')
     expect((await api.close('/heir?refuseDraft=1')).status).toBe(200)

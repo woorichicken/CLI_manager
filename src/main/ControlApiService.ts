@@ -1646,7 +1646,7 @@ export class ControlApiService {
 
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
     private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
-        if (input.refuseDraft && this.boxHoldsText(sessionId, agent ?? this.agentOf(sessionId))) throw inputBusy()
+        if (input.refuseDraft && this.boxHoldsText(sessionId, agent ?? this.agentOf(sessionId))) throw inputBusy(DRAFT_WOULD_MIX)
         if (input.stillWanted && !input.stillWanted()) {
             throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
         }
@@ -2316,7 +2316,7 @@ export class ControlApiService {
         const closeSince = performance.now()
         await this.deps.mirror.flush(sessionId)
         const draft = this.hasDraft(sessionId, this.agentOf(sessionId)) && !(await this.onlyShellLeft(sessionId))
-        if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy()
+        if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
         return this.closeSession(sessionId, handTo)
     }
 
@@ -3566,8 +3566,12 @@ export class ControlApiService {
     }
 }
 
-function inputBusy(): ControlApiError {
-    return new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
+const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'
+const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
+    + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
+
+function inputBusy(message: string): ControlApiError {
+    return new ControlApiError(409, 'input_busy', message)
 }
 
 function clampLines(lines?: number): number {
