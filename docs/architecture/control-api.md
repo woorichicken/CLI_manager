@@ -660,6 +660,34 @@ The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists o
 host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
 `aiControlled`, `controlledBy` and `connectedAt`. It has no search or label filters.
 
+### Another Mac's session list (catalog)
+
+`GET /v1/sessions?scope=all&view=catalog` lists the sessions that **run on this Mac** — its own and
+those another Mac opened here (0024 slice 3a), not ones that run elsewhere — for another Mac to keep a
+copy of ([0030](../decisions/0030-every-mac-shows-every-macs-sessions.md)). Each row has `id`, `name`,
+`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy`, `from` (the Mac that opened
+it here, or null), `state`, `awaitingInput`, `lastLine` (masked: secrets, this Mac's home and account
+name), `lastOutputAt` (ms, 0 = never) and `bot`. No memo, no path, no command. Reading it marks
+nothing. A host older than this view ignores `view` and returns the full records; the reader takes the
+same fields from them (no last line).
+
+#### The exchange (slice 5)
+
+`POST /v1/host-catalog` is how Macs on this build pass their rows on (0030 slice 5). The body is
+`{ mac: { id, name }, since, yourPulse, resting, macs, rows, whole }`: the asking Mac's id, the counter
+of this Mac it last got (`0` = everything), the highest pulse it knows of this Mac, whether no window
+of it shows, and what changed on the asking Mac since it last pushed here. The answer is
+`{ mac: { id, name }, seq, full, yourPulse, resend, macs, rows, whole }`: this Mac's id, its counter
+now, whether it sent everything, the highest pulse it knows of the asker, whether the asker should
+push everything next time, and what changed here after `since` — every owner's rows except the asking
+Mac's own and those that came from it. `whole` lists the Macs whose every row the batch carries. A Mac
+entry is `{ id, name, pulse, answeredAt, purgedUpTo, resting?, formerIds? }` (`answeredAt` is the
+owner's own clock); a row is the catalog row plus `owner` and `version`, or a «gone» mark
+`{ owner, id, version, deleted: true, at }`. A row is taken only with a higher version than the one
+kept, and only above its owner's `purgedUpTo` (an owner keeps its live rows above it). A Mac told a
+`yourPulse` higher than its own counter takes a new id and lists the old one in `formerIds`. The body may be up to 16 MB (a first push carries every row the asker knows). A Mac whose build
+has no route answers 404 and is read through the `catalog` view instead, not passed on.
+
 ## Workspace registration
 
 Opening a session in a folder that is not a workspace yet registers it. Without care those pile up

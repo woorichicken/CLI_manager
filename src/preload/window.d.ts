@@ -47,6 +47,9 @@ declare global {
             onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../shared/remoteSession').RemoteConversation | null }) => void) => () => void
             getRemoteSessionStates: () => Promise<Record<string, import('../shared/remoteSession').RemoteConnectionInfo>>
             remoteRetryNow: (sessionId: string) => Promise<boolean>
+            getHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
+            retryHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
+            onHostCatalog: (callback: (state: import('../shared/hostCatalog').HostCatalogState) => void) => () => void
             remoteNetworkOnline: () => void
             onRemoteSessionState: (callback: (data: { sessionId: string; info: import('../shared/remoteSession').RemoteConnectionInfo | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>

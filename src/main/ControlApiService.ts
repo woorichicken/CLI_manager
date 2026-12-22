@@ -1,3 +1,4 @@
+import os from 'os'
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
@@ -23,6 +24,7 @@ import type { LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
+import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
@@ -603,6 +605,8 @@ export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
+    /** Decision 0030 slice 5: another Mac's catalog exchange — what changed here since its `since`, and its own push taken. */
+    hostCatalogExchange?: (body: unknown) => unknown
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -3279,6 +3283,36 @@ export class ControlApiService {
             return 'busy'
         }
         return 'idle'
+    }
+
+    /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
+    listCatalog(): HostCatalogRow[] {
+        return this.workspaces().flatMap((workspace) => workspace.sessions
+            .filter((session) => !session.remote && !session.hidden)
+            .map((session) => {
+                const summary = this.deps.mirror.summary(session.id)
+                const listed = this.describe(workspace, session)
+                return {
+                    id: session.id,
+                    name: session.name,
+                    workspaceName: workspace.name,
+                    sessionFolder: listed.sessionFolder?.name ?? null,
+                    role: session.role ?? null,
+                    tags: session.tags ?? [],
+                    openedBy: listed.openedBy ?? session.fromOtherMac?.openedBy?.id ?? null,
+                    from: session.fromOtherMac?.from ?? null,
+                    state: listed.state,
+                    awaitingInput: listed.awaitingInput,
+                    lastLine: summary.text ? maskSecretLines([summary.text], { joinLines: false, homeDir: os.homedir(), username: os.userInfo().username }).lines[0] ?? '' : '',
+                    lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
+                    bot: session.bot ?? null
+                }
+            }))
+    }
+
+    exchangeHostCatalog(body: Record<string, unknown>): unknown {
+        if (!this.deps.hostCatalogExchange) throw new ControlApiError(503, 'no_host_catalog', 'This build keeps no catalog of other Macs')
+        return this.deps.hostCatalogExchange(body)
     }
 
     listHostMetadata(): HostMetadata[] {
