@@ -51,7 +51,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { TerminalMirror } from './TerminalMirror'
+import { MIN_QUIET_MS, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -1717,7 +1717,7 @@ export class ControlApiService {
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
         this.markAiControlled(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
-        const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
+        const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, MIN_QUIET_MS)
         const started = Date.now()
         let sleptMs = 0
         const elapsed = (): number => Date.now() - started - sleptMs
