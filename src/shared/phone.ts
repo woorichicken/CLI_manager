@@ -108,9 +108,11 @@ export interface PhoneSession {
     /**
      * A reply's thread (a fork opened with «Reply in thread», 1b965ad1). The Mac sidebar does not list
      * it, so the phone's List and Tree skip it too; the phone's search still finds it. Autocron's background
-     * sessions (TerminalSession.hidden) carry it too, for the same reason, until a person opens one.
+     * sessions (TerminalSession.hidden) carry it too, for the same reason, until a person opens one — and sessions the person hid (putAway).
      */
     thread?: true
+    /** Hidden on the Mac by the person: with no row here, the List tab's badge does not count it. Its question still alerts. */
+    putAway?: true
 }
 
 /** main → renderer: a phone ended a session (f683eafe r2) — the sidebar says so at its bottom */

@@ -72,5 +72,5 @@ export function nextSeen(previous: ReadonlyMap<string, SeenState> | null, sessio
 
 /** Sessions other than the open one that wait for an answer — the ☰ button's badge. */
 export function waitingElsewhere(sessions: readonly PhoneSession[], openId: string | null): number {
-    return sessions.filter((session) => session.id !== openId && session.state === 'waiting').length
+    return sessions.filter((session) => session.id !== openId && session.state === 'waiting' && !session.putAway).length
 }

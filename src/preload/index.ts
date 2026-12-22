@@ -133,6 +133,7 @@ const api = {
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),
+    setSessionsPutAway: (sessionIds: string[], group: string | null): Promise<string[]> => ipcRenderer.invoke('set-sessions-put-away', sessionIds, group),
     /** Sets a session's role and/or tags (decision 0015). Omitted keys stay; `role: null` clears. Returns the reason when refused. */
     setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }): Promise<{ role: string | null; tags: string[] } | { error: string }> =>
         ipcRenderer.invoke('set-session-labels', sessionId, change),

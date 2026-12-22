@@ -3553,6 +3553,20 @@ app.whenReady().then(async () => {
         return session.isPinned === true
     })
 
+    // Hidden by a person, or shown again (6781dcc3): only the lists change — the sessions keep running.
+    ipcMain.handle('set-sessions-put-away', (_, sessionIds: unknown, group: unknown): string[] => {
+        if (!Array.isArray(sessionIds) || (group !== null && typeof group !== 'string')) return []
+        const wanted = new Set(sessionIds)
+        const workspaces = store.get('workspaces') as Workspace[]
+        const changed = workspaces.flatMap((w) => w.sessions ?? []).filter((s) => wanted.has(s.id))
+        for (const session of changed) {
+            if (group) session.putAway = group
+            else delete session.putAway
+        }
+        if (changed.length > 0) store.set('workspaces', workspaces)
+        return changed.map((s) => s.id)
+    })
+
     // Role and tags beside the name (decision 0015). A label change: no AI mark, no relation.
     ipcMain.handle('set-session-labels', async (_, sessionId: string, change: { role?: unknown; tags?: unknown }) => {
         try {

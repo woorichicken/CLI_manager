@@ -7,7 +7,7 @@ import { useWorkspaceBranches } from '../../hooks/useWorkspaceBranches'
 import { useTemplates } from '../../hooks/useTemplates'
 import { useSidebarCollapseAll } from '../../hooks/useSidebarCollapseAll'
 import { WorkspaceItem } from './WorkspaceItem'
-import { WorkspaceContextMenu, WorktreeContextMenu, BranchMenu, SessionContextMenu, FolderContextMenu } from './ContextMenus'
+import { WorkspaceContextMenu, WorktreeContextMenu, BranchMenu, SessionContextMenu, FolderContextMenu, type SessionHideItem } from './ContextMenus'
 import { BranchPromptModal } from './Modals'
 import { SidebarMoreMenu } from './SidebarMoreMenu'
 import { SidebarSearchInput, SidebarSearchStatus, SidebarGroupHeading, findMatchingProjects, findMatchingSessions } from './SidebarSearch'
@@ -39,6 +39,8 @@ import { SidebarStatusSummary, type StatusFilter } from './SidebarStatusSummary'
 import { useScreenStatusCounts, useScreenStatusOptions, useSessionIdsInState } from '../../hooks/useSessionScreenStatus'
 import type { SidebarView } from './SidebarViewMenu'
 import { SidebarThreads } from './SidebarThreads'
+import { SidebarHiddenSessions } from './SidebarHiddenSessions'
+import { hiddenSessionGroups } from '../../utils/hiddenSessions'
 import { useThreadsView } from './useThreadsView'
 import { SidebarStarred } from './SidebarStarred'
 import { useStarredView } from './useStarredView'
@@ -168,6 +170,9 @@ interface SidebarProps {
     onReorderWorkspaces: (workspaces: Workspace[]) => void
     onTogglePin: (workspaceId: string) => void
     onToggleSessionPin: (workspaceId: string, sessionId: string) => void
+    /** The session menu's Hide / Show again for this session (6781dcc3). */
+    sessionHideItem?: (session: TerminalSession) => SessionHideItem
+    onShowHiddenSessions?: (sessionIds: string[]) => void
     /** Sets a session's role and/or tags (decision 0015); resolves false when refused. */
     onSetSessionLabels: (sessionId: string, change: { role?: SessionWorkRole | null; tags?: string[] }) => Promise<boolean>
     folders: WorkspaceFolder[]
@@ -241,6 +246,8 @@ export function Sidebar({
     onReorderWorkspaces,
     onTogglePin,
     onToggleSessionPin,
+    sessionHideItem,
+    onShowHiddenSessions,
     onSetSessionLabels,
     folders,
     onCreateFolder,
@@ -870,6 +877,7 @@ export function Sidebar({
         if (!foldersDrawBotsOnly || remoteBotSessions.size === 0) return listed
         return listed.map((w) => (w.sessions.some((s) => remoteBotOfSession(remoteBotSessions, s)) ? { ...w, sessions: w.sessions.filter((s) => !remoteBotOfSession(remoteBotSessions, s)) } : w))
     }, [workspaces, threadIds, onScreenKey, foldersDrawBotsOnly, remoteBotSessions])
+    const hiddenGroups = useMemo(() => hiddenSessionGroups(sessionsInSidebarOrder(workspaces, folders, true, true)), [workspaces, folders])
     // A drag in a workspace's list orders only the rows shown; the hidden threads keep their place at
     // the end, or the saved order (main keeps exactly the ids it is given) would drop them.
     const onReorderSessions = useCallback((workspaceId: string, ordered: TerminalSession[]) => {
@@ -1181,6 +1189,16 @@ export function Sidebar({
         onDragEndSession
     }
     const allSessionsListProps = { ...sessionListProps, selection: onShowSessions ? sessionSelection : undefined }
+    const hiddenSessionsLine = onShowHiddenSessions && (
+        <SidebarHiddenSessions
+            groups={hiddenGroups}
+            activeSessionId={activeSessionId}
+            fontSize={fontSize}
+            onSelect={onSelect}
+            onShowAgain={onShowHiddenSessions}
+            onSessionContextMenu={handleSessionContextMenu}
+        />
+    )
 
     return (
         <SessionDropContext.Provider value={sessionDrop}>
@@ -1350,6 +1368,7 @@ export function Sidebar({
                         onSetRole={role => { void onSetSessionLabels(sessionMenuOpen.sessionId, { role }) }}
                         onEditLabels={() => requestEditSessionLabels(sessionMenuOpen.sessionId)}
                         onClose={() => setSessionMenuOpen(null)}
+                        hideItem={menuSession && sessionHideItem?.(menuSession)}
                     />
                 )
             })()}
@@ -1698,6 +1717,7 @@ export function Sidebar({
                         ) : (
                             <SidebarSessionList entries={orderForAllSessions(shownSessionEntries, recentIds)} dividePinned {...allSessionsListProps} />
                         )}
+                        {!threadsView.threadsOpen && hiddenSessionsLine}
                     </div>
                     {onShowSessions && (
                         <SessionSelectionBar
@@ -1979,6 +1999,7 @@ export function Sidebar({
                             )
                         })}
                     </Reorder.Group>
+                    {hiddenSessionsLine}
                 </div>
                 )}
 

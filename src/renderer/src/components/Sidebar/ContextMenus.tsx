@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Terminal, GitBranch, Settings as SettingsIcon, Edit2, Trash2, GitMerge, Download, HardDrive, Copy, RefreshCw, FolderOpen, SquareX, Eraser, Pin, Folder, FolderMinus, ChevronRight, Repeat, Type, Hash, Link2, Plus, Bot, LocateFixed } from 'lucide-react'
+import { Terminal, GitBranch, Settings as SettingsIcon, Edit2, Trash2, GitMerge, Download, HardDrive, Copy, RefreshCw, FolderOpen, SquareX, Eraser, Pin, Folder, FolderMinus, ChevronRight, Repeat, Type, Hash, Link2, Plus, Bot, LocateFixed, Eye, EyeOff } from 'lucide-react'
 import { Workspace, TerminalTemplate, TerminalSession, type ShortcutAction } from '../../../../shared/types'
 import { TemplateIcon } from '../TemplateIcon'
 import { AgentTemplateRows } from './AgentTemplateRows'
@@ -669,6 +669,21 @@ export function BranchMenu({
     )
 }
 
+/** Hide takes a session and what is under it in the Tree out of the lists, and Show again brings that group back (6781dcc3). */
+export interface SessionHideItem {
+    hidden: boolean
+    /** The sessions that go with it: under it now, or hidden together with it. */
+    others: number
+    run: () => void
+}
+
+export function sessionHideLabel({ hidden, others }: Pick<SessionHideItem, 'hidden' | 'others'>): string {
+    if (hidden) return others > 0 ? `Show again with ${others} more` : 'Show again'
+    return others > 0 ? `Hide with ${others} below` : 'Hide'
+}
+
+export const SESSION_HIDE_TITLE = 'Leaves the sidebar, the Board, the Map and the phone — it keeps running. Bring it back from «Hidden» under the list'
+
 interface SessionContextMenuProps {
     x: number
     y: number
@@ -705,6 +720,7 @@ interface SessionContextMenuProps {
      */
     showShortcuts?: boolean
     hideInMap?: HideInMapOptions
+    hideItem?: SessionHideItem
 }
 
 /**
@@ -732,7 +748,8 @@ export function SessionContextMenu({
     onEditLabels,
     onClose,
     showShortcuts = true,
-    hideInMap
+    hideInMap,
+    hideItem
 }: SessionContextMenuProps) {
     const menuRef = useCloseOnOutside(onClose)
     const keys = useShortcutKeys()
@@ -864,6 +881,20 @@ export function SessionContextMenu({
                 <Pin size={12} className={isPinned ? 'text-blue-400 shrink-0' : 'text-gray-400 shrink-0'} />
                 <span className="truncate">{isPinned ? 'Unpin' : 'Pin to Top'}</span>
             </button>
+            {hideItem && (
+                <button
+                    className="w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2"
+                    onClick={() => {
+                        hideItem.run()
+                        onClose()
+                    }}
+                    title={hideItem.hidden ? 'Back in the sidebar, the Board, the Map and the phone' : SESSION_HIDE_TITLE}
+                    data-session-hide={hideItem.hidden ? 'show' : 'hide'}
+                >
+                    {hideItem.hidden ? <Eye size={12} className="text-gray-400 shrink-0" /> : <EyeOff size={12} className="text-gray-400 shrink-0" />}
+                    <span className="truncate">{sessionHideLabel(hideItem)}</span>
+                </button>
+            )}
             <button
                 className="w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2"
                 onClick={() => {

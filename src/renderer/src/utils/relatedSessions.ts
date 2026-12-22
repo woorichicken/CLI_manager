@@ -416,14 +416,15 @@ export function threadOriginsOf(relations: SessionRelation[], workspaces: Worksp
 }
 
 /**
- * Every session the session lists leave out: reply threads, and sessions Autocron runs in the background
- * (TerminalSession.hidden, until a person opens one — another Mac's: hostHidden). Search still finds both, and the one on screen keeps
+ * Every session the session lists leave out: reply threads, sessions Autocron runs in the background
+ * (TerminalSession.hidden, until a person opens one — another Mac's: hostHidden), and those a person hid (putAway).
+ * Search still finds them, and the one on screen keeps
  * its row (withoutThreadSessions). The phone list follows the same set (phoneSetup.ts).
  */
 export function unlistedSessionIds(relations: SessionRelation[], workspaces: Workspace[]): Set<string> {
     const ids = threadSessionIds(relations)
     for (const workspace of workspaces) {
-        for (const session of workspace.sessions ?? []) if (session.hidden || session.hostHidden) ids.add(session.id)
+        for (const session of workspace.sessions ?? []) if (session.hidden || session.hostHidden || session.putAway) ids.add(session.id)
     }
     return ids
 }

@@ -71,6 +71,12 @@ export interface TerminalSession {
      */
     hidden?: boolean
     /**
+     * A person hid it (session menu › Hide, 6781dcc3), with the sessions that were under it in the Tree: the id of the
+     * session it was hidden with (its own for that one), so Show again brings the group back. Left out of the lists as
+     * `hidden` is, but nothing ends it, Autocron does not read it, and looking at it does not clear it — only Show again.
+     */
+    putAway?: string
+    /**
      * Set when the session was created from a template that opens in Chat (`TerminalTemplate.openIn`).
      * The renderer switches such a session to Chat once, the first time it sees it (fbe10f54); after
      * that the person's own Terminal / Chat choice rules, so the flag is only a hint.

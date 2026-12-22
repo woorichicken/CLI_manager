@@ -330,6 +330,7 @@ User Action (Renderer)
           memo?: string,              // Session memo text — page 1
           memoPages?: string[],       // Memo pages 2..n (older builds ignore it)
           isPinned?: boolean,         // Kept at the top of the sidebar's All sessions list (unpinned = no field)
+          putAway?: string,           // Hidden by a person with what was under it: the id it was hidden with (6781dcc3); not Autocron's `hidden`
           cliSessionId?: string,      // Claude: --session-id we injected · Codex: id found in its rollout (CodexSessionLocator)
           cliToolName?: string,       // 'claude' (resume: <cmd> --resume <id>) · 'codex' (resume: <cmd> resume <id>)
           cliCommand?: string,        // What started it (`cldy`) — resume repeats this, not `claude`
