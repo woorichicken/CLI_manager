@@ -169,9 +169,12 @@ function disconnected(details?: { written: boolean }): ControlApiError {
     return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)
 }
 
+function inputStopped(code: string, message: string, written: boolean): ControlApiError {
+    return new ControlApiError(409, code, written ? `${message} Part of it was already typed; read the screen before sending again.` : message, { written })
+}
+
 function stoppedByRelease(written: boolean): ControlApiError {
-    const typed = written ? ' Part of it was already typed; read the screen before sending again.' : ''
-    return new ControlApiError(409, 'disconnected', `The session was released or closed after this input was received, so the input stopped.${typed}`, { written })
+    return inputStopped('disconnected', 'The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.', written)
 }
 
 export interface ApiFolderRef {
@@ -430,7 +433,7 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft, a release (`written`: part of it was typed) without. The session stays open. */
+    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release or a terminal that did not take it (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
@@ -706,7 +709,7 @@ export class ControlApiService {
         return this.controlGenerations.get(sessionId) ?? 0
     }
 
-    /** A release, a close and a removal: input received before it is not typed any more. */
+    /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
     private endControlGeneration(sessionId: string): void {
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
@@ -750,6 +753,10 @@ export class ControlApiService {
 
     constructor(private readonly deps: ControlApiDeps) {
         deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
+        deps.terminals.events.on('replaced', (id: string) => {
+            this.endControlGeneration(id)
+            this.openedBy.delete(id)
+        })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
     }
 
@@ -1288,7 +1295,7 @@ export class ControlApiService {
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected')) throw error
+                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected' || error.code === 'not_started')) throw error
                     refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
@@ -1407,12 +1414,14 @@ export class ControlApiService {
         )
     }
 
-    async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
-        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, text, agent))
+    /** `pty`: the terminal the prompt is for (TerminalManager.attachedPty when it was asked) — it goes into no other. */
+    async typeIntoLoop(terminalId: string, text: string, agent?: string, pty: unknown = this.deps.terminals.attachedPty(terminalId)): Promise<LoopTypeResult> {
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent))
     }
 
-    private async typeIntoLoopNow(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
+    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string): Promise<LoopTypeResult> {
         const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
+        const write = (data: string): boolean => running() && this.deps.terminals.attachedPty(terminalId) === pty && this.write(terminalId, data, data === '\r')
         if (!running()) return 'gone'
         await this.deps.mirror.flush(terminalId)
         const box = this.promptBox(terminalId, agent)
@@ -1422,11 +1431,10 @@ export class ControlApiService {
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
         const typedAt = Date.now()
-        this.write(terminalId, line)
+        if (!write(line)) return 'gone'
         await sleep(submitDelay(line.length))
-        if (!running()) return 'gone'
-        this.write(terminalId, '\r')
-        if (!(await this.confirmSubmitted(terminalId, line, undefined, 0, agent, plainLoop))) return 'stuck'
+        if (!write('\r')) return 'gone'
+        if (!(await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop))) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1487,7 +1495,7 @@ export class ControlApiService {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
+        if (remoteRefusal) throw inputStopped('remote_disconnected', remoteRefusal, written)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
@@ -1507,9 +1515,9 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
-            if (!this.write(sessionId, data)) {
+            if (!this.write(sessionId, data, written)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
-                return
+                throw inputStopped('not_started', 'The terminal for this session is not running.', written)
             }
             written = true
             this.noteWorkInput(sessionId, input.caller)
@@ -1606,9 +1614,9 @@ export class ControlApiService {
         }
     }
 
-    private write(sessionId: string, data: string): boolean {
+    private write(sessionId: string, data: string, begun: boolean): boolean {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
+        if (remoteRefusal) throw inputStopped('remote_disconnected', remoteRefusal, begun)
         const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
         return written !== false
@@ -1632,7 +1640,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, pressEnter: () => void | Promise<void> = () => { this.write(sessionId, '\r') },
+        sessionId: string, text: string, pressEnter: () => boolean | Promise<void>,
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1680,7 +1688,7 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            await pressEnter()
+            if ((await pressEnter()) === false) return false
         }
         return goneTwice()
     }
@@ -1695,7 +1703,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        pressEnter: () => void | Promise<void>
+        pressEnter: () => boolean | Promise<void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -1724,7 +1732,7 @@ export class ControlApiService {
             if (taken || !drawn) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            await pressEnter()
+            if ((await pressEnter()) === false) return false
         }
         return !holds(await input())
     }
@@ -2253,6 +2261,7 @@ export class ControlApiService {
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
+        this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
@@ -3028,6 +3037,7 @@ export class ControlApiService {
         this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
+        this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds() })
@@ -3237,7 +3247,7 @@ export class ControlApiService {
     private controlledSince(sessionId: string, generation: number): { workspace: Workspace; session: TerminalSession } {
         const found = this.controlled(sessionId)
         if (this.controlGeneration(sessionId) !== generation) {
-            throw new ControlApiError(409, 'disconnected', 'The session was released or closed while it was being read.')
+            throw new ControlApiError(409, 'disconnected', 'The session was released or closed, or its terminal was replaced by a new one, while it was being read.')
         }
         return found
     }

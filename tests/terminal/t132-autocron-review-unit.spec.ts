@@ -38,6 +38,7 @@ function service(over: Partial<CronServiceDeps> = {}) {
         loops: () => LOOPS,
         typeIntoLoop: async (id, text) => (typed.push([id, text]), 'submitted'),
         hasTerminal: (id) => id === 'term1',
+        attachedPty: () => 'pty',
         loopRefusal: async () => null,
         ensureMainWindow: async () => {},
         apiOn: () => true,

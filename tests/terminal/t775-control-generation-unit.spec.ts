@@ -36,13 +36,14 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const writes: Write[] = []
     const opened: string[] = []
     const typed = new Map<string, string>()
-    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void; flush?: (id: string) => void; asks?: boolean } = {}
+    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void; flush?: (id: string) => void; asks?: boolean; refuses?: string; dropped?: boolean } = {}
     const box = (id: string) => ({ typed: typed.get(id) ?? '' })
     const service = new ControlApiService({
         store,
         terminals: {
-            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', killTerminal() {}, hasChildProcess: () => start !== 'not ready',
+            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', killTerminal() {}, forgetSession() {}, hasChildProcess: () => start !== 'not ready',
             writeInput(id: string, value: string) {
+                if (value === hooks.refuses) return false
                 writes.push({ value, to: sessions().find(s => s.id === id)?.name ?? 'nobody' })
                 typed.set(id, value === '\r' ? '' : (typed.get(id) ?? '') + value)
                 const count = writes.length
@@ -56,6 +57,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
         },
         relations: { forget() {}, recordOpened() {} },
         hookStatus: () => null,
+        remoteInputRefusal: () => hooks.dropped ? 'The connection to the host dropped.' : null,
         broadcast(_channel: string, event: { type?: string; sessionId?: string }) {
             if (event.type !== 'opened' || !event.sessionId) return
             opened.push(event.sessionId)
@@ -190,6 +192,53 @@ for (const [when, written] of [['the program starts', false], ['the prompt is ty
             expect(f.opened).toHaveLength(1)
             expect(f.writes).toEqual(written ? [{ value: 'A', to: 'created' }] : [])
         }
+    })
+}
+
+const PART_TYPED = 'Part of it was already typed; read the screen before sending again.'
+
+for (const [part, refuses, written] of [['text', 'A', false], ['Enter', '\r', true]] as const) {
+    test(`T775 a first prompt whose ${part} the terminal refused answers the open with its session and the reason, REST and MCP alike`, async () => {
+        for (const way of ['rest', 'mcp']) {
+            const f = fixture()
+            f.hooks.refuses = refuses
+            const { status, result } = await openWithPrompt(f, way)
+            expect(status).toBeLessThan(300)
+            expect(result).toMatchObject({
+                session: { id: f.opened[0] }, terminalStarted: true, promptSent: false,
+                promptRefused: { status: 409, code: 'not_started', written }
+            })
+            expect(result.promptRefused.message.includes(PART_TYPED)).toBe(written)
+            expect(f.writes).toEqual(written ? [{ value: 'A', to: 'created' }] : [])
+        }
+    })
+}
+
+test('T775 a host already away refuses input with nothing typed', async () => {
+    const f = fixture()
+    f.hooks.dropped = true
+    for (const input of [{ text: 'A' }, { keys: ['enter'] }]) {
+        expect(await settle(f.service.sendInput('s', input))).toMatchObject({
+            status: 409, code: 'remote_disconnected', message: 'The connection to the host dropped.', details: { written: false }
+        })
+    }
+    expect(f.writes).toEqual([])
+})
+
+for (const [code, interrupt] of [
+    ['not_started', (f: ReturnType<typeof fixture>, written: boolean) => { f.hooks.refuses = written ? '\r' : 'A' }],
+    ['remote_disconnected', (f: ReturnType<typeof fixture>, written: boolean) => {
+        if (written) f.hooks.afterWrite = () => { f.hooks.dropped = true }
+        else f.hooks.flush = () => { f.hooks.dropped = true }
+    }]
+] as const) for (const written of [false, true]) {
+    test(`T775 ${code} says in words ${written ? 'that part of the input was typed' : 'nothing about typing when nothing was typed'}`, async () => {
+        const f = fixture()
+        interrupt(f, written)
+        const error = await settle(f.service.sendInput('s', { text: 'A' })) as Error
+        expect(error).toMatchObject({ status: 409, code, details: { written } })
+        expect(error.message.endsWith(PART_TYPED)).toBe(written)
+        expect(f.writes.map(write => write.value)).toEqual(written ? ['A'] : [])
     })
 }
 

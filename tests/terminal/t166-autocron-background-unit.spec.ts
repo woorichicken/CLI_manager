@@ -65,6 +65,7 @@ function harness(over: Partial<CronServiceDeps> = {}) {
         loops: () => ({ projects: [], sessions: [] }),
         typeIntoLoop: async () => 'submitted',
         hasTerminal: () => false,
+        attachedPty: () => 'pty',
         loopRefusal: async () => null,
         ensureMainWindow: async () => {},
         apiOn: () => true,

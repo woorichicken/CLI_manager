@@ -93,12 +93,13 @@ function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
 }
 
-function answerMessage(body: Buffer, status: number): { code: string; message: string } {
+function answerMessage(body: Buffer, status: number): { code: string; message: string; details?: Record<string, unknown> } {
     try {
         const parsed = JSON.parse(body.toString('utf-8')) as { error?: { code?: unknown; message?: unknown } }
-        const code = typeof parsed.error?.code === 'string' ? parsed.error.code : ''
-        const message = typeof parsed.error?.message === 'string' ? parsed.error.message.slice(0, 300) : `HTTP ${status}`
-        return { code, message }
+        const { code: rawCode, message: rawMessage, ...details } = parsed.error ?? {}
+        const code = typeof rawCode === 'string' ? rawCode : ''
+        const message = typeof rawMessage === 'string' ? rawMessage.slice(0, 300) : `HTTP ${status}`
+        return { code, message, details }
     } catch {
         return { code: '', message: `HTTP ${status}` }
     }
@@ -583,8 +584,8 @@ export class RemoteBots {
         }
         if (answer.status >= 500) throw unknown()
         if (answer.status !== 200) {
-            const { code, message } = answerMessage(answer.body, answer.status)
-            throw new RemoteApiError(answer.status, code || 'remote_refused', `${owed.host.name}: ${message}`)
+            const { code, message, details } = answerMessage(answer.body, answer.status)
+            throw new RemoteApiError(answer.status, code || 'remote_refused', `${owed.host.name}: ${message}`, details)
         }
         let woke: { promptSent?: unknown; sessionId?: unknown }
         try {

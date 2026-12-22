@@ -121,6 +121,8 @@ export interface TerminalEvents {
     /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
     resized: (id: string, cols: number, rows: number, afterOutput?: boolean) => void
     exited: (id: string, exit: TerminalExit) => void
+    /** Another pty than the last one attaches under this id: input and rights on that one are not on this one. */
+    replaced: (id: string) => void
     /** A pty the terminal daemon kept from an earlier app run was taken over (decision 0023). */
     adopted: (id: string, remote: PtyDaemonRemoteState | null) => void
     /** A view attached; `existed` when the pty was already running (reload, reopened window, remount). */
@@ -218,6 +220,8 @@ export class TerminalManager {
     private sizes: Map<string, { cols: number; rows: number }> = new Map()
     /** ptys whose program has exited — they stay in `terminals` (the view keeps showing them) but their fd is closed. */
     private exitedPtys: WeakSet<object> = new WeakSet()
+    /** The pty last attached under each id (a daemon pty by its incarnation). Only another one attaching changes it. */
+    private readonly attachedPtys = new Map<string, unknown>()
     private history: TerminalHistoryProvider | null = null
     /** Ptys being spawned, so a second view asking at the same time waits instead of spawning again. */
     private spawning: Map<string, Promise<void>> = new Map()
@@ -284,14 +288,15 @@ export class TerminalManager {
     /**
      * Sessions closed while their pty was still starting (cross review R9): the start, when it lands, ends that pty
      * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
+     * The value is the pty the session had been attached to (`attachedPtys`), undefined when to none.
      */
-    private cancelledStarts = new Set<string>()
+    private cancelledStarts = new Map<string, unknown>()
     /** performance.now() of the last input to each session that the Control API did not write. */
     private personTypedAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
-    private endedWithHost = new Set<string>()
+    private readonly endedWithHost = new WeakSet<object>()
     /** Sessions whose shell went with the terminal host: Enter there starts a new one (QA-03). */
     private hostLost = new Set<string>()
     /** Where each session opened — a new shell after host loss starts there again. */
@@ -588,7 +593,7 @@ export class TerminalManager {
                 await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
                 if (this.cancelledStarts.has(id)) {
                     if (route.attachOnly) client.detach(taken.pty)
-                    else taken.pty.kill()
+                    else this.endCancelled(id, taken.pty, client)
                     return true
                 }
                 this.remotePtys.set(id, route.target)
@@ -669,7 +674,8 @@ export class TerminalManager {
 
     /**
      * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
-     * it over yet (it ran on from an earlier run). Never waits on the network for the caller.
+     * it over yet (it ran on from an earlier run). Never waits on the network for the caller. Once one was attached here,
+     * only that one: the id may be another shell's by the time the host answers.
      */
     endRemoteSession(id: string): void {
         if (this.terminals.has(id) || this.spawning.has(id)) {
@@ -680,11 +686,12 @@ export class TerminalManager {
         const route = this.remoteRoute?.(id)
         if (!route || route.attachOnly) return
         const client = this.remoteClient(route.target)
+        const closed = this.attachedPtys.get(id)
         void client
             .list()
             .then((listed) => {
                 const held = listed?.find((t) => t.id === id)
-                if (held) client.killDetached(id, held.gen)
+                if (held && (closed === undefined || held.gen === closed)) client.killDetached(id, held.gen)
             })
             .catch((e) => console.warn(`[TerminalManager] could not end remote session ${id} on ${route.target}:`, e))
     }
@@ -918,6 +925,8 @@ export class TerminalManager {
      * Returns false when the terminal does not exist (yet).
      */
     writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
+        // Never kept for a terminal that is to come: the Control API waits, and looks which one it is before it writes.
+        if (source === 'control' && (!this.terminals.has(id) || this.hostLost.has(id))) return false
         if (this.remoteFailed.has(id) && !this.terminals.has(id)) {
             if (/[\r\n]/.test(data) && !this.spawning.has(id)) {
                 this.hostLost.add(id)
@@ -968,7 +977,7 @@ export class TerminalManager {
         if (!ptyProcess) {
             this.remoteFailed.delete(id)
             if (this.spawning.has(id)) {
-                this.cancelledStarts.add(id)
+                if (!this.cancelledStarts.has(id)) this.cancelledStarts.set(id, this.attachedPtys.get(id))
                 this.daemonStartInput.delete(id)
             } else if (this.daemon && this.adoptable) {
                 // Kept from the previous run and not taken over yet (no view asked for it): nothing else would ever
@@ -997,7 +1006,6 @@ export class TerminalManager {
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.personTypedAt.delete(id)
-        this.endedWithHost.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
         this.clearBuffer(id)
@@ -1006,6 +1014,16 @@ export class TerminalManager {
         this.clearWipeGuard(id)
         this.cliTracker?.cleanup(id)
         this.events.emit('exited', id, { by: 'app' })
+    }
+
+    /** Compared, never read: the same value as long as no other pty attached under `id`. */
+    attachedPty(id: string): unknown {
+        return this.attachedPtys.get(id)
+    }
+
+    /** The session is over: what attaches under its id later is the first terminal of another session. */
+    forgetSession(id: string): void {
+        this.attachedPtys.delete(id)
     }
 
     hasTerminal(id: string): boolean {
@@ -1165,7 +1183,11 @@ export class TerminalManager {
      * uninstall, local-terminal-daemon-stop.ts:34-52). Each open one says so; Enter there starts a shell in the app.
      */
     async endDaemonTerminals(): Promise<void> {
-        for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon' && !this.foreignPtys.has(id)) this.endedWithHost.add(id)
+        if (this.daemon?.connected) {
+            for (const [id, p] of this.terminals) {
+                if ((p as { owner?: string }).owner === 'daemon' && !this.foreignPtys.has(id) && !this.remotePtys.has(id)) this.endedWithHost.add(p)
+            }
+        }
         // Another Mac's sessions are not this app's to end (decision 0024): the daemon keeps them and keeps running.
         await this.daemon?.shutdown({ keepForeign: true })
     }
@@ -1232,6 +1254,13 @@ export class TerminalManager {
         return started
     }
 
+    /** Taken over for a session closed meanwhile: a close ends the pty it was about, not another one found under the id. */
+    private endCancelled(id: string, pty: DaemonPty, client: PtyDaemonClient): void {
+        const closed = this.cancelledStarts.get(id)
+        if (closed === undefined || closed === pty.gen) pty.kill()
+        else client.detach(pty)
+    }
+
     private async adoptFromDaemon(id: string): Promise<boolean> {
         let taken: Awaited<ReturnType<PtyDaemonClient['attach']>> = null
         for (;;) {
@@ -1269,7 +1298,7 @@ export class TerminalManager {
             return false
         }
         if (this.cancelledStarts.has(id)) {
-            daemonPty.kill()
+            this.endCancelled(id, daemonPty, this.daemon!)
             return true
         }
         try {
@@ -1279,7 +1308,7 @@ export class TerminalManager {
         }
         // Deleted while its history was laid down (second review #6).
         if (this.cancelledStarts.has(id)) {
-            daemonPty.kill()
+            this.endCancelled(id, daemonPty, this.daemon!)
             return true
         }
         this.registerPty(id, daemonPty, attach.cols, attach.rows, false)
@@ -1709,6 +1738,7 @@ export class TerminalManager {
      * in the daemon — its output reaches the daemon first, also while no app is attached — so not twice.
      */
     private registerPty(id: string, ptyProcess: any, cols: number, rows: number, guarded: boolean): void {
+        this.noteAttached(id, (ptyProcess as Partial<DaemonPty>).gen ?? ptyProcess)
         this.clearWipeGuard(id)
         if (!guarded) {
             // Registered and announced first: a daemon pty may already have printed (its output waits in the
@@ -1764,7 +1794,7 @@ export class TerminalManager {
                     void this.recheckRemote(id, ptyProcess)
                     return
                 }
-                if (hostLost || this.endedWithHost.delete(id)) {
+                if (hostLost || this.endedWithHost.has(ptyProcess)) {
                     // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
                     this.deliverOutput(id, HOST_LOST_LINE)
                     this.hostLost.add(id)
@@ -1812,6 +1842,12 @@ export class TerminalManager {
         this.terminals.set(id, ptyProcess)
         this.sizes.set(id, { cols, rows })
         this.events.emit('created', id, cols, rows)
+    }
+
+    private noteAttached(id: string, pty: unknown): void {
+        const last = this.attachedPtys.get(id)
+        this.attachedPtys.set(id, pty)
+        if (last !== undefined && last !== pty) this.events.emit('replaced', id)
     }
 
     /** A pty chunk, after the wipe guard, to every reader. */
