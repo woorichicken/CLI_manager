@@ -28,15 +28,17 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * - submitted: the prompt left the input box (or the program draws none)
  * - busy:      the input box already held text — a person's draft — so nothing was typed
  * - stuck:     the prompt was still in the box after Enter and the retries
- * - gone:      the terminal is no longer running, or another one took its place
+ * - gone:      the terminal is no longer running, or another one took its place — nothing was typed
+ * - lost:      the same, after the prompt was typed: whether it went in is not known
  * - released:  the loop was released, removed or restarted on the same terminal
  */
-export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone' | 'released'
+export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone' | 'lost' | 'released'
 
 const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
     busy: 'the loop\'s input line already has text someone was typing — nothing was typed, so the two do not mix',
     stuck: 'the prompt is still in the input box of the loop after Enter was pressed again — send it in the Loop tab',
     gone: 'the loop terminal is gone',
+    lost: 'the loop terminal went away after the prompt was typed — it may already have gone in, so check the loop before sending it again',
     released: 'the loop was released, removed or restarted before submission was confirmed — check the terminal before sending again'
 }
 
@@ -534,7 +536,7 @@ export class CronService {
             if (refusal) return { status: 'failed', sessionId: terminalId, note: refusal }
             const result = await this.deps.typeIntoLoop(terminalId, job.prompt.replace(/\r?\n/g, ' '), pty, generation)
             if (result === 'submitted') return { status: 'started', sessionId: terminalId }
-            return { status: 'failed', ...(result === 'gone' ? {} : { sessionId: terminalId }), note: LOOP_TYPE_NOTES[result] }
+            return { status: 'failed', ...(result === 'gone' || result === 'lost' ? {} : { sessionId: terminalId }), note: LOOP_TYPE_NOTES[result] }
         })
     }
 

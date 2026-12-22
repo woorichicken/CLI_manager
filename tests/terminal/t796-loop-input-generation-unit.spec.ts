@@ -7,7 +7,7 @@ import { LoopManager } from '../../src/main/LoopManager'
 
 const stops = ['release', 'remove', 'restart', 'exit', 'replace'] as const
 type Stop = typeof stops[number]
-type Phase = 'queued' | 'screen check' | 'typing lane' | 'after text' | 'lost Enter'
+type Phase = 'queued' | 'screen check' | 'typing lane' | 'after text' | 'after Enter' | 'lost Enter'
 
 /** Drive both queues and the real Loop dashboard actions. Only the PTY and its screen are doubles. */
 function schedule(stop: Stop, phase: Phase) {
@@ -30,7 +30,7 @@ function schedule(stop: Stop, phase: Phase) {
             if (data !== '\r') typed += data
             else if (phase !== 'lost Enter' || writes.length > 2) typed = ''
             if (writes.length === 1 && phase === 'after text') interrupt()
-            if (writes.length === 2 && phase === 'lost Enter') interrupt()
+            if (writes.length === 2 && (phase === 'lost Enter' || phase === 'after Enter')) interrupt()
             return true
         }
     }
@@ -84,14 +84,14 @@ function schedule(stop: Stop, phase: Phase) {
 }
 
 for (const stop of stops) {
-    for (const phase of ['queued', 'screen check', 'typing lane', 'after text', 'lost Enter'] as const) {
-        if ((stop === 'exit' || stop === 'replace') && phase !== 'lost Enter') continue
+    const gone = stop === 'exit' || stop === 'replace'
+    for (const phase of gone ? ['after text', 'after Enter', 'lost Enter'] as const : ['queued', 'screen check', 'typing lane', 'after text', 'lost Enter'] as const) {
         test(`T796 ${stop} during ${phase} stops the prompt and records a failed run`, async () => {
             const f = schedule(stop, phase)
             await f.done
-            const expected = phase === 'lost Enter' ? ['next', '\r'] : phase === 'after text' ? ['next'] : []
+            const expected = phase === 'lost Enter' || phase === 'after Enter' ? ['next', '\r'] : phase === 'after text' ? ['next'] : []
             expect.soft(f.writes).toEqual(expected)
-            expect(f.last()).toMatchObject({ status: 'failed', note: expect.any(String) })
+            expect(f.last()).toMatchObject({ status: 'failed', note: gone ? expect.stringContaining('may already have gone in') : expect.any(String) })
         })
     }
 }

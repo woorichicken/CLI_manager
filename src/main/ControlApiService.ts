@@ -1452,12 +1452,12 @@ export class ControlApiService {
         const typedAt = Date.now()
         if (!write(line)) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
-        if (!write('\r')) return stopped() ?? 'gone'
+        if (!write('\r')) return stopped() === 'released' ? 'released' : 'lost'
         const submitted = await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop)
         // A new or closed terminal also has an empty box. That does not confirm the old prompt.
         const after = stopped()
-        if (!submitted && after !== 'released') return 'stuck'
-        if (after) return after
+        if (after) return after === 'gone' ? 'lost' : after
+        if (!submitted) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1783,7 +1783,7 @@ export class ControlApiService {
                 throw new ControlApiError(
                     409,
                     'disconnected',
-                    `The user disconnected this session while you were waiting. ${advice}`
+                    `The user disconnected this session while you were waiting, or its terminal was replaced by a new one. ${advice}`
                 )
             }
         }
@@ -1808,7 +1808,6 @@ export class ControlApiService {
             }
             const before = Date.now()
             await sleep(WAIT_POLL_MS)
-            checkWait()
             const gap = Date.now() - before - WAIT_POLL_MS
             if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
         }

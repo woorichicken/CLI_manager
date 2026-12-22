@@ -182,6 +182,27 @@ for (const way of ['rest', 'mcp'] as const) {
     }
 }
 
+test('T775 a wait reads the stored sessions once each time it looks', async () => {
+    const f = fixture()
+    let looks = 0
+    f.hooks.flush = () => { looks++ }
+    const read = f.service['deps'].store.get
+    let reads = 0
+    f.service['deps'].store.get = ((key: string) => {
+        if (key === 'workspaces') reads++
+        return read(key)
+    }) as typeof read
+    const cost = async (timeoutMs: number) => {
+        looks = reads = 0
+        await f.service.waitForIdle('s', { timeoutMs, quietMs: 60_000 })
+        return { looks, reads }
+    }
+    const once = await cost(0)
+    const longer = await cost(1500)
+    expect(longer.looks - once.looks).toBeGreaterThan(3)
+    expect(longer.reads - once.reads).toBe(longer.looks - once.looks)
+})
+
 test('T775 a session removed while waiting still reports not found', async () => {
     const f = fixture()
     f.hooks.flush = async () => { f.service.closeSession('s') }
@@ -190,7 +211,7 @@ test('T775 a session removed while waiting still reports not found', async () =>
     })
 })
 
-const interruptedWait = 'disconnected: The user disconnected this session while you were waiting. Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
+const interruptedWait = 'disconnected: The user disconnected this session while you were waiting, or its terminal was replaced by a new one. Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
 
 for (const { name, input, attempts, refused, mcpRelease } of [
     { name: 'refused key', input: { keys: ['enter'] }, attempts: ['\r'], refused: true },
