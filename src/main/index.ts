@@ -1906,8 +1906,8 @@ function ensureHomeWorkspace(): Workspace | null {
 
         if (!showHomeWorkspace) {
             // Remove existing home workspace if disabled
-            if (workspaces.some(w => w.isHome && !w.sessions.length)) {
-                const filtered = workspaces.filter(w => !w.isHome || w.sessions.length > 0)
+            if (workspaces.some(w => w.isHome && !(w.sessions ?? []).length)) {
+                const filtered = workspaces.filter(w => !w.isHome || (w.sessions ?? []).length > 0)
                 store.set('workspaces', filtered)
                 console.log('[Home Workspace] Removed (disabled in settings)')
             }
@@ -2015,7 +2015,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
 
     for (const entry of entries) {
         const lines = entry.split('\n').map(line => line.trim()).filter(Boolean)
-        if (lines.length === 0 || lines.some(line => line.startsWith('prunable '))) continue
+        if (lines.length === 0) continue
 
         let worktreePath: string | undefined
         let branchName: string | undefined
@@ -2090,7 +2090,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
         const workspaceResolvedPath = path.resolve(workspace.path)
         const discoveredBranchName = discovered.get(workspaceResolvedPath)
-        if (!discovered.has(workspaceResolvedPath) && !workspace.sessions.length) {
+        if (!discovered.has(workspaceResolvedPath) && !(workspace.sessions ?? []).length) {
             summary.removed += 1
             changed = true
             continue

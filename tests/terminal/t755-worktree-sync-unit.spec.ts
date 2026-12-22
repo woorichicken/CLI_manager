@@ -56,12 +56,21 @@ test('a session created while Git is listing worktrees survives a branch update'
     expect(state.workspaces[1]).toEqual({ ...child, branchName: 'switched', sessions: [session] })
 })
 
-test('a prunable path with no sessions is gone and cannot be imported again', async () => {
-    const { sync, state } = fixture([parent, child], async () =>
+test('a prunable worktree keeps its saved name and position while the folder is unavailable', async () => {
+    const saved = [{ ...child, name: 'My topic' }, parent]
+    const { sync, state } = fixture(saved, async () =>
         'worktree /tree\nbranch refs/heads/topic\nprunable gitdir file points to non-existent location\n\n')
+    expect(await sync()).toEqual({ removed: 0, updated: 0, imported: 0 })
+    expect(state.workspaces).toEqual(saved)
+})
+
+test('startup treats missing sessions as empty during worktree sync and Home cleanup', async () => {
+    const { sync, home, state } = fixture([parent, child, { ...parent, id: 'home', isHome: true }])
+    for (const workspace of state.workspaces) Reflect.deleteProperty(workspace, 'sessions')
     expect((await sync()).removed).toBe(1)
-    expect((await sync()).imported).toBe(0)
-    expect(state.workspaces).toEqual([parent])
+    expect(state.workspaces.map(w => w.id)).toEqual(['repo', 'home'])
+    home()
+    expect(state.workspaces.map(w => w.id)).toEqual(['repo'])
 })
 
 test('a workspace removed during a scan cannot return with its children', async () => {
