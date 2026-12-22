@@ -66,7 +66,7 @@ function setup(home: string) {
     const mcp = (args: Record<string, unknown>, forwarded = false) => handleMcpBody(service, JSON.stringify({
         jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_session', arguments: args }
     }), 't757', 'test', new AbortController().signal, undefined, forwarded)
-    return { server, mirror, writes, show, request, close, killed, relations, data, mcp }
+    return { server, service, mirror, writes, show, request, close, killed, relations, data, mcp }
 }
 
 const test = base.extend<{ api: ReturnType<typeof setup> }>({
@@ -127,6 +127,23 @@ function claudeAt(ms: number): string {
         .map(chunk => Buffer.from(chunk.b, 'base64').toString()).join('')
 }
 
+for (const [agent, rows, idle, hintFrame, draft] of [
+    ['claude', 41, claudeAt(21500), claudeAt(2200), claudeAt(21806)],
+    ['codex', 40, codex.replace(hint, ''), fixture('prompts/codex-0.166-table-idle.ans'), fixture('prompts/codex-0.166-typed.ans')]
+] as const) {
+    test(`T757 Autocron distinguishes an idle ${agent} prompt and a dim suggestion from a draft`, async ({ api }) => {
+        api.mirror.attach(agent, { cols: agent === 'claude' ? 112 : 110, rows })
+        for (const frame of [idle, hintFrame, draft]) {
+            api.show(agent, frame)
+            await api.mirror.flush(agent)
+            const box = agent === 'codex' ? api.mirror.codexInput(agent) : api.mirror.inputBox(agent)
+            expect(box).not.toBeNull()
+            if (frame === hintFrame && agent === 'claude') expect(box?.suggestion).toContain('Try')
+            expect(api.service.hasDraft(agent, agent)).toBe(frame === draft)
+        }
+    })
+}
+
 for (const [agent, rows, idle, draft] of [
     ['claude', 41, claudeAt(21500), claudeAt(21806)],
     ['codex', 40, fixture('prompts/codex-0.166-table-idle.ans'), fixture('prompts/codex-0.166-typed.ans')],
@@ -169,6 +186,7 @@ test('T757 DELETE refuses the same clipped Claude box as input', async ({ api })
     api.show('claude', claude.slice(claude.lastIndexOf('\r\n─')))
     expect(await api.request('/claude/input', guarded)).toMatchObject(busy)
     expect(api.mirror.inputBox('claude')?.clipped).toBe(true)
+    expect(api.service.hasDraft('claude', 'claude')).toBe(true)
     expect(await api.close('/claude?refuseDraft=1')).toMatchObject(busy)
     expect(api.killed).toEqual([])
 })

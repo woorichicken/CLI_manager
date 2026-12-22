@@ -1626,14 +1626,19 @@ export class ControlApiService {
         return submitted
     }
 
+    /** Reads the current mirror. Callers near a write must flush it first. */
+    hasDraft(sessionId: string, tool: string | undefined): boolean {
+        const box = this.promptBox(sessionId, tool)
+        return !!box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')
+    }
+
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
     private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
         if (input.refuseDraft) {
             const session = this.findSession(sessionId)?.session
             const tool = agent ?? session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
                 ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
-            const box = this.promptBox(sessionId, tool)
-            if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
+            if (this.hasDraft(sessionId, tool)) {
                 throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
             }
         }
