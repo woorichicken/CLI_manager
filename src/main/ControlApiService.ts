@@ -1924,6 +1924,18 @@ export class ControlApiService {
         return { bot: bots.view(details.name), details }
     }
 
+    async saveBotText(name: unknown, file: unknown, input: { text: unknown; revision: unknown }): Promise<{ bot: BotView; details: BotDetails }> {
+        const bots = this.botService()
+        const details = await bots.saveText(name, file, input)
+        return { bot: bots.view(details.name), details }
+    }
+
+    async saveBotCommand(name: unknown, input: { command: unknown; revision: unknown }): Promise<{ bot: BotView; details: BotDetails }> {
+        const bots = this.botService()
+        const details = await bots.saveCommand(name, input)
+        return { bot: bots.view(details.name), details }
+    }
+
     botMemory(name: string): { memory: BotMemoryView } {
         return { memory: this.botService().memory(name) }
     }

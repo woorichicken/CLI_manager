@@ -56,7 +56,7 @@ export function cronsWaking(crons: readonly CronView[] | null, name: string): Bo
 interface BotScreenData {
     bot: BotScreenBot | null
     /** Reads the picked bot again — its home's text, and another Mac's jobs. */
-    refresh: () => void
+    refresh: () => Promise<void>
 }
 
 /**
@@ -64,7 +64,7 @@ interface BotScreenData {
  * this Mac's jobs and checklists. Another Mac's: its row from the hosts' list and one read of that Mac's API when it is
  * picked (or Refresh) — `remote-bot-details` — and its items while it stays picked.
  */
-export function useBotScreen(target: BotsPageTarget | null, active: boolean, bots: BotView[] | null, hosts: RemoteBotHost[]): BotScreenData {
+export function useBotScreen(target: BotsPageTarget | null, active: boolean, bots: BotView[] | null, hosts: RemoteBotHost[], reloadBots: () => void): BotScreenData {
     const crons = useLocalCrons(active)
     const checklists = useChecklists()
     const remote = target?.hostId ? { hostId: target.hostId, name: target.name } : null
@@ -75,17 +75,18 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
     const keyRef = useRef(key)
     keyRef.current = key
 
-    const refresh = useCallback(() => {
+    const refresh = useCallback(async (): Promise<void> => {
         if (!target || !key) return
         const asked = key
         if (target.hostId) {
-            void window.api.remoteBotDetails(target.hostId, target.name).then((read) => {
+            reloadRemoteBots()
+            await window.api.remoteBotDetails(target.hostId, target.name).then((read) => {
                 if (keyRef.current === asked) setRemoteDetails({ key: asked, read })
             }).catch(() => {})
-            reloadRemoteBots()
             return
         }
-        void window.api.botDetails(target.name).then((answer) => {
+        reloadBots()
+        await window.api.botDetails(target.name).then((answer) => {
             if (keyRef.current !== asked) return
             setLocalDetails(answer.ok ? { name: target.name, details: answer.details, problem: null } : { name: target.name, details: null, problem: answer.message })
         }).catch(() => {})
@@ -94,9 +95,10 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
 
     useEffect(() => {
         if (!active || !key) return
-        refresh()
-        window.addEventListener('focus', refresh)
-        return () => window.removeEventListener('focus', refresh)
+        const read = (): void => void refresh()
+        read()
+        window.addEventListener('focus', read)
+        return () => window.removeEventListener('focus', read)
     }, [active, key, refresh])
 
     const bot = useMemo<BotScreenBot | null>(() => {
@@ -108,7 +110,8 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             return {
                 key,
                 name: target.name,
-                host: { hostId: target.hostId, hostName: host?.hostName ?? 'another Mac' },
+                host: host ?? { hostId: target.hostId, hostName: 'another Mac', host: '', bots: [], problem: 'no longer on in Settings › Remote hosts' },
+                sessionId: row?.sessionId ?? null,
                 awake: Boolean(row?.sessionId),
                 openItems: row?.openItems ?? 0,
                 needsYou: row?.needsYou ?? 0,

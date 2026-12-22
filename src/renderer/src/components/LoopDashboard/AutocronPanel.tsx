@@ -8,6 +8,7 @@ import { useLoopPageActive } from './loopPageActive'
 import type { LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
 import { AutocronBotField } from './AutocronBotField'
+import { CronAgentCommand } from './CronAgentCommand'
 
 /**
  * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
@@ -125,27 +126,30 @@ export function CronForm({ initial, defaults, loopProjects, onCancel, onSaved }:
         return { ok: true, text: `Next: ${formatWhen(nextRun(parsed.schedule, Date.now()))}` }
     }, [schedule])
 
+    // The box asks in hours; the server's own message speaks minutes and field names (QA 12-03 04340d89)
+    // The box only shows (and only counts) with «once»: for skip / notify what is left in it is not sent.
+    const typedMinutes = Math.round(Number(withinHours) * 60)
+    const withinProblem = policy === 'once' && (!withinHours.trim() || !Number.isFinite(typedMinutes) || typedMinutes < 1 || typedMinutes > WITHIN_MINUTES_MAX)
+        ? `"If within" must be between 1 and ${WITHIN_MINUTES_MAX / 60} hours.`
+        : undefined
+    const input: CronInput = {
+        name,
+        mode,
+        schedule,
+        ...(mode === 'bot' && task === 'tidy' ? {} : { prompt }),
+        missed: { policy, withinMinutes: policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes) },
+        ...(mode === 'new'
+            ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
+            : mode === 'attach' ? { loopProjectId } : { bot, task })
+    }
+
     const save = async (runNow: boolean) => {
         setError(null)
-        // The box asks in hours; the server's own message speaks minutes and field names (QA 12-03 04340d89)
-        // The box only shows (and only counts) with «once»: for skip / notify what is left in it is not sent.
-        const typedMinutes = Math.round(Number(withinHours) * 60)
-        if (policy === 'once' && (!withinHours.trim() || !Number.isFinite(typedMinutes) || typedMinutes < 1 || typedMinutes > WITHIN_MINUTES_MAX)) {
-            setError(`"If within" must be between 1 and ${WITHIN_MINUTES_MAX / 60} hours.`)
+        if (withinProblem) {
+            setError(withinProblem)
             return
         }
-        const withinMinutes = policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes)
         setSaving(true)
-        const input: CronInput = {
-            name,
-            mode,
-            schedule,
-            ...(mode === 'bot' && task === 'tidy' ? {} : { prompt }),
-            missed: { policy, withinMinutes },
-            ...(mode === 'new'
-                ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
-                : mode === 'attach' ? { loopProjectId } : { bot, task })
-        }
         const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)
         setSaving(false)
         // nothing runs unless the save went through — a bad form keeps its error and stays open
@@ -292,6 +296,7 @@ export function CronForm({ initial, defaults, loopProjects, onCancel, onSaved }:
                     <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded border border-white/10 text-xs text-gray-400 hover:text-gray-200">Cancel</button>
                 </div>
             </div>
+            {!initial && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
         </div>
     )
 }

@@ -136,7 +136,7 @@ test.describe('T790 bot screen (unit)', () => {
         expect(parseRemoteBotDetails({ details: { name: 'event', home: '/Users/x/bots/event', command: 'claude', commandFromConfig: false, soul: { text: 'hi', truncated: false }, memory: null } }, 'event'))
             .toEqual({ name: 'event', home: '/Users/x/bots/event', command: 'claude', commandFromConfig: false, soul: { text: 'hi', truncated: false }, memory: null })
         expect(parseRemoteBotDetails({ details: { name: 'other' } }, 'event')).toBeNull()
-        expect(parseRemoteBotDetails({ details: { name: 'event', soul: { text: 'y'.repeat(BOT_TEXT_SHOWN_MAX + 5) } } }, 'event')?.soul).toEqual({ text: 'y'.repeat(BOT_TEXT_SHOWN_MAX), truncated: true })
+        expect(parseRemoteBotDetails({ details: { name: 'event', soul: { text: 'y'.repeat(BOT_TEXT_SHOWN_MAX + 5) } } }, 'event')?.soul).toEqual({ text: 'y'.repeat(BOT_TEXT_SHOWN_MAX), truncated: true, fixed: 'too_long' })
 
         expect(parseRemoteBotMemory({ memory: { lines: 12, tidiedAt: 5, canUndo: true, changedSinceTidy: false, lastRefusal: { at: 9, code: 'person_line', message: 'm' } } }))
             .toEqual({ lines: 12, tidiedAt: 5, canUndo: true, changedSinceTidy: false, lastRefusal: { at: 9, code: 'person_line', message: 'm' } })

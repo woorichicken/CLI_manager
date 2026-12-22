@@ -1,4 +1,4 @@
-import { BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, type BotDetails, type BotTextFile } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
@@ -166,12 +166,23 @@ export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] 
     return out
 }
 
+const REVISION = /^[0-9a-f]{8,128}$/
+const TEXT_FIXED: ReadonlySet<unknown> = new Set<BotTextFixed>(['too_long', 'not_text', 'line_ends'])
+const COMMAND_FIXED: ReadonlySet<unknown> = new Set<BotCommandFixed>(['hidden', 'bad_config'])
+
+function revisionText(value: unknown): string | undefined {
+    return typeof value === 'string' && REVISION.test(value) ? value : undefined
+}
+
 function parseText(value: unknown): BotTextFile | null {
     if (!value || typeof value !== 'object') return null
     const file = value as Record<string, unknown>
     if (typeof file.text !== 'string') return null
     const text = Array.from(file.text).slice(0, BOT_TEXT_SHOWN_MAX).join('')
-    return { text, truncated: file.truncated === true || text.length < file.text.length }
+    const truncated = file.truncated === true || text.length < file.text.length
+    const revision = truncated ? undefined : revisionText(file.revision)
+    const fixed = truncated ? 'too_long' : TEXT_FIXED.has(file.fixed) ? file.fixed as BotTextFixed : undefined
+    return { text, truncated, ...(revision && !fixed ? { revision } : {}), ...(fixed ? { fixed } : {}) }
 }
 
 /** Another Mac's `GET /v1/bots/:name` details — the home is that Mac's path, shown as text only. */
@@ -185,6 +196,7 @@ export function parseRemoteBotDetails(body: unknown, name: string): BotDetails |
         home: shortText(details.home, 1000) ?? '',
         command: shortText(details.command, 200) ?? '',
         commandFromConfig: details.commandFromConfig === true,
+        ...(COMMAND_FIXED.has(details.commandFixed) ? { commandFixed: details.commandFixed as BotCommandFixed } : revisionText(details.commandRevision) ? { commandRevision: revisionText(details.commandRevision) } : {}),
         soul: parseText(details.soul),
         memory: parseText(details.memory)
     }
@@ -422,12 +434,13 @@ export class RemoteBots {
     }
 
     /** A POST to that Mac's API whose JSON answer is not needed: ok, or the refusal there in words. */
-    private async post(host: HostSessionsHost, path: string, body?: unknown): Promise<{ ok: true; body: Buffer } | { ok: false; message: string }> {
+    private async post(host: HostSessionsHost, path: string, body?: unknown): Promise<{ ok: true; body: Buffer } | { ok: false; message: string; code?: string }> {
         try {
             const answer = await this.deps.call(host, { method: 'POST', path, ...(body === undefined ? {} : { body }) })
             if (answer.status === 200 || answer.status === 201) return { ok: true, body: answer.body }
             if (answer.status >= 500) return { ok: false, message: `No clear answer came back from ${host.name} (HTTP ${answer.status}) — look there before trying again.` }
-            return { ok: false, message: `${host.name}: ${answerMessage(answer.body, answer.status).message}` }
+            const { code, message } = answerMessage(answer.body, answer.status)
+            return { ok: false, code, message: `${host.name}: ${message}` }
         } catch (error) {
             if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) {
                 return { ok: false, message: `No answer came back from ${host.name} — it may or may not have happened there. Look there before trying again.` }
@@ -444,8 +457,30 @@ export class RemoteBots {
         if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, message: 'Write a line of work first.' }
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
         const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim() })
-        if (!result.ok) return result
+        if (!result.ok) return { ok: false, message: result.message }
         return { ok: true, message: `Woke ${name} on ${host.name}.` }
+    }
+
+    private async save(hostId: unknown, name: unknown, part: string, body: unknown): Promise<BotSaveResult> {
+        const host = this.hostOf(hostId)
+        if (!host) return { ok: false, message: NO_HOST }
+        if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/${part}`, body)
+        if (result.ok) return { ok: true }
+        if (result.code === 'no_route') return { ok: false, message: `${host.name} runs an older CLI Manager — update it to edit this here.` }
+        return { ok: false, message: result.message, ...(result.code === BOT_FILE_CHANGED_CODE ? { changed: true as const } : {}) }
+    }
+
+    /** MEMORY.md or SOUL.md of another Mac's bot, saved there under that Mac's checks (`POST /v1/bots/:name/files/:file`). */
+    async saveText(hostId: unknown, name: unknown, file: unknown, text: unknown, revision: unknown): Promise<BotSaveResult> {
+        if (file !== 'memory' && file !== 'soul') return { ok: false, message: 'Not a file edited here.' }
+        return this.save(hostId, name, `files/${file}`, { text, revision })
+    }
+
+    /** What a wake starts on another Mac (`POST /v1/bots/:name/command` there). */
+    async saveCommand(hostId: unknown, name: unknown, command: unknown, revision: unknown): Promise<BotSaveResult> {
+        return this.save(hostId, name, 'command', { command, revision })
     }
 
     /** Undo last tidy-up on another Mac's bot (`POST /v1/bots/:name/memory/undo` there). */
@@ -455,7 +490,7 @@ export class RemoteBots {
         if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
         const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/memory/undo`)
-        if (!result.ok) return result
+        if (!result.ok) return { ok: false, message: result.message }
         let lines: unknown
         try {
             lines = (JSON.parse(result.body.toString('utf-8')) as { lines?: unknown }).lines
@@ -473,7 +508,7 @@ export class RemoteBots {
         if (typeof action !== 'string' || !CRON_ACTIONS.has(action)) return { ok: false, message: 'Not an action.' }
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
         const result = await this.post(host, `/v1/crons/${encodeURIComponent(cronId)}/${action}`)
-        return result.ok ? { ok: true } : result
+        return result.ok ? { ok: true } : { ok: false, message: result.message }
     }
 
     /** The bot on host `target` whose session `sessionId` is, as last read. */

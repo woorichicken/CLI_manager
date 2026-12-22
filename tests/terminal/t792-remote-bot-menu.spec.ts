@@ -13,7 +13,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
  *
  * Right-click on the remote row → the menu (Items…, Wake…, Bot settings…, Go to session, View memory…, Undo last
  * tidy-up, Remove from Sidebar), its memory line read on the Mini (the summary only — review ④), Undo off with its reason. Bot settings… → the Bots
- * tab on `event` «on Mini»: MEMORY.md and SOUL.md read there, the Mini's job in words; Edit and New off with the reason;
+ * tab on `event` «On Mini — connected»: MEMORY.md and SOUL.md read there, the Mini's job in words; Edit and New off with the reason;
  * Run now → the Mini's job ran; Pause / Resume → the Mini's job off and on. Wake… from the menu → the bot wakes on the
  * Mini. Remove from Sidebar → no row, `hiddenBots: ['h-mini/event']`; Show brings it back.
  *
@@ -179,7 +179,7 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await menu.locator('[data-sidebar-bot-settings]').click()
         const detail = page.locator('[data-bot-detail="h-mini/event"]')
         await expect(detail).toBeVisible()
-        await expect(detail.locator('[data-bot-detail-host]')).toHaveText('on Mini')
+        await expect(detail.locator('[data-bot-detail-host]')).toHaveText('On Mini — connected')
         await expect(detail.locator('[data-bot-text="memory"]')).toContainText('send the poll on Mondays', { timeout: 20_000 })
         await expect(detail.locator('[data-bot-text="soul"]')).toContainText('You plan the meetups.')
         await expect(detail.locator('[data-bot-command]')).toHaveText(agent)

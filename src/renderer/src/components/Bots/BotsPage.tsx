@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
-import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
+import { remoteBotKey, type BotCronView, type RemoteBotHost, type RemoteBotView } from '../../../../shared/remoteBots'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { useBots } from '../../hooks/useBots'
 import { reloadRemoteBots, useRemoteBots } from '../../hooks/useRemoteBots'
+import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
+import { RemoteHostMark } from '../RemoteHostMark'
 import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
 import { BotDetail, type BotScreenActions } from './BotDetail'
 import type { BotCronAction } from './BotCronSection'
@@ -28,11 +30,27 @@ export function wakeJobPrompt(name: string): string {
 
 const ROW = 'w-full text-left px-3 py-1.5 flex items-center gap-2 text-sm rounded transition-colors'
 
-function BotListRow({ name, sub, awake, needsYou, selected, onPick, testKey }: { name: string; sub?: string; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
+function RemoteBotListRow({ host, bot, selected, onPick }: { host: RemoteBotHost; bot: RemoteBotView; selected: boolean; onPick: () => void }): React.ReactElement {
+    const connection = useRemoteBotConnection(host, bot.sessionId)
+    return (
+        <BotListRow
+            testKey={remoteBotKey(host.hostId, bot.name)}
+            name={bot.name}
+            mark={<RemoteHostMark host={host.host} label={host.hostName} connection={connection} compact />}
+            awake={bot.sessionId !== null}
+            needsYou={bot.needsYou}
+            selected={selected}
+            onPick={onPick}
+        />
+    )
+}
+
+function BotListRow({ name, sub, mark, awake, needsYou, selected, onPick, testKey }: { name: string; sub?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
     return (
         <button type="button" className={`${ROW} ${selected ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
             <Bot size={14} className={awake ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
             <span className="truncate flex-1 min-w-0">{name}</span>
+            {mark}
             {sub && <span className="shrink-0 text-[10.5px] text-gray-500 truncate max-w-[90px]">{sub}</span>}
             {needsYou > 0 && <span className="shrink-0 text-[10.5px] text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
         </button>
@@ -63,7 +81,7 @@ export function BotsPage({ active, workspaces, onShowSession, onBack }: BotsPage
 }
 
 function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'onBack'>): React.ReactElement {
-    const { bots, root } = useBots(active)
+    const { bots, root, reload } = useBots(active)
     const hosts = useRemoteBots(active)
     const allCrons = useLocalCrons(active)
     // a row's request that opened the tab is taken as the page is first drawn — before «the first bot» is picked
@@ -72,7 +90,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
     const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
-    const { bot, refresh } = useBotScreen(target, active, bots, hosts)
+    const { bot, refresh } = useBotScreen(target, active, bots, hosts, reload)
 
     // a row's «Bot settings…» / «View memory…»: the bot it named, the part it asked for
     useEffect(() => {
@@ -117,7 +135,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
         const cronAction = async (cron: BotCronView, action: BotCronAction): Promise<string | null> => {
             if (remote) {
                 const result = await window.api.remoteBotCron(remote, cron.id, action)
-                refresh()
+                void refresh()
                 return result.ok ? null : result.message
             }
             const result = action === 'run' ? await window.api.runCron(cron.id) : await window.api.updateCron(cron.id, { enabled: action === 'resume' })
@@ -135,7 +153,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             onWake: async (prompt) => {
                 if (remote) {
                     const result = await window.api.wakeRemoteBot(remote, target.name, prompt)
-                    refresh()
+                    void refresh()
                     return result.ok ? { ok: true, message: result.message ?? 'Woken.' } : { ok: false, message: result.message }
                 }
                 const result = await window.api.wakeBot(target.name, prompt)
@@ -143,7 +161,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             },
             onUndo: async () => {
                 const result = remote ? await window.api.undoRemoteBotMemoryTidy(remote, target.name) : await window.api.undoBotMemoryTidy(target.name)
-                refresh()
+                void refresh()
                 if (!result.ok) return result.message
                 return 'lines' in result ? `Undone — ${result.lines} lines.` : result.message ?? 'Undone.'
             },
@@ -156,8 +174,14 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                         : { name: `Wake ${target.name}`, mode: 'bot', bot: target.name, task: 'prompt', prompt: wakeJobPrompt(target.name) }
                 }),
                 onRevealHome: () => { if (bot?.details?.home) void window.api.revealInFinder(bot.details.home) },
-                onOpenMemoryFile: () => { if (bot?.details?.home) void window.api.openChatPath(`${bot.details.home}/MEMORY.md`) }
+                onOpenFile: (file: string) => { if (bot?.details?.home) void window.api.openChatPath(`${bot.details.home}/${file}`) }
             }),
+            onSaveText: (file, text, revision) => remote
+                ? window.api.saveRemoteBotText(remote, target.name, file, text, revision)
+                : window.api.saveBotText(target.name, file, text, revision),
+            onSaveCommand: (command, revision) => remote
+                ? window.api.saveRemoteBotCommand(remote, target.name, command, revision)
+                : window.api.saveBotCommand(target.name, command, revision),
             onRefresh: refresh
         }
     }, [target, refresh, talkTo, bot?.details?.home])
@@ -195,14 +219,12 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                             <p className="px-3 pb-1 text-[10.5px] uppercase tracking-wide text-gray-500 truncate" title={host.problem ?? undefined}>{host.hostName}</p>
                             {host.problem && <p className="px-3 pb-1 text-[10.5px] text-gray-500 truncate" title={host.problem}>{host.problem}</p>}
                             {host.bots.map((entry) => {
-                                const rowKey = `${host.hostId}/${entry.name}`
+                                const rowKey = remoteBotKey(host.hostId, entry.name)
                                 return (
-                                    <BotListRow
+                                    <RemoteBotListRow
                                         key={rowKey}
-                                        testKey={rowKey}
-                                        name={entry.name}
-                                        awake={entry.sessionId !== null}
-                                        needsYou={entry.needsYou}
+                                        host={host}
+                                        bot={entry}
                                         selected={selectedKey === rowKey}
                                         onPick={() => { setTarget({ hostId: host.hostId, name: entry.name }); setEditing(null); setSection(null) }}
                                     />

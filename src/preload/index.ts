@@ -13,7 +13,7 @@ import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPush
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotDetails, BotView } from '../shared/bots'
+import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
@@ -549,6 +549,12 @@ const api = {
     wakeRemoteBot: (hostId: string, name: string, prompt: string): Promise<RemoteBotActionResult> => ipcRenderer.invoke('wake-remote-bot', hostId, name, prompt),
     undoRemoteBotMemoryTidy: (hostId: string, name: string): Promise<RemoteBotActionResult> => ipcRenderer.invoke('undo-remote-bot-memory-tidy', hostId, name),
     remoteBotCron: (hostId: string, cronId: string, action: 'run' | 'pause' | 'resume'): Promise<RemoteBotActionResult> => ipcRenderer.invoke('remote-bot-cron', hostId, cronId, action),
+    saveBotText: (name: string, file: BotTextName, text: string, revision: string): Promise<BotSaveResult> => ipcRenderer.invoke('save-bot-text', name, file, text, revision),
+    saveBotCommand: (name: string, command: string, revision: string): Promise<BotSaveResult> => ipcRenderer.invoke('save-bot-command', name, command, revision),
+    saveRemoteBotText: (hostId: string, name: string, file: BotTextName, text: string, revision: string): Promise<BotSaveResult> =>
+        ipcRenderer.invoke('save-remote-bot-text', hostId, name, file, text, revision),
+    saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string): Promise<BotSaveResult> =>
+        ipcRenderer.invoke('save-remote-bot-command', hostId, name, command, revision),
     botDetails: (name: string): Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }> => ipcRenderer.invoke('bot-details', name),
     openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
     listRemoteBotItems: (hostId: string, name: string): Promise<RemoteBotItems> => ipcRenderer.invoke('list-remote-bot-items', hostId, name),

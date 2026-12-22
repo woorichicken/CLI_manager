@@ -1,20 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Bot, FileText, FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2, Webhook } from 'lucide-react'
-import type { BotDetails, BotTextFile } from '../../../../shared/bots'
+import { Bot, FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2, Webhook } from 'lucide-react'
+import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, type BotDetails, type BotSaveResult, type BotTextName } from '../../../../shared/bots'
 import type { BotMemoryView } from '../../../../shared/botMemoryTidy'
-import type { BotCronView } from '../../../../shared/remoteBots'
+import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
+import type { RemoteConnectionState } from '../../../../shared/remoteSession'
 import type { BotItemView } from '../../../../shared/botItems'
 import { botItemSections } from '../../../../shared/botItems'
 import { tidiedWords, wakePromptProblem } from '../../utils/bots'
 import type { BotsPageSection } from '../../utils/botsPageRequest'
+import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
+import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
+import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
+import { BotTextEditor } from './BotTextEditor'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
 export interface BotScreenBot {
     key: string
     name: string
-    /** Another Mac's bot: its Remote hosts entry. */
-    host?: { hostId: string; hostName: string }
+    /** Another Mac's bot: its Remote hosts entry, as last read. */
+    host?: RemoteBotHost
+    /** Its session on that Mac. */
+    sessionId?: string | null
     awake: boolean
     openItems: number
     needsYou: number
@@ -35,24 +42,32 @@ export interface BotScreenActions {
     onCronAction: (cron: BotCronView, action: BotCronAction) => Promise<string | null>
     onEditCron?: (cron: BotCronView) => void
     onNewCron?: (task: 'prompt' | 'tidy') => void
-    /** This Mac's bots: its home in Finder and MEMORY.md in the default app. */
+    /** This Mac's bots: its home in Finder and a file of it in the default app. */
     onRevealHome?: () => void
-    onOpenMemoryFile?: () => void
-    onRefresh: () => void
+    onOpenFile?: (file: string) => void
+    onSaveText: (file: BotTextName, text: string, revision: string) => Promise<BotSaveResult>
+    onSaveCommand: (command: string, revision: string) => Promise<BotSaveResult>
+    onRefresh: () => Promise<void>
 }
 
 const BUTTON = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 disabled:hover:text-gray-300 disabled:hover:border-white/10 whitespace-nowrap'
+/** This Mac's own bots: the hook is called either way, its answer unused. */
+const NO_PROBLEM = { problem: null }
 const HEADING = 'text-[11px] uppercase tracking-wide text-gray-500'
 
-function TextBlock({ file, empty, testId }: { file: BotTextFile | null; empty: string; testId: string }): React.ReactElement {
-    if (!file) return <p className="text-xs text-gray-600">{empty}</p>
+const CONNECTION_COLOUR: Record<RemoteConnectionState, string> = {
+    connected: 'text-teal-300',
+    connecting: 'text-teal-300/70',
+    waiting: 'text-amber-300',
+    failing: 'text-red-300'
+}
+
+/** Which Mac the bot lives on, said on its own line with how that Mac is reached. */
+function BotHostLine({ host, connection }: { host: RemoteBotHost; connection: RemoteMarkConnection }): React.ReactElement {
     return (
-        <>
-            <pre data-bot-text={testId} className="max-h-64 overflow-auto rounded border border-white/5 bg-black/30 p-2 text-[11.5px] leading-relaxed text-gray-300 whitespace-pre-wrap break-words font-mono">
-                {file.text || '(empty)'}
-            </pre>
-            {file.truncated && <p className="text-[11px] text-gray-500">Only the start is shown.</p>}
-        </>
+        <p className="text-xs text-gray-400 mt-1 break-words" data-bot-detail-host data-connection={connection.state}>
+            On {host.hostName} — <span className={CONNECTION_COLOUR[connection.state]}>{connection.words}</span>
+        </p>
     )
 }
 
@@ -77,13 +92,21 @@ function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: s
 
 /**
  * One bot on the bot screen (decision 0027, 2026-12-22): talk and Wake…, then what it holds — the command a wake
- * starts, its memory and soul (read only), its items, the Autocron jobs that wake it, and its webhooks.
+ * starts, its memory and soul (read and edited here), its items, the Autocron jobs that wake it, and its webhooks.
  */
 export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState<'talk' | 'wake' | 'undo' | null>(null)
     const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null)
+    const connection = useRemoteBotConnection(bot.host ?? NO_PROBLEM, bot.sessionId)
+    const openFile = actions.onOpenFile
+    const editorWhy = bot.host ? `The file is on ${bot.host.hostName} — open it there, or use Edit here.` : undefined
+    const offWhy = !bot.host
+        ? undefined
+        : bot.host.apiOff || bot.host.problem
+            ? `${bot.host.hostName}: ${connection.words}`
+            : bot.details ? undefined : bot.detailsProblem ?? `Not read from ${bot.host.hostName} yet.`
     const where = bot.host ? ` on ${bot.host.hostName}` : ''
     const memory = bot.memory
 
@@ -135,8 +158,9 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
                         <h2 className="flex items-center gap-2 text-base font-semibold text-gray-100 min-w-0">
                             <Bot size={16} className={bot.awake ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
                             <span className="truncate" data-bot-detail-name>{bot.name}</span>
-                            {bot.host && <span className="shrink-0 text-xs font-normal text-gray-500" data-bot-detail-host>on {bot.host.hostName}</span>}
+                            {bot.host && <RemoteHostMark host={bot.host.host} label={bot.host.hostName} connection={connection} />}
                         </h2>
+                        {bot.host && <BotHostLine host={bot.host} connection={connection} />}
                         <p className="text-xs text-gray-500 mt-0.5" data-bot-detail-state>
                             {bot.awake ? `Awake${where}` : `Asleep${where}`} · {bot.openItems} open · {bot.needsYou} needs you
                         </p>
@@ -150,7 +174,7 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
                                 <FolderOpen size={12} /> Home folder
                             </button>
                         )}
-                        <button type="button" className={BUTTON} onClick={actions.onRefresh} title="Read it again" data-bot-refresh>
+                        <button type="button" className={BUTTON} onClick={() => void actions.onRefresh()} title="Read it again" data-bot-refresh>
                             <RefreshCw size={12} />
                         </button>
                     </div>
@@ -178,8 +202,15 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
                 {message && <p className={`text-xs ${message.bad ? 'text-amber-300' : 'text-gray-400'}`} role="status" data-bot-detail-message>{message.text}</p>}
                 <dl className="grid grid-cols-[minmax(80px,auto)_1fr] gap-x-4 gap-y-1.5 text-xs">
                     <dt className="text-gray-500">Wake starts</dt>
-                    <dd className="text-gray-300 font-mono min-w-0 break-words" data-bot-command>
-                        {bot.details ? `${bot.details.command}${bot.details.commandFromConfig ? '' : ' (default — no bot.json)'}` : '—'}
+                    <dd className="min-w-0">
+                        <BotCommandEditor
+                            botKey={bot.key}
+                            details={bot.details}
+                            offWhy={offWhy}
+                            onSave={actions.onSaveCommand}
+                            reread={actions.onRefresh}
+                            onOpenInEditor={openFile ? () => openFile(BOT_CONFIG_FILE) : undefined}
+                        />
                     </dd>
                     <dt className="text-gray-500">Home</dt>
                     <dd className="text-gray-300 font-mono min-w-0 break-all">{bot.details?.home || '—'}</dd>
@@ -203,33 +234,49 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
             />
 
             <section data-bot-section="memory" className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className={HEADING}>Memory</h3>
-                    <div className="flex flex-wrap gap-1.5">
-                        {actions.onOpenMemoryFile && (
-                            <button type="button" className={BUTTON} onClick={actions.onOpenMemoryFile}>
-                                <FileText size={12} /> Open MEMORY.md
-                            </button>
-                        )}
-                        <span title={undoWhy}>
-                            <button type="button" className={BUTTON} disabled={busy !== null || !memory?.canUndo} onClick={() => void undo()} data-bot-detail-undo>
-                                <Undo2 size={12} /> Undo last tidy-up
-                            </button>
-                        </span>
-                    </div>
-                </div>
+                <h3 className={HEADING}>Memory</h3>
                 <p className="text-xs text-gray-400" data-bot-memory-line>
-                    {memory ? `${memory.lines} lines · ${tidiedWords(memory.tidiedAt, Date.now())}` : bot.memoryProblem ?? 'Not readable (a link in the home?)'}
+                    {memory ? `${memory.lines} line${memory.lines === 1 ? '' : 's'} · ${tidiedWords(memory.tidiedAt, Date.now())}` : bot.memoryProblem ?? 'Not readable (a link in the home?)'}
                 </p>
                 {memory?.lastRefusal && (
                     <p className="text-xs text-amber-300/90" data-bot-detail-refused={memory.lastRefusal.code}>Last tidy-up draft refused: {memory.lastRefusal.message}</p>
                 )}
-                <TextBlock file={bot.details?.memory ?? null} empty={bot.details ? 'No MEMORY.md, or it is a link.' : 'Read on its own Mac only.'} testId="memory" />
+                {memory?.changedSinceTidy && (
+                    <p className="text-xs text-gray-500" data-bot-undo-off>Undo last tidy-up is off: MEMORY.md was edited after it.</p>
+                )}
+                <BotTextEditor
+                    botKey={bot.key}
+                    name="memory"
+                    file={bot.details?.memory ?? null}
+                    empty={bot.details ? 'No MEMORY.md, or it is a link.' : 'Read on its own Mac only.'}
+                    offWhy={offWhy}
+                    onSave={(text, revision) => actions.onSaveText('memory', text, revision)}
+                    reread={actions.onRefresh}
+                    onOpenInEditor={openFile ? () => openFile(BOT_MEMORY_FILE) : undefined}
+                    editorWhy={editorWhy}
+                    saveNote={memory?.canUndo ? 'Saving turns off Undo last tidy-up.' : undefined}
+                >
+                    <span title={undoWhy}>
+                        <button type="button" className={BUTTON} disabled={busy !== null || !memory?.canUndo} onClick={() => void undo()} data-bot-detail-undo>
+                            <Undo2 size={12} /> Undo last tidy-up
+                        </button>
+                    </span>
+                </BotTextEditor>
             </section>
 
             <section data-bot-section="soul" className="space-y-2">
                 <h3 className={HEADING}>Soul</h3>
-                <TextBlock file={bot.details?.soul ?? null} empty={bot.details ? 'No SOUL.md, or it is a link.' : 'Read on its own Mac only.'} testId="soul" />
+                <BotTextEditor
+                    botKey={bot.key}
+                    name="soul"
+                    file={bot.details?.soul ?? null}
+                    empty={bot.details ? 'No SOUL.md, or it is a link.' : 'Read on its own Mac only.'}
+                    offWhy={offWhy}
+                    onSave={(text, revision) => actions.onSaveText('soul', text, revision)}
+                    reread={actions.onRefresh}
+                    onOpenInEditor={openFile ? () => openFile(BOT_SOUL_FILE) : undefined}
+                    editorWhy={editorWhy}
+                />
             </section>
 
             <section data-bot-section="webhooks" className="space-y-2">

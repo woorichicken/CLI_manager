@@ -64,7 +64,7 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import { botsRoot } from './botHomes'
-import { botResumeCommand, type BotDetails } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, botResumeCommand, type BotDetails, type BotSaveResult } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -4961,6 +4961,20 @@ app.whenReady().then(async () => {
     ipcMain.handle('wake-remote-bot', (_e, hostId: unknown, name: unknown, prompt: unknown) => remoteBots.wake(hostId, name, prompt))
     ipcMain.handle('undo-remote-bot-memory-tidy', (_e, hostId: unknown, name: unknown) => remoteBots.undoTidy(hostId, name))
     ipcMain.handle('remote-bot-cron', (_e, hostId: unknown, cronId: unknown, action: unknown) => remoteBots.cronAction(hostId, cronId, action))
+    ipcMain.handle('save-remote-bot-text', (_e, hostId: unknown, name: unknown, file: unknown, text: unknown, revision: unknown) => remoteBots.saveText(hostId, name, file, text, revision))
+    ipcMain.handle('save-remote-bot-command', (_e, hostId: unknown, name: unknown, command: unknown, revision: unknown) => remoteBots.saveCommand(hostId, name, command, revision))
+    // MEMORY.md · SOUL.md · bot.json's command edited on the bot screen: the Control API's own checks
+    const botSave = async (save: () => Promise<unknown>): Promise<BotSaveResult> => {
+        try {
+            await save()
+            return { ok: true }
+        } catch (error) {
+            if (!(error instanceof ControlApiError)) return { ok: false, message: String(error) }
+            return { ok: false, message: error.message, ...(error.code === BOT_FILE_CHANGED_CODE ? { changed: true as const } : {}) }
+        }
+    }
+    ipcMain.handle('save-bot-text', (_e, name: unknown, file: unknown, text: unknown, revision: unknown) => botSave(() => controlApiService.saveBotText(name, file, { text, revision })))
+    ipcMain.handle('save-bot-command', (_e, name: unknown, command: unknown, revision: unknown) => botSave(() => controlApiService.saveBotCommand(name, { command, revision })))
     ipcMain.handle('bot-details', (_e, name: unknown): { ok: true; details: BotDetails } | { ok: false; message: string } => {
         try {
             return { ok: true, details: controlApiService.botDetails(String(name)).details }

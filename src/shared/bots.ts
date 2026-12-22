@@ -119,15 +119,51 @@ export const BOT_DEFAULT_COMMAND = 'claude'
 /** The bot screen shows SOUL.md and MEMORY.md up to this many characters (the rest is cut and says so). */
 export const BOT_TEXT_SHOWN_MAX = 32_000
 
-/** A home file as the bot screen shows it: read only, secrets masked, cut at BOT_TEXT_SHOWN_MAX. */
-export interface BotTextFile {
-    text: string
-    truncated: boolean
+/** The home files the bot screen edits. */
+export type BotTextName = 'memory' | 'soul'
+export const BOT_TEXT_FILES: Readonly<Record<BotTextName, string>> = { memory: BOT_MEMORY_FILE, soul: BOT_SOUL_FILE }
+
+/** The mark of a line that hides a secret on the bot screen: `[REDACTED ` and an id made from the line. */
+export const BOT_LOCKED_MARK = /\[REDACTED [0-9a-f]{8}\]/
+
+/** The locked lines of a shown text, sorted: an edit may move them, not change, remove or double them. */
+export function botLockedLines(text: string): string[] {
+    return text.split('\n').filter((line) => BOT_LOCKED_MARK.test(line)).sort()
+}
+
+export function keepsLockedLines(shown: string, edited: string): boolean {
+    const before = botLockedLines(shown)
+    const after = botLockedLines(edited)
+    return before.length === after.length && before.every((line, i) => line === after[i])
 }
 
 /**
- * What the bot screen (app tab `app:bots`) shows of a bot beyond its list row: what a wake starts and its two notes,
- * read only. Over the Control API as `GET /v1/bots/:name` (another Mac's bot screen reads it there). A file that is
+ * Why a file is not edited on the bot screen: longer than it shows, not UTF-8 text, or line ends of more than one kind
+ * (a text box keeps one kind only).
+ */
+export type BotTextFixed = 'too_long' | 'not_text' | 'line_ends'
+
+/** A home file as the bot screen shows it: secrets masked (each hidden line locked), cut at BOT_TEXT_SHOWN_MAX. */
+export interface BotTextFile {
+    text: string
+    truncated: boolean
+    /** The file's version, given back with an edit of it. Absent when it cannot be edited here (`fixed` says why). */
+    revision?: string
+    fixed?: BotTextFixed
+}
+
+/** Refusals of an edit made on another version of the file, and of one that touched a hidden line. */
+export const BOT_FILE_CHANGED_CODE = 'bot_file_changed'
+export const BOT_HIDDEN_TEXT_CODE = 'hidden_text'
+
+export type BotSaveResult = { ok: true } | { ok: false; message: string; changed?: true }
+
+/** Why bot.json's command is not edited on the bot screen: it holds a secret, or bot.json is a link or no JSON object. */
+export type BotCommandFixed = 'hidden' | 'bad_config'
+
+/**
+ * What the bot screen (app tab `app:bots`) shows of a bot beyond its list row: what a wake starts and its two notes.
+ * Over the Control API as `GET /v1/bots/:name` (another Mac's bot screen reads it there). A file that is
  * missing or not a plain file (a link) is null.
  */
 export interface BotDetails {
@@ -137,10 +173,14 @@ export interface BotDetails {
     command: string
     /** bot.json names the command (false: the default). */
     commandFromConfig: boolean
+    /** bot.json's version, given back with a new command. Absent when it is not edited here (`commandFixed` says why). */
+    commandRevision?: string
+    commandFixed?: BotCommandFixed
     soul: BotTextFile | null
     memory: BotTextFile | null
 }
 export const BOT_COMMAND_MAX = 200
+export const BOT_COMMAND_RULE = `command must be one program and plain arguments (letters, digits, _ . / ~ @ % + = : , -), at most ${BOT_COMMAND_MAX} characters — no ; && || | $( ) backticks > < quotes or a leading NAME=value.`
 export const BOTS_FOLDER_MAX = 1000
 
 /** A Settings `botsFolder` the app can use: an absolute path, `~` or `~/…`, one line. Anything else is refused. */
