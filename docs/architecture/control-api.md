@@ -614,6 +614,10 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 
+Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
+Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`
+like a shell repeating one line, even though the screen looks the same.
+
 `awaitingInput: true` — the last 15 nonblank screen lines show a question (permission prompt,
 folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. A newly drawn
 question can also be `busy`. While Codex shows its progress row above its composer, session status

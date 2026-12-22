@@ -104,15 +104,15 @@ const CODEX_MENU_FOOTER = /^\s*enter (?:select|default)\b.*\besc back\s*$/i
 /** Parsing normally finishes in milliseconds; this only guards against a disposed mirror. */
 const FLUSH_TIMEOUT_MS = 1000
 
-/** Erase in Display (CSI Ps J) with Ps = 2 clears the whole screen. */
-const ERASE_SCREEN_PARAM = 2
+/** No output for this long means a session went quiet. */
+export const DEFAULT_QUIET_MS = 1500
 
 /**
- * CSI sequences that can take the cursor back up to rows already drawn (CUP, HVP, VPA, CUU, CPL, restore): a program
- * repainting its screen needs one, printing the next line does not. Erasing to the end of a row (CSI K) is not here:
- * coloured grep output has it on every line.
+ * Sequences that take the cursor back to rows already drawn (CUP, HVP, VPA, CUU, CPL, save/restore, reverse index): a
+ * program repainting its screen needs one, printing the next line does not. Erasing to the end of a row (CSI K) is not
+ * here: coloured grep output has it on every line.
  */
-const CURSOR_BACK_FINALS = ['H', 'f', 'd', 'A', 'F', 'u']
+const REPAINT_SEQUENCES = { csi: ['H', 'f', 'd', 'A', 'F', 'u'], esc: ['7', '8', 'M'] }
 
 /** Erase in Display (CSI Ps J) with Ps = 3 deletes the scrollback, not just the screen. */
 const ERASE_SCROLLBACK_PARAM = 3
@@ -141,9 +141,9 @@ interface Mirror {
     lastOutputAt: number
     lastScreenChangeAt: number
     screenText: string
-    /** Since the last screen read: rows moved up, and the program went back over its screen (cursor, clear, buffer switch). */
     rowsScrolled: boolean
-    repainted: boolean
+    /** When the program last went back over its screen; the rows may arrive in a later chunk than the cursor move. */
+    lastRepaintAt: number
     parsedCount: number
     /** how many output chunks arrived: two in the same millisecond still differ (lastOutputAt does not) */
     outputCount: number
@@ -257,18 +257,18 @@ export class TerminalMirror {
         const eraseStats = new EraseStatsWindow()
         const mirror: Mirror = {
             term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0,
-            lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, repainted: false, exited: false,
+            lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
             partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false
         }
         term.onResize(() => this.refreshScreen(id, mirror))
         term.onScroll(() => { mirror.rowsScrolled = true })
-        term.buffer.onBufferChange(() => { mirror.repainted = true })
-        for (const final of CURSOR_BACK_FINALS) {
-            term.parser.registerCsiHandler({ final }, () => {
-                mirror.repainted = true
-                return false
-            })
+        const noteRepaint = (): false => {
+            mirror.lastRepaintAt = mirror.lastOutputAt
+            return false
         }
+        term.buffer.onBufferChange(noteRepaint)
+        for (const final of REPAINT_SEQUENCES.csi) term.parser.registerCsiHandler({ final }, noteRepaint)
+        for (const final of REPAINT_SEQUENCES.esc) term.parser.registerEscHandler({ final }, noteRepaint)
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
         term.parser.registerCsiHandler({ final: 'A' }, (params) => {
@@ -286,7 +286,6 @@ export class TerminalMirror {
         term.parser.registerCsiHandler({ final: 'J' }, (params) => {
             const param = csiParam(params)
             if (!mirror.seeding) eraseStats.recordEd(param, mirror.lastOutputAt || this.now(), term.cols, term.rows)
-            if (param === ERASE_SCREEN_PARAM) mirror.repainted = true
             if (param === ERASE_SCROLLBACK_PARAM) this.onScrollbackErased?.(id)
             return false
         })
@@ -427,11 +426,11 @@ export class TerminalMirror {
     /** True when output changed the screen: its text, or identical rows printed below the last one. A repaint is neither. */
     private refreshScreen(id: string, mirror: Mirror): boolean {
         const text = this.screen(id).join('\n')
-        const printedRows = mirror.rowsScrolled && !mirror.repainted && mirror.term.buffer.active.type === 'normal'
+        const repainting = mirror.lastOutputAt - mirror.lastRepaintAt < DEFAULT_QUIET_MS
+        const printedRows = mirror.rowsScrolled && !repainting && mirror.term.buffer.active.type === 'normal'
         const changed = printedRows || text !== mirror.screenText
         mirror.screenText = text
         mirror.rowsScrolled = false
-        mirror.repainted = false
         return changed
     }
 

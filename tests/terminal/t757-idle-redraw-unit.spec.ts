@@ -219,28 +219,40 @@ test('T757 a shell repeating a line coloured by grep, which erases to the end of
 })
 
 const panel = Array.from({ length: size.rows }, (_, row) => `panel ${String(row + 1).padStart(2, '0')}\r\n`).join('')
-const scrollingRepaints = [
+const cursorUp = `\x1b[${size.rows - 1}A\r`
+const scrollingRepaints: { name: string, before: string, frame: string, thenBody?: string }[] = [
     { name: 'inside the alternate screen', before: '\x1b[?1049h', frame: '\x1b[H' + panel },
     { name: 'over a full scrollback', before: 'old line\r\n'.repeat(2100), frame: '\x1b[H' + panel },
     { name: 'after erasing from home', before: '', frame: '\x1b[H\x1b[J' + panel },
-    { name: 'after moving the cursor up', before: panel, frame: `\x1b[${size.rows - 1}A` + panel }
+    { name: 'after moving the cursor up', before: panel, frame: cursorUp + panel },
+    { name: 'when the cursor move arrives before the rows', before: panel, frame: cursorUp, thenBody: panel },
+    { name: 'after restoring a saved cursor', before: '\x1b7', frame: '\x1b8' + panel },
+    { name: 'after reverse index', before: panel, frame: '\x1bM'.repeat(size.rows - 1) + panel }
 ]
-for (const { name, before, frame } of scrollingRepaints) {
+const CHUNK_GAP_MS = 80
+for (const { name, before, frame, thenBody } of scrollingRepaints) {
     test(`T757 a repaint whose last line break scrolls stays idle and lets /wait return: ${name}`, async () => {
         const { mirror, api, output } = harness
+        const repaint = async (pause: () => unknown): Promise<void> => {
+            await output(frame)
+            if (thenBody === undefined) return
+            await pause()
+            await output(thenBody)
+        }
+        const passChunkGap = (): void => { now += CHUNK_GAP_MS }
         await output(before)
-        await output(frame)
+        await repaint(passChunkGap)
         const original = mirror.screen('s')
         now += quietMs
         for (let i = 0; i < 6; i++) {
-            await output(frame)
+            await repaint(passChunkGap)
             expect(mirror.screen('s')).toEqual(original)
             expect(api.getSession('s').state).toBe('idle')
             now += PRINT_EVERY_MS
         }
         const ahead = now - realNow()
         const clock = setInterval(() => { now = realNow() + ahead }, 5)
-        const painter = setInterval(() => { void output(frame) }, 100)
+        const painter = setInterval(() => { void repaint(() => new Promise(resolve => setTimeout(resolve, CHUNK_GAP_MS))) }, 100)
         try {
             expect((await api.waitForIdle('s', { quietMs: 400, timeoutMs: 1500 })).timedOut).toBe(false)
         } finally {
@@ -249,3 +261,19 @@ for (const { name, before, frame } of scrollingRepaints) {
         }
     })
 }
+
+test('T757 a progress bar one column wider than the screen pushes a row into the scrollback each time, so it stays busy', async () => {
+    const { mirror, api, output } = harness
+    const bar = '\r\x1b[K' + '#'.repeat(size.cols + 1)
+    await output(bar.repeat(size.rows * 2))
+    const settled = mirror.screen('s')
+    for (let i = 0; i < 6; i++) {
+        now += PRINT_EVERY_MS
+        await output(bar)
+        expect(mirror.screen('s')).toEqual(settled)
+        now += PRINT_EVERY_MS - 1
+        expect(api.getSession('s').state).toBe('busy')
+    }
+    now += quietMs
+    expect(api.getSession('s').state).toBe('idle')
+})
