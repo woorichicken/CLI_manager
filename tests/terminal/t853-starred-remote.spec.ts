@@ -35,7 +35,6 @@ test('T853: another Mac\'s message is starred, found, and kept after its session
     const agent = path.join(box.home, 'agent.sh')
     fs.writeFileSync(agent, [
         '#!/bin/sh',
-        'unset CLAUDE_CONFIG_DIR',
         `ID=${CONVERSATION}`,
         'P="$HOME/.claude/projects/-h-proj"; mkdir -p "$P" "$HOME/.claude/sessions"',
         'printf \'{"pid":%s,"sessionId":"%s"}\' $$ "$ID" > "$HOME/.claude/sessions/$$.json"',
@@ -43,9 +42,12 @@ test('T853: another Mac\'s message is starred, found, and kept after its session
         ''
     ].join('\n'), { mode: 0o755 })
     const claudeDir = path.join(folder, 'claude')
+    // as real ssh: this Mac's own folders are not the host's
+    const ssh = path.join(folder, 'ssh')
+    fs.writeFileSync(ssh, `#!/bin/sh\nunset CLAUDE_CONFIG_DIR CODEX_HOME\nexec ${shQuote(path.join(box.bin, 'ssh'))} "$@"\n`, { mode: 0o755 })
     result = await launchAppWithWorkspaces(
         [{ id: 'w-t853', name: 'T853 project', path: folder, sessions: [{ id: REMOTE, name: 'On the mini', remote: { host: 'fakehost', cwd: '~/proj', command: agent } }, { id: LOCAL, name: 'Copied here' }] }],
-        { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(folder, 'codex'), CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_HOME: path.join(box.root, 'climanager') } }
+        { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(folder, 'codex'), CLIMANAGER_TEST_SSH: ssh, CLIMANAGER_HOME: path.join(box.root, 'climanager') } }
     )
     const { app, page, userDataDir } = result
     await resize(app, 1200, 800)
