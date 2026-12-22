@@ -406,6 +406,7 @@ export class ControlApiServer {
                     throw new ControlApiError(400, 'bad_request', 'scope must be "ai" or "all"')
                 }
                 if (scope === 'all' && query.get('view') === 'host-metadata') return service.listHostMetadata()
+                if (scope === 'all' && query.get('view') === 'catalog') return service.listCatalog()
                 const role = query.get('role')
                 return service.listSessions({
                     scope,

@@ -20,6 +20,8 @@ import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts } from './HostSessions'
+import { HostCatalog } from './HostCatalog'
+import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
@@ -696,6 +698,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
     controlApiService.expireHostAiMarks()
+    hostCatalog.emit()
 })
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
@@ -855,6 +858,11 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         return
     }
 }
+/** Why input meant for a remote session must not go now: its host does not answer (0030), or its pipe is down. */
+const remoteRefusal = (sessionId: string): string | null => {
+    const remote = sessionById(sessionId)?.remote
+    return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+}
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -888,7 +896,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
-    remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
+    remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
@@ -995,6 +1003,7 @@ const hostSessions = new HostSessions({
     list: (target) => terminalManager.listRemoteDaemon(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
+    noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, host) => {
         const input = {
@@ -1021,6 +1030,22 @@ const hostSessions = new HostSessions({
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     }
+})
+// Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
+// view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
+const hostCatalog = new HostCatalog({
+    dir: path.join(app.getPath('userData'), 'host-catalog'),
+    hosts: () => hostSessionsHosts(remoteHostStore.list()),
+    call: async (host, requestPath, client) => {
+        const answer = await remoteControlApi.forward(host.target, host.name, { method: 'GET', path: requestPath, client })
+        return { status: answer.status, body: answer.body }
+    },
+    // the headless test window is never shown: it counts as showing
+    visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
+    sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
+    dismissed: (target) => hostSessions.settings().dismissed[target] ?? [],
+    onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
+    pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
@@ -1384,7 +1409,7 @@ const conversationService: ConversationService = new ConversationService({
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
-    inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
+    inputRefusal: (id) => remoteRefusal(id),
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote
         return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined
@@ -2652,6 +2677,13 @@ app.whenReady().then(async () => {
     // ④: the person's «Retry now» on a dropped remote session
     ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
         typeof sessionId === 'string' && remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), 'person'))
+    ipcMain.handle('host-catalog-get', () => hostCatalog.state())
+    // Retry on a host that does not answer (decision 0030): its daemon and its API are asked now, window or not
+    ipcMain.handle('host-catalog-retry', async () => {
+        await Promise.all([hostCatalog.retry(), hostSessions.tick()])
+        hostCatalog.emit()
+        return hostCatalog.state()
+    })
     // the main window's `online` event: the network came back — launchers waiting between tries go now
     ipcMain.on('remote-network-online', (event) => {
         if (mainWindow && event.sender === mainWindow.webContents) retryRemoteSessions('wake')
@@ -5441,6 +5473,7 @@ app.whenReady().then(async () => {
     })
     foreignSessions.apply()
     hostSessions.start()
+    hostCatalog.start()
 
     phone = setupPhone({
         store,
@@ -5600,6 +5633,7 @@ app.on('will-quit', () => {
     noticeDelivery?.stop()
     foreignSessions.stop()
     hostSessions.stop()
+    hostCatalog.stop()
     cronService.stop()
     botWebhooks.stop()
     void controlApiServer.stop()

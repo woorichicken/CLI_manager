@@ -192,6 +192,9 @@ interface PendingOutput {
     timer: NodeJS.Timeout | null
 }
 
+/** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
+const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
+
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
     // Output buffer for terminal preview (stores last N lines per terminal)
@@ -668,14 +671,17 @@ export class TerminalManager {
     }
 
     /**
-     * A host's daemon's ptys, read through that host's one client (0024 slice 3b). Null when it does not answer, or when
+     * A host's daemon's ptys, read through that host's one client (0024 slice 3b). Throws when it does not answer; null when
      * its daemon is from before the `host-sessions` feature (it does not list the host's own ptys to another Mac).
      */
     async listRemoteDaemon(target: string): Promise<PtyDaemonTerminalInfo[] | null> {
         if (!this.remoteClientFactory) return null
         const client = this.remoteClient(target)
         const listed = await client.list()
-        return listed && client.features.includes('host-sessions') ? listed : null
+        // the bridge answered for the host and refused (no daemon, too old, no app): the host is there, it cannot list
+        if (listed === null && BRIDGE_ANSWERED.test(client.lastListError ?? '')) return null
+        if (listed === null) throw new Error(`the terminal daemon on ${target} did not answer`)
+        return client.features.includes('host-sessions') ? listed : null
     }
 
     /** Settings › Remote hosts «Sessions from other Macs»: on, the daemon is started now and kept connected. */

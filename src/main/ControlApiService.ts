@@ -1,3 +1,4 @@
+import os from 'os'
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
@@ -22,6 +23,7 @@ import type { LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
+import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
@@ -3152,6 +3154,31 @@ export class ControlApiService {
             return 'busy'
         }
         return 'idle'
+    }
+
+    /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
+    listCatalog(): HostCatalogRow[] {
+        return this.workspaces().flatMap((workspace) => workspace.sessions
+            .filter((session) => !session.remote && !session.hidden)
+            .map((session) => {
+                const summary = this.deps.mirror.summary(session.id)
+                const hook = this.deps.hookStatus(session.id)
+                return {
+                    id: session.id,
+                    name: session.name,
+                    workspaceName: workspace.name,
+                    sessionFolder: this.sessionFolderOf(session)?.name ?? null,
+                    role: session.role ?? null,
+                    tags: session.tags ?? [],
+                    openedBy: this.openedBy.get(session.id) ?? session.fromOtherMac?.openedBy?.id ?? null,
+                    from: session.fromOtherMac?.from ?? null,
+                    state: this.stateOf(session.id, DEFAULT_QUIET_MS),
+                    awaitingInput: this.deps.mirror.showsAwaitingInput(session.id) || hook?.awaitingInput === true,
+                    lastLine: summary.text ? maskSecretLines([summary.text], { joinLines: false, homeDir: os.homedir(), username: os.userInfo().username }).lines[0] ?? '' : '',
+                    lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
+                    bot: session.bot ?? null
+                }
+            }))
     }
 
     listHostMetadata(): HostMetadata[] {
