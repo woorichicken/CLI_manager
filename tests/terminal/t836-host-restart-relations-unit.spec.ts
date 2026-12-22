@@ -283,6 +283,26 @@ test.describe('T836 review: chains, hands and time', () => {
         }
     })
 
+    test('a pair made as the wait ends never closes a loop', async () => {
+        const w = world('host', ['p', 'c', 'x', 'y'], [])
+        await w.look([w.pty('a')])
+        w.pairs.add('p', 'a', 1)
+        w.pairs.add('a', 'c', 2)
+        w.pairs.add('y', 'c', 3)
+        w.pairs.add('c', 'x', 4)
+        w.pairs.add('x', 'p', 5)
+        const now = Date.now
+        try {
+            await w.look([])
+            w.pairs.remove('y', 'c')
+            Date.now = () => now() + 15 * 24 * 60 * 60 * 1000
+            await w.look([])
+            expect(w.shown()).toEqual(['c>x@4', 'x>p@5'])
+        } finally {
+            Date.now = now
+        }
+    })
+
     test('a session closed for good while one below it is away: that one comes back a level up', async () => {
         const w = world('host', ['g', 'p', 'c'], [])
         await w.look([w.pty('b')])

@@ -91,6 +91,8 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         expect(opened.status, JSON.stringify(opened.json)).toBe(200)
         const id = opened.json.session.id as string
         await expect.poll(() => session(id)?.remote?.conversation?.id, { timeout: 30_000 }).toBe(CONVERSATION)
+        // asked again now that a conversation was found after the command was made ready: nothing may be typed into it
+        expect.soft((await mac.page.evaluate((sid) => window.api.getRemoteLaunchCommand(sid), id)) ?? null, 'the command after the conversation changed').toBeNull()
         expect((await api('POST', `/v1/sessions/${id}/input`, { text: 'remember blue' })).status).toBe(200)
         const copy = path.join(mac.userDataDir, 'remote-transcripts', `${id}.jsonl`)
         await expect.poll(() => (fs.existsSync(copy) ? fs.readFileSync(copy, 'utf8') : ''), { timeout: 20_000 }).toContain('remember blue')

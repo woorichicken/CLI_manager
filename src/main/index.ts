@@ -36,7 +36,7 @@ import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
 import { settleHookAwaiting } from './hookRunning'
-import { remoteStartCommand, shellTakesCommand } from './remoteResume'
+import { launchStep, remoteStartCommand, shellTakesCommand } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -863,7 +863,12 @@ const REMOTE_RESUME_GRACE_MS = 20_000
  * What to type if that connection turns out to be a new shell, read before the first look at the host can say that no
  * agent runs there and clear the saved conversation (and its copy).
  */
-const remoteStarts = new Map<string, { command: string | undefined; at: number }>()
+const remoteStarts = new Map<string, { command: string | undefined; conversation: string | undefined; at: number }>()
+
+function savedRemoteConversation(sessionId: string): string | undefined {
+    const conversation = sessionById(sessionId)?.remote?.conversation
+    return conversation && `${conversation.agent}:${conversation.id}`
+}
 
 function noteRemoteStart(sessionId: string): void {
     const remote = sessionById(sessionId)?.remote
@@ -872,7 +877,7 @@ function noteRemoteStart(sessionId: string): void {
     try {
         written = statSync(remoteTranscripts.copyPath(sessionId)).size > 0
     } catch { /* no copy: nothing was ever read of a conversation there */ }
-    remoteStarts.set(sessionId, { command: remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name)), at: Date.now() })
+    remoteStarts.set(sessionId, { command: remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name)), conversation: savedRemoteConversation(sessionId), at: Date.now() })
 }
 
 /** That command once the new shell is ready for it, or undefined when something else is there by now. */
@@ -880,12 +885,11 @@ async function remoteCommandToType(sessionId: string): Promise<string | undefine
     const start = remoteStarts.get(sessionId)
     const host = sessionById(sessionId)?.remote?.host
     const pid = terminalManager.remotePtyPid(sessionId)
-    if (!start?.command || !host || pid === undefined) return undefined
+    if (!start?.command || !host || pid === undefined || start.conversation !== savedRemoteConversation(sessionId)) return undefined
     const free = await shellTakesCommand({
         mark: () => {
             const pty = terminalManager.inputMark(sessionId)
-            const conversation = sessionById(sessionId)?.remote?.conversation
-            return pty && `${pty} ${conversation?.agent}:${conversation?.id}`
+            return pty && `${pty} ${savedRemoteConversation(sessionId)}`
         },
         shellInFront: () => remoteTranscripts.shellInFront(host, pid),
         outputs: () => terminalMirror.outputCount(sessionId),
@@ -2682,9 +2686,9 @@ app.whenReady().then(async () => {
         if (remote.via === 'daemon') {
             if (!terminalManager.remoteDaemonStarted(sessionId)) return undefined
             const start = remoteStarts.get(sessionId)
-            // its own command goes in as before; one that names the conversation only into a shell with nothing else in front
-            const conversation = remote.conversation?.id
-            return conversation && start?.command?.includes(conversation) ? remoteCommandToType(sessionId) : remote.command
+            if (!start) return undefined
+            const step = launchStep(start, remote.command, savedRemoteConversation(sessionId))
+            return step === 'type' ? remote.command : step === 'look' ? remoteCommandToType(sessionId) : undefined
         }
         try {
             return remoteSessions.launchCommand(sessionId, remote)

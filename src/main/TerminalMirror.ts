@@ -138,6 +138,8 @@ interface Mirror {
     title: string | null
     /** Per-second CSI move/erase counts over the last 60s (numbers only, no text). */
     eraseStats: EraseStatsWindow
+    /** How many snapshots it took over: a size queued before one belongs to what that snapshot replaced. */
+    adopted: number
     /** Suppresses erase-stats recording while replaying saved history + marker in seed(). */
     seeding: boolean
 }
@@ -204,8 +206,9 @@ export class TerminalMirror {
             const mirror = this.mirrors.get(id)
             if (!mirror) return
             if (!afterOutput) return this.applyResize(id, mirror, cols, rows)
+            const { adopted } = mirror
             mirror.term.write('', () => {
-                if (this.mirrors.get(id) === mirror) this.applyResize(id, mirror, cols, rows)
+                if (this.mirrors.get(id) === mirror && mirror.adopted === adopted) this.applyResize(id, mirror, cols, rows)
             })
         })
         terminals.events.on('output', (id, data) => {
@@ -238,7 +241,7 @@ export class TerminalMirror {
         const serializer = new SerializeAddon()
         term.loadAddon(serializer)
         const eraseStats = new EraseStatsWindow()
-        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false }
+        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0 }
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
         term.parser.registerCsiHandler({ final: 'A' }, (params) => {
@@ -318,6 +321,7 @@ export class TerminalMirror {
         this.resize(mirror, size.cols, size.rows)
         // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
         mirror.title = title
+        mirror.adopted++
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {

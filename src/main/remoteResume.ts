@@ -82,6 +82,22 @@ function resumableCommand(command: string, agent: 'claude' | 'codex', resolveAli
     return read.environment + (hostAlias ? read.program : agent)
 }
 
+/** A conversation picked by id or as the last one. `-c`·`-r` are Claude's; Codex's `-c key=value` is a setting. */
+const NAMES_CONVERSATION = /(?:^|\s)(?:--resume|--continue|--conversation|--session|--session-id|--last|resume|fork)(?=[\s=]|$)|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\bses_[A-Za-z0-9]/i
+const CLAUDE_SHORT_RESUME = /\s-[cr](?=\s*$|\s+[^\s=]+(?:\s|$))/
+
+/**
+ * What to do with the command made ready for a new shell. `ready.conversation` and `conversation`: the saved one
+ * (`agent:id`) then and now. `type`: the person's own command, naming no conversation, with nothing changed since.
+ * `look`: only once the shell is seen free (`shellTakesCommand`). `nothing`: another conversation is there by now.
+ */
+export function launchStep(ready: { command: string | undefined; conversation: string | undefined }, own: string | undefined, conversation: string | undefined): 'type' | 'look' | 'nothing' {
+    if (ready.conversation !== conversation) return 'nothing'
+    const { command } = ready
+    if (command === own && !(command && (NAMES_CONVERSATION.test(command) || CLAUDE_SHORT_RESUME.test(command)))) return 'type'
+    return 'look'
+}
+
 export interface ShellWatch {
     /** What must stay as it is: the pty, the saved conversation, and that nobody typed. Null once the shell is gone. */
     mark(): string | null

@@ -62,6 +62,20 @@ test.describe('T837 the start command of a remote session', () => {
 })
 
 test.describe('T837 when that command may be typed', () => {
+    test('without looking: only the person\'s own command that names no conversation, and nothing found since', () => {
+        const { launchStep } = remoteResume
+        const none = undefined
+        expect(launchStep({ command: 'claude --model haiku', conversation: none }, 'claude --model haiku', none)).toBe('type')
+        expect(launchStep({ command: 'codex -c model=x', conversation: none }, 'codex -c model=x', none)).toBe('type')
+        expect(launchStep({ command: 'claude', conversation: 'claude:A' }, 'claude', 'claude:A'), 'saved, never written to').toBe('type')
+        expect(launchStep({ command: `claude --resume ${ID}`, conversation: 'claude:A' }, 'claude', 'claude:A')).toBe('look')
+        for (const named of [`claude --resume ${ID}`, 'claude --continue', 'claude -c', 'cldy -r', `codex resume ${ID}`, 'codex resume --last', `agy --conversation ${ID}`, 'opencode --session ses_abc123']) {
+            expect(launchStep({ command: named, conversation: none }, named, none), named).toBe('look')
+        }
+        expect(launchStep({ command: `claude --resume ${ID}`, conversation: 'claude:A' }, `claude --resume ${ID}`, 'claude:B')).toBe('nothing')
+        expect(launchStep({ command: 'claude', conversation: none }, 'claude', 'claude:B')).toBe('nothing')
+    })
+
     type Step = { free?: boolean | null; output?: true; mark?: string | null }
     /** One step per look; the last one repeats. */
     async function typed(steps: Step[]): Promise<{ typed: boolean; looks: number }> {

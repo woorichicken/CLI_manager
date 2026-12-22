@@ -487,8 +487,13 @@ function expired(state: Everything, isHere: (id: string) => boolean, now: number
     let relations = state.relations
     for (const [id, entry] of Object.entries(state.away)) {
         if (id in away) continue
-        const { kept, bridged } = without(relations, id, (other) => other in state.away || isHere(other))
-        relations = entry.bot ? kept : [...kept, ...bridged]
+        const exists = (other: string): boolean => other in state.away || isHere(other)
+        const { kept, bridged } = without(relations, id, exists)
+        relations = kept
+        if (entry.bot) continue
+        for (const pair of bridged) {
+            if (!wouldMakeLoopAmong(relations, pair.from, pair.to, exists)) relations = [...relations, pair]
+        }
     }
     return { relations, away }
 }

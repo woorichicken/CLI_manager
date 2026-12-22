@@ -26,6 +26,7 @@ Any session may append to `## Open` without running a curation skill.
   - AskUserQuestion 의 미리보기 글에 「Esc to interrupt」가 있으면 노랑이 파랑으로 바뀐다 — 미리보기는 마지막 보기 아래에 그려져 `TerminalMirror.ts` `asksInItsOwnWords` 가 도는 턴으로 읽는다.
   - job control 을 끈 셸(`set +m`)에서 백그라운드 작업이 돌면 셸이 바쁘다고 읽혀 대화를 이어 열지 않는다(`RemoteTranscripts.ts` `shellInFront` 가 그룹 인원을 센다). 16번 본 뒤 다시 시도하지 않는다.
   - 이어 열기를 건너뛴 이유가 화면에 없다 — 빈 셸만 보인다(`index.ts` `remoteCommandToType`).
+  - 재접속 스냅샷이 올 때 main 미러에 아직 해석되지 않은 출력이 있으면 그 글이 새 화면 첫 줄에 섞인다 — `TerminalMirror.ts` `adopt` 의 `reset()` 은 바로 돌고 줄 선 `write` 는 그 뒤에 해석된다. 1.58.0 도 같다(4회차에 T839 로 재현: `before the gap` 뒤에 스냅샷 글).
   - 부재 기록 상한 500 은 한 세션의 짝이 501개면 안 걸리고, 부모 64 × 자식 64(임시 짝 4,096)를 계산하는 데 약 1.1초 걸린다(66f8df60 은 약 80ms, 검수 실측).
 - 트리거 — 다른 맥 세션을 매일 쓰는 사람이 이 중 하나를 짚거나, HostSessions·ForeignSessions 를 다시 고칠 때.
 

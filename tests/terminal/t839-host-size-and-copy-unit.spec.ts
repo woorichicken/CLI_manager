@@ -125,6 +125,24 @@ test('T839 main\'s own copy takes the size after the output written for the old 
     expect(mirror.size('s1')).toEqual({ cols: 20, rows: 10 })
 })
 
+test('T839 a size queued before a reconnect does not reach the snapshot that came with it', async () => {
+    const manager = new TerminalManager() as any
+    const mirror = new TerminalMirror(manager)
+    const listeners: ((data: string) => void)[] = []
+    const pty: any = { pid: 1, gen: 'g', owner: 'daemon', onData: (l: (data: string) => void) => listeners.push(l), onExit: () => undefined }
+    manager.attachOnlyPtys.add('s1')
+    manager.registerPty('s1', pty, 60, 12, false)
+    pty.onHostSize(36, 6)
+    const row = 'x'.repeat(50)
+    await mirror.adopt('s1', { cols: 52, rows: 9 }, row)
+    await mirror.flush('s1')
+    expect(mirror.size('s1')).toEqual({ cols: 52, rows: 9 })
+    expect(mirror.screen('s1')[0].trimEnd()).toBe(row)
+    pty.onHostSize(40, 8)
+    await mirror.flush('s1')
+    expect(mirror.size('s1'), 'a later one still counts').toEqual({ cols: 40, rows: 8 })
+})
+
 test('T839 typed keys change the mark of a pty, a terminal\'s own answers do not', () => {
     const manager = new TerminalManager() as any
     const pty: any = { pid: 7, gen: 'g', onData: () => undefined, onExit: () => undefined, write: () => undefined, writable: true, owner: 'daemon' }
