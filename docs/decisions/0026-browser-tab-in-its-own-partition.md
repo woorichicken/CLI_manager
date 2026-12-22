@@ -104,8 +104,9 @@ The same day the person asked that a remote session's Chat open the files it nam
 
 The address box offers pages opened in this tab before and this Mac's listening servers. The app keeps up to 300 addresses with
 their titles, a count and the last time in `userData/browser-visits.json` (0600): http(s) only, without a login or a fragment,
-and never one that holds something shaped like a secret (`maskSecrets`, a one-time token, an OAuth callback). «Clear history»
-deletes the file. A page an agent opened counts too. The list stays on this Mac: no Control API route, no phone.
+and never one that holds something shaped like a secret (`maskSecrets`) or that signs someone in: an OAuth callback, a session
+id, a signature, a reset, invite or verify link, a long random value in the query. A harmless address dropped that way is only
+not suggested. «Clear history» deletes the file. A page an agent opened counts too. The list stays on this Mac: no Control API route, no phone, no report.
 
 ## Reversal
 

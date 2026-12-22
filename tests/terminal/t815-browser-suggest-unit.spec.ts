@@ -7,7 +7,8 @@ import { portSuggestions, rankVisits, type BrowserVisit } from '../../src/shared
 
 /**
  * T815 — fb-1222 c9df3270: the Browser's address suggestions. What is kept (http(s) only, no login, no fragment, nothing
- * that reads as a secret), the 0600 file, the cap, Clear history, the order, and this Mac's servers beside them.
+ * that reads as a secret or signs someone in), the 0600 file, the cap, Clear history, the order, this Mac's servers beside
+ * them, and that nothing but this Mac's window reads it.
  *
  * Fails on origin/main: no such module.
  */
@@ -34,6 +35,36 @@ test('what a visit keeps', () => {
     ]) expect(visitUrl(refused), refused.slice(0, 80)).toBeNull()
 })
 
+const made = (length: number, letters = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'): string =>
+    Array.from({ length }, (_, i) => letters[(i * 37 + 18) % letters.length]).join('')
+const madeHex = (length: number): string => made(length, '0123456789abcdef')
+
+test('a link that signs someone in is not kept, whatever its parameter is called', () => {
+    const signsIn: Record<string, string> = {
+        'magic link': `https://a.test/magic?t=${made(43)}`,
+        'random value under any name': `https://a.test/open?x=${made(32)}`,
+        'reset link in the path': `https://a.test/reset-password/${made(43)}`,
+        'invite in the path': `https://a.test/team/invite/${madeHex(40)}`,
+        'short code on a verify page': 'https://a.test/verify?code=492817',
+        'OAuth code alone': `https://a.test/cb?code=${made(30)}`,
+        'one-time password': 'https://a.test/step?otp=492817',
+        'session id': 'https://a.test/?PHPSESSID=abc123',
+        'session id in the path': `https://a.test/x;jsessionid=${madeHex(32)}`,
+        'short password': 'https://a.test/?pwd=hunter22',
+        'signed file': `https://a.blob.core.windows.net/c/f?sv=2024&sig=${made(43)}%3D`,
+        'signature': 'https://a.test/f?Signature=abc',
+        'nested in another address': `https://a.test/?next=${encodeURIComponent(`https://b.test/reset/${made(40)}`)}`,
+        'encoded twice': `https://a.test/?next=${encodeURIComponent(encodeURIComponent(`https://b.test/?access_token=${made(30)}`))}`
+    }
+    for (const [name, url] of Object.entries(signsIn)) expect.soft(visitUrl(url), name).toBeNull()
+    for (const url of [
+        'http://localhost:5173/cart?item=1', `https://github.com/a/b/commit/${madeHex(40)}`, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        `https://docs.google.com/document/d/${made(44)}/edit`, 'https://a.test/chat/3fa1c5e0-971e-45df-a514-675b18af0085',
+        'https://a.test/p?project=3fa1c5e0-971e-45df-a514-675b18af0085', 'https://a.test/docs/reset/overview', 'https://a.test/?state=open&page=2',
+        'https://a.test/s?q=token+limits', 'https://a.test/s?next=https%3A%2F%2Fb.test%2Fdocs'
+    ]) expect.soft(visitUrl(url), url).not.toBeNull()
+})
+
 test('counted, titled, saved for this account only, read back, cleared', () => {
     const dir = dataDir()
     const file = path.join(dir, 'browser-visits.json')
@@ -49,8 +80,11 @@ test('counted, titled, saved for this account only, read back, cleared', () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual([{ url: 'http://localhost:5173/', title: 'Checkout app', count: 2, at: 1_000_005 }])
     expect(new BrowserVisits(dir, () => now).suggest('checkout', 8)).toHaveLength(1)
+    fs.writeFileSync(`${file}.tmp`, 'a save that did not finish')
+    visits.note('http://localhost:5173/again')
     visits.clear()
-    expect(fs.existsSync(file)).toBe(false)
+    visits.flush()
+    expect(fs.readdirSync(dir)).toEqual([])
     expect(visits.suggest('', 8)).toEqual([])
 })
 
@@ -98,4 +132,13 @@ test('servers of this Mac: those in a folder, once, not one already offered', ()
     expect(portSuggestions(ports, '', []).map((entry) => [entry.label, entry.detail])).toEqual([['localhost:5173', 'node · shop'], ['localhost:3000', 'node · api']])
     expect(portSuggestions(ports, 'api', []).map((entry) => entry.url)).toEqual(['http://localhost:3000/'])
     expect(portSuggestions(ports, '', [{ url: 'http://localhost:5173/cart', title: 'Cart', count: 1, at: 1 }]).map((entry) => entry.label)).toEqual(['localhost:3000'])
+})
+
+test('the history has one reader: the window of this Mac', () => {
+    const root = path.join(__dirname, '../../src')
+    const holding = (word: RegExp): string[] => fs.readdirSync(root, { recursive: true, encoding: 'utf8' })
+        .filter((file) => /\.tsx?$/.test(file) && word.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+    expect(holding(/BrowserVisits\b|browser-visits\.json/)).toEqual(['main/browser/BrowserVisits.ts', 'main/browser/browserSetup.ts'])
+    expect(holding(/browser-suggest'|browser-clear-visits'/)).toEqual(['main/browser/browserSetup.ts', 'preload/index.ts'])
+    expect(holding(/browser\.(?:suggest|clearVisits)\(/)).toEqual(['renderer/src/components/Browser/AddressSuggestions.tsx'])
 })
