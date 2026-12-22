@@ -297,6 +297,7 @@ test.describe('T617 bots', () => {
             loops: () => ({ projects: [], sessions: [] }),
             typeIntoLoop: async () => 'gone',
             hasTerminal: () => false,
+            attachedPty: () => 'pty',
             loopRefusal: async () => null,
             ensureMainWindow: async () => {},
             apiOn: () => true,
