@@ -66,6 +66,16 @@ test('T759 controlledOnly turns discard a snapshot if released while awaiting it
     expect(f.attached).toEqual([])
 })
 
+test('T759 controlledOnly turns discard a snapshot if released while awaiting it, also after another reader put the mark back', async () => {
+    const f = fixture()
+    const pending = f.get('limit=1&controlledOnly=1')
+    f.release()
+    await f.get('limit=2')
+    expect(f.mark()?.client).toBe('watcher')
+    await expect(pending).rejects.toMatchObject({ status: 409, code: 'disconnected' })
+    await expect(f.get('limit=1&controlledOnly=1')).resolves.toMatchObject({ session: { controlledBy: 'watcher' } })
+})
+
 test('T759 controlledOnly turns preserve the existing mark and pass the limit', async () => {
     const f = fixture()
     await expect(f.get('limit=1&controlledOnly=1')).resolves.toMatchObject({

@@ -1,3 +1,4 @@
+import os from 'os'
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
@@ -23,6 +24,7 @@ import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from '
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
+import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
@@ -51,7 +53,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { TerminalMirror } from './TerminalMirror'
+import { MIN_QUIET_MS, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -604,6 +606,8 @@ export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
+    /** Decision 0030 slice 5: another Mac's catalog exchange — what changed here since its `since`, and its own push taken. */
+    hostCatalogExchange?: (body: unknown) => unknown
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -792,8 +796,9 @@ export class ControlApiService {
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string; controlledOnly?: boolean } = {}
     ): Promise<ApiOutput> {
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
+        const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
-        const { workspace, session } = options.controlledOnly ? this.controlled(sessionId) : initial
+        const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -817,9 +822,10 @@ export class ControlApiService {
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
+        const generation = this.controlGeneration(sessionId)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
-        const { workspace, session } = options.controlledOnly ? this.controlled(sessionId) : initial
+        const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
             throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
         }
@@ -1486,6 +1492,7 @@ export class ControlApiService {
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
+            stillAllowed()
             if (asks(sessionId)) {
                 throw new ControlApiError(
                     409,
@@ -1735,7 +1742,7 @@ export class ControlApiService {
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
         this.markAiControlled(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
-        const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
+        const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, MIN_QUIET_MS)
         const started = Date.now()
         let sleptMs = 0
         const elapsed = (): number => Date.now() - started - sleptMs
@@ -2226,9 +2233,10 @@ export class ControlApiService {
             current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
             current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
             this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
-            this.deps.hasOtherApiInput?.(sessionId, caller)
+            this.deps.hasOtherApiInput?.(sessionId, caller) ||
+            this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
         ) {
-            throw new ControlApiError(409, 'unsafe_close', 'Only idle work opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
+            throw new ControlApiError(409, 'unsafe_close', 'Only idle work on a host that answers, opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
         }
         this.closeSession(sessionId)
         return { ok: true }
@@ -3226,6 +3234,14 @@ export class ControlApiService {
         return found
     }
 
+    private controlledSince(sessionId: string, generation: number): { workspace: Workspace; session: TerminalSession } {
+        const found = this.controlled(sessionId)
+        if (this.controlGeneration(sessionId) !== generation) {
+            throw new ControlApiError(409, 'disconnected', 'The session was released or closed while it was being read.')
+        }
+        return found
+    }
+
     private markAiControlled(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
@@ -3311,6 +3327,36 @@ export class ControlApiService {
             return 'busy'
         }
         return 'idle'
+    }
+
+    /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
+    listCatalog(): HostCatalogRow[] {
+        return this.workspaces().flatMap((workspace) => workspace.sessions
+            .filter((session) => !session.remote && !session.hidden)
+            .map((session) => {
+                const summary = this.deps.mirror.summary(session.id)
+                const listed = this.describe(workspace, session)
+                return {
+                    id: session.id,
+                    name: session.name,
+                    workspaceName: workspace.name,
+                    sessionFolder: listed.sessionFolder?.name ?? null,
+                    role: session.role ?? null,
+                    tags: session.tags ?? [],
+                    openedBy: listed.openedBy ?? session.fromOtherMac?.openedBy?.id ?? null,
+                    from: session.fromOtherMac?.from ?? null,
+                    state: listed.state,
+                    awaitingInput: listed.awaitingInput,
+                    lastLine: summary.text ? maskSecretLines([summary.text], { joinLines: false, homeDir: os.homedir(), username: os.userInfo().username }).lines[0] ?? '' : '',
+                    lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
+                    bot: session.bot ?? null
+                }
+            }))
+    }
+
+    exchangeHostCatalog(body: Record<string, unknown>): unknown {
+        if (!this.deps.hostCatalogExchange) throw new ControlApiError(503, 'no_host_catalog', 'This build keeps no catalog of other Macs')
+        return this.deps.hostCatalogExchange(body)
     }
 
     listHostMetadata(): HostMetadata[] {

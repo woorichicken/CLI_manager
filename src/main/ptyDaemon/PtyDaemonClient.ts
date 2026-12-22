@@ -336,6 +336,10 @@ export class DaemonPty {
         return this.client.connected
     }
 
+    get attached(): boolean {
+        return this.client.isAttached(this)
+    }
+
     resize(cols: number, rows: number): void {
         this.requestedSize = { cols, rows }
         this.resendsLeft = 1
@@ -620,10 +624,15 @@ export class PtyDaemonClient {
     }
 
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
+    /** Why the last `list` got no answer, or null when it did. */
+    lastListError: string | null = null
+
     async list(): Promise<PtyDaemonTerminalInfo[] | null> {
         try {
             await this.connectOrReclaim()
-        } catch {
+            this.lastListError = null
+        } catch (e) {
+            this.lastListError = String((e as Error)?.message ?? e)
             return null
         }
         const reply = await this.request({ t: 'list', rid: 0 })
@@ -774,6 +783,11 @@ export class PtyDaemonClient {
             if (!this.send({ t: 'kill', id, gen })) return
             this.unsentKills.delete(id)
         }
+    }
+
+    /** @internal */
+    isAttached(p: DaemonPty): boolean {
+        return this.connected && this.ptys.get(p.id) === p && !p.reattaching
     }
 
     /** @internal */
@@ -1139,13 +1153,15 @@ export class PtyDaemonClient {
     /**
      * Attach again to a pty this client holds, on the current connection: the daemon answers a new snapshot and queues
      * what follows until `attached`. After a keep-tail gap (Orca: «Gaps reset downstream», keep-tail-drop.ts) and after a
-     * dropped connection. Another incarnation under the id, or none, means this pty ended.
+     * dropped connection. Another incarnation under the id, or none, means this pty ended. A connection that dropped and
+     * came back meanwhile has no subscription yet: the attach is asked again on it before the pty counts as attached.
      */
     async reattach(p: DaemonPty): Promise<void> {
         if (p.reattaching) return
         p.reattaching = true
         try {
             for (;;) {
+                const connection = this.socket
                 p.sendUnsentClear()
                 const reply = await this.request({ t: 'attach', rid: 0, id: p.id })
                 if (this.ptys.get(p.id) !== p) {
@@ -1157,6 +1173,7 @@ export class PtyDaemonClient {
                 }
                 // Slow is not ended (Orca: only an endpoint that is gone is death): ask our daemon again while it runs.
                 if (this.closed) return
+                if (this.socket !== connection) continue
                 if (!reply.ok && reply.error === 'timeout' && this.hostMayStillRun()) continue
                 if (!reply.ok || !reply.attach || reply.attach.gen !== p.gen) {
                     this.forget(p.id, p)
@@ -1166,6 +1183,8 @@ export class PtyDaemonClient {
                 p.resizedSinceAttach = false
                 if (p.onReattached) await p.onReattached(this.attachFromDaemon(reply.attach))
                 else p.confirmAttached()
+                if (this.closed || this.ptys.get(p.id) !== p) return
+                if (this.socket !== connection) continue
                 // A size the daemon never confirmed: dropped with the connection, or written into one that was dying.
                 const wanted = p.unsentSize ?? p.requestedSize
                 p.unsentSize = null

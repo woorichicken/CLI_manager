@@ -16,6 +16,8 @@ Any session may append to `## Open` without running a curation skill.
 ## Open
 
 - `src/main/TerminalManager.ts`의 `foregroundBotProcess`는 웹훅에서 `other-bot` 앞에 뜬 Claude·Codex도 허용한다. npx·셸 함수·실행 스크립트로 시작한 정상 봇을 구별할 수 있을 때 웹훅의 명령 일치 검사를 강화한다.
+- **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
+- **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
 
 ### Chat 이 터미널 대화가 아닌 백그라운드 `claude -p` 대화에 붙음 — `conversation_not_found` (2026-12-22 세션 143b6506 보고)
 

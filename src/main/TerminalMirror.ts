@@ -112,11 +112,15 @@ const FLUSH_TIMEOUT_MS = 1000
  */
 const REPAINT_SEQUENCES = { csi: ['H', 'f', 'd', 'A', 'F', 'u'], eraseDisplay: 2, esc: ['7', '8', 'M'] }
 
+/** The shortest quiet time a caller of the Control API can ask for. */
+export const MIN_QUIET_MS = 200
+
 /**
- * Rows scrolled this soon after such a sequence belong to the repaint. Keep it well under the Control API's quiet time:
- * at 1500 a shell repeating one line after `clear` read idle until its next line.
+ * Rows scrolled this soon after such a sequence belong to the repaint, which can arrive in several chunks. At half the
+ * shortest quiet time, a shell repeating one line at a steady pace after `clear` has a row counted before any quiet time
+ * runs out; at an uneven pace it can read idle early, by less than this window.
  */
-const REPAINT_WINDOW_MS = 500
+const REPAINT_WINDOW_MS = MIN_QUIET_MS / 2
 
 /** Erase in Display (CSI Ps J) with Ps = 3 deletes the scrollback, not just the screen. */
 const ERASE_SCROLLBACK_PARAM = 3

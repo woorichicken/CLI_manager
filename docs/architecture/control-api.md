@@ -670,9 +670,9 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 
 Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
 Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`
-like a shell repeating one line, even though the screen looks the same. A repaint whose rows arrive 500ms
-or more after its cursor move also reads `busy`, and a shell repeating one line every 1.0–1.5s can read `idle`
-for a moment right after a repaint such as `clear`.
+like a shell repeating one line, even though the screen looks the same. So does a repaint that scrolls 100ms or more
+after its last cursor move. Rows that scroll within 100ms of a repaint's last cursor move and leave the
+screen looking the same are not counted, so right after one a shell that is still printing can read `idle` early.
 
 `awaitingInput: true` — the last 15 nonblank screen lines show a question (permission prompt,
 folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. A newly drawn
@@ -713,6 +713,34 @@ Folders and relation edits remain local. See [0029](../decisions/0029-host-sessi
 The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists only sessions the
 host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
 `aiControlled`, `controlledBy` and `connectedAt`. It has no search or label filters.
+
+### Another Mac's session list (catalog)
+
+`GET /v1/sessions?scope=all&view=catalog` lists the sessions that **run on this Mac** — its own and
+those another Mac opened here (0024 slice 3a), not ones that run elsewhere — for another Mac to keep a
+copy of ([0030](../decisions/0030-every-mac-shows-every-macs-sessions.md)). Each row has `id`, `name`,
+`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy`, `from` (the Mac that opened
+it here, or null), `state`, `awaitingInput`, `lastLine` (masked: secrets, this Mac's home and account
+name), `lastOutputAt` (ms, 0 = never) and `bot`. No memo, no path, no command. Reading it marks
+nothing. A host older than this view ignores `view` and returns the full records; the reader takes the
+same fields from them (no last line).
+
+#### The exchange (slice 5)
+
+`POST /v1/host-catalog` is how Macs on this build pass their rows on (0030 slice 5). The body is
+`{ mac: { id, name }, since, yourPulse, resting, macs, rows, whole }`: the asking Mac's id, the counter
+of this Mac it last got (`0` = everything), the highest pulse it knows of this Mac, whether no window
+of it shows, and what changed on the asking Mac since it last pushed here. The answer is
+`{ mac: { id, name }, seq, full, yourPulse, resend, macs, rows, whole }`: this Mac's id, its counter
+now, whether it sent everything, the highest pulse it knows of the asker, whether the asker should
+push everything next time, and what changed here after `since` — every owner's rows except the asking
+Mac's own and those that came from it. `whole` lists the Macs whose every row the batch carries. A Mac
+entry is `{ id, name, pulse, answeredAt, purgedUpTo, resting?, formerIds? }` (`answeredAt` is the
+owner's own clock); a row is the catalog row plus `owner` and `version`, or a «gone» mark
+`{ owner, id, version, deleted: true, at }`. A row is taken only with a higher version than the one
+kept, and only above its owner's `purgedUpTo` (an owner keeps its live rows above it). A Mac told a
+`yourPulse` higher than its own counter takes a new id and lists the old one in `formerIds`. The body may be up to 16 MB (a first push carries every row the asker knows). A Mac whose build
+has no route answers 404 and is read through the `catalog` view instead, not passed on.
 
 ## Workspace registration
 
@@ -774,8 +802,8 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 | PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
 | GET | `/v1/claude-account` | | `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — the Claude account new local sessions start with ([section](#claude-account-on-this-mac)) |
 | POST | `/v1/claude-account` | `{ mode: 'none' }` or `{ mode: 'fixed', name }` | the same — new local ptys read `~/.config/climanager-tokens/token-<name>`; open ones keep theirs. `400 bad_account` |
-| GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=&controlledOnly=1` | `{ session, mode, cols, rows, lines[] }`. Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read. |
-| GET | `/v1/sessions/:id/turns` | `?limit=&controlledOnly=1` (limit defaults to 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). By default, marks the session AI-touched like a screen read and records no relation (decision 0006). Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read. `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1 or `controlledOnly` present with a value other than `1`) · `503 unavailable` |
+| GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=&controlledOnly=1` | `{ session, mode, cols, rows, lines[] }`. Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read, also when another call put the mark back meanwhile. |
+| GET | `/v1/sessions/:id/turns` | `?limit=&controlledOnly=1` (limit defaults to 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). By default, marks the session AI-touched like a screen read and records no relation (decision 0006). Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read, also when another call put the mark back meanwhile. `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1 or `controlledOnly` present with a value other than `1`) · `503 unavailable` |
 | GET | `/v1/loops` | | `{ projects[] }` — the Loop tab's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
 | GET | `/v1/usage` | | `{ claude, codex, updatedAt }` — the app's own `UsageTracker` reading in the phone's shape (`phoneUsage.appUsageForPhone`): `claude: { fiveHour?, sevenDay?, updatedAt } \| null`, `codex: { weekly?, updatedAt } \| null`, each window `{ usedPercent, resetsAt (ISO\|null) }`, times ISO. `updatedAt` is the newer reading, null when neither was read. No agent-swap accounts (`aswap` is never run from the API) and no emails — the app's reading carries none |
 | GET | `/v1/plugins` | | `{ enabled, plugins: [{ id, name, version, description, source, enabled, state, reason, panel, mentions: { title, trigger }, network, logCount, feedback: { enabled, open } }] }` — installed plugins (decision [0016](../decisions/0016-plugins-run-trusted-beside-the-app.md)) and whether the global Plugins switch is on. Read only; raw log lines are omitted here (use `/v1/plugins/:id/log`). `503 unavailable` when plugins are not wired |
@@ -801,7 +829,7 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 | POST | `/v1/session-folders/:folder/rename` | `name` | folder. `409 name_taken`, `409 ambiguous_folder`, `404 folder_not_found` |
 | DELETE | `/v1/session-folders/:folder` | | `{ removed: true, releasedSessions }` — sessions stay open, only their membership goes |
 | POST | `/v1/sessions/:id/release` | | hands it to the user; clears the AI mark |
-| POST | `/v1/sessions/:id/close-owned-work` | `X-Caller-Session` | `{ ok: true }` for an idle, AI-controlled work session opened by this live caller, with no bot, question or memo. The server rechecks the input guard and rejects pending typing, release, direct terminal input or input from another or unknown caller. The check uses the live session record and available API input history. A mismatch returns 409 `unsafe_close`. The caller header helps prevent accidents and does not authenticate callers. Do not retry with DELETE. |
+| POST | `/v1/sessions/:id/close-owned-work` | `X-Caller-Session` | `{ ok: true }` for an idle, AI-controlled work session opened by this live caller, with no bot, question or memo. The server rechecks the input guard and rejects pending typing, release, direct terminal input or input from another or unknown caller. The check uses the live session record and available API input history. It also rejects a session whose host does not answer now — its connection dropped, or it is back but the current screen has not come yet — so a last screen that reads idle closes nothing, and no close is left waiting for the host. A mismatch returns 409 `unsafe_close`. The caller header helps prevent accidents and does not authenticate callers. Do not retry with DELETE. |
 | DELETE | `/v1/sessions/:id` | `?handTo=<session id>` | kills the pty and removes the session — any session, including the user's. `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |

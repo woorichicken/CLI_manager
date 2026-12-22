@@ -14,6 +14,9 @@ import { FORWARDED_HEADER } from './RemoteControlApi'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
+/** A first catalog exchange carries every Mac's rows this Mac knows (decision 0030 slice 5): as large as an answer may be. */
+const HOST_CATALOG_BODY_BYTES = 16 * 1024 * 1024
+const HOST_CATALOG_ROUTE = '/v1/host-catalog'
 const TOKEN_BYTES = 24
 const TOKEN_STORE_KEY = 'controlApiToken'
 const DISCOVERY_FILE = 'control-api.json'
@@ -356,7 +359,7 @@ export class ControlApiServer {
 
                 let body: Record<string, unknown> = {}
                 if (method === 'POST' || method === 'PATCH') {
-                    const raw = await this.readBody(req)
+                    const raw = await this.readBody(req, url.pathname === HOST_CATALOG_ROUTE ? HOST_CATALOG_BODY_BYTES : MAX_BODY_BYTES)
                     if (raw.trim()) {
                         try {
                             const parsed = JSON.parse(raw)
@@ -390,18 +393,18 @@ export class ControlApiServer {
         }
     }
 
-    private async readBody(req: http.IncomingMessage): Promise<string> {
-        return (await this.readRawBody(req)).toString('utf-8')
+    private async readBody(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<string> {
+        return (await this.readRawBody(req, limit)).toString('utf-8')
     }
 
-    private readRawBody(req: http.IncomingMessage): Promise<Buffer> {
+    private readRawBody(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<Buffer> {
         return new Promise((resolve, reject) => {
             const chunks: Buffer[] = []
             let size = 0
             req.on('data', (chunk: Buffer) => {
                 size += chunk.length
-                if (size > MAX_BODY_BYTES) {
-                    reject(new ControlApiError(413, 'too_large', 'Request body is limited to 1 MB'))
+                if (size > limit) {
+                    reject(new ControlApiError(413, 'too_large', `Request body is limited to ${Math.round(limit / 1024 / 1024)} MB`))
                     req.destroy()
                     return
                 }
@@ -418,6 +421,7 @@ export class ControlApiServer {
             route('GET', '/v1/health', () => ({
                 ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect']
             })),
+            route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
             route('DELETE', '/v1/workspaces/:id', ({ params }) => {
                 service.unregisterWorkspace(params.id)
@@ -430,6 +434,7 @@ export class ControlApiServer {
                     throw new ControlApiError(400, 'bad_request', 'scope must be "ai" or "all"')
                 }
                 if (scope === 'all' && query.get('view') === 'host-metadata') return service.listHostMetadata()
+                if (scope === 'all' && query.get('view') === 'catalog') return service.listCatalog()
                 const role = query.get('role')
                 return service.listSessions({
                     scope,

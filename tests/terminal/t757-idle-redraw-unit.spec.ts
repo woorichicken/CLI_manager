@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
-import { TerminalMirror } from '../../src/main/TerminalMirror'
+import { MIN_QUIET_MS, TerminalMirror } from '../../src/main/TerminalMirror'
 
 const size = { cols: 103, rows: 41 }
 const quietMs = 1500
@@ -257,7 +257,7 @@ for (const { name, before, frame, thenBody } of scrollingRepaints) {
         }
         const ahead = now - realNow()
         const clock = setInterval(() => { now = realNow() + ahead }, 5)
-        const painter = setInterval(() => { void repaint(() => new Promise(resolve => setTimeout(resolve, CHUNK_GAP_MS))) }, 100)
+        const painter = setInterval(() => { void repaint(() => new Promise(resolve => setTimeout(resolve, CHUNK_GAP_MS / 2))) }, 100)
         try {
             expect((await api.waitForIdle('s', { quietMs: 400, timeoutMs: 1500 })).timedOut).toBe(false)
         } finally {
@@ -312,3 +312,64 @@ test('T757 a shell that clears the screen once and adds a new line every 600ms s
     now += quietMs
     expect(api.getSession('s').state).toBe('idle')
 })
+
+const QUIET_TIMES = [MIN_QUIET_MS, 500, quietMs]
+const stateAt = (quiet: number): string => harness.api['stateOf']('s', quiet)
+
+for (const every of [50, 99, 100, 150, 199]) {
+    test(`T757 a shell printing one line at a steady ${every}ms after a single clear never reads idle at any quiet time, and does once it stops`, async () => {
+        const { mirror, output } = harness
+        await output('before')
+        now += quietMs
+        await output('\x1b[H\x1b[2J' + SAME_LINE.repeat(size.rows))
+        const settled = mirror.screen('s')
+        for (let printed = 0; printed < 12; printed++) {
+            for (let waited = 0; waited < every; waited++) {
+                for (const quiet of QUIET_TIMES) expect(stateAt(quiet), `quietMs ${quiet}, ${waited}ms after line ${printed}`).toBe('busy')
+                now++
+            }
+            await output(SAME_LINE)
+            expect(mirror.screen('s')).toEqual(settled)
+        }
+        now += quietMs
+        for (const quiet of QUIET_TIMES) expect(stateAt(quiet)).toBe('idle')
+    })
+}
+
+test('T757 a repaint of the same screen stays idle when the pty hands it over in four chunks of one millisecond', async () => {
+    const { mirror, output } = harness
+    const home = '\x1b[1H'
+    const body = 'OK\r\n'.repeat(768)
+    const frame = home + body
+    const chunks = [frame.slice(0, 1024), frame.slice(1024, 2048), frame.slice(2048, 3072), frame.slice(3072)]
+    await output(frame)
+    const settled = mirror.screen('s')
+    now += quietMs
+    for (const chunk of chunks) {
+        await output(chunk)
+        expect(mirror.screen('s')).toEqual(settled)
+        for (const quiet of QUIET_TIMES) expect(stateAt(quiet)).toBe('idle')
+    }
+})
+
+for (const quiet of QUIET_TIMES) {
+    test(`T757 /wait at quietMs ${quiet} returns while a panel taller than the screen is repainted in three chunks every 50ms`, async () => {
+        const { mirror, api, output, events } = harness
+        const rows = 16
+        const block = Array.from({ length: rows }, (_, row) => `panel ${String(row).padStart(2, '0')} ready\r\n`).join('')
+        events.emit('resized', 's', size.cols, rows)
+        await output('\x1b[H' + block.repeat(3))
+        const settled = mirror.screen('s')
+        now += quietMs
+        const ahead = now - realNow()
+        const clock = setInterval(() => { now = realNow() + ahead }, 5)
+        const painter = setInterval(() => { for (const chunk of ['\x1b[H' + block, block, block]) events.emit('output', 's', chunk) }, 50)
+        try {
+            expect((await api.waitForIdle('s', { quietMs: quiet, timeoutMs: quiet + 1000 })).timedOut).toBe(false)
+            expect(mirror.screen('s')).toEqual(settled)
+        } finally {
+            clearInterval(painter)
+            clearInterval(clock)
+        }
+    })
+}

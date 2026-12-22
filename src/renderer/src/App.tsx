@@ -29,6 +29,7 @@ import { RemoteConnectionBar } from './components/RemoteConnectionBar'
 import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
 import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
+import { startHostCatalog } from './hooks/useHostCatalog'
 import { applyOpenInChat, watchOpenInChatStart, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
@@ -336,6 +337,7 @@ function App() {
     useAgentPendingVersion()
     // remote sessions' connection (host marks): main reads it from each terminal's output
     useEffect(() => startRemoteSessionStates(), [])
+    useEffect(() => startHostCatalog(), [])
     useEffect(() => window.api.onAgentPending(({ sessionId, agent }) => setAgentPending(sessionId, agent)), [])
 
     useEffect(() => window.api.onSessionRestoreBlocked(({ sessionId, message }) => showHandoffNotice(sessionId, message)), [])
