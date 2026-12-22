@@ -251,6 +251,8 @@ export class TerminalManager {
     private localClaudeAccount: ((id: string) => string | null) | null = null
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). */
     onRemoteConnection?: (id: string, connected: boolean) => void
+    /** Enter started a new shell on the other Mac in a session whose shell that Mac's terminal host took down. */
+    onRemoteRestarted?: (id: string) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
     /** Ptys the daemon kept from an earlier run: id → incarnation (a kill names it — the id may be reused since). */
     private adoptable: Promise<Map<string, string>> | null = null
@@ -1138,7 +1140,9 @@ export class TerminalManager {
         this.terminals.delete(id)
         this.remotePtys.delete(id)
         const start = (route ? this.openRemotePty(id, route, size.cols, size.rows) : this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell))
-            .then(() => undefined)
+            .then((tookOver) => {
+                if (route && !tookOver && this.terminals.has(id)) this.onRemoteRestarted?.(id)
+            })
             .catch((e) => console.warn(`[TerminalManager] new shell after host loss (${id}) failed:`, e))
             .finally(() => this.spawning.delete(id))
         this.spawning.set(id, start)

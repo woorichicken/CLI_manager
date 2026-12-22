@@ -204,6 +204,11 @@ export class RemoteTranscripts {
         else this.held.delete(sessionId)
     }
 
+    /** The conversation the last look found running in this session, or null. */
+    running(sessionId: string): string | null {
+        return this.copies.get(sessionId)?.conversation ?? null
+    }
+
     /** The session was ended: its copy goes with it. */
     forget(sessionId: string): void {
         for (const pending of this.pendingProbes.values()) pending.delete(sessionId)

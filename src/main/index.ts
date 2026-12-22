@@ -36,6 +36,7 @@ import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
 import { settleHookAwaiting } from './hookRunning'
+import { remoteStartCommand } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -765,7 +766,14 @@ terminalManager.setRemoteDaemons({
             transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
         })
 })
-terminalManager.onRemoteConnection = (id, connected) => remoteSessions.noteDaemonConnection(id, connected)
+terminalManager.onRemoteConnection = (id, connected) => {
+    remoteSessions.noteDaemonConnection(id, connected)
+    if (connected) noteRemoteStart(id)
+}
+terminalManager.onRemoteRestarted = (id) => {
+    const command = remoteStarts.get(id)?.command
+    if (command) setTimeout(() => terminalManager.writeInput(id, command + '\n'), REMOTE_START_TYPE_DELAY_MS)
+}
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
@@ -847,8 +855,35 @@ function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
         .map((s) => remoteTmuxSessionFor(s.remote!, s.id))
 }
 
+/** The shell's prompt first, as the view waits before it types a start command (TerminalView). */
+const REMOTE_START_TYPE_DELAY_MS = 500
+/** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
+const REMOTE_RESUME_GRACE_MS = 20_000
+/**
+ * What to type if that connection turns out to be a new shell, read before the first look at the host can say that no
+ * agent runs there and clear the saved conversation (and its copy).
+ */
+const remoteStarts = new Map<string, { command: string | undefined; at: number }>()
+
+function noteRemoteStart(sessionId: string): void {
+    const remote = sessionById(sessionId)?.remote
+    if (remote?.via !== 'daemon' || remote.hostOwned) return
+    let written = false
+    try {
+        written = statSync(remoteTranscripts.copyPath(sessionId)).size > 0
+    } catch { /* no copy: nothing was ever read of a conversation there */ }
+    remoteStarts.set(sessionId, { command: remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name)), at: Date.now() })
+}
+
 /** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
 function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
+    const sinceStart = Date.now() - (remoteStarts.get(sessionId)?.at ?? 0)
+    if (!conversation && sinceStart < REMOTE_RESUME_GRACE_MS && sessionById(sessionId)?.remote?.conversation) {
+        setTimeout(() => {
+            if (!remoteTranscripts.running(sessionId)) persistRemoteConversation(sessionId, null)
+        }, REMOTE_RESUME_GRACE_MS - sinceStart)
+        return
+    }
     const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
     for (const ws of workspaces) {
         const session = ws.sessions?.find((s) => s.id === sessionId)
@@ -862,6 +897,8 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         return
     }
 }
+const allSessionIds = (): Set<string> =>
+    new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -987,6 +1024,8 @@ const foreignSessions = new ForeignSessions({
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     },
+    setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
+    bringRelationsBack: () => sessionRelations.bringBack(allSessionIds()),
     onEnabled: (enabled) => {
         terminalManager.setDaemonHostsOthers(enabled)
         // two apps on one daemon would both take these over (followup8 #8)
@@ -1027,7 +1066,9 @@ const hostSessions = new HostSessions({
     },
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
-    }
+    },
+    setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
+    bringRelationsBack: () => sessionRelations.bringBack(allSessionIds())
 })
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
@@ -2617,7 +2658,7 @@ app.whenReady().then(async () => {
         if (!remote) return undefined
         // in the host's daemon (decision 0024): the pty is a shell there already — type only its command, and nothing
         // when it did not start (there is no shell on this Mac to type into)
-        if (remote.via === 'daemon') return terminalManager.remoteDaemonStarted(sessionId) ? remote.command : undefined
+        if (remote.via === 'daemon') return terminalManager.remoteDaemonStarted(sessionId) ? (remoteStarts.get(sessionId) ?? remote).command : undefined
         try {
             return remoteSessions.launchCommand(sessionId, remote)
         } catch (error) {

@@ -51,6 +51,10 @@ export interface ForeignSessionsDeps {
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the other Mac and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
+    /** `sessionId` is about to be closed because the other Mac no longer lists it: its pairs wait for it. */
+    setRelationsAside?(sessionId: string): void
+    /** Sessions were looked at: the waiting pairs whose sessions are both here go back. */
+    bringRelationsBack?(): void
     /** The switch changed: the daemon is kept up while it is on. */
     onEnabled?(enabled: boolean): void
     pollMs?: number
@@ -119,6 +123,8 @@ export class ForeignSessions {
             for (const id of plan.drop) {
                 this.dropping.add(id)
                 try {
+                    this.deps.setRelationsAside?.(id)
+                    this.related.delete(id)
                     this.deps.close(id)
                 } catch (error) {
                     console.warn('[foreign-sessions] could not close', id, error)
@@ -130,6 +136,7 @@ export class ForeignSessions {
                 if (!this.settings().enabled) break
                 await this.deps.open(info).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
             }
+            this.deps.bringRelationsBack?.()
             this.relateOpeners(live.filter((t) => t.meta?.from))
         } catch (error) {
             console.warn('[foreign-sessions] look-around failed:', error)

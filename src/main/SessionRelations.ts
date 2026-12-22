@@ -46,6 +46,27 @@ function isEmpty(state: BotRelations): boolean {
     return Object.keys(state.sessions).length === 0 && Object.keys(state.parked).length === 0
 }
 
+/** Pairs of sessions another Mac stopped listing, kept until they are listed again (fb-1222). */
+export const AWAY_SESSION_RELATIONS_KEY = 'awaySessionRelations'
+/** A Mac that is off for a holiday comes back to its tree; after that its sessions are not expected. */
+const AWAY_KEPT_MS = 14 * 24 * 60 * 60 * 1000
+const MAX_AWAY_PAIRS = 500
+
+interface AwayRelations {
+    pairs: { relation: SessionRelation; since: number }[]
+    /** What was hung one up meanwhile, and the session it stands in for. */
+    standIns: { from: string; to: string; via: string }[]
+}
+
+function readAway(value: unknown): AwayRelations {
+    const raw = value && typeof value === 'object' ? (value as Partial<Record<keyof AwayRelations, unknown>>) : {}
+    const pairs = (Array.isArray(raw.pairs) ? raw.pairs : []).filter((p): p is AwayRelations['pairs'][number] =>
+        typeof p?.since === 'number' && typeof p.relation?.from === 'string' && typeof p.relation.to === 'string')
+    const standIns = (Array.isArray(raw.standIns) ? raw.standIns : []).filter((s): s is AwayRelations['standIns'][number] =>
+        typeof s?.from === 'string' && typeof s.to === 'string' && typeof s.via === 'string')
+    return { pairs, standIns }
+}
+
 /** The slice of electron-store this needs; a plain object stands in for it in unit tests. */
 export interface RelationStore {
     get(key: string): unknown
@@ -253,6 +274,48 @@ export class SessionRelations {
             this.saveBotRelations({ sessions, parked })
         }
         if (next.length !== all.length || next.some((r, i) => r !== all[i])) this.save(next)
+    }
+
+    /**
+     * Another Mac stopped listing `sessionId` (its terminal host restarted, or the session ended there — not told
+     * apart from here). It leaves the tree as a closed one does, and its pairs, removed ones too, wait for it.
+     */
+    setAside(sessionId: string, present: ReadonlySet<string>, now = Date.now()): void {
+        const before = this.all()
+        const away = readAway(this.store.get(AWAY_SESSION_RELATIONS_KEY))
+        const own = before.filter((r) => r.from === sessionId || r.to === sessionId)
+        this.forget(sessionId, { present })
+        const made = this.all().filter((r) => !before.some((x) => samePair(x, r.from, r.to)))
+        if (own.length === 0 && made.length === 0) return
+        const waiting = away.pairs.filter((p) => now - p.since < AWAY_KEPT_MS && !own.some((r) => samePair(p.relation, r.from, r.to)))
+        this.store.set(AWAY_SESSION_RELATIONS_KEY, {
+            pairs: [...waiting, ...own.map((relation) => ({ relation, since: now }))].slice(-MAX_AWAY_PAIRS),
+            standIns: [...away.standIns, ...made.map((r) => ({ from: r.from, to: r.to, via: sessionId }))].slice(-MAX_AWAY_PAIRS)
+        } satisfies AwayRelations)
+    }
+
+    /**
+     * Puts back every waiting pair whose two sessions are here again, as it was (kind, time, removed or not). A pair the
+     * two have by now is left alone, and one that would close a loop stays out.
+     */
+    bringBack(present: ReadonlySet<string>): void {
+        const away = readAway(this.store.get(AWAY_SESSION_RELATIONS_KEY))
+        const ready = away.pairs.filter((p) => present.has(p.relation.from) && present.has(p.relation.to))
+        const over = away.standIns.filter((s) => present.has(s.via))
+        const isOver = (r: SessionRelation): boolean => !r.dismissed && over.some((s) => s.from === r.from && s.to === r.to)
+        if (ready.length === 0 && over.length === 0) return
+        const next = this.all().filter((r) => !isOver(r))
+        for (const { relation } of ready) {
+            if (isOver(relation) || next.some((r) => samePair(r, relation.from, relation.to))) continue
+            const shown = next.filter((r) => !r.dismissed)
+            if (!relation.dismissed && wouldMakeLoopAmong(shown, relation.from, relation.to, (id) => present.has(id))) continue
+            next.push(relation)
+        }
+        this.save(next)
+        this.store.set(AWAY_SESSION_RELATIONS_KEY, {
+            pairs: away.pairs.filter((p) => !ready.includes(p)),
+            standIns: away.standIns.filter((s) => !over.includes(s))
+        } satisfies AwayRelations)
     }
 
     /**
