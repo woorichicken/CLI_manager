@@ -451,7 +451,7 @@ export interface SendInputInput {
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
     checkCronTarget?: () => void
-    /** Internal (a new session's first message): the control generation it belongs to — the one on receipt when absent. */
+    /** Internal (first message or input with a wait): the control generation on receipt. */
     generation?: number
     /**
      * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
@@ -1404,6 +1404,17 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
+    async sendInputAndWait(
+        sessionId: string, input: SendInputInput, timeoutMs: number, signal: AbortSignal
+    ): Promise<{ output: ApiWaitResult; submitted?: false }> {
+        const generation = this.controlGeneration(sessionId)
+        const { submitted } = await this.sendInput(sessionId, { ...input, generation })
+        const output = await this.waitForIdle(sessionId, {
+            timeoutMs, signal, client: input.client, caller: input.caller
+        }, { generation })
+        return { output, submitted }
+    }
+
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
@@ -1747,8 +1758,24 @@ export class ControlApiService {
         return status.busy || status.question !== null
     }
 
-    async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
-        this.markAiControlled(sessionId, input.client)
+    async waitForIdle(sessionId: string, input: WaitInput = {}, afterInput?: { generation: number }): Promise<ApiWaitResult> {
+        // Only a new wait may take control. A release during submission ends the whole request.
+        if (!afterInput) this.markAiControlled(sessionId, input.client)
+        const generation = afterInput?.generation ?? this.controlGeneration(sessionId)
+        const checkWait = (): void => {
+            const { session } = this.requireSession(sessionId)
+            if (!session.aiControl || this.controlGeneration(sessionId) !== generation) {
+                const advice = afterInput
+                    ? 'Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
+                    : 'Stop working in it unless the user asks you to continue.'
+                throw new ControlApiError(
+                    409,
+                    'disconnected',
+                    `The user disconnected this session while you were waiting. ${advice}`
+                )
+            }
+        }
+        if (afterInput) checkWait()
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
         const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, MIN_QUIET_MS)
         const started = Date.now()
@@ -1758,6 +1785,7 @@ export class ControlApiService {
         let timedOut = false
         for (;;) {
             await this.deps.mirror.flush(sessionId)
+            checkWait()
             const state = this.stateOf(sessionId, quietMs)
             const settled = (state === 'idle' && elapsed() >= quietMs) || state === 'exited'
             if (settled) break
@@ -1768,18 +1796,19 @@ export class ControlApiService {
             }
             const before = Date.now()
             await sleep(WAIT_POLL_MS)
+            checkWait()
             const gap = Date.now() - before - WAIT_POLL_MS
             if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
-            if (!this.requireSession(sessionId).session.aiControl) {
-                throw new ControlApiError(
-                    409,
-                    'disconnected',
-                    'The user disconnected this session while you were waiting. Stop working in it unless the user asks you to continue.'
-                )
-            }
         }
 
-        const output = await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, caller: input.caller })
+        let output: ApiOutput
+        try {
+            output = await this.readOutput(sessionId, {
+                lines: input.lines, mode: 'screen', client: input.client, caller: input.caller, controlledOnly: true
+            })
+        } finally {
+            checkWait()
+        }
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
     }
 
