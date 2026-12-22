@@ -1455,12 +1455,10 @@ export class ControlApiService {
             stillAllowed()
             this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
         }
-        const recheckBeforeWrite = async (): Promise<void> => {
-            const refuseDraft = input.refuseDraft && !input.force
-            if (refuseDraft) await this.deps.mirror.flush(sessionId)
+        const finalCheck = { refuseDraft: input.refuseDraft && !input.force, stillWanted: input.stillWanted }
+        const refreshBeforeWrite = async (): Promise<void> => {
+            if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
             if (input.requireForeground) await checkBot()
-            stillAllowed()
-            this.refuseUnwanted(sessionId, { refuseDraft, stillWanted: input.stillWanted }, agent)
         }
         let submitted = true
         if (input.text !== undefined) {
@@ -1478,13 +1476,16 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    await recheckBeforeWrite()
+                    await refreshBeforeWrite()
+                    stillAllowed()
+                    this.refuseUnwanted(sessionId, finalCheck, agent)
                     write(this.encodeText(sessionId, text))
                 }
                 const pressEnter = async (): Promise<void> => {
-                    if (text.length === 0) await recheckBeforeWrite()
+                    if (text.length === 0) await refreshBeforeWrite()
                     else if (input.requireForeground) await checkBot()
                     stillAllowed()
+                    if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     write('\r')
                 }
                 if (submit) {

@@ -87,3 +87,62 @@ test('T773 nothing in the way: one Enter, and one more only when the first was l
     expect(lost).toEqual({ result: true, writes: [TEXT, '\r', '\r'] })
     expect(lostOpencode).toEqual({ result: true, writes: [TEXT, '\r', '\r'] })
 })
+
+/** Ends the request right after its nth look (0 = never): the webhook key is changed, or the sender's device cut off. */
+async function sendUntil(input: { text: string; requireForeground?: boolean; refuseDraft?: boolean }, ends: 'key changed' | 'cut off', nth: number, chat = false) {
+    let valid = true
+    let looks = 0
+    let looksBeforeWrite = 0
+    const writes: string[] = []
+    const look = () => {
+        const seen = valid
+        if (++looks === nth) queueMicrotask(() => { valid = false })
+        return seen
+    }
+    const service = new ControlApiService({
+        store: { get: () => [{ id: 'ws', sessions: [{ id: 'bot', initialCommand: 'claude', cliToolName: 'claude' }] }], set() {} },
+        terminals: {
+            events: new EventEmitter(), hasTerminal: () => true, foregroundBotProcess: async () => BOT,
+            writeInput(_id: string, value: string) {
+                if (writes.length === 0) looksBeforeWrite = looks
+                writes.push(`${valid ? 'valid' : 'ended'} ${value === '\r' ? 'Enter' : 'text'}`)
+                return true
+            }
+        },
+        mirror: {
+            attach() {}, flush: async () => {}, hasExited: () => false, bracketedPaste: () => false,
+            showsAwaitingInput: () => false, asksQuestion: () => false, inputBox: () => ({ typed: '' })
+        }
+    } as unknown as ControlApiDeps)
+    const allowed = () => ends === 'cut off' ? look() : true
+    const stillWanted = () => ends === 'key changed' ? look() : true
+    const sent = chat ? service.typeForChat('bot', input.text, allowed) : service['typeAndSubmit']('bot', { ...input, stillWanted }, allowed)
+    const result = await sent.then(() => 'sent', (error: { status?: number; code?: string }) => `${error.status} ${error.code}`)
+    return { result, writes, looksBeforeWrite }
+}
+
+const wake = { text: TEXT, requireForeground: true, refuseDraft: true }
+for (const [name, ends, refusal, chat] of [
+    ['a webhook key changed', 'key changed', '409 superseded', false],
+    ['a sender cut off', 'cut off', '401 revoked', false],
+    ['a Chat sender cut off', 'cut off', '401 revoked', true]
+] as const) {
+    test(`T773 ${name} at any look before the text never lets ended text or Enter through`, async () => {
+        const { looksBeforeWrite, ...normal } = await sendUntil(wake, ends, 0, chat)
+        expect(normal).toEqual({ result: 'sent', writes: ['valid text', 'valid Enter'] })
+        expect(looksBeforeWrite).toBeGreaterThan(0)
+        for (let nth = 1; nth <= looksBeforeWrite; nth++) {
+            const last = nth === looksBeforeWrite
+            const { result, writes } = await sendUntil(wake, ends, nth, chat)
+            expect({ nth, result, writes }).toEqual({ nth, result: refusal, writes: last ? ['valid text'] : [] })
+        }
+    })
+}
+
+test('T773 Enter alone is pressed in the same step as its last look', async () => {
+    for (const ends of ['key changed', 'cut off'] as const) {
+        const { looksBeforeWrite } = await sendUntil({ ...wake, text: '' }, ends, 0)
+        const { result, writes } = await sendUntil({ ...wake, text: '' }, ends, looksBeforeWrite)
+        expect({ ends, result, writes }).toEqual({ ends, result: 'sent', writes: ['valid Enter'] })
+    }
+})
