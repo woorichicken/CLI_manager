@@ -15,6 +15,13 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+### 시험 번호(T번호)가 겹쳐도 아무것도 막지 않는다 (2026-12-22 #453 머지 중 발견)
+
+- 관찰 — 규칙은 AGENTS.md 「새 시험 번호는 `origin/main` 에서 고른다」에 있지만 손으로 챙긴다. #453 의 T770·T771 을 고른 뒤 main 에 봇 웹훅 시험이 같은 번호로 들어와 머지 직전에 T803·T804 로 바꿨다. 파일 이름이 달라 git 충돌도 CI 실패도 없다. 이미 main 에 서로 다른 기능이 같은 번호를 쓴다: T157·T158·T710(`bot-relations-follow-bot`·`phone-drawer-map-scroll`)·T711·T740(`bot-items`·`phone-bots`)·T741·T742. 그래서 AGENTS.md 의 「T740」이 두 시험을 가리킨다.
+- 근거 — `git ls-tree --name-only origin/main tests/terminal/ | sed 's#.*/##' | grep -oE '^t[0-9]+' | sort | uniq -d`. 이 목록에는 한 기능을 `-unit` 과 앱으로 나눈 짝도 섞여 있으니 그대로 실패 조건으로 쓰면 안 된다.
+- 왜 미룸 — 회고에서 백로그로 두기로 함(사람, 12-22). 지금 겹친 것의 번호를 바꿀지도 정해야 한다.
+- 트리거 — 번호를 머지 직전에 바꾸는 일이 한 번 더 생기거나 `ci.yml` 의 위생 검사를 고칠 때. 방향: 같은 번호의 파일이 `<이름>` 과 `<이름>-unit` 짝이 아니면 CI 실패, 지금 겹친 것은 예외 목록으로 시작해 줄이기만 한다. 메시지에 다음 빈 번호를 찍는다. PR 끼리 겹치는 것은 main 과 합친 결과에서 돌아야 잡힌다.
+
 ### Chat 이 터미널 대화가 아닌 백그라운드 `claude -p` 대화에 붙음 — `conversation_not_found` (2026-12-22 세션 143b6506 보고)
 
 - 관찰 — 앱 1.56.0. Codex 터미널 세션(143b6506)은 살아 있었는데, Chat 이 그 세션 안에서 돈 백그라운드 Opus 검토 실행(`claude -p --no-session-persistence`)의 대화 id `b6f0e8b8` 에 연결돼 `conversation_not_found` 가 났다. 그 id 는 세션이 남긴 `hunt/review-integration.json` 의 값과 같다. 원래 Codex 대화 `01a29b74` 로 다시 잇자 `clim current` 일치 · 12턴 조회가 됐다.
