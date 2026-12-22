@@ -2295,6 +2295,13 @@ export class ControlApiService {
         return { ok: true }
     }
 
+    async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number }> {
+        this.requireSession(sessionId)
+        await this.deps.mirror.flush(sessionId)
+        this.refuseUnwanted(sessionId, { refuseDraft: true })
+        return this.closeSession(sessionId, handTo)
+    }
+
     closeSession(sessionId: string, handTo?: string): { handedOver: number } {
         const { workspace } = this.requireSession(sessionId)
         if (handTo !== undefined) {

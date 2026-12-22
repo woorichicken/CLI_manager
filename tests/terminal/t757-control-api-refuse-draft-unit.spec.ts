@@ -2,8 +2,10 @@ import { expect, test as base } from '@playwright/test'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { SessionRelations } from '../../src/main/SessionRelations'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { DEFAULT_CONTROL_API, type ControlApiSessionEvent } from '../../src/shared/types'
 
@@ -23,8 +25,11 @@ const composers = [
 function setup(home: string) {
     const events = new EventEmitter()
     const writes: string[] = []
+    const killed: string[] = []
     const terminals = {
         events,
+        killTerminal: (id: string) => killed.push(id),
+        forgetSession: () => undefined,
         getSize: (id: string) => id === 'claude' ? { cols: 112, rows: 40 } : { cols: 110, rows: 36 },
         hasTerminal: () => true,
         hasChildProcess: () => true,
@@ -35,27 +40,29 @@ function setup(home: string) {
         mirror.attach(id)
         events.emit('output', id, `\x1b[2J\x1b[H${frame}`)
     }
-    const sessions = ['claude', 'codex', 'opencode'].map(id => ({ id, cliToolName: id }))
+    const sessions = ['claude', 'codex', 'opencode', 'agy', 'heir', 'child'].map(id => ({ id, cliToolName: id }))
     const data: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'test', path: home, sessions }] }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
+    const relations = new SessionRelations(store)
     const service = new ControlApiService({
-        store, terminals, mirror,
+        store, terminals, mirror, relations,
         hookStatus: () => null,
         broadcast: (_channel: string, event: ControlApiSessionEvent) => {
             if (event.type === 'opened') show(event.sessionId, fixture('opencode/opencode-2.4.3-typed.ansi'))
         }
     } as unknown as ControlApiDeps)
     const server = new ControlApiServer({ service, store, appVersion: 't757', homeDir: home })
-    const request = async (path: string, body?: object) => {
+    const request = async (path: string, body?: object, method = body ? 'POST' : 'GET') => {
         const { url, token } = server.state()
         const res = await fetch(`${url}/v1/sessions${path}`, {
-            method: body ? 'POST' : 'GET',
+            method,
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
         })
         return { status: res.status, body: await res.json() }
     }
-    return { server, mirror, writes, show, request }
+    const close = (path: string) => request(path, undefined, 'DELETE')
+    return { server, mirror, writes, show, request, close, killed, relations, data }
 }
 
 const test = base.extend<{ api: ReturnType<typeof setup> }>({
@@ -79,6 +86,79 @@ const test = base.extend<{ api: ReturnType<typeof setup> }>({
 
 const guarded = { text: 'api message', refuseDraft: true }
 const busy = { status: 409, body: { error: { code: 'input_busy' } } }
+
+function claudeAt(ms: number): string {
+    const bytes = readFileSync(join(__dirname, 'fixtures/claude-345/background-wait.jsonl.gz'))
+    return gunzipSync(bytes).toString().trim().split('\n').slice(1)
+        .map(line => JSON.parse(line) as { t: number; b: string })
+        .filter(chunk => chunk.t <= ms)
+        .map(chunk => Buffer.from(chunk.b, 'base64').toString()).join('')
+}
+
+for (const [agent, rows, idle, draft] of [
+    ['claude', 41, claudeAt(21500), claudeAt(21806)],
+    ['codex', 40, fixture('prompts/codex-0.166-table-idle.ans'), fixture('prompts/codex-0.166-typed.ans')],
+    ['opencode', 36, fixture('opencode/opencode-2.4.3-idle-home.ansi'), fixture('opencode/opencode-2.4.3-typed.ansi')],
+    ['agy', 36, fixture('agy/agy-1.5.16-idle.ansi'), fixture('agy/agy-1.5.16-typed.ansi')]
+] as const) {
+    test(`T757 DELETE closes recorded idle ${agent} and hands over its relation`, async ({ api }) => {
+        api.relations.recordOpened(agent, 'child')
+        api.mirror.attach(agent, { cols: agent === 'claude' ? 112 : 110, rows })
+        api.show(agent, idle)
+        await api.mirror.flush(agent)
+        const box = agent === 'codex' ? api.mirror.codexInput(agent)
+            : agent === 'opencode' ? api.mirror.opencodeInput(agent) : api.mirror.inputBox(agent)
+        expect(box?.typed.trim()).toBe('')
+        expect(await api.close(`/${agent}?handTo=heir&refuseDraft=1`)).toMatchObject({ status: 200, body: { handedOver: 1 } })
+        expect(api.killed).toEqual([agent])
+    })
+
+    test(`T757 DELETE leaves the recorded ${agent} draft and relations intact unless the guard is omitted`, async ({ api }) => {
+        api.relations.recordOpened(agent, 'child')
+        api.mirror.attach(agent, { cols: agent === 'claude' ? 112 : 110, rows })
+        api.show(agent, draft)
+        const before = structuredClone(api.data)
+        expect(await api.close(`/${agent}?refuseDraft=1&handTo=heir`)).toMatchObject(busy)
+        expect(api.data).toEqual(before)
+        expect(api.killed).toEqual([])
+        expect(api.writes).toEqual([])
+        expect((await api.close(`/${agent}`)).status).toBe(200)
+        expect(api.killed).toEqual([agent])
+    })
+}
+
+test('T757 DELETE with refuseDraft accepts a screen without an input box', async ({ api }) => {
+    api.show('heir', '$ ')
+    expect((await api.close('/heir?refuseDraft=1')).status).toBe(200)
+    expect(api.killed).toEqual(['heir'])
+})
+
+test('T757 DELETE refuses the same clipped Claude box as input', async ({ api }) => {
+    api.show('claude', claude.slice(claude.lastIndexOf('\r\n─')))
+    expect(await api.request('/claude/input', guarded)).toMatchObject(busy)
+    expect(api.mirror.inputBox('claude')?.clipped).toBe(true)
+    expect(await api.close('/claude?refuseDraft=1')).toMatchObject(busy)
+    expect(api.killed).toEqual([])
+})
+
+test('T757 DELETE checks the draft that arrives during the final mirror flush', async ({ api }) => {
+    api.show('codex', fixture('prompts/codex-0.166-table-idle.ans'))
+    const flush = api.mirror.flush.bind(api.mirror)
+    await flush('codex')
+    api.mirror.flush = async id => {
+        api.show(id, fixture('prompts/codex-0.166-typed.ans'))
+        await flush(id)
+    }
+    expect(await api.close('/codex?refuseDraft=1')).toMatchObject(busy)
+    expect(api.killed).toEqual([])
+})
+
+test('T757 DELETE distinguishes a dim Codex placeholder from the same text typed by a person', async ({ api }) => {
+    api.show('codex', codex)
+    expect(await api.close('/codex?refuseDraft=1')).toMatchObject(busy)
+    api.show('codex', codex.replace(hint, dimHint))
+    expect((await api.close('/codex?refuseDraft=1')).status).toBe(200)
+})
 
 for (const { agent, idle, draft } of composers) {
     const label = agent === 'codex' && !idle.includes('─') ? 'unboxed Codex' : agent
