@@ -3,7 +3,7 @@ import fs from 'fs'
 import { sandbox } from './fixtures/fake-ssh-host'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, chooseSidebarView, type LaunchResult, APP_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, chooseSidebarView, saveMetrics, type LaunchResult, APP_ROOT } from './helpers'
 
 /**
  * T804 — decision 0030 (the person, 2026-12-21): every Mac shows every Mac's sessions; a Mac it cannot reach is shown as
@@ -141,12 +141,14 @@ test.describe('T804 every Mac shows every Mac\'s sessions', () => {
         expect(storedSessions(mac.userDataDir).some((s) => s.id === appId)).toBe(false)
         await expect(section.locator(`[data-host-catalog-row="${daemonId}"]`)).toHaveCount(0)
         await expect(section.locator('[data-host-catalog-row="mini-seed"]')).toHaveCount(0)
-        const copyFile = path.join(mac.userDataDir, 'host-catalog', 'h-mini.json')
+        // slice 5: every Mac's rows in one store, keyed by owner and versioned by it
+        const copyFile = path.join(mac.userDataDir, 'host-catalog', 'store.json')
         expect(fs.statSync(copyFile).mode & 0o777).toBe(0o600)
         expect(fs.statSync(path.dirname(copyFile)).mode & 0o777).toBe(0o700)
-        const copy = JSON.parse(fs.readFileSync(copyFile, 'utf8'))
-        expect(copy.sessions.map((s: any) => s.id)).toEqual(expect.arrayContaining([daemonId, appId, 'mini-seed']))
-        expect(Object.keys(copy.sessions[0]).sort()).toEqual(['awaitingInput', 'bot', 'from', 'id', 'lastLine', 'lastOutputAt', 'name', 'openedBy', 'role', 'sessionFolder', 'state', 'tags', 'workspaceName'])
+        const copy = JSON.parse(fs.readFileSync(copyFile, 'utf8')).store
+        const miniRows = (copy.rows as any[]).filter((row) => row.owner !== copy.me.id && !row.deleted)
+        expect(miniRows.map((s: any) => s.id)).toEqual(expect.arrayContaining([daemonId, appId, 'mini-seed']))
+        expect(Object.keys(miniRows[0]).sort()).toEqual(['awaitingInput', 'bot', 'from', 'id', 'lastLine', 'lastOutputAt', 'name', 'openedBy', 'owner', 'role', 'seq', 'sessionFolder', 'state', 'tags', 'version', 'via', 'workspaceName'])
         await appRow.locator('button').first().click()
         await expect(appRow.locator('[data-host-catalog-note]')).toContainText('Held by CLI Manager on Mini')
         await expect(section.locator('[data-host-unreachable-label]')).toHaveCount(0)
@@ -196,5 +198,122 @@ test.describe('T804 every Mac shows every Mac\'s sessions', () => {
         expect(storedSessions(mac.userDataDir).find((s) => s.id === daemonId)?.remote?.hostOwned).toBe(true)
         expect(storedSessions(mac.userDataDir).some((s) => s.id === appId)).toBe(false)
         await shot(mac.page, 'back')
+    })
+})
+
+/**
+ * HOST_CATALOG_PERF=1 (about 3 minutes, either build — `CLIMANAGER_TEST_APP_ROOT` for the old one): the MacBook's window,
+ * the real 10 s rounds, one minute with nothing changing on the Mini, one with a line printed there every 10 s. Counts
+ * the catalog's IPC to the window, React commits, App renders (0 expected) and «OTHER MACS» host group renders.
+ * results/<METRICS_LABEL>/t804-host-catalog-window.json.
+ */
+const RENDER_HOOK = `(() => {
+    const PERFORMED_WORK = 1
+    const stats = { commits: 0, appRenders: 0, hostGroupRenders: 0, ipc: 0 }
+    const lastGroup = new Map()
+    let lastApp = null
+    window.__perfRenders = stats
+    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+        supportsFiber: true,
+        renderers: new Map(),
+        inject(renderer) { const id = this.renderers.size + 1; this.renderers.set(id, renderer); return id },
+        onScheduleFiberRoot() {},
+        onCommitFiberRoot(_id, root) {
+            stats.commits++
+            const stack = [root.current]
+            let sawApp = false
+            while (stack.length) {
+                const fiber = stack.pop()
+                if (!fiber) continue
+                const props = fiber.memoizedProps
+                if (fiber.tag === 0 && !sawApp) {
+                    sawApp = true
+                    if (fiber !== lastApp && (fiber.flags & PERFORMED_WORK)) stats.appRenders++
+                    lastApp = fiber
+                }
+                if (props && props.host && typeof props.host.hostId === 'string' && 'collapsed' in props && fiber.tag === 0) {
+                    const key = props.host.hostId
+                    if (lastGroup.get(key) !== fiber && (fiber.flags & PERFORMED_WORK)) stats.hostGroupRenders++
+                    lastGroup.set(key, fiber)
+                }
+                if (fiber.sibling) stack.push(fiber.sibling)
+                if (fiber.child) stack.push(fiber.child)
+            }
+        },
+        onPostCommitFiberRoot() {},
+        onCommitFiberUnmount() {},
+        checkDCE() {},
+        isDisabled: false
+    }
+})()`
+
+test.describe('T804 the window while lists come in (opt-in)', () => {
+    test.skip(process.env.HOST_CATALOG_PERF !== '1', 'opt-in: HOST_CATALOG_PERF=1')
+    const apps: LaunchResult[] = []
+    const temps: string[] = []
+    const pids: number[] = []
+    test.afterEach(async () => {
+        for (const ctx of apps.splice(0)) await closeApp(ctx).catch(() => undefined)
+        for (const pid of pids.splice(0)) {
+            try {
+                process.kill(pid, 'SIGKILL')
+            } catch { /* gone */ }
+        }
+        for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    })
+
+    test('IPC and sidebar renders a minute: nothing changes · a line every 10 s', async () => {
+        test.setTimeout(420_000)
+        const temp = (prefix: string): string => {
+            const made = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+            temps.push(made)
+            return made
+        }
+        const box = sandbox({ tmux: false, apiForward: true })
+        temps.push(box.root)
+        const miniApi = path.join(box.home, '.climanager')
+        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t804p-mini-ws-'), name: 'Mini work', sessions: [] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { HOME: box.home, CLIMANAGER_HOME: miniApi }
+        })
+        apps.push(mini)
+        const miniCall = await controlApi(miniApi)
+        const ids: string[] = []
+        for (let i = 0; i < 20; i += 1) {
+            const made = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: `Mini ${i}` })
+            expect(made.status).toBe(200)
+            ids.push(made.json.session.id)
+        }
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t804p-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { HOME: temp('climanager-t804p-mac-home-'), CLIMANAGER_HOME: temp('climanager-t804p-mac-api-'), CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+            config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
+        })
+        apps.push(mac)
+        await mac.app.context().addInitScript(RENDER_HOOK)
+        await mac.page.reload()
+        await chooseSidebarView(mac.page, 'list')
+        await expect(mac.page.locator(`[data-host-catalog-row="${ids[0]}"]`)).toBeVisible({ timeout: 40_000 })
+        await mac.page.evaluate(() => {
+            const stats = (window as unknown as { __perfRenders: Record<string, number> }).__perfRenders
+            ;(window as unknown as { api: { onHostCatalog(cb: () => void): void } }).api.onHostCatalog(() => { stats.ipc++ })
+        })
+        const reset = () => mac.page.evaluate(() => { const s = (window as unknown as { __perfRenders: Record<string, number> }).__perfRenders; for (const k of Object.keys(s)) s[k] = 0 })
+        const read = () => mac.page.evaluate(() => ({ ...(window as unknown as { __perfRenders: Record<string, number> }).__perfRenders }))
+        const WINDOW_MS = 60_000
+        await mac.page.waitForTimeout(12_000)
+        await reset()
+        await mac.page.waitForTimeout(WINDOW_MS)
+        const steady = await read()
+        await reset()
+        for (let i = 0; i < 6; i += 1) {
+            await miniCall('POST', `/v1/sessions/${ids[0]}/input`, { text: `echo T804-TICK-${i}`, submit: true })
+            await mac.page.waitForTimeout(WINDOW_MS / 6)
+        }
+        const changing = await read()
+        const result = { build: APP_ROOT, sessionsOnMini: ids.length, windowMs: WINDOW_MS, steady, oneLineEvery10s: changing }
+        saveMetrics('t804-host-catalog-window', result)
+        console.log(`[T804-PERF] ${JSON.stringify(result)}`)
+        expect(steady.appRenders).toBe(0)
     })
 })

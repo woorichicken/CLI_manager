@@ -13,7 +13,7 @@ let started = false
 function set(next: HostCatalogState): void {
     state = next
     byTarget.clear()
-    for (const host of next.hosts) byTarget.set(host.target, host)
+    for (const host of next.hosts) if (host.target) byTarget.set(host.target, host)
     for (const listener of listeners) listener()
 }
 
