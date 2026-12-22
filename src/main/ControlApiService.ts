@@ -706,6 +706,11 @@ export class ControlApiService {
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
+    /** Asked once a new session's start is over, before what else kept its first message out: a release comes first. */
+    private releasedSince(sessionId: string, generation: number): ControlApiError | null {
+        return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
+    }
+
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
         const run = previous.then(work)
@@ -1235,6 +1240,19 @@ export class ControlApiService {
         const addNote = (note: string): void => {
             result.note = result.note ? `${result.note} ${note}` : note
         }
+        const refuse = ({ status, code, message, details }: ControlApiError): void => {
+            result.promptRefused = { status, code, message, ...(typeof details?.written === 'boolean' ? { written: details.written } : {}) }
+            addNote(`The prompt was not sent — ${code}: ${message}`)
+        }
+
+        const hasPrompt = Boolean(input.prompt?.trim())
+        const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, command !== undefined, remote !== undefined)
+        const released = hasPrompt ? this.releasedSince(session.id, generation) : null
+        if (released) {
+            refuse(released)
+            result.session = this.getSession(session.id)
+            return result
+        }
 
         if (!terminalStarted) {
             addNote('The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
@@ -1242,7 +1260,6 @@ export class ControlApiService {
         }
 
         if (input.prompt?.trim()) {
-            const ready = await this.waitForStartup(session.id, command !== undefined, remote !== undefined)
             if (!ready) {
                 addNote(
                     'The program did not finish starting within a minute, so the prompt was not sent. ' +
@@ -1256,7 +1273,6 @@ export class ControlApiService {
             } else {
                 const typedAt = Date.now()
                 let submitted = false
-                let refused: string | undefined
                 try {
                     submitted = await this.typeAndSubmit(session.id, {
                         text: input.prompt, submit: true, generation, caller,
@@ -1266,14 +1282,11 @@ export class ControlApiService {
                     })
                 } catch (error) {
                     if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected')) throw error
-                    refused = `${error.code}: ${error.message}`
-                    const written = error.details?.written
-                    result.promptRefused = { status: error.status, code: error.code, message: error.message, ...(typeof written === 'boolean' ? { written } : {}) }
+                    refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
-                if (refused) addNote(`The prompt was not sent — ${refused}`)
-                else if (!submitted) {
+                if (!submitted && !result.promptRefused) {
                     addNote(
                         'The prompt was typed but is still in the input box after pressing Enter three times. ' +
                         'Read the screen and press enter with send_input keys.'
@@ -1313,13 +1326,21 @@ export class ControlApiService {
         input.onOpened?.(session.id)
 
         const result: ForkOpenResult = { sessionId: session.id, name: session.name, messageSent: false }
-        if (!(await this.waitForPty(session.id, PTY_START_TIMEOUT_MS))) {
+        const terminalStarted = await this.waitForPty(session.id, PTY_START_TIMEOUT_MS)
+        if (terminalStarted && input.watchCodex) this.deps.watchCodexStart?.(session.id, input.cliCommand)
+        const hasPrompt = Boolean(input.prompt.trim())
+        const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, true)
+        const released = hasPrompt ? this.releasedSince(session.id, generation) : null
+        if (released) {
+            result.note = `The first message was not sent: ${released.message}`
+            return result
+        }
+        if (!terminalStarted) {
             result.note = 'The session was added, but its terminal did not start.'
             return result
         }
-        if (input.watchCodex) this.deps.watchCodexStart?.(session.id, input.cliCommand)
-        if (!input.prompt.trim()) return result
-        if (!(await this.waitForStartup(session.id, true))) {
+        if (!hasPrompt) return result
+        if (!ready) {
             result.note = 'The agent did not finish starting within a minute, so the first message was not sent. Send it in the new session.'
             return result
         }

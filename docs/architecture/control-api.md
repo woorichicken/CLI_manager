@@ -824,7 +824,8 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 
 A release after the session opened, while the program starts or while the prompt is typed, stops the prompt too. The call
 still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
-`{ status: 409, code: "disconnected", message, written }`.
+`{ status: 409, code: "disconnected", message, written }`. The release is the answer also when the terminal did not start,
+the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
 
 ## MCP
 

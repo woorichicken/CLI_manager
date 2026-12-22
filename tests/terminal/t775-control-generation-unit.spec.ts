@@ -16,7 +16,9 @@ interface Answer { status: number; body: any }
 const PORT = 12345
 const stopped = (written: boolean) => ({ status: 409, code: 'disconnected', details: { written } })
 
-function fixture({ marked = true } = {}) {
+type Start = 'question' | 'no terminal' | 'not ready'
+
+function fixture({ marked = true, start }: { marked?: boolean; start?: Start } = {}) {
     const state: Record<string, unknown> = {
         workspaces: [{
             id: 'w', name: 'w', path: __dirname,
@@ -33,7 +35,7 @@ function fixture({ marked = true } = {}) {
     const service = new ControlApiService({
         store,
         terminals: {
-            events: new EventEmitter(), hasTerminal: () => true, killTerminal() {}, hasChildProcess: () => true,
+            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', killTerminal() {}, hasChildProcess: () => start !== 'not ready',
             writeInput(id: string, value: string) {
                 writes.push({ value, to: sessions().find(s => s.id === id)?.name ?? 'nobody' })
                 typed.set(id, value === '\r' ? '' : (typed.get(id) ?? '') + value)
@@ -44,7 +46,7 @@ function fixture({ marked = true } = {}) {
         },
         mirror: {
             attach() {}, detach() {}, flush() {}, inputBox: box, hasExited: () => false, lastOutputAt: () => 0, lastScreenChangeAt: () => 0,
-            showsBusy: () => false, showsIdleInputBox: () => false, asksQuestion: () => false, showsAwaitingInput: () => false, isPartial: () => false
+            showsBusy: () => false, showsIdleInputBox: () => false, asksQuestion: () => start === 'question', showsAwaitingInput: () => start === 'question', isPartial: () => false
         },
         relations: { forget() {}, recordOpened() {} },
         hookStatus: () => null,
@@ -79,6 +81,22 @@ function fixture({ marked = true } = {}) {
         return answer
     }
     return { service, writes, opened, hooks, replace, post }
+}
+
+const openWithPrompt = async (f: ReturnType<typeof fixture>, way: string, input: Record<string, unknown> = {}) => {
+    const body = { name: 'created', prompt: 'A', ...input }
+    const answer = way === 'rest'
+        ? await f.post('/v1/sessions', { ...body, workspaceId: 'w' })
+        : await f.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { ...body, workspace_id: 'w' } } })
+    return { status: answer.status, result: way === 'rest' ? answer.body : JSON.parse(answer.body.result.content[0].text) }
+}
+
+/** Startup gives up after a minute of Date.now(). */
+const withFastClock = async <T>(work: () => Promise<T>): Promise<T> => {
+    const now = Date.now
+    const began = now()
+    Date.now = () => began + (now() - began) * 30
+    try { return await work() } finally { Date.now = now }
 }
 
 const settle = <T>(work: Promise<T>) => work.catch(error => error)
@@ -154,11 +172,7 @@ for (const [when, written] of [['the program starts', false], ['the prompt is ty
             const f = fixture()
             if (written) f.hooks.afterWrite = (count, id) => { if (count === 1) f.service.releaseSession(id) }
             else f.hooks.onOpened = id => { setTimeout(() => f.service.releaseSession(id), 20) }
-            const input = { name: 'created', prompt: 'A' }
-            const answer = way === 'rest'
-                ? await f.post('/v1/sessions', { ...input, workspaceId: 'w' })
-                : await f.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { ...input, workspace_id: 'w' } } })
-            return { f, status: answer.status, result: way === 'rest' ? answer.body : JSON.parse(answer.body.result.content[0].text) }
+            return { f, ...await openWithPrompt(f, way) }
         }))
         for (const { f, status, result } of answers) {
             expect(status).toBeLessThan(300)
@@ -189,4 +203,59 @@ test('T775 a release while a fork starts keeps its first message out', async () 
     } as Parameters<ControlApiService['openFork']>[0])
     expect(result).toMatchObject({ messageSent: false, note: expect.stringContaining('released') })
     expect(f.writes).toEqual([])
+})
+
+const startNotes: Record<Start, string> = {
+    question: 'The program is asking a question (for example whether to trust this folder), so the prompt was not sent. ' +
+        'Read the screen, answer it with send_input keys (e.g. ["down","enter"]), then send the prompt.',
+    'no terminal': 'The session was added but CLI Manager did not start its terminal yet. Is the main window open?',
+    'not ready': 'The program did not finish starting within a minute, so the prompt was not sent. Read the screen, then send the prompt with send_input.'
+}
+for (const start of ['question', 'no terminal', 'not ready'] as const) {
+    const open = (released: boolean) => {
+        const all = () => Promise.all(['rest', 'mcp'].map(async way => {
+            const f = fixture({ start })
+            if (released) f.hooks.onOpened = id => { setTimeout(() => f.service.releaseSession(id), 20) }
+            return { f, ...await openWithPrompt(f, way, { command: 'claude' }) }
+        }))
+        return start === 'not ready' ? withFastClock(all) : all()
+    }
+
+    test(`T775 a release while a new session starts is the answer, not «${start}», REST and MCP alike`, async () => {
+        for (const { f, status, result } of await open(true)) {
+            expect(status).toBeLessThan(300)
+            expect(result).toMatchObject({
+                session: { id: f.opened[0], aiControlled: false }, terminalStarted: start !== 'no terminal', promptSent: false,
+                promptRefused: { status: 409, code: 'disconnected', written: false }
+            })
+            expect(result.note).toBe(`The prompt was not sent — disconnected: ${result.promptRefused.message}`)
+            expect(f.writes).toEqual([])
+        }
+    })
+
+    test(`T775 «${start}» without a release answers as before, REST and MCP alike`, async () => {
+        for (const { f, result } of await open(false)) {
+            expect(result).toMatchObject({ session: { id: f.opened[0], aiControlled: true }, terminalStarted: start !== 'no terminal', promptSent: false })
+            expect(result.note).toBe(startNotes[start])
+            expect(result).not.toHaveProperty('promptRefused')
+            expect(f.writes).toEqual([])
+        }
+    })
+}
+
+test('T775 a fork that starts with a question says released only when it was', async () => {
+    const [released, asked] = await Promise.all([true, false].map(async release => {
+        const f = fixture({ start: 'question' })
+        const result = await f.service.openFork({
+            parentId: 's', name: 'fork', command: 'claude', prompt: 'A', agent: 'claude', cliCommand: 'claude', aiClient: 'sender',
+            onOpened: (id: string) => { if (release) setTimeout(() => f.service.releaseSession(id), 20) }
+        } as Parameters<ControlApiService['openFork']>[0])
+        expect(f.writes).toEqual([])
+        return result
+    }))
+    expect(released).toMatchObject({ messageSent: false, note: expect.stringContaining('released or closed') })
+    expect(asked).toMatchObject({
+        messageSent: false,
+        note: 'The new session is asking a question, so the first message was not sent. Answer it there, then send the message.'
+    })
 })
