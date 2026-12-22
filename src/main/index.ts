@@ -1508,7 +1508,7 @@ const conversationService: ConversationService = new ConversationService({
         try {
             return await remoteBots.sendOwed(owed, id, text)
         } catch (error) {
-            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message, error.details)
             throw error
         }
     },

@@ -1,13 +1,20 @@
 import { expect, test } from '@playwright/test'
+import fs from 'fs'
 import Module from 'module'
 import os from 'os'
-import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import path from 'path'
+import ts from 'typescript'
+import { BotService, botSessionsIn } from '../../src/main/BotService'
+import { ControlApiServer } from '../../src/main/ControlApiServer'
+import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import { RemoteBots } from '../../src/main/RemoteBots'
+import { RemoteApiError } from '../../src/main/RemoteControlApi'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
-import type { TerminalSession, Workspace } from '../../src/shared/types'
+import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
 
 /**
  * T805 — a request belongs to the terminal its session had when it was received. A host that restarted between two looks
@@ -122,7 +129,7 @@ const refusedUnwritten = { status: 409, code: 'disconnected', details: { written
 const notTaken = { status: 409, code: 'not_started', details: { written: false } }
 const refusedHalfWay = { status: 409, code: 'disconnected', details: { written: true } }
 
-function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ id: SESSION, name: 'work' }]) {
+function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ id: SESSION, name: 'work' }], folder = os.tmpdir()) {
     const tm = new TerminalManager() as any
     const mirror = new TerminalMirror(tm)
     const client = host.client() as any
@@ -136,7 +143,7 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
         const route = { target: 'host', meta: { name: 'work', from: 'this Mac' }, ...(kind === 'viewer' ? { attachOnly: true as const } : {}) }
         tm.setRemoteDaemons({ client: () => client, route: () => route })
     }
-    const state: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: os.tmpdir(), sessions }] }
+    const state: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: folder, sessions }] }
     const service = new ControlApiService({
         store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = value } },
         terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} },
@@ -156,6 +163,7 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
     }
     return {
         tm, mirror, client, service, pty,
+        workspaces: () => state.workspaces as Workspace[],
         sessions: () => (state.workspaces as Workspace[])[0].sessions,
         show: async () => {
             await tm.attachView(SESSION, os.tmpdir(), 80, 24)
@@ -848,10 +856,10 @@ const WORKING_SCREEN = ['\u273b Working\u2026 (esc to interrupt)', ...IDLE_SCREE
 const WORDS = 'the words'
 
 /** The Chat over a Claude session, whose input box holds what was typed into its shell since the last Enter. */
-async function chatting(kind: Kind) {
+async function chatting(kind: Kind, session: Partial<TerminalSession> = {}, folder?: string) {
     const host = new Host()
     if (kind === 'viewer') host.start(SESSION)
-    const a = app(kind, host, [{ id: SESSION, name: 'work', cliToolName: 'claude' }])
+    const a = app(kind, host, [{ id: SESSION, name: 'work', cliToolName: 'claude', ...session }], folder)
     await a.show()
     const state = { working: false, refusal: null as string | null }
     const into = (gen?: string | null) => {
@@ -945,7 +953,7 @@ function atWrite(c: Chatting, data: string, when: 'before' | 'after', then: () =
     const write = c.a.tm.writeInput.bind(c.a.tm)
     let done = false
     c.a.tm.writeInput = (id: string, written: string, source: string) => {
-        const now = !done && written === data && source === 'control'
+        const now = !done && written.endsWith(data) && source === 'control'
         if (now) done = true
         if (now && when === 'before') then()
         const taken = write(id, written, source)
@@ -1029,6 +1037,101 @@ for (const { way, go, later, again, done } of messages) {
         c.state.working = false
         await c.poll()
         expect(c.host.typed()).toEqual([`${c.first}:${WORDS}`, `${c.first}:\r`])
+        expect(await c.unsent()).toEqual([])
+    })
+}
+
+/** index.ts's own `type` for the Chat, over the services given: index.ts itself starts the app when it is loaded. */
+function chatTypeOfIndex(services: { sessionById: unknown; remoteBots: unknown; controlApiService: unknown }): ConversationServiceDeps['type'] {
+    const source = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8')
+    const start = source.indexOf('async (id, text, allowed, agent, options) => {')
+    expect(start).toBeGreaterThan(0)
+    const code = ts.transpile(`(${source.slice(start, source.indexOf('\n    },', start) + 6)})`, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext })
+    const scope = { ...services, ControlApiError, RemoteApiError }
+    return new Function(...Object.keys(scope), `return ${code}`)(...Object.values(scope))
+}
+
+const servers: ControlApiServer[] = []
+test.afterEach(async () => {
+    for (const server of servers.splice(0)) await server.apply({ ...DEFAULT_CONTROL_API, enabled: false })
+})
+
+/**
+ * The Chat of a bot's session that runs on another Mac and has not had its first message: it goes through that Mac's
+ * API to its BotService. `answered`: what that Mac's refusals look like when they come back.
+ */
+async function chattingAcross(kind: Kind, answered: (error: Record<string, unknown>) => void = () => {}) {
+    const root = test.info().outputPath('bots')
+    const home = path.join(root, 'event')
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, 'SOUL.md'), 'event')
+    const c = await chatting(kind, { bot: 'event', botPreamble: true, role: 'lead', cwd: home, initialCommand: 'claude' }, home)
+    const { service } = c.a
+    const bots = new BotService({
+        root: () => root, sessions: () => botSessionsIn(c.a.workspaces()), itemCounts: () => ({ open: 0, needsYou: 0 }), exited: () => false,
+        send: async (id: string, words: string, client: string, caller: string | undefined, guard: object) =>
+            (await service.sendInput(id, { text: words, submit: true, client, caller, refuseDraft: true, botPreamble: true, ...guard })).submitted !== false
+    } as unknown as ConstructorParameters<typeof BotService>[0])
+    service['deps'].bots = () => bots
+    const kept = new Map<string, unknown>()
+    const server = new ControlApiServer({ service, store: { get: (key) => kept.get(key), set: (key, value) => void kept.set(key, value) }, appVersion: 'test', homeDir: root })
+    servers.push(server)
+    const before = process.env.CLIMANAGER_HOME
+    process.env.CLIMANAGER_HOME = root
+    const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+    if (before === undefined) delete process.env.CLIMANAGER_HOME
+    else process.env.CLIMANAGER_HOME = before
+    expect(state.running, state.error).toBe(true)
+    const remoteBots = new RemoteBots({
+        hosts: () => [{ target: 'mini', hostId: 'h', name: 'Mini' }], show: async () => true, apiOn: () => true,
+        call: async (_host, { method, path: route, body }) => {
+            const response = await fetch(state.url + route, {
+                method, headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body)
+            })
+            const answer = await response.json() as { error?: Record<string, unknown> }
+            if (answer.error) answered(answer.error)
+            return { status: response.status, body: Buffer.from(JSON.stringify(answer)) }
+        }
+    })
+    expect((await remoteBots.list())[0]).toMatchObject({ problem: null })
+    expect(remoteBots.owedPreamble('mini', SESSION)).not.toBeNull()
+    c.chat['deps'].type = chatTypeOfIndex({ sessionById: () => ({ remote: { hostOwned: true, host: 'mini' } }), remoteBots, controlApiService: service })
+    return c
+}
+
+for (const { way, go, later, left } of messages) for (const { name, kind, replaced = false, arm } of interruptions.filter(({ kind }) => kind !== 'remote')) {
+    test(`T805 ${way} does not type a message to a bot on another Mac twice: ${name}`, async () => {
+        const c = await chattingAcross(kind)
+        const back = arm(c)
+        const answer = await go(c)
+        await left(c, answer, replaced)
+        await back()
+        if (!replaced) c.a.enter()
+        c.state.working = false
+        await later?.(c, answer)
+        await c.poll()
+        await c.poll()
+        expect(c.host.writes.filter((write) => write.data.endsWith(WORDS)).map((write) => write.gen)).toEqual([c.first])
+    })
+}
+
+test('T805 control: a refusal from another Mac that does not say whether it typed leaves a message sent now in the queue', async () => {
+    const c = await chattingAcross('local', (error) => { delete error.written })
+    const enterRefused = interruptions[0].arm(c)
+    expect(await messages[0].go(c)).toMatchObject({ status: 'rejected', reason: 'not_running' })
+    expect((await c.chat.getConversation(SESSION)).queued).toMatchObject([{ text: WORDS }])
+    expect(await c.unsent()).toEqual([])
+    await enterRefused()
+    c.chat.cancelQueued(SESSION)
+})
+
+for (const { way, go, done } of messages) {
+    test(`T805 control: ${way} types a message to a bot on another Mac once when nothing interrupts it`, async () => {
+        const c = await chattingAcross('local')
+        expect(await go(c)).toEqual(done)
+        c.state.working = false
+        await c.poll()
+        expect(c.sent()).toEqual([expect.stringMatching(new RegExp(`.+${WORDS}$`))])
         expect(await c.unsent()).toEqual([])
     })
 }
