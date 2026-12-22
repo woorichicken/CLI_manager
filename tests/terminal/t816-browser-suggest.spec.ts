@@ -46,8 +46,9 @@ test('visited pages come back under the address box', async () => {
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t816-'))
+    fs.writeFileSync(path.join(dir, '.zshrc'), '')
     temps.push(dir)
-    ctx = await launchAppWithWorkspaces([{ id: 'ws-t816', name: 'T816', path: dir, sessions: [{ id: 's-t816', name: 'T816 shell' }] }], { settings: { showHomeWorkspace: false }, env: { CLIMANAGER_HOME: path.join(dir, 'climanager') } })
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-t816', name: 'T816', path: dir, sessions: [{ id: 's-t816', name: 'T816 shell' }] }], { settings: { showHomeWorkspace: false }, env: { HOME: dir, CLIMANAGER_HOME: path.join(dir, '.climanager'), CLAUDE_CONFIG_DIR: path.join(dir, '.claude'), CODEX_HOME: path.join(dir, '.codex') } })
     const { page, app, userDataDir } = ctx
     await resizeMainWindow(app, 1200, 800)
     await page.locator('[data-browser-button]').click()

@@ -44,6 +44,7 @@ const asked = (): Promise<string[]> => result!.app.evaluate(() => (globalThis as
 test('End thread asks, ends the thread, keeps the parent', async () => {
     test.setTimeout(240_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t814-'))
+    fs.writeFileSync(path.join(home, '.zshrc'), '')
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
     const claudeDir = path.join(home, 'claude')
@@ -53,7 +54,7 @@ test('End thread asks, ends the thread, keeps the parent', async () => {
     result = await launchAppWithWorkspaces([{ id: 'w-t814', name: 'T814 project', path: project, sessions: [{
         id: PARENT, name: '결제 리뷰', cliSessionId: CLAUDE_ID, cliToolName: 'claude',
         cliCommand: `node ${MOCK} --transcript ${transcript} --fresh-transcript ${path.join(home, 'fork.jsonl')} --copy-transcript --work-ms 300`
-    }] }], { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } })
+    }] }], { settings: { showHomeWorkspace: false }, env: { HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } })
     const page: Page = result.page
     await resizeMainWindow(result.app, 1200, 800)
     await waitForBufferText(page, PARENT, 'Claude Code (mock)', 20_000)
