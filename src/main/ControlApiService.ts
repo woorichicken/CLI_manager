@@ -1444,6 +1444,24 @@ export class ControlApiService {
         const write = (data: string): void => {
             if (this.write(sessionId, data)) this.noteWorkInput(sessionId, input.caller)
         }
+        let target: string | null = null
+        const checkBot = async (): Promise<void> => {
+            const { session } = this.requireSession(sessionId)
+            const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
+            if (!current || (target && target !== current)) {
+                throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
+            }
+            target = current
+            stillAllowed()
+            this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
+        }
+        const recheckBeforeWrite = async (): Promise<void> => {
+            const refuseDraft = input.refuseDraft && !input.force
+            if (refuseDraft) await this.deps.mirror.flush(sessionId)
+            if (input.requireForeground) await checkBot()
+            stillAllowed()
+            this.refuseUnwanted(sessionId, { refuseDraft, stillWanted: input.stillWanted }, agent)
+        }
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1458,27 +1476,14 @@ export class ControlApiService {
             }
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
-                let target: string | null = null
-                const checkBot = async (): Promise<void> => {
-                    const { session } = this.requireSession(sessionId)
-                    const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
-                    if (!current || (target && target !== current)) {
-                        throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
-                    }
-                    target = current
-                    stillAllowed()
-                    this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
-                }
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
-                    if (input.requireForeground) await checkBot()
-                    stillAllowed()
-                    this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
+                    await recheckBeforeWrite()
                     write(this.encodeText(sessionId, text))
                 }
                 const pressEnter = async (): Promise<void> => {
-                    if (input.requireForeground) await checkBot()
+                    if (text.length === 0) await recheckBeforeWrite()
+                    else if (input.requireForeground) await checkBot()
                     stillAllowed()
                     write('\r')
                 }

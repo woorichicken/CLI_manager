@@ -685,7 +685,8 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 (default `api`; MCP calls default to `mcp`). Errors: `{ "error": { "code", "message" } }`.
 
 Set `refuseDraft: true` to leave an existing draft untouched. The check defaults to off and
-`force: true` skips it. When a draft blocks input, the response depends on the route.
+`force: true` skips it. The box is read again right before the text is typed, or right before Enter when
+`text` is empty. When a draft blocks input, the response depends on the route.
 
 - `POST /v1/sessions/:id/input` (`text`) returns `409 input_busy`.
 - `POST /v1/sessions` (`prompt`) returns HTTP 200 with the newly opened `session`, `promptSent: false`

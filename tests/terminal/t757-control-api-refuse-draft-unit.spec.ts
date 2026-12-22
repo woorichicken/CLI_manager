@@ -114,6 +114,67 @@ test('T757 both routes reject non-boolean refuseDraft', async ({ api }) => {
     expect(api.writes).toEqual([])
 })
 
+function drawDraftAfterFlush(api: ReturnType<typeof setup>, nth: number, draft: string): () => boolean {
+    const flush = api.mirror.flush.bind(api.mirror)
+    let flushes = 0
+    let drawn = false
+    api.mirror.flush = async (id: string) => {
+        await flush(id)
+        if (++flushes !== nth) return
+        setTimeout(() => {
+            api.show(id, draft)
+            drawn = true
+        }, 0)
+    }
+    return () => drawn
+}
+
+for (const { agent, idle, draft } of composers) {
+    const label = agent === 'codex' && !idle.includes('─') ? 'unboxed Codex' : agent
+    test(`T757 ${label} refuses Enter alone when a draft appears after the first check`, async ({ api }) => {
+        api.show(agent, idle)
+        const drawn = drawDraftAfterFlush(api, 1, draft)
+        const result = await api.request(`/${agent}/input`, { text: '', refuseDraft: true })
+        expect(drawn()).toBe(true)
+        expect.soft(api.writes).toEqual([])
+        expect(result).toMatchObject(busy)
+    })
+
+    test(`T757 ${label} sends Enter alone once into an empty composer`, async ({ api }) => {
+        api.show(agent, idle)
+        expect((await api.request(`/${agent}/input`, { text: '', refuseDraft: true })).status).toBe(200)
+        expect(api.writes).toEqual(['\r'])
+    })
+}
+
+test('T757 text of only line breaks is checked again before Enter', async ({ api }) => {
+    api.show('claude', composers[0].idle)
+    const drawn = drawDraftAfterFlush(api, 1, composers[0].draft)
+    const result = await api.request('/claude/input', { text: '\n', refuseDraft: true })
+    expect(drawn()).toBe(true)
+    expect.soft(api.writes).toEqual([])
+    expect(result).toMatchObject(busy)
+})
+
+test('T757 Enter alone over a late draft is unchanged when unguarded or forced', async ({ api }) => {
+    for (const options of [{}, { refuseDraft: false }, { refuseDraft: true, force: true }]) {
+        api.show('claude', composers[0].idle)
+        setTimeout(() => api.show('claude', composers[0].draft), 20)
+        expect((await api.request('/claude/input', { text: '', ...options })).status).toBe(200)
+        expect(api.mirror.inputBox('claude')?.typed).toContain('my draft')
+    }
+    expect(api.writes).toEqual(['\r', '\r', '\r'])
+})
+
+test('T757 text is refused when a draft appears before the check right ahead of typing', async ({ api }) => {
+    api.show('claude', composers[0].idle)
+    const drawn = drawDraftAfterFlush(api, 1, composers[0].draft)
+    const result = await api.request('/claude/input', guarded)
+    expect(drawn()).toBe(true)
+    expect.soft(api.writes).toEqual([])
+    expect(result).toMatchObject(busy)
+})
+
 const open = { workspaceId: 'ws', command: 'opencode', prompt: 'first prompt', refuseDraft: true }
 
 test('T757 open returns the new session when a draft blocks the first prompt', async ({ api }) => {
