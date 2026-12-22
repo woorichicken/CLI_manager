@@ -72,7 +72,7 @@ export function InboxReplyBox({ sessionId, onClose }: { sessionId: string; onClo
         }
         // The box stays editable while sending; what was typed after Enter is the next reply, not this one.
         setText((current) => (current === sent ? '' : current))
-        setStatus(result.status === 'queued' ? { state: 'queued', message: QUEUED_MESSAGE } : { state: 'sent', message: SENT_MESSAGE })
+        setStatus(result.status === 'queued' ? { state: 'queued', message: result.notice ?? QUEUED_MESSAGE } : { state: 'sent', message: SENT_MESSAGE })
     }
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {

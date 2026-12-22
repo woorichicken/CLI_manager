@@ -651,6 +651,7 @@ test.describe('T101 what a comment becomes', () => {
         expect(routeRefusal('view_only', 'This device can only watch.')).toMatchObject({ kind: 'refused', retry: false, pick: false, message: 'This device can only watch.' })
         expect(sendOutcome({ status: 'sent' }, target)).toEqual({ kind: 'done', notice: 'Sent to AI: fb' })
         expect(sendOutcome({ status: 'queued' }, target)).toEqual({ kind: 'done', notice: 'Claude is working — it gets this when the turn ends.' })
+        expect(sendOutcome({ status: 'queued', notice: 'It waits for something else.' }, target)).toEqual({ kind: 'done', notice: 'It waits for something else.' })
         expect(sendOutcome({ status: 'queued' }, { ...target, agent: 'codex' })).toMatchObject({ notice: expect.stringContaining('Codex') })
         expect(sendOutcome(rejected('awaiting_input'), target)).toMatchObject({ kind: 'refused', retry: true, openChat: true, pick: false })
         expect(sendOutcome(rejected('input_busy', { draft: 'left' }), target)).toEqual({ kind: 'busy', draft: 'left' })
