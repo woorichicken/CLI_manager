@@ -987,6 +987,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             remoteSessions.end(sessionId, remote)
             remoteTranscripts.forget(sessionId)
         }
+        remoteStarts.delete(sessionId)
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)

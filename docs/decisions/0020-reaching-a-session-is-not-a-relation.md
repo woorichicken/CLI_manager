@@ -108,3 +108,14 @@ who leads whom; taking the middle out must not cut the rest off.
   The lead confirmed the four choices above (every parent, time kept, anchor dropped, no bridge on a hand-over) on
   2026-12-12.
 
+## Amendment 2026-12-22 — another Mac's session that left the list keeps its place (fb-1222)
+
+A session another Mac owns is closed here when that Mac stops listing it, and this Mac cannot tell an ended session
+from a terminal host that restarted. It was treated as ended: its pairs were bridged away, and nothing brought them
+back when the same session was listed again seconds later (15 pairs were put back by hand on 2026-12-22).
+
+- It still leaves the tree as a closed session does, so what hung under it stays reachable meanwhile.
+- Its pairs, the ones a person removed included, wait in `awaySessionRelations` for 14 days, at most 500.
+- When both sessions of a pair are here again it returns as it was — kind, time, who made it — and the bridge that stood
+  in for it goes. A pair made meanwhile wins, and no loop is closed.
+- Only the two readers of other Macs' lists do this. A session a person or the API closes here is closed as before.

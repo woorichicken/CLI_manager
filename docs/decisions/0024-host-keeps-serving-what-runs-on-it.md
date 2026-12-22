@@ -149,6 +149,14 @@ And whatever ends a remote pty without an exit code (-1), the app asks the host:
 shell again; gone or no answer → «Lost track … Press Enter to reconnect», and Enter attaches first. Keys typed meanwhile
 are not sent. T548.
 
+### When the host's terminal host restarts (2026-12-22)
+
+A session this Mac started there loses its shell; Enter, or starting this app again, opens a new one. What is typed
+into it is `remoteStartCommand`: the session's own command, on the conversation found in it before (`remote.conversation`)
+when that conversation has anything in it. It used to be the bare command — an empty conversation, whose id then replaced
+the saved one. For the first 20 seconds of a new shell «no agent found» does not clear the saved id: the agent is still
+starting. Relations across the same restart: decision 0020, amendment 2026-12-22. T837 · T838.
+
 ### Set from the command line (2026-12-11)
 
 Every switch this needs is in the Control API, so `clim` sets it up without Settings: the entry's `runsCliManager`
