@@ -16,6 +16,8 @@ import { launchAppWithWorkspaces, closeApp, chooseSidebarView, type LaunchResult
 
 const SHOTS = process.env.T801_SHOTS
 const LABEL = process.env.T801_LABEL ?? 'after'
+/** An older build: the same three apps, A captured where ① looks, nothing asserted (for the before/after review). */
+const BEFORE = process.env.T801_BEFORE === '1'
 
 type Api = <T = any>(method: string, route: string, body?: unknown) => Promise<{ status: number; json: T }>
 
@@ -93,6 +95,12 @@ test.describe('T801 a Mac this Mac does not list shows through one it does', () 
         })
         apps.push(a)
         await chooseSidebarView(a.page, 'list')
+
+        if (BEFORE) {
+            await a.page.waitForTimeout(30_000)
+            await shot(a.page, 'through-b')
+            return
+        }
 
         // ① C's sessions on A, through B
         const section = a.page.locator('[data-sidebar-host-catalog]')
