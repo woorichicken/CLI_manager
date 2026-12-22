@@ -121,6 +121,50 @@ test('T757 finished-exited lets a Claude session close over its last divider', a
     expect(api.killed).toEqual(['claude'])
 })
 
+const processes = (foreground: string | null, child: boolean) => ({
+    foregroundProgram: async () => foreground, hasChildProcess: async () => child
+})
+const typedClaude = [rule, '❯ still writing', rule].join('\r\n')
+for (const [name, agent, screen] of [
+    ['a table the shell printed', 'claude', [rule, 'Done 0 errors', rule, '$ '].join('\r\n')],
+    ['one rule left of the ended box', 'claude', [rule, '  Press Ctrl-C again to exit', '1', '$ '].join('\r\n')],
+    ['the ended Codex composer', 'codex', fixture('prompts/codex-0.166-typed.ans')]
+] as const) {
+    test(`T757 closes a session whose agent ended and left its shell under ${name}`, async ({ api }) => {
+        Object.assign(api.terminals, processes(null, false))
+        api.show(agent, screen)
+        await api.mirror.flush(agent)
+        expect(api.service.hasDraft(agent, agent)).toBe(true)
+        expect(await api.close(`/${agent}?refuseDraft=1`)).toMatchObject({ status: 200 })
+        expect(api.killed).toEqual([agent])
+    })
+}
+
+for (const [name, foreground, child] of [
+    ['an agent stopped with Ctrl+Z', null, true],
+    ['an agent in front', '4242', true],
+    ['a terminal whose processes cannot be read', 'unknown', false]
+] as const) {
+    test(`T757 close keeps the draft of ${name}`, async ({ api }) => {
+        Object.assign(api.terminals, processes(foreground, child))
+        api.show('claude', typedClaude)
+        expect(await api.close('/claude?refuseDraft=1')).toMatchObject(busy)
+        expect(api.killed).toEqual([])
+    })
+}
+
+test('T757 close refuses when a person types while the processes are read', async ({ api }) => {
+    Object.assign(api.terminals, processes(null, false), {
+        hasChildProcess: async () => {
+            api.events.emit('directInput', 'claude')
+            return false
+        }
+    })
+    api.show('claude', [rule, 'Done 0 errors', rule, '$ '].join('\r\n'))
+    expect(await api.close('/claude?refuseDraft=1')).toMatchObject(busy)
+    expect(api.killed).toEqual([])
+})
+
 for (const [agent, file] of [
     ['codex', 'prompts/codex-0.166-typed.ans'],
     ['opencode', 'opencode/opencode-2.4.3-typed.ansi']
