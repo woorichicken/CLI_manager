@@ -15,6 +15,10 @@ obvious-looking alternative was tried and rejected.
 Record what was decided, what it costs, and **what would reverse it**. A decision without a
 reversal condition is dogma; the reversal condition is what makes it safe to revisit.
 
+When the design makes machines or sessions talk to each other, put the traffic at 2, 5 and 10 of them (requests,
+bytes and ssh calls per round) in the record **before building**. The first slices of 0030 were built sending whole lists;
+the person, not the design, asked what happens past three Macs, and the follow-up took a ten-Mac round from 601 KB to 77 KB.
+
 Do not record: routine choices, anything already enforced by a lint rule, or "we used X because we
 know X".
 
