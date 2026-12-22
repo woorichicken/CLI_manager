@@ -95,8 +95,11 @@ export interface ChatViewProps {
      * chip opens the pane on the right (the Mac).
      */
     onOpenThreadSession?: (childId: string) => void
-    /** Drawn first in the conversation's column, scrolling with it — a thread's quoted reply (271a1e32). */
-    lead?: ReactNode
+    /**
+     * Drawn first in the conversation's column, scrolling with it — a thread's quoted reply (271a1e32). A function gets
+     * `keepPlace`: called right before `forkedAt` changes, it holds the line being read where it is.
+     */
+    lead?: ReactNode | ((keepPlace: () => void) => ReactNode)
 }
 
 /** After Stop, when to look for the prompt Claude puts back in its input box (ms after the last look). */
@@ -198,6 +201,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const turns = turnsAfterFork(sourceSnapshot.turns, forkedAt)
         return { ...sourceSnapshot, turns, totalTurns: turns.length, truncated: false }
     }, [sourceSnapshot, forkedAt])
+    /** a thread in its pane or as a session of its own; a page's side panel keeps the whole-conversation notes */
+    const threadTurnsOnly = embedded || (forkedAt !== undefined && !inPanel)
     const earlierThreadReplies = sourceSnapshot !== null && forkedAt !== undefined && hasEarlierThreadReplies(sourceSnapshot, forkedAt)
     // «Copy for agent» numbers an answer among all the conversation's answers — a thread's pane too, so it counts
     // the whole file it read; nothing when part of it is not read (45127b82 review)
@@ -206,6 +211,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const numbers = new Map<ConversationTurn, number>()
         for (const turn of sourceSnapshot.turns) if (turn.role === 'assistant') numbers.set(turn, numbers.size + 1)
         return numbers
+    }, [sourceSnapshot])
+    /** each turn's place in the whole file: what is folded away above a turn does not make it another row */
+    const turnPlaces = useMemo(() => {
+        const first = sourceSnapshot ? sourceSnapshot.totalTurns - sourceSnapshot.turns.length : 0
+        return new Map(sourceSnapshot?.turns.map((turn, index) => [turn, first + index] as const))
     }, [sourceSnapshot])
     const scroller = useRef<HTMLDivElement>(null)
     const column = useRef<HTMLDivElement>(null)
@@ -417,6 +427,17 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         }
         if (pinned.current) element.scrollTop = element.scrollHeight
     }, [snapshot, sent, sessionId])
+
+    // The turns before a thread's fork come in above what is being read, or leave from there: the reader stays on the
+    // same line. Measured from the column's end — the thread's own turns are its tail either way.
+    const columnEnd = (): number => (column.current?.getBoundingClientRect().bottom ?? 0) - (scroller.current?.getBoundingClientRect().top ?? 0)
+    const keptColumnEnd = useRef<number | null>(null)
+    const keepPlace = (): void => { keptColumnEnd.current = columnEnd() }
+    useLayoutEffect(() => {
+        const kept = keptColumnEnd.current
+        keptColumnEnd.current = null
+        if (kept !== null && scroller.current) scroller.current.scrollTop += columnEnd() - kept
+    }, [forkedAt])
 
     const onScroll = (): void => {
         const element = scroller.current
@@ -960,10 +981,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         setChatMenu({ x: event.clientX, y: event.clientY, text, ...(comment ? { comment } : {}) })
                     }}>
                     <div className="chat-column" ref={column}>
-                        {lead}
+                        {typeof lead === 'function' ? lead(keepPlace) : lead}
                         {snapshot === null ? (
                             <ReadingConversation />
-                        ) : embedded && threadPaneWaiting(snapshot) !== null ? (
+                        ) : threadTurnsOnly && threadPaneWaiting(snapshot) !== null ? (
                             threadPaneWaiting(snapshot) === 'starting' ? (
                                 <ThreadStarting earlierThreadReplies={earlierThreadReplies} onShowEarlier={showEarlier} />
                             ) : (
@@ -978,7 +999,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1258,7 +1279,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1289,7 +1310,7 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
                 const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
                 return (
                 <ChatTurn
-                    key={`${snapshot.totalTurns - snapshot.turns.length + index}-${turn.ts ?? ''}`}
+                    key={`${places.get(turn)}-${turn.ts ?? ''}`}
                     turn={turn}
                     index={index}
                     last={index === snapshot.turns.length - 1}

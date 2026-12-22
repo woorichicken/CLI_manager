@@ -1,5 +1,6 @@
 import type { SessionRelation, SessionRelationKind, TerminalSession, Workspace } from '../../../shared/types'
 import type { SessionWorkRole } from '../../../shared/sessionLabels'
+import type { ThreadOrigin } from '../../../shared/conversation'
 
 /**
  * Related sessions: what the session header's dialog lists for one session.
@@ -400,6 +401,18 @@ export function threadSessionIds(relations: SessionRelation[]): Set<string> {
         if (!relation.dismissed && relation.kind === 'opened' && relation.anchor) ids.add(relation.to)
     }
     return ids
+}
+
+/** Each reply thread's parent and the moment it split off, by the thread's id; a parent that is gone gives none. */
+export function threadOriginsOf(relations: SessionRelation[], workspaces: Workspace[]): Map<string, ThreadOrigin> {
+    const names = new Map(workspaces.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, session.name] as const)))
+    const origins = new Map<string, ThreadOrigin>()
+    for (const relation of relations) {
+        const parentName = names.get(relation.from)
+        if (relation.dismissed || relation.kind !== 'opened' || !relation.anchor || parentName === undefined) continue
+        origins.set(relation.to, { parentId: relation.from, parentName, forkedAt: relation.at })
+    }
+    return origins
 }
 
 /**
