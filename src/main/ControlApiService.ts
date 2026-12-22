@@ -1500,7 +1500,10 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
-            if (!this.write(sessionId, data)) return
+            if (!this.write(sessionId, data)) {
+                if (input.checkCronTarget) throw new CronChangedError('refused')
+                return
+            }
             written = true
             this.noteWorkInput(sessionId, input.caller)
         }
@@ -1560,7 +1563,7 @@ export class ControlApiService {
             } catch (error) {
                 if (typed && input.checkCronTarget &&
                     (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
-                    throw new CronChangedError(true)
+                    throw new CronChangedError('typed')
                 }
                 throw error
             } finally {

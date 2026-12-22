@@ -116,10 +116,16 @@ export interface CronRunExpectation {
 }
 
 export class CronChangedError extends Error {
-    constructor(readonly typed = false) {
-        super(typed
-            ? 'The prompt was left in the input box and was not submitted. Clear it and check the job and session again.'
-            : 'The job, last run, controlled lead session or the program in front of it changed or could not be confirmed.')
+    constructor(readonly delivery: 'pending' | 'refused' | 'typed' = 'pending') {
+        super({
+            pending: 'The job, last run, controlled lead session or the program in front of it changed or could not be confirmed.',
+            refused: 'The terminal refused the prompt. No Enter was sent.',
+            typed: 'The prompt was left in the input box and was not submitted. Clear it and check the job and session again.'
+        }[delivery])
+    }
+
+    get typed(): boolean {
+        return this.delivery === 'typed'
     }
 }
 
@@ -332,7 +338,7 @@ export class CronService {
             if (!submitted) this.deps.notify(`Autocron failed: ${job.name}`, run.note ?? '')
             return run
         } catch (error) {
-            if (error instanceof CronChangedError && error.typed) {
+            if (error instanceof CronChangedError && error.delivery !== 'pending') {
                 this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note: error.message })
                 this.deps.notify(`Autocron failed: ${job.name}`, error.message)
             }

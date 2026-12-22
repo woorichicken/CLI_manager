@@ -328,6 +328,33 @@ test('T756 loss of control after the text stops Enter and records a failed run',
     expectTypedFailure(h, [h.prompt])
 })
 
+for (const [step, accepted] of [['body', 0], ['Enter', 1], ['retry', 2]] as const) {
+    test(`T756 a refused ${step} write stops conditional delivery and records failure`, async () => {
+        const h = fixture()
+        const attempts: string[] = []
+        const write = h.terminals.writeInput.bind(h.terminals)
+        h.terminals.writeInput = (id, text, source) => {
+            attempts.push(text)
+            return attempts.length !== accepted + 1 && write(id, text, source)
+        }
+        if (accepted === 2) changeAfter(h, accepted, () => {})
+        const result = await h.run().catch(error => error)
+        const keys = [h.prompt, '\r', '\r']
+        expect(attempts).toEqual(keys.slice(0, accepted + 1))
+        if (accepted > 0) {
+            expect(result).toMatchObject(typedConflict)
+            expectTypedFailure(h, keys.slice(0, accepted))
+        } else {
+            const note = 'The terminal refused the prompt. No Enter was sent.'
+            expect(result).toMatchObject({ ...changed, message: note })
+            expect(result).not.toHaveProperty('details.typed', true)
+            expect(h.effects().writes).toEqual([])
+            expect(h.effects().runs).toEqual([expect.objectContaining({ status: 'failed', note })])
+            expect(h.effects().notifications).toEqual([['Autocron failed: job', note]])
+        }
+    })
+}
+
 test('T756 a refusal inside the first write leaves no trace', async () => {
     const h = fixture()
     h.state.beforeWrite = () => { h.state.remoteRefusal = 'disconnected' }
@@ -778,3 +805,15 @@ for (const [name, event] of Object.entries(duringTheLook)) {
         })
     }
 }
+
+test('T756 ordinary manual, scheduled and webhook responses stay unchanged on refused writes', async () => {
+    const h = fixture()
+    h.terminals.writeInput = () => false
+    expect(await h.run({})).toMatchObject({ run: { trigger: 'manual', status: 'started' } })
+    await h.crons.tick()
+    h.advance()
+    await h.crons.tick()
+    expect(h.effects().runs).toContainEqual(expect.objectContaining({ trigger: 'scheduled', status: 'started' }))
+    expect(await h.webhook()).toMatchObject({ status: 'typed', promptSent: true })
+    expect(h.effects().writes).toEqual([])
+})

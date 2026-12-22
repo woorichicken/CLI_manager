@@ -554,6 +554,8 @@ drawing does not matter. Three limits:
   or another Mac showing the same session.
 
 - Before the first text write, a mismatch leaves no input, run or notification. The error omits `typed`.
+- If the terminal refuses the text write, the server returns `409 cron_changed` without `typed`, records a
+  `failed` run, and sends a failure notification. It never sends Enter for a refused prompt.
 - After the text write, a refusal returns `409` with `error.code: "cron_changed"` and `error.typed: true`.
   The server records a `failed` run and sends a notification that the prompt was left in the input box
   without submission. It sends no further keys. The box may hold a person's edit, or nothing if they cleared
