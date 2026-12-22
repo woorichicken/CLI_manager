@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import { CHAT_AGENT_NAMES } from '../../../shared/conversation'
 import { remoteHostLabel } from '../../../shared/remoteSession'
-import type { StarredMessage } from '../../../shared/stars'
+import type { StarredMessage, StarReopenResult } from '../../../shared/stars'
 import { useModalKeyboard } from '../hooks/useModalKeyboard'
 import { setSessionViewMode } from '../hooks/useSessionViewMode'
 import { goToStar, showStarWindow, useStarWindow, type StarWindow as Shown } from '../utils/starred'
@@ -34,7 +34,7 @@ function wordsFor(shown: Shown): { title: string; body: string } {
 /** What pressing a star in the sidebar opens when it cannot simply go there. Drawn once, by App. */
 export function StarWindow() {
     const shown = useStarWindow()
-    return shown ? <StarDialog key={shown.star.id} shown={shown} /> : null
+    return shown ? <StarDialog key={`${shown.star.id} ${shown.kind}`} shown={shown} /> : null
 }
 
 function StarDialog({ shown }: { shown: Shown }) {
@@ -58,8 +58,9 @@ function StarDialog({ shown }: { shown: Shown }) {
     const openAgain = async (): Promise<void> => {
         setBusy(true)
         setFailure(null)
-        const result = await window.api.reopenStar(star.id).catch((error: unknown) => ({ ok: false as const, message: String(error) }))
+        const result = await window.api.reopenStar(star.id).catch((error: unknown): StarReopenResult => ({ ok: false, message: String(error) }))
         setBusy(false)
+        if (!result.ok && result.why) return showStarWindow({ kind: 'kept', star, why: result.why })
         if (!result.ok) return setFailure(result.message)
         goToStar(result.sessionId, star)
         setSessionViewMode(result.sessionId, 'chat')

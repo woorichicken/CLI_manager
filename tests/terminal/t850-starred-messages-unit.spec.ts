@@ -154,6 +154,39 @@ test.describe('T850 the file', () => {
         })
     }
 
+    test('a write the disk takes in parts is still whole (store review 1)', () => {
+        const store = new StarStore(file())
+        store.add(starOn(said, 1))
+        const whole = fs.writeSync
+        fs.writeSync = ((handle: number, text: string) => whole(handle, text.slice(0, text.length / 2))) as typeof fs.writeSync
+        try {
+            store.add(starOn(said, 2))
+        } finally {
+            fs.writeSync = whole
+        }
+        expect(new StarStore(file()).list().map((star) => star.id)).toEqual(['s-2', 's-1'])
+    })
+
+    test('taken off here, starred again elsewhere, put back here: one star (store review 2)', () => {
+        const store = new StarStore(file())
+        store.add(starOn(said, 1))
+        store.remove('s-1')
+        store.add(starOn(said, 1, { id: 'again' }))
+        expect(store.restore('s-1')).toBe(true)
+        expect(store.list().map((star) => star.id)).toEqual(['again'])
+        store.add(starOn(said, 5, { id: 'same words, another place' }))
+        expect(store.list()).toHaveLength(2)
+    })
+
+    test(`putting one back does not go past ${STAR_MAX} (store review 2)`, () => {
+        fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: Array.from({ length: STAR_MAX }, (_, n) => starOn(said, n)) }))
+        const store = new StarStore(file())
+        store.remove('s-3')
+        store.add(starOn(said, STAR_MAX))
+        expect(() => store.restore('s-3')).toThrow(/Remove some/)
+        expect(store.list()).toHaveLength(STAR_MAX)
+    })
+
     test('one bad star does not take the others with it', () => {
         const good = starOn(said, 1)
         fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: [good, { ...good, id: 's-2', words: null }, good, null] }))
@@ -228,7 +261,7 @@ test.describe('T850 what is kept, and opening it again', () => {
             role: 'assistant', ts: at(4), end_ts: at(5),
             parts: [{ kind: 'tool', name: 'Bash', summary: 'cat .env', input: key, output: key }, { kind: 'text', text: `Use ${key}\n\npassword: hunter2hunter2` }]
         }
-        const { stars, store } = service(said, { session: () => ({ name: `deploy ${key}`, workspaceName: 'shop', cwd: dir, command: `GH_TOKEN=${key} claude` }) })
+        const { stars, store } = service(said, { session: () => ({ name: `deploy ${key}`, workspaceName: `shop ${key}`, cwd: dir, command: `GH_TOKEN=${key} claude` }) })
         expect(stars.star('a', ref)).toEqual({ ok: true })
         const onDisk = fs.readFileSync(path.join(dir, 'starred-messages.json'), 'utf8')
         expect(onDisk).not.toContain(key)
@@ -277,6 +310,11 @@ test.describe('T850 what is kept, and opening it again', () => {
         const { stars } = service(talk[4], { conversation: () => ({ agent: 'claude', read: read(talk) }) })
         for (const turnIndex of [4, 6, 4, 6]) expect(stars.star('a', { ...ref, turnIndex })).toEqual({ ok: true })
         expect(stars.list().map((star) => star.turnIndex)).toEqual([6, 4])
+        const twins = [...before, turn('assistant', 'Done.', at(4)), turn('assistant', 'Done.', at(4))]
+        fs.rmSync(path.join(dir, 'starred-messages.json'))
+        const same = service(twins[4], { conversation: () => ({ agent: 'claude', read: read(twins) }) }).stars
+        for (const turnIndex of [4, 5, 5]) expect(same.star('a', { ...ref, turnIndex })).toEqual({ ok: true })
+        expect([...starredTurns(same.list(), { conversationId: 'c-1' }, read(twins)).keys()].sort()).toEqual([4, 5])
         const cut = service(talk[4], { conversation: () => ({ agent: 'claude', read: read(talk, 0, true) }) })
         expect(cut.stars.star('a', { ...ref, turnIndex: 7, turnTs: null, role: 'user' }).ok).toBe(false)
     })
@@ -293,6 +331,20 @@ test.describe('T850 what is kept, and opening it again', () => {
         expect(stars.list().map((star) => star.remoteHost)).toEqual(['studio', 'mini', undefined])
         expect(await stars.reopen(stars.list()[1].id)).toEqual({ ok: true, sessionId: 'on-mini' })
         expect(asked).toEqual(['mini'])
+    })
+
+    test('the record or the folder gone while the person was asked: nothing opens, and why is told (store review 3)', async () => {
+        let record = true
+        let folder = true
+        const { stars } = service(turn('user', 'x', at(4)), { hasRecord: () => record, folderExists: () => folder, resume: async () => { throw new Error('must not open') } })
+        stars.star('a', ref)
+        const id = stars.list()[0].id
+        expect(stars.reach(id)).toBe('closed')
+        record = false
+        expect(await stars.reopen(id)).toMatchObject({ ok: false, why: 'no-record' })
+        record = true
+        folder = false
+        expect(await stars.reopen(id)).toMatchObject({ ok: false, why: 'no-folder' })
     })
 
     test('pressed twice, one session opens; one already open is used', async () => {

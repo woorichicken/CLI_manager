@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Star } from 'lucide-react'
 import { CHAT_AGENT_NAMES } from '../../../../shared/conversation'
-import type { StarredMessage } from '../../../../shared/stars'
+import { isSameMessage, type StarredMessage } from '../../../../shared/stars'
 import { shortActivityTime, TIME_REFRESH_MS } from './SidebarThreads'
 import type { StarredRow } from './useStarredView'
 
@@ -23,7 +23,7 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
         return () => window.clearInterval(tick)
     }, [])
     const starredIds = new Set(rows.map((row) => row.star.id))
-    const drawn = [...rows, ...removed.filter((row) => !starredIds.has(row.star.id))].sort((a, b) => b.star.starredAt - a.star.starredAt)
+    const drawn = [...rows, ...removed.filter((gone) => !rows.some((row) => isSameMessage(row.star, gone.star)))].sort((a, b) => b.star.starredAt - a.star.starredAt)
 
     const press = async (row: StarredRow, starred: boolean): Promise<void> => {
         const id = row.star.id

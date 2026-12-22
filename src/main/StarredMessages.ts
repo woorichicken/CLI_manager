@@ -87,7 +87,7 @@ export class StarredMessages {
                 text,
                 sessionId,
                 sessionName: masked(session.name),
-                workspaceName: session.workspaceName,
+                workspaceName: masked(session.workspaceName),
                 ...(turn.via?.from ? { from: masked(turn.via.from) } : {}),
                 ...(session.remoteHost ? { remoteHost: session.remoteHost } : {}),
                 ...(session.cwd ? { cwd: session.cwd } : {}),
@@ -128,6 +128,8 @@ export class StarredMessages {
         if (open) return Promise.resolve({ ok: true, sessionId: open })
         const running = this.reopening.get(star.conversationId)
         if (running) return running
+        const reach = this.reach(id)
+        if (reach !== 'closed' && reach !== null) return Promise.resolve({ ok: false, message: 'This conversation can no longer be opened again.', why: reach })
         const started = this.deps.resume(star)
             .then((sessionId): StarReopenResult => ({ ok: true, sessionId }), failure)
             .finally(() => this.reopening.delete(star.conversationId))

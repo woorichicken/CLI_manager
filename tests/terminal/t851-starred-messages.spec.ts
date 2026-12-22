@@ -170,7 +170,13 @@ test('T851: star, list, go there, reopen a closed session, keep the text when it
     await expect.poll(() => page.evaluate((id) => (window as any).__termDebug.text(id), reopened[0].id)).toContain(`--resume ${conversation(2)}`)
     await expect(page.locator('[data-closed]')).toHaveCount(1)
 
+    await rows(page).nth(3).click()
+    await expect(window_).toHaveAttribute('data-kind', 'reopen')
     fs.rmSync(files[2])
+    await window_.getByTestId('star-window-open').click()
+    await expect(window_).toHaveAttribute('data-why', 'no-record')
+    await page.keyboard.press('Escape')
+    await expect(window_).toHaveCount(0)
     await rows(page).nth(3).click()
     await expect(window_).toHaveAttribute('data-why', 'no-record')
     await expect(window_).toContainText('This conversation can’t be opened again')

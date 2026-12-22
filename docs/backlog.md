@@ -672,6 +672,13 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
 - Owner: 없음
 
+### 제보에서 별표의 보관한 글을 지목하면 그 글이 실린다 (2f128ff1 store 검수)
+- Discovered: 2026-12-22 #470 store 검수.
+- Evidence: 「This conversation can't be opened again」 창이나 ★ 목록의 글을 제보 위젯으로 직접 지목하면 요소의 글이 제보에 실린다. Chat 의 글을 지목할 때와 같고, 보관한 글은 이미 `maskSecrets` 를 거쳤다.
+- Why deferred: 사람이 직접 고른 요소의 글이라 기존 동작과 같다(팀장 판단).
+- Trigger: 제보에 실리는 요소 글의 범위를 바꿀 때 — 별표 창·목록도 같이 정한다.
+- Owner: 없음
+
 ### 폰에서 별표 보기·달기 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
 - Discovered: 2026-12-22. Mac 은 별표 하나로 끝났다(「메시지 태그」 — 사람 결정 12-22: 저장·할 일 구분 없음, [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md)).
 - Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목업은 별표 리뷰 페이지 8·9번 — 답·내 말의 별, 목록 ⋯ › Starred, 닫힌 세션은 보관한 글만(0009).

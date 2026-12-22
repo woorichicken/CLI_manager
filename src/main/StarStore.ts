@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
-import { chmodSync, closeSync, copyFileSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'fs'
+import { chmodSync, closeSync, copyFileSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { basename, dirname, join } from 'path'
-import type { StarredMessage } from '../shared/stars'
+import { isSameMessage, type StarredMessage } from '../shared/stars'
 import { chatAgentOf } from '../shared/conversation'
 
 export interface StoredStar extends StarredMessage {
@@ -39,7 +39,7 @@ export class StarStore {
     }
 
     add(star: StoredStar): void {
-        if (this.stars.length >= STAR_MAX) throw new Error(`The app keeps ${STAR_MAX} stars. Remove some first.`)
+        this.refuseWhenFull()
         // a clock set back must not file a new star under older ones
         const starredAt = Math.max(star.starredAt, (this.stars[0]?.starredAt ?? 0) + 1)
         this.save([{ ...star, starredAt }, ...this.stars])
@@ -53,13 +53,22 @@ export class StarStore {
         if (this.removed.size > REMOVED_MAX) this.removed.delete(this.removed.keys().next().value!)
     }
 
-    /** Back where it was: the list is newest star first. */
+    /** Back where it was: the list is newest star first. Nothing to add when its message was starred again meanwhile. */
     restore(id: string): boolean {
         const star = this.removed.get(id)
         if (!star) return this.get(id) !== undefined
+        if (this.stars.some((kept) => isSameMessage(kept, star))) {
+            this.removed.delete(id)
+            return true
+        }
+        this.refuseWhenFull()
         this.save([...this.stars, star].sort((a, b) => b.starredAt - a.starredAt))
         this.removed.delete(id)
         return true
+    }
+
+    private refuseWhenFull(): void {
+        if (this.stars.length >= STAR_MAX) throw new Error(`The app keeps ${STAR_MAX} stars. Remove some first.`)
     }
 
     private load(): void {
@@ -101,7 +110,7 @@ export class StarStore {
             mkdirSync(dirname(this.file), { recursive: true })
             const handle = openSync(temp, 'wx', OWNER_ONLY)
             try {
-                writeSync(handle, JSON.stringify({ version: FILE_VERSION, stars: next }))
+                writeFileSync(handle, JSON.stringify({ version: FILE_VERSION, stars: next }))
                 fsyncSync(handle)
             } finally {
                 closeSync(handle)

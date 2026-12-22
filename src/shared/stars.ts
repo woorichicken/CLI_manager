@@ -50,7 +50,8 @@ export type StarReach = 'closed' | 'no-record' | 'no-folder' | 'remote'
 /** Why Chat could not go to a star in the open conversation: said before the part it reads, no longer there, hidden, or its record gone or unreadable. */
 export type StarMiss = 'older' | 'missing' | 'hidden' | 'no-record' | 'unreadable'
 
-export type StarReopenResult = { ok: true; sessionId: string } | { ok: false; message: string }
+/** `why`: it went away while the person was asked, so there is nothing to open any more. */
+export type StarReopenResult = { ok: true; sessionId: string } | { ok: false; message: string; why?: Exclude<StarReach, 'closed'> }
 
 const FNV_OFFSET = 0x811c9dc5
 const FNV_PRIME = 0x01000193
@@ -125,6 +126,11 @@ export interface ConversationPlace {
 
 export function isSameConversation(a: ConversationPlace, b: ConversationPlace): boolean {
     return a.conversationId === b.conversationId && a.remoteHost === b.remoteHost
+}
+
+/** Two stars on one message: made, taken off and made again from two windows. */
+export function isSameMessage(a: StarredMessage, b: StarredMessage): boolean {
+    return isSameConversation(a, b) && a.turnIndex === b.turnIndex && a.turnTs === b.turnTs && a.role === b.role
 }
 
 /** The stars of one conversation by their turn's place in `read.turns`. */
