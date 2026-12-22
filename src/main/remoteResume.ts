@@ -95,7 +95,7 @@ export function launchStep(ready: { command: string | undefined; conversation: s
 /** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
 export const REMOTE_RESUME_GRACE_MS = 20_000
 export const AGENT_STARTING_CODE = 'agent_starting'
-export const REMOTE_AGENT_STARTING = 'The agent in this session is still starting on the other Mac, so nothing was typed. Send it again in a few seconds.'
+export const REMOTE_AGENT_STARTING = 'The agent in this session is still starting on the other Mac, so the input was refused. Send it again in a few seconds.'
 
 export interface RemoteStart {
     command: string | undefined
@@ -115,8 +115,8 @@ export function awaitsAgent(shell: RemoteStart['shell'], mark: string | null): b
     return shell !== undefined && shell.agent && mark !== null && shell.mark === mark && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS
 }
 
-/** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. */
-export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: ShellWatch, type: (command: string) => void): Promise<void> {
+/** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. `type`: false when the terminal did not take it. */
+export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: ShellWatch, type: (command: string) => boolean): Promise<void> {
     const { shell, command } = start
     if (!shell || !command || shell.taken) return
     shell.taken = true
@@ -126,8 +126,8 @@ export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: 
         return
     }
     start.at = Date.now()
-    type(command)
-    if (shell.mark !== null) shell.mark = watch.mark()
+    const taken = type(command)
+    if (shell.mark !== null) shell.mark = taken ? watch.mark() : null
     while (awaitsAgent(shell, watch.mark())) {
         if (await shellTakesCommand(watch, shell.mark)) shell.mark = null
     }

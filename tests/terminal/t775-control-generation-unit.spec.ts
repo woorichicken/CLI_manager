@@ -5,6 +5,7 @@ import os from 'os'
 import path from 'path'
 import { Readable } from 'stream'
 import { BotService } from '../../src/main/BotService'
+import { REMOTE_AGENT_STARTING } from '../../src/main/remoteResume'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CronService } from '../../src/main/CronService'
@@ -36,7 +37,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const writes: Write[] = []
     const opened: string[] = []
     const typed = new Map<string, string>()
-    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void; flush?: (id: string) => void; asks?: boolean; refuses?: string; dropped?: boolean } = {}
+    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void; flush?: (id: string) => void; asks?: boolean; refuses?: string; dropped?: boolean; starting?: boolean } = {}
     const box = (id: string) => ({ typed: typed.get(id) ?? '' })
     const service = new ControlApiService({
         store,
@@ -57,7 +58,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
         },
         relations: { forget() {}, recordOpened() {} },
         hookStatus: () => null,
-        remoteInputRefusal: () => hooks.dropped ? 'The connection to the host dropped.' : null,
+        remoteInputRefusal: () => hooks.dropped ? 'The connection to the host dropped.' : hooks.starting ? REMOTE_AGENT_STARTING : null,
         broadcast(_channel: string, event: { type?: string; sessionId?: string }) {
             if (event.type !== 'opened' || !event.sessionId) return
             opened.push(event.sessionId)
@@ -214,6 +215,20 @@ for (const [part, refuses, written] of [['text', 'A', false], ['Enter', '\r', tr
     })
 }
 
+test('T775 a first prompt refused because the agent is started again answers the open with its session and the reason, REST and MCP alike', async () => {
+    for (const way of ['rest', 'mcp']) {
+        const f = fixture()
+        f.hooks.starting = true
+        const { status, result } = await openWithPrompt(f, way)
+        expect(status).toBeLessThan(300)
+        expect(result).toMatchObject({
+            session: { id: f.opened[0] }, terminalStarted: true, promptSent: false,
+            promptRefused: { status: 409, code: 'agent_starting', message: REMOTE_AGENT_STARTING, written: false }
+        })
+        expect(f.writes).toEqual([])
+    }
+})
+
 test('T775 a host already away refuses input with nothing typed', async () => {
     const f = fixture()
     f.hooks.dropped = true
@@ -230,6 +245,10 @@ for (const [code, interrupt] of [
     ['remote_disconnected', (f: ReturnType<typeof fixture>, written: boolean) => {
         if (written) f.hooks.afterWrite = () => { f.hooks.dropped = true }
         else f.hooks.flush = () => { f.hooks.dropped = true }
+    }],
+    ['agent_starting', (f: ReturnType<typeof fixture>, written: boolean) => {
+        if (written) f.hooks.afterWrite = () => { f.hooks.starting = true }
+        else f.hooks.flush = () => { f.hooks.starting = true }
     }]
 ] as const) for (const written of [false, true]) {
     test(`T775 ${code} says in words ${written ? 'that part of the input was typed' : 'nothing about typing when nothing was typed'}`, async () => {

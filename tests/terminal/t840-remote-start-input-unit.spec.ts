@@ -429,6 +429,24 @@ for (const way of ways) {
         expect(a.typed()).toEqual([RESUME])
     })
 
+    test(`T840 ${way.name}: the connection drops as the command goes out: it is not typed later, and input goes in once back`, async () => {
+        const a = app('resume')
+        const write = a.tm.writeInput.bind(a.tm)
+        let taken: boolean | undefined
+        a.tm.writeInput = (id: string, data: string, source?: string) => {
+            if (source !== 'startup') return write(id, data, source)
+            a.client.daemon = null
+            a.mac.front = 'silent'
+            return (taken = write(id, data, source))
+        }
+        await way.start(a)
+        await expect.poll(() => taken, { intervals: [5] }).toBe(false)
+        await a.reconnect()
+        expect(await a.api(text('hello'))).toBe('sent')
+        await wait(LOOK_MS * 4)
+        expect(a.typed()).toEqual(['hello'])
+    })
+
     test(`T840 ${way.name}: a new Codex, whose conversation comes with its first message, takes input once it is in front`, async () => {
         const a = app('codex')
         await way.start(a)

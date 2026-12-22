@@ -908,7 +908,7 @@ host that is away or dropped after the call began to type. A loop job in the sam
 notices do not type a message again on their own after `written: true`: it is kept as not submitted, or as left.
 
 While this app starts a session's shell again on another Mac and its command (the agent) is not running yet, text, keys,
-a Loop's prompt and Autocron's get 409 `agent_starting`, `written: false`: send again in a few seconds. It ends once the
+a Loop's prompt and Autocron's get 409 `agent_starting` with `written`: send again in a few seconds. It ends once the
 agent is seen there, the command is not typed or ended, the person types, or after 20 seconds. `POST /v1/crons/:cron/run`
 answers the same 409 (the run is in its history as `failed`). An agent counts as seen before it has a conversation
 (Codex and OpenCode get one with their first message). A session without a command, or whose command this Mac does not
@@ -938,7 +938,8 @@ A release after the session opened, while the program starts or while the prompt
 still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
 `{ status: 409, code: "disconnected", message, written }`. The release is the answer also when the terminal did not start,
 the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
-A terminal that does not take the prompt, or its Enter, answers the same way with `code: "not_started"`.
+A terminal that does not take the prompt, or its Enter, answers the same way with `code: "not_started"`, and an agent
+being started again on another Mac with `code: "agent_starting"`.
 
 ## MCP
 

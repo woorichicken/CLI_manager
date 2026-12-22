@@ -434,7 +434,7 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release or a terminal that did not take it (`written`: part of it was typed). The session stays open. */
+    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release, a terminal that did not take it or an agent started again (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
@@ -1296,7 +1296,7 @@ export class ControlApiService {
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected' || error.code === 'not_started')) throw error
+                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || ['disconnected', 'not_started', AGENT_STARTING_CODE].includes(error.code))) throw error
                     refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
