@@ -144,6 +144,18 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             expect((await request(work, '', 'DELETE')).status).toBe(200)
         }
 
+        const read = await open()
+        const output = () => request(read + '/output?controlledOnly=1', 'lead', 'GET')
+        onFlush = () => {
+            onFlush = () => {}
+            service.releaseSession(read)
+            void service.readOutput(read, { client: 'another reader' })
+        }
+        const overtaken = await output()
+        expect(overtaken.status).toBe(409)
+        expect(await overtaken.json()).toMatchObject({ error: { code: 'disconnected' } })
+        expect(await (await output()).json()).toMatchObject({ session: { controlledBy: 'another reader' }, lines: ['test'] })
+
         const pending = await open()
         const typing = service.sendInput(pending, { caller: 'lead', text: 'still typing' })
         expect(() => service.closeOwnedWork(pending, 'lead')).toThrow(/Only idle work/)

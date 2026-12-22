@@ -791,8 +791,9 @@ export class ControlApiService {
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string; controlledOnly?: boolean } = {}
     ): Promise<ApiOutput> {
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
+        const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
-        const { workspace, session } = options.controlledOnly ? this.controlled(sessionId) : initial
+        const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -816,9 +817,10 @@ export class ControlApiService {
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
+        const generation = this.controlGeneration(sessionId)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
-        const { workspace, session } = options.controlledOnly ? this.controlled(sessionId) : initial
+        const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
             throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
         }
@@ -3179,6 +3181,14 @@ export class ControlApiService {
     private controlled(sessionId: string, details?: { written: boolean }): { workspace: Workspace; session: TerminalSession } {
         const found = this.requireSession(sessionId)
         if (!found.session.aiControl) throw disconnected(details)
+        return found
+    }
+
+    private controlledSince(sessionId: string, generation: number): { workspace: Workspace; session: TerminalSession } {
+        const found = this.controlled(sessionId)
+        if (this.controlGeneration(sessionId) !== generation) {
+            throw new ControlApiError(409, 'disconnected', 'The session was released or closed while it was being read.')
+        }
         return found
     }
 
