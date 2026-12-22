@@ -25,7 +25,8 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             hasTerminal: (id: string) => id !== live.absent,
             showsLiveScreen: (id: string) => id !== live.behind,
             writeInput: () => true,
-            killTerminal: (id: string) => killed.push(id)
+            killTerminal: (id: string) => killed.push(id),
+            forgetSession: () => undefined
         },
         mirror: {
             attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null,

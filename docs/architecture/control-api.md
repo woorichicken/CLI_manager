@@ -858,8 +858,8 @@ The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `li
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
 `screenPartial`, `orchestrator` (deprecated) and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
 
-Status codes that carry meaning: `409 disconnected` (the session was released during a wait, or after the input was
-received and before it was sent — see [Input and release](#input-and-release)),
+Status codes that carry meaning: `409 disconnected` (the session was released during a wait, or it was released or its terminal
+replaced after the input was received and before it was sent — see [Input and release](#input-and-release)),
 `404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,
 `403 not_ai_registered` / `409 has_sessions` (unregistering a workspace).
 
@@ -892,6 +892,21 @@ Closing or removing the session stops them the same way, so nothing reaches a se
 (sessions shown from another Mac keep theirs). The call then returns 409 `disconnected` when such a session is there,
 404 `not_found` when none is.
 
+Input also belongs to the terminal the session had when it was received. When another one takes its place without a close
+(the host restarted, or ended the shell and started one again under the same id) and this Mac attaches to it, input
+received before that gets 409 `disconnected`, with a message that names both causes. That includes new input sent after
+the old terminal ended and before the next one is attached: `written` is `false`, and sending it again once the terminal
+is there types it. A read with `controlledOnly` under way then gets the same code, and the session is no longer the work
+of whoever opened it (`openedBy` is null, `close-owned-work` answers 409 `unsafe_close`). The same terminal attached to
+again, however long the host was away, changes none of this. A session's first terminal is waited for as before.
+
+Input is never put aside for a terminal that is to come, and each part of it is written once. When the terminal does not
+take it (its connection is away, or its shell is starting again), the call answers 409 `not_started` right away and
+nothing of it is typed later, also when the same terminal comes back: by then a question may be on screen, or someone may
+have changed the text. `written` tells whether part of it was typed, as it does with the 409 `remote_disconnected` of a
+host that is away or dropped after the call began to type. A loop job in the same place is recorded as failed. The Chat and session
+notices do not type a message again on their own after `written: true`: it is kept as not submitted, or as left.
+
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
 **after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
 its Enter submits both. After `written: true`, read the screen before sending again.
@@ -916,6 +931,7 @@ A release after the session opened, while the program starts or while the prompt
 still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
 `{ status: 409, code: "disconnected", message, written }`. The release is the answer also when the terminal did not start,
 the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
+A terminal that does not take the prompt, or its Enter, answers the same way with `code: "not_started"`.
 
 ## MCP
 
@@ -963,7 +979,7 @@ curl -s "${H[@]}" -d '{"done":true}' "$URL/v1/checklists/v1.24%20release/items/1
 
 에이전트가 쓸 때는 **HTTP 상태 코드로 분기**한다: `409 awaiting_input` 은 화면에 질문이
 있다는 뜻이므로 텍스트 대신 `keys` 로 답하고, `409 disconnected` 는 기다리는 도중, 또는
-입력을 접수한 뒤 다 보내기 전에 세션이 release 됐다는 뜻이므로 사용자가 다시 시키기 전에는 그 세션 사용을 멈춘다. `wait` 의 `timedOut: true` 는 실패가 아니라
+입력을 접수한 뒤 다 보내기 전에 세션이 release 됐거나 그 터미널이 새것으로 바뀌었다는 뜻이므로 사용자가 다시 시키기 전에는 그 세션 사용을 멈춘다. `wait` 의 `timedOut: true` 는 실패가 아니라
 "아직 실행 중"이다.
 
 ## 요청 하나가 도는 길

@@ -667,17 +667,27 @@ export class ConversationService {
     private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
         const bot = Boolean(this.deps.session(sessionId)?.bot)
         const brief = this.needsBrief(sessionId, text)
-        if (!bot && !brief) return this.deps.type(sessionId, text, allowed)
+        if (!bot && !brief) return this.typeOnce(sessionId, text, allowed)
         if (brief) this.briefedThreads.add(sessionId)
         try {
             const submitted = bot
-                ? await this.deps.type(sessionId, text, allowed, undefined, { botPreamble: true, ...(brief ? { otherwise: withThreadBrief(text) } : {}) })
-                : await this.deps.type(sessionId, withThreadBrief(text), allowed)
+                ? await this.typeOnce(sessionId, text, allowed, undefined, { botPreamble: true, ...(brief ? { otherwise: withThreadBrief(text) } : {}) })
+                : await this.typeOnce(sessionId, withThreadBrief(text), allowed)
             // left in the box, not sent: emptied and sent again (Retry, a new message), it is still the first (PR #289 review)
             if (!submitted) this.briefedThreads.delete(sessionId)
             return submitted
         } catch (error) {
             this.briefedThreads.delete(sessionId)
+            throw error
+        }
+    }
+
+    /** False too when the text went in and its Enter was refused: it is in the terminal's input line, unless that terminal was replaced. */
+    private async typeOnce(...message: Parameters<ConversationServiceDeps['type']>): Promise<boolean> {
+        try {
+            return await this.deps.type(...message)
+        } catch (error) {
+            if (wasTyped(error) && (error as { code?: string }).code !== 'disconnected') return false
             throw error
         }
     }
@@ -1120,7 +1130,7 @@ export class ConversationService {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
             // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
             const code = (error as { code?: string }).code
-            if (code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
+            if (wasTyped(error) || code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
                 this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
             } else {
                 entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
@@ -1601,6 +1611,7 @@ export class ConversationService {
                 try {
                     return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined)) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
+                    if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code
                     if (code === 'awaiting_input') return wait('awaiting_input')
                     if (code === 'exited') return wait('exited')
@@ -2060,6 +2071,11 @@ function commandAgentOf(info: ConversationSessionInfo | null): CommandAgent | nu
 function drivenAgentOf(info: ConversationSessionInfo | null): ConversationAgent | null {
     const agent = agentOf(info)
     return drivesChat(agent) ? agent : null
+}
+
+/** A refused send whose text the terminal had already taken: typed again, it would be there twice. */
+function wasTyped(error: unknown): boolean {
+    return (error as { details?: { written?: unknown } }).details?.written === true
 }
 
 function rejection(error: unknown): ChatSendResult {

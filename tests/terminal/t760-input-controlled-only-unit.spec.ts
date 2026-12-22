@@ -56,7 +56,8 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
                 if (releaseAt === 'afterFirstEnter' && value === '\r' && enters() === 1) queueMicrotask(handBack)
                 return true
             },
-            killTerminal() {}
+            killTerminal() {},
+            forgetSession() {}
         },
         relations: { forget() {} },
         mirror: {

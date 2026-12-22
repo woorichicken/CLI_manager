@@ -1364,9 +1364,10 @@ const cronService: CronService = new CronService({
         })() }
         : {}),
     loops: () => loopManager.getState(),
-    typeIntoLoop: (terminalId, text) =>
-        controlApiService.typeIntoLoop(terminalId, text, loopManager.getState().sessions.find((s) => s.terminalId === terminalId)?.cliToolName),
+    typeIntoLoop: (terminalId, text, pty) =>
+        controlApiService.typeIntoLoop(terminalId, text, loopManager.getState().sessions.find((s) => s.terminalId === terminalId)?.cliToolName, pty),
     hasTerminal: (terminalId) => terminalManager.hasTerminal(terminalId),
+    attachedPty: (terminalId) => terminalManager.attachedPty(terminalId),
     loopRefusal: async (terminalId) => {
         if (terminalMirror.hasExited(terminalId)) return 'the shell in the loop terminal has exited'
         // null = the shell itself is in front; 'unknown' (ps could not answer) is let through
@@ -1518,7 +1519,7 @@ const conversationService: ConversationService = new ConversationService({
         try {
             return await remoteBots.sendOwed(owed, id, text)
         } catch (error) {
-            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message, error.details)
             throw error
         }
     },

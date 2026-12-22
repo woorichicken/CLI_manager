@@ -205,6 +205,7 @@ test.describe('T127 autocron', () => {
             loops: () => loops,
             typeIntoLoop: async (id, text) => (written.push([id, text]), id === 'term1' ? 'submitted' : 'gone'),
             hasTerminal: (id) => id === 'term1',
+            attachedPty: () => 'pty',
             loopRefusal: async () => null,
             ensureMainWindow: async () => {},
             apiOn: () => true,
@@ -266,6 +267,7 @@ test.describe('T127 autocron', () => {
                 return 'submitted'
             },
             hasTerminal: (id) => id === 'term1',
+            attachedPty: () => 'pty',
             loopRefusal: async () => refusal,
             ensureMainWindow: async () => {},
             apiOn: () => true,

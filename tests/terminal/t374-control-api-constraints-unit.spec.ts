@@ -23,6 +23,7 @@ function cronService(): CronService {
         typeIntoLoop: async () => 'submitted',
         apiOn: () => true,
         hasTerminal: () => false,
+        attachedPty: () => 'pty',
         loopRefusal: async () => null,
         ensureMainWindow: async () => {},
         notify: () => {},
