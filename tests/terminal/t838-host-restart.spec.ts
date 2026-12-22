@@ -145,7 +145,27 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         apps.splice(apps.indexOf(mac), 1)
         await restartHost()
         expect.soft(fs.readFileSync(path.join(box.home, 'typed'), 'utf8'), 'typed into the program the profile opened').toBe('')
-        again = await electron.launch({ args: [path.join(APP_ROOT, 'out/main/index.js')], env: { ...process.env, ...env, CLIMANGER_TEST_USERDATA: kept, CLIMANGER_TEST_HEADLESS: '1', CLIMANGER_TERM_DEBUG: '1' } as Record<string, string> })
+
+        await mini.page.evaluate(() => window.api.writeTerminal('mini-lead', '\r'))
+        // the same as this app starts, with a command that names the conversation itself
+        const setCommand = (command: string): void => {
+            const stored = config()
+            stored.workspaces.flatMap((w: any) => w.sessions ?? []).find((s: any) => s.id === id).remote.command = command
+            fs.writeFileSync(path.join(kept, 'config.json'), JSON.stringify(stored))
+        }
+        const launch = (): Promise<ElectronApplication> => electron.launch({ args: [path.join(APP_ROOT, 'out/main/index.js')], env: { ...process.env, ...env, CLIMANGER_TEST_USERDATA: kept, CLIMANGER_TEST_HEADLESS: '1', CLIMANGER_TERM_DEBUG: '1' } as Record<string, string> })
+        setCommand(`${agent} --model haiku --resume ${CONVERSATION}`)
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'sleep 0.3\ncat > "$HOME/typed-at-start"\n')
+        again = await launch()
+        await (await again.firstWindow()).locator(`[data-session-item="${id}"]`).first().click({ timeout: 30_000 })
+        await expect.poll(() => fs.existsSync(path.join(box.home, 'typed-at-start')), { timeout: 20_000 }).toBe(true)
+        await (await again.firstWindow()).waitForTimeout(4000)
+        expect.soft(fs.readFileSync(path.join(box.home, 'typed-at-start'), 'utf8'), 'typed into it as the app started').toBe('')
+        await again.close()
+        fs.writeFileSync(path.join(box.home, '.zshrc'), '')
+        setCommand(`${agent} --model haiku`)
+        await restartHost()
+        again = await launch()
         const page: Page = await again.firstWindow()
         await page.locator(`[data-session-item="${id}"]`).first().click({ timeout: 30_000 })
         await expect.poll(() => starts().slice(count), { timeout: 30_000 }).toEqual([`--model haiku --resume ${CONVERSATION}`])

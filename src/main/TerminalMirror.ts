@@ -200,9 +200,13 @@ export class TerminalMirror {
             mirror.eraseStats.reset()
             this.resize(mirror, cols, rows)
         })
-        terminals.events.on('resized', (id, cols, rows) => {
+        terminals.events.on('resized', (id, cols, rows, afterOutput) => {
             const mirror = this.mirrors.get(id)
-            if (mirror) this.applyResize(id, mirror, cols, rows)
+            if (!mirror) return
+            if (!afterOutput) return this.applyResize(id, mirror, cols, rows)
+            mirror.term.write('', () => {
+                if (this.mirrors.get(id) === mirror) this.applyResize(id, mirror, cols, rows)
+            })
         })
         terminals.events.on('output', (id, data) => {
             const mirror = this.mirrors.get(id)

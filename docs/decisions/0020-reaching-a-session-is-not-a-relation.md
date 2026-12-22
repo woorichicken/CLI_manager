@@ -119,7 +119,8 @@ back when the same session was listed again seconds later (15 pairs were put bac
   they were made whenever a session leaves or comes back — so two in a row may come back in any order. Nothing goes above
   a bot (decision 0027).
 - Every pair it is in, the ones a person removed included, waits in `awaySessionRelations` for 14 days, at most 500 pairs
-  (the sessions away the longest go first). After that nothing is waited for, and the stand-in stays as an ordinary pair.
+  (the sessions away the longest go first). After that the session counts as closed: what hung under it goes to what it
+  hung under for good, also when that one is itself still away.
 - When both sessions of a pair are here again it returns as it was — kind, time, who made it — and the stand-in goes. A
   pair a person or the API makes meanwhile is no stand-in and stays, and no loop is closed.
 - Only the two readers of other Macs' lists do this. A session a person or the API closes here is closed as before, and

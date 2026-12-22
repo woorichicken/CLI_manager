@@ -15,12 +15,18 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
-### 다른 맥 세션 — 검수가 남긴 넷 (2026-12-22 fb-1222 결함 검수, 6db7221b)
+### 다른 맥 세션 — 검수가 남긴 것 (2026-12-22 fb-1222 결함 검수, 6db7221b)
 
 - 닫아 둔 다른 맥 세션이 다시 열린다 — 그 맥이 빈 목록을 한 번 답하면 `dismissed` 에서 빠져(`HostSessions.ts`·`ForeignSessions.ts` 의 `plan.forget`) 같은 id 가 다시 보일 때 뜬다. 1.58.0 에도 있다. 관계는 안 돌아온다(T836). 방향: 데몬 `gen` 이 바뀐 빈 목록에서는 안 지우거나 날짜를 둔다.
 - `exec claude` 로 연 대화를 놓친다 — `ClaudeSessionSync.ts` 가 셸과 같은 pid 를 안 보고 부모부터 본다. 1.58.0 에도 있다. OpenCode 쪽 `terminalOf` 는 자기 pid 부터 본다.
 - 6px 로도 안 맞는 격자의 가장자리에 닿을 수 없다 — 큰 호스트 격자를 좁은 분할 칸에서 열면 넘친 열·행이 잘리고 가로로 옮길 길이 없다(`hostSizedTerminal.ts` `MIN_FONT_SIZE`).
 - 호스트에 살아 있는 자기 터미널이 없을 때 그 데몬이 죽으면 앱이 다시 안 띄운다 — T838 을 쓰다 봄(Mini 의 세션을 Enter 로 살리지 않으면 `daemon.pid` 가 20초 넘게 그대로). `sessionsFromOtherMacs` 가 켜져 있어도 다른 맥은 `no-daemon` 을 본다. 원인 코드는 아직 안 봤다.
+- 재검수(같은 날, 근거 `~/briefs/fb-review-1222/report-r2.md`)에서 뒤로 미룬 것:
+  - 두 봇이 같은 자식을 가졌을 때, 한 봇이 새 세션으로 와 자식을 되찾으면 다른 봇 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 그 봇이 돌아오면 사람이 뺀 짝이 다시 생긴다.
+  - AskUserQuestion 의 미리보기 글에 「Esc to interrupt」가 있으면 노랑이 파랑으로 바뀐다 — 미리보기는 마지막 보기 아래에 그려져 `TerminalMirror.ts` `asksInItsOwnWords` 가 도는 턴으로 읽는다.
+  - job control 을 끈 셸(`set +m`)에서 백그라운드 작업이 돌면 셸이 바쁘다고 읽혀 대화를 이어 열지 않는다(`RemoteTranscripts.ts` `shellInFront` 가 그룹 인원을 센다). 16번 본 뒤 다시 시도하지 않는다.
+  - 이어 열기를 건너뛴 이유가 화면에 없다 — 빈 셸만 보인다(`index.ts` `remoteCommandToType`).
+  - 부재 기록 상한 500 은 한 세션의 짝이 501개면 안 걸리고, 부모 64 × 자식 64(임시 짝 4,096)를 계산하는 데 약 1.1초 걸린다(66f8df60 은 약 80ms, 검수 실측).
 - 트리거 — 다른 맥 세션을 매일 쓰는 사람이 이 중 하나를 짚거나, HostSessions·ForeignSessions 를 다시 고칠 때.
 
 ### 다른 맥 목록 교환 — 토큰을 가진 누구나 남의 맥 줄을 밀어 넣을 수 있다 (2026-12-22 결정 0030 조각 5 리뷰)

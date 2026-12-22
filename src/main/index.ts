@@ -2682,8 +2682,9 @@ app.whenReady().then(async () => {
         if (remote.via === 'daemon') {
             if (!terminalManager.remoteDaemonStarted(sessionId)) return undefined
             const start = remoteStarts.get(sessionId)
-            // its own command goes in as before; one that names a conversation only into a shell with nothing else in front
-            return !start || start.command === remote.command ? remote.command : remoteCommandToType(sessionId)
+            // its own command goes in as before; one that names the conversation only into a shell with nothing else in front
+            const conversation = remote.conversation?.id
+            return conversation && start?.command?.includes(conversation) ? remoteCommandToType(sessionId) : remote.command
         }
         try {
             return remoteSessions.launchCommand(sessionId, remote)

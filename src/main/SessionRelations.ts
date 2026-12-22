@@ -275,24 +275,8 @@ export class SessionRelations {
         const { relations: all, away } = this.everything()
         const isPresent = (id: string): boolean => id !== sessionId && !(id in away) && (options.present?.has(id) ?? true)
         const park = options.bridge !== false && this.botKeyOf(sessionId) !== undefined
-        const kept = all.filter((r) => r.from !== sessionId && r.to !== sessionId)
-        let next = kept
-        let children: SessionRelation[] = []
-        if (kept.length !== all.length && options.bridge !== false) {
-            const tree = splitTreeRelations(all, (id) => id === sessionId || id in away || isPresent(id)).tree
-            const parents = park ? [] : tree.filter((r) => r.to === sessionId).map((r) => r.from)
-            children = tree.filter((r) => r.from === sessionId)
-            const bridged: SessionRelation[] = []
-            for (const parent of parents) {
-                for (const child of children) {
-                    if (parent === child.to) continue
-                    if (kept.some((r) => samePair(r, parent, child.to)) || bridged.some((r) => samePair(r, parent, child.to))) continue
-                    const { anchor, ...moved } = child
-                    bridged.push({ ...moved, from: parent, ...(anchor ? { fromReplyThread: true as const } : {}) })
-                }
-            }
-            next = [...kept, ...bridged]
-        }
+        const { kept, children, bridged } = without(all, sessionId, (id) => id in away || isPresent(id))
+        let next = options.bridge === false || park ? kept : [...kept, ...bridged]
         next = [...next, ...this.releaseBot(sessionId, park ? children : [], next, isPresent)]
         const { [sessionId]: _closed, ...left } = away
         if (next.length !== all.length || next.some((r, i) => r !== all[i])) this.settle({ relations: next, away: left }, isPresent)
@@ -490,8 +474,8 @@ export class SessionRelations {
 }
 
 /**
- * `state` without the sessions that were waited for long enough (or, past MAX_AWAY_PAIRS, the longest): their pairs go,
- * and what stood in for them stays for good.
+ * `state` without the sessions that were waited for long enough (or, past MAX_AWAY_PAIRS, the longest): each is closed for
+ * good now, what hung under it going to what it hung under.
  */
 function expired(state: Everything, isHere: (id: string) => boolean, now: number): Everything {
     const away = { ...state.away }
@@ -500,11 +484,31 @@ function expired(state: Everything, isHere: (id: string) => boolean, now: number
         if (now - entry.since >= AWAY_KEPT_MS || (Object.keys(away).length > 1 && waiting() > MAX_AWAY_PAIRS)) delete away[id]
     }
     if (Object.keys(away).length === Object.keys(state.away).length) return state
-    const isGone = (id: string): boolean => id in state.away && !(id in away)
-    const relations = state.relations.filter((r) => !isGone(r.from) && !isGone(r.to))
-    const left = standInsFor({ relations, away }, isHere)
-    const stay = standInsFor(state, isHere).filter((s) => ![...relations, ...left].some((r) => samePair(r, s.from, s.to))).map(withoutStandIn)
-    return { relations: [...relations, ...stay], away }
+    let relations = state.relations
+    for (const [id, entry] of Object.entries(state.away)) {
+        if (id in away) continue
+        const { kept, bridged } = without(relations, id, (other) => other in state.away || isHere(other))
+        relations = entry.bot ? kept : [...kept, ...bridged]
+    }
+    return { relations, away }
+}
+
+/** `relations` without `sessionId`: what is left, its children in the tree, and those children under each of its parents. */
+function without(relations: SessionRelation[], sessionId: string, exists: (id: string) => boolean): { kept: SessionRelation[]; children: SessionRelation[]; bridged: SessionRelation[] } {
+    const kept = relations.filter((r) => r.from !== sessionId && r.to !== sessionId)
+    if (kept.length === relations.length) return { kept, children: [], bridged: [] }
+    const tree = splitTreeRelations(relations, (id) => id === sessionId || exists(id)).tree
+    const children = tree.filter((r) => r.from === sessionId)
+    const bridged: SessionRelation[] = []
+    for (const { from: parent } of tree.filter((r) => r.to === sessionId)) {
+        for (const child of children) {
+            if (parent === child.to) continue
+            if (kept.some((r) => samePair(r, parent, child.to)) || bridged.some((r) => samePair(r, parent, child.to))) continue
+            const { anchor, ...moved } = child
+            bridged.push({ ...moved, from: parent, ...(anchor ? { fromReplyThread: true as const } : {}) })
+        }
+    }
+    return { kept, children, bridged }
 }
 
 /** A bot session's tree child, kept for the bot: the anchor goes as a bridge's does (`fromReplyThread`). */

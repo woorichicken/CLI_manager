@@ -30,6 +30,8 @@ moduleWithLoad._load = function (request, parent, isMain) {
 }
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
 moduleWithLoad._load = realLoad
 
 test('T839 the daemon sends a new size after the output it had queued for the old one', async () => {
@@ -97,13 +99,44 @@ test('T839 main gives a view the size in its place, also while the view still dr
     expect(sent).toEqual(['terminal-output before', 'terminal-host-size {"cols":80,"rows":24}', 'terminal-output after'])
 })
 
+test('T839 main\'s own copy takes the size after the output written for the old one', async () => {
+    const manager = new TerminalManager() as any
+    const mirror = new TerminalMirror(manager)
+    const listeners: ((data: string) => void)[] = []
+    const pty: any = { pid: 1, gen: 'g', owner: 'daemon', onData: (l: (data: string) => void) => listeners.push(l), onExit: () => undefined }
+    manager.attachOnlyPtys.add('s1')
+    manager.registerPty('s1', pty, 40, 10, false)
+    listeners[0]('\x1b[1;35HRIGHT')
+    pty.onHostSize(20, 10)
+    listeners[0]('\x1b[3;1Hnarrow')
+    await mirror.flush('s1')
+    const inOrder = new TerminalManager() as any
+    const slow = new TerminalMirror(inOrder)
+    const later: ((data: string) => void)[] = []
+    inOrder.attachOnlyPtys.add('s1')
+    inOrder.registerPty('s1', { ...pty, onData: (l: (data: string) => void) => later.push(l) }, 40, 10, false)
+    later[0]('\x1b[1;35HRIGHT')
+    await slow.flush('s1')
+    inOrder.events.emit('resized', 's1', 20, 10)
+    await slow.flush('s1')
+    later[0]('\x1b[3;1Hnarrow')
+    await slow.flush('s1')
+    expect(mirror.screen('s1')).toEqual(slow.screen('s1'))
+    expect(mirror.size('s1')).toEqual({ cols: 20, rows: 10 })
+})
+
 test('T839 typed keys change the mark of a pty, a terminal\'s own answers do not', () => {
     const manager = new TerminalManager() as any
     const pty: any = { pid: 7, gen: 'g', onData: () => undefined, onExit: () => undefined, write: () => undefined, writable: true, owner: 'daemon' }
     manager.registerPty('s1', pty, 100, 30, false)
     const before = manager.inputMark('s1')
-    manager.writeInput('s1', '\x1b[?1;2c')
+    for (const answer of ['\x1b[?1;2c', '\x1b[12;1R', '\x1b[I', '\x1b[0n', '\x1b]11;rgb:0000/0000/0000\x07', '\x1bP1+r\x1b\\', '\x1b[?2026;2$y']) manager.writeInput('s1', answer)
     expect(manager.inputMark('s1')).toBe(before)
+    for (const typed of ['\x1b[200~a draft\x1b[201~', '\x1b[A']) {
+        const mark = manager.inputMark('s1')
+        manager.writeInput('s1', typed)
+        expect(manager.inputMark('s1'), JSON.stringify(typed)).not.toBe(mark)
+    }
     manager.writeInput('s1', 'c')
     expect(manager.inputMark('s1')).not.toBe(before)
 })
@@ -115,19 +148,20 @@ function host(python: boolean) {
     const box = sandbox()
     const seen: unknown[] = []
     let keeps = false
-    const remote = new RemoteTranscripts({
+    const start = (): RemoteTranscripts => new RemoteTranscripts({
         sessions: () => [{ sessionId: 's1', pid: 20, target: { host: 'fakehost' } }],
         onConversation: (_, conversation) => seen.push(conversation),
         keeps: () => keeps,
         dir: path.join(box.root, 'copies'), controlDir: path.join(box.root, 'cm'), sshBinary: path.join(box.bin, 'ssh')
     } as ConstructorParameters<typeof RemoteTranscripts>[0])
+    const remote = start()
     const processes = (rows: string[]): void => {
         const all = rows.map((row) => row.split(' '))
-        const fields: Record<string, number> = { pid: 0, ppid: 1, pgid: 2, tpgid: 3, args: 4 }
+        const fields: Record<string, number> = { pid: 0, ppid: 1, pgid: 2, tpgid: 3, args: 4, comm: 4 }
         // answers for the columns that are asked, as ps does
         fs.writeFileSync(path.join(box.bin, 'ps'), `#!${process.execPath}
 const fields = ${JSON.stringify(fields)}, rows = ${JSON.stringify(all)}
-const asked = process.argv.slice(2).join(',').match(/\\b(pid|ppid|pgid|tpgid|args)(?==)/g) || []
+const asked = process.argv.slice(2).join(',').match(/\\b(pid|ppid|pgid|tpgid|args|comm)(?==)/g) || []
 for (const row of rows) console.log(asked.map((name) => row[fields[name]]).join(' '))
 `, { mode: 0o755 })
     }
@@ -140,7 +174,7 @@ for (const row of rows) console.log(asked.map((name) => row[fields[name]]).join(
         fs.writeFileSync(path.join(registry, `${pid}.json`), JSON.stringify({ pid, sessionId: id, kind: 'interactive', entrypoint }, null, 1))
         fs.writeFileSync(path.join(project, `${id}.jsonl`), `{"id":"${id}"}\n`)
     }
-    return { box, remote, seen, processes, claude, keep: (on: boolean) => { keeps = on }, copy: () => fs.readFileSync(remote.copyPath('s1'), 'utf8') }
+    return { box, remote, start, seen, processes, claude, keep: (on: boolean) => { keeps = on }, copy: () => fs.readFileSync(remote.copyPath('s1'), 'utf8') }
 }
 
 for (const python of [true, false]) {
@@ -176,6 +210,16 @@ for (const python of [true, false]) {
             h.processes(['20 1 20 21 zsh', '21 20 21 21 claude'])
             await h.remote.tick()
             expect(h.copy()).toBe(whole)
+            fs.renameSync(path.join(h.box.home, '.claude/projects/p', `${ID}.jsonl`), path.join(h.box.root, 'away.jsonl'))
+            await h.remote.tick()
+            expect(h.copy(), 'the agent is there, its file not seen yet').toBe(whole)
+            const restarted = h.start()
+            restarted.remember('s1', ID)
+            await restarted.tick()
+            expect(h.copy(), 'the same just after this app started').toBe(whole)
+            fs.renameSync(path.join(h.box.root, 'away.jsonl'), path.join(h.box.home, '.claude/projects/p', `${ID}.jsonl`))
+            await h.remote.tick()
+            expect(h.copy()).toBe(whole)
             h.keep(false)
             h.processes(['20 1 20 20 zsh'])
             await h.remote.tick()
@@ -199,6 +243,10 @@ test('T839 whether the host\'s shell is alone in front', async () => {
         expect(await asked(), 'a program the login profile runs').toBe(false)
         h.processes(['20 1 20 20 zsh', '21 20 21 20 server'])
         expect(await asked(), 'a background job').toBe(true)
+        h.processes(['20 1 20 20 vim'])
+        expect(await asked(), 'a program in the shell\'s place, under its pid').toBe(false)
+        h.processes(['20 1 20 20 -bash'])
+        expect(await asked(), 'a login shell').toBe(true)
         h.processes(['30 1 30 30 zsh'])
         expect(await asked()).toBeNull()
         fs.writeFileSync(path.join(h.box.root, 'fail-hosts'), 'fakehost\n')

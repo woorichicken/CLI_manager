@@ -263,6 +263,26 @@ test.describe('T836 review: chains, hands and time', () => {
         }
     })
 
+    test('only the upper of two is away for too long: the lower one comes back under what is above, with one parent below', async () => {
+        const w = world('host', ['p', 'c'], [])
+        await w.look([w.pty('a'), w.pty('b')])
+        w.pairs.add('p', 'a', 1)
+        w.pairs.add('a', 'b', 2)
+        w.pairs.add('b', 'c', 3)
+        const now = Date.now
+        const day = 24 * 60 * 60 * 1000
+        try {
+            await w.look([w.pty('b')])
+            Date.now = () => now() + 13 * day
+            await w.look([])
+            Date.now = () => now() + 15 * day
+            await w.look([w.pty('b')])
+            expect(w.shown()).toEqual(['b>c@3', 'p>b@2'])
+        } finally {
+            Date.now = now
+        }
+    })
+
     test('a session closed for good while one below it is away: that one comes back a level up', async () => {
         const w = world('host', ['g', 'p', 'c'], [])
         await w.look([w.pty('b')])

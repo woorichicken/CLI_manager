@@ -150,7 +150,7 @@ export interface RemoteTranscriptsDeps {
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
     onConversation: (sessionId: string, conversation: RemoteConversation | null) => void
-    /** The saved conversation is being opened again in this session: «none runs there» is not believed yet. */
+    /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
     keeps?: (sessionId: string) => boolean
     /** Folder for the copies. */
     dir: string
@@ -230,12 +230,13 @@ export class RemoteTranscripts {
 
     /**
      * Whether the shell `pid` on `host` is alone in the foreground group of its terminal; null when it could not be read.
-     * A program a login profile runs shares the shell's group, so the group's other members count too.
+     * A program a login profile runs shares the shell's group, so the group's other members count too; one it runs with
+     * `exec` has the shell's pid, so the name counts as well: a common shell, or that Mac's login shell.
      */
     async shellInFront(host: string, pid: number): Promise<boolean | null> {
         if (!isValidRemoteHost(host) || !Number.isInteger(pid) || pid <= 0) return null
         const sentinel = `__CLIM_FRONT_${Math.random().toString(36).slice(2)}__`
-        const output = (await this.run(host, `ps -A -o pid= -o pgid= -o tpgid= | awk -v p=${pid} '{ g[$1] = $2 } $1 == p { t = $3 } END { n = 0; for (q in g) if (g[q] == t) n++; print "${sentinel}", (p in g) ? (g[p] == t && n == 1 ? "shell" : "busy") : "gone" }'`))?.toString('utf8')
+        const output = (await this.run(host, `ps -A -o pid= -o pgid= -o tpgid= -o comm= | awk -v p=${pid} -v own="\${SHELL##*/}" '{ g[$1] = $2 } $1 == p { t = $3; name = $4; sub(/^-/, "", name); sub(/.*\\//, "", name) } END { n = 0; for (q in g) if (g[q] == t) n++; print "${sentinel}", (p in g) ? (g[p] == t && n == 1 && (name == own || name ~ /^(ba|z|da|k|tc|c|fi)?sh$/) ? "shell" : "busy") : "gone" }'`))?.toString('utf8')
         const answer = output?.split('\n').find((line) => line.startsWith(sentinel))?.slice(sentinel.length).trim()
         return answer === 'shell' ? true : answer === 'busy' ? false : null
     }
@@ -280,7 +281,8 @@ export class RemoteTranscripts {
     private apply(frame: RemoteSyncFrame): void {
         const { sessionId, conversation, agent, version, offset, bytes } = frame
         const previous = this.copies.get(sessionId)
-        if (!conversation && this.deps.keeps?.(sessionId)) return
+        const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)))
+        if (empty && this.deps.keeps?.(sessionId)) return
         const changed = previous ? previous.conversation !== conversation || previous.agent !== agent
             : Boolean(conversation || this.held.has(sessionId))
         if (offset && (changed || previous?.offset !== offset || previous.version !== version)) return

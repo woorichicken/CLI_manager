@@ -112,7 +112,8 @@ export interface TerminalEvents {
     created: (id: string, cols: number, rows: number) => void
     restoreInputFinished: (id: string) => void
     output: (id: string, data: string) => void
-    resized: (id: string, cols: number, rows: number) => void
+    /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
+    resized: (id: string, cols: number, rows: number, afterOutput?: boolean) => void
     exited: (id: string, exit: TerminalExit) => void
     /** A pty the terminal daemon kept from an earlier app run was taken over (decision 0023). */
     adopted: (id: string, remote: PtyDaemonRemoteState | null) => void
@@ -192,6 +193,12 @@ interface PendingOutput {
     bytes: number
     timer: NodeJS.Timeout | null
 }
+
+/**
+ * What xterm itself writes to a program that asked: focus, device attributes, status, cursor position and mode reports,
+ * window reports, and OSC and DCS answers. Everything else a view sends was typed or pasted.
+ */
+const TERMINAL_ANSWER = /^\x1b(?:\[[IO]|\[[?>=]?[\d;]*(?:[cnRt]|\$y)|[\]P])/
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
@@ -920,8 +927,7 @@ export class TerminalManager {
             return false
         }
         this.wipeGuards.get(id)?.guard.input(data)
-        // an escape sequence is mostly the terminal's own answer to a program, not a key
-        if (!data.startsWith('\x1b')) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
+        if (!TERMINAL_ANSWER.test(data)) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
 
         if (this.cliTracker) {
             const intercepted = this.cliTracker.processInput(
@@ -1684,7 +1690,7 @@ export class TerminalManager {
                 const size = this.sizes.get(id)
                 if (!this.attachOnlyPtys.has(id) || (size?.cols === hostCols && size?.rows === hostRows)) return
                 this.sizes.set(id, { cols: hostCols, rows: hostRows })
-                this.events.emit('resized', id, hostCols, hostRows)
+                this.events.emit('resized', id, hostCols, hostRows, true)
                 this.tellHostSize(id)
             }
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)

@@ -155,9 +155,9 @@ A session this Mac started there loses its shell; Enter, or starting this app ag
 into it is `remoteStartCommand`: the session's own command, on the conversation found in it before (`remote.conversation`)
 when that conversation has anything in it. The conversation's own agent opens it — the person may have changed agents
 since — and the environment written before the command stays (`CLAUDE_CONFIG_DIR=… claude`). It is typed only once the
-shell alone is in front on that Mac (asked over ssh), quiet for two looks half a second apart, with the same pty and saved
+shell alone is in front on that Mac (asked over ssh; by name too, a program run with `exec` has the shell's pid), quiet for two looks half a second apart, with the same pty and saved
 conversation and nothing typed by the person; when that cannot be read, nothing is typed. It used to be nothing after Enter (a bare shell, and the saved id
-cleared) and the bare command when the app started again (an empty conversation, whose id then replaced the saved one). For the first 20 seconds of a new shell «no agent found» does not clear the saved id or this Mac's copy of it: the agent is still
+cleared) and the bare command when the app started again (an empty conversation, whose id then replaced the saved one). For the first 20 seconds of a new shell «no agent found» — or the agent found, its file not yet — does not clear the saved id or this Mac's copy of it: the agent is still
 starting. Relations across the same restart: decision 0020, amendment 2026-12-22. T837 · T838.
 
 ### Set from the command line (2026-12-11)
