@@ -1,6 +1,7 @@
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
+import { ControlApiError } from './ControlApiService'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
 import {
@@ -320,7 +321,8 @@ export class CronService {
         } catch (error) {
             const note = error instanceof Error ? error.message : String(error)
             this.deps.notify(`Autocron failed: ${job.name}`, note)
-            const run = this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note })
+            const sessionId = error instanceof ControlApiError ? error.details?.sessionId : undefined
+            const run = this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note, ...(typeof sessionId === 'string' ? { sessionId } : {}) })
             this.stopAfterFailures(job)
             return run
         } finally {

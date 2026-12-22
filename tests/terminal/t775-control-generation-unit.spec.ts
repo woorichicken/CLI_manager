@@ -1,8 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'events'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { Readable } from 'stream'
+import { BotService } from '../../src/main/BotService'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { CronService } from '../../src/main/CronService'
+import { CronStore } from '../../src/main/CronStore'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
@@ -80,7 +86,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
         await server['handle'](req as never, res as never)
         return answer
     }
-    return { service, writes, opened, hooks, replace, post }
+    return { service, store, writes, opened, hooks, replace, post }
 }
 
 const openWithPrompt = async (f: ReturnType<typeof fixture>, way: string, input: Record<string, unknown> = {}) => {
@@ -259,3 +265,51 @@ test('T775 a fork that starts with a question says released only when it was', a
         note: 'The new session is asking a question, so the first message was not sent. Answer it there, then send the message.'
     })
 })
+
+for (const start of ['question', 'not ready', 'no terminal'] as const) {
+    test(`T775 a scheduled bot run released while its session starts («${start}») ${start === 'no terminal' ? 'names no session, which was closed' : 'names the open session'}`, async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 't775-bots-'))
+        fs.mkdirSync(path.join(root, 'review'))
+        fs.writeFileSync(path.join(root, 'review', 'SOUL.md'), 'Reviews')
+        try {
+            const f = fixture({ start })
+            f.hooks.onOpened = id => { setTimeout(() => f.service.releaseSession(id), 20) }
+            const closed: string[] = []
+            const bots = new BotService({
+                root: () => root, sessions: () => [], close: (id: string) => { closed.push(id) },
+                open: async (input: { name: string; command: string; bot: string; client: string; prompt: string; guard: object }) => {
+                    const { session, ...result } = await f.service.openSession({
+                        workspaceId: 'w', name: input.name, command: input.command, bot: input.bot, client: input.client,
+                        prompt: input.prompt, promptGuard: { refuseDraft: true, ...input.guard }
+                    })
+                    return { ...result, sessionId: session.id }
+                }
+            } as unknown as ConstructorParameters<typeof BotService>[0])
+            const errors: unknown[] = []
+            const wake = (why: 'autocron' | 'webhook') => bots.wake('review', 'A', why, { client: why }).catch(error => { errors.push(error); throw error })
+            const job = { id: 'job', name: 'nightly', mode: 'bot', bot: 'review', prompt: 'A', enabled: true }
+            f.store.set('autocrons', [job])
+            const runs = new CronStore(f.store as unknown as ConstructorParameters<typeof CronStore>[0])
+            const cron = new CronService({
+                apiOn: () => true, store: runs, notify() {}, bots: { exists: () => true, wake: () => wake('autocron') }
+            } as unknown as ConstructorParameters<typeof CronService>[0])
+            const work = async () => {
+                await cron['run'](job as unknown as Parameters<CronService['run']>[0], { plannedAt: 1, trigger: 'manual', missedCount: 0 })
+                if (start === 'question') await wake('webhook').catch(() => {})
+            }
+            await (start === 'not ready' ? withFastClock(work) : work())
+
+            const [run, ...others] = runs.runs('job')
+            expect(others).toEqual([])
+            expect(run.status).toBe('failed')
+            expect(run.sessionId).toBe(start === 'no terminal' ? undefined : f.opened[0])
+            expect(closed).toEqual(start === 'no terminal' ? [f.opened[0]] : [])
+            expect(errors).toHaveLength(start === 'question' ? 2 : 1)
+            errors.forEach((error, n) => expect(error).toMatchObject(start === 'no terminal'
+                ? { status: 409, code: 'not_started' }
+                : { status: 409, code: 'disconnected', details: { sessionId: f.opened[n], written: false } }))
+            expect(f.opened).toHaveLength(errors.length)
+            expect(f.writes).toEqual([])
+        } finally { fs.rmSync(root, { recursive: true, force: true }) }
+    })
+}

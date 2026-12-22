@@ -476,7 +476,7 @@ export class BotService {
         const { opened, resumed } = started
         if (opened.promptRefused) {
             const { status, code, message, written } = opened.promptRefused
-            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`, written === undefined ? undefined : { written })
+            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`, { sessionId: opened.sessionId, ...(written === undefined ? {} : { written }) })
         }
         return {
             status: resumed ? 'resumed' : 'opened',
