@@ -740,7 +740,8 @@ export function composerPieces(
     const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.builtinsAtStartOnly) : []
     const picks = pickedRanges(text, options.picked ?? []).filter((pick) => !sessions.some((session) => overlaps(pick, session)))
     const outside = commands.filter((command) => ![...sessions, ...picks].some((range) => overlaps(command, range)))
-    return cutPieces(text, [...sessions, ...picks, ...outside].sort((a, b) => a.start - b.start))
+    // two picks from the same spot (one the start of the other): the longer one, so no tail is left unpainted
+    return cutPieces(text, [...sessions, ...picks, ...outside].sort((a, b) => a.start - b.start || b.end - a.end))
 }
 
 /**

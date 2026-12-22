@@ -76,6 +76,10 @@ test.describe('T205 unit', () => {
         // without picks nothing new paints; an empty pick paints nothing
         expect(composerPieces(text, { commands: null, codex: false }).every((p) => p.kind === null)).toBe(true)
         expect(composerPieces('abc', { commands: null, codex: false, picked: [''] }).every((p) => p.kind === null)).toBe(true)
+        // one pick the start of another: the longer one paints whole, whichever came first
+        for (const order of [['Ship', 'Ship it'], ['Ship it', 'Ship']]) {
+            expect(composerPieces('Ship it now', { commands: null, codex: false, picked: order }).filter((p) => p.kind).map((p) => p.text), order.join('|')).toEqual(['Ship it'])
+        }
         // a session mention wins over a pick inside it
         const mention = 'x (climanager://session/205b0002)'
         expect(composerPieces(mention, { commands: null, codex: false, picked: ['205b0002'] }).filter((p) => p.kind).map((p) => p.kind)).toEqual(['session'])
