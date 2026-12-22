@@ -169,9 +169,12 @@ function disconnected(details?: { written: boolean }): ControlApiError {
     return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)
 }
 
+function inputStopped(code: string, message: string, written: boolean): ControlApiError {
+    return new ControlApiError(409, code, written ? `${message} Part of it was already typed; read the screen before sending again.` : message, { written })
+}
+
 function stoppedByRelease(written: boolean): ControlApiError {
-    const typed = written ? ' Part of it was already typed; read the screen before sending again.' : ''
-    return new ControlApiError(409, 'disconnected', `The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.${typed}`, { written })
+    return inputStopped('disconnected', 'The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.', written)
 }
 
 export interface ApiFolderRef {
@@ -430,7 +433,7 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft, a release (`written`: part of it was typed) without. The session stays open. */
+    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release or a terminal that did not take it (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
@@ -1292,7 +1295,7 @@ export class ControlApiService {
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected')) throw error
+                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected' || error.code === 'not_started')) throw error
                     refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
@@ -1418,7 +1421,7 @@ export class ControlApiService {
 
     private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string): Promise<LoopTypeResult> {
         const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
-        const write = (data: string): boolean => running() && this.deps.terminals.attachedPty(terminalId) === pty && this.write(terminalId, data)
+        const write = (data: string): boolean => running() && this.deps.terminals.attachedPty(terminalId) === pty && this.write(terminalId, data, data === '\r')
         if (!running()) return 'gone'
         await this.deps.mirror.flush(terminalId)
         const box = this.promptBox(terminalId, agent)
@@ -1492,7 +1495,7 @@ export class ControlApiService {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
+        if (remoteRefusal) throw inputStopped('remote_disconnected', remoteRefusal, written)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
@@ -1512,9 +1515,9 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
-            if (!this.write(sessionId, data, { written })) {
+            if (!this.write(sessionId, data, written)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
-                throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.', { written })
+                throw inputStopped('not_started', 'The terminal for this session is not running.', written)
             }
             written = true
             this.noteWorkInput(sessionId, input.caller)
@@ -1611,9 +1614,9 @@ export class ControlApiService {
         }
     }
 
-    private write(sessionId: string, data: string, details?: { written: boolean }): boolean {
+    private write(sessionId: string, data: string, begun: boolean): boolean {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal, details)
+        if (remoteRefusal) throw inputStopped('remote_disconnected', remoteRefusal, begun)
         const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
         return written !== false

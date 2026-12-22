@@ -904,7 +904,7 @@ Input is never put aside for a terminal that is to come, and each part of it is 
 take it (its connection is away, or its shell is starting again), the call answers 409 `not_started` right away and
 nothing of it is typed later, also when the same terminal comes back: by then a question may be on screen, or someone may
 have changed the text. `written` tells whether part of it was typed, as it does with the 409 `remote_disconnected` of a
-host that dropped after the call began to type. A loop job in the same place is recorded as failed. The Chat and session
+host that is away or dropped after the call began to type. A loop job in the same place is recorded as failed. The Chat and session
 notices do not type a message again on their own after `written: true`: it is kept as not submitted, or as left.
 
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
@@ -931,6 +931,7 @@ A release after the session opened, while the program starts or while the prompt
 still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
 `{ status: 409, code: "disconnected", message, written }`. The release is the answer also when the terminal did not start,
 the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
+A terminal that does not take the prompt, or its Enter, answers the same way with `code: "not_started"`.
 
 ## MCP
 

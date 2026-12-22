@@ -827,10 +827,20 @@ for (const [way, start] of Object.entries(ordinary)) {
             h.terminals.writeInput = (...input: Parameters<typeof take>) => asked++ === taken ? false : take(...input)
             const answer = await start(h).catch(error => error)
             if (way === 'webhook') expect(answer).toMatchObject({ status: 409, code: 'not_started', details: { written: taken > 0 } })
-            else expect(answer).toMatchObject({ trigger: way, status: 'failed', note: 'The terminal for this session is not running.' })
+            else expect(answer).toMatchObject({ trigger: way, status: 'failed', note: `The terminal for this session is not running.${taken ? ' Part of it was already typed; read the screen before sending again.' : ''}` })
             expect(asked).toBe(taken + 1)
             expect(h.effects().writes).toHaveLength(taken)
             expect(h.effects().runs.filter(run => run.status === 'started')).toEqual([])
         })
     }
 }
+
+test('T756 ordinary bot input to a host already away says nothing was typed', async () => {
+    const h = fixture()
+    h.state.remoteRefusal = 'The connection to the host dropped.'
+    expect(await h.webhook().catch(error => error)).toMatchObject({
+        status: 409, code: 'remote_disconnected', message: 'The connection to the host dropped.', details: { written: false }
+    })
+    expect(await h.run({})).toMatchObject({ run: { status: 'failed', note: 'The connection to the host dropped.' } })
+    expect(h.effects().writes).toEqual([])
+})
