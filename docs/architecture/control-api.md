@@ -534,9 +534,13 @@ returns `409 cron_changed`. The server never opens a replacement session.
 
 The run is also refused if a person typed into the session after the server wrote the prompt: before each Enter
 the server checks the last input that reached the session through this app (its terminal, its Chat or the phone).
-It does not read the input box, so a slow or cut-off drawing does not matter. Focus, mouse and query replies the
-terminal sends by itself are not typing. Input that does not pass through this app is not seen: a keyboard
-attached to the tmux session on a remote host, or another Mac showing the same session.
+It does not read the input box, so a slow or cut-off drawing does not matter. Two limits:
+
+- Of what the terminal sends by itself, only focus changes are left out. Mouse reports and replies to the agent's
+  queries count as typing (a cursor position reply has the same bytes as Shift+F3), so one arriving between the
+  prompt and Enter refuses a run nobody edited.
+- Input that does not pass through this app is not seen: a keyboard attached to the tmux session on a remote host,
+  or another Mac showing the same session.
 
 - Before the first text write, a mismatch leaves no input, run or notification. The error omits `typed`.
 - After the text write, a refusal returns `409` with `error.code: "cron_changed"` and `error.typed: true`.

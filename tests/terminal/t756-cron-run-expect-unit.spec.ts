@@ -406,11 +406,10 @@ test('T756 a prompt taller than the screen gets its Enter', async () => {
 const notAPerson: Record<string, (h: Fixture) => void> = {
     'a restored command': h => h.types('claude --resume 1\n', true),
     'input to another session': h => h.types('x', false, 'other-session'),
-    'focus reports': h => h.types('\x1b[O\x1b[I'),
-    'a mouse report': h => h.types('\x1b[<35;10;4M'),
-    'a cursor position reply': h => h.types('\x1b[12;40R'),
-    'a device attributes reply': h => h.types('\x1b[?1;2c'),
-    'a colour reply': h => h.types('\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\')
+    'losing and gaining focus': h => {
+        h.types('\x1b[O')
+        h.types('\x1b[I')
+    }
 }
 
 for (const [name, send] of Object.entries(notAPerson)) {
@@ -421,12 +420,24 @@ for (const [name, send] of Object.entries(notAPerson)) {
     })
 }
 
-for (const [name, data] of Object.entries({ 'a paste': '\x1b[200~mine\x1b[201~', 'a deletion': '\x7f', 'a key with a focus report': '\x1b[Ix' })) {
-    test(`T756 ${name} after typing stops Enter`, async () => {
-        const { result, enters } = await runShowing({ box: 'continue' }, h => h.types(data))
-        expect(result).toMatchObject(typedConflict)
-        expect(enters).toBe(0)
-    })
+const fromAPerson = {
+    'a paste': '\x1b[200~mine\x1b[201~',
+    'a deletion': '\x7f',
+    'a key with a focus report': '\x1b[Ix',
+    'Shift+F3': '\x1b[1;2R',
+    'Ctrl+F3': '\x1b[1;5R',
+    'Ctrl+Alt+F3': '\x1b[1;7R',
+    'a mouse report': '\x1b[<35;10;4M'
+}
+
+for (const [name, data] of Object.entries(fromAPerson)) {
+    for (const lostEnter of [false, true]) {
+        test(`T756 ${name} after ${lostEnter ? 'a lost Enter stops the retry' : 'typing stops Enter'}`, async () => {
+            const { result, enters } = await runShowing({ box: 'continue', lostEnter }, h => h.types(data))
+            expect(result).toMatchObject(typedConflict)
+            expect(enters).toBe(lostEnter ? 1 : 0)
+        })
+    }
 }
 
 test('T756 input from the phone after typing stops Enter', async () => {

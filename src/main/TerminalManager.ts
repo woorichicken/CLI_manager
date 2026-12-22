@@ -39,8 +39,8 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
 type InputSource = 'direct' | 'startup' | 'control'
-/** xterm sends these through onData like keys: focus (Claude Code turns ?1004 on), mouse, and replies to the program's queries. */
-const TERMINAL_REPORTS = /^(?:\x1b\[(?:[IO]|<[\d;]+[Mm]|M[\s\S]{3}|[?>]?[\d;]*[cnRt]|\??[\d;]*\$y|\?\d+u)|\x1b[P\]][^\x07\x1b]*(?:\x07|\x1b\\))+$/
+/** xterm sends focus through onData like a key (Claude Code turns ?1004 on). Other reports share bytes with keys: a cursor position is also Shift+F3. */
+const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -920,7 +920,7 @@ export class TerminalManager {
             // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
             return false
         }
-        if (source !== 'control' && !TERMINAL_REPORTS.test(data)) this.personTypedAt.set(id, performance.now())
+        if (source !== 'control' && !FOCUS_REPORTS.has(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
 
         if (this.cliTracker) {
