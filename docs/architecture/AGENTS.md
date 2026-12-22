@@ -178,7 +178,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   회귀: `t106-dictation-unit`(누적) · `t114-dictation-log-unit` · `t115-dictation-log`(앱 — 가짜 헬퍼 `pause` 모드)
 - **Control API 가 친 말**(fb-1128 efa3932b): 대화 기록에는 사람이 친 말과 다른 세션이 `send_input`·`clim send` 로 넣은 말의 구분이 없다.
   `src/main/ApiInputLog.ts` 가 API 가 치고 Enter 하는 곳(`sendInput` 의 text+submit · `openSession` 의 prompt — Autocron 포함 · AI 의 `fork_session` 첫 말)에서
-  **글의 해시**(공백 접은 뒤 sha256 앞 32자)·시각·보낸 세션 id/이름·client 만 `userData/api-inputs.json`(0600)에 둔다 — 글은 남기지 않는다. 세션당 200개, 세션이 닫히면 지우고 시작 때 없는 세션을 뺀다.
+  **글의 해시**(공백 접은 뒤 sha256 앞 32자)·시각·보낸 세션 id/이름·client 만 `userData/api-inputs.json`(0600)에 둔다 — 글은 남기지 않는다. 끝 역슬래시 하나를 뗀 글은 Claude 세션에서만 대조하고, 다른 에이전트는 보낸 그대로(`literalHash`)만 대조한다. 세션당 200개, 세션이 닫히면 지우고 시작 때 없는 세션을 뺀다.
   `ConversationService.getConversation` 이 전체 턴에 맞춰(보낸 순서대로, 같은 글로 그 뒤 6시간 안에 기록된 첫 사람 턴 — 일하는 중 보낸 말은 늦게 기록된다) 맞은 턴에 `via: { kind: 'api', from?, client? }` 를 붙인다.
   Chat 은 그 말풍선 위에 「From <세션>」을 달고, 그 말과 에이전트의 답(다음 사람 프롬프트 전까지 — `chatLib.apiReplyTurns`)을 흐리게 그린다(r2, 사람 11-29).
   Settings › Chat 「Messages from other sessions」(`chat.otherSessionMessages`, 기본 dim · hide)가 Hide 면 둘 다 그리지 않는다 — 폰은 `/me` `otherSessionMessages: 'hide'` 로 따른다. 「Mine」에서는 늘 숨긴다(레일·고정 마지막 말에서도 뺀다). Chat 보내기·폰·인박스 Reply(`typeForChat`)는 사람 몫이라 기록하지 않는다.

@@ -280,7 +280,7 @@ export interface ConversationServiceDeps {
     /** Tests shrink it; the app uses ANSWER_HOLD_MS. */
     answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
-    markApiTurns?(sessionId: string, turns: ConversationTurn[]): ConversationTurn[]
+    markApiTurns?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): ConversationTurn[]
     /**
      * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
      * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
@@ -498,7 +498,7 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             if (read === null) return { ...base, agent, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
             // matched over the whole read: an entry whose turn is above the page must not take a later one
-            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
+            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns, agent) : read.turns
             // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
             const briefed = stripThreadBrief(marked)
             const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
@@ -582,7 +582,7 @@ export class ConversationService {
             if (read.changed) this.bump(childId, entry)
             // what the thread panel shows: not the prompts Stop ended before an answer (609a81ef)
             // the API's messages marked as the panel's snapshot marks them (they are never a stopped prompt there)
-            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(childId, read.turns) : read.turns
+            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(childId, read.turns, agent) : read.turns
             return shownThreadTurnCount(turnsAfterFork(marked, forkedAt), agent === 'claude')
         } catch (error) {
             console.warn('[conversation] thread reply count read failed', childId, error)

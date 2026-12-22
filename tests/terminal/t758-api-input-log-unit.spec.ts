@@ -2,6 +2,8 @@ import { createHash } from 'crypto'
 import { writeFileSync } from 'fs'
 import { test, expect } from '@playwright/test'
 import { ApiInputLog, MATCH_WINDOW_MS, turnHashCount } from '../../src/main/ApiInputLog'
+import { ConversationService } from '../../src/main/ConversationService'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
 import { parseCodexTranscript } from '../../src/main/transcript/codexTranscript'
 import { shownThreadTurnCount, turnShown, userTurnWords } from '../../src/renderer/src/components/ChatView/chatLib'
@@ -139,8 +141,8 @@ test.describe('T758 API input attribution when a transcript changes the text', (
             const turns = parseClaudeTranscript(JSON.stringify({
                 type: 'user', timestamp: iso(base), message: { role: 'user', content: recorded }
             }))
-            expect(log.mark('S', turns).map(turn => turn.via)).toEqual([{ kind: 'api', from: 'Lead' }])
-            expect(labels(log.mark('S', [user(recorded, iso(base))]))).toEqual(['api'])
+            expect(log.mark('S', turns, undefined, 'claude').map(turn => turn.via)).toEqual([{ kind: 'api', from: 'Lead' }])
+            expect(labels(log.mark('S', [user(recorded, iso(base))], undefined, 'claude'))).toEqual(['api'])
         })
     }
 
@@ -158,7 +160,7 @@ test.describe('T758 API input attribution when a transcript changes the text', (
             log.note('S', sent)
             const turns = [other, recorded, recorded].map(text => user(text, iso(base)))
             for (let i = 0; i < 2; i++) {
-                expect(labels(log.mark('S', structuredClone(turns))), sent).toEqual(['-', 'api', '-'])
+                expect(labels(log.mark('S', structuredClone(turns), undefined, 'claude')), sent).toEqual(['-', 'api', '-'])
             }
         }
     })
@@ -172,8 +174,59 @@ test.describe('T758 API input attribution when a transcript changes the text', (
             type: 'event_msg', timestamp: iso(base), payload: { type: 'user_message', message: 'literal\\', kind: 'plain' }
         }))
         const again = new ApiInputLog(file)
-        expect(labels(again.mark('S', [...turns, user('literal', iso(base))]))).toEqual(['api', '-'])
-        expect(labels(again.mark('S', [user('literal', iso(base))]))).toEqual(['api'])
+        expect(labels(again.mark('S', [...turns, user('literal', iso(base))], undefined, 'codex'))).toEqual(['api', '-'])
+        expect(labels(again.mark('S', [user('literal', iso(base))], undefined, 'codex'))).toEqual(['-'])
+    })
+
+    test('Codex keeps a person\'s earlier status apart from an API status that ends in a backslash', () => {
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', 'status\\', { callerName: 'Lead A' })
+        log.note('S', 'status', { callerName: 'Lead B' }, base + 3_000)
+        const turns = parseCodexTranscript([['status', 5], ['status\\', 10], ['status', 3_500]].map(([message, offset]) => JSON.stringify({
+            type: 'event_msg', timestamp: iso(base + Number(offset)), payload: { type: 'user_message', message, kind: 'plain' }
+        })).join('\n'))
+        expect(log.mark('S', turns, undefined, 'codex').map(turn => turn.via?.from)).toEqual([undefined, 'Lead A', 'Lead B'])
+    })
+
+    test('only Claude drops the final backslash: other and unknown agents match the text as sent', () => {
+        const log = new ApiInputLog(null, () => base)
+        log.note('S', 'status\\')
+        const turns = [user('status', iso(base)), user('status\\', iso(base))]
+        expect(labels(log.mark('S', turns, undefined, 'claude'))).toEqual(['api', '-'])
+        for (const agent of ['codex', 'agy', 'opencode', undefined] as const) {
+            expect(labels(log.mark('S', turns, undefined, agent)), String(agent)).toEqual(['-', 'api'])
+        }
+    })
+
+    test('conversation and thread reads pass the session agent for a final backslash', async () => {
+        const log = new ApiInputLog(null, () => base)
+        const reader = new TranscriptReader({ claudeConfigDir: () => '', codexHome: () => '' })
+        reader.read = () => ({ turns: [user('status', iso(base))], changed: false, truncated: false, meta: null })
+        const reads: string[][] = []
+        const service = new ConversationService({
+            session: id => ({ cwd: '/', cliSessionId: id, cliToolName: id }),
+            reader,
+            mirror: {
+                screen: () => [], flush: async () => {}, lastOutputAt: () => 0, hasExited: () => false,
+                showsAwaitingInput: () => false, inputBox: () => null, codexInput: () => null
+            },
+            hasTerminal: () => false,
+            writeInput: () => undefined,
+            type: async () => true,
+            onChange: () => undefined,
+            markApiTurns: (id, turns, agent) => {
+                const marked = log.mark(id, turns, undefined, agent)
+                reads.push(labels(marked))
+                return marked
+            }
+        })
+        for (const id of ['claude', 'codex']) {
+            log.note(id, 'status\\')
+            await service.getConversation(id)
+            service.threadReplies(id, base)
+            service.forget(id)
+        }
+        expect(reads).toEqual([['api'], ['api'], ['-'], ['-']])
     })
 
     test('v1 hashes still match unchanged records using the send-to-turn time window', ({}, testInfo) => {

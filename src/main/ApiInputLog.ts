@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs'
 import path from 'path'
-import type { ConversationTurn } from '../shared/conversation'
+import type { ChatAgent, ConversationTurn } from '../shared/conversation'
 
 /**
  * What the Control API typed into each session (fb-1128 efa3932b) — so the Chat can tell a message another session
@@ -128,7 +128,12 @@ function turnWords(turn: ConversationTurn): string {
  * written after it (within MATCH_WINDOW_MS); a turn takes one entry at most. Unmatched turns are the person's. The
  * turns given are not changed — a marked turn is a copy with `via`.
  */
-export function markApiTurns(turns: ConversationTurn[], entries: readonly ApiInputEntry[], nameOf: (sessionId: string) => string | undefined = () => undefined): ConversationTurn[] {
+export function markApiTurns(
+    turns: ConversationTurn[],
+    entries: readonly ApiInputEntry[],
+    nameOf: (sessionId: string) => string | undefined = () => undefined,
+    agent?: ChatAgent
+): ConversationTurn[] {
     if (entries.length === 0) return turns
     const pending = [...entries].sort((a, b) => a.at - b.at)
     // the entries of each hash, oldest first: a turn looks only at its own words' entries
@@ -139,7 +144,7 @@ export function markApiTurns(turns: ConversationTurn[], entries: readonly ApiInp
         else byHash.set(hash, [at])
     }
     pending.forEach((entry, at) => {
-        indexHash(entry.h, at)
+        if (agent === 'claude' || !entry.literalHash) indexHash(entry.h, at)
         if (entry.literalHash) indexHash(entry.literalHash, at)
     })
     const used = new Set<number>()
@@ -218,8 +223,8 @@ export class ApiInputLog {
     }
 
     /** The session's turns with the API's marked (markApiTurns); the same array when it has no entries. */
-    mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined): ConversationTurn[] {
-        return markApiTurns(turns, this.entries(sessionId), nameOf)
+    mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined, agent?: ChatAgent): ConversationTurn[] {
+        return markApiTurns(turns, this.entries(sessionId), nameOf, agent)
     }
 
     /** The session is gone for good. */
