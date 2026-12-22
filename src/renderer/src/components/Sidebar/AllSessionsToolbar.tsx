@@ -53,8 +53,10 @@ export function AllSessionsToolbar({
     starred,
     labelFilter
 }: AllSessionsToolbarProps) {
+    // with the filter button too, «New session» fits the default sidebar only when the row is drawn closer
+    const tight = Boolean(labelFilter)
     return (
-        <div className="flex items-center gap-1 px-1 pb-1.5" data-testid="all-sessions-toolbar" data-view={view}>
+        <div className={`flex items-center ${tight ? 'gap-0.5' : 'gap-1'} px-1 pb-1.5`} data-testid="all-sessions-toolbar" data-view={view}>
             <SidebarViewMenu view={view} showTree={showTree} dimmed={threads?.open || starred.open} onChoose={onChooseView} />
             {threads && (
                 <button
@@ -101,7 +103,7 @@ export function AllSessionsToolbar({
                 disabled={!canCreate}
                 aria-haspopup="dialog"
                 aria-expanded={newSessionOpen}
-                className="ml-auto min-w-0 flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-white/10 text-gray-300 hover:text-white hover:bg-white/5 disabled:text-gray-600 disabled:hover:bg-transparent transition-colors"
+                className={`ml-auto min-w-0 flex items-center ${tight ? 'gap-0.5 px-1.5' : 'gap-1 px-2'} py-0.5 rounded text-[11px] border border-white/10 text-gray-300 hover:text-white hover:bg-white/5 disabled:text-gray-600 disabled:hover:bg-transparent transition-colors`}
                 title={!canCreate ? 'Add a workspace first' : 'New session'}
             >
                 <Plus size={12} className="shrink-0" />

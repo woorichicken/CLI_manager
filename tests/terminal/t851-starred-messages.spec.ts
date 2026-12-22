@@ -25,6 +25,7 @@ const SHOTS = process.env.T851_SHOTS
 const LONG = '85100000-0000-4000-8000-00000000a001'
 const COUPON = '85100000-0000-4000-8000-00000000a002'
 const DEPLOY = '85100000-0000-4000-8000-00000000a003'
+const LONG_ANSWER = `Clear the image cache first. ${'Otherwise the old logo stays for a day. '.repeat(4).trim()}`
 const SECRET = ['sk', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('-')
 
 let result: LaunchResult | null = null
@@ -56,7 +57,7 @@ test('T851: star, list, go there, reopen a closed session, keep the text when it
     const files = [
         writeClaude(claudeDir, shop, conversation(1), talk),
         writeClaude(claudeDir, shop, conversation(2), ['How do coupons stack?', 'Member discount first, then the coupon.']),
-        writeClaude(claudeDir, docs, conversation(3), ['Before we deploy?', 'Clear the image cache first.'])
+        writeClaude(claudeDir, docs, conversation(3), ['Before we deploy?', LONG_ANSWER])
     ]
     const session = (id: string, name: string, n: number) => ({ id, name, cliSessionId: conversation(n), cliToolName: 'claude', cliCommand: mockAgent(path.join(home, 'bin', String(n)), files[n - 1]) })
     const workspaces = [
@@ -100,7 +101,9 @@ test('T851: star, list, go there, reopen a closed session, keep the text when it
     await page.getByTestId('sidebar-starred-toggle').click()
     await expect(rows(page)).toHaveCount(4)
     expect(storedStars(result).map((star) => star.starredAt)).toEqual(storedStars(result).map((star) => star.starredAt).sort((a, b) => b - a))
-    await expect(page.getByTestId('sidebar-starred-words')).toHaveText(['The very first answer: cache goes first.', 'Use this key for staging: [REDACTED]', 'Member discount first, then the coupon.', 'Clear the image cache first.'])
+    await expect(page.getByTestId('sidebar-starred-words')).toHaveText(['The very first answer: cache goes first.', 'Use this key for staging: [REDACTED]', 'Member discount first, then the coupon.', LONG_ANSWER])
+    const lines = await page.getByTestId('sidebar-starred-words').evaluateAll((all) => all.map((words) => Math.round(words.clientHeight / parseFloat(getComputedStyle(words).lineHeight))))
+    expect(Math.max(...lines)).toBe(2)
     await expect(page.getByTestId('sidebar-starred-where').nth(0)).toHaveText('Claude · Parser · shop-web')
     await expect(page.getByTestId('sidebar-starred-where').nth(1)).toHaveText('You · Parser · shop-web')
     await expect(page.locator('[data-closed]')).toHaveCount(0)
@@ -171,7 +174,7 @@ test('T851: star, list, go there, reopen a closed session, keep the text when it
     await rows(page).nth(3).click()
     await expect(window_).toHaveAttribute('data-why', 'no-record')
     await expect(window_).toContainText('This conversation can’t be opened again')
-    await expect(window_.getByTestId('star-window-text')).toHaveText('Clear the image cache first.')
+    await expect(window_.getByTestId('star-window-text')).toHaveText(LONG_ANSWER)
     await shot('m5-gone')
     await page.keyboard.press('Escape')
     await expect(window_).toHaveCount(0)

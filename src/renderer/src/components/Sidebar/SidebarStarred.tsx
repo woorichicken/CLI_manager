@@ -59,7 +59,7 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
                                     onClick={() => onOpen(row)}
                                     className="w-full min-w-0 text-left pl-[27px] pr-2 py-[7px]"
                                 >
-                                    <span className="block text-[12.5px] leading-[1.45] text-gray-200 line-clamp-2 break-words" data-testid="sidebar-starred-words">{star.preview}</span>
+                                    <span className="text-[12.5px] leading-[1.45] text-gray-200 line-clamp-2 break-words" data-testid="sidebar-starred-words">{star.preview}</span>
                                     <span className="flex items-center gap-1.5 mt-[3px] text-[11px] text-gray-500">
                                         <span className="flex-1 min-w-0 truncate" data-testid="sidebar-starred-where" title={where}>{where}</span>
                                         {!session && <span className="shrink-0 text-[10px] border border-white/[0.14] rounded-full px-1.5 text-gray-400">Closed</span>}
