@@ -205,6 +205,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
             portActionLogs: [],
             controlApi: { enabled: false },
             newSessionView: 'terminal',
+            showSessionStatus: false,
             hooks: {
                 enabled: true,
                 claudeCode: {
@@ -610,6 +611,7 @@ export async function launchAppForLoop(opts: LoopLaunchOptions): Promise<LaunchR
             portActionLogs: [],
             controlApi: { enabled: false },
             newSessionView: 'terminal',
+            showSessionStatus: false,
             loopDetection,
             hooks: {
                 enabled: true,

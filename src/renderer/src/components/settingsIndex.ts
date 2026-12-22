@@ -55,7 +55,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'sidebar', title: 'Open Sessions as Preview Tabs', keywords: 'preview italic tab' },
     { category: 'sidebar', title: 'Show Session Tree', keywords: 'tree layout parent child' },
     { category: 'sidebar', title: 'Header buttons', keywords: 'header toolbar icons related map checklist checklists loop monitor search diff source control git terminal chat hide plugin plugins' },
-    { category: 'sidebar', title: 'Show Session Status', keywords: 'status dot working waiting' },
+    { category: 'sidebar', title: 'Show Session Status', keywords: 'status dot working waiting question error failed' },
     { category: 'sidebar', title: 'Mark finished sessions you have not seen', keywords: 'status done finished unseen green dot' },
     { category: 'sidebar', title: 'Status summary', keywords: 'status counts waiting error done filter' },
     { category: 'sidebar', title: 'Summarize collapsed branches', keywords: 'status tree folded collapsed branch lead waiting' },

@@ -332,8 +332,8 @@ export interface UserSettings {
      */
     previewSessionTabs?: boolean
     /**
-     * Status dots on sidebar session rows, read from each screen in main
-     * (default: false). Off stops the reader entirely — no timer, no IPC.
+     * Status dots on sidebar session rows, read from each screen in main — unset reads as on (sessionStatusShown).
+     * Off stops the reader entirely — no timer, no IPC.
      * Independent of Settings > Agents > Session Monitoring (the renderer heuristic) and of agent hooks.
      */
     showSessionStatus?: boolean
@@ -1782,6 +1782,10 @@ export const SHOW_BOTS_DEFAULT = true
 
 export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
     return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT
+}
+
+export function sessionStatusShown(settings: Pick<UserSettings, 'showSessionStatus'> | null | undefined): boolean {
+    return settings?.showSessionStatus ?? true
 }
 
 export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {

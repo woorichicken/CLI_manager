@@ -3,7 +3,7 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown } from '../../../shared/types'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown, sessionStatusShown } from '../../../shared/types'
 import { BotMessageSquare, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
@@ -952,25 +952,25 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     <p className="text-sm text-gray-300">Show Session Status</p>
                                                     <p className="text-xs text-gray-500 mt-1">
                                                         A dot on sidebar session rows: blue while an agent is working, yellow when it is waiting
-                                                        for you (hover for the question). Read from each terminal's screen — no hooks, no files.
+                                                        for you (hover for the question), red when its last turn failed. Read from each terminal's screen — no hooks, no files.
                                                         While on, it replaces the status badges from Agents &gt; Session Monitoring.
                                                     </p>
                                                 </div>
                                                 <button
                                                     data-testid="settings-show-session-status"
-                                                    aria-pressed={settings.showSessionStatus ?? false}
+                                                    aria-pressed={sessionStatusShown(settings)}
                                                     onClick={() => setSettings(prev => ({
                                                         ...prev,
-                                                        showSessionStatus: !(prev.showSessionStatus ?? false)
+                                                        showSessionStatus: !sessionStatusShown(prev)
                                                     }))}
                                                     className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.showSessionStatus ?? false)
+                                                        sessionStatusShown(settings)
                                                             ? 'bg-emerald-600'
                                                             : 'bg-white/20'
                                                     }`}
                                                 >
                                                     <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showSessionStatus ?? false)
+                                                        sessionStatusShown(settings)
                                                             ? 'translate-x-6'
                                                             : 'translate-x-1'
                                                     }`} />
