@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { EventEmitter } from 'events'
+import Module from 'module'
 import { join } from 'path'
 import { BotService, botSessionsIn } from '../../src/main/BotService'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
@@ -7,6 +7,23 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { CronService } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 import type { TerminalSession } from '../../src/shared/types'
+
+type TerminalInput = (event: unknown, id: string, data: string, restoring?: boolean) => void
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+let terminalInput: TerminalInput = () => {}
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+moduleWithLoad._load = function (request, parent, isMain) {
+    if (request === 'node-pty') return {}
+    if (request === 'electron') {
+        const on = (channel: string, listener: TerminalInput) => { if (channel === 'terminal-input') terminalInput = listener }
+        return { ipcMain: { handle: () => {}, on }, BrowserWindow: { getAllWindows: () => [] } }
+    }
+    return realLoad.call(this, request, parent, isMain)
+}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+moduleWithLoad._load = realLoad
 
 function fixture() {
     const root = test.info().outputPath('fake-bots')
@@ -25,7 +42,7 @@ function fixture() {
     const closed: string[] = []
     const notifications: Array<[string, string]> = []
     const state = {
-        exited: false, apiOn: true, flushes: 0, terminal: true, question: false, draft: '', boxDrawn: false,
+        exited: false, apiOn: true, flushes: 0, terminal: true, question: false, draft: '', boxDrawn: false, clipped: false,
         remoteRefusal: null as string | null, beforeWrite: () => {}, afterWrite: () => {}
     }
     class FakeBots extends BotService {
@@ -48,16 +65,29 @@ function fixture() {
             return sent.submitted !== false
         }
     })
-    const box = () => state.draft || state.boxDrawn ? { typed: state.draft } : null
+    const box = () => state.draft || state.boxDrawn ? { typed: state.clipped ? '' : state.draft, clipped: state.clipped } : null
+    class FakeTerminals extends TerminalManager {
+        override hasTerminal(): boolean { return state.terminal }
+    }
+    const terminals = new FakeTerminals()
+    const sendToApp = terminalInput
+    let byPerson = false
+    for (const id of ['original', 'replacement', 'other-session']) {
+        const write = (text: string) => {
+            if (byPerson) return
+            writes.push([id, text])
+            state.afterWrite()
+        }
+        terminals['terminals'].set(id, { write } as never)
+    }
+    const asPerson = (send: () => void) => {
+        byPerson = true
+        send()
+        byPerson = false
+    }
     const service = new ControlApiService({
         store, bots: () => bots, hookStatus: () => null, remoteInputRefusal: () => state.remoteRefusal,
-        terminals: {
-            events: new EventEmitter(), hasTerminal: () => state.terminal,
-            writeInput: (id: string, text: string) => {
-                writes.push([id, text])
-                state.afterWrite()
-            }
-        },
+        terminals,
         mirror: {
             attach: () => {}, hasExited: () => state.exited,
             flush: async () => { if (++state.flushes === 3) state.beforeWrite() },
@@ -102,6 +132,8 @@ function fixture() {
     const effects = () => ({ writes, opened, closed, notifications, runs: records.runs().filter(r => r.id !== last.id) })
     return {
         crons, records, observed, id, last, prompt, session, state, health, run, effects, service,
+        types: (data = 'x', restoring?: boolean, sessionId = session.id) => asPerson(() => sendToApp({}, sessionId, data, restoring)),
+        typesFromPhone: () => asPerson(() => { terminals.writeInput(session.id, 'x') }),
         rebind: () => { workspaces[0].sessions = [lead('keeper', 'replacement')] },
         move: () => { workspaces[0].path = join(root, 'stray') },
         disappear: () => { workspaces[0].sessions = [] },
@@ -303,85 +335,118 @@ test('T756 a controller replacement before an Enter retry stops the retry and re
     expect(h.session.aiControl?.client).toBe('replacement')
 })
 
-const edits: Record<string, (prompt: string) => string> = {
-    'words added at the end': prompt => `${prompt} with edits`,
-    'words added in front': prompt => `do not ${prompt}`,
-    'a letter removed': prompt => prompt.slice(0, -1),
-    'the text replaced': () => 'my own words',
-    'a paste added to the text': prompt => `${prompt} [Pasted text #1 +2 lines]`,
-    'the text replaced by a paste': () => '[Pasted text #1 +2 lines]'
+const claudePrompt = 'line one\nline two\nline three'
+const codexPrompt = 'write alpha\n'.repeat(180).trim()
+const codexFold = (text: string) => `[Pasted Content ${[...text].length} chars]`
+const inBox: Record<string, { prompt?: string; box: string; agent?: string; lostEnter?: boolean }> = {
+    'plain text of the same length': { box: 'stopping' },
+    'a Codex fold one character longer': { agent: 'codex', prompt: codexPrompt, box: codexFold(`${codexPrompt}!`) },
+    'the same Codex fold': { agent: 'codex', prompt: codexPrompt, box: codexFold(codexPrompt) },
+    'the same Claude fold': { agent: 'claude', prompt: claudePrompt, box: '[Pasted text #9 +2 lines]' },
+    'a Claude fold of one line': { agent: 'claude', box: '[Pasted text #42]' },
+    'a Claude fold after a lost Enter': { agent: 'claude', box: '[Pasted text #17]', lostEnter: true }
 }
 
-for (const [name, edit] of Object.entries(edits)) {
-    test(`T756 a person's edit after typing (${name}) is kept and never submitted`, async () => {
-        const h = fixture()
-        const edited = edit(h.prompt)
-        h.state.afterWrite = () => { h.state.draft = h.effects().writes.at(-1)?.[1] === '\r' ? '' : edited }
-        await expect(h.run()).rejects.toMatchObject(typedConflict)
-        expectTypedFailure(h, [h.prompt])
-        expect(h.state.draft).toBe(edited)
+async function runShowing({ prompt = 'continue', box, agent, lostEnter }: (typeof inBox)[string], edit: (h: Fixture) => void) {
+    const h = fixture()
+    if (agent) h.session.cliToolName = agent
+    h.state.boxDrawn = true
+    const updated = h.crons.update(h.id, { prompt })
+    if (!updated.ok) throw new Error(updated.message)
+    const editAfter = lostEnter ? 2 : 1
+    h.state.afterWrite = () => {
+        const count = h.effects().writes.length
+        if (count < editAfter) h.state.draft = prompt
+        else if (count === editAfter) {
+            h.state.draft = box
+            edit(h)
+        } else h.state.draft = ''
+    }
+    const result = await h.run({ expect: { ...h.observed, updatedAt: updated.cron.updatedAt } }).catch(error => error)
+    return { h, result, enters: h.effects().writes.filter(([, text]) => text === '\r').length }
+}
+
+for (const [name, shown] of Object.entries(inBox)) {
+    test(`T756 a person's replacement shown as ${name} is kept and never submitted`, async () => {
+        const { h, result, enters } = await runShowing(shown, h => h.types())
+        expect(result).toMatchObject(typedConflict)
+        expect(enters).toBe(shown.lostEnter ? 1 : 0)
+        expect(h.state.draft).toBe(shown.box)
+        expect(h.effects().runs).toEqual([expect.objectContaining({ status: 'failed' })])
+    })
+
+    test(`T756 without a person's input, a box showing ${name} is submitted`, async () => {
+        const { result, enters } = await runShowing(shown, () => {})
+        expect(result).toMatchObject({ run: { status: 'started' } })
+        expect(enters).toBe(shown.lostEnter ? 2 : 1)
     })
 }
 
-test('T756 text a person cleared after typing is not reported as started', async () => {
+test('T756 a prompt drawn 3.7 seconds late gets its Enter at once', async () => {
     const h = fixture()
     h.state.boxDrawn = true
-    await expect(h.run()).rejects.toMatchObject(typedConflict)
-    expectTypedFailure(h, [h.prompt])
-})
-
-test('T756 an edit after a lost Enter stops the retry', async () => {
-    const h = fixture()
-    const edited = `${h.prompt} with edits`
+    let late: NodeJS.Timeout | undefined
     h.state.afterWrite = () => {
-        h.state.draft = h.prompt
-        h.state.afterWrite = () => { h.state.draft = edited }
-    }
-    await expect(h.run()).rejects.toMatchObject(typedConflict)
-    expectTypedFailure(h, [h.prompt, '\r'])
-    expect(h.state.draft).toBe(edited)
-})
-
-test('T756 a known agent whose box cannot be read after typing gets no Enter', async () => {
-    const h = fixture()
-    h.session.cliToolName = 'claude'
-    h.state.boxDrawn = true
-    h.state.afterWrite = () => { h.state.boxDrawn = false }
-    await expect(h.run()).rejects.toMatchObject(typedConflict)
-    expectTypedFailure(h, [h.prompt])
-})
-
-test('T756 a slow agent that draws the prompt late still gets one Enter', async () => {
-    const h = fixture()
-    h.state.boxDrawn = true
-    h.state.afterWrite = () => {
-        setTimeout(() => { h.state.draft = h.prompt }, 600)
-        h.state.afterWrite = () => { h.state.draft = '' }
+        late = setTimeout(() => { h.state.draft = h.prompt }, 3_700)
+        h.state.afterWrite = () => clearTimeout(late)
     }
     expect(await h.run()).toMatchObject({ run: { status: 'started' } })
     expect(h.effects().writes).toEqual([[h.session.id, h.prompt], [h.session.id, '\r']])
 })
 
-const multiline = 'first line\nsecond 줄입니다\nthird line'
-const drawings: Record<string, { prompt: string; box: string; agent?: string }> = {
-    'wrapped inside a word': { prompt: 'continue the 작업입니다', box: 'conti nue the 작업 입니다' },
-    'folded by Claude': { prompt: multiline, box: '[Pasted text #3 +2 lines]' },
-    'one long line folded by Claude': { prompt: 'word '.repeat(300).trim(), box: '[Pasted text #1]' },
-    'folded by Codex': { prompt: multiline, box: `[Pasted Content ${[...multiline].length} chars]`, agent: 'codex' }
+test('T756 a prompt taller than the screen gets its Enter', async () => {
+    const h = fixture()
+    h.session.cliToolName = 'claude'
+    h.state.boxDrawn = true
+    h.state.afterWrite = () => { h.state.clipped = h.effects().writes.length === 1 }
+    expect(await h.run()).toMatchObject({ run: { status: 'started' } })
+    expect(h.effects().writes).toEqual([[h.session.id, h.prompt], [h.session.id, '\r']])
+})
+
+const notAPerson: Record<string, (h: Fixture) => void> = {
+    'a restored command': h => h.types('claude --resume 1\n', true),
+    'input to another session': h => h.types('x', false, 'other-session'),
+    'focus reports': h => h.types('\x1b[O\x1b[I'),
+    'a mouse report': h => h.types('\x1b[<35;10;4M'),
+    'a cursor position reply': h => h.types('\x1b[12;40R'),
+    'a device attributes reply': h => h.types('\x1b[?1;2c'),
+    'a colour reply': h => h.types('\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\')
 }
 
-for (const [name, { prompt, box, agent }] of Object.entries(drawings)) {
-    test(`T756 an untouched prompt ${name} is submitted once`, async () => {
-        const h = fixture()
-        if (agent) h.session.cliToolName = agent
-        h.state.boxDrawn = true
-        const edited = h.crons.update(h.id, { prompt })
-        if (!edited.ok) throw new Error(edited.message)
-        h.state.afterWrite = () => { h.state.draft = h.effects().writes.length === 1 ? box : '' }
-        expect(await h.run({ expect: { ...h.observed, updatedAt: edited.cron.updatedAt } })).toMatchObject({ run: { status: 'started' } })
-        expect(h.effects().writes.map(([, text]) => text).slice(1)).toEqual(['\r'])
+for (const [name, send] of Object.entries(notAPerson)) {
+    test(`T756 ${name} after typing does not stop Enter`, async () => {
+        const { result, enters } = await runShowing({ box: 'continue' }, send)
+        expect(result).toMatchObject({ run: { status: 'started' } })
+        expect(enters).toBe(1)
     })
 }
+
+for (const [name, data] of Object.entries({ 'a paste': '\x1b[200~mine\x1b[201~', 'a deletion': '\x7f', 'a key with a focus report': '\x1b[Ix' })) {
+    test(`T756 ${name} after typing stops Enter`, async () => {
+        const { result, enters } = await runShowing({ box: 'continue' }, h => h.types(data))
+        expect(result).toMatchObject(typedConflict)
+        expect(enters).toBe(0)
+    })
+}
+
+test('T756 input from the phone after typing stops Enter', async () => {
+    const { result, enters } = await runShowing({ box: 'mine' }, h => h.typesFromPhone())
+    expect(result).toMatchObject(typedConflict)
+    expect(enters).toBe(0)
+})
+
+test('T756 input before the prompt was typed does not stop Enter', async () => {
+    const h = fixture()
+    h.types()
+    expect(await h.run()).toMatchObject({ run: { status: 'started' } })
+})
+
+test('T756 a person typing does not stop a run without expect', async () => {
+    const h = fixture()
+    h.state.afterWrite = () => h.types()
+    expect(await h.run({}, 'job')).toMatchObject({ run: { status: 'started' } })
+    expect(h.effects().writes).toEqual([[h.session.id, h.prompt], [h.session.id, '\r']])
+})
 
 test('T756 input guards and the job lock survive refusals', async () => {
     const h = fixture()

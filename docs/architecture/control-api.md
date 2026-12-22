@@ -532,18 +532,17 @@ on that bot's live, AI-controlled `lead` in its home workspace. The server check
 and control pair on receipt, before typing and before each Enter attempt. A mismatch or overlapping run
 returns `409 cron_changed`. The server never opens a replacement session.
 
-Before each Enter the input box must also hold the server's prompt and nothing else. If a person edited, cleared
-or replaced it, the run is refused and their draft stays. A box still drawing the prompt gets up to 3 seconds. A
-prompt folded by the agent counts when the box is only that fold and its size matches (Claude Code
-`[Pasted text #1 +2 lines]`, Codex `[Pasted Content 1200 chars]`). Three limits: a change of spaces or line breaks
-alone is not seen, nor is a key the agent has not drawn yet, and an agent whose input box the app cannot read is
-not checked. Claude, Codex and OpenCode count as readable, so no box on their screen is a refusal.
+The run is also refused if a person typed into the session after the server wrote the prompt: before each Enter
+the server checks the last input that reached the session through this app (its terminal, its Chat or the phone).
+It does not read the input box, so a slow or cut-off drawing does not matter. Focus, mouse and query replies the
+terminal sends by itself are not typing. Input that does not pass through this app is not seen: a keyboard
+attached to the tmux session on a remote host, or another Mac showing the same session.
 
 - Before the first text write, a mismatch leaves no input, run or notification. The error omits `typed`.
 - After the text write, a refusal returns `409` with `error.code: "cron_changed"` and `error.typed: true`.
   The server records a `failed` run and sends a notification that the prompt was left in the input box
   without submission. It sends no further keys. The box may hold a person's edit, or nothing if they cleared
-  it. A person should check and clear the draft before the client observes the job and session again. Deleting
+  or sent it. A person should check and clear the draft before the client observes the job and session again. Deleting
   the job still removes its run history.
 
 Omitting `expect` keeps ordinary Run now behavior, including running a paused job. Scheduled runs are

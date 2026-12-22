@@ -39,6 +39,8 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
 type InputSource = 'direct' | 'startup' | 'control'
+/** xterm sends these through onData like keys: focus (Claude Code turns ?1004 on), mouse, and replies to the program's queries. */
+const TERMINAL_REPORTS = /^(?:\x1b\[(?:[IO]|<[\d;]+[Mm]|M[\s\S]{3}|[?>]?[\d;]*[cnRt]|\??[\d;]*\$y|\?\d+u)|\x1b[P\]][^\x07\x1b]*(?:\x07|\x1b\\))+$/
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -269,6 +271,8 @@ export class TerminalManager {
      * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
      */
     private cancelledStarts = new Set<string>()
+    /** performance.now() of the last input to each session that the Control API did not write. */
+    private personTypedAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
@@ -916,6 +920,7 @@ export class TerminalManager {
             // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
             return false
         }
+        if (source !== 'control' && !TERMINAL_REPORTS.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
 
         if (this.cliTracker) {
@@ -932,6 +937,10 @@ export class TerminalManager {
 
         ptyProcess.write(data)
         return true
+    }
+
+    personTypedSince(id: string, at: number): boolean {
+        return (this.personTypedAt.get(id) ?? -Infinity) >= at
     }
 
     killTerminal(id: string): void {
@@ -967,6 +976,7 @@ export class TerminalManager {
         this.attachOnlyPtys.delete(id)
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
+        this.personTypedAt.delete(id)
         this.endedWithHost.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)

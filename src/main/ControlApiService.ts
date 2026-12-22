@@ -1453,9 +1453,11 @@ export class ControlApiService {
         agent?: string
     ): Promise<boolean> {
         let written = false
+        let typedAt: number | undefined
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
             input.checkCronTarget?.()
+            if (input.checkCronTarget && typedAt !== undefined && this.deps.terminals.personTypedSince(sessionId, typedAt)) throw new CronChangedError()
             if (released()) {
                 this.requireSession(sessionId)
                 throw stoppedByRelease(written)
@@ -1530,7 +1532,6 @@ export class ControlApiService {
             } else if (input.botPreamble && submit && input.otherwise !== undefined) {
                 text = input.otherwise
             }
-            let typed = false
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
@@ -1538,25 +1539,24 @@ export class ControlApiService {
                     await refreshBeforeWrite()
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
+                    const writingAt = performance.now()
                     write(this.encodeText(sessionId, text))
-                    typed = true
+                    typedAt = writingAt
                 }
                 const pressEnter = async (): Promise<void> => {
                     if (text.length === 0) await refreshBeforeWrite()
                     else if (input.requireForeground) await checkBot()
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
-                    if (input.checkCronTarget && !this.boxHoldsOnly(sessionId, text, agent)) throw new CronChangedError()
                     write('\r')
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
-                    if (input.checkCronTarget) await this.waitForBoxToHoldOnly(sessionId, text, agent)
                     await pressEnter()
                     if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
                 }
             } catch (error) {
-                if (typed && input.checkCronTarget &&
+                if (typedAt !== undefined && input.checkCronTarget &&
                     (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
                     throw new CronChangedError(true)
                 }
@@ -1611,24 +1611,6 @@ export class ControlApiService {
         if (agent === 'opencode') return this.deps.mirror.opencodeInput(sessionId)
         if (agent === 'codex') return this.deps.mirror.codexInput(sessionId)
         return this.deps.mirror.inputBox(sessionId)
-    }
-
-    /** False too when an agent whose box this app reads shows none. An agent with no readable box cannot be checked. */
-    private boxHoldsOnly(sessionId: string, text: string, agent?: string): boolean {
-        const box = this.promptBox(sessionId, agent)
-        if (box) return !box.clipped && drawsOnly(box.typed, text)
-        const tool = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
-        return !AGENTS_WITH_READABLE_BOX.has(tool ?? '')
-    }
-
-    /** A busy agent draws typed text late, so a mismatch counts only once it lasts. */
-    private async waitForBoxToHoldOnly(sessionId: string, text: string, agent?: string): Promise<void> {
-        const deadline = Date.now() + SUBMIT_CONFIRM_MS
-        for (;;) {
-            await this.deps.mirror.flush(sessionId)
-            if (this.boxHoldsOnly(sessionId, text, agent) || Date.now() >= deadline) return
-            await sleep(SUBMIT_GONE_POLL_MS)
-        }
     }
 
     private async pastePlaceholders(sessionId: string, agent?: string): Promise<number> {
@@ -3460,26 +3442,6 @@ const PASTE_PLACEHOLDER = /\[Pasted text #\d+[^\]]*\]/g
 
 function countPastePlaceholders(typed: string): number {
     return typed.match(PASTE_PLACEHOLDER)?.length ?? 0
-}
-
-const AGENTS_WITH_READABLE_BOX = new Set(['claude', 'codex', 'opencode'])
-
-/** The box wraps inside words and drops the spaces it breaks at, so spacing cannot be compared. */
-const UNCOMPARABLE = /[\s\p{Cc}\p{Cf}\p{Variation_Selector}]/gu
-
-/** A long prompt folded by Claude Code 2.1.355 or Codex 0.178.0, its spaces removed. */
-const FOLDED_PROMPT = /^\[(?:Pastedtext#\d+(?:\+(?<newlines>\d+)lines?)?|PastedContent(?<chars>\d+)chars)\]$/
-
-/** Whether `typed`, read from an input box, is `text` and nothing else. */
-function drawsOnly(typed: string, text: string): boolean {
-    const comparable = (value: string): string => value.normalize('NFC').replace(UNCOMPARABLE, '')
-    const drawn = comparable(typed)
-    if (drawn === comparable(text)) return true
-    const fold = FOLDED_PROMPT.exec(drawn)?.groups
-    if (!fold) return false
-    const pasted = text.replace(/\r\n?/g, '\n')
-    if (fold.chars !== undefined) return Number(fold.chars) === [...pasted].length
-    return Number(fold.newlines ?? 0) === pasted.split('\n').length - 1
 }
 
 function submitDelay(length: number): number {

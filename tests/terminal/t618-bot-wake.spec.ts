@@ -139,7 +139,7 @@ test.describe('T618 bot wake', () => {
         expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).length).toBe(1)
         expect(sessionsIn(c.userDataDir).length).toBe(sessionCount)
 
-        // 3b. run with `expect` (T756): the prompt drawn in the agent's real box is recognised and submitted once
+        // 3b. run with `expect` (T756): typed into the agent's real box and submitted once
         const cron = (await api('GET', `/v1/crons/${job.json.cron.id}`)).json.cron
         const lead = (await api('GET', `/v1/sessions/${sessionId}`)).json
         const conditional = await api('POST', `/v1/crons/${cron.id}/run`, {
