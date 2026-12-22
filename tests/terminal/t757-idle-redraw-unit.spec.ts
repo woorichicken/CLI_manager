@@ -154,3 +154,51 @@ test('T757 restoring, resizing or clearing a screen does not turn the next invis
     mirror.clear('s')
     await expectIdle()
 })
+
+const SAME_LINE = 'still building\r\n'
+const PRINT_EVERY_MS = 600
+
+test('T757 a shell printing the same line stays busy after the screen text stops changing, until it stops', async () => {
+    const { mirror, api, output } = harness
+    await output(SAME_LINE.repeat(size.rows))
+    const settled = mirror.screen('s')
+    const beyondFullScrollback = 2100
+    for (const lines of [1, 1, 1, 1, 1, beyondFullScrollback, 1, 1, 1, 1]) {
+        now += PRINT_EVERY_MS
+        await output(SAME_LINE.repeat(lines))
+        expect(mirror.screen('s')).toEqual(settled)
+        now += PRINT_EVERY_MS - 1
+        expect(api.getSession('s').state).toBe('busy')
+    }
+    now += quietMs
+    expect(api.getSession('s').state).toBe('idle')
+})
+
+test('T757 /wait does not return while a shell keeps printing the same line, and returns once it stops', async () => {
+    const { api, output } = harness
+    const clock = setInterval(() => { now = realNow() }, 5)
+    await output(SAME_LINE.repeat(size.rows))
+    const printer = setInterval(() => { void output(SAME_LINE) }, 100)
+    try {
+        expect((await api.waitForIdle('s', { quietMs: 400, timeoutMs: 1500 })).timedOut).toBe(true)
+        clearInterval(printer)
+        expect((await api.waitForIdle('s', { quietMs: 400, timeoutMs: 5000 })).timedOut).toBe(false)
+    } finally {
+        clearInterval(printer)
+        clearInterval(clock)
+    }
+})
+
+test('T757 a full repaint longer than the screen and an alternate screen round trip stay idle', async () => {
+    const { mirror, api, output } = harness
+    const transcript = '\x1b[2J\x1b[3J\x1b[H' + Array.from({ length: size.rows * 3 }, (_, row) => `row ${row}`).join('\r\n')
+    await output(transcript)
+    const original = mirror.screen('s')
+    now += quietMs
+    for (const data of [transcript, transcript, '\x1b[?1049h\x1b[?1049l']) {
+        await output(data)
+        expect(mirror.screen('s')).toEqual(original)
+        expect(api.getSession('s').state).toBe('idle')
+        now += quietMs
+    }
+})

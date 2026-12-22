@@ -104,6 +104,9 @@ const CODEX_MENU_FOOTER = /^\s*enter (?:select|default)\b.*\besc back\s*$/i
 /** Parsing normally finishes in milliseconds; this only guards against a disposed mirror. */
 const FLUSH_TIMEOUT_MS = 1000
 
+/** Erase in Display (CSI Ps J) with Ps = 2 clears the whole screen. */
+const ERASE_SCREEN_PARAM = 2
+
 /** Erase in Display (CSI Ps J) with Ps = 3 deletes the scrollback, not just the screen. */
 const ERASE_SCROLLBACK_PARAM = 3
 
@@ -131,6 +134,9 @@ interface Mirror {
     lastOutputAt: number
     lastScreenChangeAt: number
     screenText: string
+    /** Since the last screen read: rows moved up by new output, and a full clear or buffer switch, which moves rows too. */
+    rowsScrolled: boolean
+    screenReplaced: boolean
     parsedCount: number
     /** how many output chunks arrived: two in the same millisecond still differ (lastOutputAt does not) */
     outputCount: number
@@ -214,7 +220,7 @@ export class TerminalMirror {
             mirror.outputCount++
             mirror.term.write(data, () => {
                 if (this.mirrors.get(id) !== mirror) return
-                if (this.refreshScreenText(id, mirror)) mirror.lastScreenChangeAt = this.now()
+                if (this.refreshScreen(id, mirror)) mirror.lastScreenChangeAt = this.now()
                 mirror.parsedCount++
                 this.notifyParsed(id)
             })
@@ -244,10 +250,12 @@ export class TerminalMirror {
         const eraseStats = new EraseStatsWindow()
         const mirror: Mirror = {
             term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0,
-            lastScreenChangeAt: 0, screenText: '', exited: false,
+            lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, screenReplaced: false, exited: false,
             partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false
         }
-        term.onResize(() => this.refreshScreenText(id, mirror))
+        term.onResize(() => this.refreshScreen(id, mirror))
+        term.onScroll(() => { mirror.rowsScrolled = true })
+        term.buffer.onBufferChange(() => { mirror.screenReplaced = true })
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
         term.parser.registerCsiHandler({ final: 'A' }, (params) => {
@@ -265,6 +273,7 @@ export class TerminalMirror {
         term.parser.registerCsiHandler({ final: 'J' }, (params) => {
             const param = csiParam(params)
             if (!mirror.seeding) eraseStats.recordEd(param, mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            if (param === ERASE_SCREEN_PARAM) mirror.screenReplaced = true
             if (param === ERASE_SCROLLBACK_PARAM) this.onScrollbackErased?.(id)
             return false
         })
@@ -305,7 +314,7 @@ export class TerminalMirror {
                 // input box); writing the marker there would overwrite it.
                 // A full clear (with scrollOnEraseInDisplay) moves everything into scrollback.
                 mirror.term.write(cursorBelowContent(mirror.term) + marker + '\x1b[2J\x1b[H', () => {
-                    this.refreshScreenText(id, mirror)
+                    this.refreshScreen(id, mirror)
                     mirror.seeding = false
                     mirror.eraseStats.reset()
                     resolve()
@@ -331,7 +340,7 @@ export class TerminalMirror {
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
-                this.refreshScreenText(id, mirror)
+                this.refreshScreen(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
                 resolve()
@@ -372,7 +381,7 @@ export class TerminalMirror {
         const mirror = this.mirrors.get(id)
         if (!mirror) return
         mirror.term.clear()
-        this.refreshScreenText(id, mirror)
+        this.refreshScreen(id, mirror)
     }
 
     /** True when output printed before the mirror was attached is missing from it. */
@@ -402,11 +411,15 @@ export class TerminalMirror {
         return mirror.lastScreenChangeAt
     }
 
-    private refreshScreenText(id: string, mirror: Mirror): boolean {
+    /** True when output changed the screen: its text, or identical rows printed below the last one. A repaint is neither. */
+    private refreshScreen(id: string, mirror: Mirror): boolean {
         const text = this.screen(id).join('\n')
-        if (text === mirror.screenText) return false
+        const printedRows = mirror.rowsScrolled && !mirror.screenReplaced
+        const changed = printedRows || text !== mirror.screenText
         mirror.screenText = text
-        return true
+        mirror.rowsScrolled = false
+        mirror.screenReplaced = false
+        return changed
     }
 
     /** Output chunks so far — a change test that two chunks in one millisecond do not fool. */
