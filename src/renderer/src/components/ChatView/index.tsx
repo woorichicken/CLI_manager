@@ -212,6 +212,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         for (const turn of sourceSnapshot.turns) if (turn.role === 'assistant') numbers.set(turn, numbers.size + 1)
         return numbers
     }, [sourceSnapshot])
+    /** each turn's place in the whole file: what is folded away above a turn does not make it another row */
+    const turnPlaces = useMemo(() => {
+        const first = sourceSnapshot ? sourceSnapshot.totalTurns - sourceSnapshot.turns.length : 0
+        return new Map(sourceSnapshot?.turns.map((turn, index) => [turn, first + index] as const))
+    }, [sourceSnapshot])
     const scroller = useRef<HTMLDivElement>(null)
     const column = useRef<HTMLDivElement>(null)
     const composer = useRef<ComposerHandle>(null)
@@ -994,7 +999,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1274,7 +1279,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1305,7 +1310,7 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
                 const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
                 return (
                 <ChatTurn
-                    key={`${snapshot.totalTurns - snapshot.turns.length + index}-${turn.ts ?? ''}`}
+                    key={`${places.get(turn)}-${turn.ts ?? ''}`}
                     turn={turn}
                     index={index}
                     last={index === snapshot.turns.length - 1}

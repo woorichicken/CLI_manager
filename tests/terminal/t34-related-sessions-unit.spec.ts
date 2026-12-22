@@ -3,7 +3,9 @@ import { SessionRelations, SESSION_RELATIONS_KEY, RelationStore } from '../../sr
 import { lastMeaningfulLine, recapOf, screenSummary } from '../../src/main/screenLines'
 import {
     addableSessions,
-    isTalkSession
+    isTalkSession,
+    threadOriginsOf,
+    unlistedSessionIds
 } from '../../src/renderer/src/utils/relatedSessions'
 import type { SessionRelation, TerminalSession, Workspace } from '../../src/shared/types'
 
@@ -192,6 +194,23 @@ test.describe('SessionRelations.inherit (main)', () => {
         expect(pairs.map(r => `${r.from}>${r.to}:${r.kind}@${r.at}`).sort()).toEqual(
             ['heir>down:opened@20', 'heir>side:manual@30', 'up>heir:opened@10'].sort()
         )
+    })
+
+    test('a closing thread hands its place on, not its being a thread; a closing parent keeps its threads', () => {
+        const workspaces: Workspace[] = [{ id: 'w', name: 'w', path: '/', createdAt: 0, sessions: ['lead', 'heir', 'thread', 'lead2'].map((id) => session(id)) }]
+        const anchor = { turnTs: '2026-12-01T00:00:00.000Z' }
+        const relations = new SessionRelations(new MemoryStore())
+        relations.recordOpened('lead', 'old', 10, anchor)
+        relations.recordOpened('lead2', 'thread', 20, anchor)
+
+        expect(relations.inherit('old', 'heir')).toBe(1)
+        expect(relations.list().find((r) => r.to === 'heir')).toEqual({ from: 'lead', to: 'heir', kind: 'opened', at: 10, fromReplyThread: true })
+        expect([...unlistedSessionIds(relations.list(), workspaces)].filter((id) => id !== 'old'), 'the heir stays in the lists').toEqual(['thread'])
+        expect(threadOriginsOf(relations.list(), workspaces).has('heir'), 'its own conversation stays whole').toBe(false)
+
+        expect(relations.inherit('lead2', 'lead')).toBe(1)
+        relations.forget('lead2', { bridge: false })
+        expect(threadOriginsOf(relations.list(), workspaces).get('thread')).toEqual({ parentId: 'lead', parentName: 'lead', forkedAt: 20 })
     })
 
     test('skips the pair with the heir, a partner the heir already has a record with (removed ones too), and hidden pairs', () => {

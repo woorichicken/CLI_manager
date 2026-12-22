@@ -3,12 +3,14 @@ import { turnSegments } from './workBlocks'
 
 /**
  * Native forks copy their parent's turns with the original timestamps, including replies after the
- * anchor. Show only turns written since the relation opened. Undated or invalid times stay hidden:
- * their origin is unknown, so showing them could repeat inherited parent content in the thread.
+ * anchor. Show only turns written since the relation opened. The copy is the front of the file, so a turn
+ * without a readable time is hidden only when a copied one follows it; otherwise it may be the thread's own.
  */
 export function turnsAfterFork(turns: ConversationTurn[], forkedAt: number): ConversationTurn[] {
     if (!Number.isFinite(forkedAt)) return []
-    return turns.filter((turn) => turn.ts !== null && Date.parse(turn.ts) >= forkedAt)
+    const times = turns.map((turn) => (turn.ts === null ? NaN : Date.parse(turn.ts)))
+    const lastCopied = times.findLastIndex((time) => time < forkedAt)
+    return turns.filter((_, index) => times[index] >= forkedAt || (Number.isNaN(times[index]) && index > lastCopied))
 }
 
 /**

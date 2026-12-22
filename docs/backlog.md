@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **앱이 넣은 재개 명령도 `personTypedSince` 의 시각을 바꾼다** (2026-12-22 #462 병합 검수, 6db7221b) — `src/main/TerminalManager.ts` `writeInput` 은 출처가 `control` 일 때만 `personTypedAt` 을 그대로 둬서, `startup`(앱이 스스로 친 시작·재개 명령)도 사람이 친 것으로 남는다. 지금은 영향이 없다 — 이 시각을 읽는 조건부 Autocron 은 원격 터미널이면 앞 프로그램 확인(`foregroundBotProcess` 가 null)에서 먼저 거절한다. 트리거: 이 시각을 읽는 곳이 늘거나 조건부 Autocron 이 원격 세션을 받을 때. 방향: `startup` 도 뺀다.
 - `src/main/TerminalManager.ts`의 `foregroundBotProcess`는 웹훅에서 `other-bot` 앞에 뜬 Claude·Codex도 허용한다. npx·셸 함수·실행 스크립트로 시작한 정상 봇을 구별할 수 있을 때 웹훅의 명령 일치 검사를 강화한다.
 - **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
 - **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
@@ -35,11 +36,20 @@ Any session may append to `## Open` without running a curation skill.
 - 꺼낼 때 — `feat/fb-1222-notify` 는 827985fc 와 `ControlApiService.ts`·`index.ts` 가 충돌한다. 시험 번호가 그사이 쓰였는지 먼저 본다.
 - 트리거 — 같은 제보가 다시 오거나 사람이 번호를 짚을 때. 폰 줄은 폰에서 스레드를 여는 것을 다시 만질 때.
 
-### T296 「review ②」 시험이 두 번에 한 번 멈춘다 — 스레드 칸이 뜨기 전에 개수를 셈 (2026-12-22 fb-1222 회귀에서 발견)
+### 스레드를 세션으로 연 Chat — 검수가 남긴 것 (2026-12-22 #464 검수, report-b)
 
-- 관찰 — `t296-fb1204-thread-memo.spec.ts` 의 `if (await panel.count() === 0)` 가 칸이 다시 뜨기 직전에 0 을 읽으면, 이미 칸에 가려진 칩을 30초 동안 누르려다 실패한다(`chat-scroll … intercepts pointer events`). 1.58.0 빌드 8회 중 3회, `feat/fb-1222-decided` 9회 중 4회 실패(같은 오류) — 제품이 아니라 시험의 경쟁이다.
-- 근거 — `CLIMANAGER_TEST_APP_ROOT=<1.58.0 체크아웃> playwright test tests/terminal/t296 -g "review ②"` 를 여러 번 돌리면 나온다.
-- 트리거 — T296 을 고치거나 릴리즈 전 회귀가 이 시험에서 또 멈출 때. 방향: 칸이 뜨기를 짧게 기다린 뒤 없을 때만 칩을 누른다.
+- 스레드의 터미널에서 `/resume` 으로 다른 대화를 열거나 다른 에이전트를 띄워도 예전 갈라진 시각을 적용한다 — 그 시각보다 오래된 턴이 접힌 채 시작한다. 「Show what came before」 한 번이면 다 보인다. `threadOriginsOf` 는 관계만 보고 대화 id 를 안 본다.
+- 앞 대화를 펼치는 순간 새 글이 같은 렌더에 들어오면 그 글 높이만큼 읽던 줄이 밀린다 — `ChatView/index.tsx` `keepPlace` 가 열의 끝에서 잰다. 수식으로만 확인했고 앱에서 재현하지는 않았다.
+- 관계를 기록한 뒤 CLI 가 부모 대화를 복사하기 전에 부모가 답하면, 그 답은 갈라진 뒤 시각이라 스레드의 말로 보인다(`ControlApiService.ts` `openFork`). 시각을 만들어 확인했고 실제 CLI 에서 재지 않았다.
+- 근거 — `~/briefs/feature-review-1222/report-b.md`(june).
+- 트리거 — 스레드에서 `/resume` 을 쓴 사람이 대화가 짧다고 하거나, 스레드에 그 스레드 것이 아닌 답이 보일 때. 방향: 관계에 갈라진 때의 대화 id 를 같이 적고, 지금 대화가 다르면 접지 않는다.
+
+### Browser 주소 칸 — 키보드로 Clear history 에 못 가고, 한글 조합 중 Enter 가 바로 제출된다 (2026-12-22 #465 검수)
+
+- 관찰 1 — 주소 칸에서 Tab 을 누르면 추천 목록이 닫히고 포커스가 body 로 간다. 목록 맨 아래 「Clear history」는 마우스로만 누를 수 있다(`components/Browser/BrowserPage.tsx` 주소 칸 `onBlur` 가 목록을 닫음, #465).
+- 관찰 2 — 한글을 조합하는 중에 Enter 를 누르면 조합이 끝나기를 기다리지 않고 주소가 제출된다. main 에도 있다. Chromium 에 CDP 로 조합을 넣어 확인했고, 실제 입력기로는 아직 안 눌러 봤다.
+- 근거 — june `~/briefs/feature-review-1222/report-a.md`.
+- 트리거 — 주소 칸을 다시 만지거나, 주소 칸에 한글을 치다 엉뚱한 곳으로 간다는 제보가 올 때. 방향: 목록 안으로 가는 포커스에서는 닫지 않기 · 폼 제출 전에 `isComposing` 확인(먼저 실제 입력기로 재현).
 
 ### 시험 번호(T번호)가 겹쳐도 아무것도 막지 않는다 (2026-12-22 #453 머지 중 발견)
 

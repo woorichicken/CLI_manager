@@ -60,6 +60,16 @@ test('T127 thread panel: unknown or invalid timestamps stay hidden; no new turns
     expect(turnsAfterFork([turn('2026-11-14T10:01:00.000Z')], Number.NaN)).toEqual([])
 })
 
+test('T127 thread panel: a turn with no time is shown unless a copied one follows it', () => {
+    const turn = (text: string, ts: string | null): ConversationTurn => ({ role: 'assistant', ts, parts: [{ kind: 'text', text }] })
+    const turns = [
+        turn('copied, undated', null), turn('copied', '2026-11-14T10:00:59.999Z'),
+        turn('unknown', null), turn('own', '2026-11-14T10:01:00.000Z'), turn('own, undated', 'not-a-time')
+    ]
+    expect(turnsAfterFork(turns, FORKED_AT).map(textOf)).toEqual(['unknown', 'own', 'own, undated'])
+    expect(turnsAfterFork([turn('only', null)], FORKED_AT).map(textOf), 'nothing says it was copied').toEqual(['only'])
+})
+
 test('T127 thread panel: the fork boundary is inclusive and later timestamps preserve their source order', () => {
     const turns: ConversationTurn[] = [
         { role: 'user', ts: '2026-11-14T10:01:00.000Z', parts: [] },

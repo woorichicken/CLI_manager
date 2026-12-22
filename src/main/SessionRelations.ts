@@ -239,7 +239,8 @@ export class SessionRelations {
 
     /**
      * `from` is closing and `to` takes its place: every shown pair `from` is in is copied to `to`
-     * with the same kind, direction and time. Skipped: the pair with `to` itself, and any partner
+     * with the same kind, direction and time. Being a reply thread is not handed on: `to` has a conversation of its
+     * own, so a pair above it goes without its anchor, as a bridge's does. Skipped: the pair with `to` itself, and any partner
      * `to` already has a record with (a pair the user removed stays removed). Returns how many were added.
      */
     inherit(from: string, to: string): number {
@@ -252,7 +253,12 @@ export class SessionRelations {
             if (other === to) continue
             if (all.some((x) => samePair(x, to, other)) || added.some((x) => samePair(x, to, other))) continue
             const own = withoutStandIn(r)
-            added.push(r.from === from ? { ...own, from: to } : { ...own, to })
+            if (r.from === from) {
+                added.push({ ...own, from: to })
+                continue
+            }
+            const { anchor, ...moved } = own
+            added.push({ ...moved, to, ...(anchor ? { fromReplyThread: true as const } : {}) })
         }
         if (added.length > 0) this.save([...all, ...added])
         return added.length
