@@ -62,6 +62,12 @@ setInterval(() => {}, 1000)
         await ctx.page.waitForTimeout(1500)
         expect.soft(saved(), 'after an interactive claude ran under Codex').toMatchObject({ cliSessionId: CODEX_ID, cliToolName: 'codex' })
 
+        await ctx.page.getByTestId('view-toggle-chat').click()
+        await ctx.page.waitForTimeout(2500)
+        if (process.env.T832_SHOTS) await ctx.page.screenshot({ path: path.join(process.env.T832_SHOTS, `35fde12b-chat-${process.env.T832_LABEL ?? 'after'}.png`) })
+        await expect.soft(ctx.page.locator('.chat-scroll:visible')).toContainText('T832 hello codex')
+        await ctx.page.getByTestId('view-toggle-terminal').click()
+
         // Codex ends and the person starts Claude in the same shell: that one is the terminal's.
         await writeToTerminal(ctx.page, 's-codex', '\x03')
         await writeToTerminal(ctx.page, 's-codex', 'sleep 300 & echo T832-OWN=$!\r')

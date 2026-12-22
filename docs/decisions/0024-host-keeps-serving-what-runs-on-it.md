@@ -3,7 +3,7 @@ description: When changing where a session another Mac opened on this Mac runs (
 authority: Rationale for running a remote session in the host's own terminal daemon — so both Macs' apps hold the same pty — and for letting the phone try the Macs in an order set in Settings
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-18
+last-reviewed: 2026-12-22
 ---
 
 # 0024. A remote session lives in the host's terminal daemon; the phone tries Macs in order
@@ -119,8 +119,10 @@ own app opened** (no `meta.from`):
   applied to the session itself. Closing it on the other Mac (or quitting there) lets go of it; it runs on here. The
   daemon refuses these and writes one line in `daemon.log`; a refused resize is answered with the size the pty has, never
   with an `exit` (which would read as the session ending).
-- **This Mac's view keeps its size:** the other Mac's view of such a session does not resize it — that Mac's xterm can
-  differ from the pty, as this Mac's view does while another Mac watches its own session (Not known yet, first bullet).
+- **This Mac's view keeps its size:** the other Mac's view of such a session does not resize it. Since fb-1222
+  (5653fe95) that view draws the pty's own grid — a smaller window shrinks the text, a larger one leaves room and says
+  «Sized by its own Mac» — and hears a new size at once (`size` to watching Macs; a host daemon before that release
+  tells it only at the next attach). Fitted to its own window it folded the lines and drew repaints on the wrong rows (T834).
 - An ended own pty heard only by the other Mac stays this Mac's tombstone (its last screen for this app's next run).
 
 ### When a remote session does not start (2026-12-11)
@@ -187,8 +189,6 @@ When the MacBook is off or its CLI Manager is closed, the phone moves to the nex
 
 ## Not known yet
 
-- How a host's own session reads on the other Mac when the two windows differ in size: the pty keeps the host's size and
-  the viewer's xterm is not fitted to it (slice 3b). Not measured with a real Claude.
 - How the size handover feels with a real Claude when the MacBook sleeps. While the MacBook watches, the Mini's view keeps
   the MacBook's size (its own resize waits) — its xterm can differ from the pty until the MacBook leaves.
 - A real ssh to the mini (the tests run the bridge through `sh -c` on one Mac), and the keychain premise for Claude there.

@@ -77,7 +77,7 @@ test('T834 another Mac\'s session keeps its lines whole in a narrower and a wide
         const wholeRows = async (): Promise<number> =>
             (await termText(mac.page, 'mini-seed')).split('\n').filter((l) => /^│ row \d+ .*end ?\d+ │$/.test(l.trimEnd())).length
         const insideTheView = (): Promise<boolean> => mac.page.evaluate(() => {
-            const screen = [...document.querySelectorAll<HTMLElement>('.xterm-screen')].find((e) => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0)!
+            const screen = Array.from(document.querySelectorAll<HTMLElement>('.xterm-screen')).find((e) => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0)!
             const holder = screen.closest('.xterm')!.parentElement!
             const s = screen.getBoundingClientRect(), h = holder.getBoundingClientRect()
             return s.right <= h.right + 1 && s.bottom <= h.bottom + 1

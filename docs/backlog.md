@@ -15,12 +15,6 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
-### Chat 이 터미널 대화가 아닌 백그라운드 `claude -p` 대화에 붙음 — `conversation_not_found` (2026-12-22 세션 143b6506 보고)
-
-- 관찰 — 앱 1.56.0. Codex 터미널 세션(143b6506)은 살아 있었는데, Chat 이 그 세션 안에서 돈 백그라운드 Opus 검토 실행(`claude -p --no-session-persistence`)의 대화 id `b6f0e8b8` 에 연결돼 `conversation_not_found` 가 났다. 그 id 는 세션이 남긴 `hunt/review-integration.json` 의 값과 같다. 원래 Codex 대화 `01a29b74` 로 다시 잇자 `clim current` 일치 · 12턴 조회가 됐다.
-- 근거 — 세션 보고(`~/Downloads/_batches/model-optimize-1222/reports/tl-model-optimize.md`, 같은 배치 `hunt/review-integration.json`). 연결이 바뀐 앱 내부 경로는 **미확인**이다. 앱 코드는 고치지 않았다.
-- 트리거 — 같은 증상이 한 번 더 보이거나, 한 터미널 세션 안에서 `claude -p` 를 자식으로 돌리는 흐름(검토·탐색 워커)이 늘 때. 방향: 대화 감지가 세션 루트 에이전트 말고 자식 `claude -p` 의 대화 파일·id 도 집는지 보고, `--no-session-persistence` 처럼 남지 않는 대화는 후보에서 뺀다.
-
 ### 다른 맥 목록 교환 — 토큰을 가진 누구나 남의 맥 줄을 밀어 넣을 수 있다 (2026-12-22 결정 0030 조각 5 리뷰)
 
 - 관찰 — `POST /v1/host-catalog`(조각 5, `feat/host-catalog-upsert-1222`)는 Control API 토큰만 보고, 밀어 넣은 줄의 `owner` 가 보낸 맥인지 묻지 않는다(전달이 남의 줄을 넘기는 일이라 묶을 수 없다). 그 토큰을 가진 에이전트 세션이 가짜 맥·가짜 줄·큰 `pulse`·`purgedUpTo` 를 넣으면 모든 맥으로 퍼진다. 조각 5 에서 막은 것: 하루 넘게 앞선 시각은 거절 · 자기 id 를 앞질러 알려지면 그 맥이 새 id 로 갈아탐(`yourPulse`·`formerIds`) · 살아 있는 줄 상한 1000. 안 막은 것: 남의 `owner` 로 줄을 꾸미기, 남의 `purgedUpTo` 를 키워 그 맥 줄을 지우기. 16MB 본문 10만 줄의 가리기 시간은 안 쟀다.
