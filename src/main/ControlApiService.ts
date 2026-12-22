@@ -1512,7 +1512,7 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
-            if (!this.write(sessionId, data)) {
+            if (!this.write(sessionId, data, { written })) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
                 throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.', { written })
             }
@@ -1611,9 +1611,9 @@ export class ControlApiService {
         }
     }
 
-    private write(sessionId: string, data: string): boolean {
+    private write(sessionId: string, data: string, details?: { written: boolean }): boolean {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
+        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal, details)
         const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
         return written !== false

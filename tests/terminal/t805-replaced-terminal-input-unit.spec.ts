@@ -2,9 +2,11 @@ import { expect, test } from '@playwright/test'
 import Module from 'module'
 import os from 'os'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
@@ -838,6 +840,213 @@ test('T805 control: with no gap the same bytes go in, each once', async () => {
         'two\rlines', '\r', 'two lines', '\r', 'two lines', '\r',
         'left', '\x1b[A', '\x1b', '\r', '\r', 'then', '\r', '\t'
     ].map((data) => `${first}:${data}`))
+})
+
+const RULE = '\u2500'.repeat(20)
+const IDLE_SCREEN = [RULE, '\u276f ', RULE]
+const WORKING_SCREEN = ['\u273b Working\u2026 (esc to interrupt)', ...IDLE_SCREEN]
+const WORDS = 'the words'
+
+/** The Chat over a Claude session, whose input box holds what was typed into its shell since the last Enter. */
+async function chatting(kind: Kind) {
+    const host = new Host()
+    if (kind === 'viewer') host.start(SESSION)
+    const a = app(kind, host, [{ id: SESSION, name: 'work', cliToolName: 'claude' }])
+    await a.show()
+    const state = { working: false, refusal: null as string | null }
+    const into = (gen?: string | null) => {
+        const sent: string[] = []
+        let box = ''
+        for (const write of host.writes) {
+            if (write.gen !== gen) continue
+            if (write.data !== '\r') box += write.data
+            else if (box) {
+                sent.push(box)
+                box = ''
+            }
+        }
+        return { box, sent }
+    }
+    a.tm.foregroundProgram = async () => 'claude'
+    a.mirror.inputBox = () => ({ typed: into(a.pty()?.gen).box, suggestion: '' }) as never
+    a.mirror.screen = () => state.working ? WORKING_SCREEN : IDLE_SCREEN
+    a.mirror.lastOutputAt = () => 0
+    let looks = 0
+    a.mirror.outputCount = () => ++looks
+    a.service['deps'].remoteInputRefusal = () => state.refusal
+    const chat = new ConversationService({
+        session: () => ({ cwd: '/w', cliSessionId: 'c', cliToolName: 'claude' }),
+        reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+        mirror: a.mirror, hasTerminal: (id: string) => a.tm.hasTerminal(id), inputRefusal: () => state.refusal,
+        writeInput: (id: string, data: string) => { a.tm.writeInput(id, data) },
+        type: (id: string, words: string, allowed?: () => boolean, agent?: string) => a.service.typeForChat(id, words, allowed, agent),
+        agentProcess: async () => '4242', onChange: () => undefined
+    } as unknown as ConversationServiceDeps)
+    const queue = async (): Promise<string> => {
+        state.working = true
+        expect(await chat.send(SESSION, WORDS)).toEqual({ status: 'queued' })
+        return (await chat.getConversation(SESSION)).queued[0].id
+    }
+    const poll = () => (chat as unknown as { pollRound(): Promise<void> }).pollRound()
+    const unsent = async () => (await chat.getConversation(SESSION)).unsent ?? []
+    return { host, a, first: host.ptys.get(SESSION)!.gen, state, chat, queue, poll, unsent, box: () => into(a.pty()?.gen).box, sent: () => into(a.pty()?.gen).sent }
+}
+type Chatting = Awaited<ReturnType<typeof chatting>>
+
+const notSubmitted = { status: 'rejected', reason: 'not_submitted' }
+const replacedRefusal = { status: 'rejected', reason: 'not_running', message: expect.stringContaining('its terminal was replaced by a new one') }
+/** The Chat's ways to type a message: `go` types it, `later` is what the app does on its own afterwards, `again` what the person does. */
+const messages: {
+    way: string
+    go: (c: Chatting) => Promise<unknown>
+    later?: (c: Chatting, answer: unknown) => Promise<unknown>
+    again?: (c: Chatting) => Promise<unknown>
+    done: unknown
+    left: (c: Chatting, answer: unknown, replaced: boolean) => Promise<void>
+}[] = [
+    {
+        way: 'Send now', done: { status: 'sent' },
+        go: async (c) => c.chat.sendQueuedNow(SESSION, await c.queue()),
+        left: async (c, answer, replaced) => {
+            expect.soft(answer).toMatchObject(replaced ? replacedRefusal : notSubmitted)
+            expect.soft((await c.chat.getConversation(SESSION)).queued).toEqual([])
+            expect.soft(await c.unsent()).toMatchObject([{ text: WORDS, reason: replaced ? 'failed' : 'not_submitted' }])
+        }
+    },
+    {
+        way: 'the queue', done: undefined,
+        go: async (c) => {
+            await c.queue()
+            c.state.working = false
+            await c.poll()
+        },
+        again: async (c) => c.chat.sendQueuedNow(SESSION, (await c.unsent())[0].id),
+        left: async (c, _answer, replaced) => {
+            expect.soft((await c.chat.getConversation(SESSION)).queued).toEqual([])
+            expect.soft(await c.unsent()).toMatchObject([{ text: WORDS, reason: replaced ? 'failed' : 'not_submitted' }])
+        }
+    },
+    {
+        way: 'a session notice', done: { status: 'sent' },
+        go: (c) => c.chat.deliverNotice(SESSION, WORDS, 0),
+        later: async (c, answer) => (answer as { status: string }).status === 'waiting' ? c.chat.deliverNotice(SESSION, WORDS, 0) : undefined,
+        left: async (_c, answer) => { expect.soft(answer).toEqual({ status: 'left' }) }
+    },
+    {
+        way: 'a message at rest', done: { status: 'sent' },
+        go: (c) => c.chat.send(SESSION, WORDS),
+        again: (c) => c.chat.send(SESSION, WORDS),
+        left: async (_c, answer, replaced) => { expect.soft(answer).toMatchObject(replaced ? replacedRefusal : notSubmitted) }
+    }
+]
+
+/** Runs `then` at the first write of `data` from the Chat — before it is taken, or after. */
+function atWrite(c: Chatting, data: string, when: 'before' | 'after', then: () => void): void {
+    const write = c.a.tm.writeInput.bind(c.a.tm)
+    let done = false
+    c.a.tm.writeInput = (id: string, written: string, source: string) => {
+        const now = !done && written === data && source === 'control'
+        if (now) done = true
+        if (now && when === 'before') then()
+        const taken = write(id, written, source)
+        if (now && when === 'after') then()
+        return taken
+    }
+}
+
+const interruptions: { name: string; kind: Kind; replaced?: true; arm: (c: Chatting) => () => Promise<unknown> }[] = [
+    {
+        name: 'its Enter was refused', kind: 'local',
+        arm: (c) => {
+            let back = async (): Promise<void> => {}
+            atWrite(c, '\r', 'before', () => { back = c.a.drop() })
+            return () => back()
+        }
+    },
+    {
+        name: 'its host dropped after the text', kind: 'remote',
+        arm: (c) => {
+            let back = async (): Promise<void> => {}
+            atWrite(c, WORDS, 'after', () => {
+                back = c.a.drop()
+                c.state.refusal = 'The connection to the host dropped'
+            })
+            return async () => {
+                await back()
+                c.state.refusal = null
+            }
+        }
+    },
+    {
+        name: 'its shell was replaced after the text', kind: 'viewer', replaced: true,
+        arm: (c) => {
+            atWrite(c, WORDS, 'after', () => {
+                c.host.start(SESSION)
+                void c.a.client.reattach(c.a.pty())
+            })
+            return () => anotherThan(c.first, c.a)
+        }
+    }
+]
+
+for (const { way, go, later, left } of messages) for (const { name, kind, replaced = false, arm } of interruptions) {
+    test(`T805 ${way} does not type a message twice: ${name}`, async () => {
+        const c = await chatting(kind)
+        const back = arm(c)
+        const answer = await go(c)
+        await left(c, answer, replaced)
+        await back()
+        expect(c.box()).toBe(replaced ? '' : WORDS)
+        if (!replaced) c.a.enter()
+        c.state.working = false
+        await later?.(c, answer)
+        await c.poll()
+        await c.poll()
+        expect(c.host.writes.filter((write) => write.data === WORDS)).toEqual([{ gen: c.first, data: WORDS }])
+    })
+}
+
+for (const { way, go, later, again, done } of messages) {
+    test(`T805 control: ${way} types a message whose text was refused once more, and once`, async () => {
+        const c = await chatting('local')
+        let back = async (): Promise<void> => {}
+        atWrite(c, WORDS, 'before', () => { back = c.a.drop() })
+        const answer = await go(c)
+        expect(answer).not.toEqual({ status: 'sent' })
+        expect(c.host.writes).toEqual([])
+        await back()
+        c.state.working = false
+        await later?.(c, answer)
+        await again?.(c)
+        await c.poll()
+        expect(c.sent()).toEqual([WORDS])
+        expect(await c.unsent()).toEqual([])
+    })
+
+    test(`T805 control: ${way} types a message once when nothing interrupts it`, async () => {
+        const c = await chatting('local')
+        expect(await go(c)).toEqual(done)
+        c.state.working = false
+        await c.poll()
+        expect(c.host.typed()).toEqual([`${c.first}:${WORDS}`, `${c.first}:\r`])
+        expect(await c.unsent()).toEqual([])
+    })
+}
+
+test('T805 a host that drops says whether part of the input was typed', async () => {
+    for (const [data, written] of [['one', false], ['\r', true]] as const) {
+        const c = await chatting('remote')
+        atWrite(c, 'one', 'after', () => { if (written) c.state.refusal = 'dropped' })
+        if (!written) {
+            const flush = c.a.mirror.flush.bind(c.a.mirror)
+            c.a.mirror.flush = async (id: string) => {
+                await flush(id)
+                c.state.refusal = 'dropped'
+            }
+        }
+        expect(await c.a.send({ text: 'one' }), data).toMatchObject({ status: 409, code: 'remote_disconnected', details: { written } })
+        expect(c.host.writes).toHaveLength(written ? 1 : 0)
+    }
 })
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 100))
