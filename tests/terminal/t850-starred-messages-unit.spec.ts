@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { ConversationTurn } from '../../src/shared/conversation'
-import { findStarredTurn, starredTurns, wordsOf, type StarredMessage } from '../../src/shared/stars'
+import { conversationOf, findStarredTurn, starredTurns, wordsOf, type StarredMessage } from '../../src/shared/stars'
 import { STAR_MAX, StarStore, type StoredStar } from '../../src/main/StarStore'
 import { STAR_TEXT_MAX, StarredMessages, type StarredMessagesDeps } from '../../src/main/StarredMessages'
 import { ConversationService } from '../../src/main/ConversationService'
@@ -38,6 +38,7 @@ test.describe('T850 the turn a star is on', () => {
         expect(findStarredTurn(star, read(talk))).toBe(2)
         expect(findStarredTurn(star, read(talk.slice(1), 0, true))).toBe(1)
         expect(findStarredTurn(star, read(talk.slice(1), 1))).toBe(1)
+        expect(findStarredTurn(star, read([turn('user', 'summary', at(9)), ...talk].slice(1), 1))).toBe(-1)
         expect(findStarredTurn(star, read([turn('user', 'summary', at(9)), ...talk]))).toBe(3)
     })
 
@@ -49,9 +50,13 @@ test.describe('T850 the turn a star is on', () => {
         expect(findStarredTurn(star, read(talk.slice(3), 3))).toBe(-1)
     })
 
-    test('an answer that went on after it was starred is still it', () => {
+    test('an answer starred while it was the last is still it once it went on, also past the 16 MB a chat reads', () => {
         const grown: ConversationTurn = { ...talk[3], parts: [...talk[3].parts, { kind: 'text', text: 'and more' }] }
-        expect(findStarredTurn(starOn(talk[3], 3), read([...talk.slice(0, 3), grown]))).toBe(3)
+        const later = [...talk.slice(0, 3), grown, turn('user', 'five', at(4))]
+        const star = starOn(talk[3], 3, { mayGrow: true })
+        expect(findStarredTurn(star, read(later))).toBe(3)
+        expect(findStarredTurn(star, read(later.slice(2), 0, true))).toBe(1)
+        expect(findStarredTurn(starOn(talk[3], 3), read(later))).toBe(-1)
     })
 
     test('the same words at the same time: only its own place decides', () => {
@@ -71,9 +76,33 @@ test.describe('T850 the turn a star is on', () => {
 
     test('a thread that copied the turns has none of the parent\'s stars', () => {
         const stars: StarredMessage[] = [starOn(talk[1], 1), starOn(talk[3], 3)]
-        expect([...starredTurns(stars, 'c-1', read(talk))]).toEqual([[1, 's-1'], [3, 's-3']])
-        expect(starredTurns(stars, 'c-thread', read(talk)).size).toBe(0)
-        expect(starredTurns(stars, undefined, read(talk)).size).toBe(0)
+        expect([...starredTurns(stars, { conversationId: 'c-1' }, read(talk))]).toEqual([[1, 's-1'], [3, 's-3']])
+        expect(starredTurns(stars, { conversationId: 'c-thread' }, read(talk)).size).toBe(0)
+    })
+
+    test('a copy of the conversation on another machine has none of its stars (review 3)', () => {
+        const here = starOn(talk[1], 1)
+        const there = starOn(talk[3], 3, { remoteHost: 'mini' })
+        const marks = (remoteHost?: string) => [...starredTurns([here, there], { conversationId: 'c-1', remoteHost }, read(talk)).values()]
+        expect(marks()).toEqual(['s-1'])
+        expect(marks('mini')).toEqual(['s-3'])
+        expect(marks('studio')).toEqual([])
+        expect(conversationOf({ cliSessionId: 'c-1' })).toEqual({ conversationId: 'c-1' })
+        expect(conversationOf({ cliSessionId: 'c-1', remote: { host: 'mini', conversation: { id: 'c-1' } } })).toEqual({ conversationId: 'c-1', remoteHost: 'mini' })
+        expect(conversationOf({ cliSessionId: 'c-1', remote: { host: 'mini' } })).toBeUndefined()
+    })
+
+    test('another answer of the same time that starts with its words is not it, read or not yet read (review 1)', () => {
+        const first = turn('assistant', 'Done.', at(1))
+        const other = turn('assistant', 'Done. And something else entirely.', at(1))
+        const long = [talk[0], first, talk[2], other, turn('user', 'thanks', at(9))]
+        for (const mayGrow of [undefined, true] as const) {
+            const star = starOn(first, 1, { mayGrow })
+            expect(findStarredTurn(star, read(long))).toBe(1)
+            expect(findStarredTurn(star, read(long.slice(3), 3))).toBe(-1)
+        }
+        expect(findStarredTurn(starOn(first, 1), read(long.slice(3), 0, true))).toBe(-1)
+        expect([...starredTurns([starOn(first, 1), starOn(other, 3)], { conversationId: 'c-1' }, read(long))]).toEqual([[1, 's-1'], [3, 's-3']])
     })
 })
 
@@ -163,13 +192,14 @@ test.describe('T850 the file', () => {
 })
 
 test.describe('T850 what is kept, and opening it again', () => {
-    const ref = { conversationId: 'c-1', turnIndex: 4, turnTs: at(4), role: 'assistant' as const }
+    const ref = { conversationId: 'c-1', turnIndex: 4, turnTs: at(4), role: 'assistant' as const, words: { hash: 0, length: 0 } }
+    const before = Array.from({ length: 4 }, (_, n) => turn(n % 2 ? 'assistant' : 'user', `before ${n}`, at(n)))
     const service = (said: ConversationTurn, more: Partial<StarredMessagesDeps> = {}) => {
         const changes: number[] = []
         const store = new StarStore(path.join(dir, 'starred-messages.json'))
         const stars = new StarredMessages({
             store,
-            turn: () => ({ agent: 'claude', conversationId: 'c-1', turnIndex: 4, turn: said }),
+            conversation: () => ({ agent: 'claude', read: read([...before, said]) }),
             session: () => ({ name: 'Parser', workspaceName: 'shop', cwd: dir, command: 'cldy --model opus' }),
             openSession: () => undefined,
             hasRecord: () => true,
@@ -217,7 +247,7 @@ test.describe('T850 what is kept, and opening it again', () => {
     })
 
     test('a turn that is not there any more is refused, a save that fails is told', () => {
-        const gone = service(turn('user', 'x', at(4)), { turn: () => null })
+        const gone = service(turn('user', 'x', at(4)), { conversation: () => null })
         expect(gone.stars.star('a', ref).ok).toBe(false)
         const { stars, changes } = service(turn('user', 'x', at(4)))
         fs.chmodSync(dir, 0o500)
@@ -240,6 +270,29 @@ test.describe('T850 what is kept, and opening it again', () => {
         expect(reach({ folderExists: () => false })).toBe('no-folder')
         expect(reach({ session: () => ({ name: 'R', workspaceName: 'w', remoteHost: 'mini' }) })).toBe('remote')
         expect(service(said).stars.reach('nope')).toBeNull()
+    })
+
+    test('two answers of the same time are two stars; an undated one in a conversation cut short is refused', () => {
+        const talk = [...before, turn('assistant', 'Done.', at(4)), turn('user', 'and?', at(5)), turn('assistant', 'Done. And the rest.', at(4)), turn('user', 'ok', null)]
+        const { stars } = service(talk[4], { conversation: () => ({ agent: 'claude', read: read(talk) }) })
+        for (const turnIndex of [4, 6, 4, 6]) expect(stars.star('a', { ...ref, turnIndex })).toEqual({ ok: true })
+        expect(stars.list().map((star) => star.turnIndex)).toEqual([6, 4])
+        const cut = service(talk[4], { conversation: () => ({ agent: 'claude', read: read(talk, 0, true) }) })
+        expect(cut.stars.star('a', { ...ref, turnIndex: 7, turnTs: null, role: 'user' }).ok).toBe(false)
+    })
+
+    test('the same conversation starred on this Mac and on another is two stars, each opened where it ran (review 3)', async () => {
+        const said = turn('assistant', 'The answer.', at(4))
+        const hosts: Array<string | undefined> = [undefined, 'mini', 'studio', 'mini']
+        const asked: Array<string | undefined> = []
+        const { stars } = service(said, {
+            session: () => { const remoteHost = hosts.shift(); return { name: 'S', workspaceName: 'w', ...(remoteHost ? { remoteHost } : { cwd: dir }) } },
+            openSession: (place) => { asked.push(place.remoteHost); return place.remoteHost === 'mini' ? 'on-mini' : undefined }
+        })
+        for (let n = 0; n < 4; n++) stars.star('a', ref)
+        expect(stars.list().map((star) => star.remoteHost)).toEqual(['studio', 'mini', undefined])
+        expect(await stars.reopen(stars.list()[1].id)).toEqual({ ok: true, sessionId: 'on-mini' })
+        expect(asked).toEqual(['mini'])
     })
 
     test('pressed twice, one session opens; one already open is used', async () => {
@@ -270,10 +323,27 @@ test.describe('T850 read from an agent\'s record', () => {
         const id = conversation(1)
         writeClaude(path.join(dir, 'claude'), dir, id, ['one', 'two', 'three'])
         const service = serviceFor({ cliToolName: 'claude', cliSessionId: id, cwd: dir })
-        const ts = new TranscriptReader({ claudeConfigDir: () => path.join(dir, 'claude'), codexHome: () => dir }).read('k', 'claude', id, dir)!.turns[1].ts
-        expect(service.turnToStar('a', { conversationId: id, turnIndex: 1, turnTs: ts, role: 'assistant' })?.turn.parts).toMatchObject([{ kind: 'text', text: 'two' }])
-        expect(service.turnToStar('a', { conversationId: conversation(2), turnIndex: 1, turnTs: ts, role: 'assistant' })).toBeNull()
-        expect(service.turnToStar('a', { conversationId: id, turnIndex: 2, turnTs: ts, role: 'assistant' })).toBeNull()
+        const shown = new TranscriptReader({ claudeConfigDir: () => path.join(dir, 'claude'), codexHome: () => dir }).read('k', 'claude', id, dir)!.turns
+        const pressed = { conversationId: id, turnIndex: 1, turnTs: shown[1].ts, role: 'assistant' as const, words: wordsOf(shown[1]) }
+        expect(service.turnToStar('a', pressed)?.read.turns[1].parts).toMatchObject([{ kind: 'text', text: 'two' }])
+        expect(service.turnToStar('a', { ...pressed, conversationId: conversation(2) })).toBeNull()
+        expect(service.turnToStar('a', { ...pressed, turnIndex: 2 })).toBeNull()
+    })
+
+    test('the record changed under the press: other words at that place and time are not starred, an answer that went on is (review 2)', () => {
+        const id = conversation(1)
+        const file = writeClaude(path.join(dir, 'claude'), dir, id, ['one', 'old visible answer'])
+        const visible = new TranscriptReader({ claudeConfigDir: () => path.join(dir, 'claude'), codexHome: () => dir }).read('k', 'claude', id, dir)!.turns[1]
+        const pressed = { conversationId: id, turnIndex: 1, turnTs: visible.ts, role: 'assistant' as const, words: wordsOf(visible) }
+        const written = fs.readFileSync(file, 'utf8')
+        const says = (words: string) => {
+            fs.writeFileSync(file, written.replace('old visible answer', words))
+            return serviceFor({ cliToolName: 'claude', cliSessionId: id, cwd: dir }).turnToStar('a', pressed)
+        }
+        expect(says('replacement not clicked')).toBeNull()
+        expect(says('old visible answer, and more')).not.toBeNull()
+        fs.appendFileSync(file, JSON.stringify({ ...JSON.parse(written.split('\n')[1]), type: 'user', uuid: 'next', parentUuid: JSON.parse(written.split('\n')[1]).uuid, message: { role: 'user', content: 'next' } }) + '\n')
+        expect(serviceFor({ cliToolName: 'claude', cliSessionId: id, cwd: dir }).turnToStar('a', pressed)).toBeNull()
     })
 
     test('Codex: a star is found again after the thread went on and was compacted', () => {

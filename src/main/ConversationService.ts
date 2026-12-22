@@ -20,7 +20,7 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import type { StarTurnRef } from '../shared/stars'
+import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef } from '../shared/stars'
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
@@ -522,8 +522,8 @@ export class ConversationService {
         return botName ? stripBotPreamble(briefed, botName) : briefed
     }
 
-    /** The turn a star was pressed on, read again here: null when another one is at its place now. */
-    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; conversationId: string; turnIndex: number; turn: ConversationTurn } | null {
+    /** The conversation a star was pressed in, read again here: null when another message is at that place now. */
+    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; read: ReadTurns } | null {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
         if (!info?.cliSessionId || agent === null || info.cliSessionId !== ref.conversationId) return null
@@ -532,9 +532,12 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return null
             if (read.changed) this.bump(sessionId, entry)
-            const turn = this.turnsAsShown(sessionId, info, agent, read.turns)[ref.turnIndex]
+            const turns = this.turnsAsShown(sessionId, info, agent, read.turns)
+            const turn = turns[ref.turnIndex]
             if (!turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
-            return { agent, conversationId: info.cliSessionId, turnIndex: ref.turnIndex, turn }
+            const wentOn = turn.role === 'assistant' && ref.turnIndex === turns.length - 1 && startsWithWords(turn, ref.words)
+            if (!wentOn && !sameWords(wordsOf(turn), ref.words)) return null
+            return { agent, read: { turns, totalTurns: turns.length, truncated: read.truncated } }
         } finally {
             this.dropIfIdle(sessionId, entry)
         }

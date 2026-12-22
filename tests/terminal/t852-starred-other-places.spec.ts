@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, type LaunchResult, type SeedSession } from './helpers'
+import { wordsOf } from '../../src/shared/stars'
 import { inputHash } from '../../src/main/ApiInputLog'
 import { chat, conversation, mockAgent, resize, rows, showChat, starOf, storedStars, turnWith, writeClaude } from './fixtures/starred'
 
@@ -119,7 +120,7 @@ test('T852: a star on a turn a thread copied unfolds what came before and goes t
     const forkedAt = Date.parse(JSON.parse(records[2]).timestamp) - 1000
     const page = await launch([claudeSession(A, 'Deploy', 1, parent), claudeSession(B, 'Deploy · thread', 2, copy)],
         { sessionRelations: [{ from: A, to: B, kind: 'opened', at: forkedAt, anchor: { turnTs: anchor } }] })
-    const ref = { conversationId: conversation(2), turnIndex: 1, turnTs: anchor, role: 'assistant' }
+    const ref = { conversationId: conversation(2), turnIndex: 1, turnTs: anchor, role: 'assistant', words: wordsOf({ role: 'assistant', ts: anchor, parts: [{ kind: 'text', text: 'The image cache.' }] }) }
     expect(await page.evaluate(([id, at]) => (window as any).api.starMessage(id, at), [B, ref] as const)).toEqual({ ok: true })
     await page.getByTestId('sidebar-starred-toggle').click()
     await rows(page).click()
@@ -129,6 +130,40 @@ test('T852: a star on a turn a thread copied unfolds what came before and goes t
     await expect(page.getByTestId('star-window')).toHaveCount(0)
 })
 
+test('T852: two answers of the same time, the starred one before the page: goes to it, not to the other (review 1)', async () => {
+    test.setTimeout(90_000)
+    const said = Array.from({ length: 240 }, (_, k) => (k % 2 ? `Answer ${k}.` : `Question ${k}?`))
+    said[1] = 'Done.'
+    said[229] = 'Done. But this is another answer.'
+    const file = writeClaude(claudeDir, project, conversation(1), said)
+    const records = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    records[229].timestamp = records[1].timestamp
+    fs.writeFileSync(file, records.map((record) => JSON.stringify(record)).join('\n') + '\n')
+    const page = await launch([claudeSession(A, 'Long', 1, file)])
+    const turns = (await page.evaluate((id) => (window as any).api.getConversation(id, 2000), A)).turns
+    expect(turns[229].ts).toBe(turns[1].ts)
+    const star = (turnIndex: number) => page.evaluate(([id, ref]) => (window as any).api.starMessage(id, ref), [A, { conversationId: conversation(1), turnIndex, turnTs: turns[turnIndex].ts, role: 'assistant', words: wordsOf(turns[turnIndex]) }] as const)
+    expect(await star(1)).toEqual({ ok: true })
+    await showChat(page, A)
+    await expect(starOf(page, 'Done. But this is another answer.')).toHaveAttribute('aria-pressed', 'false')
+    await page.getByTestId('sidebar-starred-toggle').click()
+    await rows(page).click()
+    await expect(page.locator('.chat-turn-found')).toHaveCount(1, { timeout: 15_000 })
+    await expect(page.locator('.chat-turn-found').getByTestId('chat-answer')).toHaveText('Done.')
+    expect(await star(229)).toEqual({ ok: true })
+    await expect(rows(page)).toHaveCount(2)
+})
+
+test('T852: the record changed under the press: the message that is there now is not starred (review 2)', async () => {
+    const file = writeClaude(claudeDir, project, conversation(1), ['Ask', 'old visible answer', 'Next'])
+    const page = await launch([claudeSession(A, 'Changed', 1, file)])
+    const seen = (await page.evaluate((id) => (window as any).api.getConversation(id), A)).turns[1]
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('old visible answer', 'replacement not clicked'))
+    const pressed = await page.evaluate(([id, ref]) => (window as any).api.starMessage(id, ref), [A, { conversationId: conversation(1), turnIndex: 1, turnTs: seen.ts, role: 'assistant', words: wordsOf(seen) }] as const)
+    expect(pressed).toMatchObject({ ok: false, message: expect.stringContaining('no longer at this place') })
+    expect(storedStars(result!)).toEqual([])
+})
+
 test('T852: a star from another window, a rewound message, a moved-on session', async () => {
     test.setTimeout(120_000)
     const file = writeClaude(claudeDir, project, conversation(1), ['Keep this one', 'Kept answer.', 'Going back over this', 'An answer rewound later.'], 3_600_000)
@@ -136,7 +171,7 @@ test('T852: a star from another window, a rewound message, a moved-on session', 
     const page = await launch([claudeSession(A, 'Only one', 1, file)])
     await showChat(page, A)
     const turns = await page.evaluate((id) => (window as any).api.getConversation(id), A)
-    const ref = { conversationId: turns.conversationId, turnIndex: 1, turnTs: turns.turns[1].ts, role: 'assistant' }
+    const ref = { conversationId: turns.conversationId, turnIndex: 1, turnTs: turns.turns[1].ts, role: 'assistant', words: wordsOf(turns.turns[1]) }
     const elsewhere = result!.app.waitForEvent('window')
     await page.evaluate((id) => (window as any).api.openFullscreenTerminal([id]), A)
     const second = await elsewhere

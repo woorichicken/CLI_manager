@@ -12,6 +12,8 @@ export interface StarredMessage {
     /** its place among the turns read when it was starred; a conversation read only in part numbers them differently later */
     turnIndex: number
     words: TurnWords
+    /** starred while it was the last answer, which the agent may have gone on writing */
+    mayGrow?: true
     saidAt: string | null
     /** another session's name, when that session typed the message */
     from?: string
@@ -33,6 +35,8 @@ export interface StarTurnRef {
     turnIndex: number
     turnTs: string | null
     role: ConversationTurn['role']
+    /** what was on screen when its star was pressed */
+    words: TurnWords
 }
 
 export type StarResult = { ok: true } | { ok: false; message: string }
@@ -61,49 +65,73 @@ function writtenWords(turn: ConversationTurn): string {
     return turn.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n\n')
 }
 
+const fingerprints = new WeakMap<ConversationTurn, TurnWords>()
+
 export function wordsOf(turn: ConversationTurn): TurnWords {
-    const words = writtenWords(turn)
-    return { hash: hashWords(words), length: words.length }
+    let words = fingerprints.get(turn)
+    if (!words) {
+        const written = writtenWords(turn)
+        words = { hash: hashWords(written), length: written.length }
+        fingerprints.set(turn, words)
+    }
+    return words
 }
 
-function hasWords(turn: ConversationTurn, words: TurnWords): boolean {
+export function sameWords(a: TurnWords, b: TurnWords): boolean {
+    return a.hash === b.hash && a.length === b.length
+}
+
+export function startsWithWords(turn: ConversationTurn, words: TurnWords): boolean {
     const written = writtenWords(turn)
     return written.length >= words.length && hashWords(written.slice(0, words.length)) === words.hash
 }
 
-type StarAnchor = Pick<StarredMessage, 'role' | 'turnTs' | 'turnIndex' | 'words'>
+type StarAnchor = Pick<StarredMessage, 'role' | 'turnTs' | 'turnIndex' | 'words' | 'mayGrow'>
 
 export interface ReadTurns {
     /** the last of the conversation's turns, oldest first */
     turns: ConversationTurn[]
     totalTurns: number
-    /** the file's beginning was not read */
+    /** the file's beginning was not read: a turn's place then changes from one start of the app to the next */
     truncated: boolean
 }
 
 /**
- * Where a star's message is among the turns read, or -1. Time and words must both fit; when several turns do, or the
- * turn has no time, only its own place decides — never the nearest one.
+ * Where a star's message is among the turns read, or -1 — never the nearest one. Time and words must be the same, in one
+ * turn only, with nothing left unread that could be it. Only an answer starred while it was the last may have gone on.
  */
 export function findStarredTurn(star: StarAnchor, read: ReadTurns): number {
     const offset = read.totalTurns - read.turns.length
-    const fits = (turn: ConversationTurn | undefined): boolean => turn !== undefined && turn.role === star.role && turn.ts === star.turnTs && hasWords(turn, star.words)
+    const isAt = (turn: ConversationTurn | undefined): turn is ConversationTurn => turn !== undefined && turn.role === star.role && turn.ts === star.turnTs
     const own = star.turnIndex - offset
-    if (star.turnTs === null) {
-        if (fits(read.turns[own])) return own
-        if (read.truncated || offset > 0) return -1
-    }
-    const found = read.turns.flatMap((turn, index) => (fits(turn) ? [index] : []))
-    if (found.length === 1) return found[0]
-    return found.includes(own) ? own : -1
+    const atOwn = read.turns[own]
+    if (!read.truncated && isAt(atOwn) && sameWords(wordsOf(atOwn), star.words)) return own
+    // an unread start leaves only the time to tell messages apart
+    const mayMove = read.truncated ? star.turnTs !== null : offset === 0
+    const same = mayMove ? read.turns.flatMap((turn, index) => (isAt(turn) && sameWords(wordsOf(turn), star.words) ? [index] : [])) : []
+    if (same.length === 1) return same[0]
+    if (same.length > 1) return same.includes(own) ? own : -1
+    if (!star.mayGrow) return -1
+    if (!read.truncated) return isAt(atOwn) && startsWithWords(atOwn, star.words) ? own : -1
+    const grown = mayMove ? read.turns.flatMap((turn, index) => (isAt(turn) && startsWithWords(turn, star.words) ? [index] : [])) : []
+    return grown.length === 1 ? grown[0] : -1
+}
+
+/** Which conversation, and on which machine: a copy of its record elsewhere is another one. */
+export interface ConversationPlace {
+    conversationId: string
+    remoteHost?: string
+}
+
+export function isSameConversation(a: ConversationPlace, b: ConversationPlace): boolean {
+    return a.conversationId === b.conversationId && a.remoteHost === b.remoteHost
 }
 
 /** The stars of one conversation by their turn's place in `read.turns`. */
-export function starredTurns(stars: readonly StarredMessage[], conversationId: string | undefined, read: ReadTurns): Map<number, string> {
+export function starredTurns(stars: readonly StarredMessage[], place: ConversationPlace, read: ReadTurns): Map<number, string> {
     const marks = new Map<number, string>()
-    if (!conversationId) return marks
     for (const star of stars) {
-        if (star.conversationId !== conversationId) continue
+        if (!isSameConversation(star, place)) continue
         const index = findStarredTurn(star, read)
         if (index >= 0) marks.set(index, star.id)
     }
@@ -111,6 +139,8 @@ export function starredTurns(stars: readonly StarredMessage[], conversationId: s
 }
 
 /** The conversation a session holds now, as its stars name it. */
-export function sessionConversationId(session: { cliSessionId?: string; remote?: { conversation?: { id: string } } }): string | undefined {
-    return session.remote ? session.remote.conversation?.id : session.cliSessionId
+export function conversationOf(session: { cliSessionId?: string; remote?: { host: string; conversation?: { id: string } } }): ConversationPlace | undefined {
+    const { remote } = session
+    if (remote) return remote.conversation && { conversationId: remote.conversation.id, remoteHost: remote.host }
+    return session.cliSessionId ? { conversationId: session.cliSessionId } : undefined
 }

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CHAT_TURN_MAX, type ChatStars, type ConversationSnapshot, type ConversationTurn } from '../../../../shared/conversation'
-import { findStarredTurn, starredTurns, type StarredMessage } from '../../../../shared/stars'
+import { findStarredTurn, isSameConversation, starredTurns, wordsOf, type ConversationPlace, type StarredMessage } from '../../../../shared/stars'
 
 const NO_STARS: readonly StarredMessage[] = []
 const NO_MARKS: ReadonlyMap<ConversationTurn, string> = new Map()
 const noSubscription = (): (() => void) => () => undefined
 /** A wanted star whose conversation is not on screen by then is given up. */
 const CONVERSATION_WAIT_MS = 15_000
+
+const placeOf = (source: ConversationSnapshot | null): ConversationPlace | null =>
+    source?.conversationId ? { conversationId: source.conversationId, remoteHost: source.remoteHost } : null
 
 interface StarsOfChat {
     /** starred turns, with their star's id */
@@ -26,8 +29,9 @@ export function useStars({ stars, sessionId, source, shown, onError }: {
     const list = useSyncExternalStore(stars?.subscribe ?? noSubscription, stars?.list ?? (() => NO_STARS))
     const marks = useMemo(
         () => {
-            if (!source || list.length === 0) return NO_MARKS
-            return new Map([...starredTurns(list, source.conversationId, source)].map(([index, starId]) => [source.turns[index], starId]))
+            const place = placeOf(source)
+            if (!source || !place || list.length === 0) return NO_MARKS
+            return new Map([...starredTurns(list, place, source)].map(([index, starId]) => [source.turns[index], starId]))
         },
         [list, source]
     )
@@ -40,7 +44,7 @@ export function useStars({ stars, sessionId, source, shown, onError }: {
         const starId = starred.get(turn)
         const asked = starId
             ? stars.unstar(starId)
-            : stars.star(sessionId, { conversationId: read.conversationId, turnIndex: read.totalTurns - read.turns.length + read.turns.indexOf(turn), turnTs: turn.ts, role: turn.role })
+            : stars.star(sessionId, { conversationId: read.conversationId, turnIndex: read.totalTurns - read.turns.length + read.turns.indexOf(turn), turnTs: turn.ts, role: turn.role, words: wordsOf(turn) })
         void asked.then((result) => { if (!result.ok) latest.current.onError(`The star was not saved — ${result.message}`) })
             .catch((error: unknown) => latest.current.onError(`The star was not saved — ${error instanceof Error ? error.message : String(error)}`))
     }, [stars, sessionId])
@@ -67,7 +71,8 @@ export function useWantedStar({ stars, sessionId, source, readTurns, show }: {
         if (!stars || !star) return
         // another Mac's record may still be on its way here
         const arriving = source?.unavailable !== undefined && source.remoteHost !== undefined
-        if (!source || arriving || source.conversationId !== star.conversationId) {
+        const place = placeOf(source)
+        if (!source || !place || arriving || !isSameConversation(place, star)) {
             if (waiting.current.starId !== star.id) waiting.current = { starId: star.id, since: Date.now() }
             const timer = window.setTimeout(() => stars.settle(star.id, 'missing'), waiting.current.since + CONVERSATION_WAIT_MS - Date.now())
             return () => window.clearTimeout(timer)

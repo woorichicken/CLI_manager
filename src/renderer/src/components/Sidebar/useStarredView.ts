@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
-import { sessionConversationId, type StarredMessage } from '../../../../shared/stars'
+import { conversationOf, isSameConversation, type StarredMessage } from '../../../../shared/stars'
 import { goToStar, showStarWindow, useStarredMessages } from '../../utils/starred'
 import { switchSessionView } from '../../utils/sessionViewSwitch'
 
@@ -51,12 +51,12 @@ function withOpenSessions(stars: readonly StarredMessage[], workspaces: Workspac
     const holders = new Map<string, { workspace: Workspace; session: TerminalSession }[]>()
     for (const workspace of workspaces) {
         for (const session of workspace.sessions ?? []) {
-            const id = sessionConversationId(session)
+            const id = conversationOf(session)?.conversationId
             if (id) holders.set(id, [...(holders.get(id) ?? []), { workspace, session }])
         }
     }
     return stars.map((star) => {
-        const open = holders.get(star.conversationId)
+        const open = holders.get(star.conversationId)?.filter(({ session }) => isSameConversation(conversationOf(session)!, star))
         return { star, ...(open?.find(({ session }) => session.id === star.sessionId) ?? open?.[0]) }
     })
 }

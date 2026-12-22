@@ -143,6 +143,7 @@ function isStar(value: unknown): value is StoredStar {
         && [star.remoteHost, star.from, star.cwd, star.command].every(isTextOrAbsent)
         && [star.turnTs, star.saidAt].every(isTextOrNull)
         && [star.starredAt, star.turnIndex, star.words?.hash, star.words?.length].every(Number.isFinite)
+        && (star.mayGrow === undefined || star.mayGrow === true)
         && (star.role === 'user' || star.role === 'assistant')
         && chatAgentOf(star.agent) !== null
 }

@@ -24,9 +24,10 @@ kept in the app; the Mac first, the phone in a later change.
   at 20,000 characters. `userData/starred-messages.json`, 0600, 1,000 stars; past that a new one is refused, none is dropped.
 - **This Mac's windows only.** No phone route, no Control API, no feedback report. A phone's snapshot does not carry the
   conversation id either.
-- **A star belongs to a conversation, not to a session**: the agent's conversation id, the turn's time and role, and a 32-bit
-  fingerprint of its words (too short to try words against). All must fit. When several turns fit, or the turn has no time,
-  only its own place decides. Nothing fits: the window shows the kept words. It never goes to the nearest message.
+- **A star belongs to a conversation, not to a session**: the agent's conversation id, the machine it ran on, the turn's time and
+  role, and a 32-bit fingerprint of its words (too short to try words against). All must be the same; only an
+  answer starred while it was the conversation's last may have gone on. When several turns fit, only its own place decides. Nothing fits: the window shows the kept words. It
+  never goes to the nearest message, nor to a copy of the conversation on another machine.
 - **A closed session is asked about.** «Open again» resumes the conversation in a new session through the restart's resume
   command. A session that ran on another Mac is not reopened; its kept words are shown.
 - **A damaged file never stops the app.** What can be read is used and the file is copied beside itself first; one that cannot be

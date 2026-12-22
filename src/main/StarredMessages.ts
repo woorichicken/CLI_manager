@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import type { ChatAgent, ConversationTurn } from '../shared/conversation'
-import { findStarredTurn, wordsOf, type StarReach, type StarredMessage, type StarReopenResult, type StarResult, type StarTurnRef } from '../shared/stars'
+import { findStarredTurn, isSameConversation, wordsOf, type ConversationPlace, type ReadTurns, type StarReach, type StarredMessage, type StarReopenResult, type StarResult, type StarTurnRef } from '../shared/stars'
 import { userTurnWords } from '../renderer/src/components/ChatView/chatLib'
 import { answerText, threadQuote } from '../renderer/src/components/ChatView/threadTurns'
 import { maskSecretLines } from './maskSecrets'
@@ -22,10 +22,10 @@ export interface StarSession {
 
 export interface StarredMessagesDeps {
     store: StarStore
-    turn: (sessionId: string, ref: StarTurnRef) => { agent: ChatAgent; conversationId: string; turnIndex: number; turn: ConversationTurn } | null
+    conversation: (sessionId: string, ref: StarTurnRef) => { agent: ChatAgent; read: ReadTurns } | null
     session: (sessionId: string) => StarSession | null
     /** the open session that holds this conversation now */
-    openSession: (conversationId: string) => string | undefined
+    openSession: (conversation: ConversationPlace) => string | undefined
     hasRecord: (star: StoredStar) => boolean
     folderExists: (cwd: string) => boolean
     /** Opens the star's conversation in a new session; its id. */
@@ -61,16 +61,18 @@ export class StarredMessages {
 
     star(sessionId: string, ref: StarTurnRef): StarResult {
         try {
-            const target = this.deps.turn(sessionId, ref)
+            const target = this.deps.conversation(sessionId, ref)
             const session = this.deps.session(sessionId)
             if (!target || !session) return { ok: false, message: 'That message is no longer at this place in the conversation. Try again.' }
-            const { turn, agent, conversationId, turnIndex } = target
-            const read = { turns: [turn], totalTurns: turnIndex + 1, truncated: false }
-            if (this.deps.store.list().some((star) => star.conversationId === conversationId && findStarredTurn(star, read) === 0)) return { ok: true }
+            const { agent, read } = target
+            const { conversationId, turnIndex } = ref
+            const turn = read.turns[turnIndex]
+            const place = { conversationId, remoteHost: session.remoteHost }
+            if (this.deps.store.list().some((star) => isSameConversation(star, place) && findStarredTurn(star, read) === turnIndex)) return { ok: true }
             const text = keptText(turn)
             if (!text.trim()) return { ok: false, message: 'That message has no words to keep.' }
             const { command } = session
-            this.deps.store.add({
+            const star: StoredStar = {
                 id: randomUUID(),
                 starredAt: (this.deps.now ?? Date.now)(),
                 agent,
@@ -79,6 +81,7 @@ export class StarredMessages {
                 turnTs: turn.ts,
                 turnIndex,
                 words: wordsOf(turn),
+                ...(turn.role === 'assistant' && turnIndex === read.turns.length - 1 ? { mayGrow: true as const } : {}),
                 saidAt: turn.end_ts ?? turn.ts,
                 preview: threadQuote(text) || text.trim().slice(0, 240),
                 text,
@@ -89,7 +92,9 @@ export class StarredMessages {
                 ...(session.remoteHost ? { remoteHost: session.remoteHost } : {}),
                 ...(session.cwd ? { cwd: session.cwd } : {}),
                 ...(command && masked(command) === command ? { command } : {})
-            })
+            }
+            if (findStarredTurn(star, read) !== turnIndex) return { ok: false, message: 'This message cannot be told apart from the others in this conversation.' }
+            this.deps.store.add(star)
             this.deps.changed()
             return { ok: true }
         } catch (error) {
@@ -119,7 +124,7 @@ export class StarredMessages {
     reopen(id: string): Promise<StarReopenResult> {
         const star = this.deps.store.get(id)
         if (!star) return Promise.resolve({ ok: false, message: 'That star is no longer here.' })
-        const open = this.deps.openSession(star.conversationId)
+        const open = this.deps.openSession(star)
         if (open) return Promise.resolve({ ok: true, sessionId: open })
         const running = this.reopening.get(star.conversationId)
         if (running) return running

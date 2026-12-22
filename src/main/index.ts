@@ -62,7 +62,7 @@ import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
 import { StarStore } from './StarStore'
 import { StarredMessages } from './StarredMessages'
-import { sessionConversationId, type StarTurnRef } from '../shared/stars'
+import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
@@ -1660,7 +1660,7 @@ const isFolder = (dir: string): boolean => {
 // Starred messages: made in the Chat view, listed in the sidebar. This Mac's windows only — no phone, no Control API.
 const starredMessages = new StarredMessages({
     store: new StarStore(path.join(app.getPath('userData'), 'starred-messages.json')),
-    turn: (sessionId, ref) => conversationService.turnToStar(sessionId, ref),
+    conversation: (sessionId, ref) => conversationService.turnToStar(sessionId, ref),
     session: (sessionId) => {
         const workspace = storedWorkspaces().find((w) => w.sessions?.some((s) => s.id === sessionId))
         const session = workspace?.sessions.find((s) => s.id === sessionId)
@@ -1668,7 +1668,10 @@ const starredMessages = new StarredMessages({
         const place = session.remote ? { remoteHost: session.remote.host } : { cwd: session.cwd || workspace.path, command: session.cliCommand }
         return { name: session.name, workspaceName: workspace.name, ...place }
     },
-    openSession: (conversationId) => storedWorkspaces().flatMap((w) => w.sessions ?? []).find((s) => sessionConversationId(s) === conversationId)?.id,
+    openSession: (conversation) => storedWorkspaces().flatMap((w) => w.sessions ?? []).find((s) => {
+        const held = conversationOf(s)
+        return held !== undefined && isSameConversation(held, conversation)
+    })?.id,
     hasRecord: (star) => starTranscripts.locate(star.agent, star.conversationId, star.cwd).length > 0,
     folderExists: isFolder,
     resume: async (star) => {

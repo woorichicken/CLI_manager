@@ -13,6 +13,7 @@ import { shQuote } from '../../src/shared/remoteSession'
  */
 
 const REMOTE = 's-t853-remote'
+const LOCAL = 's-t853-copy'
 const CONVERSATION = '4f75e0a1-2b3c-4d5e-8f90-a1b2c3d4e853'
 
 const mine = (page: Page) => turnWith(page, 'said on the mini').and(page.locator('[data-role="user"]'))
@@ -34,15 +35,17 @@ test('T853: another Mac\'s message is starred, found, and kept after its session
     const agent = path.join(box.home, 'agent.sh')
     fs.writeFileSync(agent, [
         '#!/bin/sh',
+        'unset CLAUDE_CONFIG_DIR',
         `ID=${CONVERSATION}`,
         'P="$HOME/.claude/projects/-h-proj"; mkdir -p "$P" "$HOME/.claude/sessions"',
         'printf \'{"pid":%s,"sessionId":"%s"}\' $$ "$ID" > "$HOME/.claude/sessions/$$.json"',
         `exec ${shQuote(process.execPath)} ${shQuote(CHAT_MOCK)} --transcript "$P/$ID.jsonl" --work-ms 200`,
         ''
     ].join('\n'), { mode: 0o755 })
+    const claudeDir = path.join(folder, 'claude')
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t853', name: 'T853 project', path: folder, sessions: [{ id: REMOTE, name: 'On the mini', remote: { host: 'fakehost', cwd: '~/proj', command: agent } }] }],
-        { settings: { showHomeWorkspace: false }, env: { CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_HOME: path.join(box.root, 'climanager') } }
+        [{ id: 'w-t853', name: 'T853 project', path: folder, sessions: [{ id: REMOTE, name: 'On the mini', remote: { host: 'fakehost', cwd: '~/proj', command: agent } }, { id: LOCAL, name: 'Copied here' }] }],
+        { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(folder, 'codex'), CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_HOME: path.join(box.root, 'climanager') } }
     )
     const { app, page, userDataDir } = result
     await resize(app, 1200, 800)
@@ -58,6 +61,14 @@ test('T853: another Mac\'s message is starred, found, and kept after its session
     await page.getByTestId('sidebar-starred-toggle').click()
     await rows(page).click()
     await expect(mine(page)).toHaveClass(/chat-turn-found/)
+
+    // the same record copied to a session of this Mac is another conversation (review 3)
+    const here = path.join(claudeDir, 'projects', folder.replace(/[^A-Za-z0-9]/g, '-'))
+    fs.mkdirSync(here, { recursive: true })
+    fs.copyFileSync(path.join(box.home, '.claude/projects/-h-proj', `${CONVERSATION}.jsonl`), path.join(here, `${CONVERSATION}.jsonl`))
+    expect(await page.evaluate(([id, conversation]) => (window as any).api.updateSessionCliInfo('w-t853', id, conversation, 'claude'), [LOCAL, CONVERSATION])).toBe(true)
+    const copied = await page.evaluate((id) => (window as any).api.getConversation(id), LOCAL)
+    expect(copied.turns.length).toBeGreaterThan(0)
 
     await page.evaluate((id) => (window as any).api.removeSession('w-t853', id), REMOTE)
     await page.reload()
