@@ -1470,13 +1470,15 @@ export class ControlApiService {
                     this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
                     write(this.encodeText(sessionId, text))
                 }
-                if (submit) {
-                    await sleep(submitDelay(text.length))
-                    const beforeEnter = input.requireForeground ? checkBot : stillAllowed
+                const pressEnter = async (): Promise<void> => {
                     if (input.requireForeground) await checkBot()
                     stillAllowed()
                     write('\r')
-                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, beforeEnter, placeholdersBefore, agent)
+                }
+                if (submit) {
+                    await sleep(submitDelay(text.length))
+                    await pressEnter()
+                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
                 }
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
@@ -1535,7 +1537,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, beforeEnter: () => void | Promise<void> = () => undefined,
+        sessionId: string, text: string, pressEnter: () => void | Promise<void> = () => { this.write(sessionId, '\r') },
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1548,7 +1550,7 @@ export class ControlApiService {
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
             box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
         if (kind === 'opencode') {
-            return this.confirmOpencodeSubmitted(sessionId, input, holds, beforeEnter)
+            return this.confirmOpencodeSubmitted(sessionId, input, holds, pressEnter)
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
@@ -1583,9 +1585,7 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            const check = beforeEnter()
-            if (check) await check
-            this.write(sessionId, '\r')
+            await pressEnter()
         }
         return goneTwice()
     }
@@ -1600,7 +1600,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        beforeEnter: () => void | Promise<void>
+        pressEnter: () => void | Promise<void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -1629,9 +1629,7 @@ export class ControlApiService {
             if (taken || !drawn) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            const check = beforeEnter()
-            if (check) await check
-            this.write(sessionId, '\r')
+            await pressEnter()
         }
         return !holds(await input())
     }
