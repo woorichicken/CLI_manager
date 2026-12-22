@@ -455,6 +455,8 @@ export interface SendInputInput {
     checkCronTarget?: () => void
     /** Internal (first message or input with a wait): the control generation on receipt. */
     generation?: number
+    /** Internal (the Chat): the terminal it is for (TerminalManager.attachedPty) — it goes into no other. */
+    pty?: unknown
     /**
      * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
      * session still owes it (TerminalSession.botPreamble) the preamble goes in front and the mark is taken; a refusal
@@ -1417,10 +1419,10 @@ export class ControlApiService {
         return { output, submitted }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            { text, submit: true, pty: options.pty, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1479,7 +1481,8 @@ export class ControlApiService {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
         const generation = input.generation ?? this.controlGeneration(sessionId)
-        const released = (): boolean => this.controlGeneration(sessionId) !== generation
+        const released = (): boolean =>
+            this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
         return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent))
     }
 

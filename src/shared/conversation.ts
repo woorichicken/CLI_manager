@@ -380,8 +380,8 @@ export function terminalCommand(text: string, commands: ChatCommand[]): string |
 export type ChatSendResult =
     /** `notice`: sent, but how it went is not known (another Mac's answer was lost) — say it, keep no draft to send twice. */
     | { status: 'sent'; notice?: string }
-    /** the agent was working: main sends it when the turn ends */
-    | { status: 'queued' }
+    /** the agent was working: main sends it when the turn ends. `notice`: it waits for something else — say that instead. */
+    | { status: 'queued'; notice?: string }
     /**
      * `not_submitted`: typed and Enter pressed, but the text is still in the agent's input box.
      * `no_agent`: only the shell is left in the terminal (or another program took the agent's place).

@@ -132,6 +132,8 @@ const NO_INPUT_LINE = {
     reason: 'no_input_line',
     message: "The agent's input line is not on screen, so the message cannot be typed safely. Open the Terminal to see what it shows; your message stays here."
 } as const satisfies ChatSendResult
+const TERMINAL_REPLACED = "This session's terminal was replaced by a new one, so nothing more was typed. Look at it again."
+const WAITS_IN_NEW_TERMINAL = "This session's terminal was replaced by a new one. The message waits for the agent there."
 const NO_AGENT: ChatSendResult = {
     status: 'rejected',
     reason: 'no_agent',
@@ -233,6 +235,8 @@ export interface ConversationServiceDeps {
     /** the terminal host took the session's shell down and Enter there starts a new one (TerminalManager) */
     awaitsNewShell?(id: string): boolean
     writeInput(id: string, data: string): void
+    /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
+    attachedPty?(id: string): unknown
     /**
      * Why keys must not go to this terminal now, or null — a remote session (decision 0018) whose
      * connection is not up: what is typed then reaches this Mac's launcher, not the host (review).
@@ -243,8 +247,9 @@ export interface ConversationServiceDeps {
      * before the text and before each Enter; false throws `revoked` (F02). `agent`: whose input to read when the
      * session has no stored `cliToolName` yet. `botPreamble`: a bot session's message, which carries the preamble while
      * the session owes it (ControlApiService decides, in its typing lane); `otherwise` is typed instead when it does not.
+     * `pty`: the terminal it is for, refused `disconnected` in any other.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -336,6 +341,8 @@ interface QueueItem extends QueuedMessage {
      * can move to another one (`/resume`, `/clear`) — the message is not for that one (F03).
      */
     conversation: string | null
+    /** the terminal it was written for: in another one it waits until the agent's input line is on screen */
+    pty?: unknown
 }
 
 /** A «Not sent» row and who sent it (a phone's rows go when it disconnects, as its queue does). */
@@ -379,6 +386,8 @@ export class ConversationService {
      * After ovis server/core/input.ts (createInputLane).
      */
     private readonly lanes = new Map<string, Promise<void>>()
+    /** The terminal the work in a session's lane was asked for: nothing of it is typed into another one. */
+    private readonly lanePtys = new Map<string, unknown>()
     /**
      * The question last answered per session. Until the screen is seen without it, the same question
      * on screen is the one already answered — output above the dialog (a background agent's row, a
@@ -436,9 +445,12 @@ export class ConversationService {
     }
 
     /** Runs `work` after the session's earlier writes are done. */
-    private inLane<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    private inLane<T>(sessionId: string, work: () => Promise<T>, pty = this.deps.attachedPty?.(sessionId)): Promise<T> {
         const before = this.lanes.get(sessionId) ?? Promise.resolve()
-        const run = before.then(work)
+        const run = before.then(() => {
+            this.lanePtys.set(sessionId, pty)
+            return work()
+        }).finally(() => this.lanePtys.delete(sessionId))
         const tail = run.then(
             () => undefined,
             () => undefined
@@ -686,9 +698,9 @@ export class ConversationService {
     }
 
     /** False too when the text went in and its Enter was refused: it is in the terminal's input line, unless that terminal was replaced. */
-    private async typeOnce(...message: Parameters<ConversationServiceDeps['type']>): Promise<boolean> {
+    private async typeOnce(...[sessionId, text, allowed, agent, options]: Parameters<ConversationServiceDeps['type']>): Promise<boolean> {
         try {
-            return await this.deps.type(...message)
+            return await this.deps.type(sessionId, text, allowed, agent, { ...options, pty: this.lanePtys.get(sessionId) })
         } catch (error) {
             if (wasTyped(error) && (error as { code?: string }).code !== 'disconnected') return false
             throw error
@@ -814,6 +826,8 @@ export class ConversationService {
         if (this.deps.mirror.hasExited(sessionId)) return { status: 'rejected', reason: 'exited', message: 'The shell in this session has exited.' }
 
         const entry = this.entry(sessionId)
+        const pty = this.deps.attachedPty?.(sessionId)
+        const id = `q${++queueSequence}`
         await this.refreshScreen(sessionId, entry, true)
         let blocked = this.blockedReason(sessionId, entry)
         if (blocked?.status === 'rejected' && blocked.reason === 'input_busy' && options.clearDraft !== undefined) {
@@ -829,7 +843,7 @@ export class ConversationService {
                 if (now?.status !== 'rejected' || now.reason !== 'input_busy') return now
                 if (sender && !sender.allowed()) return REVOKED
                 return this.clearDraft(sessionId, entry, expected, now, sender ? () => sender.allowed() : undefined)
-            })
+            }, pty)
         }
         if (blocked) {
             this.dropIfIdle(sessionId, entry)
@@ -851,24 +865,35 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return REVOKED
         }
-        // working, others waiting, or another message still being typed: it waits its turn,
-        // so two sends never type into the terminal at once
-        if (entry.working || entry.queue.length > 0 || entry.sending) {
-            entry.queue.push({
-                id: `q${++queueSequence}`,
+        const queue = (place: 'push' | 'unshift' = 'push'): void => {
+            entry.queue[place]({
+                id,
                 text,
                 process: process === true ? null : process,
                 conversation: info.cliSessionId ?? null,
+                pty,
                 ...(sender ? { origin: sender.origin, allowed: sender.allowed } : {})
             })
             this.bump(sessionId, entry)
             this.ensureTimer()
+        }
+        // what waits now was sent while this one was on its way: this one goes back in front of it
+        const waitForNewTerminal = (): ChatSendResult => {
+            queue('unshift')
+            this.holdQueue(sessionId, entry, NO_INPUT_LINE)
+            return { status: 'queued', notice: WAITS_IN_NEW_TERMINAL }
+        }
+        // working, others waiting, or another message still being typed: it waits its turn,
+        // so two sends never type into the terminal at once
+        if (entry.working || entry.queue.length > 0 || entry.sending) {
+            queue()
             return { status: 'queued' }
         }
         entry.sending = true
         return this.inLane(sessionId, async () => {
             try {
                 if (sender && !sender.allowed()) return REVOKED
+                if (this.replaced(sessionId)) return waitForNewTerminal()
                 // a draft moved between the terminal and the Chat while this waited for the lane: look again
                 await this.refreshScreen(sessionId, entry, true)
                 const now = this.blockedReason(sessionId, entry)
@@ -881,12 +906,12 @@ export class ConversationService {
                     this.bump(sessionId, entry)
                     return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
                 }
-                return rejection(error)
+                return this.keptByReplaced(sessionId, error) ? waitForNewTerminal() : rejection(error)
             } finally {
                 entry.sending = false
                 this.dropIfIdle(sessionId, entry)
             }
-        })
+        }, pty)
     }
 
     /**
@@ -1030,6 +1055,10 @@ export class ConversationService {
         }
     }
 
+    private movedTo(sessionId: string, message: QueueItem): boolean {
+        return message.pty !== this.deps.attachedPty?.(sessionId)
+    }
+
     /** Whether `message` would still reach the program it was queued for. */
     private stillFor(message: QueueItem, front: string | null | true): boolean {
         return front === true || (front !== null && (message.process === null || message.process === front))
@@ -1105,7 +1134,10 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return CONVERSATION_CHANGED
         }
-        if (!this.stillFor(message, await this.agentInFront(sessionId))) {
+        const front = await this.agentInFront(sessionId)
+        const unread = this.movedTo(sessionId, message) ? await this.noInputLine(sessionId, entry, front) : null
+        if (unread) return unread
+        if (!this.stillFor(message, front)) {
             const at = entry.queue.indexOf(message)
             if (at >= 0) entry.queue.splice(at, 1)
             this.markUnsent(sessionId, message, 'no_agent')
@@ -1202,7 +1234,16 @@ export class ConversationService {
     }
 
     private refusal(sessionId: string): string | null {
-        return this.deps.inputRefusal?.(sessionId) ?? null
+        return this.replaced(sessionId) ? TERMINAL_REPLACED : (this.deps.inputRefusal?.(sessionId) ?? null)
+    }
+
+    private replaced(sessionId: string): boolean {
+        return this.lanePtys.has(sessionId) && this.lanePtys.get(sessionId) !== this.deps.attachedPty?.(sessionId)
+    }
+
+    /** Refused because the terminal was replaced, with nothing of it typed: the message still waits for its conversation. */
+    private keptByReplaced(sessionId: string, error: unknown): boolean {
+        return this.replaced(sessionId) && !wasTyped(error) && (error as { code?: string }).code === 'disconnected'
     }
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
@@ -1498,9 +1539,8 @@ export class ConversationService {
     private async noInputLine(sessionId: string, entry: Watched, front: string | null | true): Promise<ChatSendResult | null> {
         if (typeof front !== 'string' || entry.working || entry.prompt) return null
         const agent = agentOf(this.deps.session(sessionId))
-        if (agent !== 'claude' && agent !== 'codex') return null
-        const mirror = this.deps.mirror
-        if ((agent === 'codex' ? mirror.codexInput(sessionId) : mirror.inputBox(sessionId)) !== null) return null
+        if (agent !== 'claude' && agent !== 'codex' && !entry.queue.some((message) => this.movedTo(sessionId, message))) return null
+        if (this.agentInputShown(sessionId)) return null
         const age = this.deps.agentAgeSeconds ? await this.deps.agentAgeSeconds(sessionId, front) : null
         return age !== null && age < AGENT_STARTING_SECONDS ? AGENT_STARTING : NO_INPUT_LINE
     }
@@ -1600,6 +1640,7 @@ export class ConversationService {
         if (this.deps.mirror.hasExited(sessionId)) return wait('exited')
         if (this.refusal(sessionId)) return wait('remote_disconnected')
         const entry = this.entry(sessionId)
+        const pty = this.deps.attachedPty?.(sessionId)
         try {
             await this.refreshScreen(sessionId, entry, true)
             const blocked = this.blockedReason(sessionId, entry)
@@ -1612,7 +1653,7 @@ export class ConversationService {
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined)) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
                     if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code
@@ -1625,7 +1666,7 @@ export class ConversationService {
                 } finally {
                     entry.sending = false
                 }
-            })
+            }, pty)
         } finally {
             this.dropIfIdle(sessionId, entry)
         }
@@ -1959,9 +2000,9 @@ export class ConversationService {
                 if (!(await this.typeChat(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
                 else this.noteTerminalCommand(sessionId, entry, message)
             } catch (error) {
-                // A question appeared between the check and the typing: put it back and wait.
+                // A question appeared between the check and the typing, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
-                if (code === 'awaiting_input') entry.queue.unshift(message)
+                if (code === 'awaiting_input' || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
                 else if (code === 'revoked') console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
                 else {
                     console.error('[conversation] queued send failed', sessionId, error)
