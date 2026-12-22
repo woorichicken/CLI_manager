@@ -100,6 +100,13 @@ The same day the person asked that a remote session's Chat open the files it nam
   build wrote, so going back signs the Browser tab out (the person imports again). Unpackaged dev runs have no fuse.
 - What the host file was at the click is what the preview shows; a newer version needs another click.
 
+### Addresses opened before (2026-12-22, person — report c9df3270)
+
+The address box offers pages opened in this tab before and this Mac's listening servers. The app keeps up to 300 addresses with
+their titles, a count and the last time in `userData/browser-visits.json` (0600): http(s) only, without a login or a fragment,
+and never one that holds something shaped like a secret (`maskSecrets`, a one-time token, an OAuth callback). «Clear history»
+deletes the file. A page an agent opened counts too. The list stays on this Mac: no Control API route, no phone.
+
 ## Reversal
 
 - If agents should be kept to their own tabs again, the hold check (`BrowserService.claim`) is the one place.

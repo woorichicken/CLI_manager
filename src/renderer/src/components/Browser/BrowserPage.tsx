@@ -4,6 +4,7 @@ import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type Bro
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { LoginImport } from './LoginImport'
+import { AddressSuggestions, SUGGESTION_LIST_ID, suggestionId, useAddressSuggestions } from './AddressSuggestions'
 import { nextBrowserZoom, setBrowserZoomTarget } from './browserZoom'
 
 export interface BrowserSessionChoice {
@@ -154,12 +155,17 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
 }) {
     const [draft, setDraft] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [suggesting, setSuggesting] = useState(false)
+    const [picked, setPicked] = useState<number | null>(null)
+    const suggestions = useAddressSuggestions(suggesting, draft ?? '')
     const field = useRef<HTMLInputElement>(null)
     const blank = !tab || tab.url === 'about:blank'
     useEffect(() => {
         setDraft(null)
         setError(null)
+        setSuggesting(false)
     }, [tab?.id])
+    useEffect(() => setPicked(null), [suggesting, draft])
     useEffect(() => {
         if (!active || !blank) return
         const timer = window.setTimeout(() => field.current?.focus(), 0)
@@ -168,11 +174,15 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
 
     const heldBy = tab?.inUse ?? null
     useEffect(() => {
-        if (heldBy) setDraft(null)
+        if (!heldBy) return
+        setDraft(null)
+        setSuggesting(false)
     }, [heldBy])
-    const go = async (): Promise<void> => {
+    const listed = suggesting && suggestions.rows.length > 0
+    const go = async (address = draft ?? ''): Promise<void> => {
         if (heldBy) return
-        const typed = draft ?? ''
+        setSuggesting(false)
+        const typed = address
         const result = tab ? await window.api.browser.navigate(tab.id, typed) : await window.api.browser.open(typed)
         setError(result.error ?? null)
         if (!result.error) setDraft(null)
@@ -201,10 +211,10 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                     </button>
                 )}
                 <form
-                    className="flex-1 min-w-[220px]"
+                    className="relative flex-1 min-w-[220px]"
                     onSubmit={(event) => {
                         event.preventDefault()
-                        void go()
+                        void go(listed && picked !== null ? suggestions.rows[picked]?.url : undefined)
                     }}
                 >
                     <input
@@ -215,8 +225,38 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                         spellCheck={false}
                         placeholder="Type an address — localhost:5173, https://…"
                         aria-invalid={error ? true : undefined}
-                        onChange={(event) => setDraft(event.target.value)}
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={listed}
+                        aria-controls={listed ? SUGGESTION_LIST_ID : undefined}
+                        aria-activedescendant={listed && picked !== null ? suggestionId(picked) : undefined}
+                        onFocus={() => setSuggesting(!heldBy)}
+                        onClick={() => setSuggesting(!heldBy)}
+                        onBlur={() => setSuggesting(false)}
+                        onChange={(event) => {
+                            setDraft(event.target.value)
+                            setSuggesting(true)
+                        }}
                         onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return
+                            if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !heldBy) {
+                                event.preventDefault()
+                                if (!listed) {
+                                    setSuggesting(true)
+                                    return
+                                }
+                                const last = suggestions.rows.length - 1
+                                setPicked(event.key === 'ArrowDown' ? (picked === null || picked >= last ? 0 : picked + 1) : (picked === null || picked <= 0 ? last : picked - 1))
+                                return
+                            }
+                            if (event.key === 'Escape' && listed) {
+                                setSuggesting(false)
+                                // a blank tab with nothing typed: this Esc still leaves the page, as it did without the list
+                                if (draft === null && blank) return
+                                event.preventDefault()
+                                event.stopPropagation()
+                                return
+                            }
                             if (event.key === 'Escape' && draft !== null) {
                                 event.preventDefault()
                                 event.stopPropagation()
@@ -227,6 +267,16 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                         className={`w-full h-7 px-2 rounded bg-black/30 border text-xs text-gray-200 outline-none focus:border-blue-500/60 read-only:text-gray-400 ${error ? 'border-red-500/60' : 'border-white/10'}`}
                         title={busyWhy}
                     />
+                    {listed && (
+                        <AddressSuggestions
+                            rows={suggestions.rows}
+                            picked={picked}
+                            hasHistory={suggestions.hasHistory}
+                            onHover={setPicked}
+                            onChoose={(row) => void go(row.url)}
+                            onClear={suggestions.clear}
+                        />
+                    )}
                 </form>
                 {tab && Math.abs(tab.zoom - 1) > 0.001 && (
                     <button

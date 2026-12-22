@@ -51,7 +51,9 @@ const browser: BrowserWindowApi = {
     },
     cookieSources: () => ipcRenderer.invoke('browser-cookie-sources'),
     importCookies: (sourceId, domains) => ipcRenderer.invoke('browser-import-cookies', sourceId, domains),
-    clearCookies: () => ipcRenderer.invoke('browser-clear-cookies')
+    clearCookies: () => ipcRenderer.invoke('browser-clear-cookies'),
+    suggest: (query) => ipcRenderer.invoke('browser-suggest', query),
+    clearVisits: () => ipcRenderer.invoke('browser-clear-visits')
 }
 
 const api = {

@@ -36,6 +36,9 @@ export interface BrowserServiceDeps {
     sessionName: (sessionId: string) => string | undefined
     /** The partition's session, to check a guest really is one of ours. */
     isBrowserSession: (contents: WebContents) => boolean
+    /** A page finished opening in a tab, and its title when it says one. */
+    onVisit?: (url: string) => void
+    onTitle?: (url: string, title: string) => void
     /** The main window's renderer: the only host a tab may attach to. */
     hostContents: () => WebContents | null
     now?: () => number
@@ -334,7 +337,10 @@ export class BrowserService {
             Object.assign(tab, change)
             this.changed()
         }
-        contents.on('page-title-updated', (_event, title) => update({ title: title.slice(0, 300) }))
+        contents.on('page-title-updated', (_event, title) => {
+            update({ title: title.slice(0, 300) })
+            this.deps.onTitle?.(contents.getURL(), title)
+        })
         contents.on('page-favicon-updated', (_event, favicons) => {
             const icon = favicons.find((value) => /^https?:/i.test(value))
             update({ favicon: icon ?? null })
@@ -343,8 +349,9 @@ export class BrowserService {
             canGoBack: contents.navigationHistory.canGoBack(),
             canGoForward: contents.navigationHistory.canGoForward()
         })
-        contents.on('did-navigate', (_event, url) => {
+        contents.on('did-navigate', (_event, url, httpResponseCode) => {
             update({ url, ...history() })
+            if (httpResponseCode < 400) this.deps.onVisit?.(url)
             if (id === this.activeId) this.applyZoom(id)
         })
         contents.on('dom-ready', () => this.listenForWheelZoom(contents))

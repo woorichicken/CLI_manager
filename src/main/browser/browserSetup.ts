@@ -1,6 +1,7 @@
 import { app, ipcMain, session, webContents, type WebContents } from 'electron'
-import { BROWSER_PARTITION, isAllowedBrowserUrl, type BrowserOpener } from '../../shared/browser'
+import { BROWSER_PARTITION, BROWSER_SUGGESTIONS_MAX, isAllowedBrowserUrl, type BrowserOpener } from '../../shared/browser'
 import { BrowserError, BrowserService } from './BrowserService'
+import { BrowserVisits } from './BrowserVisits'
 import { cleanDomains, defaultBrowserRoot, listCookieSources, readChromiumCookies, readKeychainPassword } from './cookieImport'
 
 /** Tests point at a fake browser folder and key; in test mode without them nothing of the real browsers is read. */
@@ -39,7 +40,11 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission))
 
+    const visits = new BrowserVisits(app.getPath('userData'))
+    app.on('before-quit', () => visits.flush())
     const service = new BrowserService({
+        onVisit: (url) => visits.note(url),
+        onTitle: (url, title) => visits.title(url, title),
         send: (channel, payload) => {
             const contents = deps.mainContents()
             if (contents && !contents.isDestroyed()) contents.send(channel, payload)
@@ -126,6 +131,11 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     })
     handle('browser-clear-cookies', async () => {
         await browserSession.clearStorageData()
+        return true
+    })
+    handle('browser-suggest', (query) => visits.suggest(String(query ?? ''), BROWSER_SUGGESTIONS_MAX))
+    handle('browser-clear-visits', () => {
+        visits.clear()
         return true
     })
     return service
