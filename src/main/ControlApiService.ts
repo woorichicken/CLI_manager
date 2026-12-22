@@ -1483,6 +1483,7 @@ export class ControlApiService {
 
         if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
+            stillAllowed()
             if (asks(sessionId)) {
                 throw new ControlApiError(
                     409,

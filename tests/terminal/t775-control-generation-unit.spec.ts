@@ -36,7 +36,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const writes: Write[] = []
     const opened: string[] = []
     const typed = new Map<string, string>()
-    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void } = {}
+    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void; flush?: (id: string) => void; asks?: boolean } = {}
     const box = (id: string) => ({ typed: typed.get(id) ?? '' })
     const service = new ControlApiService({
         store,
@@ -51,8 +51,8 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
             }
         },
         mirror: {
-            attach() {}, detach() {}, flush() {}, inputBox: box, hasExited: () => false, lastOutputAt: () => 0, lastScreenChangeAt: () => 0,
-            showsBusy: () => false, showsIdleInputBox: () => false, asksQuestion: () => start === 'question', showsAwaitingInput: () => start === 'question', isPartial: () => false
+            attach() {}, detach() {}, flush: (id: string) => hooks.flush?.(id), inputBox: box, hasExited: () => false, lastOutputAt: () => 0, lastScreenChangeAt: () => 0,
+            showsBusy: () => false, showsIdleInputBox: () => false, asksQuestion: () => hooks.asks ?? start === 'question', showsAwaitingInput: () => hooks.asks ?? start === 'question', isPartial: () => false
         },
         relations: { forget() {}, recordOpened() {} },
         hookStatus: () => null,
@@ -199,6 +199,51 @@ test('T775 a new session\'s prompt is sent when nobody releases it', async () =>
     expect(result).toMatchObject({ promptSent: true })
     expect(result).not.toHaveProperty('promptRefused')
     expect(f.writes.map(write => write.value)).toEqual(['A', '\r'])
+})
+
+const askWhenPromptIsPrepared = (f: ReturnType<typeof fixture>, released: boolean) => {
+    const start = f.service['waitForStartup'].bind(f.service)
+    f.service['waitForStartup'] = async (...args) => {
+        const ready = await start(...args)
+        f.hooks.flush = id => {
+            f.hooks.asks = true
+            if (released) f.service.releaseSession(id)
+            f.hooks.flush = undefined
+        }
+        return ready
+    }
+}
+
+for (const way of ['rest', 'mcp']) {
+    test(`T775 a release while the first prompt is prepared is the answer, not the question drawn with it (${way})`, async () => {
+        const f = fixture()
+        askWhenPromptIsPrepared(f, true)
+        const { status, result } = await openWithPrompt(f, way)
+        expect(status).toBeLessThan(300)
+        expect(result).toMatchObject({
+            session: { id: f.opened[0], aiControlled: false }, promptSent: false,
+            promptRefused: { status: 409, code: 'disconnected', written: false }
+        })
+        expect(f.writes).toEqual([])
+    })
+}
+
+test('T775 a question drawn while the first prompt is prepared still answers awaiting_input without a release', async () => {
+    const f = fixture()
+    askWhenPromptIsPrepared(f, false)
+    const { result } = await openWithPrompt(f, 'rest', { refuseDraft: true })
+    expect(result).toMatchObject({ promptSent: false, promptRefused: { status: 409, code: 'awaiting_input' } })
+    expect(f.writes).toEqual([])
+})
+
+test('T775 a fork released while its first message is prepared says released, not the question drawn with it', async () => {
+    const f = fixture()
+    askWhenPromptIsPrepared(f, true)
+    const result = await f.service.openFork({
+        parentId: 's', name: 'fork', command: 'claude', prompt: 'A', agent: 'claude', cliCommand: 'claude', aiClient: 'sender'
+    } as Parameters<ControlApiService['openFork']>[0])
+    expect(result).toMatchObject({ messageSent: false, note: expect.stringContaining('released or closed') })
+    expect(f.writes).toEqual([])
 })
 
 test('T775 a release while a fork starts keeps its first message out', async () => {
