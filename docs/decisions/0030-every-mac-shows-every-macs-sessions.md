@@ -82,9 +82,44 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 - Whether a memo belongs in the copy (left out: memos are the person's notes, and the copy sits on another Mac).
 - The phone: its list is this Mac's; another Mac's copy is not offered to it yet.
 
+## Slice 5 — copies merge by version and travel on (decided with the person 2026-12-22)
+
+The person, on the eli5 page for this record: «with three or more Macs, doesn't this grow too much?» Today each Mac
+asks every other Mac for its whole list every 10 s: N(N−1) reads a round, and each Mac must list the N−1 others as
+Remote hosts. The person's answer — «what about an upsert?» — is built as follows.
+
+1. **A row's key is (owner Mac, session id); its version is a number the owner gives it, not a clock.** Each Mac has
+   an id (random, kept in `userData/host-catalog/store.json`) and one counter that only goes up (kept by reserving
+   blocks of 1000, so a restart never goes back). The owner stamps a row with the counter when the row changes. A Mac
+   takes a received row only when its version is higher than the one it has. Only the owner writes its own rows; a row
+   about this Mac received from another Mac is ignored.
+2. **An ended session leaves a «gone» row (tombstone)** with the owner's next version. The owner drops its tombstones
+   after **7 days** and says up to which version it dropped them (`purgedUpTo`). Old rows cannot come back:
+   a Mac that knows an owner up to version P has every live row of that owner up to P, so a row it does not have with a
+   version ≤ P is refused; a Mac that comes back further behind than `purgedUpTo` reads that owner whole again and
+   drops what is not there.
+3. **Only what changed travels.** `POST /v1/host-catalog` carries the asking Mac's changes since its last push to that
+   Mac and `since` = the last counter it got from that Mac; the answer carries that Mac's changes since then. A Mac
+   whose counter went back (new store) is read whole.
+4. **A Mac passes on what it received.** Asking one Mac that answers brings every Mac it knows of — an off Mac's last
+   list included. One Remote host is enough to see all Macs (pushing in the same call also lets the asked Mac learn the
+   asker). «As of» is the owner's own clock when it last answered anyone (`answeredAt`), not the passing Mac's. Whether
+   a Mac this Mac does not list is still there is read from its pulse (its counter when it last answered) going up —
+   compared on this Mac's clock, so Macs' clocks never decide it: no rise in **60 s** shows «Can't reach». A Mac this Mac
+   lists keeps the direct verdict of slice 2 (its daemon and its API).
+5. **Ownership does not move** (decision 4 above): ending, renaming and relating stay with the Mac that holds the
+   session. A row received through another Mac is read only and says which Mac holds it.
+
+- A Mac is asked only while someone looks: its window shows, or another Mac asked it in the last 30 s.
+- A Mac on an older build (no `/v1/host-catalog`) is read whole as in slice 1 and its rows are not passed on.
+- A Mac nobody has heard from in **30 days** (by its own `answeredAt`) is forgotten with its rows.
+- The load is measured before and after with the same harness (`HOST_CATALOG_PERF=1`): ssh calls, requests and bytes a
+  round for 2, 3, 5 and 10 Macs; main time a round for 20, 100 and 500 sessions a Mac; sidebar renders and IPC; how long
+  until a stopped Mac is shown and cleared.
+
 ## Reversal
 
 - Wrong if the person wants another Mac's sessions usable (not only visible) while their Mac is off — that needs the
   session itself elsewhere (the relay, or a move between Macs — backlog «실행 중인 세션을 다른 맥으로 옮기기»).
-- Wrong if three or more Macs make ssh reads every 10 s too heavy — then one Mac collects for the others (the server
-  option above).
+- Wrong if three or more Macs make ssh reads every 10 s too heavy — slice 5 answers this without a server (changes
+  only, passed on); if it still is, one Mac collects for the others (the server option above).
