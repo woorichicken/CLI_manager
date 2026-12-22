@@ -672,11 +672,25 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
 - Owner: 없음
 
-### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
-- Discovered: 2026-12-01 fb-1201 트리아지.
-- Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
-- Why deferred: 새 저장·새 화면이 드는 기능 요청이라 모양을 사람이 정해야 한다.
-- Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
+### 제보에서 별표의 보관한 글을 지목하면 그 글이 실린다 (2f128ff1 store 검수)
+- Discovered: 2026-12-22 #470 store 검수.
+- Evidence: 「This conversation can't be opened again」 창이나 ★ 목록의 글을 제보 위젯으로 직접 지목하면 요소의 글이 제보에 실린다. Chat 의 글을 지목할 때와 같고, 보관한 글은 이미 `maskSecrets` 를 거쳤다.
+- Why deferred: 사람이 직접 고른 요소의 글이라 기존 동작과 같다(팀장 판단).
+- Trigger: 제보에 실리는 요소 글의 범위를 바꿀 때 — 별표 창·목록도 같이 정한다.
+- Owner: 없음
+
+### 별표 — 같은 대화에 시각·역할이 같고 글도 같거나 앞부분인 다른 말이 있을 때 남은 것 (#470 재검수)
+- Discovered: 2026-12-22 #470 재검수(chat · store).
+- Evidence: 셋이 남는다 — 끝난 마지막 답이 같은 시각의 더 긴 답으로 되감기면 그 답을 같은 말로 본다 · 16MB 앞(못 읽는 곳)에 똑같은 답이 있으면 읽힌 쪽으로 간다 · 순번이 밀린 같은 말을 다시 별표하고 옛 별을 되돌리면 별이 둘이다(잃는 것은 없음). june 의 실제 기록 683개·말 7,007개에서 그런 쌍은 0쌍이다(시각·역할만 같은 것은 Codex 222쌍, 글은 모두 다름).
+- Why deferred: 실제 기록에 없는 전제다(팀장 판단).
+- Trigger: 별표가 다른 말로 갔다는 제보, 또는 에이전트가 턴 id 를 기록에 남기기 시작할 때.
+- Owner: 없음
+
+### 폰에서 별표 보기·달기 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
+- Discovered: 2026-12-22. Mac 은 별표 하나로 끝났다(「메시지 태그」 — 사람 결정 12-22: 저장·할 일 구분 없음, [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md)).
+- Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목업은 별표 리뷰 페이지 8·9번 — 답·내 말의 별, 목록 ⋯ › Starred, 닫힌 세션은 보관한 글만(0009).
+- Why deferred: 사람이 「Mac 먼저, 폰은 다음 PR」로 정했다. 폰에 보관한 글을 주는 길이라 접근 규칙(0009·0010)을 같이 봐야 한다.
+- Trigger: Mac 별표가 머지된 뒤 바로 다음 PR.
 - Owner: 없음
 
 ### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)

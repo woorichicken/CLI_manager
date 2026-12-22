@@ -3,7 +3,7 @@ import { MessagesSquare } from 'lucide-react'
 import type { ThreadOrigin } from '../../../../shared/conversation'
 import { ChatView, type ChatViewProps } from './index'
 
-interface ThreadSessionChatProps extends Omit<ChatViewProps, 'forkedAt' | 'lead'> {
+interface ThreadSessionChatProps extends Omit<ChatViewProps, 'forkedAt' | 'lead' | 'onShowCopied'> {
     /** Set for a reply thread: its chat starts where it split off. Absent: the whole conversation, as any session. */
     threadOrigin?: ThreadOrigin
 }
@@ -29,6 +29,7 @@ export function ThreadSessionChat({ threadOrigin, onSessionLink, ...chat }: Thre
             {...chat}
             onSessionLink={onSessionLink}
             forkedAt={showsCopied ? undefined : forkedAt}
+            onShowCopied={toggleCopied}
             lead={(keepPlace) => (
                 <div className="chat-thread-origin" data-testid="chat-thread-origin" data-shows-copied={showsCopied ? 'true' : 'false'}>
                     <MessagesSquare size={12} aria-hidden="true" />

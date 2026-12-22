@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 사이드바 Threads — 긴 인용이 두 줄에서 안 잘린다
+- Date: 2026-12-22
+- Where: `src/renderer/src/components/Sidebar/SidebarThreads.tsx` `sidebar-thread-quote` 의 `block … line-clamp-2`.
+- What: `block` 이 `line-clamp-2` 의 `display: -webkit-box` 를 덮어 자르기가 꺼진다. 인용은 240자까지라 좁은 사이드바에서 여러 줄이 된다.
+- Surfaced by: 별표 목록(2f128ff1)의 같은 조합을 화면 캡처로 봄 — 거기서는 `block` 을 뺐고 T851 이 두 줄인지 잰다.
+- Fix direction: `block` 을 빼고 T145 에 줄 수를 더한다.
+
 ### 🐛 터미널 — 기본(X10) 인코딩 마우스 보고가 프로그램에 안 간다
 - Date: 2026-12-21
 - Where: `src/renderer/src/components/TerminalView.tsx` 는 `term.onData` 만 pty 로 보낸다. xterm 6 은 SGR(?1006h) 없이 마우스를 켠 프로그램의 보고를 `triggerBinaryEvent` → `onBinary` 로 낸다(`CoreMouseService.triggerMouseEvent`).

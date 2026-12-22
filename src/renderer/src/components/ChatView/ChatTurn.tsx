@@ -1,5 +1,5 @@
-import { memo, useRef, useState } from 'react'
-import { AlertTriangle, Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
+import { memo, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, Bot, Check, Copy, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
@@ -36,7 +36,9 @@ export const ChatTurn = memo(function ChatTurn({
     sessionName,
     answerNumber,
     answerTotal,
-    fromOtherSession = false
+    fromOtherSession = false,
+    starred = false,
+    onStar
 }: {
     turn: ConversationTurn
     last: boolean
@@ -59,6 +61,9 @@ export const ChatTurn = memo(function ChatTurn({
     answerTotal?: number
     /** a message the Control API typed, or the agent's answer to one: shown faded (efa3932b r2) */
     fromOtherSession?: boolean
+    starred?: boolean
+    /** Absent: no star button. */
+    onStar?: (index: number) => void
 }) {
     if (turn.role === 'user') {
         // the person's own words, to copy back (16f1402e) — not the «Stopped» marker
@@ -71,7 +76,7 @@ export const ChatTurn = memo(function ChatTurn({
                 {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
                 {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
                 <UserParts parts={turn.parts} last={last} />
-                {said.trim() && <CopyMine text={said} />}
+                {said.trim() && <CopyMine text={said} star={onStar && <StarButton starred={starred} onPress={() => onStar(index)} />} starred={starred} />}
             </div>
         )
     }
@@ -133,6 +138,11 @@ export const ChatTurn = memo(function ChatTurn({
                             {turn.done.ms !== undefined && `Took ${formatElapsed(turn.done.ms)} · `}{turn.done.started ? 'last answer' : 'done'} {clockTime(turn.done.at)}
                         </span>
                     </>
+                )}
+                {answer && settled && onStar && (
+                    <span className="chat-copy-answer" data-starred={starred || undefined}>
+                        <StarButton starred={starred} onPress={() => onStar(index)} />
+                    </span>
                 )}
                 {answer && settled && (
                     <CopyAnswer
@@ -209,8 +219,27 @@ function clockTime(ts: string): string {
     return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}`
 }
 
+/** Keeps this message in the sidebar's ★ list. A double-click is one press. */
+function StarButton({ starred, onPress }: { starred: boolean; onPress: () => void }) {
+    const label = starred ? 'Remove star' : 'Star this message'
+    return (
+        <button
+            type="button"
+            className="chat-star"
+            data-testid="chat-star"
+            title={starred ? label : `${label} — the ★ in the sidebar lists them`}
+            aria-label={label}
+            aria-pressed={starred}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => { if (event.detail < 2) onPress() }}
+        >
+            <Star size={12} fill={starred ? 'currentColor' : 'none'} />
+        </button>
+    )
+}
+
 /** Copy what the person sent, as they wrote it. */
-function CopyMine({ text }: { text: string }) {
+function CopyMine({ text, star, starred }: { text: string; star?: ReactNode; starred: boolean }) {
     const [copied, setCopied] = useState(false)
     const copy = async (): Promise<void> => {
         try {
@@ -222,7 +251,8 @@ function CopyMine({ text }: { text: string }) {
         }
     }
     return (
-        <span className="chat-copy-answer chat-copy-mine">
+        <span className="chat-copy-answer chat-copy-mine" data-starred={starred || undefined}>
+            {star}
             <button type="button" data-testid="chat-copy-mine" title="Copy your message" aria-label="Copy your message" onClick={() => void copy()}>
                 {copied ? <Check size={12} /> : <Copy size={12} />}
             </button>

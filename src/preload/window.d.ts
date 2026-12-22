@@ -1,6 +1,7 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
@@ -402,6 +403,14 @@ declare global {
             sendQueuedChatNow: (sessionId: string, id: string) => Promise<ChatSendResult>
             interruptChat: (sessionId: string) => Promise<InterruptResult>
             forkChat: (sessionId: string, request: import('../shared/conversation').ChatForkRequest) => Promise<import('../shared/conversation').ChatForkResult>
+            listStars: () => Promise<StarredMessage[]>
+            starMessage: (sessionId: string, turn: StarTurnRef) => Promise<StarResult>
+            unstarMessage: (id: string) => Promise<StarResult>
+            restoreStar: (id: string) => Promise<StarResult>
+            getStarText: (id: string) => Promise<string | null>
+            getStarReach: (id: string) => Promise<StarReach | null>
+            reopenStar: (id: string) => Promise<StarReopenResult>
+            onStarsChanged: (callback: (stars: StarredMessage[]) => void) => () => void
             getChatThreads: (sessionId: string) => Promise<import('../shared/conversation').ChatThread[]>
             subscribeChatThreads: (sessionId: string) => Promise<void>
             unsubscribeChatThreads: (sessionId: string) => Promise<void>
