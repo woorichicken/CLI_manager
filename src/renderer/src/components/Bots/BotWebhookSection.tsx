@@ -17,8 +17,9 @@ interface BotWebhookSectionProps {
 
 const BUTTON = 'inline-flex items-center gap-1.5 px-2 py-1 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 whitespace-nowrap'
 
-function receiverWords(webhooks: BotWebhookList, where: string, port?: number): string {
-    if (webhooks.error) return webhooks.error
+function receiverWords(webhooks: BotWebhookList, hostName?: string, port?: number): string {
+    const where = hostName ?? 'this Mac'
+    if (webhooks.error) return hostName ? `${hostName}: ${webhooks.error}` : webhooks.error
     if (webhooks.listening) return `Listening on ${where}${port ? ` only — port ${port}` : ''}.`
     return webhooks.enabled ? `Not listening on ${where}.` : `Webhooks are off on ${where} — nothing is received until they are turned on.`
 }
@@ -27,6 +28,7 @@ function receiverWords(webhooks: BotWebhookList, where: string, port?: number): 
 export function BotWebhookSection({ bot, webhooks, problem, port, hostName }: BotWebhookSectionProps): React.ReactElement {
     const hooks = webhooks?.hooks ?? []
     const receives = webhooks?.listening && !webhooks.error
+    const unread = Boolean(webhooks?.error && !webhooks.enabled)
     return (
         <section data-bot-section="webhooks" className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -39,14 +41,14 @@ export function BotWebhookSection({ bot, webhooks, problem, port, hostName }: Bo
             </div>
             {problem && <p className="text-xs text-amber-300 break-words" data-bot-webhooks-problem>{problem}</p>}
             {!webhooks && !problem && <p className="text-xs text-gray-600">Reading…</p>}
-            {webhooks && !webhooks.error && hooks.length === 0 && (
+            {webhooks && !unread && hooks.length === 0 && (
                 <div className="flex items-start gap-2 rounded border border-dashed border-white/10 p-3 text-xs text-gray-500" data-bot-webhooks-empty>
                     <Webhook size={14} className="shrink-0 mt-0.5" />
                     <span>No webhook wakes {bot}. One is made in Settings › Bots{hostName ? ` on ${hostName}` : ''} — it wakes this one bot with what arrives, as data.</span>
                 </div>
             )}
             {webhooks && (webhooks.error || hooks.length > 0) && (
-                <p className={`text-xs break-words ${receives ? 'text-gray-400' : 'text-amber-300'}`} data-bot-webhooks-receiver={receives ? 'listening' : 'off'}>{receiverWords(webhooks, hostName ?? 'this Mac', port)}</p>
+                <p className={`text-xs break-words ${receives ? 'text-gray-400' : 'text-amber-300'}`} data-bot-webhooks-receiver={receives ? 'listening' : 'off'}>{receiverWords(webhooks, hostName, port)}</p>
             )}
             {hooks.map((hook) => (
                 <div key={hook.id} className="rounded border border-white/10 p-3 space-y-1.5 text-xs" data-bot-webhook={hook.id}>

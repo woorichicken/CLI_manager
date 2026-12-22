@@ -12,7 +12,7 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult 
  *
  * Hooks made over the API while the receiver is off → scout shows its own only, «off», a path and no address; watcher
  * none. The receiver on → the address, and it answers there (401 without a key). Another hook → its row; deleted → gone.
- * A bot folder replaced → after Refresh «missing or has changed», no address. Manage… → Settings on Bots; one made there is on the
+ * Its port taken → the reason, and a bot with no webhook still says so. A bot folder replaced → after Refresh «missing or has changed», no address. Manage… → Settings on Bots; one made there is on the
  * screen, its secret is not.
  *
  * A settings file that cannot be read → the screen says so, not «No webhook wakes scout».
@@ -110,6 +110,18 @@ test('T772 the bot screen shows the webhooks that wake the bot, and follows a ch
         await pick('watcher')
         await expect(section('watcher').locator('[data-bot-webhooks-empty]')).toContainText('No webhook wakes watcher.')
         await expect(section('watcher').locator('[data-bot-webhook]')).toHaveCount(0)
+
+        const taken = net.createServer()
+        const takenPort = await new Promise<number>((resolve) => taken.listen(0, '127.0.0.1', () => resolve((taken.address() as net.AddressInfo).port)))
+        try {
+            await change({ action: 'configure', enabled: true, port: takenPort })
+            const watcher = section('watcher')
+            await expect(watcher.locator('[data-bot-webhooks-receiver="off"]')).toHaveText('Cannot listen on this port. Choose another port and try again.')
+            await expect(watcher.locator('[data-bot-webhooks-empty]')).toBeVisible()
+        } finally {
+            taken.close()
+        }
+        await change({ action: 'configure', enabled: true, port })
 
         const keeperHome = path.join(home, 'bots', 'keeper')
         fs.cpSync(keeperHome, `${keeperHome}-copy`, { recursive: true })
