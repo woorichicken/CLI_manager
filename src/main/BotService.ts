@@ -7,7 +7,7 @@ import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRu
 import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
-import type { TidyRunState } from './CronService'
+import { CronChangedError, type TidyRunState } from './CronService'
 
 /** The parts of a stored session a bot needs. */
 export interface BotSessionInfo {
@@ -56,7 +56,7 @@ export interface BotOpened {
     promptSent: boolean
     note?: string
     /** The guard refused the first message (input_busy, superseded): the wake answers with this refusal. */
-    promptRefused?: { status: number; code: string; message: string }
+    promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
 export interface BotServiceDeps {
@@ -435,6 +435,16 @@ export class BotService {
         }
     }
 
+    async sendToCurrentLead(bot: string, sessionId: string, send: (checkBinding: () => void) => Promise<boolean>): Promise<boolean> {
+        const checkBinding = (): void => {
+            if (!this.exists(bot) || this.sessionOf(bot)?.id !== sessionId || this.deps.exited(sessionId)) {
+                throw new CronChangedError()
+            }
+        }
+        checkBinding()
+        return this.onLane(bot, () => send(checkBinding))
+    }
+
     /**
      * `guard.stillWanted` is asked when the wake's turn comes and again right before anything is typed; false
      * refuses with 409 superseded (a newer answer to the same item replaced this one).
@@ -475,8 +485,8 @@ export class BotService {
         }
         const { opened, resumed } = started
         if (opened.promptRefused) {
-            const { status, code, message } = opened.promptRefused
-            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`)
+            const { status, code, message, written } = opened.promptRefused
+            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`, { sessionId: opened.sessionId, ...(written === undefined ? {} : { written }) })
         }
         return {
             status: resumed ? 'resumed' : 'opened',

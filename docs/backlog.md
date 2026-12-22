@@ -15,6 +15,17 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- `src/main/TerminalManager.ts`의 `foregroundBotProcess`는 웹훅에서 `other-bot` 앞에 뜬 Claude·Codex도 허용한다. npx·셸 함수·실행 스크립트로 시작한 정상 봇을 구별할 수 있을 때 웹훅의 명령 일치 검사를 강화한다.
+- **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
+- **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
+
+### 시험 번호(T번호)가 겹쳐도 아무것도 막지 않는다 (2026-12-22 #453 머지 중 발견)
+
+- 관찰 — 규칙은 AGENTS.md 「새 시험 번호는 `origin/main` 에서 고른다」에 있지만 손으로 챙긴다. #453 의 T770·T771 을 고른 뒤 main 에 봇 웹훅 시험이 같은 번호로 들어와 머지 직전에 T803·T804 로 바꿨다. 파일 이름이 달라 git 충돌도 CI 실패도 없다. 이미 main 에 서로 다른 기능이 같은 번호를 쓴다: T157·T158·T710(`bot-relations-follow-bot`·`phone-drawer-map-scroll`)·T711·T740(`bot-items`·`phone-bots`)·T741·T742. 그래서 AGENTS.md 의 「T740」이 두 시험을 가리킨다.
+- 근거 — `git ls-tree --name-only origin/main tests/terminal/ | sed 's#.*/##' | grep -oE '^t[0-9]+' | sort | uniq -d`. 이 목록에는 한 기능을 `-unit` 과 앱으로 나눈 짝도 섞여 있으니 그대로 실패 조건으로 쓰면 안 된다.
+- 왜 미룸 — 회고에서 백로그로 두기로 함(사람, 12-22). 지금 겹친 것의 번호를 바꿀지도 정해야 한다.
+- 트리거 — 번호를 머지 직전에 바꾸는 일이 한 번 더 생기거나 `ci.yml` 의 위생 검사를 고칠 때. 방향: 같은 번호의 파일이 `<이름>` 과 `<이름>-unit` 짝이 아니면 CI 실패, 지금 겹친 것은 예외 목록으로 시작해 줄이기만 한다. 메시지에 다음 빈 번호를 찍는다. PR 끼리 겹치는 것은 main 과 합친 결과에서 돌아야 잡힌다.
+
 ### 다른 맥 세션 — 검수가 남긴 것 (2026-12-22 fb-1222 결함 검수, 6db7221b)
 
 - 닫아 둔 다른 맥 세션이 다시 열린다 — 그 맥이 빈 목록을 한 번 답하면 `dismissed` 에서 빠져(`HostSessions.ts`·`ForeignSessions.ts` 의 `plan.forget`) 같은 id 가 다시 보일 때 뜬다. 1.58.0 에도 있다. 관계는 안 돌아온다(T836). 방향: 데몬 `gen` 이 바뀐 빈 목록에서는 안 지우거나 날짜를 둔다.

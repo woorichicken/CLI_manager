@@ -143,6 +143,28 @@ test('T839 a size queued before a reconnect does not reach the snapshot that cam
     expect(mirror.size('s1'), 'a later one still counts').toEqual({ cols: 40, rows: 8 })
 })
 
+test('T839 another Mac\'s size is no change of the screen: the terminal stays quiet until something is printed', async () => {
+    let now = 1000
+    const manager = new TerminalManager() as any
+    const mirror = new TerminalMirror(manager, () => now)
+    const listeners: ((data: string) => void)[] = []
+    const pty: any = { pid: 1, gen: 'g', owner: 'daemon', onData: (l: (data: string) => void) => listeners.push(l), onExit: () => undefined }
+    manager.attachOnlyPtys.add('s1')
+    manager.registerPty('s1', pty, 40, 10, false)
+    listeners[0]('a line that is thirty cells long')
+    await mirror.flush('s1')
+    const quietSince = mirror.lastScreenChangeAt('s1')
+    now = 5000
+    pty.onHostSize(20, 10)
+    await mirror.flush('s1')
+    expect(mirror.size('s1')).toEqual({ cols: 20, rows: 10 })
+    expect(mirror.lastScreenChangeAt('s1')).toBe(quietSince)
+    now = 6000
+    listeners[0]('\r\nmore')
+    await mirror.flush('s1')
+    expect(mirror.lastScreenChangeAt('s1')).toBe(6000)
+})
+
 test('T839 typed keys change the mark of a pty, a terminal\'s own answers do not', () => {
     const manager = new TerminalManager() as any
     const pty: any = { pid: 7, gen: 'g', onData: () => undefined, onExit: () => undefined, write: () => undefined, writable: true, owner: 'daemon' }

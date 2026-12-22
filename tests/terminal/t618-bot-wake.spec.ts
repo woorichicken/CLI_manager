@@ -14,6 +14,7 @@ import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, la
  *    bot (config.json · the sidebar row's mark), and its first message is the preamble + the prompt
  *    (read from the transcript the mock wrote).
  * 3. Run again: typed into the same session — no second session.
+ *    Then once more with `expect`: the same session takes it (T756 has the refusals).
  * 4. A question on screen (`ASK`, woken over the API): the next run is recorded failed, with the reason.
  * 5. The session closed: its conversation is in the bot's `.climanager/session.json`; a wake resumes it
  *    (`ARGS: --resume <id>`).
@@ -94,7 +95,9 @@ test.describe('T618 bot wake', () => {
         const agent = path.join(bin, 'claude')
         const draftFile = path.join(bin, 'draft.txt')
         const fake = fakeAgentShell(tempDir('climanger-t618-fake-'))
-        fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
+        // the process list must show an agent, not chat-mock.cjs: a run with `expect` checks who is in front
+        fs.copyFileSync(MOCK, `${agent}.js`)
+        fs.writeFileSync(agent, `#!/bin/sh\nexec node ${agent}.js --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
 
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T618WS', path: person, sessions: [{ id: 't618-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
@@ -137,6 +140,15 @@ test.describe('T618 bot wake', () => {
         await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[2]: hello bot')
         expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).length).toBe(1)
         expect(sessionsIn(c.userDataDir).length).toBe(sessionCount)
+
+        // 3b. run with `expect` (T756): typed into the agent's real box and submitted once
+        const cron = (await api('GET', `/v1/crons/${job.json.cron.id}`)).json.cron
+        const lead = (await api('GET', `/v1/sessions/${sessionId}`)).json
+        const conditional = await api('POST', `/v1/crons/${cron.id}/run`, {
+            expect: { updatedAt: cron.updatedAt, bot: BOT, lastRunId: again.json.run.id, sessionId, controlledBy: lead.controlledBy, connectedAt: lead.connectedAt }
+        })
+        expect(conditional.json).toMatchObject({ run: { status: 'started', sessionId } })
+        await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[3]: hello bot')
 
         // 4. a question on screen: the next run is failed, with why
         const ask = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'ASK' })

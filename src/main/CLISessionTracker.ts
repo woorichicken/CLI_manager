@@ -242,10 +242,12 @@ export class CLISessionTracker {
     processInput(
         terminalId: string,
         data: string,
-        writeFn: (data: string) => void
+        writeFn: (data: string) => void,
+        onTyped?: () => void
     ): boolean {
         data = this.filterProtocolInput(terminalId, data)
         if (!data) return false
+        onTyped?.()
         // Enter can leave shell-owned text that our line buffer cannot observe.
         this.terminalsWithInput.add(terminalId)
         this.observeInput(terminalId, data)

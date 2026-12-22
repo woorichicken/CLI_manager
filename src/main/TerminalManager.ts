@@ -5,7 +5,7 @@ import { execFile, execSync } from 'child_process'
 import { existsSync } from 'fs'
 import { CLISessionTracker } from './CLISessionTracker'
 import { readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
-import type { AgentConversationFront } from '../shared/conversation'
+import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
 import { readFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
@@ -38,6 +38,11 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // per-chunk IPC sends flood the renderer event loop. 4ms is imperceptible
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
+type InputSource = 'direct' | 'startup' | 'control'
+/** xterm sends focus through onData like a key (Claude Code turns ?1004 on). Other reports share bytes with keys: a cursor position is also Shift+F3. */
+const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
+/** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
+const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -110,6 +115,7 @@ export interface TerminalHistoryProvider {
  */
 export interface TerminalEvents {
     created: (id: string, cols: number, rows: number) => void
+    directInput: (id: string) => void
     restoreInputFinished: (id: string) => void
     output: (id: string, data: string) => void
     /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
@@ -274,12 +280,14 @@ export class TerminalManager {
      * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
      * within the same tick, so it never needed this.
      */
-    private daemonStartInput: Map<string, Array<{ data: string; typed: boolean }>> = new Map()
+    private daemonStartInput: Map<string, Array<{ data: string; source: InputSource | 'raw' }>> = new Map()
     /**
      * Sessions closed while their pty was still starting (cross review R9): the start, when it lands, ends that pty
      * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
      */
     private cancelledStarts = new Set<string>()
+    /** performance.now() of the last input to each session that the Control API did not write. */
+    private personTypedAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
@@ -844,14 +852,14 @@ export class TerminalManager {
             this.releaseHold(id, token)
         })
 
-        ipcMain.on('terminal-input', (_, id: string, data: string, restoring?: boolean) => {
+        ipcMain.on('terminal-input', (_, id: string, data: string, mode?: boolean | 'startup') => {
             // A restored conversation is already identified. Observing the projected input as
             // a new manual resume would overwrite the original remembered options.
-            if (restoring === true) {
+            if (mode === true) {
                 try {
                     if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data)
                 } finally { this.events.emit('restoreInputFinished', id) }
-            } else this.writeInput(id, data)
+            } else this.writeInput(id, data, mode === 'startup' ? 'startup' : 'direct')
         })
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
@@ -909,7 +917,7 @@ export class TerminalManager {
      * gets the same `--session-id` injection a human would.
      * Returns false when the terminal does not exist (yet).
      */
-    writeInput(id: string, data: string): boolean {
+    writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
         if (this.remoteFailed.has(id) && !this.terminals.has(id)) {
             if (/[\r\n]/.test(data) && !this.spawning.has(id)) {
                 this.hostLost.add(id)
@@ -922,7 +930,7 @@ export class TerminalManager {
             return true
         }
         const ptyProcess = this.terminals.get(id)
-        if (!ptyProcess) return this.queueDaemonStartInput(id, data, true)
+        if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
         if ((ptyProcess as { owner?: string }).owner === 'daemon' && !(ptyProcess as DaemonPty).writable) {
             if (!this.keysRefusedTold.has(id)) {
                 this.keysRefusedTold.add(id)
@@ -931,6 +939,7 @@ export class TerminalManager {
             // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
             return false
         }
+        if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
 
@@ -938,13 +947,20 @@ export class TerminalManager {
             const intercepted = this.cliTracker.processInput(
                 id,
                 data,
-                (d) => ptyProcess.write(d)
+                (d) => ptyProcess.write(d),
+                source === 'direct' ? () => this.events.emit('directInput', id) : undefined
             )
             if (intercepted) return true
+        } else if (source === 'direct' && data) {
+            this.events.emit('directInput', id)
         }
 
         ptyProcess.write(data)
         return true
+    }
+
+    personTypedSince(id: string, at: number): boolean {
+        return (this.personTypedAt.get(id) ?? -Infinity) >= at
     }
 
     killTerminal(id: string): void {
@@ -980,6 +996,7 @@ export class TerminalManager {
         this.attachOnlyPtys.delete(id)
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
+        this.personTypedAt.delete(id)
         this.endedWithHost.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
@@ -993,6 +1010,12 @@ export class TerminalManager {
 
     hasTerminal(id: string): boolean {
         return this.terminals.has(id)
+    }
+
+    showsLiveScreen(id: string): boolean {
+        const ptyProcess = this.terminals.get(id)
+        if (!ptyProcess || this.hostLost.has(id)) return false
+        return (ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).attached
     }
 
     /** The terminal host took this session's shell down: Enter in it starts a new shell under its history. */
@@ -1316,7 +1339,7 @@ export class TerminalManager {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
         if (!this.terminals.has(id)) return
-        for (const { data, typed } of leftover ?? []) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
+        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
     }
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
@@ -1337,16 +1360,17 @@ export class TerminalManager {
             const queued = this.daemonStartInput.get(id) ?? []
             this.daemonStartInput.delete(id)
             // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
-            if (this.terminals.has(id)) for (const { data, typed } of queued) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
-            else if (queued.length > 0) this.daemonStartInput.set(id, queued)
+            if (this.terminals.has(id)) {
+                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
+            } else if (queued.length > 0) this.daemonStartInput.set(id, queued)
         }
     }
 
     /** True when the input waits for a daemon pty that is starting (see `daemonStartInput`). */
-    private queueDaemonStartInput(id: string, data: string, typed: boolean): boolean {
+    private queueDaemonStartInput(id: string, data: string, source: InputSource | 'raw'): boolean {
         const queued = this.daemonStartInput.get(id)
         if (!queued) return false
-        queued.push({ data, typed })
+        queued.push({ data, source })
         return true
     }
 
@@ -1443,7 +1467,7 @@ export class TerminalManager {
 
     /** A webhook may only type into the bot program. A shell or another interactive job
      * can take over a live session. Bind Enter (including retries) to the same process. */
-    async foregroundBotProcess(id: string, command: string | undefined): Promise<string | null> {
+    async foregroundBotProcess(id: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | null> {
         const pty = this.terminals.get(id)
         if (!pty || this.remotePtys.has(id)) return null
         const rows = await readAgentProcesses()
@@ -1454,6 +1478,8 @@ export class TerminalManager {
         if (SHELL_NAMES.test(name)) return null
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
         const agent = classifyAgentProcess(front)
+        // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
+        if (expectedAgent !== undefined && agent !== expectedAgent) return null
         if (expected === 'claude' || expected === 'codex') {
             if (agent !== expected) return null
         } else if (!agent && (!expected || name !== expected)) {
@@ -1582,7 +1608,7 @@ export class TerminalManager {
     public writeToTerminal(id: string, data: string): void {
         try {
             const ptyProcess = this.terminals.get(id)
-            if (!ptyProcess) this.queueDaemonStartInput(id, data, false)
+            if (!ptyProcess) this.queueDaemonStartInput(id, data, 'raw')
             if (ptyProcess) {
                 this.wipeGuards.get(id)?.guard.input(data)
                 ptyProcess.write(data)

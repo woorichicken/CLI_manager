@@ -431,7 +431,7 @@ one at a time on the bot's lane.
 | GET | `/v1/bots` | — | `{ root, bots: [{ name, home, homeWorkspacePaths, sessionId, preambleOwed?, openItems, needsYou, memory }], incomplete: [{ name, path }] }`, by name — `preambleOwed: true` while its session is a new conversation whose first message still owes the bot preamble (another Mac that shows the session sends that message through `wake` — decision 0027 «Bots on another Mac»), `homeWorkspacePaths` the registered workspaces' folders that are the home (a link to it included), `memory` as below, null when the home's files cannot be read (a link). Reading the list takes the mark off a session marked for a bot outside its home |
 | POST | `/v1/bots` | `{ name, soul?, command? }` | `201 { bot }` — the files are written in a hidden folder beside it (`.new-<name>-<12 hex>`, its first file the mark `.climanager-staging` — a line of its own and each file the app writes there with its size and sha256), then the name is claimed with `mkdir` — a folder someone made meanwhile, empty or not, is never taken over (`409 bot_exists`) — the mark written there, the files placed with `link` (a file someone made there first is never overwritten: `409 bot_exists`, only the app's own are taken back), SOUL.md last, the mark removed. A folder still holding the mark is no bot; one left so by a creation killed halfway — the mark older than 10 minutes and nothing but the app's files — is cleared by the next list or creation, so the name can be made again — never by a recursive delete: it is moved aside, looked at again (the same folder and mark by dev/ino and age, still only the files the mark lists, each unchanged by size and sha256 — a MEMORY.md someone wrote to makes the folder theirs), each of the app's files unlinked (the mark last) and the folder removed with `rmdir`, which fails on anything else; any failure puts it back under its name, taking the name first with its own empty folder (when that name is taken, or a file appears in that folder, it waits as `.climanager-removing-…` for the next list). A folder without the mark, or with a file of the person's, is never removed; a bot-named one with the mark and a person's file answers create with `409 bot_home_incomplete` (its path in the message) and is listed in `GET /v1/bots` `incomplete: [{ name, path }]`. `400 bad_name` · `400 bad_request` (soul > 20,000, a command that is not one program and plain arguments ≤ 200) · `409 bot_exists` (the folder is there) |
 | POST | `/v1/bots/:name/open` | — | `{ sessionId, status: live \| resumed \| opened }` (see Open). `404 bot_not_found` · `400 bad_name` · `409 not_started` (the session it made is closed; open again) · `409 busy` |
-| POST | `/v1/bots/:name/wake` | `{ prompt }` | `{ status, sessionId, promptSent, note? }`. `404 bot_not_found` · `400` · the input refusals (`409 awaiting_input`, `409 input_busy`, `exited`, …) · `413 too_long_with_preamble` (a new conversation's first line, with the preamble, over the limit) · `409 not_started` |
+| POST | `/v1/bots/:name/wake` | `{ prompt }` | `{ status, sessionId, promptSent, note? }`. `404 bot_not_found` · `400` · the input refusals (`409 awaiting_input`, `409 input_busy`, `exited`, …) · `413 too_long_with_preamble` (a new conversation's first line, with the preamble, over the limit) · `409 not_started` (that session was closed). A refusal of a newly opened session's first message carries that session's `sessionId` in `error`, and `written` with `disconnected` |
 | POST | `/v1/sessions/:id/bot` | `{ bot: null }` | The session. `bot` null, `""` or `"none"` clears the mark. A bot name → `409 bot_sessions_open_from_the_bot`. `400 bad_request` (no `bot` field, or a value that is neither null nor a string) · `404 not_found` · `409 busy` (the session's bot kept changing over 5 tries) |
 | GET | `/v1/bots/:name` | — | `{ bot, details: { name, home, command, commandFromConfig, commandRevision? \| commandFixed?, soul, memory } }` — the bot screen's read (2026-12-22, decision 0027): `bot` as in the list, `command` what a wake starts (`bot.json`, else `claude`), `soul` · `memory` `{ text, truncated, revision? \| fixed? }` or null (missing or a link) — the first 32,000 characters, secrets masked line by line, a masked line carrying a mark of its own (`token: [REDACTED 1a2b3c4d]`). `revision` goes back with an edit; instead `fixed` says why there is none (`too_long` · `not_text` · `line_ends`; for the command `hidden` · `bad_config`). Another Mac's bot screen reads this there. `400 bad_name` · `404 bot_not_found` · `503 unavailable` |
 | POST | `/v1/bots/:name/files/:file` | `{ text, revision }` | `file` is `memory` (MEMORY.md) or `soul` (SOUL.md) — no other name, no path. `{ bot, details }` as read after the save. The bot screen's edit: under the home's tidy lock, by a rename, the file's mode and line ends kept. Masked lines sent back as shown are saved as the file has them. `409 bot_file_changed` (the file is not the `revision` any more — nothing written) · `409 hidden_text` (a masked line changed, removed or doubled) · `409 not_editable` · `409 not_plain` (a link) · `409 tidy_busy` · `400 too_long` (over 32,000 characters) · `400 bad_request` · `404 unknown_file` · `404 bot_not_found` · `400 bad_name`. After a tidy-up, a saved MEMORY.md turns its Undo off (`409 memory_changed` there) |
@@ -492,7 +492,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | Missed | Times that passed while the Mac was off, asleep or the app closed fold into **one** decision (the newest; `missedCount` = older ones folded in). Per job: `once` (default) — run one time if within `withinMinutes` (default 360, max 7 days), else a `missed` record "more than N min late" · `skip` — record and wait · `notify` — record and a system notification. A run due now covers the misses before it |
 | Bookmark | Per job, the end of the last tick (`autocronCheckedAt`). It moves **before** the run starts, so a crash never replays a run. Switching a job on, or changing its schedule, restarts it at now — no catch-up of the old schedule or of time it was off |
 | Window | A new job's form has **Save & run now** (saves, then runs once — the schedule and bookmark do not move; editing has Save only). The detail has `Details · Chat`: Chat shows a run's session in the same Chat view as the main window (no terminal — a terminal view attaches to one window). «Talk here» on a run picks it; the default is the newest run with a session. An attach job links to its loop in the Loops tab instead |
-| Runs | `started` (session opened and prompt sent / typed into the loop) · `failed` (`note` why; also a notification) · `missed`. `trigger`: `scheduled`, `caught-up`, `manual`. `sessionId` → «Open session» (focuses it in the main window; an attach run shows the main window's Loop tab on that loop; a closed background session is resumed — see Background). `closedAt` · `conversation`: the background session was closed when done. A run still starting when the next comes → that one fails ("previous run was still starting") |
+| Runs | `started` (session opened and prompt sent / typed into the loop) · `failed` (`note` why; also a notification; `sessionId` when its session is open) · `missed`. `trigger`: `scheduled`, `caught-up`, `manual`. `sessionId` → «Open session» (focuses it in the main window; an attach run shows the main window's Loop tab on that loop; a closed background session is resumed — see Background). `closedAt` · `conversation`: the background session was closed when done. A run still starting when the next comes → that one fails ("previous run was still starting") |
 | Background | A `new` run's session opens **hidden** (`TerminalSession.hidden`, 2026-11-24 request 「기본은 안 보이고, 루프 화면에서 열면 추가」): the sidebar's lists, ⌘[ ] and the phone list leave it out the way they leave out reply threads (`unlistedSessionIds`); search, the Loop tab's Autocron Chat and the API still reach it. It joins the lists for good when a person opens it — «Open session», `focus_session`, or viewing it in the main window any other way (search, an inbox request, a session link — main's `push-recent-session`). Each tick (`sweepBackground`): idle **10 min** (`CRON_IDLE_CLOSE_MS` — no output, not working, no background shell/agent counted on screen, no question) → closed, its conversation (`agent`, `id`, start command, `cwd`, name) copied to the run (`closedAt`, `conversation`), and the run's button reads **Resume**: a new, listed session runs `<the session's own command> --resume <id>` (Codex `resume <id>`, the restart's `agentResumeCommand`) and the run names it. Only a Claude/Codex session with a conversation id is closed — anything else is shown instead (closing would lose its scrollback). A question on screen → one inbox request (`question`) per question, never closed. A failed start is shown at once; a hidden session no live run owns (job deleted, record cut at 500) is shown on the next tick. Why hiding is not headless (`types.ts` «claude -p»): the session is a real terminal the person can open at any time, and the run row links to it |
 | Kept | electron-store `autocrons` (max **100**), `autocronRuns` (newest **500**, all jobs), `autocronCheckedAt`. Deleting a job deletes its runs |
 | AI mark | Sessions opened by a job are marked `aiControl.client = "autocron"` |
@@ -505,11 +505,67 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
 | GET | `/v1/crons/:cron/runs` | `{ runs }`, newest first |
-| POST | `/v1/crons/:cron/run` | Run now → `{ run }` (waits until the session is up and the prompt sent) |
+| POST | `/v1/crons/:cron/run` | Run now → `{ run }`. Optional `expect` restricts delivery to an observed lead session (below) |
 | POST | `/v1/crons/:cron/pause` · `/resume` | `enabled` false / true → `{ cron }` |
 
 Not in this version: MCP tools for crons (use REST), `script`/`remote` kinds (launchd jobs and cloud crons
 shown read-only), running on another machine when this Mac is off.
+
+### Conditional run of a bot prompt
+
+Send `expect` only if `GET /v1/health` lists `"cron-run-expect"` in `features`. Older servers may
+ignore the body and run the job. Without that flag, skip this cycle if protection is required.
+Clients already running unconditionally (e.g. resume timers) may continue if they log the run as
+unprotected. **Never retry unconditionally after `409 cron_changed`.**
+
+Use the exact job **id** in `POST /v1/crons/:cron/run`. A name, prefix or unknown id at receipt returns
+`404 cron_not_found`. Copy the job's `updatedAt` (milliseconds),
+`bot`, `lastRun.id` and `lastRun.sessionId`, plus that session's `controlledBy` and `connectedAt` (UTC ISO string).
+All six fields are required together. A malformed or incomplete `expect` returns `400 bad_request`.
+
+```json
+{"expect":{"updatedAt":1797854400000,"bot":"keeper","lastRunId":"run-id","sessionId":"session-id","controlledBy":"autocron","connectedAt":"2026-12-21T11:59:59.000Z"}}
+```
+
+The job must be enabled, in `bot` mode with no tidy task, and its latest run must still be `started`
+on that bot's live, AI-controlled `lead` in its home workspace. The server checks the job, run, binding
+and control pair on receipt, before typing and before each Enter attempt. A mismatch or overlapping run
+returns `409 cron_changed`. The server never opens a replacement session.
+
+Conditional runs require the agent identified by the command and its aliases, or a matching executable with no agent
+in front, so an agent launched through an unresolved npx command, shell wrapper or function is refused. The process (its pid and
+start time) read right before the prompt is written must still be there before each Enter. Only the shell left, another
+program, the same agent started again, or a process list that cannot be read returns `409 cron_changed`. A session that
+runs on another machine cannot be checked, so **its conditional runs are always refused**, with nothing typed.
+Aliases are read once per app run. A bot started through an alias that could not be read, or was added since, is refused
+until the app restarts.
+
+A multiline prompt requires bracketed paste. If it is off at write time, the server returns `409 cron_changed`
+without sending any input.
+
+The run is also refused if a person types after the request arrives, even if they clear the input while the request
+waits in the bot or typing queue. Before the prompt and each Enter, the server checks the last input received through
+this app (its terminal, its Chat or the phone). After the prompt it does not read the input box, so a slow or cut-off
+drawing does not matter. Three limits:
+
+- Of what the terminal sends by itself, only focus changes and the pointer moving with no button held are left out.
+  Clicks, drags, the wheel and replies to the agent's queries count as typing (a cursor position reply has the same
+  bytes as Shift+F3), so one arriving between the prompt and Enter refuses a run nobody edited.
+- Exactly those focus or pointer bytes pasted without bracketed paste are not seen as typing.
+- Input that does not pass through this app is not seen: a keyboard attached to the tmux session on a remote host,
+  or another Mac showing the same session.
+
+- Before the first text write, a mismatch leaves no input, run or notification. The error omits `typed`.
+- If the terminal refuses the text write, the server returns `409 cron_changed` without `typed`, records a
+  `failed` run, and sends a failure notification. It never sends Enter for a refused prompt.
+- After the text write, a refusal returns `409` with `error.code: "cron_changed"` and `error.typed: true`.
+  The server records a `failed` run and sends a notification that the prompt was left in the input box
+  without submission. It sends no further keys. The box may hold a person's edit, or nothing if they cleared
+  or sent it. A person should check and clear the draft before the client observes the job and session again. Deleting
+  the job still removes its run history.
+
+Omitting `expect` keeps ordinary Run now behavior, including running a paused job. Scheduled runs are
+unchanged. Regression tests are in `t756-cron-run-expect-unit.spec.ts`.
 
 ## Queues
 
@@ -614,8 +670,17 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 
-`awaitingInput: true` — the bottom 15 lines of the screen show a question (permission prompt,
-folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. Answer with keys.
+Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
+Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`
+like a shell repeating one line, even though the screen looks the same. So does a repaint that scrolls 100ms or more
+after its last cursor move. Rows that scroll within 100ms of a repaint's last cursor move and leave the
+screen looking the same are not counted, so right after one a shell that is still printing can read `idle` early.
+
+`awaitingInput: true` — the last 15 nonblank screen lines show a question (permission prompt,
+folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. A newly drawn
+question can also be `busy`. While Codex shows its progress row above its composer, session status
+ignores approval text above that row. The text input guard still checks all 15 lines and can refuse
+input with `409 awaiting_input`. Inspect the screen before answering a live question with keys.
 
 `suggestion` (on output and wait results) — text shown **dim** in an otherwise empty input box: Claude
 Code's next-prompt suggestion or placeholder. It also appears in `lines`, but nobody typed it; don't
@@ -709,14 +774,23 @@ Changing the folder setting does not restart the server (waits in flight would b
 All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels the session owner
 (default `api`; MCP calls default to `mcp`). Errors: `{ "error": { "code", "message" } }`.
 
+Set `refuseDraft: true` to leave an existing draft untouched. The check defaults to off and
+`force: true` skips it. The box is read again right before the text is typed, or right before Enter when
+`text` is empty. When a draft blocks input, the response depends on the route.
+
+- `POST /v1/sessions/:id/input` (`text`) returns `409 input_busy`.
+- `POST /v1/sessions` (`prompt`) returns HTTP 200 with the newly opened `session`, `promptSent: false`
+  and `promptRefused: { status: 409, code: "input_busy", message }`. The session stays open.
+  Use `session.id` to send the prompt once the draft is clear.
+
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/v1/health` | | `{ ok, app, version }` |
+| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect"] }` |
 | GET | `/v1/workspaces` | `?query=` substring | workspaces with `kind`, session counts, `folder` (`{ id, name }` or `null`), `registeredBy` (`ai`\|`user`), `registeredByClient`, `ephemeral` |
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
-| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
+| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptRefused?, note? }` |
 | GET | `/v1/sessions/:id` | | session |
 | GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled, claudeAccount, addedBy, runsCliManager }] }` — Settings › Remote hosts, no ssh run. `addedBy`: `api` or `user`. `runsCliManager`: new sessions there live in its CLI Manager (decision 0024), not its tmux |
 | POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |
@@ -730,8 +804,8 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
 | GET | `/v1/claude-account` | | `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — the Claude account new local sessions start with ([section](#claude-account-on-this-mac)) |
 | POST | `/v1/claude-account` | `{ mode: 'none' }` or `{ mode: 'fixed', name }` | the same — new local ptys read `~/.config/climanager-tokens/token-<name>`; open ones keep theirs. `400 bad_account` |
-| GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
-| GET | `/v1/sessions/:id/turns` | `?limit=` (default 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). Marks the session AI-touched like a screen read, records no relation (decision 0006). `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1) · `503 unavailable` |
+| GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=&controlledOnly=1` | `{ session, mode, cols, rows, lines[] }`. Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read, also when another call put the mark back meanwhile. |
+| GET | `/v1/sessions/:id/turns` | `?limit=&controlledOnly=1` (limit defaults to 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). By default, marks the session AI-touched like a screen read and records no relation (decision 0006). Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read, also when another call put the mark back meanwhile. `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1 or `controlledOnly` present with a value other than `1`) · `503 unavailable` |
 | GET | `/v1/loops` | | `{ projects[] }` — the Loop tab's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
 | GET | `/v1/usage` | | `{ claude, codex, updatedAt }` — the app's own `UsageTracker` reading in the phone's shape (`phoneUsage.appUsageForPhone`): `claude: { fiveHour?, sevenDay?, updatedAt } \| null`, `codex: { weekly?, updatedAt } \| null`, each window `{ usedPercent, resetsAt (ISO\|null) }`, times ISO. `updatedAt` is the newer reading, null when neither was read. No agent-swap accounts (`aswap` is never run from the API) and no emails — the app's reading carries none |
 | GET | `/v1/plugins` | | `{ enabled, plugins: [{ id, name, version, description, source, enabled, state, reason, panel, mentions: { title, trigger }, network, logCount, feedback: { enabled, open } }] }` — installed plugins (decision [0016](../decisions/0016-plugins-run-trusted-beside-the-app.md)) and whether the global Plugins switch is on. Read only; raw log lines are omitted here (use `/v1/plugins/:id/log`). `503 unavailable` when plugins are not wired |
@@ -742,7 +816,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force` | session; `submitted: false` when the text is still in the agent's input box after Enter (see below) |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
@@ -757,6 +831,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/session-folders/:folder/rename` | `name` | folder. `409 name_taken`, `409 ambiguous_folder`, `404 folder_not_found` |
 | DELETE | `/v1/session-folders/:folder` | | `{ removed: true, releasedSessions }` — sessions stay open, only their membership goes |
 | POST | `/v1/sessions/:id/release` | | hands it to the user; clears the AI mark |
+| POST | `/v1/sessions/:id/close-owned-work` | `X-Caller-Session` | `{ ok: true }` for an idle, AI-controlled work session opened by this live caller, with no bot, question or memo. The server rechecks the input guard and rejects pending typing, release, direct terminal input or input from another or unknown caller. The check uses the live session record and available API input history. It also rejects a session whose host does not answer now — its connection dropped, or it is back but the current screen has not come yet — so a last screen that reads idle closes nothing, and no close is left waiting for the host. A mismatch returns 409 `unsafe_close`. The caller header helps prevent accidents and does not authenticate callers. Do not retry with DELETE. |
 | DELETE | `/v1/sessions/:id` | `?handTo=<session id>` | kills the pty and removes the session — any session, including the user's. `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
@@ -783,7 +858,8 @@ The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `li
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
 `screenPartial`, `orchestrator` (deprecated) and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
 
-Status codes that carry meaning: `409 disconnected` (the session was released during a wait),
+Status codes that carry meaning: `409 disconnected` (the session was released during a wait, or after the input was
+received and before it was sent — see [Input and release](#input-and-release)),
 `404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,
 `403 not_ai_registered` / `409 has_sessions` (unregistering a workspace).
 
@@ -803,6 +879,23 @@ Status codes that carry meaning: `409 disconnected` (the session was released du
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.
 
+### Input and release
+
+A release stops every input to that session received before it and not yet sent, whether it is being typed or waiting its
+turn, whether or not it passed `controlledOnly` (a Chat message takes the same turn and stops too), and whether or not
+the session carried the AI mark: nothing more is written, automatic Enter and its retries included. The call returns 409
+`disconnected`, saying that the session was released after the input was received — another call may have put the AI mark
+back since, which does not revive the input. The body carries `written`: `false` when nothing was typed, `true` when
+part of the input was. A prompt that had already left the input box when the release came is sent: that call succeeds.
+
+Closing or removing the session stops them the same way, so nothing reaches a session opened later under the same id
+(sessions shown from another Mac keep theirs). The call then returns 409 `disconnected` when such a session is there,
+404 `not_found` when none is.
+
+Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
+**after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
+its Enter submits both. After `written: true`, read the screen before sending again.
+
 ### Showing a session costs the user's caret
 
 `focus` (and `/focus`) switches which session the app displays. The window is never raised, but the
@@ -818,6 +911,11 @@ when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
 `prompt` is sent only when the start command is running (the shell has a child process), the
 screen has then been quiet for 2s, and no question is showing. Otherwise `promptSent: false` and
 `note` says why — typically Claude Code asking whether to trust a new folder.
+
+A release after the session opened, while the program starts or while the prompt is typed, stops the prompt too. The call
+still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
+`{ status: 409, code: "disconnected", message, written }`. The release is the answer also when the terminal did not start,
+the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
 
 ## MCP
 
@@ -864,8 +962,8 @@ curl -s "${H[@]}" -d '{"done":true}' "$URL/v1/checklists/v1.24%20release/items/1
 닫힐 때 등록도 같이 사라진다.
 
 에이전트가 쓸 때는 **HTTP 상태 코드로 분기**한다: `409 awaiting_input` 은 화면에 질문이
-있다는 뜻이므로 텍스트 대신 `keys` 로 답하고, `409 disconnected` 는 기다리는 도중 세션이
-release 됐다는 뜻이므로 사용자가 다시 시키기 전에는 그 세션 사용을 멈춘다. `wait` 의 `timedOut: true` 는 실패가 아니라
+있다는 뜻이므로 텍스트 대신 `keys` 로 답하고, `409 disconnected` 는 기다리는 도중, 또는
+입력을 접수한 뒤 다 보내기 전에 세션이 release 됐다는 뜻이므로 사용자가 다시 시키기 전에는 그 세션 사용을 멈춘다. `wait` 의 `timedOut: true` 는 실패가 아니라
 "아직 실행 중"이다.
 
 ## 요청 하나가 도는 길

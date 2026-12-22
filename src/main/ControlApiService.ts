@@ -16,10 +16,11 @@ import { applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadat
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
-import { newSessionOpensInChat } from '../shared/agentCommand'
+import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
+import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import type { LoopTypeResult } from './CronService'
+import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
@@ -52,7 +53,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { TerminalMirror } from './TerminalMirror'
+import { MIN_QUIET_MS, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -162,6 +163,15 @@ export class ControlApiError extends Error {
     ) {
         super(message)
     }
+}
+
+function disconnected(details?: { written: boolean }): ControlApiError {
+    return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)
+}
+
+function stoppedByRelease(written: boolean): ControlApiError {
+    const typed = written ? ' Part of it was already typed; read the screen before sending again.' : ''
+    return new ControlApiError(409, 'disconnected', `The session was released or closed after this input was received, so the input stopped.${typed}`, { written })
 }
 
 export interface ApiFolderRef {
@@ -385,6 +395,7 @@ export interface OpenSessionInput {
     name?: string
     focus?: boolean
     prompt?: string
+    refuseDraft?: boolean
     folder?: string
     sessionFolder?: string
     ephemeral?: boolean
@@ -419,8 +430,8 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** Set only with promptGuard: the refusal that kept the first message from being typed. */
-    promptRefused?: { status: number; code: string; message: string }
+    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft, a release (`written`: part of it was typed) without. The session stays open. */
+    promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
 export interface SendInputInput {
@@ -428,13 +439,17 @@ export interface SendInputInput {
     submit?: boolean
     keys?: string[]
     force?: boolean
+    controlledOnly?: true
     client?: string
     caller?: string
-    /** Internal (bots): refuse with 409 input_busy while the input box holds text — the Chat's and notices' rule. */
+    /** Refuse text with 409 input_busy while the input box holds a draft, unless forced. */
     refuseDraft?: boolean
     requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    checkCronTarget?: () => void
+    /** Internal (a new session's first message): the control generation it belongs to — the one on receipt when absent. */
+    generation?: number
     /**
      * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
      * session still owes it (TerminalSession.botPreamble) the preamble goes in front and the mark is taken; a refusal
@@ -610,6 +625,7 @@ export interface ControlApiDeps {
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
+    hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     remoteInputRefusal?: (sessionId: string) => string | null
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -681,8 +697,24 @@ export interface ControlApiStore {
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
+    /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
+    private readonly controlGenerations = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
+
+    private controlGeneration(sessionId: string): number {
+        return this.controlGenerations.get(sessionId) ?? 0
+    }
+
+    /** A release, a close and a removal: input received before it is not typed any more. */
+    private endControlGeneration(sessionId: string): void {
+        this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
+    }
+
+    /** Asked once a new session's start is over, before what else kept its first message out: a release comes first. */
+    private releasedSince(sessionId: string, generation: number): ControlApiError | null {
+        return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
+    }
 
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
@@ -696,7 +728,7 @@ export class ControlApiService {
     }
 
     private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
-    private readonly openedBy = new Map<string, string>()
+    private readonly openedBy = new Map<string, { caller: string; intervened: boolean }>()
     private sweepTimer: NodeJS.Timeout | null = null
 
     async listAgentConversations(sessionId: string): Promise<AgentConversationList> {
@@ -718,6 +750,12 @@ export class ControlApiService {
 
     constructor(private readonly deps: ControlApiDeps) {
         deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
+        deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
+    }
+
+    private noteWorkInput(sessionId: string, caller?: string): void {
+        const opened = this.openedBy.get(sessionId)
+        if (opened && opened.caller !== caller) opened.intervened = true
     }
 
     listWorkspaces(query?: string): ApiWorkspace[] {
@@ -755,10 +793,12 @@ export class ControlApiService {
 
     async readOutput(
         sessionId: string,
-        options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string } = {}
+        options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string; controlledOnly?: boolean } = {}
     ): Promise<ApiOutput> {
-        const { workspace, session } = this.markAiControlled(sessionId, options.client)
+        const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
+        const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
+        const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -776,14 +816,16 @@ export class ControlApiService {
         }
     }
 
-    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string } = {}): Promise<ApiTurns> {
+    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
         const read = this.deps.conversationSnapshot
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
-        const { workspace, session } = this.markAiControlled(sessionId, options.client)
+        const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
+        const generation = this.controlGeneration(sessionId)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
+        const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
             throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
         }
@@ -1177,6 +1219,7 @@ export class ControlApiService {
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
 
+        const generation = this.controlGeneration(session.id)
         this.emit({
             type: 'opened',
             workspaceId: workspace.id,
@@ -1204,6 +1247,19 @@ export class ControlApiService {
         const addNote = (note: string): void => {
             result.note = result.note ? `${result.note} ${note}` : note
         }
+        const refuse = ({ status, code, message, details }: ControlApiError): void => {
+            result.promptRefused = { status, code, message, ...(typeof details?.written === 'boolean' ? { written: details.written } : {}) }
+            addNote(`The prompt was not sent — ${code}: ${message}`)
+        }
+
+        const hasPrompt = Boolean(input.prompt?.trim())
+        const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, command !== undefined, remote !== undefined)
+        const released = hasPrompt ? this.releasedSince(session.id, generation) : null
+        if (released) {
+            refuse(released)
+            result.session = this.getSession(session.id)
+            return result
+        }
 
         if (!terminalStarted) {
             addNote('The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
@@ -1211,7 +1267,6 @@ export class ControlApiService {
         }
 
         if (input.prompt?.trim()) {
-            const ready = await this.waitForStartup(session.id, command !== undefined, remote !== undefined)
             if (!ready) {
                 addNote(
                     'The program did not finish starting within a minute, so the prompt was not sent. ' +
@@ -1225,18 +1280,20 @@ export class ControlApiService {
             } else {
                 const typedAt = Date.now()
                 let submitted = false
-                let refused: string | undefined
                 try {
-                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, ...(input.promptGuard ?? {}), ...(input.bot ? { botPreamble: true } : {}) })
+                    submitted = await this.typeAndSubmit(session.id, {
+                        text: input.prompt, submit: true, generation, caller,
+                        refuseDraft: input.refuseDraft,
+                        ...input.promptGuard,
+                        ...(input.bot ? { botPreamble: true } : {})
+                    })
                 } catch (error) {
-                    if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
-                    refused = `${error.code}: ${error.message}`
-                    result.promptRefused = { status: error.status, code: error.code, message: error.message }
+                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected')) throw error
+                    refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
-                if (refused) addNote(`The prompt was not sent — ${refused}`)
-                else if (!submitted) {
+                if (!submitted && !result.promptRefused) {
                     addNote(
                         'The prompt was typed but is still in the input box after pressing Enter three times. ' +
                         'Read the screen and press enter with send_input keys.'
@@ -1270,18 +1327,27 @@ export class ControlApiService {
         const target = workspaces.find((w) => w.id === workspace.id)!
         target.sessions = [...(target.sessions ?? []), session]
         this.deps.store.set('workspaces', workspaces)
+        const generation = this.controlGeneration(session.id)
         this.emit({ type: 'opened', workspaceId: workspace.id, sessionId: session.id, session, focus: false })
         this.deps.relations.recordOpened(input.parentId, session.id, Date.now(), input.anchor)
         input.onOpened?.(session.id)
 
         const result: ForkOpenResult = { sessionId: session.id, name: session.name, messageSent: false }
-        if (!(await this.waitForPty(session.id, PTY_START_TIMEOUT_MS))) {
+        const terminalStarted = await this.waitForPty(session.id, PTY_START_TIMEOUT_MS)
+        if (terminalStarted && input.watchCodex) this.deps.watchCodexStart?.(session.id, input.cliCommand)
+        const hasPrompt = Boolean(input.prompt.trim())
+        const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, true)
+        const released = hasPrompt ? this.releasedSince(session.id, generation) : null
+        if (released) {
+            result.note = `The first message was not sent: ${released.message}`
+            return result
+        }
+        if (!terminalStarted) {
             result.note = 'The session was added, but its terminal did not start.'
             return result
         }
-        if (input.watchCodex) this.deps.watchCodexStart?.(session.id, input.cliCommand)
-        if (!input.prompt.trim()) return result
-        if (!(await this.waitForStartup(session.id, true))) {
+        if (!hasPrompt) return result
+        if (!ready) {
             result.note = 'The agent did not finish starting within a minute, so the first message was not sent. Send it in the new session.'
             return result
         }
@@ -1291,7 +1357,7 @@ export class ControlApiService {
         }
         try {
             const typedAt = Date.now()
-            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
+            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
             if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
         } catch (error) {
@@ -1322,7 +1388,8 @@ export class ControlApiService {
     }
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        this.markAiControlled(sessionId, input.client)
+        if (input.controlledOnly) this.controlled(sessionId, { written: false })
+        else this.markAiControlled(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
@@ -1378,20 +1445,32 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
-        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks, agent))
+        const generation = input.generation ?? this.controlGeneration(sessionId)
+        const released = (): boolean => this.controlGeneration(sessionId) !== generation
+        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent))
     }
 
     private async typeAndSubmitNow(
         sessionId: string,
         input: SendInputInput,
+        released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
         agent?: string
     ): Promise<boolean> {
+        let written = false
+        let typed = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+            input.checkCronTarget?.()
+            if (released()) {
+                this.requireSession(sessionId)
+                throw stoppedByRelease(written)
+            }
         }
+        input.checkCronTarget?.()
         this.requireSession(sessionId)
+        stillAllowed()
         const keys = (input.keys ?? []).map((key) => resolveKey(key))
 
         if (input.text === undefined && keys.length === 0) {
@@ -1410,8 +1489,10 @@ export class ControlApiService {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
 
+        if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
+            stillAllowed()
             if (asks(sessionId)) {
                 throw new ControlApiError(
                     409,
@@ -1424,6 +1505,34 @@ export class ControlApiService {
         }
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
+        const write = (data: string): void => {
+            stillAllowed()
+            if (!this.write(sessionId, data)) {
+                if (input.checkCronTarget) throw new CronChangedError('refused')
+                return
+            }
+            written = true
+            this.noteWorkInput(sessionId, input.caller)
+        }
+        let target: string | null = null
+        const checkBot = async (): Promise<void> => {
+            input.checkCronTarget?.()
+            const { session } = this.requireSession(sessionId)
+            const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
+            const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand, expectedAgent)
+            if (!current || (target && target !== current)) {
+                if (input.checkCronTarget) throw new CronChangedError()
+                throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
+            }
+            target = current
+            stillAllowed()
+            this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
+        }
+        const finalCheck = { refuseDraft: input.refuseDraft && !input.force, stillWanted: input.stillWanted }
+        const refreshBeforeWrite = async (): Promise<void> => {
+            if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
+            if (input.requireForeground) await checkBot()
+        }
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1438,33 +1547,32 @@ export class ControlApiService {
             }
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
-                let target: string | null = null
-                const checkBot = async (): Promise<void> => {
-                    const { session } = this.requireSession(sessionId)
-                    const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
-                    if (!current || (target && target !== current)) {
-                        throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
-                    }
-                    target = current
-                    stillAllowed()
-                    this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
-                }
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
-                    if (input.requireForeground) await checkBot()
+                    await refreshBeforeWrite()
                     stillAllowed()
-                    this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
-                    this.write(sessionId, this.encodeText(sessionId, text))
+                    this.refuseUnwanted(sessionId, finalCheck, agent)
+                    write(this.encodeText(sessionId, text, !!input.checkCronTarget))
+                    typed = true
+                }
+                const pressEnter = async (): Promise<void> => {
+                    if (text.length === 0) await refreshBeforeWrite()
+                    else if (input.requireForeground) await checkBot()
+                    stillAllowed()
+                    if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
+                    write('\r')
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
-                    const beforeEnter = input.requireForeground ? checkBot : stillAllowed
-                    if (input.requireForeground) await checkBot()
-                    else stillAllowed()
-                    this.write(sessionId, '\r')
-                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, beforeEnter, placeholdersBefore, agent)
+                    await pressEnter()
+                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
                 }
+            } catch (error) {
+                if (typed && input.checkCronTarget &&
+                    (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
+                    throw new CronChangedError('typed')
+                }
+                throw error
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
             }
@@ -1476,7 +1584,7 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
-            this.write(sessionId, key)
+            write(key)
         }
 
         return submitted
@@ -1485,8 +1593,10 @@ export class ControlApiService {
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
     private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
         if (input.refuseDraft) {
-            const box = this.promptBox(sessionId, agent)
-            const tool = agent ?? this.findSession(sessionId)?.session.cliToolName
+            const session = this.findSession(sessionId)?.session
+            const tool = agent ?? session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
+                ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
+            const box = this.promptBox(sessionId, tool)
             if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
                 throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
             }
@@ -1496,11 +1606,12 @@ export class ControlApiService {
         }
     }
 
-    private write(sessionId: string, data: string): void {
+    private write(sessionId: string, data: string): boolean {
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
-        this.deps.terminals.writeInput(sessionId, data)
+        const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
+        return written !== false
     }
 
     private async settleAfterEscape(sessionId: string): Promise<void> {
@@ -1521,7 +1632,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, beforeEnter: () => void | Promise<void> = () => undefined,
+        sessionId: string, text: string, pressEnter: () => void | Promise<void> = () => { this.write(sessionId, '\r') },
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1534,7 +1645,7 @@ export class ControlApiService {
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
             box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
         if (kind === 'opencode') {
-            return this.confirmOpencodeSubmitted(sessionId, input, holds, beforeEnter)
+            return this.confirmOpencodeSubmitted(sessionId, input, holds, pressEnter)
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
@@ -1569,9 +1680,7 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            const check = beforeEnter()
-            if (check) await check
-            this.write(sessionId, '\r')
+            await pressEnter()
         }
         return goneTwice()
     }
@@ -1586,7 +1695,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        beforeEnter: () => void | Promise<void>
+        pressEnter: () => void | Promise<void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -1615,9 +1724,7 @@ export class ControlApiService {
             if (taken || !drawn) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            const check = beforeEnter()
-            if (check) await check
-            this.write(sessionId, '\r')
+            await pressEnter()
         }
         return !holds(await input())
     }
@@ -1635,7 +1742,7 @@ export class ControlApiService {
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
         this.markAiControlled(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
-        const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
+        const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, MIN_QUIET_MS)
         const started = Date.now()
         let sleptMs = 0
         const elapsed = (): number => Date.now() - started - sleptMs
@@ -1957,6 +2064,32 @@ export class ControlApiService {
         return this.botService().wake(name, prompt, 'api', origin)
     }
 
+    sendExpectedCron(expected: CronRunExpectation, prompt: string, checkJob: () => void): Promise<boolean> {
+        const watchingFrom = performance.now()
+        const { bot, sessionId, controlledBy, connectedAt } = expected
+        const checkLead = (): void => {
+            const session = this.findSession(sessionId)?.session
+            if (session?.bot !== bot || session.role !== 'lead' || session.aiControl?.client !== controlledBy ||
+                session.aiControl.since !== Date.parse(connectedAt) || !this.deps.terminals.hasTerminal(sessionId)) {
+                throw new CronChangedError()
+            }
+        }
+        checkLead()
+        return this.botService().sendToCurrentLead(bot, sessionId, async checkBinding => {
+            const checkCronTarget = (): void => {
+                checkJob()
+                checkBinding()
+                checkLead()
+                if (this.deps.terminals.personTypedSince(sessionId, watchingFrom)) throw new CronChangedError()
+            }
+            checkCronTarget()
+            const typedAt = Date.now()
+            const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, requireForeground: true, checkCronTarget })
+            if (submitted) this.deps.noteApiInput?.(sessionId, prompt, { client: 'autocron' }, typedAt)
+            return submitted
+        })
+    }
+
     openBot(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
         return this.botService().open(name, origin)
     }
@@ -2062,7 +2195,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, refuseDraft: true, stillWanted })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
@@ -2090,6 +2223,25 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
+    closeOwnedWork(sessionId: string, caller?: string): { ok: true } {
+        const target = this.findSession(sessionId)
+        const current = target && this.describe(target.workspace, target.session)
+        if (
+            !caller || caller === sessionId || !this.findSession(caller) ||
+            !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
+            !current || current.openedBy !== caller || !target?.session.aiControl ||
+            current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
+            current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
+            this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
+            this.deps.hasOtherApiInput?.(sessionId, caller) ||
+            this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
+        ) {
+            throw new ControlApiError(409, 'unsafe_close', 'Only idle work on a host that answers, opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
+        }
+        this.closeSession(sessionId)
+        return { ok: true }
+    }
+
     closeSession(sessionId: string, handTo?: string): { handedOver: number } {
         const { workspace } = this.requireSession(sessionId)
         if (handTo !== undefined) {
@@ -2097,6 +2249,7 @@ export class ControlApiService {
             this.requireSession(handTo)
         }
         const handedOver = handTo !== undefined ? this.deps.relations.inherit(sessionId, handTo) : 0
+        this.endControlGeneration(sessionId)
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
@@ -2857,10 +3010,12 @@ export class ControlApiService {
     }
 
     clearAiControl(sessionId: string): boolean {
+        this.endControlGeneration(sessionId)
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions?.find((s) => s.id === sessionId)
             if (!session?.aiControl) continue
+            this.noteWorkInput(sessionId)
             delete session.aiControl
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
@@ -2870,6 +3025,7 @@ export class ControlApiService {
     }
 
     forgetSession(sessionId: string): void {
+        this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
@@ -2887,7 +3043,7 @@ export class ControlApiService {
             peeks.push({
                 sessionId,
                 state: this.stateOf(sessionId, DEFAULT_QUIET_MS),
-                awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId) || hook?.awaitingInput === true,
+                awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId, 'status') || hook?.awaitingInput === true,
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
                 lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
@@ -2914,7 +3070,7 @@ export class ControlApiService {
         const master = this.orchestrators.get(callerId)
         if (master) master.lastSeen = now
         else this.orchestrators.set(callerId, { since: now, lastSeen: now, client })
-        this.openedBy.set(openedId, callerId)
+        this.openedBy.set(openedId, { caller: callerId, intervened: false })
         this.startSweep()
     }
 
@@ -2932,7 +3088,7 @@ export class ControlApiService {
 
     private openedCount(masterId: string): number {
         let count = 0
-        for (const owner of this.openedBy.values()) if (owner === masterId) count++
+        for (const owner of this.openedBy.values()) if (owner.caller === masterId) count++
         return count
     }
 
@@ -3072,6 +3228,20 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
+    private controlled(sessionId: string, details?: { written: boolean }): { workspace: Workspace; session: TerminalSession } {
+        const found = this.requireSession(sessionId)
+        if (!found.session.aiControl) throw disconnected(details)
+        return found
+    }
+
+    private controlledSince(sessionId: string, generation: number): { workspace: Workspace; session: TerminalSession } {
+        const found = this.controlled(sessionId)
+        if (this.controlGeneration(sessionId) !== generation) {
+            throw new ControlApiError(409, 'disconnected', 'The session was released or closed while it was being read.')
+        }
+        return found
+    }
+
     private markAiControlled(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
@@ -3150,7 +3320,8 @@ export class ControlApiService {
         if (this.deps.mirror.hasExited(sessionId)) return 'exited'
         if (!this.deps.terminals.hasTerminal(sessionId)) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
-        const recentOutput = Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs
+        const lastActivity = this.deps.mirror.lastScreenChangeAt(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)
+        const recentOutput = Date.now() - lastActivity < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
         if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
@@ -3214,11 +3385,11 @@ export class ControlApiService {
             cwd: session.cwd,
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session.id, DEFAULT_QUIET_MS),
-            awaitingInput: this.deps.mirror.showsAwaitingInput(session.id) || hook?.awaitingInput === true,
+            awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
             orchestrator: this.describeOrchestrator(session.id),
-            openedBy: this.openedBy.get(session.id) ?? null,
+            openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
                 ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux' }
@@ -3245,14 +3416,15 @@ export class ControlApiService {
         }
     }
 
-    private encodeText(sessionId: string, text: string): string {
+    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean): string {
         if (!/[\r\n]/.test(text)) return text
         // Multi-line text: a program that asked for bracketed paste receives it
-        // as one paste (Claude Code keeps it as a single prompt). Anything else
-        // gets carriage returns, which is what pressing Enter per line sends.
+        // as one paste (Claude Code keeps it as a single prompt). A carriage
+        // return would instead press Enter per line.
         if (this.deps.mirror.bracketedPaste(sessionId)) {
             return `\x1b[200~${text.replace(/\r\n?/g, '\n')}\x1b[201~`
         }
+        if (requireBracketedPaste) throw new CronChangedError()
         return text.replace(/\r?\n/g, '\r')
     }
 

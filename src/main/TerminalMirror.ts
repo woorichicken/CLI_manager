@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isBusyRow, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -104,6 +104,24 @@ const CODEX_MENU_FOOTER = /^\s*enter (?:select|default)\b.*\besc back\s*$/i
 /** Parsing normally finishes in milliseconds; this only guards against a disposed mirror. */
 const FLUSH_TIMEOUT_MS = 1000
 
+/**
+ * Sequences that take the cursor back to rows already drawn (CUP, HVP, VPA, CUU, CPL, save/restore, reverse index): a
+ * program repainting its screen needs one, printing the next line does not. Erasing to the end of a row (CSI K) is not
+ * here: coloured grep output has it on every line. Clearing the whole screen (CSI 2 J, CSI ? 2 J) is: it scrolls the
+ * rows away itself, and a program writing on the first row again needs only a carriage return after it.
+ */
+const REPAINT_SEQUENCES = { csi: ['H', 'f', 'd', 'A', 'F', 'u'], eraseDisplay: 2, esc: ['7', '8', 'M'] }
+
+/** The shortest quiet time a caller of the Control API can ask for. */
+export const MIN_QUIET_MS = 200
+
+/**
+ * Rows scrolled this soon after such a sequence belong to the repaint, which can arrive in several chunks. At half the
+ * shortest quiet time, a shell repeating one line at a steady pace after `clear` has a row counted before any quiet time
+ * runs out; at an uneven pace it can read idle early, by less than this window.
+ */
+const REPAINT_WINDOW_MS = MIN_QUIET_MS / 2
+
 /** Erase in Display (CSI Ps J) with Ps = 3 deletes the scrollback, not just the screen. */
 const ERASE_SCROLLBACK_PARAM = 3
 
@@ -129,6 +147,12 @@ interface Mirror {
     term: HeadlessTerminal
     serializer: SerializeAddon
     lastOutputAt: number
+    lastScreenChangeAt: number
+    screenText: string
+    rowsScrolled: boolean
+    /** When the program last went back over its screen; the rows may arrive in a later chunk than the cursor move. */
+    lastRepaintAt: number
+    parsedCount: number
     /** how many output chunks arrived: two in the same millisecond still differ (lastOutputAt does not) */
     outputCount: number
     exited: boolean
@@ -216,7 +240,12 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.lastOutputAt = this.now()
             mirror.outputCount++
-            mirror.term.write(data, this.parsedListeners.size > 0 ? () => this.notifyParsed(id) : undefined)
+            mirror.term.write(data, () => {
+                if (this.mirrors.get(id) !== mirror) return
+                if (this.refreshScreen(id, mirror)) mirror.lastScreenChangeAt = this.now()
+                mirror.parsedCount++
+                this.notifyParsed(id)
+            })
         })
         terminals.events.on('exited', (id) => {
             const mirror = this.mirrors.get(id)
@@ -241,7 +270,24 @@ export class TerminalMirror {
         const serializer = new SerializeAddon()
         term.loadAddon(serializer)
         const eraseStats = new EraseStatsWindow()
-        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0 }
+        const mirror: Mirror = {
+            term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0,
+            lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
+            partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
+        }
+        term.onResize(() => this.refreshScreen(id, mirror))
+        term.onScroll(() => { mirror.rowsScrolled = true })
+        const noteRepaint = (): false => {
+            mirror.lastRepaintAt = mirror.lastOutputAt
+            return false
+        }
+        term.buffer.onBufferChange(noteRepaint)
+        for (const final of REPAINT_SEQUENCES.csi) term.parser.registerCsiHandler({ final }, noteRepaint)
+        for (const prefix of ['', '?']) {
+            term.parser.registerCsiHandler({ prefix, final: 'J' }, (params) =>
+                csiParam(params) === REPAINT_SEQUENCES.eraseDisplay && noteRepaint())
+        }
+        for (const final of REPAINT_SEQUENCES.esc) term.parser.registerEscHandler({ final }, noteRepaint)
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
         term.parser.registerCsiHandler({ final: 'A' }, (params) => {
@@ -299,6 +345,7 @@ export class TerminalMirror {
                 // input box); writing the marker there would overwrite it.
                 // A full clear (with scrollOnEraseInDisplay) moves everything into scrollback.
                 mirror.term.write(cursorBelowContent(mirror.term) + marker + '\x1b[2J\x1b[H', () => {
+                    this.refreshScreen(id, mirror)
                     mirror.seeding = false
                     mirror.eraseStats.reset()
                     resolve()
@@ -325,6 +372,7 @@ export class TerminalMirror {
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
+                this.refreshScreen(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
                 resolve()
@@ -362,7 +410,10 @@ export class TerminalMirror {
 
     /** Cmd+K cleared the terminal on screen; history must not bring it back. */
     clear(id: string): void {
-        this.mirrors.get(id)?.term.clear()
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return
+        mirror.term.clear()
+        this.refreshScreen(id, mirror)
     }
 
     /** True when output printed before the mirror was attached is missing from it. */
@@ -383,6 +434,24 @@ export class TerminalMirror {
 
     lastOutputAt(id: string): number {
         return this.mirrors.get(id)?.lastOutputAt ?? 0
+    }
+
+    /** Null for incomplete screens, including writes that xterm has yet to parse. */
+    lastScreenChangeAt(id: string): number | null {
+        const mirror = this.mirrors.get(id)
+        if (!mirror || mirror.partial || mirror.seeding || mirror.parsedCount !== mirror.outputCount) return null
+        return mirror.lastScreenChangeAt
+    }
+
+    /** True when output changed the screen: its text, or identical rows printed below the last one. A repaint is neither. */
+    private refreshScreen(id: string, mirror: Mirror): boolean {
+        const text = this.screen(id).join('\n')
+        const repainting = mirror.lastOutputAt - mirror.lastRepaintAt < REPAINT_WINDOW_MS
+        const printedRows = mirror.rowsScrolled && !repainting && mirror.term.buffer.active.type === 'normal'
+        const changed = printedRows || text !== mirror.screenText
+        mirror.screenText = text
+        mirror.rowsScrolled = false
+        return changed
     }
 
     /** Output chunks so far — a change test that two chunks in one millisecond do not fool. */
@@ -772,8 +841,14 @@ export class TerminalMirror {
      * the input would be, while one that was already answered and scrolled up
      * is history.
      */
-    showsAwaitingInput(id: string): boolean {
-        return showsQuestion(questionRegion(this.screen(id)))
+    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard'): boolean {
+        const lines = this.screen(id)
+        const region = questionRegion(lines)
+        if (codexQuestion(lines, region) !== null) return true
+        if (!showsQuestion(region)) return false
+        if (purpose === 'guard') return true
+        const working = codexWorkingRow(lines)
+        return working < 0 || showsQuestion(questionRegion(lines.slice(working)))
     }
 
     /**
@@ -800,13 +875,7 @@ export class TerminalMirror {
             const retry = screenRetry(lines)
             return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
         }
-        // Codex request_user_input ends in “esc to interrupt”, like a running turn. A live
-        // answerable card proves the previous input was taken. The footer alone does not.
-        if (!asked && /esc to interrupt\s*$/i.test(region.at(-1) ?? '')) {
-            const menu = readPrompt(under, 'codex')
-            if (menu?.answerable && menu.kind === 'question') return { busy: false, question: menu.question }
-        }
-        return { busy: false, question: asked ? questionLine(region) : null }
+        return { busy: false, question: asked ? questionLine(region) : codexQuestion(under, region) }
     }
 
     /**
@@ -1004,6 +1073,14 @@ function asksInItsOwnWords(screen: string[]): boolean {
     const lastOption = screen.findLastIndex((line) => /^\s*(?:❯\s*)?\d+\.\s/.test(line))
     if (lastOption < 0 || screen.slice(lastOption).some(isBusyRow)) return false
     return readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
+}
+
+// Codex request_user_input ends in “esc to interrupt”, like a running turn. Only a live
+// answerable card counts for both Chat and the API. Avoid parsing ordinary screens.
+function codexQuestion(lines: string[], region: string[]): string | null {
+    if (!/esc to interrupt\s*$/i.test(region.at(-1) ?? '')) return null
+    const menu = readPrompt(lines, 'codex')
+    return menu?.answerable && menu.kind === 'question' ? menu.question : null
 }
 
 function showsQuestion(region: string[]): boolean {
