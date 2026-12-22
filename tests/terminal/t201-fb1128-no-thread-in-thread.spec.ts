@@ -73,7 +73,8 @@ async function launch(): Promise<Page> {
         {
             config: {
                 sessionRelations: [
-                    { from: PARENT, to: CHILD, kind: 'opened', at: now - 2000, anchor: { turnTs: replyTs() } },
+                    // forked before the recorded turns: a thread's own chat shows only what came after the fork (T842)
+                    { from: PARENT, to: CHILD, kind: 'opened', at: 1, anchor: { turnTs: replyTs() } },
                     // the master opened this one: no answer anchor, so not a thread
                     { from: PARENT, to: OPENED, kind: 'opened', at: now - 3000 }
                 ]

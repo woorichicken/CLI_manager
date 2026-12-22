@@ -95,8 +95,11 @@ export interface ChatViewProps {
      * chip opens the pane on the right (the Mac).
      */
     onOpenThreadSession?: (childId: string) => void
-    /** Drawn first in the conversation's column, scrolling with it — a thread's quoted reply (271a1e32). */
-    lead?: ReactNode
+    /**
+     * Drawn first in the conversation's column, scrolling with it — a thread's quoted reply (271a1e32). A function gets
+     * `keepPlace`: called right before `forkedAt` changes, it holds the line being read where it is.
+     */
+    lead?: ReactNode | ((keepPlace: () => void) => ReactNode)
 }
 
 /** After Stop, when to look for the prompt Claude puts back in its input box (ms after the last look). */
@@ -198,6 +201,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const turns = turnsAfterFork(sourceSnapshot.turns, forkedAt)
         return { ...sourceSnapshot, turns, totalTurns: turns.length, truncated: false }
     }, [sourceSnapshot, forkedAt])
+    /** a thread in its pane or as a session of its own; a page's side panel keeps the whole-conversation notes */
+    const threadTurnsOnly = embedded || (forkedAt !== undefined && !inPanel)
     const earlierThreadReplies = sourceSnapshot !== null && forkedAt !== undefined && hasEarlierThreadReplies(sourceSnapshot, forkedAt)
     // «Copy for agent» numbers an answer among all the conversation's answers — a thread's pane too, so it counts
     // the whole file it read; nothing when part of it is not read (45127b82 review)
@@ -417,6 +422,17 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         }
         if (pinned.current) element.scrollTop = element.scrollHeight
     }, [snapshot, sent, sessionId])
+
+    // The turns before a thread's fork come in above what is being read, or leave from there: the reader stays on the
+    // same line. Measured from the column's end — the thread's own turns are its tail either way.
+    const columnEnd = (): number => (column.current?.getBoundingClientRect().bottom ?? 0) - (scroller.current?.getBoundingClientRect().top ?? 0)
+    const keptColumnEnd = useRef<number | null>(null)
+    const keepPlace = (): void => { keptColumnEnd.current = columnEnd() }
+    useLayoutEffect(() => {
+        const kept = keptColumnEnd.current
+        keptColumnEnd.current = null
+        if (kept !== null && scroller.current) scroller.current.scrollTop += columnEnd() - kept
+    }, [forkedAt])
 
     const onScroll = (): void => {
         const element = scroller.current
@@ -960,10 +976,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         setChatMenu({ x: event.clientX, y: event.clientY, text, ...(comment ? { comment } : {}) })
                     }}>
                     <div className="chat-column" ref={column}>
-                        {lead}
+                        {typeof lead === 'function' ? lead(keepPlace) : lead}
                         {snapshot === null ? (
                             <ReadingConversation />
-                        ) : embedded && threadPaneWaiting(snapshot) !== null ? (
+                        ) : threadTurnsOnly && threadPaneWaiting(snapshot) !== null ? (
                             threadPaneWaiting(snapshot) === 'starting' ? (
                                 <ThreadStarting earlierThreadReplies={earlierThreadReplies} onShowEarlier={showEarlier} />
                             ) : (
@@ -978,7 +994,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (

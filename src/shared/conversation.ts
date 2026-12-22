@@ -435,6 +435,14 @@ export type InterruptResult =
  */
 export type ChatForkScope = 'whole' | 'excerpt'
 
+/** Where a reply thread came from: what its own Chat needs to start at the fork. */
+export interface ThreadOrigin {
+    parentId: string
+    parentName: string
+    /** Epoch ms: turns before it were copied from the parent. */
+    forkedAt: number
+}
+
 /** A fork tied to one answer; main supplies the live screen state and activity time. */
 export interface ChatThread {
     childId: string
