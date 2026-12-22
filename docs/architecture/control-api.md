@@ -538,8 +538,8 @@ start time) read right before the prompt is written must still be there before e
 program, the same agent started again, or a process list that cannot be read returns `409 cron_changed`. A session that
 runs on another machine cannot be checked, so **its conditional runs are always refused**, with nothing typed.
 
-The run is also refused if a person typed into the session while the server was about to write the prompt or after it
-did: right before the prompt and before each Enter the server checks the last input that reached the session through
+The run is also refused if a person types after the request arrives, even if they clear the input while the request
+waits in the bot or typing queue. Before the prompt and each Enter, the server checks the last input received through
 this app (its terminal, its Chat or the phone). After the prompt it does not read the input box, so a slow or cut-off
 drawing does not matter. Three limits:
 

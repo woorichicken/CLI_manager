@@ -499,6 +499,28 @@ test('T756 input from the phone after typing stops Enter', async () => {
     expect(enters).toBe(0)
 })
 
+for (const lane of ['bot', 'typing']) {
+    test(`T756 typing and erasing while waiting in the ${lane} queue stops the run`, async () => {
+        const h = fixture()
+        const edit = () => {
+            h.types('x')
+            h.types('\x7f')
+        }
+        if (lane === 'typing') {
+            const enqueue = h.service['inTypingLane'].bind(h.service)
+            h.service['inTypingLane'] = (id, work) => enqueue(id, () => {
+                edit()
+                return work()
+            })
+        }
+        const pending = h.run()
+        if (lane === 'bot') edit()
+        await expect(pending).rejects.toMatchObject(changed)
+        expect(h.passedOn).toEqual(['x', '\x7f'])
+        expect(h.effects()).toEqual(noEffects)
+    })
+}
+
 test('T756 input before the prompt was typed does not stop Enter', async () => {
     const h = fixture()
     h.types()

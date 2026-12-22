@@ -1453,12 +1453,10 @@ export class ControlApiService {
         agent?: string
     ): Promise<boolean> {
         let written = false
-        const watchingFrom = performance.now()
         let typed = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
             input.checkCronTarget?.()
-            if (input.checkCronTarget && this.deps.terminals.personTypedSince(sessionId, watchingFrom)) throw new CronChangedError()
             if (released()) {
                 this.requireSession(sessionId)
                 throw stoppedByRelease(written)
@@ -2057,6 +2055,7 @@ export class ControlApiService {
     }
 
     sendExpectedCron(expected: CronRunExpectation, prompt: string, checkJob: () => void): Promise<boolean> {
+        const watchingFrom = performance.now()
         const { bot, sessionId, controlledBy, connectedAt } = expected
         const checkLead = (): void => {
             const session = this.findSession(sessionId)?.session
@@ -2071,6 +2070,7 @@ export class ControlApiService {
                 checkJob()
                 checkBinding()
                 checkLead()
+                if (this.deps.terminals.personTypedSince(sessionId, watchingFrom)) throw new CronChangedError()
             }
             checkCronTarget()
             const typedAt = Date.now()
