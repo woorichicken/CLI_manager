@@ -703,7 +703,7 @@ export class ConversationService {
         try {
             return await this.deps.type(sessionId, text, allowed, agent, { ...options, pty: this.lanePtys.get(sessionId) })
         } catch (error) {
-            if (wasTyped(error) && (error as { code?: string }).code !== 'disconnected') return false
+            if (wasTyped(error) && !['disconnected', 'revoked'].includes((error as { code?: string }).code ?? '')) return false
             throw error
         }
     }
@@ -1166,7 +1166,8 @@ export class ConversationService {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
             // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
             const code = (error as { code?: string }).code
-            if (wasTyped(error) || code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
+            if (!(message.allowed?.() ?? true)) console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
+            else if (wasTyped(error) || code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
                 this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
             } else {
                 entry.queue.splice(Math.min(index, entry.queue.length), 0, message)

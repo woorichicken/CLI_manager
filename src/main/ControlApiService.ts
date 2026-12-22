@@ -1497,8 +1497,11 @@ export class ControlApiService {
     ): Promise<boolean> {
         let written = false
         let typed = false
+        const refuseRevoked = (): void => {
+            if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', `This device was disconnected from the Mac.${written ? ' Part of it was already typed; read the screen before sending again.' : ''}`, { written })
+        }
         const stillAllowed = (): void => {
-            if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+            refuseRevoked()
             input.checkCronTarget?.()
             if (released()) {
                 this.requireSession(sessionId)
@@ -1517,7 +1520,9 @@ export class ControlApiService {
             throw new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
 
-        if (!(await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS))) {
+        const started = await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS)
+        refuseRevoked()
+        if (!started) {
             throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
         }
         if (this.deps.mirror.hasExited(sessionId)) {
