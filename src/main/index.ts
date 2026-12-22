@@ -1906,8 +1906,8 @@ function ensureHomeWorkspace(): Workspace | null {
 
         if (!showHomeWorkspace) {
             // Remove existing home workspace if disabled
-            if (existingHome) {
-                const filtered = workspaces.filter(w => !w.isHome)
+            if (workspaces.some(w => w.isHome && !w.sessions.length)) {
+                const filtered = workspaces.filter(w => !w.isHome || w.sessions.length > 0)
                 store.set('workspaces', filtered)
                 console.log('[Home Workspace] Removed (disabled in settings)')
             }
@@ -2000,7 +2000,7 @@ function ensureHomeWorkspace(): Workspace | null {
 
 interface ParsedWorktree {
     path: string
-    branchName: string
+    branchName?: string
 }
 
 interface WorktreeSyncSummary {
@@ -2015,7 +2015,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
 
     for (const entry of entries) {
         const lines = entry.split('\n').map(line => line.trim()).filter(Boolean)
-        if (lines.length === 0) continue
+        if (lines.length === 0 || lines.some(line => line.startsWith('prunable '))) continue
 
         let worktreePath: string | undefined
         let branchName: string | undefined
@@ -2030,8 +2030,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
             }
         }
 
-        // Only import branch-backed worktrees to keep existing merge/delete assumptions.
-        if (worktreePath && branchName) {
+        if (worktreePath && (branchName || lines.includes('detached'))) {
             parsed.push({
                 path: path.resolve(worktreePath),
                 branchName
@@ -2049,7 +2048,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
     const parentWorkspaces = workspaces.filter(w => !w.parentWorkspaceId && !w.isPlayground && !w.isHome)
 
     // parentWorkspaceId -> (resolvedPath -> branchName)
-    const discoveredByParent = new Map<string, Map<string, string>>()
+    const discoveredByParent = new Map<string, Map<string, string | undefined>>()
 
     for (const parent of parentWorkspaces) {
         try {
@@ -2061,7 +2060,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
             const parsed = parseWorktreeListPorcelain(worktreeOutput)
             const parentResolvedPath = path.resolve(parent.path)
 
-            const discovered = new Map<string, string>()
+            const discovered = new Map<string, string | undefined>()
             for (const item of parsed) {
                 if (item.path === parentResolvedPath) continue
                 discovered.set(item.path, item.branchName)
@@ -2077,7 +2076,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
     let changed = false
     const nextWorkspaces: Workspace[] = []
 
-    for (const workspace of workspaces) {
+    for (const workspace of storedWorkspaces()) { // Sessions may have changed while Git was running.
         if (!workspace.parentWorkspaceId) {
             nextWorkspaces.push(workspace)
             continue
@@ -2091,7 +2090,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
         const workspaceResolvedPath = path.resolve(workspace.path)
         const discoveredBranchName = discovered.get(workspaceResolvedPath)
-        if (!discoveredBranchName) {
+        if (!discovered.has(workspaceResolvedPath) && !workspace.sessions.length) {
             summary.removed += 1
             changed = true
             continue
@@ -2099,7 +2098,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
         discovered.delete(workspaceResolvedPath)
 
-        if (workspace.branchName !== discoveredBranchName) {
+        if (discoveredBranchName && workspace.branchName !== discoveredBranchName) {
             summary.updated += 1
             changed = true
             nextWorkspaces.push({
@@ -2114,9 +2113,10 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
     for (const parent of parentWorkspaces) {
         const discovered = discoveredByParent.get(parent.id)
-        if (!discovered || discovered.size === 0) continue
+        if (!discovered || discovered.size === 0 || !nextWorkspaces.some(w => w.id === parent.id)) continue
 
         for (const [worktreePath, branchName] of discovered.entries()) {
+            if (!branchName) continue // Keep known detached trees, but only import branches.
             const alreadyTracked = nextWorkspaces.some(workspace => path.resolve(workspace.path) === worktreePath)
             if (alreadyTracked) continue
 
