@@ -6,6 +6,7 @@ import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CronService } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
+import { TerminalMirror } from '../../src/main/TerminalMirror'
 import type { AgentProcess } from '../../src/main/CodexSessionLocator'
 import type { TerminalSession } from '../../src/shared/types'
 
@@ -148,7 +149,7 @@ function fixture() {
     const run = async (body: Record<string, unknown> = { expect: observed }, cron = id) => route.handler(context({ cron }, body))
     const effects = () => ({ writes, opened, closed, notifications, runs: records.runs().filter(r => r.id !== last.id) })
     return {
-        crons, records, observed, id, last, prompt, session, state, health, run, effects, service, passedOn, front,
+        crons, records, observed, id, last, prompt, session, state, health, run, effects, service, terminals, passedOn, front,
         goesRemote: () => { terminals['remotePtys'].set(session.id, 'another-mac') },
         types: (data = 'x', restoring?: boolean, sessionId = session.id) => asPerson(() => sendToApp({}, sessionId, data, restoring)),
         typesFromPhone: () => asPerson(() => { terminals.writeInput(session.id, 'x') }),
@@ -502,6 +503,49 @@ test('T756 input before the prompt was typed does not stop Enter', async () => {
     h.types()
     expect(await h.run()).toMatchObject({ run: { status: 'started' } })
 })
+
+for (const [nth, name] of [[1, 'first'], [2, 'second']] as const) {
+    test(`T756 a key typed during the ${name} redraw and drawn 90ms late stops the run before anything is typed`, async () => {
+        const h = fixture()
+        h.session.cliToolName = 'claude'
+        h.terminals.foregroundProgram = async () => 'claude'
+        const mirror = new TerminalMirror(h.terminals)
+        h.service['deps'].mirror = mirror
+        const rule = '─'.repeat(78)
+        const draw = (typed: string) => {
+            h.terminals.events.emit('output', h.session.id, `\x1b[H\x1b[J${rule}\r\n❯ ${typed}\r\n${rule}\r\n  ? for shortcuts`)
+        }
+        h.terminals.events.emit('created', h.session.id, 80, 24)
+        draw('')
+        const flush = mirror.flush.bind(mirror)
+        await flush(h.session.id)
+        expect(mirror.inputBox(h.session.id)?.typed).toBe('')
+        let flushes = 0
+        let drawn = Promise.resolve()
+        mirror.flush = async id => {
+            const redrawn = flush(id)
+            if (++flushes === nth) {
+                queueMicrotask(() => {
+                    h.types('x')
+                    drawn = new Promise(resolve => setTimeout(resolve, 90)).then(() => draw('x'))
+                })
+            }
+            await redrawn
+        }
+        try {
+            const result = await h.run().catch(error => error)
+            await drawn
+            await flush(h.session.id)
+            expect(h.effects()).toEqual(noEffects)
+            expect(result).toMatchObject(changed)
+            expect(result).not.toHaveProperty('details.typed', true)
+            expect(h.passedOn).toEqual(['x'])
+            expect(mirror.inputBox(h.session.id)?.typed).toBe('x')
+        } finally {
+            mirror.disposeAll()
+        }
+    })
+}
 
 test('T756 a person typing does not stop a run without expect', async () => {
     const h = fixture()

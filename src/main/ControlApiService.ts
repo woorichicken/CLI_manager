@@ -1453,12 +1453,12 @@ export class ControlApiService {
         agent?: string
     ): Promise<boolean> {
         let written = false
-        let watchingFrom: number | undefined
+        const watchingFrom = performance.now()
         let typed = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
             input.checkCronTarget?.()
-            if (input.checkCronTarget && watchingFrom !== undefined && this.deps.terminals.personTypedSince(sessionId, watchingFrom)) throw new CronChangedError()
+            if (input.checkCronTarget && this.deps.terminals.personTypedSince(sessionId, watchingFrom)) throw new CronChangedError()
             if (released()) {
                 this.requireSession(sessionId)
                 throw stoppedByRelease(written)
@@ -1520,7 +1520,6 @@ export class ControlApiService {
         }
         const finalCheck = { refuseDraft: input.refuseDraft && !input.force, stillWanted: input.stillWanted }
         const refreshBeforeWrite = async (): Promise<void> => {
-            watchingFrom = performance.now()
             if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
             if (input.requireForeground) await checkBot()
         }
