@@ -296,7 +296,7 @@ export class TerminalManager {
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
-    private endedWithHost = new Set<string>()
+    private readonly endedWithHost = new WeakSet<object>()
     /** Sessions whose shell went with the terminal host: Enter there starts a new one (QA-03). */
     private hostLost = new Set<string>()
     /** Where each session opened — a new shell after host loss starts there again. */
@@ -1006,7 +1006,6 @@ export class TerminalManager {
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.personTypedAt.delete(id)
-        this.endedWithHost.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
         this.clearBuffer(id)
@@ -1184,7 +1183,11 @@ export class TerminalManager {
      * uninstall, local-terminal-daemon-stop.ts:34-52). Each open one says so; Enter there starts a shell in the app.
      */
     async endDaemonTerminals(): Promise<void> {
-        for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon' && !this.foreignPtys.has(id)) this.endedWithHost.add(id)
+        if (this.daemon?.connected) {
+            for (const [id, p] of this.terminals) {
+                if ((p as { owner?: string }).owner === 'daemon' && !this.foreignPtys.has(id) && !this.remotePtys.has(id)) this.endedWithHost.add(p)
+            }
+        }
         // Another Mac's sessions are not this app's to end (decision 0024): the daemon keeps them and keeps running.
         await this.daemon?.shutdown({ keepForeign: true })
     }
@@ -1791,7 +1794,7 @@ export class TerminalManager {
                     void this.recheckRemote(id, ptyProcess)
                     return
                 }
-                if (hostLost || this.endedWithHost.delete(id)) {
+                if (hostLost || this.endedWithHost.has(ptyProcess)) {
                     // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
                     this.deliverOutput(id, HOST_LOST_LINE)
                     this.hostLost.add(id)

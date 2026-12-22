@@ -834,3 +834,35 @@ for (const kind of ['remote', 'local'] as const) for (const same of [false, true
         expect(host.ptys.get(SESSION)?.gen).toBe(same ? undefined : there)
     })
 }
+
+/** A session on another Mac's daemon next to one in the daemon here, and how each of them ended. */
+async function besideOneHere() {
+    const { host, a } = await shown('remote')
+    const here = new Host().client() as any
+    a.tm.setPtyDaemon(here, { spawnNew: true })
+    const route = a.tm.remoteRoute
+    a.tm.remoteRoute = (id: string) => id === SESSION ? route(id) : null
+    await a.tm.attachView('here', os.tmpdir(), 80, 24)
+    const ends: Record<string, unknown> = {}
+    a.tm.events.on('exited', (id: string, exit: unknown) => { ends[id] = exit })
+    return { host, a, here, ends, ptyHere: a.tm.terminals.get('here') as any }
+}
+
+test('T805 turning the daemon here off does not mark a shell on another Mac as ended with it', async () => {
+    const { a, ends, ptyHere } = await besideOneHere()
+    await a.tm.endDaemonTerminals()
+    ptyHere.emitExit({ exitCode: 0 })
+    a.pty()!['emitExit']({ exitCode: 7 })
+    expect(ends.here).toEqual({ by: 'host', exitCode: 0 })
+    expect(ends[SESSION]).toMatchObject({ by: 'program', exitCode: 7 })
+    expect(a.tm.awaitsNewShell('here')).toBe(true)
+    expect(a.tm.awaitsNewShell(SESSION)).toBe(false)
+})
+
+test('T805 turning the daemon here off while it is out of reach marks no shell: one that ends later ended by itself', async () => {
+    const { a, here, ends, ptyHere } = await besideOneHere()
+    here.closeConnection()
+    await a.tm.endDaemonTerminals()
+    ptyHere.emitExit({ exitCode: 7 })
+    expect(ends.here).toMatchObject({ by: 'program', exitCode: 7 })
+})
