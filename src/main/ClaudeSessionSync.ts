@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import path from 'path'
+import { classifyAgentProcess } from './CodexSessionLocator'
 
 /**
  * Keeps each terminal's remembered Claude conversation id in step with the
@@ -62,7 +63,14 @@ export interface ClaudeSessionSyncDeps {
      * other every pass. Without it, or for a terminal it does not list, the last report alone decides.
      */
     storedLinks?: () => ReadonlyMap<string, StoredLink>
+    /** The process table by pid; `ps` when absent. */
+    processes?: () => Promise<Map<number, ProcessRow>>
     intervalMs?: number
+}
+
+export interface ProcessRow {
+    ppid: number
+    argv: string
 }
 
 export class ClaudeSessionSync {
@@ -123,11 +131,11 @@ export class ClaudeSessionSync {
         const unplaced = live.filter((entry) => !this.placements.has(placementKey(entry)))
         if (unplaced.length > 0) {
             // One process table per tick, and only when a new Claude process appeared.
-            const parents = await readParents()
+            const processes = await (this.deps.processes ?? readProcesses)()
             // `ps` failed: try again next tick rather than caching "not ours" for good.
-            if (parents.size === 0) return
+            if (processes.size === 0) return
             for (const entry of unplaced) {
-                this.placements.set(placementKey(entry), place(entry.pid, parents, ptyPids))
+                this.placements.set(placementKey(entry), place(entry.pid, processes, ptyPids))
             }
         }
 
@@ -204,9 +212,12 @@ function parseEntry(file: string): RegistryEntry | null {
             sessionId?: unknown
             startedAt?: unknown
             kind?: unknown
+            entrypoint?: unknown
         }
-        // A one-shot `claude -p` run is not a conversation anyone resumes.
         if (raw.kind !== undefined && raw.kind !== 'interactive') return null
+        // Claude Code 2.1.355 registers a one-shot `claude -p` as kind "interactive" too; only its entrypoint
+        // ("sdk-cli" against "cli") tells it apart (measured 2026-12-22).
+        if (typeof raw.entrypoint === 'string' && raw.entrypoint.startsWith('sdk')) return null
         if (typeof raw.pid !== 'number' || typeof raw.sessionId !== 'string' || !raw.sessionId) return null
         return { pid: raw.pid, sessionId: raw.sessionId, startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : 0 }
     } catch {
@@ -229,32 +240,45 @@ function isAlive(pid: number): boolean {
     }
 }
 
-/** Walks up from `pid` to the first terminal shell, within MAX_DEPTH steps. */
-function place(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): Placement | null {
+/**
+ * Walks up from `pid` to the first terminal shell, within MAX_DEPTH steps. A Claude below another agent is a tool
+ * that agent runs, however close to the shell: the terminal's conversation is the other agent's.
+ */
+function place(pid: number, processes: Map<number, ProcessRow>, ptyPids: Map<number, string>): Placement | null {
     let current = pid
     for (let depth = 1; depth <= MAX_DEPTH; depth++) {
-        const parent = parents.get(current)
+        const parent = processes.get(current)?.ppid
         if (parent === undefined || parent <= 1) return null
         const terminalId = ptyPids.get(parent)
         if (terminalId) return { terminalId, depth }
+        if (isOtherAgent(processes.get(parent))) return null
         current = parent
     }
     return null
 }
 
-function readParents(): Promise<Map<number, number>> {
+const OTHER_AGENTS = new Set(['agy', 'opencode'])
+
+function isOtherAgent(row: ProcessRow | undefined): boolean {
+    if (!row) return false
+    const command = row.argv.split(/\s+/)[0]
+    if (OTHER_AGENTS.has(path.basename(command))) return true
+    return classifyAgentProcess({ pid: 0, ppid: row.ppid, pgid: 0, tpgid: 0, startedAt: 0, command, argv: row.argv }) === 'codex'
+}
+
+function readProcesses(): Promise<Map<number, ProcessRow>> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axo', 'pid=,ppid='], { maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-            const parents = new Map<number, number>()
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+            const processes = new Map<number, ProcessRow>()
             if (error) {
-                resolve(parents)
+                resolve(processes)
                 return
             }
             for (const line of stdout.split('\n')) {
-                const [pid, ppid] = line.trim().split(/\s+/).map(Number)
-                if (pid > 0 && ppid >= 0) parents.set(pid, ppid)
+                const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)
+                if (match) processes.set(Number(match[1]), { ppid: Number(match[2]), argv: match[3].trim() })
             }
-            resolve(parents)
+            resolve(processes)
         })
     })
 }

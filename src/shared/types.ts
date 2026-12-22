@@ -1230,6 +1230,8 @@ export interface TerminalAttachResult {
      * at another row count, history lands on screen where the next agent repaint erases it.
      */
     snapshotSize: { cols: number; rows: number } | null
+    /** Another Mac's own session: that Mac sizes the pty, and the view draws at this size instead of its box's. */
+    hostSize?: { cols: number; rows: number }
     attachToken: number
 }
 

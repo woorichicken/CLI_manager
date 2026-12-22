@@ -35,6 +35,7 @@ import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
+import { settleHookAwaiting } from './hookRunning'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -369,7 +370,7 @@ const portManager = new PortManager(() => {
     return settings?.portMonitorEnabled !== false
 })
 // The mirror and the resolver are created further down; the System Monitor tab only asks after startup.
-const systemMonitor = new SystemMonitor(store, () => countSessionActivity(terminalMirror, (id) => agentStatusResolver.getStatus(id)))
+const systemMonitor = new SystemMonitor(store, () => countSessionActivity(terminalMirror, shownHookStatus))
 // Status panel inside the System Monitor: runs settings.statusCommand only when the tab comes to the front (or Refresh).
 // One service for the System Monitor tab and `/v1/queues`: same command, same shared run, same action rule.
 const statusService = createStatusService(() => {
@@ -460,6 +461,12 @@ const broadcast = (channel: string, payload: unknown): void => {
 // ---------------------------------------------------------------------------
 
 const terminalMirror = new TerminalMirror(terminalManager)
+function shownHookStatus(terminalId: string): AgentStatusUpdate | null {
+    return settleHookAwaiting(agentStatusResolver.getStatus(terminalId), () => ({
+        busy: terminalMirror.screenStatus(terminalId).busy,
+        idleBox: terminalMirror.showsIdleInputBox(terminalId)
+    }), Date.now())
+}
 
 // What happened to each terminal lately (crashes, erased scrollback, exits),
 // so a feedback report can say what led up to it. Memory only.
@@ -872,7 +879,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     terminals: terminalManager,
     mirror: terminalMirror,
     broadcast,
-    hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
+    hookStatus: shownHookStatus,
     relations: sessionRelations,
     sessionFolders,
     inbox,
@@ -1614,7 +1621,7 @@ const unseenDone = new UnseenDone(mainWindowSees)
 const phoneUnseenDone = new UnseenDone(mainWindowSees)
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
-    hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
+    hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
     unseenDone,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
@@ -5521,7 +5528,7 @@ app.whenReady().then(async () => {
                 return { status: 'answered' }
             }
         },
-        hookStatus: (id) => agentStatusResolver.getStatus(id),
+        hookStatus: shownHookStatus,
         lastTurnError: lastTurnApiError,
         unseenDone: phoneUnseenDone,
         broadcast,

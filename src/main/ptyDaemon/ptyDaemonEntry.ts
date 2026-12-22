@@ -728,6 +728,12 @@ function handle(client: net.Socket, m: ClientMessage): void {
             }
             applyResize(h, m.cols, m.rows)
             applied()
+            // Another Mac that shows this Mac's own session draws it at the pty's size, so it has to hear the new one.
+            if (!h.meta?.from) {
+                for (const c of h.clients.keys()) {
+                    if (c !== client && remoteClients.has(c)) send(c, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
+                }
+            }
             return
         }
         case 'detach': {

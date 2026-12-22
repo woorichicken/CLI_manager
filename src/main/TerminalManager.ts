@@ -573,6 +573,7 @@ export class TerminalManager {
                 this.remotePtys.set(id, route.target)
                 if (route.attachOnly) this.attachOnlyPtys.add(id)
                 this.registerPty(id, taken.pty, taken.attach.cols, taken.attach.rows, false)
+                if (route.attachOnly) this.tellHostSize(id)
                 taken.pty.confirmAttached()
                 this.onRemoteConnection?.(id, true)
                 this.events.emit('restoreInputFinished', id)
@@ -1094,6 +1095,7 @@ export class TerminalManager {
             existed,
             snapshot: snapshot?.data ?? null,
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
+            ...(this.attachOnlyPtys.has(id) ? { hostSize: this.sizes.get(id) } : {}),
             attachToken
         }
     }
@@ -1654,6 +1656,13 @@ export class TerminalManager {
      * Track a started pty and route its output. `guarded`: run the screen-wipe guard here. A daemon pty is guarded
      * in the daemon — its output reaches the daemon first, also while no app is attached — so not twice.
      */
+    /** Another Mac's own session is drawn at the size that Mac gives it. */
+    private tellHostSize(id: string): void {
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send(`terminal-host-size-${id}`, this.sizes.get(id))
+        }
+    }
+
     private registerPty(id: string, ptyProcess: any, cols: number, rows: number, guarded: boolean): void {
         this.clearWipeGuard(id)
         if (!guarded) {
@@ -1663,6 +1672,14 @@ export class TerminalManager {
             this.sizes.set(id, { cols, rows })
             this.events.emit('created', id, cols, rows)
             ;(ptyProcess as DaemonPty).onScreenSaved = (savedRows) => this.events.emit('screenSaved', id, savedRows)
+            ;(ptyProcess as DaemonPty).onHostSize = (hostCols, hostRows) => {
+                const size = this.sizes.get(id)
+                if (!this.attachOnlyPtys.has(id) || (size?.cols === hostCols && size?.rows === hostRows)) return
+                this.sizes.set(id, { cols: hostCols, rows: hostRows })
+                this.flushOutput(id)
+                this.events.emit('resized', id, hostCols, hostRows)
+                this.tellHostSize(id)
+            }
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
             // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).

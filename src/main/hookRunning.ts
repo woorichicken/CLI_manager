@@ -26,3 +26,21 @@ export function hookSaysRunning(hook: HookRunningInput | null | undefined, scree
     if ((screen.readAt ?? now) < submittedAt) return true
     return now < submittedAt + HOOK_RUNNING_GRACE_MS
 }
+
+export interface ShownScreen {
+    busy: boolean
+    idleBox: boolean
+}
+
+/**
+ * The hook status with `awaitingInput` dropped once the screen shows the question is over. Claude Code calls no hook
+ * when the person answers a permission prompt or a question card, so the mark would stand until the turn ends
+ * (fb-1222 a594e663); its 60-second «waiting for your input» nudge leaves one on a session that asks nothing.
+ */
+export function settleHookAwaiting<T extends HookRunningInput & { awaitingInput?: boolean }>(
+    hook: T | null, screen: () => ShownScreen, now: number
+): T | null {
+    if (!hook || hook.awaitingInput !== true || now < (hook.at ?? 0) + HOOK_RUNNING_GRACE_MS) return hook
+    const { busy, idleBox } = screen()
+    return busy || idleBox ? { ...hook, awaitingInput: false } : hook
+}

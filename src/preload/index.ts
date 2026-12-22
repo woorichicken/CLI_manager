@@ -283,6 +283,12 @@ const api = {
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },
+    onTerminalHostSize: (id: string, callback: (size: { cols: number; rows: number }) => void): () => void => {
+        const channel = `terminal-host-size-${id}`
+        const listener = (_: unknown, size: { cols: number; rows: number }) => callback(size)
+        ipcRenderer.on(channel, listener)
+        return () => ipcRenderer.removeListener(channel, listener)
+    },
     /** Main refilled this terminal's history (after the terminal daemon dropped output): attach again to draw it. */
     onTerminalRedraw: (id: string, callback: () => void): () => void => {
         const channel = `terminal-redraw-${id}`

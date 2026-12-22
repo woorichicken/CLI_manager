@@ -344,9 +344,15 @@ export class DaemonPty {
     }
 
     /** @internal The daemon says what it applied: confirmed, or asked once more when it is not what was asked. */
+    /** The daemon says the pty has this size and this client asked for none: the Mac that owns it resized it. */
+    onHostSize?: (cols: number, rows: number) => void
+
     appliedSize(cols: number, rows: number): void {
         const wanted = this.requestedSize
-        if (!wanted) return
+        if (!wanted) {
+            this.onHostSize?.(cols, rows)
+            return
+        }
         if (wanted.cols === cols && wanted.rows === rows) {
             this.requestedSize = null
             return

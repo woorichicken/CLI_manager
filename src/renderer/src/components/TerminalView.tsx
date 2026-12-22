@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { HostWaitingNotice } from './HostWaitingNotice'
+import { HostSizeNote } from './HostSizeNote'
 import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon, ITerminalDimensions } from '@xterm/addon-fit'
@@ -22,6 +23,7 @@ import {
 } from '../utils/terminalDebug'
 import { SessionStatus, HooksSettings } from '../../../shared/types'
 import { resizeKeepingBottom } from '../../../shared/terminalResize'
+import { fontToFitHostSize, type GridSize } from '../utils/hostSizedTerminal'
 import { watchStartupPrompts } from '../utils/startupPrompts'
 
 interface TerminalViewProps {
@@ -268,6 +270,17 @@ export function TerminalView({
         terminalCore?.viewport?._innerRefresh?.()
     }, [])
 
+    // Another Mac's own session (decision 0024, slice 3b): that Mac sizes the pty, so this view draws its grid and
+    // only the font follows the box. Null for every other session.
+    const hostSizeRef = useRef<GridSize | null>(null)
+    const [hostSizeNote, setHostSizeNote] = useState<(GridSize & { box: GridSize }) | null>(null)
+
+    const applyHostSize = useCallback((terminal: Terminal, host: GridSize) => {
+        if (terminal.cols === host.cols && terminal.rows === host.rows) return
+        resizeKeepingBottom(terminal, host.cols, host.rows)
+        requestAnimationFrame(() => forceViewportRefresh(terminal))
+    }, [forceViewportRefresh])
+
     const applyTerminalDimensions = useCallback((
         dimensions: ITerminalDimensions,
         options?: { focus?: boolean }
@@ -288,6 +301,16 @@ export function TerminalView({
         // after the session is shown (the mirror in main, sized like the pty,
         // never had it).
         if (!disablePtyResize && !visibleRef.current) {
+            return
+        }
+
+        const host = hostSizeRef.current
+        if (host) {
+            const font = fontToFitHostSize(host, dimensions, terminal.options.fontSize ?? fontSizeRef.current, fontSizeRef.current)
+            if (terminal.options.fontSize !== font) terminal.options.fontSize = font
+            applyHostSize(terminal, host)
+            setHostSizeNote({ ...host, box: { cols: dimensions.cols, rows: dimensions.rows } })
+            if (options?.focus) terminal.focus()
             return
         }
 
@@ -319,7 +342,7 @@ export function TerminalView({
             debugCountPtyResize(id)
             window.api.resizeTerminal(id, dimensions.cols, dimensions.rows)
         }
-    }, [disablePtyResize, forceViewportRefresh, id])
+    }, [applyHostSize, disablePtyResize, forceViewportRefresh, id])
 
     const getProposedDimensions = useCallback((): ITerminalDimensions | null => {
         const fitAddon = fitAddonRef.current
@@ -614,6 +637,12 @@ export function TerminalView({
         // into disposed xterm instances.
         let dataCleanup: (() => void) | null = null
         let redrawCleanup: (() => void) | null = null
+        const hostSizeCleanup = window.api.onTerminalHostSize(id, (size) => {
+            hostSizeRef.current = size
+            // At once, shown or hidden: the lines that follow are drawn for this size (rendering invariant 2).
+            applyHostSize(term, size)
+            requestResize({ immediate: true })
+        })
         // Between main's «draw again» and the new snapshot: what arrives is in that snapshot.
         let redrawing = false
         // Set by the effect cleanup; createTerminal can resolve after it.
@@ -655,7 +684,8 @@ export function TerminalView({
                 // Replay at the size it was taken at; the usual fit resizes afterwards. An empty history too (a program
                 // that printed nothing, a terminal just cleared): a hidden view taken over from the terminal daemon
                 // stays at its pty's size, not the new window's box (rendering invariant 2, second review ①).
-                const size = attach.snapshotSize
+                hostSizeRef.current = attach.hostSize ?? hostSizeRef.current
+                const size = attach.hostSize ?? attach.snapshotSize
                 if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
                     term.resize(size.cols, size.rows)
                 }
@@ -891,6 +921,7 @@ export function TerminalView({
             dataCleanup = null
             redrawCleanup?.()
             redrawCleanup = null
+            hostSizeCleanup()
             debugUnregisterTerminal(id)
             term.dispose()
             // A frame queued before the unmount (the show effect's double rAF → scrollToBottom) must not reach the
@@ -1114,6 +1145,7 @@ export function TerminalView({
         >
             <div className="w-full h-full" ref={terminalRef} />
             <HostWaitingNotice id={id} />
+            {hostSizeNote && <HostSizeNote host={hostSizeNote} box={hostSizeNote.box} />}
 
             {/* Context Menu - rendered via Portal to avoid transform issues */}
             {contextMenu.visible && createPortal(
