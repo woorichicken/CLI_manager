@@ -1046,7 +1046,7 @@ const hostCatalog = new HostCatalog({
         return { status: answer.status, body: answer.body }
     },
     ownRows: () => controlApiService.listCatalog(),
-    macName: () => os.hostname().replace(/\.local$/, ''),
+    macName: () => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, ''),
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),

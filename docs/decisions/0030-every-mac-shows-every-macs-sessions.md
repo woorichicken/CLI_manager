@@ -8,7 +8,7 @@ last-reviewed: 2026-12-22
 
 # 0030. Every Mac shows every Mac's sessions; a Mac it cannot reach is shown as of its last answer
 
-**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); slices 1–3 and the Board/Map mark of 4 built on `feat/host-catalog-1222` (2026-12-22), not released, not tried on a real pair.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
+**Status: proposed — planned with the person in a talk session on 2026-12-21 (standup note «기획 - 메인서버», v29); slices 1–3 and the Board/Map mark of 4 built on `feat/host-catalog-1222` (2026-12-22); slice 5 (merge by version, passed on) on `feat/host-catalog-upsert-1222` (2026-12-22); not released, not tried on a real pair.** Builds on [0024](0024-host-keeps-serving-what-runs-on-it.md) slice 3b and [0029](0029-host-session-metadata.md).
 
 ## Context
 
@@ -89,6 +89,11 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 - Review (2026-12-22): only sessions in the host's daemon are greyed and refused — an ssh + tmux session (0018) to the
   same Mac keeps its own connection marks; a bridge that answers and refuses (no daemon, too old, no app) means the host
   is there; a daemon not looked at yet gives no verdict; a verdict not renewed for three looks is dropped.
+- Slice 5 (see «Slice 5» in this record on main): `src/main/hostCatalogStore.ts` (the store: versions, «gone» marks,
+  `since`, the floor rule), `HostCatalog` exchanges through `POST /v1/host-catalog` and keeps `store.json` (slice 1's
+  per-host files are removed at start). A Mac known only through another shows under «OTHER MACS» with a note that
+  this Mac does not reach it itself. Removing a Remote host forgets that Mac here; it comes back only if another Mac
+  still passes it on. Load before/after: T802 (in-process) and T771's opt-in window count.
 
 ## Not known yet
 
