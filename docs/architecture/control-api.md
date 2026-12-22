@@ -783,17 +783,24 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
   and `promptRefused: { status: 409, code: "input_busy", message }`. The session stays open.
   Use `session.id` to send the prompt once the draft is clear.
 
-Closing has the same guard under its own switch: `DELETE /v1/sessions/:id?refuseDraft=1`, and MCP
-`close_session` unless `force: true`. A session whose agent left unsent text in its input box answers
-`409 input_busy` and nothing changes: no `handTo` copy, no Related move, the AI mark stays.
+When a guarded close detects unsent text, the session stays open. Its Related links and AI mark stay
+in place, and no links are copied to an heir.
 
-- The screen is read as flushed. A person typing while the close is under way refuses too, before the key
-  shows on the screen. A terminal's own reply at agent start can count as typing; calling again closes it.
-- Text counts only while an agent can hold it. A plain shell, an exited terminal, and a shell whose agent
-  ended (the shell in front, no child process) close whatever the screen shows. An agent stopped with
-  Ctrl+Z, a remote session and a process list that cannot be read stay guarded by the screen.
-- A session whose agent the app cannot name (no `cliToolName`, no agent in its start command) is not guarded.
-- An app older than this ignores `refuseDraft` on `DELETE`, and `force: false` on `close_session`: it closes.
+- REST `DELETE /v1/sessions/:id?refuseDraft=1` returns HTTP 409 with `error.code` set to `input_busy`.
+  Without the option, REST closes the session.
+- MCP `close_session` guards by default. A refusal returns HTTP 200 with `result.isError: true`
+  and text beginning with `input_busy:`. Use `force: true` only with permission to discard the draft.
+- The app flushes the terminal mirror before reading it. Direct input during the check also blocks
+  closing, even before it appears on screen. A terminal's startup reply can count as input.
+  Retry once the terminal is quiet and the input box is clear.
+- The app identifies the agent by `cliToolName`, `pendingAgent`, `remote.conversation.agent` or the
+  command (`remote.command` or `initialCommand`). Without an identified agent, or after terminal exit,
+  text left on screen does not block closing.
+- If the screen looks like a draft, the app ignores it only when a local shell has no children
+  (`pgrep` exits 1) and the following `ps` check finds the shell in front. A stopped agent (Ctrl+Z),
+  a remote terminal or a failed lookup keeps the draft protected. A background job can therefore
+  block closing even after the agent exits. A program can still start after the final process snapshot.
+- Older versions ignore both options and close the session.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
@@ -844,7 +851,7 @@ Closing has the same guard under its own switch: `DELETE /v1/sessions/:id?refuse
 | DELETE | `/v1/session-folders/:folder` | | `{ removed: true, releasedSessions }` — sessions stay open, only their membership goes |
 | POST | `/v1/sessions/:id/release` | | hands it to the user; clears the AI mark |
 | POST | `/v1/sessions/:id/close-owned-work` | `X-Caller-Session` | `{ ok: true }` for an idle, AI-controlled work session opened by this live caller, with no bot, question or memo. The server rechecks the input guard and rejects pending typing, release, direct terminal input or input from another or unknown caller. The check uses the live session record and available API input history. It also rejects a session whose host does not answer now — its connection dropped, or it is back but the current screen has not come yet — so a last screen that reads idle closes nothing, and no close is left waiting for the host. A mismatch returns 409 `unsafe_close`. The caller header helps prevent accidents and does not authenticate callers. Do not retry with DELETE. |
-| DELETE | `/v1/sessions/:id` | `?handTo=<session id>`, `?refuseDraft=1` | kills the pty and removes the session — any session, including the user's. `refuseDraft=1` (off by default; only `1` turns it on) → `409 input_busy` over an unsent draft, nothing closed (see above). `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time — but closing a reply thread does not make the heir one: it keeps its own conversation and its place in the lists; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
+| DELETE | `/v1/sessions/:id` | `?handTo=<session id>`, `?refuseDraft=1` | Removes the session, including a user's session, and kills its pty. For a session owned by another Mac, it only detaches here. `refuseDraft=1` (off by default; only `1` turns it on) → `409 input_busy` over an unsent draft, nothing closed (see above). `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time — but closing a reply thread does not make the heir one: it keeps its own conversation and its place in the lists; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. The draft check precedes `handTo` validation. If it passes, the same id gives `400` and an unknown id gives `404`. Both leave the session open. |
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
@@ -950,7 +957,7 @@ A terminal that does not take the prompt, or its Enter, answers the same way wit
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`), `plugin_install` (`folder` or `repo`), `plugin_restart` (`plugin_id`), `plugin_set_enabled` (`plugin_id`, `enabled`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`; refuses over an unsent draft with `input_busy` unless `force: true` — the default closed it before 2026-12-23, REST `DELETE` still does), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `bot_webhooks`, `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (optional `hand_to`, returns `result.isError: true` and `input_busy` for a draft unless `force: true`. Older versions and REST `DELETE` close by default), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `bot_webhooks`, `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers

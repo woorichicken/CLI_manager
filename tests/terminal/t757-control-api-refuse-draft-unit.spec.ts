@@ -153,6 +153,30 @@ for (const [name, foreground, child] of [
     })
 }
 
+test('T757 close protects a draft when pgrep fails', async ({ api }) => {
+    Object.assign(api.terminals, processes(null, false), {
+        hasChildProcess: async (_id: string, protectOnError = false) => protectOnError
+    })
+    api.show('claude', typedClaude)
+    expect(await api.close('/claude?refuseDraft=1&handTo=heir')).toMatchObject(busy)
+    expect(api.killed).toEqual([])
+})
+
+test('T757 close sees a shell exec during the child lookup', async ({ api }) => {
+    let foreground: string | null = null
+    Object.assign(api.terminals, {
+        foregroundProgram: async () => foreground,
+        hasChildProcess: async () => {
+            foreground = '4242'
+            api.show('claude', typedClaude)
+            return false
+        }
+    })
+    api.show('claude', [rule, 'Done 0 errors', rule, '$ '].join('\r\n'))
+    expect(await api.close('/claude?refuseDraft=1&handTo=heir')).toMatchObject(busy)
+    expect(api.killed).toEqual([])
+})
+
 test('T757 close refuses when a person types while the processes are read', async ({ api }) => {
     Object.assign(api.terminals, processes(null, false), {
         hasChildProcess: async () => {

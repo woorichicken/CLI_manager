@@ -1783,7 +1783,8 @@ export class ControlApiService {
     /** The agent ended and left its shell. An agent stopped with Ctrl+Z is still the shell's child, and «cannot tell» is not a yes. */
     private async onlyShellLeft(sessionId: string): Promise<boolean> {
         const { terminals } = this.deps
-        return terminals.hasTerminal(sessionId) && (await this.frontIsShell(sessionId)) === true && !(await terminals.hasChildProcess(sessionId))
+        return terminals.hasTerminal(sessionId) && !(await terminals.hasChildProcess(sessionId, true))
+            && (await this.frontIsShell(sessionId)) === true
     }
 
     private screenMovedOn(sessionId: string): boolean {
