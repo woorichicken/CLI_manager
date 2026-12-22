@@ -202,3 +202,50 @@ test('T757 a full repaint longer than the screen and an alternate screen round t
         now += quietMs
     }
 })
+
+test('T757 a shell repeating a line coloured by grep, which erases to the end of the row, stays busy', async () => {
+    const { mirror, api, output } = harness
+    const coloured = '\x1b[01;31m\x1b[Kstill\x1b[m\x1b[K building\r\n'
+    await output(coloured.repeat(size.rows))
+    const settled = mirror.screen('s')
+    for (let i = 0; i < 6; i++) {
+        now += PRINT_EVERY_MS
+        await output(coloured)
+        expect(mirror.screen('s')).toEqual(settled)
+        expect(api.getSession('s').state).toBe('busy')
+        now += PRINT_EVERY_MS - 1
+        expect(api.getSession('s').state).toBe('busy')
+    }
+})
+
+const panel = Array.from({ length: size.rows }, (_, row) => `panel ${String(row + 1).padStart(2, '0')}\r\n`).join('')
+const scrollingRepaints = [
+    { name: 'inside the alternate screen', before: '\x1b[?1049h', frame: '\x1b[H' + panel },
+    { name: 'over a full scrollback', before: 'old line\r\n'.repeat(2100), frame: '\x1b[H' + panel },
+    { name: 'after erasing from home', before: '', frame: '\x1b[H\x1b[J' + panel },
+    { name: 'after moving the cursor up', before: panel, frame: `\x1b[${size.rows - 1}A` + panel }
+]
+for (const { name, before, frame } of scrollingRepaints) {
+    test(`T757 a repaint whose last line break scrolls stays idle and lets /wait return: ${name}`, async () => {
+        const { mirror, api, output } = harness
+        await output(before)
+        await output(frame)
+        const original = mirror.screen('s')
+        now += quietMs
+        for (let i = 0; i < 6; i++) {
+            await output(frame)
+            expect(mirror.screen('s')).toEqual(original)
+            expect(api.getSession('s').state).toBe('idle')
+            now += PRINT_EVERY_MS
+        }
+        const ahead = now - realNow()
+        const clock = setInterval(() => { now = realNow() + ahead }, 5)
+        const painter = setInterval(() => { void output(frame) }, 100)
+        try {
+            expect((await api.waitForIdle('s', { quietMs: 400, timeoutMs: 1500 })).timedOut).toBe(false)
+        } finally {
+            clearInterval(painter)
+            clearInterval(clock)
+        }
+    })
+}
