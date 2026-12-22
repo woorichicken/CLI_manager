@@ -2,7 +2,7 @@ import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName,
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
-import type { BotWebhook } from '../shared/botWebhooks'
+import type { BotWebhook, BotWebhookList } from '../shared/botWebhooks'
 import type { HostSessionsHost } from './HostSessions'
 import { RemoteApiError } from './RemoteControlApi'
 
@@ -114,8 +114,8 @@ const RUN_TRIGGERS = new Set(['scheduled', 'caught-up', 'manual'])
 export type RemoteCronAction = 'run' | 'pause' | 'resume'
 const CRON_ACTIONS: ReadonlySet<string> = new Set<RemoteCronAction>(['run', 'pause', 'resume'])
 
-function whole(value: unknown): number {
-    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0
+function isLimit(value: unknown): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
 function shortText(value: unknown, max = TEXT_FIELD_MAX): string | undefined {
@@ -229,23 +229,25 @@ const WEBHOOK_NAME = /^[\p{L}\p{N} _.-]{1,48}$/u
 export const REMOTE_BOT_WEBHOOKS_MAX = 64
 
 /** Another Mac's `GET /v1/bots/:name/webhooks`: only its public fields, each checked again here. Null: not that answer. */
-export function parseRemoteBotWebhooks(body: unknown, name: string): BotWebhook[] | null {
-    const raw = body && typeof body === 'object' ? (body as { hooks?: unknown }).hooks : undefined
-    if (!Array.isArray(raw)) return null
-    const hooks: BotWebhook[] = []
-    for (const entry of raw) {
-        if (hooks.length >= REMOTE_BOT_WEBHOOKS_MAX) break
+export function parseRemoteBotWebhooks(body: unknown, name: string): BotWebhookList | null {
+    const answer = body && typeof body === 'object' ? body as { hooks?: unknown; enabled?: unknown; listening?: unknown; error?: unknown } : null
+    if (!answer || !Array.isArray(answer.hooks)) return null
+    const hooks = new Map<string, BotWebhook>()
+    for (const entry of answer.hooks) {
+        if (hooks.size >= REMOTE_BOT_WEBHOOKS_MAX) break
         if (!entry || typeof entry !== 'object') continue
         const hook = entry as Record<string, unknown>
-        if (hook.bot !== name || typeof hook.id !== 'string' || !WEBHOOK_ID.test(hook.id)) continue
+        if (hook.bot !== name || typeof hook.id !== 'string' || !WEBHOOK_ID.test(hook.id) || hooks.has(hook.id)) continue
         if (typeof hook.name !== 'string' || !WEBHOOK_NAME.test(hook.name)) continue
         if (hook.auth !== 'github' && hook.auth !== 'header') continue
-        hooks.push({
-            id: hook.id, name: hook.name, bot: name, auth: hook.auth, maxBytes: whole(hook.maxBytes), perMinute: whole(hook.perMinute),
+        if (!isLimit(hook.maxBytes) || !isLimit(hook.perMinute)) continue
+        hooks.set(hook.id, {
+            id: hook.id, name: hook.name, bot: name, auth: hook.auth, maxBytes: hook.maxBytes, perMinute: hook.perMinute,
             ...(hook.unavailable === true ? { unavailable: true } : {})
         })
     }
-    return hooks
+    const error = shortText(answer.error, 300)
+    return { enabled: answer.enabled === true, listening: answer.listening === true, ...(error ? { error } : {}), hooks: [...hooks.values()] }
 }
 
 const API_OFF = 'This Mac\'s Control API is off (Settings › Agents): bots on other Macs are not read.'

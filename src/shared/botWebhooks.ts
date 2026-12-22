@@ -17,6 +17,9 @@ export interface BotWebhookState {
     bots: string[]
 }
 
+/** One bot's webhooks, with whether they can arrive at all — `GET /v1/bots/:name/webhooks`. */
+export type BotWebhookList = Pick<BotWebhookState, 'enabled' | 'listening' | 'error' | 'hooks'>
+
 export type BotWebhookChange =
     | { action: 'configure'; enabled: boolean; port: number }
     | { action: 'create'; name: string; bot: string; auth: BotWebhook['auth'] }

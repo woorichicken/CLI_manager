@@ -197,6 +197,7 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await expect(detail.getByTestId('bot-webhook-url')).toHaveCount(0)
         await expect(detail.locator('[data-bot-webhooks-settings]')).toHaveCount(0)
         await expect(detail.locator('[data-bot-section="webhooks"]')).toContainText('Made and changed on Mini')
+        await expect(detail.locator('[data-bot-webhooks-receiver]')).toHaveText('Webhooks are off on Mini — nothing is received until they are turned on.')
         await expect(page.locator('[data-bots-page-host="h-mini"] [data-bots-page-row="h-mini/event"]')).toHaveAttribute('aria-current', 'true')
         await shot(mac, 'bots-screen-remote', async (p) => { await expect(p.locator('[data-bot-detail="h-mini/event"] [data-bot-text="memory"]')).toBeVisible() })
 

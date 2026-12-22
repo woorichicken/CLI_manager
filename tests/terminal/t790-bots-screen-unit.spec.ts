@@ -149,13 +149,13 @@ test.describe('T790 bot screen (unit)', () => {
         const details = { name: 'event', home: '/h/event', command: 'claude', commandFromConfig: false, soul: { text: 's', truncated: false }, memory: { text: 'm', truncated: false } }
         const hook = { id: 'a'.repeat(32), name: 'Release notes', bot: 'event', auth: 'github' as const, maxBytes: 262144, perMinute: 10 }
         const crons = { crons: [{ id: 'c1', name: 'Morning', enabled: true, schedule: '0 8 * * *', mode: 'bot', bot: 'event', prompt: 'go', nextRunAt: 1, createdBy: 'app', lastRun: null }], runs: [] }
-        const { remote, calls } = remoteWith(async (_method, route) => (route === '/v1/crons' ? json(200, crons) : route.endsWith('/webhooks') ? json(200, { hooks: [hook] }) : json(200, { bot, details })))
+        const { remote, calls } = remoteWith(async (_method, route) => (route === '/v1/crons' ? json(200, crons) : route.endsWith('/webhooks') ? json(200, { enabled: true, listening: true, hooks: [hook] }) : json(200, { bot, details })))
         const read = await remote.details('h-mini', 'event')
         expect(calls.sort()).toEqual(['macmini-june GET /v1/bots/event', 'macmini-june GET /v1/bots/event/webhooks', 'macmini-june GET /v1/crons'])
         expect(read.memory?.lines).toBe(3)
         expect(read.details?.memory?.text).toBe('m')
         expect(read.crons?.map((cron) => cron.id)).toEqual(['c1'])
-        expect(read.webhooks).toEqual([hook])
+        expect(read.webhooks).toEqual({ enabled: true, listening: true, hooks: [hook] })
         expect(read.problems).toEqual({})
         expect(read.readAt).toBe(42)
 
@@ -187,18 +187,22 @@ test.describe('T790 bot screen (unit)', () => {
         const id = (n: number): string => n.toString(16).padStart(32, '0')
         const good = { id: id(1), name: '배포 알림', bot: 'event', auth: 'header', maxBytes: 262144, perMinute: 10 }
         expect(parseRemoteBotWebhooks({
+            enabled: true, listening: false, error: 'Port 47823 is in use.', port: 47823, bots: ['event'],
             hooks: [
                 { ...good, secret: 'never shown', home: '/Users/x/bots/event' },
-                { ...good, id: id(2), unavailable: true, maxBytes: 'big', perMinute: -1 },
+                { ...good, id: id(2), unavailable: true },
+                { ...good, id: id(2), name: 'Twice' },
+                { ...good, id: id(6), maxBytes: 'big' },
+                { ...good, id: id(7), perMinute: -1 },
                 { ...good, id: id(3), bot: 'other' },
                 { ...good, id: '../x' },
                 { ...good, id: id(4), name: '<b>x</b>' },
                 { ...good, id: id(5), auth: 'none' },
                 null
             ]
-        }, 'event')).toEqual([good, { ...good, id: id(2), unavailable: true, maxBytes: 0, perMinute: 0 }])
+        }, 'event')).toEqual({ enabled: true, listening: false, error: 'Port 47823 is in use.', hooks: [good, { ...good, id: id(2), unavailable: true }] })
         const many = Array.from({ length: REMOTE_BOT_WEBHOOKS_MAX + 3 }, (_, n) => ({ ...good, id: id(n) }))
-        expect(parseRemoteBotWebhooks({ hooks: many }, 'event')).toHaveLength(REMOTE_BOT_WEBHOOKS_MAX)
+        expect(parseRemoteBotWebhooks({ hooks: many }, 'event')?.hooks).toHaveLength(REMOTE_BOT_WEBHOOKS_MAX)
         expect(parseRemoteBotWebhooks({ hooks: 'nope' }, 'event')).toBeNull()
     })
 

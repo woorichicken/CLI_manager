@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Bot, FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2 } from 'lucide-react'
 import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, type BotDetails, type BotSaveResult, type BotTextName } from '../../../../shared/bots'
-import type { BotWebhook } from '../../../../shared/botWebhooks'
+import type { BotWebhookList } from '../../../../shared/botWebhooks'
 import type { BotMemoryView } from '../../../../shared/botMemoryTidy'
 import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
 import type { RemoteConnectionState } from '../../../../shared/remoteSession'
@@ -14,7 +14,7 @@ import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
 import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
 import { BotTextEditor } from './BotTextEditor'
-import { BotWebhookSection, type BotWebhookReceiver } from './BotWebhookSection'
+import { BotWebhookSection } from './BotWebhookSection'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
 export interface BotScreenBot {
@@ -35,10 +35,10 @@ export interface BotScreenBot {
     cronsProblem: string | null
     items: BotItemView[] | null
     itemsProblem: string | null
-    webhooks: BotWebhook[] | null
+    webhooks: BotWebhookList | null
     webhooksProblem: string | null
-    /** This Mac's receiver — absent for another Mac's bot. */
-    webhookReceiver?: BotWebhookReceiver
+    /** This Mac's receiver port — another Mac does not tell its own. */
+    webhookPort?: number
 }
 
 export interface BotScreenActions {
@@ -287,9 +287,9 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
 
             <BotWebhookSection
                 bot={bot.name}
-                hooks={bot.webhooks}
+                webhooks={bot.webhooks}
                 problem={bot.webhooksProblem}
-                receiver={bot.webhookReceiver}
+                port={bot.webhookPort}
                 hostName={bot.host?.hostName}
             />
         </div>

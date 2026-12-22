@@ -71,7 +71,7 @@ import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cl
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
-import type { BotWebhook, BotWebhookState } from '../shared/botWebhooks'
+import type { BotWebhookList, BotWebhookState } from '../shared/botWebhooks'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -1924,9 +1924,10 @@ export class ControlApiService {
         return this.webhooks().view()
     }
 
-    listBotWebhooks(bot: string): { hooks: BotWebhook[] } {
+    listBotWebhooks(bot: string): BotWebhookList {
         if (!isBotName(bot)) throw new ControlApiError(400, 'bad_name', 'Expected a bot name.')
-        return { hooks: this.botWebhooks().hooks.filter(h => h.bot === bot) }
+        const { enabled, listening, error, hooks } = this.botWebhooks()
+        return { enabled, listening, ...(error ? { error } : {}), hooks: hooks.filter(h => h.bot === bot) }
     }
 
     async changeBotWebhooks(input: Record<string, unknown>): Promise<BotWebhookState> {

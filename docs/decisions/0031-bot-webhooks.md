@@ -65,8 +65,12 @@ A prompt already typed cannot be recalled.
 - Roll back by stopping any manual forwarding, switching off the receiver and removing hooks in
   Settings. Reverting the code leaves the private directory on disk. After shutdown its owner can
   remove that directory if the secrets and bodies are no longer needed. No user config migration.
+- The listener holds at most 32 connections. Once forwarded to the internet, stalled senders without a key
+  can fill them and hold real deliveries out for a while.
 
-## Decisions for the owner
+## Decisions by the owner
+
+Both taken as recommended (2026-12-22): one bot chosen per hook, and this Mac only unless a person runs a tunnel.
 
 1. Which bots are eligible by default? Recommend no grants until an existing local bot is selected
    for a specific hook. An explicit per-bot allowlist would add a second approval step.

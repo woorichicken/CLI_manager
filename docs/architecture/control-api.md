@@ -449,8 +449,9 @@ A generic settings patch for that key returns `400 other_route`. See [the decisi
   the requested settings saved with `listening: false` and a reason. Check this before forwarding.
   `bots` lists local names. Each hook has `{ id, name, bot, auth, maxBytes, perMinute, unavailable? }`.
   A missing or changed home sets `unavailable: true`.
-- `GET /v1/bots/:name/webhooks` returns `{ hooks }` filtered by exact bot name. A valid name without
-  hooks gives an empty array.
+- `GET /v1/bots/:name/webhooks` returns `{ enabled, listening, error?, hooks }`, the hooks filtered by exact
+  bot name. A valid name without hooks gives an empty array; with `error` the hooks could not be read or
+  received, so empty does not mean none. The port is not in this answer.
 - `POST /v1/webhooks` returns the same state as GET. The body must match one row below. The API
   never accepts or returns a secret. Generate one for the sender via Rotate secret in Settings › Bots.
 - MCP `bot_webhooks` reads with no arguments, lists with `{ bot }`, and changes with the same action objects.

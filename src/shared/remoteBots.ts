@@ -1,4 +1,4 @@
-import type { BotWebhook } from './botWebhooks'
+import type { BotWebhookList } from './botWebhooks'
 import type { BotDetails } from './bots'
 import type { BotMemoryView } from './botMemoryTidy'
 
@@ -59,7 +59,7 @@ export interface RemoteBotDetails {
     details: BotDetails | null
     crons: BotCronView[] | null
     /** The webhooks of that Mac that wake it: names and limits, never a secret or that Mac's port. */
-    webhooks: BotWebhook[] | null
+    webhooks: BotWebhookList | null
     problems: { memory?: string; details?: string; crons?: string; webhooks?: string }
     readAt: number
 }

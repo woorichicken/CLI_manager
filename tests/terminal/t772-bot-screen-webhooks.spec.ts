@@ -12,8 +12,10 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult 
  *
  * Hooks made over the API while the receiver is off → scout shows its own only, «off», a path and no address; watcher
  * none. The receiver on → the address, and it answers there (401 without a key). Another hook → its row; deleted → gone.
- * A bot folder replaced → «missing or has changed», no address. Manage… → Settings on Bots; one made there is on the
+ * A bot folder replaced → after Refresh «missing or has changed», no address. Manage… → Settings on Bots; one made there is on the
  * screen, its secret is not.
+ *
+ * A settings file that cannot be read → the screen says so, not «No webhook wakes scout».
  *
  * Fails on the build before the section was wired: it always says «No webhook wakes scout».
  * T772_SHOTS=<folder> saves <screen>-<width>.png at 1280 and 900.
@@ -85,7 +87,7 @@ test('T772 the bot screen shows the webhooks that wake the bot, and follows a ch
         await expect(scout.locator('[data-bot-webhook]')).toHaveCount(1)
         await expect(scout.locator('[data-bot-webhook-name]')).toHaveText('Release notes')
         await expect(scout.locator(`[data-bot-webhook="${release.id}"]`)).toContainText('X-Hub-Signature-256 · 256 KiB · 10 requests/min')
-        await expect(scout.locator('[data-bot-webhooks-receiver]')).toHaveText('Webhooks are off — nothing is received until they are turned on.')
+        await expect(scout.locator('[data-bot-webhooks-receiver]')).toHaveText('Webhooks are off on this Mac — nothing is received until they are turned on.')
         await expect(scout.getByTestId('bot-webhook-url')).toHaveCount(0)
         await expect(scout).toContainText(`/hooks/${release.id}`)
         await shot(ctx, 'bot-webhooks-off')
@@ -114,8 +116,8 @@ test('T772 the bot screen shows the webhooks that wake the bot, and follows a ch
         fs.rmSync(keeperHome, { recursive: true })
         fs.renameSync(`${keeperHome}-copy`, keeperHome)
         await pick('keeper')
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         const keeper = section('keeper')
+        await page.locator('[data-bot-detail="keeper"] [data-bot-refresh]').click()
         await expect(keeper.locator(`[data-bot-webhook="${mail.id}"] [data-bot-webhook-unavailable]`)).toContainText('missing or has changed')
         await expect(keeper.getByTestId('bot-webhook-url')).toHaveCount(0)
 
@@ -133,6 +135,31 @@ test('T772 the bot screen shows the webhooks that wake the bot, and follows a ch
         await expect(scout.locator('[data-bot-webhook-name]')).toHaveText(['Release notes', 'Made here'])
         expect((await page.locator('body').textContent())?.includes(secret)).toBe(false)
         expect(ctx.pageErrors).toEqual([])
+    } finally {
+        if (ctx) await closeApp(ctx)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('T772 a webhook settings file that cannot be read is said, not shown as no webhooks', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clim-t772-bad-')))
+    let ctx: LaunchResult | undefined
+    try {
+        const home = path.join(root, 'manager')
+        const bot = path.join(home, 'bots', 'scout')
+        fs.mkdirSync(bot, { recursive: true })
+        fs.writeFileSync(path.join(bot, 'SOUL.md'), '# scout\n')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T772WS', path: root, sessions: [] }], {
+            settings: { keepSessionsAcrossRestarts: false },
+            env: { HOME: root, CLIMANAGER_HOME: home, CLIMANAGER_TEST_PTY_DAEMON: '0' },
+            userDataFiles: { 'bot-webhooks/settings.json': '{ not json' }
+        })
+        const { page } = ctx
+        await page.locator('[data-sidebar-bot="scout"] [data-sidebar-bot-row]').click({ button: 'right' })
+        await page.locator('[data-sidebar-bot-menu="scout"] [data-sidebar-bot-settings]').click()
+        const scout = page.locator('[data-bot-detail="scout"] [data-bot-section="webhooks"]')
+        await expect(scout.locator('[data-bot-webhooks-receiver="off"]')).toContainText('Cannot read webhook settings.')
+        await expect(scout.locator('[data-bot-webhooks-empty]')).toHaveCount(0)
     } finally {
         if (ctx) await closeApp(ctx)
         fs.rmSync(root, { recursive: true, force: true })

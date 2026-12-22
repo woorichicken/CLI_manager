@@ -49,7 +49,14 @@ export function useLocalCrons(active: boolean): CronView[] | null {
     return crons
 }
 
-/** This Mac's webhooks while the screen is in front: read as it comes to the front, on focus, and on every change. */
+const webhookListeners = new Set<() => void>()
+
+/** Read this Mac's webhooks again now — a replaced bot folder sends no change. */
+function reloadLocalWebhooks(): void {
+    for (const listener of webhookListeners) listener()
+}
+
+/** This Mac's webhooks while the screen is in front: read as it comes to the front, on every change, and with the bot (Refresh, window focus). */
 function useLocalWebhooks(active: boolean): { state: BotWebhookState | null; problem: string | null } {
     const [read, setRead] = useState<{ state: BotWebhookState | null; problem: string | null }>({ state: null, problem: null })
     useEffect(() => {
@@ -62,12 +69,12 @@ function useLocalWebhooks(active: boolean): { state: BotWebhookState | null; pro
                 .catch(() => { if (asked === latest) setRead({ state: null, problem: 'Could not read the webhooks.' }) })
         }
         refresh()
+        webhookListeners.add(refresh)
         const off = window.api.onBotWebhooksChanged(refresh)
-        window.addEventListener('focus', refresh)
         return () => {
             latest = -1
+            webhookListeners.delete(refresh)
             off()
-            window.removeEventListener('focus', refresh)
         }
     }, [active])
     return read
@@ -112,6 +119,7 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             return
         }
         reloadBots()
+        reloadLocalWebhooks()
         await window.api.botDetails(target.name).then((answer) => {
             if (keyRef.current !== asked) return
             setLocalDetails(answer.ok ? { name: target.name, details: answer.details, problem: null } : { name: target.name, details: null, problem: answer.message })
@@ -169,9 +177,9 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             cronsProblem: null,
             items: botItemsOf(checklists, target.name),
             itemsProblem: null,
-            webhooks: webhooks.state?.hooks.filter((hook) => hook.bot === target.name) ?? null,
+            webhooks: webhooks.state && { ...webhooks.state, hooks: webhooks.state.hooks.filter((hook) => hook.bot === target.name) },
             webhooksProblem: webhooks.problem,
-            ...(webhooks.state ? { webhookReceiver: webhooks.state } : {})
+            webhookPort: webhooks.state?.port
         }
     }, [target, key, hosts, remoteDetails, remoteItems.list, bots, localDetails, crons, checklists, webhooks])
 
