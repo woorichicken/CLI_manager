@@ -164,8 +164,12 @@ export class ControlApiError extends Error {
 }
 
 function disconnected(details?: { written: boolean }): ControlApiError {
-    const typed = details?.written ? ' Part of this input was already typed; read the screen before sending again.' : ''
-    return new ControlApiError(409, 'disconnected', `The session is no longer AI controlled.${typed}`, details)
+    return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)
+}
+
+function stoppedByRelease(written: boolean): ControlApiError {
+    const typed = written ? ' Part of it was already typed; read the screen before sending again.' : ''
+    return new ControlApiError(409, 'disconnected', `The session was released or closed after this input was received, so the input stopped.${typed}`, { written })
 }
 
 export interface ApiFolderRef {
@@ -424,8 +428,8 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** When promptGuard or refuseDraft blocks the first prompt, the session stays open. */
-    promptRefused?: { status: number; code: string; message: string }
+    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft, a release (`written`: part of it was typed) without. The session stays open. */
+    promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
 export interface SendInputInput {
@@ -441,6 +445,8 @@ export interface SendInputInput {
     requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    /** Internal (a new session's first message): the control generation it belongs to — the one on receipt when absent. */
+    generation?: number
     /**
      * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
      * session still owes it (TerminalSession.botPreamble) the preamble goes in front and the mark is taken; a refusal
@@ -686,10 +692,19 @@ export interface ControlApiStore {
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
-    /** The input received for a session is typed only while its pass stands: a release, a close and a removal take it away. */
-    private readonly inputPasses = new Map<string, symbol>()
+    /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
+    private readonly controlGenerations = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
+
+    private controlGeneration(sessionId: string): number {
+        return this.controlGenerations.get(sessionId) ?? 0
+    }
+
+    /** A release, a close and a removal: input received before it is not typed any more. */
+    private endControlGeneration(sessionId: string): void {
+        this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
+    }
 
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
@@ -1192,6 +1207,7 @@ export class ControlApiService {
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
 
+        const generation = this.controlGeneration(session.id)
         this.emit({
             type: 'opened',
             workspaceId: workspace.id,
@@ -1243,15 +1259,16 @@ export class ControlApiService {
                 let refused: string | undefined
                 try {
                     submitted = await this.typeAndSubmit(session.id, {
-                        text: input.prompt, submit: true, caller,
+                        text: input.prompt, submit: true, generation, caller,
                         refuseDraft: input.refuseDraft,
                         ...input.promptGuard,
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(input.promptGuard || input.refuseDraft) || !(error instanceof ControlApiError)) throw error
+                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected')) throw error
                     refused = `${error.code}: ${error.message}`
-                    result.promptRefused = { status: error.status, code: error.code, message: error.message }
+                    const written = error.details?.written
+                    result.promptRefused = { status: error.status, code: error.code, message: error.message, ...(typeof written === 'boolean' ? { written } : {}) }
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
@@ -1290,6 +1307,7 @@ export class ControlApiService {
         const target = workspaces.find((w) => w.id === workspace.id)!
         target.sessions = [...(target.sessions ?? []), session]
         this.deps.store.set('workspaces', workspaces)
+        const generation = this.controlGeneration(session.id)
         this.emit({ type: 'opened', workspaceId: workspace.id, sessionId: session.id, session, focus: false })
         this.deps.relations.recordOpened(input.parentId, session.id, Date.now(), input.anchor)
         input.onOpened?.(session.id)
@@ -1311,7 +1329,7 @@ export class ControlApiService {
         }
         try {
             const typedAt = Date.now()
-            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
+            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
             if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
         } catch (error) {
@@ -1399,9 +1417,8 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
-        const pass = this.inputPasses.get(sessionId) ?? Symbol(sessionId)
-        this.inputPasses.set(sessionId, pass)
-        const released = (): boolean => this.inputPasses.get(sessionId) !== pass
+        const generation = input.generation ?? this.controlGeneration(sessionId)
+        const released = (): boolean => this.controlGeneration(sessionId) !== generation
         return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent))
     }
 
@@ -1418,7 +1435,7 @@ export class ControlApiService {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
             if (released()) {
                 this.requireSession(sessionId)
-                throw disconnected({ written })
+                throw stoppedByRelease(written)
             }
         }
         this.requireSession(sessionId)
@@ -2159,7 +2176,7 @@ export class ControlApiService {
             this.requireSession(handTo)
         }
         const handedOver = handTo !== undefined ? this.deps.relations.inherit(sessionId, handTo) : 0
-        this.inputPasses.delete(sessionId)
+        this.endControlGeneration(sessionId)
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
@@ -2920,12 +2937,12 @@ export class ControlApiService {
     }
 
     clearAiControl(sessionId: string): boolean {
+        this.endControlGeneration(sessionId)
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions?.find((s) => s.id === sessionId)
             if (!session?.aiControl) continue
             this.noteWorkInput(sessionId)
-            this.inputPasses.delete(sessionId)
             delete session.aiControl
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
@@ -2935,7 +2952,7 @@ export class ControlApiService {
     }
 
     forgetSession(sessionId: string): void {
-        this.inputPasses.delete(sessionId)
+        this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)

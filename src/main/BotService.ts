@@ -56,7 +56,7 @@ export interface BotOpened {
     promptSent: boolean
     note?: string
     /** The guard refused the first message (input_busy, superseded): the wake answers with this refusal. */
-    promptRefused?: { status: number; code: string; message: string }
+    promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
 export interface BotServiceDeps {
@@ -475,8 +475,8 @@ export class BotService {
         }
         const { opened, resumed } = started
         if (opened.promptRefused) {
-            const { status, code, message } = opened.promptRefused
-            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`)
+            const { status, code, message, written } = opened.promptRefused
+            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`, written === undefined ? undefined : { written })
         }
         return {
             status: resumed ? 'resumed' : 'opened',

@@ -726,7 +726,7 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 | POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it, with or without the option — see [Input and release](#input-and-release). |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
@@ -768,7 +768,8 @@ The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `li
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
 `screenPartial`, `orchestrator` (deprecated) and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
 
-Status codes that carry meaning: `409 disconnected` (the session was released during a wait),
+Status codes that carry meaning: `409 disconnected` (the session was released during a wait, or after the input was
+received and before it was sent — see [Input and release](#input-and-release)),
 `404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,
 `403 not_ai_registered` / `409 has_sessions` (unregistering a workspace).
 
@@ -790,10 +791,12 @@ Status codes that carry meaning: `409 disconnected` (the session was released du
 
 ### Input and release
 
-A release stops every input to that session received before it, whether it is being typed or waiting its turn, and
-whether or not it passed `controlledOnly` (a Chat message takes the same turn and stops too): nothing more is written, automatic Enter and its retries included, and the
-call returns 409 `disconnected`. Another call that puts the AI mark back does not revive it. The body carries
-`written`: `false` when nothing was typed, `true` when part of the input was.
+A release stops every input to that session received before it and not yet sent, whether it is being typed or waiting its
+turn, whether or not it passed `controlledOnly` (a Chat message takes the same turn and stops too), and whether or not
+the session carried the AI mark: nothing more is written, automatic Enter and its retries included. The call returns 409
+`disconnected`, saying that the session was released after the input was received — another call may have put the AI mark
+back since, which does not revive the input. The body carries `written`: `false` when nothing was typed, `true` when
+part of the input was. A prompt that had already left the input box when the release came is sent: that call succeeds.
 
 Closing or removing the session stops them the same way, so nothing reaches a session opened later under the same id
 (sessions shown from another Mac keep theirs). The call then returns 409 `disconnected` when such a session is there,
@@ -818,6 +821,10 @@ when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
 `prompt` is sent only when the start command is running (the shell has a child process), the
 screen has then been quiet for 2s, and no question is showing. Otherwise `promptSent: false` and
 `note` says why — typically Claude Code asking whether to trust a new folder.
+
+A release after the session opened, while the program starts or while the prompt is typed, stops the prompt too. The call
+still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
+`{ status: 409, code: "disconnected", message, written }`.
 
 ## MCP
 
@@ -864,8 +871,8 @@ curl -s "${H[@]}" -d '{"done":true}' "$URL/v1/checklists/v1.24%20release/items/1
 닫힐 때 등록도 같이 사라진다.
 
 에이전트가 쓸 때는 **HTTP 상태 코드로 분기**한다: `409 awaiting_input` 은 화면에 질문이
-있다는 뜻이므로 텍스트 대신 `keys` 로 답하고, `409 disconnected` 는 기다리는 도중 세션이
-release 됐다는 뜻이므로 사용자가 다시 시키기 전에는 그 세션 사용을 멈춘다. `wait` 의 `timedOut: true` 는 실패가 아니라
+있다는 뜻이므로 텍스트 대신 `keys` 로 답하고, `409 disconnected` 는 기다리는 도중, 또는
+입력을 접수한 뒤 다 보내기 전에 세션이 release 됐다는 뜻이므로 사용자가 다시 시키기 전에는 그 세션 사용을 멈춘다. `wait` 의 `timedOut: true` 는 실패가 아니라
 "아직 실행 중"이다.
 
 ## 요청 하나가 도는 길
