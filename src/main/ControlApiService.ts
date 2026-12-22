@@ -705,12 +705,12 @@ export class ControlApiService {
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
 
-    private controlGeneration(sessionId: string): number {
+    controlGeneration(sessionId: string): number {
         return this.controlGenerations.get(sessionId) ?? 0
     }
 
     /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
-    private endControlGeneration(sessionId: string): void {
+    endControlGeneration(sessionId: string): void {
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
@@ -1425,15 +1425,23 @@ export class ControlApiService {
         )
     }
 
-    /** `pty`: the terminal the prompt is for (TerminalManager.attachedPty when it was asked) — it goes into no other. */
-    async typeIntoLoop(terminalId: string, text: string, agent?: string, pty: unknown = this.deps.terminals.attachedPty(terminalId)): Promise<LoopTypeResult> {
-        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent))
+    /** Autocron captures both before it queues the run. Restarting a loop can keep its PTY. */
+    async typeIntoLoop(
+        terminalId: string, text: string, agent?: string,
+        pty: unknown = this.deps.terminals.attachedPty(terminalId), generation?: number
+    ): Promise<LoopTypeResult> {
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent, generation))
     }
 
-    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string): Promise<LoopTypeResult> {
-        const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
-        const write = (data: string): boolean => running() && this.deps.terminals.attachedPty(terminalId) === pty && this.write(terminalId, data, data === '\r')
-        if (!running()) return 'gone'
+    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string, generation?: number): Promise<LoopTypeResult> {
+        const stopped = (): 'gone' | 'released' | null => {
+            const { terminals, mirror } = this.deps
+            if (!terminals.hasTerminal(terminalId) || mirror.hasExited(terminalId) || terminals.attachedPty(terminalId) !== pty) return 'gone'
+            return generation !== undefined && this.controlGeneration(terminalId) !== generation ? 'released' : null
+        }
+        const write = (data: string): boolean => !stopped() && this.write(terminalId, data, data === '\r')
+        const before = stopped()
+        if (before) return before
         await this.deps.mirror.flush(terminalId)
         const box = this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
@@ -1442,10 +1450,14 @@ export class ControlApiService {
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
         const typedAt = Date.now()
-        if (!write(line)) return 'gone'
+        if (!write(line)) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
-        if (!write('\r')) return 'gone'
-        if (!(await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop))) return 'stuck'
+        if (!write('\r')) return stopped() ?? 'gone'
+        const submitted = await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop)
+        // A new or closed terminal also has an empty box. That does not confirm the old prompt.
+        const after = stopped()
+        if (!submitted && after !== 'released') return 'stuck'
+        if (after) return after
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
