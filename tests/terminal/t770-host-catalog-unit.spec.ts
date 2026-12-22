@@ -11,7 +11,7 @@ import {
     readHostCatalogRows,
     type HostCatalogState
 } from '../../src/shared/hostCatalog'
-import { HostCatalog, HOST_CATALOG_PATH } from '../../src/main/HostCatalog'
+import { HostCatalog, HOST_CATALOG_EXCHANGE_PATH, type HostCatalogRequest } from '../../src/main/HostCatalog'
 import { HostSessions, type HostSessionsHost } from '../../src/main/HostSessions'
 import type { PtyDaemonTerminalInfo } from '../../src/main/ptyDaemon/protocol'
 
@@ -105,26 +105,49 @@ test.describe('T770 host catalog rows', () => {
     })
 })
 
+/** The host as a Mac on this build: its own HostCatalog answers the exchange; GET (the slice 1 path) is a 404. */
+function hostMac(rows: () => Record<string, unknown>[], now: () => number) {
+    const host = new HostCatalog({
+        dir: path.join(tempDir(), 'host-side'),
+        hosts: () => [],
+        call: async () => ({ status: 404, body: Buffer.from('{}') }),
+        visible: () => false,
+        sessionsHere: () => [],
+        ownRows: () => readHostCatalogRows(rows()),
+        macName: () => 'mini',
+        dismissed: () => [],
+        onChange: () => {},
+        now,
+        newMacId: () => 'mac-mini-0001'
+    })
+    return {
+        host,
+        answer: async (request: HostCatalogRequest) => request.method === 'POST'
+            ? { status: 200, body: Buffer.from(JSON.stringify(host.answer(JSON.parse(request.body!.toString('utf8'))))) }
+            : { status: 404, body: Buffer.from('{}') }
+    }
+}
+
 test.describe('T770 HostCatalog', () => {
     function make(options: { dir?: string; visible?: boolean; here?: Array<string | { id: string; remote: { host: string; via?: string } }>; hosts?: HostSessionsHost[] } = {}) {
         const dir = options.dir ?? path.join(tempDir(), 'host-catalog')
         const calls: string[] = []
-        let answer: () => Promise<{ status: number; body: Buffer }> = async () => ({
-            status: 200,
-            body: Buffer.from(JSON.stringify([catalogRow('a1'), catalogRow('a2', { lastLine: `key ${KEY}` })]))
-        })
-        const sent: HostCatalogState[] = []
         let now = 1_000_000
+        const mini = hostMac(() => [catalogRow('a1'), catalogRow('a2', { lastLine: `key ${KEY}` })], () => now)
+        let answer: (request: HostCatalogRequest) => Promise<{ status: number; body: Buffer }> = mini.answer
+        const sent: HostCatalogState[] = []
         let visible = options.visible ?? true
         const catalog = new HostCatalog({
             dir,
             hosts: () => options.hosts ?? [HOST],
-            call: async (_host, requestPath) => {
-                calls.push(requestPath)
-                return answer()
+            call: async (_host, request) => {
+                calls.push(request.path)
+                return answer(request)
             },
             visible: () => visible,
             sessionsHere: () => (options.here ?? []).map((entry) => (typeof entry === 'string' ? { id: entry } : entry)),
+            ownRows: () => [],
+            macName: () => 'book',
             dismissed: () => [],
             onChange: (state) => sent.push(state),
             now: () => now
@@ -140,18 +163,19 @@ test.describe('T770 HostCatalog', () => {
         }
     }
 
-    test('a look keeps the list in <hostId>.json, 0600 in a 0700 folder, masked', async () => {
+    test('a look keeps every Mac\'s rows in store.json, 0600 in a 0700 folder, masked', async () => {
         const t = make({ here: ['a1'] })
         await t.catalog.tick()
-        expect(t.calls).toEqual([HOST_CATALOG_PATH])
-        const file = path.join(t.dir, 'h-mini.json')
+        expect(t.calls).toEqual([HOST_CATALOG_EXCHANGE_PATH])
+        const file = path.join(t.dir, 'store.json')
         expect(fs.statSync(file).mode & 0o777).toBe(0o600)
         expect(fs.statSync(t.dir).mode & 0o777).toBe(0o700)
         const text = fs.readFileSync(file, 'utf8')
         expect(text).not.toContain(KEY)
-        expect(JSON.parse(text)).toMatchObject({ readAt: 1_000_000 })
+        expect(text).toContain('session a2')
         const state = t.catalog.state()
-        expect(state.hosts[0]).toMatchObject({ hostId: 'h-mini', name: 'Mac mini', unreachable: false, asOf: 1_000_000 })
+        // «as of» is said only while it does not answer
+        expect(state.hosts[0]).toMatchObject({ hostId: 'h-mini', name: 'Mac mini', unreachable: false, asOf: null })
         expect(state.hosts[0].rows.map((r) => r.id)).toEqual(['a2'])
         expect(t.sent.length).toBeGreaterThan(0)
     })
@@ -166,17 +190,16 @@ test.describe('T770 HostCatalog', () => {
         let host = t.catalog.state().hosts[0]
         expect(host).toMatchObject({ unreachable: true, asOf: 1_000_000 })
         expect(host.rows.map((r) => r.id)).toEqual(['a1', 'a2'])
-        expect(JSON.parse(fs.readFileSync(path.join(t.dir, 'h-mini.json'), 'utf8')).readAt).toBe(1_000_000)
         t.answer(async () => {
             throw new Error('ssh: connect to host mini port 22: Operation timed out')
         })
         await t.catalog.tick()
         expect(t.catalog.state().hosts[0].rows).toHaveLength(2)
-        // the daemon answers again: reachable, as of now
+        // the daemon answers again: reachable
         t.setNow(3_000_000)
         t.catalog.noteDaemon('h-mini', 'ok')
         host = t.catalog.state().hosts[0]
-        expect(host).toMatchObject({ unreachable: false, asOf: 3_000_000 })
+        expect(host).toMatchObject({ unreachable: false, asOf: null })
     })
 
     test('no window showing: the API is not asked — Retry asks anyway', async () => {
@@ -184,36 +207,34 @@ test.describe('T770 HostCatalog', () => {
         await t.catalog.tick()
         expect(t.calls).toEqual([])
         await t.catalog.retry()
-        expect(t.calls).toEqual([HOST_CATALOG_PATH])
+        expect(t.calls).toEqual([HOST_CATALOG_EXCHANGE_PATH])
     })
 
-    test('the copy is read back at start; a removed host’s copy is deleted', async () => {
+    test('the store is read back at start; slice 1\'s per-host copies are deleted', async () => {
         const dir = path.join(tempDir(), 'host-catalog')
         const first = make({ dir })
         await first.catalog.tick()
         fs.writeFileSync(path.join(dir, 'h-gone.json'), JSON.stringify({ readAt: 5, sessions: [] }), { mode: 0o600 })
         const second = make({ dir, visible: false })
         second.catalog.load()
-        expect(second.catalog.state().hosts[0]).toMatchObject({ asOf: 1_000_000, unreachable: false })
+        expect(second.catalog.macId).toBe(first.catalog.macId)
+        expect(second.catalog.state().hosts[0]).toMatchObject({ unreachable: false })
         expect(second.catalog.state().hosts[0].rows).toHaveLength(2)
         expect(fs.existsSync(path.join(dir, 'h-gone.json'))).toBe(false)
-        const third = make({ dir, hosts: [] })
-        await third.catalog.tick()
-        expect(fs.existsSync(path.join(dir, 'h-mini.json'))).toBe(true) // never loaded into this one: kept for load()
-        third.catalog.load()
-        expect(fs.existsSync(path.join(dir, 'h-mini.json'))).toBe(false)
     })
 
-    test('an unchanged list is written again only after a minute', async () => {
+    test('a store where only pulses moved is written again only after a minute', async () => {
         const t = make()
         await t.catalog.tick()
-        const file = path.join(t.dir, 'h-mini.json')
+        const file = path.join(t.dir, 'store.json')
+        const pulseOf = (): number => (JSON.parse(fs.readFileSync(file, 'utf8')).store.macs as Array<{ id: string; pulse: number }>).find((m) => m.id === 'mac-mini-0001')!.pulse
+        const first = pulseOf()
         t.setNow(1_030_000)
         await t.catalog.tick()
-        expect(JSON.parse(fs.readFileSync(file, 'utf8')).readAt).toBe(1_000_000)
+        expect(pulseOf()).toBe(first)
         t.setNow(1_061_000)
         await t.catalog.tick()
-        expect(JSON.parse(fs.readFileSync(file, 'utf8')).readAt).toBe(1_061_000)
+        expect(pulseOf()).toBeGreaterThan(first)
     })
 })
 
@@ -231,6 +252,8 @@ test.describe('T770 review fixes', () => {
                 { id: 'tmux-1', remote: { host: 'mini' } },
                 { id: 'local-1' }
             ],
+            ownRows: () => [],
+            macName: () => 'book',
             dismissed: () => [],
             onChange: () => {},
             now: () => now
@@ -250,12 +273,15 @@ test.describe('T770 review fixes', () => {
         const dir = path.join(tempDir(), 'host-catalog')
         fs.mkdirSync(path.join(dir, 'h-gone.json'), { recursive: true })
         fs.writeFileSync(path.join(dir, 'h-gone.json', 'inside'), 'x')
+        fs.writeFileSync(path.join(dir, 'store.json'), '{not json')
         const catalog = new HostCatalog({
             dir,
             hosts: () => [],
             call: async () => ({ status: 200, body: Buffer.from('[]') }),
             visible: () => true,
             sessionsHere: () => [],
+            ownRows: () => [],
+            macName: () => 'book',
             dismissed: () => [],
             onChange: () => {}
         })
@@ -263,20 +289,25 @@ test.describe('T770 review fixes', () => {
         await expect(catalog.tick()).resolves.toBeUndefined()
     })
 
-    test('a host removed while it was being asked: its copy is not written back', async () => {
+    test('a host removed while it was being asked: nothing of its answer is kept', async () => {
         const dir = path.join(tempDir(), 'host-catalog')
         let hosts = [HOST]
+        let now = 1_000_000
+        const mini = hostMac(() => [catalogRow('a1')], () => now)
         let release: () => void = () => {}
         const catalog = new HostCatalog({
             dir,
             hosts: () => hosts,
-            call: () => new Promise((resolve) => {
-                release = () => resolve({ status: 200, body: Buffer.from(JSON.stringify([catalogRow('a1')])) })
+            call: (_host, request) => new Promise((resolve) => {
+                release = () => void mini.answer(request).then(resolve)
             }),
             visible: () => true,
             sessionsHere: () => [],
+            ownRows: () => [],
+            macName: () => 'book',
             dismissed: () => [],
-            onChange: () => {}
+            onChange: () => {},
+            now: () => now
         })
         const first = catalog.tick()
         await new Promise((resolve) => setTimeout(resolve, 10))
@@ -285,7 +316,9 @@ test.describe('T770 review fixes', () => {
         release()
         await first
         await second
-        expect(fs.existsSync(path.join(dir, 'h-mini.json'))).toBe(false)
+        const file = path.join(dir, 'store.json')
+        expect(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').not.toContain('session a1')
+        expect(catalog.state().hosts).toEqual([])
     })
 })
 

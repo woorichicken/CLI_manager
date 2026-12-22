@@ -588,6 +588,8 @@ export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
+    /** Decision 0030 slice 5: another Mac's catalog exchange — what changed here since its `since`, and its own push taken. */
+    hostCatalogExchange?: (body: unknown) => unknown
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -3119,6 +3121,11 @@ export class ControlApiService {
                     bot: session.bot ?? null
                 }
             }))
+    }
+
+    exchangeHostCatalog(body: Record<string, unknown>): unknown {
+        if (!this.deps.hostCatalogExchange) throw new ControlApiError(503, 'no_host_catalog', 'This build keeps no catalog of other Macs')
+        return this.deps.hostCatalogExchange(body)
     }
 
     listHostMetadata(): HostMetadata[] {

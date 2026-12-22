@@ -873,6 +873,7 @@ let browserService: BrowserService | null = null
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    hostCatalogExchange: (body) => hostCatalog.answer(body),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
     store,
@@ -1034,10 +1035,18 @@ const hostSessions = new HostSessions({
 const hostCatalog = new HostCatalog({
     dir: path.join(app.getPath('userData'), 'host-catalog'),
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
-    call: async (host, requestPath, client) => {
-        const answer = await remoteControlApi.forward(host.target, host.name, { method: 'GET', path: requestPath, client })
+    call: async (host, request, client) => {
+        const answer = await remoteControlApi.forward(host.target, host.name, {
+            method: request.method,
+            path: request.path,
+            body: request.body,
+            contentType: request.body ? 'application/json' : undefined,
+            client
+        })
         return { status: answer.status, body: answer.body }
     },
+    ownRows: () => controlApiService.listCatalog(),
+    macName: () => os.hostname().replace(/\.local$/, ''),
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),

@@ -27,6 +27,33 @@ export interface HostCatalogRow {
     bot: string | null
 }
 
+/** Decision 0030 slice 5: a «gone» mark kept this long by its owner, then dropped (`purgedUpTo` says how far). */
+export const HOST_CATALOG_TOMBSTONE_MS = 7 * 24 * 60 * 60 * 1000
+/** A Mac nobody has heard from in this long (by its own clock) is forgotten with its rows. */
+export const HOST_CATALOG_FORGET_MAC_MS = 30 * 24 * 60 * 60 * 1000
+/** A Mac this Mac does not list counts as unreachable when its pulse has not gone up for this long. */
+export const HOST_CATALOG_FORWARD_STALE_MS = 60_000
+/** A Mac's pulse goes up at most this often when nothing of its own changed. */
+export const HOST_CATALOG_PULSE_MS = 5_000
+/** Another Mac asked within this long: someone looks, so this Mac keeps asking its own hosts too. */
+export const HOST_CATALOG_ASKED_MS = 30_000
+
+/** One Mac as the catalog passes it on: its pulse (its counter when it last answered) and its own clock then. */
+export interface CatalogMac {
+    id: string
+    name: string
+    pulse: number
+    /** The Mac's own clock when it last answered anyone — the «as of» every Mac shows for it. */
+    answeredAt: number
+    /** Its «gone» marks up to this version are dropped. */
+    purgedUpTo: number
+}
+
+/** A session row as Macs pass it on: keyed by (owner, id), versioned by its owner — or a «gone» mark. */
+export type CatalogRecord =
+    | (HostCatalogRow & { owner: string; version: number })
+    | { owner: string; id: string; version: number; deleted: true; at: number }
+
 export interface HostCatalogCopy {
     /** When the host last answered with this list (ms since epoch). */
     readAt: number
@@ -35,12 +62,16 @@ export interface HostCatalogCopy {
 
 /** How one host stands for this Mac, as the windows show it. */
 export interface HostReachView {
+    /** The Remote hosts entry's id, or `mac:<id>` for a Mac this Mac knows only through another (slice 5). */
     hostId: string
+    /** The ssh destination; '' for a Mac this Mac does not list. */
     target: string
     name: string
+    /** Known only through another Mac: its rows are passed on, this Mac does not reach it itself. */
+    passedOn?: true
     /** Neither its daemon nor its Control API answered on the last look. */
     unreachable: boolean
-    /** The last time it answered anything (ms since epoch), or null when it never did here. */
+    /** While unreachable: the last time it answered (ms since epoch), or null when it never did. Null while it answers. */
     asOf: number | null
     /** Its sessions this Mac has no session for: list rows, read only. */
     rows: HostCatalogRow[]

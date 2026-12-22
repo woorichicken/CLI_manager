@@ -23,7 +23,9 @@ function rowState(row: HostCatalogRow): { dot: string; words: string } {
     return { dot: 'border border-gray-500', words: 'Idle' }
 }
 
-function whyNotHere(row: HostCatalogRow, hostName: string): string {
+function whyNotHere(row: HostCatalogRow, host: HostReachView): string {
+    const hostName = host.name
+    if (host.passedOn) return `Runs on ${hostName}; this Mac knows it through another Mac and does not reach ${hostName} itself — open it there.`
     if (row.from) return `Opened on ${hostName} by ${row.from} — open it on ${row.from}, or in CLI Manager on ${hostName}.`
     return `Held by CLI Manager on ${hostName}, outside its terminal daemon — open it there.`
 }
@@ -66,7 +68,7 @@ function HostGroup({ host, collapsed, onToggle, fontSize }: { host: HostReachVie
         }
     }
     return (
-        <div data-host-catalog-host={host.hostId} data-host-unreachable={host.unreachable ? 'true' : undefined} className="mb-1">
+        <div data-host-catalog-host={host.hostId} data-host-passed-on={host.passedOn ? 'true' : undefined} data-host-unreachable={host.unreachable ? 'true' : undefined} className="mb-1">
             <button
                 type="button"
                 onClick={onToggle}
@@ -122,7 +124,7 @@ function CatalogRow({ row, host, fontSize }: { row: HostCatalogRow; host: HostRe
             </button>
             {open && (
                 <div data-host-catalog-note className="ml-4 mb-1 rounded border border-white/10 bg-white/5 px-2 py-1 text-[10px] leading-4 text-gray-300">
-                    {whyNotHere(row, host.name)}
+                    {whyNotHere(row, host)}
                 </div>
             )}
         </div>
