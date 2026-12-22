@@ -9,7 +9,7 @@ import { COPIED_PAIRS, COPIED_TURNS, LONG_THREAD_SAID, THREAD_CHILD, THREAD_PARE
  * T842 — 72bfaead: a reply thread opened as a session shows only what was said since it split off, under a line
  * naming its parent. «Show what came before» brings the copied turns back above what is being read, and hides them
  * again. A new message goes below the thread's own. The parent's chat is whole, as before. The line being read, what
- * was unfolded in an answer and the unfolded copy itself all stay as they were; a turn with no time is shown.
+ * was unfolded in an answer and the unfolded copy itself all stay as they were.
  *
  * T842_SHOTS=<dir> + T842_LABEL save captures; T842_BEFORE=1 only takes them (the old build).
  */
@@ -117,7 +117,7 @@ test('T842 72bfaead: a thread opened as a session starts where it split off', as
     await expect(parent.getByTestId('chat-thread-origin')).toHaveCount(0)
 })
 
-test('T842 #464 review: a turn with no time shows, unfolded work stays open, and another session and back changes nothing', async () => {
+test('T842 #464 review: unfolded work stays open, and another session and back changes nothing', async () => {
     test.setTimeout(150_000)
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t842-'))
     const { workspaces, options } = threadFixture(home, LONG_THREAD_SAID)
@@ -128,7 +128,7 @@ test('T842 #464 review: a turn with no time shows, unfolded work stays open, and
 
     const thread = await openChat(page, '공모전 팀장 · thread', THREAD_CHILD)
     const own = LONG_THREAD_SAID.length * 2
-    await expect.soft(turns(thread), 'the undated pair is there').toHaveCount(own)
+    await expect(turns(thread)).toHaveCount(own)
 
     const firstAnswer = turns(thread).filter({ hasText: '스레드 답 1:' })
     const work = firstAnswer.getByTestId('chat-work-block')
