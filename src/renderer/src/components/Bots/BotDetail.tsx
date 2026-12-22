@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Bot, FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2, Webhook } from 'lucide-react'
+import { Bot, FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2 } from 'lucide-react'
 import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, type BotDetails, type BotSaveResult, type BotTextName } from '../../../../shared/bots'
+import type { BotWebhook } from '../../../../shared/botWebhooks'
 import type { BotMemoryView } from '../../../../shared/botMemoryTidy'
 import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
 import type { RemoteConnectionState } from '../../../../shared/remoteSession'
@@ -13,6 +14,7 @@ import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
 import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
 import { BotTextEditor } from './BotTextEditor'
+import { BotWebhookSection, type BotWebhookReceiver } from './BotWebhookSection'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
 export interface BotScreenBot {
@@ -33,6 +35,10 @@ export interface BotScreenBot {
     cronsProblem: string | null
     items: BotItemView[] | null
     itemsProblem: string | null
+    webhooks: BotWebhook[] | null
+    webhooksProblem: string | null
+    /** This Mac's receiver — absent for another Mac's bot. */
+    webhookReceiver?: BotWebhookReceiver
 }
 
 export interface BotScreenActions {
@@ -279,13 +285,13 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
                 />
             </section>
 
-            <section data-bot-section="webhooks" className="space-y-2">
-                <h3 className={HEADING}>Webhooks</h3>
-                <div className="flex items-start gap-2 rounded border border-dashed border-white/10 p-3 text-xs text-gray-500" data-bot-webhooks-empty>
-                    <Webhook size={14} className="shrink-0 mt-0.5" />
-                    <span>No webhook wakes {bot.name}. Webhooks are turned on in Settings › Bots — each one wakes one bot with what arrives, as data.</span>
-                </div>
-            </section>
+            <BotWebhookSection
+                bot={bot.name}
+                hooks={bot.webhooks}
+                problem={bot.webhooksProblem}
+                receiver={bot.webhookReceiver}
+                hostName={bot.host?.hostName}
+            />
         </div>
     )
 }

@@ -21,3 +21,6 @@ export type BotWebhookChange =
     | { action: 'configure'; enabled: boolean; port: number }
     | { action: 'create'; name: string; bot: string; auth: BotWebhook['auth'] }
     | { action: 'rotate' | 'delete'; id: string }
+
+/** The request header that carries each kind of proof. */
+export const WEBHOOK_AUTH_HEADER: Record<BotWebhook['auth'], string> = { github: 'X-Hub-Signature-256', header: 'X-Webhook-Secret' }

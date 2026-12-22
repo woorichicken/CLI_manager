@@ -2,6 +2,7 @@ import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName,
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
+import type { BotWebhook } from '../shared/botWebhooks'
 import type { HostSessionsHost } from './HostSessions'
 import { RemoteApiError } from './RemoteControlApi'
 
@@ -113,6 +114,10 @@ const RUN_TRIGGERS = new Set(['scheduled', 'caught-up', 'manual'])
 export type RemoteCronAction = 'run' | 'pause' | 'resume'
 const CRON_ACTIONS: ReadonlySet<string> = new Set<RemoteCronAction>(['run', 'pause', 'resume'])
 
+function whole(value: unknown): number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0
+}
+
 function shortText(value: unknown, max = TEXT_FIELD_MAX): string | undefined {
     return typeof value === 'string' ? value.slice(0, max) : undefined
 }
@@ -217,6 +222,30 @@ export function parseRemoteBotMemory(body: unknown): BotMemoryView | null {
             ? { at: refusalAt, code: shortText(refusal.code, 100) ?? '', message: shortText(refusal.message, 300) ?? '' }
             : null
     }
+}
+
+const WEBHOOK_ID = /^[a-f0-9]{32}$/
+const WEBHOOK_NAME = /^[\p{L}\p{N} _.-]{1,48}$/u
+export const REMOTE_BOT_WEBHOOKS_MAX = 64
+
+/** Another Mac's `GET /v1/bots/:name/webhooks`: only its public fields, each checked again here. Null: not that answer. */
+export function parseRemoteBotWebhooks(body: unknown, name: string): BotWebhook[] | null {
+    const raw = body && typeof body === 'object' ? (body as { hooks?: unknown }).hooks : undefined
+    if (!Array.isArray(raw)) return null
+    const hooks: BotWebhook[] = []
+    for (const entry of raw) {
+        if (hooks.length >= REMOTE_BOT_WEBHOOKS_MAX) break
+        if (!entry || typeof entry !== 'object') continue
+        const hook = entry as Record<string, unknown>
+        if (hook.bot !== name || typeof hook.id !== 'string' || !WEBHOOK_ID.test(hook.id)) continue
+        if (typeof hook.name !== 'string' || !WEBHOOK_NAME.test(hook.name)) continue
+        if (hook.auth !== 'github' && hook.auth !== 'header') continue
+        hooks.push({
+            id: hook.id, name: hook.name, bot: name, auth: hook.auth, maxBytes: whole(hook.maxBytes), perMinute: whole(hook.perMinute),
+            ...(hook.unavailable === true ? { unavailable: true } : {})
+        })
+    }
+    return hooks
 }
 
 const API_OFF = 'This Mac\'s Control API is off (Settings › Agents): bots on other Macs are not read.'
@@ -385,19 +414,20 @@ export class RemoteBots {
 
     /**
      * What the bot screen shows of a bot on another Mac: its memory summary, its home's text (SOUL.md · MEMORY.md, read
-     * there — masked there) and the Autocron jobs that wake it there. Read when the person picks the bot on the screen.
+     * there — masked there) the Autocron jobs and the webhooks that wake it there. Read when the person picks the bot on the screen.
      */
     async details(hostId: unknown, name: unknown): Promise<RemoteBotDetails> {
         const now = this.deps.now?.() ?? Date.now()
-        const empty = (why: string): RemoteBotDetails => ({ memory: null, details: null, crons: null, problems: { memory: why, details: why, crons: why }, readAt: now })
+        const empty = (why: string): RemoteBotDetails => ({ memory: null, details: null, crons: null, webhooks: null, problems: { memory: why, details: why, crons: why, webhooks: why }, readAt: now })
         const host = this.hostOf(hostId)
         if (!host) return empty(NO_HOST)
         if (!isBotName(name)) return empty('Not a bot name.')
         if (!this.deps.apiOn()) return empty(API_OFF)
         const older = `${host.name} runs an older CLI Manager — update it to see this here.`
-        const [details, crons] = await Promise.all([
+        const [details, crons, webhooks] = await Promise.all([
             this.readJson(host, `/v1/bots/${encodeURIComponent(name)}`, older),
-            this.readJson(host, '/v1/crons', older)
+            this.readJson(host, '/v1/crons', older),
+            this.readJson(host, `/v1/bots/${encodeURIComponent(name)}/webhooks`, older)
         ])
         const problems: RemoteBotDetails['problems'] = {}
         let memory: BotMemoryView | null = null
@@ -415,7 +445,9 @@ export class RemoteBots {
             else problems.memory = summary.problem
         }
         if (!crons.ok) problems.crons = crons.problem
-        return { memory, details: shown, crons: crons.ok ? parseRemoteBotCrons(crons.body, name) : null, problems, readAt: now }
+        const hooks = webhooks.ok ? parseRemoteBotWebhooks(webhooks.body, name) : null
+        if (!hooks) problems.webhooks = webhooks.ok ? `${host.name} answered something else.` : webhooks.problem
+        return { memory, details: shown, crons: crons.ok ? parseRemoteBotCrons(crons.body, name) : null, webhooks: hooks, problems, readAt: now }
     }
 
     /**

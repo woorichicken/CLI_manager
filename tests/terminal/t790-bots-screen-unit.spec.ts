@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { describeSchedule } from '../../src/shared/cron'
 import { BOT_TEXT_SHOWN_MAX, isHiddenBotEntry } from '../../src/shared/bots'
-import { RemoteBots, parseRemoteBotCrons, parseRemoteBotDetails, parseRemoteBotMemory, REMOTE_BOT_CRONS_MAX } from '../../src/main/RemoteBots'
+import { RemoteBots, parseRemoteBotCrons, parseRemoteBotDetails, parseRemoteBotMemory, parseRemoteBotWebhooks, REMOTE_BOT_CRONS_MAX, REMOTE_BOT_WEBHOOKS_MAX } from '../../src/main/RemoteBots'
 import { readBotDetails } from '../../src/main/botHomes'
 import { applySettingsPatch } from '../../src/main/settingsApi'
 import { RemoteApiError } from '../../src/main/RemoteControlApi'
@@ -144,16 +144,18 @@ test.describe('T790 bot screen (unit)', () => {
         expect(parseRemoteBotMemory(null)).toBeNull()
     })
 
-    test('details: one read of the bot and one of the jobs there; an older app falls back to the memory summary', async () => {
+    test('details: one read of the bot, one of its jobs and one of its webhooks there; an older app falls back to the memory summary', async () => {
         const bot = { name: 'event', memory: { lines: 3, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
         const details = { name: 'event', home: '/h/event', command: 'claude', commandFromConfig: false, soul: { text: 's', truncated: false }, memory: { text: 'm', truncated: false } }
+        const hook = { id: 'a'.repeat(32), name: 'Release notes', bot: 'event', auth: 'github' as const, maxBytes: 262144, perMinute: 10 }
         const crons = { crons: [{ id: 'c1', name: 'Morning', enabled: true, schedule: '0 8 * * *', mode: 'bot', bot: 'event', prompt: 'go', nextRunAt: 1, createdBy: 'app', lastRun: null }], runs: [] }
-        const { remote, calls } = remoteWith(async (_method, route) => (route === '/v1/crons' ? json(200, crons) : json(200, { bot, details })))
+        const { remote, calls } = remoteWith(async (_method, route) => (route === '/v1/crons' ? json(200, crons) : route.endsWith('/webhooks') ? json(200, { hooks: [hook] }) : json(200, { bot, details })))
         const read = await remote.details('h-mini', 'event')
-        expect(calls.sort()).toEqual(['macmini-june GET /v1/bots/event', 'macmini-june GET /v1/crons'])
+        expect(calls.sort()).toEqual(['macmini-june GET /v1/bots/event', 'macmini-june GET /v1/bots/event/webhooks', 'macmini-june GET /v1/crons'])
         expect(read.memory?.lines).toBe(3)
         expect(read.details?.memory?.text).toBe('m')
         expect(read.crons?.map((cron) => cron.id)).toEqual(['c1'])
+        expect(read.webhooks).toEqual([hook])
         expect(read.problems).toEqual({})
         expect(read.readAt).toBe(42)
 
@@ -166,6 +168,12 @@ test.describe('T790 bot screen (unit)', () => {
         expect(old.problems.details).toBe('Mac mini runs an older CLI Manager — update it to see this here.')
         expect(old.memory?.lines).toBe(7)
         expect(old.crons).toBeNull()
+        expect(old.webhooks).toBeNull()
+
+        const partly = remoteWith(async (_method, route) => (route.endsWith('/webhooks') ? json(404, { error: { code: 'no_route', message: 'No route' } }) : route === '/v1/crons' ? json(200, crons) : json(200, { bot, details })))
+        const some = await partly.remote.details('h-mini', 'event')
+        expect(some.details?.memory?.text, 'an app with the bot screen but no webhooks yet').toBe('m')
+        expect(some.problems).toEqual({ webhooks: 'Mac mini runs an older CLI Manager — update it to see this here.' })
 
         const off = remoteWith(async () => json(200, {}), false)
         const none = await off.remote.details('h-mini', 'event')
@@ -173,6 +181,25 @@ test.describe('T790 bot screen (unit)', () => {
         expect(none.problems.details).toContain('Control API is off')
         expect((await off.remote.details('h-gone', 'event')).problems.details).toContain('no longer on')
         expect((await off.remote.details('h-mini', '../x')).problems.details).toBe('Not a bot name.')
+    })
+
+    test('another Mac\'s webhooks: that bot\'s only, public fields only, each checked again', () => {
+        const id = (n: number): string => n.toString(16).padStart(32, '0')
+        const good = { id: id(1), name: '배포 알림', bot: 'event', auth: 'header', maxBytes: 262144, perMinute: 10 }
+        expect(parseRemoteBotWebhooks({
+            hooks: [
+                { ...good, secret: 'never shown', home: '/Users/x/bots/event' },
+                { ...good, id: id(2), unavailable: true, maxBytes: 'big', perMinute: -1 },
+                { ...good, id: id(3), bot: 'other' },
+                { ...good, id: '../x' },
+                { ...good, id: id(4), name: '<b>x</b>' },
+                { ...good, id: id(5), auth: 'none' },
+                null
+            ]
+        }, 'event')).toEqual([good, { ...good, id: id(2), unavailable: true, maxBytes: 0, perMinute: 0 }])
+        const many = Array.from({ length: REMOTE_BOT_WEBHOOKS_MAX + 3 }, (_, n) => ({ ...good, id: id(n) }))
+        expect(parseRemoteBotWebhooks({ hooks: many }, 'event')).toHaveLength(REMOTE_BOT_WEBHOOKS_MAX)
+        expect(parseRemoteBotWebhooks({ hooks: 'nope' }, 'event')).toBeNull()
     })
 
     test('Wake… · Undo · a job\'s Run now / Pause / Resume go to that Mac; refusals come back in words', async () => {

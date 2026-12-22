@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Webhook } from 'lucide-react'
-import type { BotWebhook, BotWebhookChange, BotWebhookState } from '../../../../shared/botWebhooks'
+import { WEBHOOK_AUTH_HEADER, type BotWebhook, type BotWebhookChange, type BotWebhookState } from '../../../../shared/botWebhooks'
 import { CommandLine } from '../PhoneSettings'
 
 const field = 'block mt-1 h-8 w-full rounded bg-black/30 border border-white/10 px-2 text-xs text-white focus:outline-none focus:border-emerald-500/60'
@@ -8,7 +8,6 @@ const button = 'rounded bg-white/10 px-2 py-1 text-xs hover:bg-white/20 disabled
 const MIN_PORT = 1024
 const MAX_PORT = 65535
 const MAX_NAME = 48
-const authHeader = { github: 'X-Hub-Signature-256', header: 'X-Webhook-Secret' }
 type Confirmation = { action: 'rotate' | 'delete'; id: string }
 
 function AccessExamples({ target }: { target: string }) {
@@ -191,7 +190,7 @@ export function BotWebhookSettings() {
                             <div key={hook.id} data-webhook-id={hook.id} className="space-y-2 border-b border-white/10 pb-3 last:border-0">
                                 <p className="break-words"><strong>{hook.name}</strong> → {hook.bot}</p>
                                 <p className="text-gray-400 break-words">
-                                    {authHeader[hook.auth]} · {hook.maxBytes / 1024} KiB · {hook.perMinute} requests/min
+                                    {WEBHOOK_AUTH_HEADER[hook.auth]} · {hook.maxBytes / 1024} KiB · {hook.perMinute} requests/min
                                 </p>
                                 {hook.unavailable && <p className="text-amber-400">The original bot folder is missing or has changed. Recreate this webhook to select a new destination.</p>}
                                 {state.listening && !hook.unavailable ? (
