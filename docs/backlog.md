@@ -679,6 +679,13 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 제보에 실리는 요소 글의 범위를 바꿀 때 — 별표 창·목록도 같이 정한다.
 - Owner: 없음
 
+### 별표 — 같은 대화에 시각·역할이 같고 글도 같거나 앞부분인 다른 말이 있을 때 남은 것 (#470 재검수)
+- Discovered: 2026-12-22 #470 재검수(chat · store).
+- Evidence: 셋이 남는다 — 끝난 마지막 답이 같은 시각의 더 긴 답으로 되감기면 그 답을 같은 말로 본다 · 16MB 앞(못 읽는 곳)에 똑같은 답이 있으면 읽힌 쪽으로 간다 · 순번이 밀린 같은 말을 다시 별표하고 옛 별을 되돌리면 별이 둘이다(잃는 것은 없음). june 의 실제 기록 683개·말 7,007개에서 그런 쌍은 0쌍이다(시각·역할만 같은 것은 Codex 222쌍, 글은 모두 다름).
+- Why deferred: 실제 기록에 없는 전제다(팀장 판단).
+- Trigger: 별표가 다른 말로 갔다는 제보, 또는 에이전트가 턴 id 를 기록에 남기기 시작할 때.
+- Owner: 없음
+
 ### 폰에서 별표 보기·달기 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
 - Discovered: 2026-12-22. Mac 은 별표 하나로 끝났다(「메시지 태그」 — 사람 결정 12-22: 저장·할 일 구분 없음, [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md)).
 - Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목업은 별표 리뷰 페이지 8·9번 — 답·내 말의 별, 목록 ⋯ › Starred, 닫힌 세션은 보관한 글만(0009).

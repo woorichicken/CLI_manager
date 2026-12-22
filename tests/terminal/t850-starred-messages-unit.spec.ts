@@ -59,6 +59,12 @@ test.describe('T850 the turn a star is on', () => {
         expect(findStarredTurn(starOn(talk[3], 3), read(later))).toBe(-1)
     })
 
+    test('the starred answer went on and a later one has its old words: it stays on its own place (review 3)', () => {
+        const star = starOn(talk[3], 3, { mayGrow: true })
+        const grown = turn('assistant', 'four and more', at(3))
+        expect(findStarredTurn(star, read([...talk.slice(0, 3), grown, turn('user', 'five', at(4)), turn('assistant', 'four', at(3))]))).toBe(3)
+    })
+
     test('the same words at the same time: only its own place decides', () => {
         const twins = [turn('user', 'ok', at(0)), turn('user', 'ok', at(0)), turn('user', 'ok', at(0))]
         expect(findStarredTurn(starOn(twins[1], 1), read(twins))).toBe(1)
@@ -176,6 +182,21 @@ test.describe('T850 the file', () => {
         expect(store.list().map((star) => star.id)).toEqual(['again'])
         store.add(starOn(said, 5, { id: 'same words, another place' }))
         expect(store.list()).toHaveLength(2)
+    })
+
+    test('another message at that place and time starred meanwhile: the one taken off comes back beside it (review 3)', () => {
+        const store = new StarStore(file())
+        store.add(starOn(said, 1))
+        store.remove('s-1')
+        store.add(starOn(turn('user', 'something else', at(0)), 1, { id: 'other' }))
+        expect(store.restore('s-1')).toBe(true)
+        expect(store.list().map((star) => star.id).sort()).toEqual(['other', 's-1'])
+        const answer = turn('assistant', 'an answer', at(3))
+        store.add(starOn(answer, 3, { mayGrow: true }))
+        store.remove('s-3')
+        store.add(starOn(turn('assistant', 'an answer that went on', at(3)), 3, { id: 'went on' }))
+        expect(store.restore('s-3')).toBe(true)
+        expect(store.list().map((star) => star.id).sort()).toEqual(['other', 's-1', 'went on'])
     })
 
     test(`putting one back does not go past ${STAR_MAX} (store review 2)`, () => {

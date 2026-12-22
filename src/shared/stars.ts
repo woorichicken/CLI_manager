@@ -106,14 +106,13 @@ export function findStarredTurn(star: StarAnchor, read: ReadTurns): number {
     const isAt = (turn: ConversationTurn | undefined): turn is ConversationTurn => turn !== undefined && turn.role === star.role && turn.ts === star.turnTs
     const own = star.turnIndex - offset
     const atOwn = read.turns[own]
-    if (!read.truncated && isAt(atOwn) && sameWords(wordsOf(atOwn), star.words)) return own
+    if (!read.truncated && isAt(atOwn) && (sameWords(wordsOf(atOwn), star.words) || (star.mayGrow && startsWithWords(atOwn, star.words)))) return own
     // an unread start leaves only the time to tell messages apart
     const mayMove = read.truncated ? star.turnTs !== null : offset === 0
     const same = mayMove ? read.turns.flatMap((turn, index) => (isAt(turn) && sameWords(wordsOf(turn), star.words) ? [index] : [])) : []
     if (same.length === 1) return same[0]
     if (same.length > 1) return same.includes(own) ? own : -1
-    if (!star.mayGrow) return -1
-    if (!read.truncated) return isAt(atOwn) && startsWithWords(atOwn, star.words) ? own : -1
+    if (!star.mayGrow || !read.truncated) return -1
     const grown = mayMove ? read.turns.flatMap((turn, index) => (isAt(turn) && startsWithWords(turn, star.words) ? [index] : [])) : []
     return grown.length === 1 ? grown[0] : -1
 }
@@ -130,7 +129,8 @@ export function isSameConversation(a: ConversationPlace, b: ConversationPlace): 
 
 /** Two stars on one message: made, taken off and made again from two windows. */
 export function isSameMessage(a: StarredMessage, b: StarredMessage): boolean {
-    return isSameConversation(a, b) && a.turnIndex === b.turnIndex && a.turnTs === b.turnTs && a.role === b.role
+    const sameWritten = sameWords(a.words, b.words) || a.mayGrow === true || b.mayGrow === true
+    return isSameConversation(a, b) && a.turnIndex === b.turnIndex && a.turnTs === b.turnTs && a.role === b.role && sameWritten
 }
 
 /** The stars of one conversation by their turn's place in `read.turns`. */
