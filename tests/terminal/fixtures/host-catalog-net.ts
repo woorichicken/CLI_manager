@@ -41,6 +41,10 @@ export interface SimMac {
     clockOffset: number
     sent: HostCatalogState[]
     dir: string
+    /** A window of it shows. */
+    visible: boolean
+    /** How many times it started with a new id (its store lost). */
+    generation: number
 }
 
 /** The calls both `HostCatalog`s make. */
@@ -70,12 +74,22 @@ export class CatalogNet {
 
     add(name: string, options: { rows?: HostCatalogRow[]; clockOffset?: number; visible?: boolean } = {}): SimMac {
         const dir = path.join(this.root, name)
-        const mac: SimMac = { name, catalog: null as unknown as OldOrNew, rows: options.rows ?? [], hosts: [], down: false, clockOffset: options.clockOffset ?? 0, sent: [], dir }
-        const visible = options.visible ?? true
+        const mac: SimMac = {
+            name, catalog: null as unknown as OldOrNew, rows: options.rows ?? [], hosts: [], down: false,
+            clockOffset: options.clockOffset ?? 0, sent: [], dir, visible: options.visible ?? true, generation: 0
+        }
+        this.macs.set(name, mac)
+        this.start(mac)
+        return mac
+    }
+
+    /** Starts (or starts again) a Mac's HostCatalog on its folder — as the app does at launch. */
+    start(mac: SimMac): void {
+        const name = mac.name
         const common = {
-            dir,
+            dir: mac.dir,
             hosts: () => mac.hosts,
-            visible: () => visible,
+            visible: () => mac.visible,
             sessionsHere: () => [],
             dismissed: () => [],
             onChange: (state: HostCatalogState) => mac.sent.push(state),
@@ -92,11 +106,28 @@ export class CatalogNet {
                 call: async (host, request) => this.call(host, request),
                 ownRows: () => mac.rows,
                 macName: () => name,
-                newMacId: () => `mac-${name}`
+                newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`
             })
+            mac.catalog.load()
         }
-        this.macs.set(name, mac)
-        return mac
+    }
+
+    /** The app quits; the next start reads its folder (pass `lose` to start with no store, `restore` to put back an old one). */
+    restart(name: string, options: { lose?: boolean; restore?: string } = {}): void {
+        const mac = this.macs.get(name)!
+        ;(mac.catalog as unknown as { stop(): void }).stop?.()
+        const file = path.join(mac.dir, 'store.json')
+        if (options.lose) fs.rmSync(file, { force: true })
+        if (options.restore !== undefined) {
+            fs.mkdirSync(mac.dir, { recursive: true, mode: 0o700 })
+            fs.writeFileSync(file, options.restore, { mode: 0o600 })
+        }
+        this.start(mac)
+    }
+
+    /** What its store file says now (to restore later). */
+    snapshot(name: string): string {
+        return fs.readFileSync(path.join(this.macs.get(name)!.dir, 'store.json'), 'utf8')
     }
 
     /** `from` lists `to` as a Remote host that runs CLI Manager. */

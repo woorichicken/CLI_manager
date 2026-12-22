@@ -1,6 +1,7 @@
 import {
     HOST_CATALOG_FORGET_MAC_MS,
     HOST_CATALOG_PULSE_MS,
+    HOST_CATALOG_PURGE_EVERY_MS,
     HOST_CATALOG_TOMBSTONE_MS,
     readHostCatalogRows,
     type CatalogMac,
@@ -11,7 +12,11 @@ import {
 const MAC_ID = /^[A-Za-z0-9-]{1,64}$/
 const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
 const MAX_MACS = 50
-const MAX_ROWS_PER_OWNER = 2000
+/** Live rows kept per owner (an owner lists at most 500); «gone» marks do not count — they expire. */
+const MAX_LIVE_ROWS_PER_OWNER = 1000
+const MAX_FORMER_IDS = 8
+/** A Mac's own clock more than this ahead of this Mac's is not believed (it would never be forgotten). */
+const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000
 /** On a restart the counter jumps this far: more than it can move between two saves (a save at least once a minute). */
 const SEQ_RESERVE = 1000
 
@@ -25,6 +30,8 @@ export type StoredRecord = CatalogRecord & { seq: number; via: string | null }
 export interface CatalogBatch {
     macs: CatalogMac[]
     rows: CatalogRecord[]
+    /** Macs whose every row this batch carries (a Mac new to the receiver needs no whole read then). */
+    whole?: string[]
 }
 
 export interface MergeResult {
@@ -33,13 +40,17 @@ export interface MergeResult {
     rowsChanged: boolean
     /** Macs whose pulse went up — they answered someone since. */
     rose: string[]
-    /** Macs this store is further behind than their dropped tombstones: read them whole from that Mac. */
-    behind: string[]
+    /** Macs new to this store that came without all their rows: read them whole from the sender. */
+    unknown: string[]
 }
 
 export interface CatalogStoreData {
     me: { id: string; name: string }
     seq: number
+    /** Ids a Mac left (its `formerIds`), with that Mac's clock then: an entry of one no newer than that is refused. */
+    retired?: Record<string, number>
+    /** When this Mac last dropped its old «gone» marks (its own clock). */
+    purgedAt?: number
     macs: StoredMac[]
     rows: StoredRecord[]
 }
@@ -58,7 +69,13 @@ export function readCatalogMac(value: unknown): CatalogMac | null {
     if (typeof mac.id !== 'string' || !MAC_ID.test(mac.id)) return null
     if (!isCount(mac.pulse) || !isTime(mac.answeredAt) || !isCount(mac.purgedUpTo ?? 0)) return null
     const name = text(mac.name, 64) || mac.id.slice(0, 8)
-    return { id: mac.id, name, pulse: mac.pulse, answeredAt: mac.answeredAt, purgedUpTo: (mac.purgedUpTo as number | undefined) ?? 0 }
+    const read: CatalogMac = { id: mac.id, name, pulse: mac.pulse, answeredAt: mac.answeredAt, purgedUpTo: (mac.purgedUpTo as number | undefined) ?? 0 }
+    if (mac.resting === true) read.resting = true
+    if (Array.isArray(mac.formerIds)) {
+        const former = mac.formerIds.filter((id): id is string => typeof id === 'string' && MAC_ID.test(id) && id !== mac.id).slice(0, MAX_FORMER_IDS)
+        if (former.length) read.formerIds = former
+    }
+    return read
 }
 
 /** A row another Mac sent — a session or a «gone» mark — or null when it does not read. */
@@ -86,22 +103,38 @@ const key = (owner: string, id: string): string => `${owner}\n${id}`
  * Every Mac's session rows as this Mac knows them (decision 0030 slice 5): each row is keyed by (owner Mac, session id)
  * and carries the version its owner gave it; a received row replaces the kept one only when its version is higher.
  * One counter (`seq`) only goes up: it versions this Mac's own rows, stamps every change kept here, and is what another
- * Mac's `since` counts in. Pure — the caller reads, saves and sends it.
+ * Mac's `since` counts in.
+ *
+ * Old rows cannot come back: an owner keeps every live row of its own newer than its `purgedUpTo` (when it drops old
+ * «gone» marks it gives its live rows new versions), so a row at or below an owner's `purgedUpTo` is an ended one —
+ * refused when it arrives, dropped when the mark arrives. Pure — the caller reads, saves and sends it.
  */
 export class CatalogStore {
     readonly me: { id: string; name: string }
     seq: number
+    private purgedAt: number
+    private readonly retired = new Map<string, number>()
     private readonly macs = new Map<string, StoredMac>()
     private readonly rows = new Map<string, StoredRecord>()
 
     constructor(data: CatalogStoreData, options: { restarted?: boolean } = {}) {
         this.me = { id: data.me.id, name: data.me.name }
         this.seq = data.seq + (options.restarted ? SEQ_RESERVE : 0)
+        this.purgedAt = data.purgedAt ?? 0
+        for (const [id, at] of Object.entries(data.retired ?? {})) this.retired.set(id, at)
         for (const mac of data.macs) this.macs.set(mac.id, { ...mac })
         for (const record of data.rows) this.rows.set(key(record.owner, record.id), { ...record })
-        if (!this.macs.has(this.me.id)) this.macs.set(this.me.id, { id: this.me.id, name: this.me.name, pulse: 0, answeredAt: 1, purgedUpTo: 0, seq: 0 })
-        const own = this.macs.get(this.me.id)!
+        this.ensureOwn()
+    }
+
+    private ensureOwn(): StoredMac {
+        let own = this.macs.get(this.me.id)
+        if (!own) {
+            own = { id: this.me.id, name: this.me.name, pulse: 0, answeredAt: 1, purgedUpTo: 0, seq: 0 }
+            this.macs.set(this.me.id, own)
+        }
         own.name = this.me.name
+        return own
     }
 
     private bump(): number {
@@ -110,7 +143,7 @@ export class CatalogStore {
     }
 
     get ownMac(): CatalogMac {
-        const { seq: _seq, ...mac } = this.macs.get(this.me.id)!
+        const { seq: _seq, ...mac } = this.ensureOwn()
         return mac
     }
 
@@ -142,7 +175,8 @@ export class CatalogStore {
 
     /**
      * This Mac's own sessions as they are now: a row that changed gets the next version, one that is gone becomes a
-     * «gone» mark. Marks older than seven days are dropped, and `purgedUpTo` says up to which version.
+     * «gone» mark. Once a day the marks older than seven days are dropped; `purgedUpTo` says up to which version, and the
+     * live rows at or below it get new versions so every live row stays newer than it.
      */
     setOwn(current: HostCatalogRow[], now: number): boolean {
         let changed = false
@@ -157,129 +191,159 @@ export class CatalogStore {
             this.rows.set(k, { ...row, owner: this.me.id, version, seq: version, via: null })
             changed = true
         }
-        const own = this.macs.get(this.me.id)!
         for (const [k, record] of [...this.rows]) {
-            if (record.owner !== this.me.id) continue
-            if ('deleted' in record) {
-                if (now - record.at >= HOST_CATALOG_TOMBSTONE_MS) {
-                    this.rows.delete(k)
-                    own.purgedUpTo = Math.max(own.purgedUpTo, record.version)
-                    changed = true
-                }
-                continue
-            }
-            if (seen.has(record.id)) continue
+            if (record.owner !== this.me.id || 'deleted' in record || seen.has(record.id)) continue
             const version = this.bump()
             this.rows.set(k, { owner: this.me.id, id: record.id, version, deleted: true, at: now, seq: version, via: null })
             changed = true
+        }
+        if (now - this.purgedAt >= HOST_CATALOG_PURGE_EVERY_MS) {
+            this.purgedAt = now
+            if (this.purgeOwn(now)) changed = true
         }
         if (changed) this.pulse(now, true)
         return changed
     }
 
+    private purgeOwn(now: number): boolean {
+        const own = this.ensureOwn()
+        let upTo = own.purgedUpTo
+        for (const [k, record] of [...this.rows]) {
+            if (record.owner !== this.me.id || !('deleted' in record) || now - record.at < HOST_CATALOG_TOMBSTONE_MS) continue
+            this.rows.delete(k)
+            upTo = Math.max(upTo, record.version)
+        }
+        if (upTo === own.purgedUpTo) return false
+        own.purgedUpTo = upTo
+        for (const [k, record] of [...this.rows]) {
+            if (record.owner !== this.me.id || record.version > upTo) continue
+            if ('deleted' in record) {
+                this.rows.delete(k)
+                continue
+            }
+            const version = this.bump()
+            this.rows.set(k, { ...record, version, seq: version })
+        }
+        return true
+    }
+
     /** This Mac answers: its pulse goes up (at most every few seconds unless its rows changed) with its own clock. */
-    pulse(now: number, force = false): void {
-        const own = this.macs.get(this.me.id)!
-        if (!force && own.pulse > 0 && now - own.answeredAt < HOST_CATALOG_PULSE_MS) return
+    pulse(now: number, force = false, resting = false): void {
+        const own = this.ensureOwn()
+        if (!force && own.pulse > 0 && now - own.answeredAt < HOST_CATALOG_PULSE_MS && !!own.resting === resting) return
         own.pulse = this.bump()
         own.seq = own.pulse
         own.answeredAt = now
-        own.name = this.me.name
+        if (resting) own.resting = true
+        else delete own.resting
     }
 
     /**
-     * What changed here after `since`, for another Mac — every owner except `peer` (it owns its rows) and nothing that came
-     * from `peer` (it has it). The entry of each owner whose rows are in it comes along.
+     * Another Mac knows this Mac at a pulse it never gave — its counter went back (a store restored or not saved) or
+     * another Mac uses its id (a copied userData). It takes a new id; the old one is passed on to be forgotten.
+     */
+    renew(newId: string, knownPulse: number, now: number): void {
+        const old = this.ensureOwn()
+        const former = [old.id, ...(old.formerIds ?? [])].filter((id) => id !== newId).slice(0, MAX_FORMER_IDS)
+        this.macs.delete(old.id)
+        for (const [k, record] of [...this.rows]) if (record.owner === old.id) this.rows.delete(k)
+        ;(this.me as { id: string }).id = newId
+        this.seq = Math.max(this.seq, knownPulse) + SEQ_RESERVE
+        const own = this.ensureOwn()
+        own.formerIds = former
+        this.pulse(now, true)
+    }
+
+    /**
+     * What changed here after `since`, for another Mac — every owner except `peer` (it owns its rows) and, in a change
+     * list, nothing that came from `peer` (it has it). The entry of each owner whose rows are in it comes along.
      */
     delta(since: number, peer: string | null): CatalogBatch {
         const rows: CatalogRecord[] = []
         const owners = new Set<string>()
-        // a whole answer leaves nothing out but the peer's own: it drops what is not in it
+        const left = new Set<string>()
         const skipVia = since > 0 ? peer : null
         for (const record of this.rows.values()) {
-            if (record.seq <= since || record.owner === peer || (skipVia !== null && record.via === skipVia)) continue
+            if (record.owner === peer) continue
+            if (record.seq <= since || (skipVia !== null && record.via === skipVia)) {
+                left.add(record.owner)
+                continue
+            }
             const { seq: _s, via: _v, ...plain } = record
             rows.push(plain)
             owners.add(record.owner)
         }
         const macs: CatalogMac[] = []
+        const whole: string[] = []
         for (const mac of this.macs.values()) {
             if (mac.id === peer) continue
             if (mac.seq > since || owners.has(mac.id)) {
                 const { seq: _s, ...plain } = mac
                 macs.push(plain)
+                if (!left.has(mac.id)) whole.push(mac.id)
             }
         }
-        return { macs, rows }
+        return { macs, rows, whole }
     }
 
     /**
-     * Takes what another Mac (`via`) sent. A Mac entry wins with a higher pulse; a row wins with a higher version. A row
-     * this store does not have is taken only above what it already knew of that owner — it knows every live row up to
-     * that pulse, so an older unknown row is one that was ended (its «gone» mark already dropped). `full`: the sender
-     * sent all it has; a kept row of an owner it sent that it no longer has is dropped.
+     * Takes what another Mac (`via`) sent. A Mac entry wins with a higher pulse; a row wins with a higher version, and a
+     * row this store does not have is taken when it is newer than its owner's `purgedUpTo`. Rows at or below that are
+     * ended ones and are dropped. A Mac's former ids are forgotten.
      */
-    merge(batch: CatalogBatch, via: string | null, now: number, options: { full?: boolean } = {}): MergeResult {
-        const result: MergeResult = { changed: false, rowsChanged: false, rose: [], behind: [] }
-        const floor = new Map<string, number>()
-        const sent = new Map<string, CatalogMac>()
+    merge(batch: CatalogBatch, via: string | null, now: number): MergeResult {
+        const result: MergeResult = { changed: false, rowsChanged: false, rose: [], unknown: [] }
         for (const mac of batch.macs) {
-            if (mac.id === this.me.id || now - mac.answeredAt > HOST_CATALOG_FORGET_MAC_MS) continue
+            if (mac.id === this.me.id || now - mac.answeredAt > HOST_CATALOG_FORGET_MAC_MS || mac.answeredAt - now > MAX_CLOCK_AHEAD_MS) continue
+            // a copy of an id a Mac left, from before it left (a Mac still using that id answers later than that)
+            if (mac.answeredAt <= (this.retired.get(mac.id) ?? 0)) continue
             const kept = this.macs.get(mac.id)
             if (!kept && this.macs.size >= MAX_MACS) continue
-            floor.set(mac.id, kept?.pulse ?? 0)
-            sent.set(mac.id, mac)
             if (kept && mac.pulse <= kept.pulse) continue
-            if (kept && kept.pulse > 0 && mac.purgedUpTo > kept.pulse) result.behind.push(mac.id)
+            if (!kept && !(batch.whole ?? []).includes(mac.id)) result.unknown.push(mac.id)
             this.macs.set(mac.id, { ...mac, seq: this.bump() })
             result.rose.push(mac.id)
             result.changed = true
+            if (kept) continue
+            for (const former of mac.formerIds ?? []) {
+                if (former === this.me.id) continue
+                this.retired.set(former, Math.max(this.retired.get(former) ?? 0, mac.answeredAt))
+                if ((this.macs.get(former)?.answeredAt ?? 0) <= mac.answeredAt && this.forgetMac(former)) result.rowsChanged = true
+            }
         }
-        const counts = new Map<string, number>()
-        for (const record of this.rows.values()) counts.set(record.owner, (counts.get(record.owner) ?? 0) + 1)
+        const live = new Map<string, number>()
+        for (const record of this.rows.values()) if (!('deleted' in record)) live.set(record.owner, (live.get(record.owner) ?? 0) + 1)
         for (const record of batch.rows) {
-            if (record.owner === this.me.id || !this.macs.has(record.owner)) continue
+            const owner = this.macs.get(record.owner)
+            if (record.owner === this.me.id || !owner || record.version <= owner.purgedUpTo) continue
             const k = key(record.owner, record.id)
             const kept = this.rows.get(k)
-            if (kept) {
-                if (record.version <= kept.version) continue
-            } else {
-                const known = floor.get(record.owner) ?? this.macs.get(record.owner)!.pulse
-                if (record.version <= known) continue
-                if ((counts.get(record.owner) ?? 0) >= MAX_ROWS_PER_OWNER) continue
-                counts.set(record.owner, (counts.get(record.owner) ?? 0) + 1)
-            }
+            if (kept && record.version <= kept.version) continue
+            const wasLive = !!kept && !('deleted' in kept)
+            const isLive = !('deleted' in record)
+            if (isLive && !wasLive && (live.get(record.owner) ?? 0) >= MAX_LIVE_ROWS_PER_OWNER) continue
+            if (isLive !== wasLive) live.set(record.owner, (live.get(record.owner) ?? 0) + (isLive ? 1 : -1))
             this.rows.set(k, { ...record, seq: this.bump(), via })
             result.changed = true
             result.rowsChanged = true
-        }
-        if (options.full) {
-            const present = new Set(batch.rows.map((record) => key(record.owner, record.id)))
-            for (const [k, record] of [...this.rows]) {
-                const mac = sent.get(record.owner)
-                if (!mac || present.has(k) || record.version > mac.pulse) continue
-                this.rows.delete(k)
-                result.changed = true
-                result.rowsChanged = true
-            }
         }
         if (this.dropPurged()) result.rowsChanged = result.changed = true
         return result
     }
 
-    /** «Gone» marks the owner itself dropped, and Macs nobody has heard from in thirty days with their rows. */
+    /** Macs nobody has heard from in thirty days, with their rows. */
     forget(now: number): boolean {
         let changed = false
+        for (const [id, at] of [...this.retired]) if (now - at > HOST_CATALOG_FORGET_MAC_MS) this.retired.delete(id)
         for (const mac of [...this.macs.values()]) {
             if (mac.id === this.me.id || now - mac.answeredAt <= HOST_CATALOG_FORGET_MAC_MS) continue
-            this.macs.delete(mac.id)
-            for (const [k, record] of [...this.rows]) if (record.owner === mac.id) this.rows.delete(k)
+            this.forgetMac(mac.id)
             changed = true
         }
-        return this.dropPurged() || changed
+        return changed
     }
 
-    /** Drops one Mac and its rows (its Remote hosts entry was removed); it comes back only if another Mac still passes it on. */
+    /** Drops one Mac and its rows; it comes back (read whole) only if another Mac still passes it on. */
     forgetMac(id: string): boolean {
         if (id === this.me.id || !this.macs.delete(id)) return false
         for (const [k, record] of [...this.rows]) if (record.owner === id) this.rows.delete(k)
@@ -289,7 +353,7 @@ export class CatalogStore {
     private dropPurged(): boolean {
         let changed = false
         for (const [k, record] of [...this.rows]) {
-            if (!('deleted' in record) || record.owner === this.me.id) continue
+            if (record.owner === this.me.id) continue
             const owner = this.macs.get(record.owner)
             if (owner && record.version <= owner.purgedUpTo) {
                 this.rows.delete(k)
@@ -300,7 +364,7 @@ export class CatalogStore {
     }
 
     toJSON(): CatalogStoreData {
-        return { me: this.me, seq: this.seq, macs: [...this.macs.values()], rows: [...this.rows.values()] }
+        return { me: { ...this.me }, seq: this.seq, purgedAt: this.purgedAt, retired: Object.fromEntries(this.retired), macs: [...this.macs.values()], rows: [...this.rows.values()] }
     }
 }
 
@@ -328,7 +392,12 @@ export function readCatalogStoreData(value: unknown, mask?: (line: string) => st
         const record = readCatalogRecord(raw, mask)
         if (record) rows.push({ ...record, seq: seqOf(raw), via: viaOf(raw) })
     }
-    return { me: { id: me.id, name: text(me.name, 64) || me.id.slice(0, 8) }, seq: data.seq, macs, rows }
+    const purgedAt = isTime(data.purgedAt) ? data.purgedAt : 0
+    const retired: Record<string, number> = {}
+    if (data.retired && typeof data.retired === 'object') {
+        for (const [id, at] of Object.entries(data.retired as Record<string, unknown>).slice(0, 256)) if (MAC_ID.test(id) && isTime(at)) retired[id] = at
+    }
+    return { me: { id: me.id, name: text(me.name, 64) || me.id.slice(0, 8) }, seq: data.seq, purgedAt, retired, macs, rows }
 }
 
 /** A batch another Mac sent, read field by field (rows that do not read are left out, not guessed). */
@@ -336,7 +405,8 @@ export function readCatalogBatch(value: unknown, mask?: (line: string) => string
     const data = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const macs = Array.isArray(data.macs) ? data.macs.slice(0, MAX_MACS).map(readCatalogMac).filter((mac): mac is CatalogMac => !!mac) : []
     const rows = Array.isArray(data.rows)
-        ? data.rows.slice(0, MAX_MACS * MAX_ROWS_PER_OWNER).map((row) => readCatalogRecord(row, mask)).filter((row): row is CatalogRecord => !!row)
+        ? data.rows.slice(0, MAX_MACS * MAX_LIVE_ROWS_PER_OWNER).map((row) => readCatalogRecord(row, mask)).filter((row): row is CatalogRecord => !!row)
         : []
-    return { macs, rows }
+    const whole = Array.isArray(data.whole) ? data.whole.filter((id): id is string => typeof id === 'string' && MAC_ID.test(id)).slice(0, MAX_MACS) : []
+    return { macs, rows, whole }
 }

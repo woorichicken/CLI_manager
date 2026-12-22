@@ -202,12 +202,18 @@ test.describe('T770 HostCatalog', () => {
         expect(host).toMatchObject({ unreachable: false, asOf: null })
     })
 
-    test('no window showing: the API is not asked — Retry asks anyway', async () => {
+    test('no window showing: the host is told once that this Mac rests, then asked only every five minutes — Retry asks anyway', async () => {
         const t = make({ visible: false })
         await t.catalog.tick()
-        expect(t.calls).toEqual([])
-        await t.catalog.retry()
         expect(t.calls).toEqual([HOST_CATALOG_EXCHANGE_PATH])
+        t.setNow(1_100_000)
+        await t.catalog.tick()
+        expect(t.calls).toHaveLength(1)
+        await t.catalog.retry()
+        expect(t.calls).toHaveLength(2)
+        t.setNow(1_000_000 + 5 * 60_000)
+        await t.catalog.tick()
+        expect(t.calls).toHaveLength(3)
     })
 
     test('the store is read back at start; slice 1\'s per-host copies are deleted', async () => {

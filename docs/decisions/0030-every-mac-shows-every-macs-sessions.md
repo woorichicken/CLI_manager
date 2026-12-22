@@ -94,6 +94,15 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
   per-host files are removed at start). A Mac known only through another shows under «OTHER MACS» with a note that
   this Mac does not reach it itself. Removing a Remote host forgets that Mac here; it comes back only if another Mac
   still passes it on. Load before/after: T802 (in-process) and T771's opt-in window count.
+- Slice 5 review (2026-12-22, an independent reviewer; each case is a T800 test that failed before): the «refuse an
+  unknown row at or below what this Mac knew of its owner» rule assumed every Mac held all of an owner's rows, which a
+  removed-then-relearned host, a lost store at an address or a push-only Mac breaks. Now the owner keeps its live rows
+  above `purgedUpTo` (it drops old «gone» marks once a day and gives the live rows newer versions), so the floor is the
+  owner's own `purgedUpTo`; a Mac new here that came without all its rows (`whole`) is read whole from the sender (or
+  pushed whole: `resend`); another Mac at an address resets both directions. Each side sends the highest pulse it knows
+  of the other: a Mac known ahead of its own counter (a restored store, a copied userData) takes a new id and lists the
+  old one in `formerIds`. A Mac nobody looks at says so once and checks in every 5 minutes (`resting`), judged after
+  11 minutes. An entry dated more than a day ahead is refused; the row cap counts live rows only.
 
 ## Not known yet
 

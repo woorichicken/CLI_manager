@@ -6,6 +6,8 @@ import {
     HOST_CATALOG_ASKED_MS,
     HOST_CATALOG_FORWARD_STALE_MS,
     HOST_CATALOG_POLL_MS,
+    HOST_CATALOG_RESTING_ASK_MS,
+    HOST_CATALOG_RESTING_STALE_MS,
     cannotReachWords,
     catalogOnlyRows,
     hostUnreachable,
@@ -41,7 +43,7 @@ interface HostEntry {
     since: number
     /** This Mac's counter when it last pushed to that host. */
     pushed: number
-    /** Ask everything next time (its counter went back, or this Mac is behind its dropped «gone» marks). */
+    /** Ask everything next time (its counter went back, another Mac answers there, or it brought a Mac new here). */
     needFull: boolean
     /** A host on an older build: its whole list, kept here only. */
     legacy: HostCatalogCopy | null
@@ -103,8 +105,13 @@ interface ExchangeAnswer {
     mac: { id: string; name: string }
     seq: number
     full: boolean
+    /** The highest pulse the answering Mac knows of the asking one (a pulse it never gave: its counter went back). */
+    yourPulse: number
+    /** The push brought a Mac new to the answering one: push everything next time. */
+    resend: boolean
     macs: CatalogMac[]
     rows: CatalogRecord[]
+    whole: string[]
 }
 
 /**
@@ -124,6 +131,9 @@ export class HostCatalog {
     private rowsDirty = false
     private savedAt = 0
     private askedAt = 0
+    private exchangedAt = 0
+    /** The last exchange already told the hosts this Mac rests. */
+    private restingSent = false
     private lookingSince: number | null = null
     /** This Mac's clock when a Mac's pulse last went up here — the others' clocks never decide reachability. */
     private readonly riseAt = new Map<string, number>()
@@ -226,19 +236,25 @@ export class HostCatalog {
         this.forgetGone(new Set(hosts.map((host) => host.hostId)))
         const now = this.now()
         if (this.store.forget(now)) this.markDirty(true)
-        if (force || this.looking(now)) {
+        const looking = force || this.looking(now)
+        if (looking) {
             if (this.lookingSince === null) this.lookingSince = now
-            this.refreshOwn(now)
-            await Promise.all(hosts.filter((host) => HOST_ID.test(host.hostId)).map((host) => this.read(host)))
         } else {
             this.lookingSince = null
+        }
+        // nobody looks: say so once, then check in now and then, so the others do not take this Mac for gone
+        if (looking || !this.restingSent || now - this.exchangedAt >= HOST_CATALOG_RESTING_ASK_MS) {
+            this.exchangedAt = now
+            this.restingSent = !looking
+            this.refreshOwn(now)
+            await Promise.all(hosts.filter((host) => HOST_ID.test(host.hostId)).map((host) => this.read(host, !looking)))
         }
         this.saveIfDue()
         this.emit()
     }
 
-    private refreshOwn(now: number): void {
-        if (now - this.ownAt < OWN_ROWS_MS) return
+    private refreshOwn(now: number, force = false): void {
+        if (!force && now - this.ownAt < OWN_ROWS_MS) return
         this.ownAt = now
         let rows: HostCatalogRow[]
         try {
@@ -260,17 +276,28 @@ export class HostCatalog {
         if (result.changed) this.markDirty(result.rowsChanged)
     }
 
-    private async read(host: HostSessionsHost): Promise<void> {
+    /** Another Mac knows this one at a pulse it never gave: take a new id (the old one is forgotten everywhere). */
+    private checkKnownPulse(known: number, now: number): void {
+        if (known <= this.store.seq) return
+        console.warn('[host-catalog] another Mac knows this Mac ahead of its own counter: taking a new id')
+        this.store.renew(this.deps.newMacId?.() ?? randomUUID(), known, now)
+        for (const entry of this.entries.values()) entry.pushed = 0
+        this.refreshOwn(now, true)
+        this.markDirty(true)
+    }
+
+    private async read(host: HostSessionsHost, resting = false): Promise<void> {
         const entry = this.entry(host.hostId)
         const failed = (): void => {
             entry.catalog = 'down'
             entry.catalogAt = this.now()
         }
-        this.store.pulse(this.now())
+        this.store.pulse(this.now(), false, resting)
         const pushedSeq = this.store.seq
         const since = entry.needFull ? 0 : entry.since
         const push = this.store.delta(entry.pushed, entry.macId)
-        const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, macs: push.macs, rows: push.rows }))
+        const yourPulse = entry.macId ? this.store.mac(entry.macId)?.pulse ?? 0 : 0
+        const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole }))
         let answer: { status: number; body: Buffer }
         try {
             answer = await this.deps.call(host, { method: 'POST', path: HOST_CATALOG_EXCHANGE_PATH, body }, HOST_CATALOG_CLIENT)
@@ -296,16 +323,27 @@ export class HostCatalog {
         // removed from Remote hosts while asked: nothing of it is kept
         if (this.entries.get(host.hostId) !== entry) return
         const now = this.now()
-        if (entry.macId !== parsed.mac.id) {
-            // another Mac at that address (or the first answer): start over with it
-            entry.macId = parsed.mac.id
-            entry.pushed = 0
+        if (parsed.mac.id === this.store.me.id) {
+            // a Mac that answers with this Mac's own id: one of the two copied the other's userData
+            this.checkKnownPulse(this.store.seq + 1, now)
+            failed()
+            return
         }
-        const result = this.store.merge({ macs: parsed.macs, rows: parsed.rows }, parsed.mac.id, now, { full: parsed.full })
+        this.checkKnownPulse(parsed.yourPulse, now)
+        let changedMac = false
+        if (entry.macId !== null && entry.macId !== parsed.mac.id) {
+            // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
+            if (this.store.forgetMac(entry.macId)) this.markDirty(true)
+            changedMac = true
+        }
+        const firstAnswer = entry.macId === null
+        entry.macId = parsed.mac.id
+        const result = this.store.merge({ macs: parsed.macs, rows: parsed.rows, whole: parsed.whole }, parsed.mac.id, now)
         this.noteMerge(result, now)
-        entry.needFull = result.behind.length > 0 || parsed.seq < since
+        // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
+        entry.needFull = changedMac || parsed.seq < since || result.unknown.length > 0
         entry.since = parsed.seq
-        entry.pushed = Math.max(entry.pushed, pushedSeq)
+        entry.pushed = changedMac || parsed.resend ? 0 : firstAnswer ? pushedSeq : Math.max(entry.pushed, pushedSeq)
         entry.legacy = null
         entry.readAt = now
         entry.catalog = 'ok'
@@ -347,24 +385,33 @@ export class HostCatalog {
     answer(body: unknown): ExchangeAnswer {
         const raw = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
         const from = raw.mac && typeof raw.mac === 'object' ? (raw.mac as Record<string, unknown>).id : undefined
-        const peer = typeof from === 'string' && MAC_ID.test(from) && from !== this.store.me.id ? from : null
         const now = this.now()
-        this.askedAt = now
+        // a resting Mac checking in does not make this one look
+        if (raw.resting !== true) this.askedAt = now
+        const idBefore = this.store.me.id
+        if (typeof from === 'string' && from === this.store.me.id) this.checkKnownPulse(this.store.seq + 1, now)
+        if (isCount(raw.yourPulse)) this.checkKnownPulse(raw.yourPulse, now)
+        const renewed = this.store.me.id !== idBefore
+        const peer = typeof from === 'string' && MAC_ID.test(from) && from !== this.store.me.id ? from : null
         this.refreshOwn(now)
-        this.store.pulse(now)
+        this.store.pulse(now, false, !this.looking(now))
         const since = isCount(raw.since) ? raw.since : 0
         const full = since === 0 || since > this.store.seq
         const out = this.store.delta(full ? 0 : since, peer)
         let shows = false
+        // a new id here: what the asker pushed under the old one is taken again, whole
+        let resend = renewed
         if (peer) {
             const result = this.store.merge(readCatalogBatch(raw, maskLine), peer, now)
             this.noteMerge(result, now)
+            resend ||= result.unknown.some((id) => id !== peer)
             // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
             shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
         }
         this.saveIfDue()
         if (shows) this.emit()
-        return { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, macs: out.macs, rows: out.rows }
+        const yourPulse = peer ? this.store.mac(peer)?.pulse ?? 0 : 0
+        return { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [] }
     }
 
     private saveIfDue(): void {
@@ -447,8 +494,8 @@ export class HostCatalog {
         for (const macId of this.store.macIds()) {
             if (macId === this.store.me.id || listed.has(macId)) continue
             const mac = this.store.mac(macId)!
-            const unreachable = this.lookingSince !== null &&
-                now - Math.max(this.riseAt.get(macId) ?? 0, this.lookingSince) > HOST_CATALOG_FORWARD_STALE_MS
+            const stale = mac.resting ? HOST_CATALOG_RESTING_STALE_MS : HOST_CATALOG_FORWARD_STALE_MS
+            const unreachable = this.lookingSince !== null && now - Math.max(this.riseAt.get(macId) ?? 0, this.lookingSince) > stale
             passedOn.push({
                 hostId: `mac:${macId}`,
                 target: '',
@@ -461,6 +508,7 @@ export class HostCatalog {
             })
         }
         passedOn.sort((a, b) => a.name.localeCompare(b.name))
+        for (const id of [...this.riseAt.keys()]) if (!this.store.mac(id)) this.riseAt.delete(id)
         return { hosts: [...hosts, ...passedOn] }
     }
 
@@ -492,5 +540,14 @@ function readExchangeAnswer(value: unknown): ExchangeAnswer | null {
     if (!mac || typeof mac.id !== 'string' || !MAC_ID.test(mac.id) || !isCount(raw.seq)) return null
     const batch = readCatalogBatch(raw, maskLine)
     const name = typeof mac.name === 'string' ? mac.name.slice(0, 64) : mac.id.slice(0, 8)
-    return { mac: { id: mac.id, name }, seq: raw.seq, full: raw.full === true, macs: batch.macs, rows: batch.rows }
+    return {
+        mac: { id: mac.id, name },
+        seq: raw.seq,
+        full: raw.full === true,
+        yourPulse: isCount(raw.yourPulse) ? raw.yourPulse : 0,
+        resend: raw.resend === true,
+        macs: batch.macs,
+        rows: batch.rows,
+        whole: batch.whole ?? []
+    }
 }

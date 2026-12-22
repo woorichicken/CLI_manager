@@ -68,6 +68,8 @@ test.describe('T800 the store', () => {
         c.setOwn(sessionRows('c', 2), BASE_TIME + 1000 + HOST_CATALOG_TOMBSTONE_MS)
         expect(c.toJSON().rows.some((row) => 'deleted' in row)).toBe(false)
         expect(c.ownMac.purgedUpTo).toBeGreaterThan(0)
+        // the live rows were given newer versions: every live row of an owner is newer than its purgedUpTo
+        expect(c.toJSON().rows.every((row) => row.version > c.ownMac.purgedUpTo)).toBe(true)
         // the receiver drops its copy of the mark once the owner says it dropped it
         a.merge(c.delta(0, null), 'mac-c', BASE_TIME + HOST_CATALOG_TOMBSTONE_MS + 2000)
         expect(a.toJSON().rows.some((row) => 'deleted' in row)).toBe(false)
@@ -88,10 +90,28 @@ test.describe('T800 the store', () => {
         expect(a.toJSON().rows.filter((row) => row.owner === 'mac-c')).toHaveLength(1)
         a.merge(d.delta(0, 'mac-a'), 'mac-d', BASE_TIME + 8 * DAY)
         expect(ids(a.liveRows('mac-c'))).toEqual(['c-s0000'])
-        // and d itself: told it is behind the dropped marks, a whole read from a current Mac drops its stale row
-        const told = d.merge(a.delta(0, 'mac-d'), 'mac-a', BASE_TIME + 8 * DAY, { full: true })
-        expect(told.behind).toContain('mac-c')
+        // and d itself: any batch carrying C's newer entry drops its stale row (at or below C's purgedUpTo)
+        d.merge(a.delta(0, 'mac-d'), 'mac-a', BASE_TIME + 8 * DAY)
         expect(ids(d.liveRows('mac-c'))).toEqual(['c-s0000'])
+    })
+
+    test('a Mac entry dated more than a day ahead of this Mac is not taken (it would never be forgotten)', () => {
+        const a = store('mac-a')
+        a.merge({ macs: [{ id: 'mac-x', name: 'x', pulse: 5, answeredAt: BASE_TIME + 2 * DAY, purgedUpTo: 0 }], rows: [] }, 'mac-b', BASE_TIME)
+        expect(a.mac('mac-x')).toBeUndefined()
+    })
+
+    test('the row cap counts live rows only: an owner that ended many sessions still gets new ones through', () => {
+        const c = store('mac-c')
+        const a = store('mac-a')
+        c.setOwn(sessionRows('c', 1200), BASE_TIME)
+        a.merge(c.delta(0, null), 'mac-c', BASE_TIME)
+        c.setOwn([], BASE_TIME + 1000)
+        a.merge(c.delta(0, null), 'mac-c', BASE_TIME + 1000)
+        const fresh = sessionRows('n', 1)
+        c.setOwn(fresh, BASE_TIME + 2000)
+        a.merge(c.delta(0, null), 'mac-c', BASE_TIME + 2000)
+        expect(ids(a.liveRows('mac-c'))).toEqual(['n-s0000'])
     })
 
     test('the owner\'s clock does not order anything: versions do, even with its clock an hour behind', () => {
@@ -245,5 +265,122 @@ test.describe('T800 Macs passing rows on', () => {
         expect(ids(net.view('b', 'old')?.rows)).toEqual(['old-s0000', 'old-s0001'])
         expect(net.view('a', 'old')).toBeUndefined()
         expect(JSON.stringify(net.macs.get('a')!.catalog.state())).not.toContain('old-s0000')
+    })
+
+    test('review 1 — another Mac at a host\'s address (its store lost): both sides get everything, no ghost of the old id', async () => {
+        net = new CatalogNet()
+        net.add('a', { rows: sessionRows('a', 60) })
+        net.add('b', { rows: sessionRows('b', 5) })
+        net.link('b', 'a')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        const oldId = net.macs.get('a')!.catalog.macId
+        net.restart('a', { lose: true })
+        net.macs.get('a')!.rows = sessionRows('a', 60, 9)
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(net.macs.get('a')!.catalog.macId).not.toBe(oldId)
+        expect(net.view('b', 'a')?.rows).toHaveLength(60)
+        expect(net.view('b', 'a')?.rows[0].lastLine).toContain('step 9')
+        expect(net.view('a', 'b')?.rows).toHaveLength(5)
+        expect(net.macs.get('b')!.catalog.state().hosts.filter((host) => host.name === 'a')).toHaveLength(1)
+    })
+
+    test('review 2 — a host removed here and learned again through another Mac comes back whole', async () => {
+        net = new CatalogNet()
+        net.add('a')
+        net.add('b')
+        net.add('c', { rows: sessionRows('c', 5) })
+        net.link('a', 'b')
+        net.link('a', 'c')
+        net.link('b', 'c')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        net.macs.get('a')!.hosts = net.macs.get('a')!.hosts.filter((host) => host.target !== 'c')
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(net.view('a', 'c')).toMatchObject({ passedOn: true })
+        expect(net.view('a', 'c')?.rows).toHaveLength(5)
+        // and a Mac that reads A whole gets them too
+        net.add('z')
+        net.link('z', 'a')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        expect(net.view('z', 'c')?.rows).toHaveLength(5)
+    })
+
+    test('review 3 — a Mac that only receives pushes, off past the dropped «gone» marks, drops the ended session too', async () => {
+        net = new CatalogNet()
+        const o = net.add('o', { rows: sessionRows('o', 2) })
+        const m = net.add('m')
+        net.add('h')
+        net.link('h', 'o')
+        net.link('h', 'm')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        expect(net.view('m', 'o')?.rows).toHaveLength(2)
+        m.down = true
+        o.rows = sessionRows('o', 1)
+        for (let i = 0; i < 3; i += 1) await net.round()
+        net.now += 8 * DAY
+        for (let i = 0; i < 3; i += 1) await net.round()
+        m.down = false
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(ids(net.view('m', 'o')?.rows)).toEqual(['o-s0000'])
+        net.add('z')
+        net.link('z', 'm')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        expect(ids(net.view('z', 'o')?.rows)).toEqual(['o-s0000'])
+    })
+
+    test('review 4 — a Mac whose counter went back (an old store restored) takes a new id and is seen again', async () => {
+        net = new CatalogNet()
+        const a = net.add('a', { rows: sessionRows('a', 3) })
+        net.add('b')
+        net.link('a', 'b')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        const oldId = a.catalog.macId
+        // a backup taken now; then a long while of work moves its counter well past the 1000 a restart jumps
+        const backup = net.snapshot('a')
+        for (let i = 0; i < 400; i += 1) {
+            a.rows = sessionRows('a', 3, i)
+            await net.round()
+        }
+        expect(JSON.parse(net.snapshot('a')).store.seq).toBeGreaterThan(JSON.parse(backup).store.seq + 1000)
+        net.restart('a', { restore: backup })
+        a.rows = sessionRows('a', 4, 3)
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(a.catalog.macId).not.toBe(oldId)
+        expect(net.view('b', 'a')?.rows).toHaveLength(4)
+        expect(net.macs.get('b')!.catalog.state().hosts.filter((host) => host.name === 'a')).toHaveLength(1)
+    })
+
+    test('review 4b — two Macs with one id (a copied userData) part ways and each sees the other', async () => {
+        net = new CatalogNet()
+        const x = net.add('x', { rows: sessionRows('x', 2) })
+        await net.round()
+        const y = net.add('y', { rows: sessionRows('y', 3) })
+        net.restart('y', { restore: net.snapshot('x') })
+        expect(y.catalog.macId).toBe(x.catalog.macId)
+        net.link('y', 'x')
+        for (let i = 0; i < 5; i += 1) await net.round()
+        expect(y.catalog.macId).not.toBe(x.catalog.macId)
+        expect(ids(net.view('y', 'x')?.rows)).toEqual(['x-s0000', 'x-s0001'])
+        expect(ids(net.view('x', 'y')?.rows)).toEqual(['y-s0000', 'y-s0001', 'y-s0002'])
+    })
+
+    test('review 5 — a Mac nobody looks at checks in, resting: not taken for gone; really gone after the resting limit', async () => {
+        net = new CatalogNet()
+        const a = net.add('a', { rows: sessionRows('a', 2), visible: false })
+        net.add('b')
+        net.link('a', 'b')
+        for (let i = 0; i < 2; i += 1) await net.round()
+        await a.catalog.retry() // the first contact
+        for (let i = 0; i < 66; i += 1) {
+            await net.round()
+            expect(net.view('b', 'a')?.unreachable, `round ${i}`).toBe(false)
+        }
+        a.down = true
+        let rounds = 0
+        while (!net.view('b', 'a')?.unreachable && rounds < 100) {
+            await net.round()
+            rounds += 1
+        }
+        expect(rounds * 10).toBeLessThanOrEqual(11 * 60 + 10)
+        expect(net.view('b', 'a')?.unreachable).toBe(true)
     })
 })

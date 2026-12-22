@@ -37,6 +37,12 @@ export const HOST_CATALOG_FORWARD_STALE_MS = 60_000
 export const HOST_CATALOG_PULSE_MS = 5_000
 /** Another Mac asked within this long: someone looks, so this Mac keeps asking its own hosts too. */
 export const HOST_CATALOG_ASKED_MS = 30_000
+/** An owner drops its old «gone» marks at most this often (and then gives its live rows newer versions). */
+export const HOST_CATALOG_PURGE_EVERY_MS = 24 * 60 * 60 * 1000
+/** Nobody looks: this Mac still checks in with its hosts this often, marked «resting». */
+export const HOST_CATALOG_RESTING_ASK_MS = 5 * 60_000
+/** A resting Mac counts as unreachable only after this long without its pulse going up. */
+export const HOST_CATALOG_RESTING_STALE_MS = 11 * 60_000
 
 /** One Mac as the catalog passes it on: its pulse (its counter when it last answered) and its own clock then. */
 export interface CatalogMac {
@@ -45,8 +51,12 @@ export interface CatalogMac {
     pulse: number
     /** The Mac's own clock when it last answered anyone — the «as of» every Mac shows for it. */
     answeredAt: number
-    /** Its «gone» marks up to this version are dropped. */
+    /** Its «gone» marks up to this version are dropped — and every live row of it is newer than this. */
     purgedUpTo: number
+    /** No window of it shows: it only checks in every few minutes. */
+    resting?: boolean
+    /** Ids this Mac used before (a lost or restored store): the others forget them. */
+    formerIds?: string[]
 }
 
 /** A session row as Macs pass it on: keyed by (owner, id), versioned by its owner — or a «gone» mark. */
