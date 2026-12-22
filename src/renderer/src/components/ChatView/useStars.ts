@@ -54,8 +54,8 @@ export function useWantedStar({ stars, sessionId, source, readTurns, show }: {
     source: ConversationSnapshot | null
     /** read at least this many of the last turns */
     readTurns: (count: number) => void
-    /** false: the turn is read but not drawn */
-    show: (sourceIndex: number) => boolean
+    /** false: the turn is read but not drawn. `unfolding`: it is on the next render */
+    show: (sourceIndex: number) => boolean | 'unfolding'
 }): void {
     const [asked, setAsked] = useState(0)
     const waiting = useRef({ starId: '', since: 0 })
@@ -76,7 +76,9 @@ export function useWantedStar({ stars, sessionId, source, readTurns, show }: {
         if (source.unavailable) return stars.settle(star.id, source.unavailable === 'read-failed' ? 'unreadable' : 'no-record')
         const index = findStarredTurn(star, source)
         if (index >= 0) {
-            stars.settle(star.id, latest.current.show(index) ? undefined : 'hidden')
+            const drawn = latest.current.show(index)
+            if (drawn === 'unfolding') setAsked((count) => count + 1)
+            else stars.settle(star.id, drawn ? undefined : 'hidden')
             return
         }
         const readable = Math.min(source.totalTurns, CHAT_TURN_MAX)

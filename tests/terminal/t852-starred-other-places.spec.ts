@@ -108,6 +108,27 @@ test('T852: a thread\'s copy of a starred message is not starred, and ★ and Th
     await expect(page.locator(`[data-session-item="${A}"]`)).toBeVisible()
 })
 
+test('T852: a star on a turn a thread copied unfolds what came before and goes there', async () => {
+    test.setTimeout(90_000)
+    const said = ['Which cache?', 'The image cache.', 'And then?', 'Then deploy.']
+    const parent = writeClaude(claudeDir, project, conversation(1), said, 600_000)
+    const copy = writeClaude(claudeDir, project, conversation(2), said)
+    const records = fs.readFileSync(parent, 'utf8').replaceAll(conversation(1), conversation(2)).split('\n')
+    fs.writeFileSync(copy, records.join('\n'))
+    const anchor = JSON.parse(records[1]).timestamp
+    const forkedAt = Date.parse(JSON.parse(records[2]).timestamp) - 1000
+    const page = await launch([claudeSession(A, 'Deploy', 1, parent), claudeSession(B, 'Deploy · thread', 2, copy)],
+        { sessionRelations: [{ from: A, to: B, kind: 'opened', at: forkedAt, anchor: { turnTs: anchor } }] })
+    const ref = { conversationId: conversation(2), turnIndex: 1, turnTs: anchor, role: 'assistant' }
+    expect(await page.evaluate(([id, at]) => (window as any).api.starMessage(id, at), [B, ref] as const)).toEqual({ ok: true })
+    await page.getByTestId('sidebar-starred-toggle').click()
+    await rows(page).click()
+    await expect(chat(page)).toHaveAttribute('data-session-id', B)
+    await expect(turnWith(page, 'The image cache.')).toHaveClass(/chat-turn-found/, { timeout: 15_000 })
+    await expect(page.getByTestId('chat-thread-origin')).toHaveAttribute('data-shows-copied', 'true')
+    await expect(page.getByTestId('star-window')).toHaveCount(0)
+})
+
 test('T852: a star from another window, a rewound message, a moved-on session', async () => {
     test.setTimeout(120_000)
     const file = writeClaude(claudeDir, project, conversation(1), ['Keep this one', 'Kept answer.', 'Going back over this', 'An answer rewound later.'], 3_600_000)

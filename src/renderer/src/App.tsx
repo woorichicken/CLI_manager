@@ -65,7 +65,7 @@ import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
-import { parentSessionsOf, sessionsBelow, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { parentSessionsOf, sessionsBelow, threadOriginsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
 import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
@@ -1824,6 +1824,7 @@ function App() {
     const sidebarThreadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
+    const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
     const onScreenKey = [activeSession?.id ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
     const navigationWorkspaces = useMemo(
         () => withBotHomesAsRows(withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')), shownBots, sortedWorkspaces),
@@ -3097,6 +3098,7 @@ function App() {
                                         />
                                         <SessionChatSlot
                                             sessionId={session.id}
+                                            threadOrigin={threadOrigins.get(session.id)}
                                             visible={isVisible && !isInGridView}
                                             enabled={isAgentSession(session)}
                                             fontSize={settings.fontSize}

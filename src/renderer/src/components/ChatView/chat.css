@@ -727,3 +727,9 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .chat-turn-user[data-star-found].chat-turn-found { animation: none; }
 .chat-turn-user[data-star-found].chat-turn-found .chat-user-bubble { animation: chat-turn-found 1.6s ease-out; }
 @keyframes chat-turn-found { 0%, 40% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.85); } 100% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0); } }
+/* a thread opened as a session: where it came from, and the way back to the turns it copied */
+.chat-thread-origin { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--chat-line); color: var(--chat-dim); font-size: 0.85em; }
+.chat-thread-origin > svg { flex-shrink: 0; }
+.chat-thread-origin .chat-link-button { font-size: inherit; }
+.chat-thread-origin-text { min-width: 0; overflow-wrap: anywhere; }
+.chat-thread-origin-text .chat-link-button { display: inline; text-align: left; }

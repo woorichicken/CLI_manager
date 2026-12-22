@@ -259,6 +259,8 @@ test('T296 #281 review ②: with the thread also on screen in a split pane, ⌘J
     await page.locator(`[data-session-tab="${PARENT}"]`).click({ button: 'right' })
     await page.getByText('Open Side by Side', { exact: true }).click()
     await expect(page.locator(`[data-session-id="${PARENT}"] .chat-view, [data-session-id="${PARENT}"] [data-testid="view-toggle-chat"]`).first()).toBeVisible({ timeout: 10_000 })
+    // the parent's card comes back a moment after the split: counted too early, the chip is already under it
+    await panel.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
     if (await panel.count() === 0) {
         const chip = page.locator(`[data-testid="chat-view"][data-session-id="${PARENT}"] > .chat-main`).getByTestId('chat-thread-chip')
         await chip.click()
