@@ -63,6 +63,7 @@ Any session may append to `## Open` without running a curation skill.
 ### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
 
 - 관찰 — june 에서 T102·T296·T3·T400·T409·T58 이 실패하고 T234 는 간헐(위 T234 항목). 같은 판이 맥북에서는 통과했다. 1.55.0 은 `--skip-tests` 로 빌드했다.
+- 2026-12-22 — 1.58.0(f729c7f4)을 june 에서: T409 「outlives a killed app」 3/3 실패(`T409-WHILE-AWAY-5` 가 안 나옴) · T296 「#281 review ②」 는 열린 스레드 칸이 누르려는 칩을 덮어 시간 초과 · T485 쿠키 암호화는 `Ad-hoc codesign` 실패 · T231 은 View ▾ 의 탭 줄이 셋(Board · Map · Bots)인데 기대값이 2 라 어느 맥에서나 실패할 것(기대값만 3 으로 고치면 끝까지 통과).
 - 2026-12-22 — june 의 전역 pnpm 은 9.15 라 새 워크트리 `pnpm install --frozen-lockfile` 이 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`(patchedDependencies 해시)로 멈춘다. `npx -y pnpm@10.34.10 install --frozen-lockfile` 은 된다(CI 도 pnpm 10). 위 「pnpm 9」 차이의 한 근거.
 - 트리거 — 다음 릴리즈를 june 에서 시험까지 돌려 낼 때. 한 개씩 june·맥북에서 같은 판으로 돌려 환경 차이(화면 크기·폰트·셸 PATH·pnpm 9)인지 제품 결함인지부터 가른다.
 

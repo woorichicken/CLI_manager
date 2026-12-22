@@ -36,7 +36,7 @@ test('T838 relations and conversations survive the other Mac\'s terminal host re
         // The Mini's `claude`: a new conversation has a new id, --resume keeps the one it names, and it says how it was started.
         const agent = path.join(box.home, 'claude')
         fs.writeFileSync(agent, `#!/bin/sh
-echo "T838-ARGS=[$*]"
+echo "$*" >> "$HOME/starts"
 ID=
 while [ $# -gt 0 ]; do [ "$1" = --resume ] && ID=$2; shift; done
 if [ -z "$ID" ]; then if [ -e "$HOME/first" ]; then ID=83883883-0000-0000-0000-0000000000ff; else ID=${CONVERSATION}; touch "$HOME/first"; fi; fi
@@ -95,7 +95,9 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         const copy = path.join(mac.userDataDir, 'remote-transcripts', `${id}.jsonl`)
         await expect.poll(() => (fs.existsSync(copy) ? fs.readFileSync(copy, 'utf8') : ''), { timeout: 20_000 }).toContain('remember blue')
         const screen = async (page: Page): Promise<string> => flat(await termText(page, id))
-        const starts = async (page: Page): Promise<string[]> => [...(await screen(page)).matchAll(/T838-ARGS=\[([^\]]*)\]/g)].map((m) => m[1].replace(/\s+/g, ' ').trim())
+        // read from a file: the agent clears the screen as it starts
+        const starts = (): string[] => fs.readFileSync(path.join(box.home, 'starts'), 'utf8').trim().split('\n')
+        expect(starts()).toEqual(['--model haiku'])
 
         await restartHost()
         await expect.poll(() => session('mini-lead') ?? null, { timeout: 20_000 }).toBeNull()
@@ -112,15 +114,18 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
 
         // Enter in the lost session goes on with the conversation it had
         await expect.poll(() => screen(mac.page), { timeout: 20_000 }).toMatch(/Press Enter/)
-        const before = (await starts(mac.page)).length
         await mac.page.evaluate((sid) => window.api.writeTerminal(sid, '\r'), id)
         await mac.page.waitForTimeout(8000)
-        expect.soft((await starts(mac.page)).slice(before), 'what Enter started').toEqual([`--model haiku --resume ${CONVERSATION}`])
+        expect.soft(starts().slice(1), 'what Enter started').toEqual([`--model haiku --resume ${CONVERSATION}`])
         expect.soft(session(id)?.remote?.conversation?.id, 'the saved id is not lost').toBe(CONVERSATION)
+        await mac.page.getByTestId('view-toggle-chat').click()
+        await mac.page.waitForTimeout(3000)
+        await expect.soft(mac.page.locator('.chat-view').getByText('remember blue').first(), 'the Chat still has it').toBeVisible()
         if (process.env.T838_SHOTS) await mac.page.screenshot({ path: path.join(process.env.T838_SHOTS, `add1-worker-${process.env.T838_LABEL ?? 'after'}.png`) })
 
         // the host restarts while this app is closed: it starts again on the same conversation
         const kept = mac.userDataDir
+        const count = starts().length
         temps.push(kept)
         await mac.app.close()
         apps.splice(apps.indexOf(mac), 1)
@@ -128,7 +133,7 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         again = await electron.launch({ args: [path.join(APP_ROOT, 'out/main/index.js')], env: { ...process.env, ...env, CLIMANGER_TEST_USERDATA: kept, CLIMANGER_TEST_HEADLESS: '1', CLIMANGER_TERM_DEBUG: '1' } as Record<string, string> })
         const page: Page = await again.firstWindow()
         await page.locator(`[data-session-item="${id}"]`).first().click({ timeout: 30_000 })
-        await expect.poll(async () => (await starts(page)).at(-1), { timeout: 30_000 }).toBe(`--model haiku --resume ${CONVERSATION}`)
+        await expect.poll(() => starts().slice(count), { timeout: 30_000 }).toEqual([`--model haiku --resume ${CONVERSATION}`])
         await page.waitForTimeout(4000)
         expect(session(id)?.remote?.conversation?.id).toBe(CONVERSATION)
         await expect.poll(() => (fs.existsSync(copy) ? fs.readFileSync(copy, 'utf8') : ''), { timeout: 20_000 }).toContain('remember blue')

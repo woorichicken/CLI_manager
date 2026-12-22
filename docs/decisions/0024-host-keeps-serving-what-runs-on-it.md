@@ -153,8 +153,8 @@ are not sent. T548.
 
 A session this Mac started there loses its shell; Enter, or starting this app again, opens a new one. What is typed
 into it is `remoteStartCommand`: the session's own command, on the conversation found in it before (`remote.conversation`)
-when that conversation has anything in it. It used to be the bare command — an empty conversation, whose id then replaced
-the saved one. For the first 20 seconds of a new shell «no agent found» does not clear the saved id: the agent is still
+when that conversation has anything in it. It used to be nothing after Enter (a bare shell, and the saved id
+cleared) and the bare command when the app started again (an empty conversation, whose id then replaced the saved one). For the first 20 seconds of a new shell «no agent found» does not clear the saved id: the agent is still
 starting. Relations across the same restart: decision 0020, amendment 2026-12-22. T837 · T838.
 
 ### Set from the command line (2026-12-11)
