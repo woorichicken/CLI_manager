@@ -43,8 +43,6 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     const visits = new BrowserVisits(app.getPath('userData'))
     app.on('before-quit', () => visits.flush())
     const service = new BrowserService({
-        onVisit: (url) => visits.note(url),
-        onTitle: (url, title) => visits.title(url, title),
         send: (channel, payload) => {
             const contents = deps.mainContents()
             if (contents && !contents.isDestroyed()) contents.send(channel, payload)
@@ -57,6 +55,14 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     })
 
     app.on('web-contents-created', (_event, contents) => {
+        // from its creation: a tab's guest is reported to BrowserService only at dom-ready, after its first navigation
+        const isBrowserPage = (): boolean => contents.getType() === 'webview' && contents.session === browserSession
+        contents.on('did-navigate', (_navigated, url, httpResponseCode) => {
+            if (httpResponseCode < 400 && isBrowserPage()) visits.note(url)
+        })
+        contents.on('page-title-updated', (_titled, title) => {
+            if (isBrowserPage()) visits.title(contents.getURL(), title)
+        })
         contents.on('will-attach-webview', (event, webPreferences, params) => {
             const host = deps.mainContents()
             if (contents !== host || params.partition !== BROWSER_PARTITION || !isAllowedBrowserUrl(params.src)) {

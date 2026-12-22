@@ -41,9 +41,9 @@ export const suggestionId = (index: number): string => `${SUGGESTION_LIST_ID}-${
 
 export function AddressSuggestions({ rows, picked, hasHistory, onHover, onChoose, onClear }: {
     rows: AddressSuggestion[]
-    picked: number | null
+    picked: number
     hasHistory: boolean
-    onHover: (index: number) => void
+    onHover: (row: AddressSuggestion) => void
     onChoose: (row: AddressSuggestion) => void
     onClear: () => void
 }) {
@@ -63,7 +63,7 @@ export function AddressSuggestions({ rows, picked, hasHistory, onHover, onChoose
                         aria-selected={index === picked}
                         data-browser-suggestion={row.kind}
                         data-url={row.url}
-                        onMouseMove={() => onHover(index)}
+                        onMouseMove={() => onHover(row)}
                         onClick={() => onChoose(row)}
                         className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer text-xs ${index === picked ? 'bg-blue-500/25' : ''}`}
                         title={row.url}

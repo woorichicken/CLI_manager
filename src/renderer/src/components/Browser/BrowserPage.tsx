@@ -156,7 +156,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
     const [draft, setDraft] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [suggesting, setSuggesting] = useState(false)
-    const [picked, setPicked] = useState<number | null>(null)
+    const [pickedUrl, setPickedUrl] = useState<string | null>(null)
     const suggestions = useAddressSuggestions(suggesting, draft ?? '')
     const field = useRef<HTMLInputElement>(null)
     const blank = !tab || tab.url === 'about:blank'
@@ -165,7 +165,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
         setError(null)
         setSuggesting(false)
     }, [tab?.id])
-    useEffect(() => setPicked(null), [suggesting, draft])
+    useEffect(() => setPickedUrl(null), [suggesting, draft])
     useEffect(() => {
         if (!active || !blank) return
         const timer = window.setTimeout(() => field.current?.focus(), 0)
@@ -179,6 +179,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
         setSuggesting(false)
     }, [heldBy])
     const listed = suggesting && suggestions.rows.length > 0
+    const picked = listed && pickedUrl !== null ? suggestions.rows.findIndex((row) => row.url === pickedUrl) : -1
     const go = async (address = draft ?? ''): Promise<void> => {
         if (heldBy) return
         setSuggesting(false)
@@ -214,7 +215,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                     className="relative flex-1 min-w-[220px]"
                     onSubmit={(event) => {
                         event.preventDefault()
-                        void go(listed && picked !== null ? suggestions.rows[picked]?.url : undefined)
+                        void go(suggestions.rows[picked]?.url)
                     }}
                 >
                     <input
@@ -229,12 +230,13 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                         aria-autocomplete="list"
                         aria-expanded={listed}
                         aria-controls={listed ? SUGGESTION_LIST_ID : undefined}
-                        aria-activedescendant={listed && picked !== null ? suggestionId(picked) : undefined}
+                        aria-activedescendant={picked >= 0 ? suggestionId(picked) : undefined}
                         onFocus={() => setSuggesting(!heldBy)}
                         onClick={() => setSuggesting(!heldBy)}
                         onBlur={() => setSuggesting(false)}
                         onChange={(event) => {
                             setDraft(event.target.value)
+                            setPickedUrl(null)
                             setSuggesting(true)
                         }}
                         onKeyDown={(event) => {
@@ -246,7 +248,8 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                                     return
                                 }
                                 const last = suggestions.rows.length - 1
-                                setPicked(event.key === 'ArrowDown' ? (picked === null || picked >= last ? 0 : picked + 1) : (picked === null || picked <= 0 ? last : picked - 1))
+                                const next = event.key === 'ArrowDown' ? (picked >= last ? 0 : picked + 1) : (picked <= 0 ? last : picked - 1)
+                                setPickedUrl(suggestions.rows[next].url)
                                 return
                             }
                             if (event.key === 'Escape' && listed) {
@@ -272,7 +275,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                             rows={suggestions.rows}
                             picked={picked}
                             hasHistory={suggestions.hasHistory}
-                            onHover={setPicked}
+                            onHover={(row) => setPickedUrl(row.url)}
                             onChoose={(row) => void go(row.url)}
                             onClear={suggestions.clear}
                         />

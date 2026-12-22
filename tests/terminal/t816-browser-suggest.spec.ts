@@ -10,7 +10,8 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, type LaunchResult 
  * T816 — fb-1222 c9df3270 «미리보기 있으면 좋을듯함» (the person took: suggestions under the address box). Two pages opened by
  * hand come back under the address box of a new tab, by title or address; ↓ Enter and a click open them; Enter with
  * nothing picked still opens what was typed; a page that failed to load is not offered; Esc closes the list first and the
- * words next, and on a blank tab leaves the page as before; Clear history empties the list and the file.
+ * words next, and on a blank tab leaves the page as before; Clear history empties the list and the file. A page first opened
+ * as a popup is kept once; the picked row is a page, not a place in the list (#465 review).
  *
  * Fails on origin/main: no list. `T816_SHOTS=<dir>` + `T816_LABEL` leave 1200×800 screens (the first before any new selector).
  */
@@ -120,4 +121,97 @@ test('visited pages come back under the address box', async () => {
     await address(page).press('Escape')
     await address(page).press('Escape')
     await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
+})
+
+async function openBrowserWith(titles: Record<string, string>, body = ''): Promise<{ page: Page; base: string; file: string; go: (route: string, title: string) => Promise<void> }> {
+    server = http.createServer((req, res) => {
+        const title = titles[(req.url ?? '').split('?')[0]]
+        res.statusCode = title ? 200 : 404
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.end(`<!doctype html><title>${title ?? 'Not found'}</title>${body}`)
+    })
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t816-'))
+    fs.writeFileSync(path.join(dir, '.zshrc'), '')
+    temps.push(dir)
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-t816', name: 'T816', path: dir, sessions: [{ id: 's-t816', name: 'T816 shell' }] }], { settings: { showHomeWorkspace: false }, env: { HOME: dir, CLIMANAGER_HOME: path.join(dir, '.climanager'), CLAUDE_CONFIG_DIR: path.join(dir, '.claude'), CODEX_HOME: path.join(dir, '.codex') } })
+    const { page } = ctx
+    await resizeMainWindow(ctx.app, 1200, 800)
+    await page.locator('[data-browser-button]').click()
+    const go = async (route: string, title: string): Promise<void> => {
+        await address(page).fill(`${base}${route}`)
+        await address(page).press('Enter')
+        await expect(activeTitle(page)).toHaveText(title, { timeout: 20_000 })
+    }
+    return { page, base, file: path.join(ctx.userDataDir, 'browser-visits.json'), go }
+}
+
+test('a page first opened as a popup is remembered once; one that failed is not', async () => {
+    test.setTimeout(120_000)
+    const link = (id: string, href: string, top: number): string => `<a id="${id}" style="position:fixed;top:${top}px;left:20px" href="${href}" target="_blank">${id}</a>`
+    const { page, base, file, go } = await openBrowserWith({ '/home': 'Home', '/popup': 'Popup page', '/verify': 'Verify' }, link('good', '/popup', 20) + link('gone', '/gone', 60) + link('signin', '/verify?x=4928', 100))
+    await go('/home', 'Home')
+    const homeTab = page.locator('[data-browser-tab]').filter({ hasText: 'Home' })
+    for (const [top, title] of [[28, 'Popup page'], [68, 'Not found'], [108, 'Verify']] as const) {
+        await homeTab.click()
+        await expect(activeTitle(page)).toHaveText('Home')
+        const view = (await page.locator('[data-browser-webview]:visible').first().boundingBox())!
+        await page.mouse.click(view.x + 30, view.y + top)
+        await expect(activeTitle(page)).toHaveText(title, { timeout: 20_000 })
+    }
+    const saved = (): { url: string; title: string; count: number }[] => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
+    await expect.poll(() => saved().map(({ url, title, count }) => [url, title, count]).sort(), { timeout: 5000 }).toEqual([[`${base}/home`, 'Home', 1], [`${base}/popup`, 'Popup page', 1]])
+    await page.waitForTimeout(1200)
+    expect(saved()).toHaveLength(2)
+})
+
+test('the picked row stays the picked page when the list changes under it', async () => {
+    test.setTimeout(120_000)
+    const { page, base } = await openBrowserWith({ '/first': 'First page', '/second': 'Second page', '/late': 'Late page', '/typed': 'Typed page' })
+    await ctx!.app.evaluate(({ ipcMain }) => {
+        const held = globalThis as unknown as { __t816: Record<string, (urls: string[]) => void> }
+        held.__t816 = {}
+        ipcMain.removeHandler('browser-suggest')
+        ipcMain.handle('browser-suggest', (_event, query: string) => new Promise((resolve) => {
+            held.__t816[query] = (urls) => resolve({ ok: urls.map((url, i) => ({ url, title: url.split('/').at(-1), count: 9 - i, at: 1 })) })
+        }))
+    })
+    const answer = async (query: string, routes: string[]): Promise<void> => {
+        await expect.poll(() => ctx!.app.evaluate((_electron, asked) => asked in (globalThis as unknown as { __t816: Record<string, unknown> }).__t816, query)).toBe(true)
+        await ctx!.app.evaluate((_electron, { asked, urls }) => (globalThis as unknown as { __t816: Record<string, (list: string[]) => void> }).__t816[asked](urls), { asked: query, urls: routes.map((route) => `${base}${route}`) })
+    }
+    const shown = (): Promise<(string | undefined)[]> => visits(page).evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.url))
+    const picked = page.locator('[data-browser-suggestion][aria-selected="true"]')
+
+    await address(page).fill('p')
+    await answer('p', ['/first', '/second'])
+    await expect.poll(shown).toEqual([`${base}/first`, `${base}/second`])
+    await address(page).press('ArrowDown')
+    await expect(picked).toHaveAttribute('data-url', `${base}/first`)
+    await address(page).fill('pa')
+    await expect(picked).toHaveCount(0)
+    await address(page).press('ArrowDown')
+    await expect(picked).toHaveAttribute('data-url', `${base}/first`)
+    await answer('pa', ['/second', '/first'])
+    await expect.poll(shown).toEqual([`${base}/second`, `${base}/first`])
+    await expect.soft(picked).toHaveAttribute('data-url', `${base}/first`)
+    await address(page).press('Enter')
+    await expect.soft(activeTitle(page)).toHaveText('First page', { timeout: 10_000 })
+
+    await address(page).fill('l')
+    await address(page).fill(`${base}/typed`)
+    await answer(`${base}/typed`, ['/second'])
+    await expect.poll(shown).toEqual([`${base}/second`])
+    await address(page).press('ArrowDown')
+    await answer('l', ['/late'])
+    await page.waitForTimeout(300)
+    expect(await shown()).toEqual([`${base}/second`])
+    await address(page).fill(`${base}/typed?`)
+    await address(page).press('ArrowDown')
+    await answer(`${base}/typed?`, ['/late'])
+    await expect.poll(shown).toEqual([`${base}/late`])
+    await expect.soft(picked).toHaveCount(0)
+    await address(page).press('Enter')
+    await expect.soft(activeTitle(page)).toHaveText('Typed page', { timeout: 10_000 })
 })

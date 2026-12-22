@@ -26,7 +26,7 @@ test('what a visit keeps', () => {
     expect(visitUrl('https://example.com/a?b=1#part')).toBe('https://example.com/a?b=1')
     expect(visitUrl('https://june:pw@example.com/')).toBe('https://example.com/')
     expect(visitUrl('http://localhost:5173/')).toBe('http://localhost:5173/')
-    expect(visitUrl('https://shop.example.com/item?code=005930')).toBe('https://shop.example.com/item?code=005930')
+    expect(visitUrl('https://shop.example.com/item?stock=005930')).toBe('https://shop.example.com/item?stock=005930')
     for (const refused of [
         'about:blank', 'file:///etc/hosts', 'javascript:alert(1)', 'not a url',
         'https://example.com/cb?code=abc&state=xyz', 'https://example.com/?access_token=abc', 'https://example.com/login?ticket=ST-1',
@@ -54,13 +54,26 @@ test('a link that signs someone in is not kept, whatever its parameter is called
         'signed file': `https://a.blob.core.windows.net/c/f?sv=2024&sig=${made(43)}%3D`,
         'signature': 'https://a.test/f?Signature=abc',
         'nested in another address': `https://a.test/?next=${encodeURIComponent(`https://b.test/reset/${made(40)}`)}`,
+        'code as a UUID, no state': 'https://a.test/x?code=3fa1c5e0-971e-45df-a514-675b18af0085',
+        'code named otherwise': 'https://a.test/x?authCode=4928',
+        'sign-in callback': 'https://a.test/oauth/callback?x=1',
+        'callback with a bare piece': 'https://a.test/sso/abc',
+        'numeric magic link in the path': 'https://a.test/magic-link/492817',
+        'short invite in the path': 'https://a.test/invite/ab12',
+        'step joined to another word': 'https://a.test/account/resetPassword/ab',
+        'encoded step': 'https://a.test/in%76ite/ab12',
+        'sign-in host': 'https://login.a.test/ab12',
+        'encoded path parameter': 'https://a.test/app%3Bjsessionid%3Dfixture',
+        'path parameter encoded twice': 'https://a.test/app%253Bsid%253Dfixture',
+        'nested without a host': `https://a.test/x?next=${encodeURIComponent('/cb?code=4928')}`,
+        'nested query alone': `https://a.test/x?q=${encodeURIComponent('token=ab12')}`,
         'encoded twice': `https://a.test/?next=${encodeURIComponent(encodeURIComponent(`https://b.test/?access_token=${made(30)}`))}`
     }
     for (const [name, url] of Object.entries(signsIn)) expect.soft(visitUrl(url), name).toBeNull()
     for (const url of [
         'http://localhost:5173/cart?item=1', `https://github.com/a/b/commit/${madeHex(40)}`, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
         `https://docs.google.com/document/d/${made(44)}/edit`, 'https://a.test/chat/3fa1c5e0-971e-45df-a514-675b18af0085',
-        'https://a.test/p?project=3fa1c5e0-971e-45df-a514-675b18af0085', 'https://a.test/docs/reset/overview', 'https://a.test/?state=open&page=2',
+        'https://a.test/p?project=3fa1c5e0-971e-45df-a514-675b18af0085', 'https://a.test/lessons/3?tab=notes', 'https://a.test/?state=open&page=2',
         'https://a.test/s?q=token+limits', 'https://a.test/s?next=https%3A%2F%2Fb.test%2Fdocs'
     ]) expect.soft(visitUrl(url), url).not.toBeNull()
 })
@@ -86,6 +99,28 @@ test('counted, titled, saved for this account only, read back, cleared', () => {
     visits.flush()
     expect(fs.readdirSync(dir)).toEqual([])
     expect(visits.suggest('', 8)).toEqual([])
+})
+
+test('a title that shows a sign-in code is left out, its address stays', () => {
+    const dir = dataDir()
+    const file = path.join(dir, 'browser-visits.json')
+    const visits = new BrowserVisits(dir)
+    const titleOf = (url: string, title: string): string | undefined => {
+        visits.note(url)
+        visits.title(url, 'Plain page')
+        visits.title(url, title)
+        return visits.suggest('', 10_000).find((visit) => visit.url === url)?.title
+    }
+    for (const [i, title] of [
+        'Verify your sign-in · Code: 731942', '인증번호 731942', '확인 코드: 7319', 'Your code is 731 942', 'OTP 731-942', '731942', 'Login code A7K9QX', '코드 ７３１９４２'
+    ].entries()) expect.soft(titleOf(`https://a.test/code-page-${i}`, title), title).toBe('')
+    for (const [i, title] of [
+        'PR #465 · End thread', '2026-12-22 회의록', 'Annual report 2026', 'VS Code 1.96', '코드 리뷰 가이드', 'Order 20261222 shipped', '장바구니 — 결제'
+    ].entries()) expect.soft(titleOf(`https://a.test/plain-${i}`, title), title).toBe(title)
+    visits.flush()
+    expect.soft(fs.readFileSync(file, 'utf8')).not.toMatch(/731942|731 942|731-942|A7K9QX/)
+    fs.writeFileSync(file, JSON.stringify([{ url: 'https://a.test/old', title: 'Code: 731942', count: 1, at: 1 }]))
+    expect.soft(new BrowserVisits(dir).suggest('', 8)).toEqual([{ url: 'https://a.test/old', title: '', count: 1, at: 1 }])
 })
 
 test('a damaged or hand-edited file gives only what is sound', () => {

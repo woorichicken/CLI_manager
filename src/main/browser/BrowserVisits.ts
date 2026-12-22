@@ -8,38 +8,63 @@ export const BROWSER_VISITS_MAX = 300
 const URL_MAX = 2048
 const TITLE_MAX = 200
 const SAVE_DELAY_MS = 1000
-const SECRET_PARAMS = new Set(['access_token', 'id_token', 'samlresponse', 'ticket', 'otp', 'pwd', 'pw', 'pass', 'sig', 'signature', 'sid'])
-const SESSION_ID_NAME = /sess(?:ion)?_?id$/i
-const SESSION_ID_IN_PATH = /;[a-z]*sess(?:ion)?_?id=/i
-const SIGN_IN_STEP = /^(?:reset|password-?reset|reset-?password|invite|invitation|verify|verification|confirm|activate|magic|magic-?link|unsubscribe)$/i
+const SECRET_PARAM = /token|secret|passw|passcode|pwd|signature|session|sess_?id|credential|jwt|saml|assertion|ticket|magic|invit|verif|nonce/i
+const SECRET_PARAM_WORDS = new Set(['code', 'otp', 'pw', 'pass', 'pin', 'sig', 'sid', 'key', 'auth', 'hash', 'hmac'])
+const SIGN_IN_STEP = /reset|invit|verif|confirm|activat|magic|unsubscribe|oauth|callback|saml|signin|sign[-_]in|login|password|passcode|recover|^(?:log[-_]in|sso|otp|cb|auth|token|join|accept)$/i
 const RANDOM_VALUE = /^(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_+/=.-]{20,}$/
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const DECODE_ROUNDS = 3
 const NESTED_URL_DEPTH = 3
+const NESTED_BASE = 'http://nested.invalid/'
 
-function decodedOnce(text: string): string {
-    try {
-        return decodeURIComponent(text)
-    } catch {
-        return text
+const SIGN_IN_TITLE = /인증|확인|코드|로그인|비밀번호|일회용|보안|code|verif|confirm|password|otp|2fa|one-time|security|log[- ]?in|sign[- ]?in|\bpin\b/i
+const CODE_IN_TITLE = /(?<![A-Za-z0-9])(?=[A-Za-z-]*\d)[A-Za-z0-9-]{4,}|\d(?:[ .-]?\d){3,7}/
+const ONLY_A_CODE = /^\d(?:[ -]?\d){3,7}$/
+
+function decoded(text: string): string {
+    let current = text
+    for (let round = 0; round < DECODE_ROUNDS; round++) {
+        try {
+            const next = decodeURIComponent(current)
+            if (next === current) return current
+            current = next
+        } catch {
+            return current
+        }
     }
+    return current
 }
 
-function holdsSecretParam(url: URL, depth: number): boolean {
-    const names = new Set([...url.searchParams.keys()].map((name) => name.toLowerCase()))
-    if (names.has('code') && names.has('state')) return true
-    return [...url.searchParams].some(([name, value]) => {
-        if (SECRET_PARAMS.has(name.toLowerCase()) || SESSION_ID_NAME.test(name)) return true
-        if (RANDOM_VALUE.test(value) && !UUID.test(value)) return true
-        const nested = decodedOnce(value)
-        return /^https?:\/\//i.test(nested) && (depth === 0 || !URL.canParse(nested) || signsSomeoneIn(new URL(nested), depth - 1))
+function isSecretParam(name: string): boolean {
+    const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/)
+    return SECRET_PARAM.test(name) || words.some((word) => SECRET_PARAM_WORDS.has(word))
+}
+
+function nestedSignsIn(value: string, depth: number): boolean {
+    if (!/[/?=&;]/.test(value)) return false
+    if (depth === 0) return true
+    return [value, `?${value}`].some((text) => !URL.canParse(text, NESTED_BASE) || signsSomeoneIn(new URL(text, NESTED_BASE), depth - 1))
+}
+
+/** Leans towards true: a page that is not offered costs a few typed letters, a kept sign-in link is a login on disk. */
+function signsSomeoneIn(url: URL, depth = NESTED_URL_DEPTH): boolean {
+    const path = decoded(url.pathname)
+    if (path.includes(';')) return true
+    const steps = [url.hostname.split('.')[0], ...path.split('/')].filter(Boolean)
+    const step = steps.findIndex((part) => SIGN_IN_STEP.test(part))
+    if (step >= 0 && (step < steps.length - 1 || url.search !== '')) return true
+    return [...url.searchParams].some(([name, raw]) => {
+        const value = decoded(raw)
+        return isSecretParam(decoded(name)) || (RANDOM_VALUE.test(value) && !UUID.test(value)) || nestedSignsIn(value, depth)
     })
 }
 
-function signsSomeoneIn(url: URL, depth = NESTED_URL_DEPTH): boolean {
-    if (SESSION_ID_IN_PATH.test(url.pathname) || holdsSecretParam(url, depth)) return true
-    const steps = url.pathname.split('/').map(decodedOnce)
-    const step = steps.findIndex((part) => SIGN_IN_STEP.test(part))
-    return step >= 0 && (url.search !== '' || steps.slice(step + 1).some((part) => RANDOM_VALUE.test(part)))
+/** The title kept for a visit, empty when it shows a sign-in code. */
+export function visitTitle(raw: string): string {
+    const title = raw.replace(/\s+/g, ' ').trim()
+    const plain = title.normalize('NFKC')
+    if (ONLY_A_CODE.test(plain) || (SIGN_IN_TITLE.test(plain) && CODE_IN_TITLE.test(plain))) return ''
+    return maskSecretLines([title], { joinLines: false }).lines[0].slice(0, TITLE_MAX)
 }
 
 /** The address kept for a visit: http(s), no login, no fragment. Null when it would leave a secret on disk. */
@@ -57,8 +82,7 @@ export function visitUrl(raw: string): string | null {
     url.hash = ''
     if (signsSomeoneIn(url)) return null
     const kept = url.toString()
-    const decoded = decodedOnce(kept)
-    return maskSecretLines([kept, decoded, decodedOnce(decoded)], { joinLines: false }).masked > 0 ? null : kept
+    return maskSecretLines([kept, decoded(kept)], { joinLines: false }).masked > 0 ? null : kept
 }
 
 function readVisit(value: unknown): BrowserVisit | null {
@@ -66,7 +90,7 @@ function readVisit(value: unknown): BrowserVisit | null {
     const { url, title, count, at } = value as Partial<BrowserVisit>
     if (typeof url !== 'string' || visitUrl(url) !== url) return null
     if (typeof title !== 'string' || typeof count !== 'number' || !(count >= 1) || typeof at !== 'number' || !Number.isFinite(at)) return null
-    return { url, title: title.slice(0, TITLE_MAX), count: Math.floor(count), at }
+    return { url, title: visitTitle(title), count: Math.floor(count), at }
 }
 
 /** Pages opened in the Browser tab, for the address box's suggestions (c9df3270). This Mac only: one 0600 file, never the API. */
@@ -96,8 +120,8 @@ export class BrowserVisits {
 
     title(rawUrl: string, title: string): void {
         const visit = this.visits.get(visitUrl(rawUrl) ?? '')
-        const shown = maskSecretLines([title.replace(/\s+/g, ' ').trim()], { joinLines: false }).lines[0].slice(0, TITLE_MAX)
-        if (!visit || !shown || visit.title === shown) return
+        const shown = visitTitle(title)
+        if (!visit || !title.trim() || visit.title === shown) return
         visit.title = shown
         this.saveSoon()
     }
