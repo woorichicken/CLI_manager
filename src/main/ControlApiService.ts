@@ -3164,18 +3164,18 @@ export class ControlApiService {
             .filter((session) => !session.remote && !session.hidden)
             .map((session) => {
                 const summary = this.deps.mirror.summary(session.id)
-                const hook = this.deps.hookStatus(session.id)
+                const listed = this.describe(workspace, session)
                 return {
                     id: session.id,
                     name: session.name,
                     workspaceName: workspace.name,
-                    sessionFolder: this.sessionFolderOf(session)?.name ?? null,
+                    sessionFolder: listed.sessionFolder?.name ?? null,
                     role: session.role ?? null,
                     tags: session.tags ?? [],
-                    openedBy: this.openedBy.get(session.id) ?? session.fromOtherMac?.openedBy?.id ?? null,
+                    openedBy: listed.openedBy ?? session.fromOtherMac?.openedBy?.id ?? null,
                     from: session.fromOtherMac?.from ?? null,
-                    state: this.stateOf(session.id, DEFAULT_QUIET_MS),
-                    awaitingInput: this.deps.mirror.showsAwaitingInput(session.id) || hook?.awaitingInput === true,
+                    state: listed.state,
+                    awaitingInput: listed.awaitingInput,
                     lastLine: summary.text ? maskSecretLines([summary.text], { joinLines: false, homeDir: os.homedir(), username: os.userInfo().username }).lines[0] ?? '' : '',
                     lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
                     bot: session.bot ?? null

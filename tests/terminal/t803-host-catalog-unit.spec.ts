@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { EventEmitter } from 'events'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -12,6 +13,9 @@ import {
     type HostCatalogState
 } from '../../src/shared/hostCatalog'
 import { HostCatalog, HOST_CATALOG_EXCHANGE_PATH, type HostCatalogRequest } from '../../src/main/HostCatalog'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { SESSION_FOLDERS_KEY, SessionFolders } from '../../src/main/SessionFolders'
+import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { HostSessions, type HostSessionsHost } from '../../src/main/HostSessions'
 import type { PtyDaemonTerminalInfo } from '../../src/main/ptyDaemon/protocol'
 
@@ -325,6 +329,90 @@ test.describe('T803 review fixes', () => {
         const file = path.join(dir, 'store.json')
         expect(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').not.toContain('session a1')
         expect(catalog.state().hosts).toEqual([])
+    })
+})
+
+test.describe('T803 the catalog says what the session list says', () => {
+    const setup = () => {
+        const cwd = tempDir()
+        const data: Record<string, unknown> = {
+            workspaces: [{ id: 'ws', name: 'proj', path: cwd, sessions: [
+                { id: 'lead', name: 'Lead', cwd },
+                { id: 'codex', name: 'Codex', cwd },
+                { id: 'guest', name: 'Guest', cwd, fromOtherMac: { from: 'MacBook', openedBy: { id: 'opener-there', name: 'There' } } }
+            ] }]
+        }
+        const terminals = {
+            events: new EventEmitter(), hasTerminal: () => true, getSize: () => ({ cols: 100, rows: 24 }), writeInput: () => true, killTerminal() {}
+        }
+        const mirror = new TerminalMirror(terminals as never)
+        const hook = { awaitingInput: false }
+        const reads: string[] = []
+        const store = {
+            get: (key: string) => { reads.push(key); return data[key] },
+            set: (key: string, value: unknown) => { data[key] = value }
+        }
+        const service = new ControlApiService({
+            store, sessionFolders: new SessionFolders(store), terminals, mirror, hookStatus: () => hook, relations: { recordOpened() {}, forget() {} }, broadcast() {}
+        } as unknown as ControlApiDeps)
+        const both = (id: string) => ({
+            listed: service.listSessions({ scope: 'all' }).find((session) => session.id === id)!,
+            row: service.listCatalog().find((session) => session.id === id)!
+        })
+        return { service, terminals, mirror, hook, both, data, reads }
+    }
+
+    test('waiting for a person, over the same screen', async () => {
+        const { terminals, mirror, hook, both } = setup()
+        terminals.events.emit('created', 'codex', 100, 24)
+        const show = async (rows: string[]) => {
+            terminals.events.emit('output', 'codex', `\x1b[2J\x1b[H${rows.join('\r\n')}`)
+            await mirror.flush('codex')
+            const { listed, row } = both('codex')
+            expect({ state: row.state, awaitingInput: row.awaitingInput }).toEqual({ state: listed.state, awaitingInput: listed.awaitingInput })
+            return row.awaitingInput
+        }
+        const working = ['• Working (6s • esc to interrupt)', '', '› Ask Codex to do anything', '  ? for shortcuts']
+        try {
+            expect(await show(working)).toBe(false)
+            await show(['Yes, proceed', ...working])
+            expect(await show(['Would you like to run the following command?', '', '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel'])).toBe(true)
+            hook.awaitingInput = true
+            expect(await show(working)).toBe(true)
+        } finally {
+            mirror.disposeAll()
+        }
+    })
+
+    test('who opened a session, as an id another Mac can read', async () => {
+        const { service, mirror, both } = setup()
+        try {
+            const { session } = await service.openSession({ workspaceId: 'ws', client: 'test', caller: 'lead' })
+            const opened = both(session.id)
+            expect(opened.listed.openedBy).toBe('lead')
+            expect(opened.row.openedBy).toBe('lead')
+            expect(both('codex').row.openedBy).toBeNull()
+            expect(both('guest').row.openedBy).toBe('opener-there')
+            const received = readHostCatalogRows(JSON.parse(JSON.stringify(service.listCatalog())))
+            expect(received.find((row) => row.id === session.id)?.openedBy).toBe('lead')
+        } finally {
+            mirror.disposeAll()
+        }
+    })
+
+    test('the folder of each session, with one read of the folder list per session', () => {
+        const { service, mirror, data, reads } = setup()
+        const folderOf: Record<string, string | undefined> = { a: 'f1', b: 'f2', c: 'f1', gone: 'deleted', loose: undefined }
+        data[SESSION_FOLDERS_KEY] = [{ id: 'f1', name: 'Release' }, { id: 'f2', name: 'Night' }]
+        data.workspaces = [{ id: 'ws', name: 'proj', path: '/', sessions: Object.entries(folderOf).map(([id, sessionFolderId]) => ({ id, name: id, cwd: '/', sessionFolderId })) }]
+        try {
+            reads.length = 0
+            const rows = service.listCatalog()
+            expect(Object.fromEntries(rows.map((row) => [row.id, row.sessionFolder]))).toEqual({ a: 'Release', b: 'Night', c: 'Release', gone: null, loose: null })
+            expect(reads.filter((key) => key === SESSION_FOLDERS_KEY)).toHaveLength(4)
+        } finally {
+            mirror.disposeAll()
+        }
     })
 })
 
