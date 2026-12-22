@@ -53,6 +53,8 @@ class Host {
     silent = false
     /** Set: nothing listens at the daemon's socket — it ended, or runs on without its socket name for a moment. */
     unheard = false
+    /** What the shell shows: an attach brings it here. */
+    screen = ''
     /** Set: an attach and a spawn wait for it. */
     slow: Promise<void> | null = null
     private made = 0
@@ -95,7 +97,7 @@ class Host {
                 return { ok: true, pid: this.ptys.get(m.id)!.pid }
             }
             const held = this.ptys.get(m.id)
-            return held ? { ok: true, attach: { id: m.id, ...held, cols: 80, rows: 24, snapshot: '' } } : { ok: false, error: 'unknown_terminal' }
+            return held ? { ok: true, attach: { id: m.id, ...held, cols: 80, rows: 24, snapshot: this.screen } } : { ok: false, error: 'unknown_terminal' }
         }
         client.send = (m: any) => {
             if (!client.connected) return false
@@ -115,13 +117,17 @@ const SESSION = 's'
 /** Long enough that Enter waits 1.5 s after it. */
 const SLOW_TEXT = 'x'.repeat(70_000)
 const refusedUnwritten = { status: 409, code: 'disconnected', details: { written: false } }
+const notTaken = { status: 409, code: 'not_started', details: { written: false } }
 const refusedHalfWay = { status: 409, code: 'disconnected', details: { written: true } }
 
 function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ id: SESSION, name: 'work' }]) {
     const tm = new TerminalManager() as any
     const mirror = new TerminalMirror(tm)
     const client = host.client() as any
-    tm.setHistoryProvider({ prepare: async () => {}, snapshot: async () => null, clear() {}, adopt: async () => {} })
+    tm.setHistoryProvider({
+        prepare: async () => {}, snapshot: async () => null, clear() {},
+        adopt: (id: string, shown: { data: string; cols: number; rows: number; title: string | null }) => mirror.adopt(id, shown, shown.data, shown.title)
+    })
     tm.hasChildProcess = async () => true
     if (kind === 'local') tm.setPtyDaemon(client, { spawnNew: true })
     else {
@@ -139,6 +145,13 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
     } as unknown as ControlApiDeps)
     const pty = (): DaemonPty | undefined => tm.terminals.get(SESSION)
     const flush = mirror.flush.bind(mirror)
+    const drop = (): (() => Promise<void>) => {
+        const lost = [...client.ptys.values()]
+        const generation = client.daemon.generation
+        client.daemon = null
+        client.ptys.clear()
+        return () => client.recover(lost, generation)
+    }
     return {
         tm, mirror, client, service, pty,
         sessions: () => (state.workspaces as Workspace[])[0].sessions,
@@ -177,14 +190,9 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
             expect(tm.awaitsNewShell(SESSION)).toBe(true)
             host.unheard = false
         },
-        /** The connection drops and comes back, to the same daemon or to the one that took its place. */
-        reconnect: async () => {
-            const lost = [...client.ptys.values()]
-            const generation = client.daemon.generation
-            client.daemon = null
-            client.ptys.clear()
-            await client.recover(lost, generation)
-        },
+        /** The connection drops; it comes back when the answer is called, to the same daemon or to the one that took its place. */
+        drop,
+        reconnect: () => drop()(),
         enter: () => tm.writeInput(SESSION, '\r', 'direct')
     }
 }
@@ -192,6 +200,7 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
 type App = ReturnType<typeof app>
 const text = (value: string) => ({ text: value, submit: false })
 const shell = (a: App) => () => a.pty()?.gen
+const anotherThan = (first: string, a: App) => expect.poll(() => a.pty()?.gen ?? first).not.toBe(first)
 
 async function shown(kind: Kind) {
     const host = new Host()
@@ -298,7 +307,7 @@ for (const { name, kind, replace } of replacements) {
         const { host, a, first } = await shown(kind)
         const finish = await a.hold(text('old'))
         await replace(a, host)
-        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await anotherThan(first, a)
         const second = host.ptys.get(SESSION)!.gen
         expect(second).not.toBe(first)
         expect(await finish()).toMatchObject(refusedUnwritten)
@@ -319,7 +328,7 @@ for (const { name, kind, replace } of replacements) {
         const answer = a.send({ text: SLOW_TEXT })
         await expect.poll(() => replaced !== undefined).toBe(true)
         await replaced
-        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await anotherThan(first, a)
         expect(await answer).toMatchObject(refusedHalfWay)
         expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
     })
@@ -344,7 +353,7 @@ for (const { name, kind, replace } of replacements) {
         const { host, a, close, first, openedBy } = await owned(kind)
         expect(openedBy()).toBe('lead')
         await replace(a, host)
-        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await anotherThan(first, a)
         const second = host.ptys.get(SESSION)!.gen
         expect(second).not.toBe(first)
         expect(openedBy()).toBeNull()
@@ -418,11 +427,10 @@ test('T805 a shell started before it is known what became of the last one gets t
     await a.lose()
     host.ptys.delete(SESSION)
     const answered = await starting(a, host)
-    const old = finishOld()
+    expect(await finishOld()).toMatchObject(notTaken)
     a.tm.writeInput(SESSION, 'typed', 'direct')
-    await new Promise((resolve) => setTimeout(resolve, 200))
     answered()
-    expect(await old).toMatchObject(refusedUnwritten)
+    await expect.poll(shell(a)).toBeTruthy()
     expect(a.pty()!.gen).not.toBe(first)
     expect(host.typed()).toEqual([`${a.pty()!.gen}:typed`])
 })
@@ -512,22 +520,17 @@ for (const { name, input, wrote } of [
     { name: 'text', input: { text: 'old' }, wrote: ['old', '\r'] },
     { name: 'keys', input: { keys: ['up', 'enter'] }, wrote: ['\x1b[A', '\r'] }
 ]) {
-    test(`T805 control: ${name} that meets the shell starting again is typed once the same one is attached, and answered then`, async () => {
+    test(`T805 control: ${name} sent while the shell starts again is typed once the same one is attached, and what was under way before is not`, async () => {
         const { host, a, first } = await shown('local')
-        const finish = await a.hold(text('before,'))
+        const finish = await a.hold(text('before'))
         const sent = a.send(input)
-        let done = false
-        void sent.then(() => { done = true })
         await a.lose()
         const answered = await starting(a, host)
-        const old = finish()
-        await new Promise((resolve) => setTimeout(resolve, 200))
-        expect(done).toBe(false)
+        expect(await finish()).toMatchObject(notTaken)
         expect(host.typed()).toEqual([])
         answered()
-        expect(await old).toBe('sent')
         expect(await sent).toBe('sent')
-        expect(host.typed()).toEqual(['before,', ...wrote].map((data) => `${first}:${data}`))
+        expect(host.typed()).toEqual(wrote.map((data) => `${first}:${data}`))
     })
 }
 
@@ -538,37 +541,11 @@ test('T805 the Enter that meets the shell starting again is not pressed in anoth
     await a.lose()
     host.ptys.delete(SESSION)
     const answered = await starting(a, host)
-    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    expect(await sent).toMatchObject({ ...notTaken, details: { written: true } })
     answered()
-    expect(await sent).toMatchObject(refusedHalfWay)
+    await expect.poll(shell(a)).toBeTruthy()
     expect(a.pty()!.gen).not.toBe(first)
     expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
-})
-
-test('T805 input whose terminal does not come back is answered as not typed, and stays out of the one that comes later', async () => {
-    test.setTimeout(30_000)
-    const { host, a, first } = await shown('local')
-    const finish = await a.hold(text('old'))
-    await a.lose()
-    const answered = await starting(a, host)
-    expect(await finish()).toMatchObject({ status: 409, code: 'not_started', details: { written: false } })
-    answered()
-    await expect.poll(shell(a)).toBe(first)
-    expect(host.typed()).toEqual([])
-})
-
-test('T805 text that met a gap is not typed under a question that came up meanwhile', async () => {
-    const { host, a } = await shown('local')
-    const write = a.tm.writeInput.bind(a.tm)
-    let asks = false
-    a.mirror.showsAwaitingInput = () => asks
-    a.tm.writeInput = (id: string, data: string, source: string) => {
-        if (asks) return write(id, data, source)
-        asks = true
-        return false
-    }
-    expect(await a.send({ text: 'old' })).toMatchObject({ status: 409, code: 'awaiting_input' })
-    expect(host.typed()).toEqual([])
 })
 
 test('T805 control: a session closed here and shown again under its id takes input while its new shell is attached', async () => {
@@ -634,11 +611,11 @@ test('T805 a new session\'s prompt is not typed into the shell that replaced its
 
 for (const { name, kind, replace } of replacements) {
     test(`T805 a prompt for a loop that waits its turn is not typed into the new terminal: ${name}`, async () => {
-        const { host, a } = await shown(kind)
+        const { host, a, first } = await shown(kind)
         const finish = await a.hold(text('first in line'))
         const typed = a.service.typeIntoLoop(SESSION, 'loop prompt')
         await replace(a, host)
-        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await anotherThan(first, a)
         await finish()
         expect(await typed).toBe('gone')
         expect(host.typed()).toEqual([])
@@ -656,7 +633,7 @@ for (const { name, kind, replace } of replacements) {
         const typed = a.service.typeIntoLoop(SESSION, SLOW_TEXT)
         await expect.poll(() => replaced !== undefined).toBe(true)
         await replaced
-        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await anotherThan(first, a)
         expect(await typed).toBe('gone')
         expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
     })
@@ -698,30 +675,26 @@ test('T805 control: the AI mark handed back does not stop a prompt for a loop', 
     expect(host.typed()).toEqual([`${first}:loop prompt`, `${first}:\r`])
 })
 
-test('T805 control: a prompt for a loop that meets the shell starting again is typed once the same one is attached', async () => {
+test('T805 a prompt for a loop that meets the shell starting again is not typed, also when the same one comes back', async () => {
     const { host, a, first } = await shown('local')
-    const finish = await a.hold(text('first in line,'))
+    const finish = await a.hold(text('first in line'))
     const typed = a.service.typeIntoLoop(SESSION, 'loop prompt')
     await a.lose()
     const answered = await starting(a, host)
-    const before = finish()
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(await finish()).toMatchObject(notTaken)
+    expect(await typed).toBe('gone')
     answered()
-    expect(await before).toBe('sent')
-    expect(await typed).toBe('submitted')
-    expect(host.typed()).toEqual([`${first}:first in line,`, `${first}:loop prompt`, `${first}:\r`])
+    await expect.poll(shell(a)).toBe(first)
+    expect(host.typed()).toEqual([])
 })
 
-/** Two Autocron jobs of one loop: the first holds the loop's queue until `finish`, the second was asked for meanwhile. */
-async function queued(a: App) {
-    let finish = (): void => {}
-    let entered = (): void => {}
-    const held = new Promise<void>((resolve) => { finish = resolve })
-    const reached = new Promise<void>((resolve) => { entered = resolve })
+/** Autocron with one loop, whose terminal is the session's. */
+function autocron(a: App, loopRefusal: () => Promise<string | null> = async () => null) {
     const data: Record<string, unknown> = {}
-    let asked = 0
+    const store = new CronStore({ get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) })
+    let now = new Date(2026, 0, 1, 12).getTime()
     const crons = new CronService({
-        store: new CronStore({ get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }),
+        store, loopRefusal, now: () => now,
         loops: () => ({
             projects: [{ id: 'loop', name: 'loop', path: os.tmpdir(), sourceWorkspaceId: 'w', createdAt: 0 }],
             sessions: [{ id: 'run', loopProjectId: 'loop', terminalId: SESSION, cliToolName: undefined, status: 'ready', loopCount: 0, lastLoopAt: null, startedAt: 0 }]
@@ -729,22 +702,40 @@ async function queued(a: App) {
         typeIntoLoop: (id: string, prompt: string, pty: unknown) => a.service.typeIntoLoop(id, prompt, undefined, pty),
         hasTerminal: (id: string) => a.tm.hasTerminal(id),
         attachedPty: (id: string) => a.tm.attachedPty(id),
-        loopRefusal: async () => {
-            if (++asked > 1) return null
-            entered()
-            await held
-            return 'the first job ends here'
-        },
         ensureMainWindow: async () => {}, apiOn: () => true, notify() {}, focusSession: () => true, openSession: async () => { throw new Error('not here') }
     } as unknown as CronServiceDeps)
-    const run = (name: string) => {
-        const made = crons.create({ name, schedule: '0 0 1 1 *', mode: 'attach', loopProjectId: 'loop', prompt: name }, 'app')
+    const add = (prompt: string, schedule: string): string => {
+        const made = crons.create({ name: prompt, schedule, mode: 'attach', loopProjectId: 'loop', prompt }, 'app')
         if (!made.ok) throw new Error(made.message)
-        return crons.runNow(made.cron.id)
+        return made.cron.id
     }
-    const first = run('first')
+    return {
+        manual: (prompt: string) => crons.runNow(add(prompt, '0 0 1 1 *')),
+        scheduled: async (prompt: string) => {
+            const id = add(prompt, '* * * * *')
+            now += 60_000
+            await crons.tick()
+            return store.runs(id)[0]
+        }
+    }
+}
+
+/** Two Autocron jobs of one loop: the first holds the loop's queue until `finish`, the second was asked for meanwhile. */
+async function queued(a: App) {
+    let finish = (): void => {}
+    let entered = (): void => {}
+    const held = new Promise<void>((resolve) => { finish = resolve })
+    const reached = new Promise<void>((resolve) => { entered = resolve })
+    let asked = 0
+    const crons = autocron(a, async () => {
+        if (++asked > 1) return null
+        entered()
+        await held
+        return 'the first job ends here'
+    })
+    const first = crons.manual('first')
     await reached
-    const second = run('second')
+    const second = crons.manual('second')
     return async () => {
         finish()
         await first
@@ -754,10 +745,10 @@ async function queued(a: App) {
 
 for (const { name, kind, replace } of replacements) {
     test(`T805 a loop job that waits behind another one is not typed into the terminal that took its place meanwhile: ${name}`, async () => {
-        const { host, a } = await shown(kind)
+        const { host, a, first } = await shown(kind)
         const finish = await queued(a)
         await replace(a, host)
-        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await anotherThan(first, a)
         expect(await finish()).toMatchObject({ status: 'failed', note: 'the loop terminal is gone' })
         expect(host.typed()).toEqual([])
     })
@@ -773,6 +764,81 @@ for (const { name, kind, back } of returns) {
         expect(host.typed()).toEqual([`${first}:second`, `${first}:\r`])
     })
 }
+
+/** The three ways a prompt is typed for someone who is not at the keyboard, and the answer when one write was refused. */
+const ways: { way: string; type: (a: App, prompt: string) => Promise<unknown>; refused: (written: boolean) => Record<string, unknown>; done: unknown }[] = [
+    { way: 'the API', type: (a, prompt) => a.send({ text: prompt }), refused: (written) => ({ status: 409, code: 'not_started', details: { written } }), done: 'sent' },
+    ...(['manual', 'scheduled'] as const).map((trigger) => ({
+        way: `a ${trigger} loop job`, type: (a: App, prompt: string) => autocron(a)[trigger](prompt),
+        refused: () => ({ trigger, status: 'failed', note: 'the loop terminal is gone' }), done: expect.objectContaining({ trigger, status: 'started' })
+    }))
+]
+const QUESTION = 'Do you want to proceed?\r\n\u276f 1. Yes, proceed\r\n  2. No\r\n\r\nEsc to cancel'
+const RETRY_WOULD_COME_MS = 300
+
+/** What happens to the same shell while the connection to it is away or just back. */
+const meanwhile: { name: string; happens: (a: App, host: Host, back: () => Promise<void>) => Promise<string[]> }[] = [
+    {
+        name: 'a question came up',
+        happens: async (a, host, back) => {
+            host.screen = QUESTION
+            await back()
+            await expect.poll(() => a.mirror.showsAwaitingInput(SESSION)).toBe(true)
+            return []
+        }
+    },
+    {
+        name: 'a person typed',
+        happens: async (a, _host, back) => {
+            await back()
+            a.tm.writeInput(SESSION, 'HUMAN', 'direct')
+            return ['HUMAN']
+        }
+    },
+    {
+        name: 'the connection is back and the screen here is still the old one',
+        happens: async (a, host, back) => {
+            host.screen = QUESTION
+            host.slow = new Promise<void>(() => {})
+            void back()
+            await expect.poll(() => a.pty()!.writable).toBe(true)
+            expect(a.mirror.showsAwaitingInput(SESSION)).toBe(false)
+            return []
+        }
+    }
+]
+
+for (const { way, type, refused } of ways) for (const { name, happens } of meanwhile) for (const part of ['text', 'Enter'] as const) {
+    test(`T805 ${part} of ${way} that was refused once is not typed later: ${name}`, async () => {
+        const { host, a, first } = await shown('local')
+        const write = a.tm.writeInput.bind(a.tm)
+        let back: (() => Promise<void>) | undefined
+        a.tm.writeInput = (id: string, data: string, source: string) => {
+            if (!back && data === (part === 'text' ? 'old' : '\r')) back = a.drop()
+            return write(id, data, source)
+        }
+        const answer = type(a, 'old')
+        await expect.poll(() => back !== undefined).toBe(true)
+        const others = await happens(a, host, back!)
+        await new Promise((resolve) => setTimeout(resolve, RETRY_WOULD_COME_MS))
+        const typed = part === 'Enter' ? ['old'] : []
+        expect.soft(host.typed()).toEqual([...typed, ...others].map((data) => `${first}:${data}`))
+        expect.soft(await answer).toMatchObject(refused(part === 'Enter'))
+        expect(a.pty()!.gen).toBe(first)
+    })
+}
+
+test('T805 control: with no gap the same bytes go in, each once', async () => {
+    const { host, a, first } = await shown('local')
+    for (const { type, done } of ways) expect(await type(a, 'two\nlines')).toEqual(done)
+    for (const input of [{ text: 'left', submit: false }, { keys: ['up', 'escape', 'enter'] }, { text: '', submit: true }, { text: 'then', keys: ['tab'] }]) {
+        expect(await a.send(input)).toBe('sent')
+    }
+    expect(host.typed()).toEqual([
+        'two\rlines', '\r', 'two lines', '\r', 'two lines', '\r',
+        'left', '\x1b[A', '\x1b', '\r', '\r', 'then', '\r', '\t'
+    ].map((data) => `${first}:${data}`))
+})
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 100))
 

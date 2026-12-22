@@ -807,18 +807,30 @@ for (const [name, event] of Object.entries(duringTheLook)) {
     }
 }
 
-test('T756 ordinary manual, scheduled and webhook prompts wait for a terminal that refuses writes and are typed once it takes them', async () => {
-    const h = fixture()
-    const take = h.terminals.writeInput.bind(h.terminals)
-    let refusals = 0
-    h.terminals.writeInput = (...input: Parameters<typeof take>) => refusals++ % 3 === 2 ? take(...input) : false
-    expect(await h.run({})).toMatchObject({ run: { trigger: 'manual', status: 'started' } })
-    expect(h.effects().writes).toHaveLength(2)
-    await h.crons.tick()
-    h.advance()
-    await h.crons.tick()
-    expect(h.effects().runs).toContainEqual(expect.objectContaining({ trigger: 'scheduled', status: 'started' }))
-    expect(h.effects().writes).toHaveLength(4)
-    expect(await h.webhook()).toMatchObject({ status: 'typed', promptSent: true })
-    expect(h.effects().writes).toHaveLength(6)
-})
+const ordinary: Record<string, (h: Fixture) => Promise<unknown>> = {
+    manual: async h => (await h.run({}) as { run: unknown }).run,
+    scheduled: async h => {
+        await h.crons.tick()
+        h.advance()
+        await h.crons.tick()
+        return h.effects().runs[0]
+    },
+    webhook: h => h.webhook()
+}
+
+for (const [way, start] of Object.entries(ordinary)) {
+    for (const [part, taken] of [['text', 0], ['Enter', 1]] as const) {
+        test(`T756 an ordinary ${way} prompt whose ${part} the terminal refused once is not a success, and is not tried again`, async () => {
+            const h = fixture()
+            const take = h.terminals.writeInput.bind(h.terminals)
+            let asked = 0
+            h.terminals.writeInput = (...input: Parameters<typeof take>) => asked++ === taken ? false : take(...input)
+            const answer = await start(h).catch(error => error)
+            if (way === 'webhook') expect(answer).toMatchObject({ status: 409, code: 'not_started', details: { written: taken > 0 } })
+            else expect(answer).toMatchObject({ trigger: way, status: 'failed', note: 'The terminal for this session is not running.' })
+            expect(asked).toBe(taken + 1)
+            expect(h.effects().writes).toHaveLength(taken)
+            expect(h.effects().runs.filter(run => run.status === 'started')).toEqual([])
+        })
+    }
+}

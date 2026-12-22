@@ -87,8 +87,6 @@ import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE,
 const DEFAULT_QUIET_MS = 1500
 
 const PTY_START_TIMEOUT_MS = 15_000
-/** How often a write is tried again while its terminal is out of reach or starting again. */
-const PTY_AWAY_POLL_MS = 50
 
 const STARTUP_MIN_MS = 1_500
 const STARTUP_QUIET_MS = 2_000
@@ -1419,38 +1417,21 @@ export class ControlApiService {
     }
 
     private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string): Promise<LoopTypeResult> {
-        const { terminals, mirror } = this.deps
-        const write = async (data: string, prepare?: () => Promise<LoopTypeResult | null>): Promise<LoopTypeResult | null> => {
-            const until = Date.now() + PTY_START_TIMEOUT_MS
-            for (;;) {
-                const refused = await prepare?.()
-                if (refused) return refused
-                const ended = terminals.hasTerminal(terminalId) && mirror.hasExited(terminalId) && !terminals.awaitsNewShell(terminalId)
-                if (ended || terminals.attachedPty(terminalId) !== pty) return 'gone'
-                if (this.write(terminalId, data)) return null
-                if (Date.now() >= until) return 'gone'
-                await sleep(PTY_AWAY_POLL_MS)
-            }
-        }
-        let plainLoop: string[] | undefined
+        const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
+        const write = (data: string): boolean => running() && this.deps.terminals.attachedPty(terminalId) === pty && this.write(terminalId, data)
+        if (!running()) return 'gone'
+        await this.deps.mirror.flush(terminalId)
+        const box = this.promptBox(terminalId, agent)
+        if (box?.typed.trim()) return 'busy'
+        const initialScreen = !box && agent === 'claude' ? this.deps.mirror.screen(terminalId) : undefined
+        const plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
         const line = text.replace(/[\r\n]+/g, ' ')
-        let typedAt = 0
-        const refused = await write(line, async () => {
-            await mirror.flush(terminalId)
-            const box = this.promptBox(terminalId, agent)
-            if (box?.typed.trim()) return 'busy'
-            const initialScreen = !box && agent === 'claude' ? mirror.screen(terminalId) : undefined
-            plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
-            await this.settleAfterEscape(terminalId)
-            typedAt = Date.now()
-            return null
-        })
-        if (refused) return refused
+        await this.settleAfterEscape(terminalId)
+        const typedAt = Date.now()
+        if (!write(line)) return 'gone'
         await sleep(submitDelay(line.length))
-        const unpressed = await write('\r')
-        if (unpressed) return unpressed
-        const pressAgain = async (): Promise<void> => { await write('\r') }
-        if (!(await this.confirmSubmitted(terminalId, line, pressAgain, 0, agent, plainLoop))) return 'stuck'
+        if (!write('\r')) return 'gone'
+        if (!(await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop))) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1514,8 +1495,7 @@ export class ControlApiService {
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
-        const refuseQuestion = async (): Promise<void> => {
-            if (input.text === undefined || input.force) return
+        if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
             stillAllowed()
             if (asks(sessionId)) {
@@ -1528,21 +1508,13 @@ export class ControlApiService {
             }
             this.refuseUnwanted(sessionId, input, agent)
         }
-        await refuseQuestion()
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
-        /** Tried again while the terminal is away, each time from `prepare` on: what comes back may show something else. */
-        const write = async (data: string | (() => string), prepare?: () => Promise<void>, refuse?: () => void): Promise<void> => {
-            const until = Date.now() + PTY_START_TIMEOUT_MS
-            for (;;) {
-                await prepare?.()
-                stillAllowed()
-                refuse?.()
-                if (this.write(sessionId, typeof data === 'string' ? data : data())) break
+        const write = (data: string): void => {
+            stillAllowed()
+            if (!this.write(sessionId, data)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
-                if (Date.now() >= until) throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.', { written })
-                await sleep(PTY_AWAY_POLL_MS)
-                if (!written) await refuseQuestion()
+                throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.', { written })
             }
             written = true
             this.noteWorkInput(sessionId, input.caller)
@@ -1566,7 +1538,6 @@ export class ControlApiService {
             if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
             if (input.requireForeground) await checkBot()
         }
-        const refuseFinal = (): void => this.refuseUnwanted(sessionId, finalCheck, agent)
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1583,12 +1554,19 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    await write(() => this.encodeText(sessionId, text, !!input.checkCronTarget), refreshBeforeWrite, refuseFinal)
+                    await refreshBeforeWrite()
+                    stillAllowed()
+                    this.refuseUnwanted(sessionId, finalCheck, agent)
+                    write(this.encodeText(sessionId, text, !!input.checkCronTarget))
                     typed = true
                 }
-                const pressEnter = (): Promise<void> => text.length === 0
-                    ? write('\r', refreshBeforeWrite, refuseFinal)
-                    : write('\r', input.requireForeground ? checkBot : undefined)
+                const pressEnter = async (): Promise<void> => {
+                    if (text.length === 0) await refreshBeforeWrite()
+                    else if (input.requireForeground) await checkBot()
+                    stillAllowed()
+                    if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
+                    write('\r')
+                }
                 if (submit) {
                     await sleep(submitDelay(text.length))
                     await pressEnter()
@@ -1611,7 +1589,7 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
-            await write(key)
+            write(key)
         }
 
         return submitted
@@ -1659,7 +1637,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, pressEnter: () => void | Promise<void>,
+        sessionId: string, text: string, pressEnter: () => boolean | Promise<void>,
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1707,7 +1685,7 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            await pressEnter()
+            if ((await pressEnter()) === false) return false
         }
         return goneTwice()
     }
@@ -1722,7 +1700,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        pressEnter: () => void | Promise<void>
+        pressEnter: () => boolean | Promise<void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -1751,7 +1729,7 @@ export class ControlApiService {
             if (taken || !drawn) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            await pressEnter()
+            if ((await pressEnter()) === false) return false
         }
         return !holds(await input())
     }

@@ -900,9 +900,10 @@ is there types it. A read with `controlledOnly` under way then gets the same cod
 of whoever opened it (`openedBy` is null, `close-owned-work` answers 409 `unsafe_close`). The same terminal attached to
 again, however long the host was away, changes none of this. A session's first terminal is waited for as before.
 
-Input is never put aside for a terminal that is to come. One already under way when its terminal goes away waits up to
-15 seconds and is typed once the same terminal is back; the answer comes only then. After that it is 409 `not_started`,
-with `written` telling whether part of it was typed.
+Input is never put aside for a terminal that is to come, and each part of it is written once. When the terminal does not
+take it (its connection is away, or its shell is starting again), the call answers 409 `not_started` right away and
+nothing of it is typed later, also when the same terminal comes back: by then a question may be on screen, or someone may
+have changed the text. `written` tells whether part of it was typed. A loop job in the same place is recorded as failed.
 
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
 **after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
