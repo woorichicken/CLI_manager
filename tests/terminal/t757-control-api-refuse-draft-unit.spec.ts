@@ -8,7 +8,7 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { SessionRelations } from '../../src/main/SessionRelations'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
-import { DEFAULT_CONTROL_API, type ControlApiSessionEvent } from '../../src/shared/types'
+import { DEFAULT_CONTROL_API, type ControlApiSessionEvent, type TerminalSession } from '../../src/shared/types'
 
 const fixture = (path: string) => readFileSync(join(__dirname, 'fixtures', path), 'utf8')
 const screen = (path: string) => fixture(path).trimEnd().replaceAll('\n', '\r\n')
@@ -27,7 +27,10 @@ function setup(home: string) {
     const events = new EventEmitter()
     const writes: string[] = []
     const killed: string[] = []
+    const typedAt = new Map<string, number>()
+    events.on('directInput', (id: string) => typedAt.set(id, performance.now()))
     const terminals = {
+        personTypedSince: (id: string, since: number) => (typedAt.get(id) ?? -Infinity) >= since,
         events,
         killTerminal: (id: string) => killed.push(id),
         forgetSession: () => undefined,
@@ -41,7 +44,9 @@ function setup(home: string) {
         mirror.attach(id)
         events.emit('output', id, `\x1b[2J\x1b[H${frame}`)
     }
-    const sessions = ['claude', 'codex', 'opencode', 'agy', 'heir', 'child'].map(id => ({ id, cliToolName: id }))
+    const sessions: TerminalSession[] = ['claude', 'codex', 'opencode', 'agy', 'heir', 'child'].map(id => ({
+        id, name: id, cwd: home, type: 'regular', cliToolName: id
+    }))
     const data: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'test', path: home, sessions }] }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const relations = new SessionRelations(store)
@@ -66,7 +71,7 @@ function setup(home: string) {
     const mcp = (args: Record<string, unknown>, forwarded = false) => handleMcpBody(service, JSON.stringify({
         jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_session', arguments: args }
     }), 't757', 'test', new AbortController().signal, undefined, forwarded)
-    return { server, service, mirror, writes, show, request, close, killed, relations, data, mcp }
+    return { server, service, mirror, events, sessions, terminals, writes, show, request, close, killed, relations, data, mcp }
 }
 
 const test = base.extend<{ api: ReturnType<typeof setup> }>({
@@ -90,6 +95,60 @@ const test = base.extend<{ api: ReturnType<typeof setup> }>({
 
 const guarded = { text: 'api message', refuseDraft: true }
 const busy = { status: 409, body: { error: { code: 'input_busy' } } }
+
+const rule = '─'.repeat(44)
+for (const [name, rows] of [
+    ['shell-table', [rule, 'Done 0 errors', rule, '$ ']],
+    ['shell-one', ['완료', rule, '$ ']]
+] as const) {
+    test(`T757 ${name} keeps the input guard but lets an ordinary shell close`, async ({ api }) => {
+        api.sessions.push({ id: 'shell', name: 'shell', cwd: '/', type: 'regular' })
+        api.show('shell', rows.join('\r\n'))
+        expect(await api.request('/shell/input', guarded)).toMatchObject(busy)
+        expect(await api.close('/shell?refuseDraft=1')).toMatchObject({ status: 200 })
+        expect(api.killed).toEqual(['shell'])
+    })
+}
+
+test('T757 finished-exited lets a Claude session close over its last divider', async ({ api }) => {
+    api.show('claude', ['작업 완료', rule, 'Session ended.'].join('\r\n'))
+    await api.mirror.flush('claude')
+    expect(api.service.hasDraft('claude', 'claude')).toBe(true)
+    api.events.emit('exited', 'claude')
+    expect(api.service.hasDraft('claude', 'claude')).toBe(false)
+    api.terminals.hasTerminal = () => false
+    expect(await api.close('/claude?refuseDraft=1')).toMatchObject({ status: 200 })
+    expect(api.killed).toEqual(['claude'])
+})
+
+for (const [agent, file] of [
+    ['codex', 'prompts/codex-0.166-typed.ans'],
+    ['opencode', 'opencode/opencode-2.4.3-typed.ansi']
+] as const) {
+    test(`T757 ${agent} remoteOnly uses the saved conversation to guard input and close`, async ({ api }) => {
+        api.sessions.push({
+            id: 'remote', name: 'remote', cwd: '/', type: 'regular',
+            remote: { host: 'mock', conversation: { agent, id: '2aa71b07-fc5d-4bf4-a5ce-a3f12146cfea' } }
+        })
+        api.show('remote', fixture(file))
+        expect.soft(await api.request('/remote/input', { ...guarded, submit: false })).toMatchObject(busy)
+        expect(await api.close('/remote?refuseDraft=1&handTo=heir')).toMatchObject(busy)
+        expect(api.killed).toEqual([])
+        expect(api.writes).toEqual([])
+    })
+}
+
+test('T757 flush-direct blocks handover before a new keystroke has echoed', async ({ api }) => {
+    api.show('codex', '› ')
+    await api.mirror.flush('codex')
+    api.relations.recordOpened('codex', 'child')
+    const before = structuredClone(api.data)
+    const closing = api.service.closeSessionUnlessDraft('codex', 'heir')
+    api.events.emit('directInput', 'codex')
+    await expect(closing).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+    expect(api.data).toEqual(before)
+    expect(api.killed).toEqual([])
+})
 
 for (const forwarded of [false, true]) {
     test(`T757 MCP close_session protects a draft before handover (forwarded=${forwarded})`, async ({ api }) => {
