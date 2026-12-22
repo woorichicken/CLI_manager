@@ -277,3 +277,20 @@ test('T757 a progress bar one column wider than the screen pushes a row into the
     now += quietMs
     expect(api.getSession('s').state).toBe('idle')
 })
+
+test('T757 a shell that fills a cleared screen with one line and goes on printing it never reads idle in between', async () => {
+    const { mirror, api, output } = harness
+    await output('\x1b[H\x1b[2J' + SAME_LINE.repeat(size.rows))
+    const settled = mirror.screen('s')
+    const pollMs = 20
+    for (let i = 0; i < 6; i++) {
+        for (let waited = 0; waited < PRINT_EVERY_MS; waited += pollMs) {
+            expect(api.getSession('s').state).toBe('busy')
+            now += pollMs
+        }
+        await output(SAME_LINE)
+        expect(mirror.screen('s')).toEqual(settled)
+    }
+    now += quietMs
+    expect(api.getSession('s').state).toBe('idle')
+})

@@ -104,15 +104,18 @@ const CODEX_MENU_FOOTER = /^\s*enter (?:select|default)\b.*\besc back\s*$/i
 /** Parsing normally finishes in milliseconds; this only guards against a disposed mirror. */
 const FLUSH_TIMEOUT_MS = 1000
 
-/** No output for this long means a session went quiet. */
-export const DEFAULT_QUIET_MS = 1500
-
 /**
  * Sequences that take the cursor back to rows already drawn (CUP, HVP, VPA, CUU, CPL, save/restore, reverse index): a
  * program repainting its screen needs one, printing the next line does not. Erasing to the end of a row (CSI K) is not
  * here: coloured grep output has it on every line.
  */
 const REPAINT_SEQUENCES = { csi: ['H', 'f', 'd', 'A', 'F', 'u'], esc: ['7', '8', 'M'] }
+
+/**
+ * Rows scrolled this soon after such a sequence belong to the repaint. Keep it well under the Control API's quiet time:
+ * at 1500 a shell repeating one line after `clear` read idle until its next line.
+ */
+const REPAINT_WINDOW_MS = 500
 
 /** Erase in Display (CSI Ps J) with Ps = 3 deletes the scrollback, not just the screen. */
 const ERASE_SCROLLBACK_PARAM = 3
@@ -426,7 +429,7 @@ export class TerminalMirror {
     /** True when output changed the screen: its text, or identical rows printed below the last one. A repaint is neither. */
     private refreshScreen(id: string, mirror: Mirror): boolean {
         const text = this.screen(id).join('\n')
-        const repainting = mirror.lastOutputAt - mirror.lastRepaintAt < DEFAULT_QUIET_MS
+        const repainting = mirror.lastOutputAt - mirror.lastRepaintAt < REPAINT_WINDOW_MS
         const printedRows = mirror.rowsScrolled && !repainting && mirror.term.buffer.active.type === 'normal'
         const changed = printedRows || text !== mirror.screenText
         mirror.screenText = text
