@@ -1404,6 +1404,7 @@ export class ControlApiService {
     ): Promise<boolean> {
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+            if (input.controlledOnly) this.controlled(sessionId)
         }
         this.requireSession(sessionId)
         const keys = (input.keys ?? []).map((key) => resolveKey(key))
@@ -1438,8 +1439,8 @@ export class ControlApiService {
         }
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
-        const write = (data: string, submittingText = false): void => {
-            if (input.controlledOnly && !submittingText) this.controlled(sessionId)
+        const write = (data: string): void => {
+            stillAllowed()
             if (this.write(sessionId, data)) this.noteWorkInput(sessionId, input.caller)
         }
         let target: string | null = null
@@ -1484,7 +1485,7 @@ export class ControlApiService {
                     else if (input.requireForeground) await checkBot()
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write('\r', text.length > 0)
+                    write('\r')
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
