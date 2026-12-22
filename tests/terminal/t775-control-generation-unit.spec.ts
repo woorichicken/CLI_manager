@@ -37,7 +37,17 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const writes: Write[] = []
     const opened: string[] = []
     const typed = new Map<string, string>()
-    const hooks: { afterWrite?: (count: number, id: string) => void; onOpened?: (id: string) => void; flush?: (id: string) => void; asks?: boolean; refuses?: string; dropped?: boolean; starting?: boolean } = {}
+    const hooks: {
+        afterWrite?: (count: number, id: string) => void
+        onOpened?: (id: string) => void
+        flush?: (id: string) => void | Promise<void>
+        asks?: boolean
+        refuses?: string
+        dropped?: boolean
+        starting?: boolean
+        exited?: boolean
+        keepDraft?: boolean
+    } = {}
     const box = (id: string) => ({ typed: typed.get(id) ?? '' })
     const service = new ControlApiService({
         store,
@@ -46,14 +56,16 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
             writeInput(id: string, value: string) {
                 if (value === hooks.refuses) return false
                 writes.push({ value, to: sessions().find(s => s.id === id)?.name ?? 'nobody' })
-                typed.set(id, value === '\r' ? '' : (typed.get(id) ?? '') + value)
+                if (value !== '\r') typed.set(id, (typed.get(id) ?? '') + value)
+                else if (!hooks.keepDraft) typed.set(id, '')
                 const count = writes.length
                 queueMicrotask(() => hooks.afterWrite?.(count, id))
                 return true
             }
         },
         mirror: {
-            attach() {}, detach() {}, flush: (id: string) => hooks.flush?.(id), inputBox: box, hasExited: () => false, lastOutputAt: () => 0, lastScreenChangeAt: () => 0,
+            attach() {}, detach() {}, flush: (id: string) => hooks.flush?.(id), inputBox: box, hasExited: () => hooks.exited ?? false,
+            screen: () => ['last screen'], size: () => ({ cols: 80, rows: 24 }), lastOutputAt: () => 0, lastScreenChangeAt: () => 0,
             showsBusy: () => false, showsIdleInputBox: () => false, asksQuestion: () => hooks.asks ?? start === 'question', showsAwaitingInput: () => hooks.asks ?? start === 'question', isPartial: () => false
         },
         relations: { forget() {}, recordOpened() {} },
@@ -109,6 +121,213 @@ const withFastClock = async <T>(work: () => Promise<T>): Promise<T> => {
 }
 
 const settle = <T>(work: Promise<T>) => work.catch(error => error)
+
+for (const way of ['rest', 'mcp'] as const) {
+    const wait = (f: ReturnType<typeof fixture>, timeoutMs = 0) => way === 'rest'
+        ? f.post('/v1/sessions/s/wait', { timeoutMs, quietMs: 200 })
+        : f.post('/mcp', {
+            jsonrpc: '2.0', id: 1, method: 'tools/call',
+            params: { name: 'wait_for_idle', arguments: { session_id: 's', timeout_seconds: timeoutMs / 1000, quiet_ms: 200 } }
+        })
+
+    test(`T775 ${way} wait marks a human session once and keeps the first client through timeout and exit`, async () => {
+        const f = fixture({ marked: false })
+        const first = await wait(f)
+        expect(first.status).toBe(200)
+        if (way === 'rest') expect(first.body).toMatchObject({ timedOut: true, lines: ['last screen'] })
+        else expect(first.body.result.content[0].text).toContain('TIMED OUT')
+        expect(f.service.getSession('s').controlledBy).toBe(way === 'rest' ? 'api' : 'mcp')
+
+        f.service.releaseSession('s')
+        await f.service.readOutput('s', { client: 'reader' })
+        f.hooks.exited = true
+        const last = await wait(f)
+        expect(last.status).toBe(200)
+        if (way === 'rest') expect(last.body).toMatchObject({ timedOut: false, lines: ['last screen'] })
+        else expect(last.body.result.content[0].text).toContain('state: exited')
+        expect(f.service.getSession('s').controlledBy).toBe('reader')
+    })
+
+    for (const at of ['idle', 'exit', 'timeout', 'final screen', 'final screen with a new reader', 'sleep with the same reader'] as const) {
+        test(`T775 ${way} wait stops on release during ${at}`, async () => {
+            const f = fixture()
+            f.hooks.exited = at === 'exit'
+            let flushes = 0
+            const asleep = at === 'sleep with the same reader'
+            f.hooks.flush = async () => {
+                if (++flushes !== (at.startsWith('final screen') ? 2 : 1)) return
+                if (asleep) {
+                    setTimeout(() => {
+                        f.service.releaseSession('s')
+                        void f.service.readOutput('s', { client: 'first' })
+                    }, 10)
+                    return
+                }
+                f.service.releaseSession('s')
+                if (at === 'idle') await new Promise(resolve => setTimeout(resolve, 210))
+                if (at === 'final screen with a new reader') await f.service.readOutput('s', { client: 'reader' })
+            }
+            const answer = await wait(f, asleep || at === 'idle' ? 1000 : 0)
+            if (way === 'rest') {
+                expect(answer).toMatchObject({ status: 409, body: { error: { code: 'disconnected' } } })
+                expect(answer.body.error.message).toContain('while you were waiting')
+                expect(answer.body.error).not.toHaveProperty('written')
+            } else {
+                expect(answer.status).toBe(200)
+                expect(answer.body.result.isError).toBe(true)
+                expect(answer.body.result.content[0].text).toMatch(/^disconnected: .*while you were waiting/)
+            }
+            const owner = asleep ? 'first' : at === 'final screen with a new reader' ? 'reader' : ''
+            expect(f.service.getSession('s')).toMatchObject({ aiControlled: !!owner, controlledBy: owner })
+            expect(f.writes).toEqual([])
+        })
+    }
+}
+
+test('T775 a wait reads the stored sessions once each time it looks', async () => {
+    const f = fixture()
+    let looks = 0
+    f.hooks.flush = () => { looks++ }
+    const read = f.service['deps'].store.get
+    let reads = 0
+    f.service['deps'].store.get = ((key: string) => {
+        if (key === 'workspaces') reads++
+        return read(key)
+    }) as typeof read
+    const cost = async (timeoutMs: number) => {
+        looks = reads = 0
+        await f.service.waitForIdle('s', { timeoutMs, quietMs: 60_000 })
+        return { looks, reads }
+    }
+    const once = await cost(0)
+    const longer = await cost(1500)
+    expect(longer.looks - once.looks).toBeGreaterThan(3)
+    expect(longer.reads - once.reads).toBe(longer.looks - once.looks)
+})
+
+test('T775 a session removed while waiting still reports not found', async () => {
+    const f = fixture()
+    f.hooks.flush = async () => { f.service.closeSession('s') }
+    await expect(f.post('/v1/sessions/s/wait', { timeoutMs: 0 })).resolves.toMatchObject({
+        status: 404, body: { error: { code: 'not_found' } }
+    })
+})
+
+const interruptedWait = 'disconnected: The user disconnected this session while you were waiting, or its terminal was replaced by a new one. Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
+
+for (const { name, input, attempts, refused, mcpRelease } of [
+    { name: 'refused key', input: { keys: ['enter'] }, attempts: ['\r'], refused: true },
+    { name: 'refused text and Enter', input: { text: 'probe' }, attempts: ['probe'], refused: true },
+    { name: 'empty text without submit', input: { text: '', submit: false }, attempts: [] },
+    { name: 'key followed by MCP release', input: { keys: ['enter'] }, attempts: ['\r'], mcpRelease: true },
+    { name: 'explicit Enter after retries', input: { text: 'again', keys: ['enter'] }, attempts: ['again', '\r', '\r', '\r', '\r'] }
+]) {
+    test(`T775 MCP input with a wait: ${name}`, async () => {
+        const f = fixture()
+        const { terminals, mirror } = f.service['deps']
+        const write = terminals.writeInput.bind(terminals)
+        const tried: string[] = []
+        terminals.writeInput = (id, data) => {
+            tried.push(data)
+            if (refused) return false
+            // Only the explicit fourth Enter submits the text left behind by automatic retries.
+            f.hooks.keepDraft = tried.length < 5
+            return write(id, data)
+        }
+        let waited = false
+        const wait = f.service.waitForIdle.bind(f.service)
+        f.service.waitForIdle = (...args) => {
+            waited = true
+            f.hooks.flush = async () => {
+                f.hooks.flush = undefined
+                if (mcpRelease) await f.post('/mcp', {
+                    jsonrpc: '2.0', id: 2, method: 'tools/call',
+                    params: { name: 'release_session', arguments: { session_id: 's' } }
+                })
+                else f.service.releaseSession('s')
+            }
+            return wait(...args)
+        }
+        const answer = await withFastClock(() => f.post('/mcp', {
+            jsonrpc: '2.0', id: 1, method: 'tools/call',
+            params: { name: 'send_input', arguments: { session_id: 's', ...input, wait_seconds: 1 } }
+        }))
+        expect(tried).toEqual(attempts)
+        expect(f.writes.map(w => w.value)).toEqual(refused ? [] : attempts)
+        expect(mirror.inputBox('s')?.typed).toBe('')
+        // A refused write ends the input before the wait can start or its release hook can run.
+        expect(waited).toBe(!refused)
+        expect(f.service.getSession('s').aiControlled).toBe(Boolean(refused))
+        expect(answer.body.result.isError).toBe(true)
+        expect(answer.body.result.content[0].text).toBe(refused ? 'not_started: The terminal for this session is not running.' : interruptedWait)
+    })
+}
+
+for (const submitted of [true, false]) {
+    for (const phase of ['confirm', 'confirm then reattach', 'waiting', 'no release'] as const) {
+        test(`T775 MCP send_input with wait: ${phase}, submitted=${submitted}`, async () => {
+            const f = fixture()
+            f.hooks.keepDraft = !submitted
+            const expected = submitted ? ['before', '\r'] : ['before', '\r', '\r', '\r']
+            const release = async () => {
+                if (f.writes.length < expected.length) return
+                f.hooks.flush = undefined
+                expect((await f.post('/v1/sessions/s/release', {})).status).toBe(200)
+                expect(f.service.getSession('s').aiControlled).toBe(false)
+                if (phase === 'confirm then reattach') await f.service.readOutput('s', { client: 'reader' })
+            }
+            if (phase === 'waiting') {
+                const wait = f.service.waitForIdle.bind(f.service)
+                f.service.waitForIdle = (...args) => {
+                    f.hooks.flush = release
+                    return wait(...args)
+                }
+            } else if (phase !== 'no release') {
+                // The first flush after the last Enter is still confirming submission.
+                f.hooks.flush = release
+            }
+            const answer = await withFastClock(() => f.post('/mcp', {
+                jsonrpc: '2.0', id: 1, method: 'tools/call',
+                params: { name: 'send_input', arguments: { session_id: 's', text: 'before', wait_seconds: 0.01 } }
+            }))
+            expect(answer.status).toBe(200)
+            expect(f.writes.map(w => w.value)).toEqual(expected)
+            const { isError, content } = answer.body.result
+            if (phase === 'no release') {
+                expect(isError).toBeFalsy()
+                expect(content[0].text).toContain('last screen')
+                expect(content[0].text.includes('not submitted')).toBe(!submitted)
+                expect(f.service.getSession('s').controlledBy).toBe('first')
+                return
+            }
+            expect(isError).toBe(true)
+            expect(content[0].text).toBe(interruptedWait)
+            const owner = phase === 'confirm then reattach' ? 'reader' : ''
+            expect(f.service.getSession('s')).toMatchObject({ aiControlled: !!owner, controlledBy: owner })
+        })
+    }
+}
+
+test('T775 MCP send_input without a wait still succeeds on submission and a new wait may take control', async () => {
+    const f = fixture()
+    f.hooks.flush = async () => {
+        if (f.writes.length !== 2) return
+        f.hooks.flush = undefined
+        f.service.releaseSession('s')
+    }
+    const answer = await f.post('/mcp', {
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'send_input', arguments: { session_id: 's', text: 'before' } }
+    })
+    expect(JSON.parse(answer.body.result.content[0].text)).toMatchObject({ sent: true, session: { aiControlled: false } })
+    const next = await f.post('/mcp', {
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'wait_for_idle', arguments: { session_id: 's', timeout_seconds: 0 } }
+    })
+    expect(next.body.result.content[0].text).toContain('last screen')
+    expect(f.service.getSession('s').controlledBy).toBe('mcp')
+    expect(f.writes.map(w => w.value)).toEqual(['before', '\r'])
+})
 
 for (const how of ['close', 'remove'] as const) {
     for (const option of [{ controlledOnly: true as const }, {}]) {

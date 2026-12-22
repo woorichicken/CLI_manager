@@ -1106,20 +1106,23 @@ async function callTool(
         }
         case 'send_input': {
             const sessionId = str(args, 'session_id', true)!
-            const session = await service.sendInput(sessionId, {
+            const input = {
                 text: str(args, 'text'),
                 submit: bool(args, 'submit'),
                 keys: strList(args, 'keys'),
                 force: bool(args, 'force'),
                 client,
                 caller
-            })
+            }
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
-            const { submitted, ...shown } = session
-            const stuck = submitted === false ? { submitted: false, note: 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.' } : {}
-            if (waitMs === 0) return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
-            if (submitted === false) return `${stuck.note}\n\n${formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))}`
-            return formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))
+            const note = 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.'
+            if (waitMs > 0) {
+                const { output, submitted } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
+                return submitted === false ? `${note}\n\n${formatScreen(output)}` : formatScreen(output)
+            }
+            const { submitted, ...shown } = await service.sendInput(sessionId, input)
+            const stuck = submitted === false ? { submitted, note } : {}
+            return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
         }
         case 'wait_for_idle':
             return formatScreen(

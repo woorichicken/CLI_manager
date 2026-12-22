@@ -410,6 +410,7 @@ const loopManager = new LoopManager(
     terminalManager,
     cliSessionTracker,
     (payload) => sendToLoopPage(LOOP_CHANNELS.update, payload),
+    (id) => controlApiService.endControlGeneration(id),
 )
 
 // ---------------------------------------------------------------------------
@@ -1362,8 +1363,9 @@ const cronService: CronService = new CronService({
         })() }
         : {}),
     loops: () => loopManager.getState(),
-    typeIntoLoop: (terminalId, text, pty) =>
-        controlApiService.typeIntoLoop(terminalId, text, loopManager.getState().sessions.find((s) => s.terminalId === terminalId)?.cliToolName, pty),
+    loopGeneration: (id) => controlApiService.controlGeneration(id),
+    typeIntoLoop: (terminalId, text, pty, generation) =>
+        controlApiService.typeIntoLoop(terminalId, text, loopManager.getState().sessions.find((s) => s.terminalId === terminalId)?.cliToolName, pty, generation),
     hasTerminal: (terminalId) => terminalManager.hasTerminal(terminalId),
     attachedPty: (terminalId) => terminalManager.attachedPty(terminalId),
     loopRefusal: async (terminalId) => {

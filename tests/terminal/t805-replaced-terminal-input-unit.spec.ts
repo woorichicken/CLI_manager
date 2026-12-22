@@ -644,7 +644,7 @@ for (const { name, kind, replace } of replacements) {
         await expect.poll(() => replaced !== undefined).toBe(true)
         await replaced
         await anotherThan(first, a)
-        expect(await typed).toBe('gone')
+        expect(await typed).toBe('lost')
         expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
     })
 }
@@ -658,7 +658,7 @@ test('T805 the Enter pressed again for a loop prompt left in its box is not pres
     host.start(SESSION)
     await a.client.reattach(a.pty())
     await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
-    expect(await typed).toBe('stuck')
+    expect(await typed).toBe('lost')
     expect(host.typed()).toEqual([`${first}:loop prompt`, `${first}:\r`])
 })
 
@@ -780,7 +780,7 @@ const ways: { way: string; type: (a: App, prompt: string) => Promise<unknown>; r
     { way: 'the API', type: (a, prompt) => a.send({ text: prompt }), refused: (written) => ({ status: 409, code: 'not_started', details: { written } }), done: 'sent' },
     ...(['manual', 'scheduled'] as const).map((trigger) => ({
         way: `a ${trigger} loop job`, type: (a: App, prompt: string) => autocron(a)[trigger](prompt),
-        refused: () => ({ trigger, status: 'failed', note: 'the loop terminal is gone' }), done: expect.objectContaining({ trigger, status: 'started' })
+        refused: (written: boolean) => ({ trigger, status: 'failed', note: written ? expect.stringContaining('may already have gone in') : 'the loop terminal is gone' }), done: expect.objectContaining({ trigger, status: 'started' })
     }))
 ]
 const QUESTION = 'Do you want to proceed?\r\n\u276f 1. Yes, proceed\r\n  2. No\r\n\r\nEsc to cancel'

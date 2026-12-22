@@ -29,14 +29,18 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * - submitted: the prompt left the input box (or the program draws none)
  * - busy:      the input box already held text — a person's draft — so nothing was typed
  * - stuck:     the prompt was still in the box after Enter and the retries
- * - gone:      the terminal is no longer running, or another one took its place
+ * - gone:      the terminal is no longer running, or another one took its place — nothing was typed
+ * - lost:      the terminal took no more after the prompt was typed (it ended, was replaced or refused a key): whether the prompt went in is not known
+ * - released:  the loop was released, removed or restarted on the same terminal
  */
-export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone'
+export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone' | 'lost' | 'released'
 
 const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
     busy: 'the loop\'s input line already has text someone was typing — nothing was typed, so the two do not mix',
     stuck: 'the prompt is still in the input box of the loop after Enter was pressed again — send it in the Loop tab',
-    gone: 'the loop terminal is gone'
+    gone: 'the loop terminal is gone',
+    lost: 'the loop terminal took nothing more after the prompt was typed — it may already have gone in, so check the loop before sending it again',
+    released: 'the loop was released, removed or restarted before submission was confirmed — check the terminal before sending again'
 }
 
 /**
@@ -139,7 +143,8 @@ export interface CronServiceDeps {
      * Types one line into a loop terminal and presses Enter the Control API's way: refused while the
      * input box holds a person's draft, Enter pressed again while the prompt stays in the box.
      */
-    typeIntoLoop(terminalId: string, text: string, pty: unknown): Promise<LoopTypeResult>
+    typeIntoLoop(terminalId: string, text: string, pty: unknown, generation?: number): Promise<LoopTypeResult>
+    loopGeneration?(terminalId: string): number
     hasTerminal(terminalId: string): boolean
     /** Which terminal is there now (TerminalManager.attachedPty): a prompt that waits its turn is for that one. */
     attachedPty(terminalId: string): unknown
@@ -526,13 +531,14 @@ export class CronService {
         }
         const terminalId = session.terminalId
         const pty = this.deps.attachedPty(terminalId)
+        const generation = this.deps.loopGeneration?.(terminalId)
         return this.oneAtATime<Pick<CronRun, 'status' | 'sessionId' | 'note'>>(terminalId, async () => {
             // asked inside the queue: the job before this one may have just opened a question
             const refusal = await this.deps.loopRefusal(terminalId)
             if (refusal) return { status: 'failed', sessionId: terminalId, note: refusal }
-            const result = await this.deps.typeIntoLoop(terminalId, job.prompt.replace(/\r?\n/g, ' '), pty)
+            const result = await this.deps.typeIntoLoop(terminalId, job.prompt.replace(/\r?\n/g, ' '), pty, generation)
             if (result === 'submitted') return { status: 'started', sessionId: terminalId }
-            return { status: 'failed', ...(result === 'gone' ? {} : { sessionId: terminalId }), note: LOOP_TYPE_NOTES[result] }
+            return { status: 'failed', ...(result === 'gone' || result === 'lost' ? {} : { sessionId: terminalId }), note: LOOP_TYPE_NOTES[result] }
         })
     }
 
