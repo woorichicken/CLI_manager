@@ -275,7 +275,7 @@ error until it has a row, and T488 counts the rows against the interface.
 
 - `GET /v1/settings` → `{ settings, keys, elsewhere }`: `settings` has every key's saved value (null: the app's default
   applies); `keys[key]` is `{ access, reason?, lockedFields? }`; `elsewhere` points at settings with routes of their own
-  (`/v1/hosts`, `/v1/sessions-from-other-macs`, `/v1/claude-account`) and carries their values from the same functions.
+  (`/v1/hosts`, `/v1/sessions-from-other-macs`, `/v1/claude-account`, `/v1/webhooks`) and carries their values from the same functions.
   `UserSettings` holds no secret — the API token is not in it.
 - `PATCH /v1/settings` (or `POST`) with the keys to change. All or nothing: an unknown key (`400 unknown_setting`), a key
   with its own route (`400 other_route`, with `path`), a locked or read-only key (`403 setting_locked`, with `key` and
@@ -439,6 +439,39 @@ one at a time on the bot's lane.
 | GET | `/v1/bots/:name/memory` | — | `{ memory: { lines, tidiedAt, canUndo, changedSinceTidy, lastRefusal } }` — `lines` are MEMORY.md's non-blank lines; `tidiedAt` the last tidy-up still in place. `400 bad_name` · `404 bot_not_found` · `409 not_plain` (a link in the way) · `503 unavailable` (no bots in this build) |
 | POST | `/v1/bots/:name/memory/tidy` | `{ draft? }` · `?dry=1` | `{ dry, applied, id?, linesBefore, linesAfter, kept, merged: { groups, lines }, retired, added, dated, owned, warnings, draftFrom }`. No `draft`: the home's draft.json (`404 no_draft`). `?dry=1` (or `true`; `0`/`false` apply) checks and writes nothing; another `dry` → `400 bad_request`. A refusal → `400 <code>` with `lines` (the draft lines it is about, ≤ 10) · `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 tidy_id_taken` · `409 memory_changed` (MEMORY.md changed while it was checked) · `409 archive_changed` (the archive changed during the write; nothing kept) · `409 tidy_busy` · `503 unavailable`. `draft_changed` and `cancelled` come only from Autocron's own apply, never from this route |
 | POST | `/v1/bots/:name/memory/undo` | — | `{ undone: <id>, lines }`. `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 memory_changed` · `409 archive_changed` · `409 nothing_to_undo` · `409 history_missing` · `409 tidy_busy` · `503 unavailable` |
+
+## Bot webhooks
+
+Management uses the authenticated Control API. `GET /v1/settings` lists `botWebhooks` in `elsewhere`.
+A generic settings patch for that key returns `400 other_route`. See [the decision](../decisions/0031-bot-webhooks.md).
+
+- `GET /v1/webhooks` returns `{ enabled, port, listening, error?, bots, hooks }`. A bind failure leaves
+  the requested settings saved with `listening: false` and a reason. Check this before forwarding.
+  `bots` lists local names. Each hook has `{ id, name, bot, auth, maxBytes, perMinute, unavailable? }`.
+  A missing or changed home sets `unavailable: true`.
+- `GET /v1/bots/:name/webhooks` returns `{ enabled, listening, error?, hooks }`, the hooks filtered by exact
+  bot name. A valid name without hooks gives an empty array; with `error` and
+  `enabled: false` the settings could not be read, so empty does not mean none; with `error` and
+  `enabled: true` the list is right and only the port failed. The port is not in this answer.
+- `POST /v1/webhooks` returns the same state as GET. The body must match one row below. The API
+  never accepts or returns a secret. Generate one for the sender via Rotate secret in Settings › Bots.
+- MCP `bot_webhooks` reads with no arguments, lists with `{ bot }`, and changes with the same action objects.
+
+| action | Other fields | Effect |
+|---|---|---|
+| configure | `enabled` boolean, `port` integer 1024–65535 | Save and apply immediately. Default off, port 47823 |
+| create | `name` (1–48 letters, numbers, spaces, dots, underscores or dashes), `bot`, `auth` (`github` or `header`) | Create a hook for an existing local bot |
+| rotate | `id` | Invalidate the old secret immediately |
+| delete | `id` | Remove the hook |
+
+The dedicated delivery port accepts only `POST /hooks/<id>` without a query or Origin. For `github`,
+send `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of raw body>` using the displayed secret as text.
+For `header`, send `X-Webhook-Secret`. A response contains no payload. 202 means prompt submitted,
+401 invalid or missing credentials, 403 browser origin, 404 unknown route, 405 wrong method,
+409 unavailable target or prompt refused, 413 body too large, 429 rate limited, 503 delivery error.
+Each hook counts authentication failures and authenticated deliveries independently over a rolling
+minute. Failure 61 and delivery 11 return 429. The shared store evicts the oldest body at 128
+files to accept a new one. A bot's eventual answer is outside this protocol.
 
 ## Autocron
 
@@ -763,7 +796,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`), `plugin_install` (`folder` or `repo`), `plugin_restart` (`plugin_id`), `plugin_set_enabled` (`plugin_id`, `enabled`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `bot_webhooks`, `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers

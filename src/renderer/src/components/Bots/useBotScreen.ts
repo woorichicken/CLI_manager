@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BotDetails, BotView } from '../../../../shared/bots'
 import type { CronState, CronView } from '../../../../shared/autocron'
 import type { BotCronView, RemoteBotDetails, RemoteBotHost } from '../../../../shared/remoteBots'
+import type { BotWebhookState } from '../../../../shared/botWebhooks'
 import { botItemsOf } from '../../../../shared/botItems'
 import { useChecklists } from '../../hooks/useChecklists'
 import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
@@ -48,6 +49,37 @@ export function useLocalCrons(active: boolean): CronView[] | null {
     return crons
 }
 
+const webhookListeners = new Set<() => void>()
+
+/** Read this Mac's webhooks again now — a replaced bot folder sends no change. */
+function reloadLocalWebhooks(): void {
+    for (const listener of webhookListeners) listener()
+}
+
+/** This Mac's webhooks while the screen is in front: read as it comes to the front, on every change, and with the bot (Refresh, window focus). */
+function useLocalWebhooks(active: boolean): { state: BotWebhookState | null; problem: string | null } {
+    const [read, setRead] = useState<{ state: BotWebhookState | null; problem: string | null }>({ state: null, problem: null })
+    useEffect(() => {
+        if (!active) return
+        let latest = 0
+        const refresh = (): void => {
+            const asked = ++latest
+            window.api.getBotWebhooks()
+                .then((state) => { if (asked === latest) setRead({ state, problem: null }) })
+                .catch(() => { if (asked === latest) setRead({ state: null, problem: 'Could not read the webhooks.' }) })
+        }
+        refresh()
+        webhookListeners.add(refresh)
+        const off = window.api.onBotWebhooksChanged(refresh)
+        return () => {
+            latest = -1
+            webhookListeners.delete(refresh)
+            off()
+        }
+    }, [active])
+    return read
+}
+
 /** The jobs that wake `name`: bot jobs for it, prompt or tidy-up. */
 export function cronsWaking(crons: readonly CronView[] | null, name: string): BotCronView[] | null {
     return crons ? crons.filter((cron) => cron.mode === 'bot' && cron.bot === name) : null
@@ -61,12 +93,13 @@ interface BotScreenData {
 
 /**
  * The picked bot as the screen shows it. This Mac's: the bots folder's row, `bot-details` (SOUL · MEMORY · command),
- * this Mac's jobs and checklists. Another Mac's: its row from the hosts' list and one read of that Mac's API when it is
+ * this Mac's jobs, checklists and webhooks. Another Mac's: its row from the hosts' list and one read of that Mac's API when it is
  * picked (or Refresh) — `remote-bot-details` — and its items while it stays picked.
  */
 export function useBotScreen(target: BotsPageTarget | null, active: boolean, bots: BotView[] | null, hosts: RemoteBotHost[], reloadBots: () => void): BotScreenData {
     const crons = useLocalCrons(active)
     const checklists = useChecklists()
+    const webhooks = useLocalWebhooks(active)
     const remote = target?.hostId ? { hostId: target.hostId, name: target.name } : null
     const remoteItems = useRemoteBotItems(active ? remote : null)
     const [localDetails, setLocalDetails] = useState<{ name: string; details: BotDetails | null; problem: string | null } | null>(null)
@@ -86,6 +119,7 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             return
         }
         reloadBots()
+        reloadLocalWebhooks()
         await window.api.botDetails(target.name).then((answer) => {
             if (keyRef.current !== asked) return
             setLocalDetails(answer.ok ? { name: target.name, details: answer.details, problem: null } : { name: target.name, details: null, problem: answer.message })
@@ -122,7 +156,9 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
                 crons: read ? read.crons : null,
                 cronsProblem: read?.problems.crons ?? null,
                 items: remoteItems.list ? remoteItems.list.items : null,
-                itemsProblem: remoteItems.list?.problem ?? null
+                itemsProblem: remoteItems.list?.problem ?? null,
+                webhooks: read?.webhooks ?? null,
+                webhooksProblem: read?.problems.webhooks ?? null
             }
         }
         const row = (bots ?? []).find((entry) => entry.name === target.name)
@@ -140,9 +176,12 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             crons: cronsWaking(crons, target.name),
             cronsProblem: null,
             items: botItemsOf(checklists, target.name),
-            itemsProblem: null
+            itemsProblem: null,
+            webhooks: webhooks.state && { ...webhooks.state, hooks: webhooks.state.hooks.filter((hook) => hook.bot === target.name) },
+            webhooksProblem: webhooks.problem,
+            webhookPort: webhooks.state?.port
         }
-    }, [target, key, hosts, remoteDetails, remoteItems.list, bots, localDetails, crons, checklists])
+    }, [target, key, hosts, remoteDetails, remoteItems.list, bots, localDetails, crons, checklists, webhooks])
 
     return { bot, refresh }
 }

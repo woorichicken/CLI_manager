@@ -108,6 +108,8 @@ export interface LaunchOptions {
     folders?: Array<{ id: string; name: string; isExpanded?: boolean; createdAt: number }>
     /** Extra top-level keys for config.json (e.g. `sessionRelations`), written before launch. */
     config?: Record<string, unknown>
+    /** Private files under userData by relative path, written before launch (T772's unreadable webhook settings). */
+    userDataFiles?: Record<string, string>
     /** No session is seeded, so no terminal mounts and there is no terminal instrumentation to wait for (T159 first run). */
     noTerminals?: boolean
     /** Another Electron binary (a copy with fuses flipped — T485) and switches before the main script. */
@@ -216,6 +218,10 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
         }
     }
     fs.writeFileSync(path.join(userDataDir, 'config.json'), JSON.stringify(config))
+    for (const [file, text] of Object.entries(options.userDataFiles ?? {})) {
+        fs.mkdirSync(path.dirname(path.join(userDataDir, file)), { recursive: true, mode: 0o700 })
+        fs.writeFileSync(path.join(userDataDir, file), text, { mode: 0o600 })
+    }
 
     const app = await electron.launch({
         args: [...(options.electronArgs ?? []), path.join(options.appRoot ?? APP_ROOT, 'out/main/index.js')],

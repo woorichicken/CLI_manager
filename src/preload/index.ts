@@ -72,6 +72,13 @@ const api = {
         ipcRenderer.on('sessions-from-other-macs-changed', handler)
         return () => ipcRenderer.removeListener('sessions-from-other-macs-changed', handler)
     },
+    getBotWebhooks: () => ipcRenderer.invoke('bot-webhooks-get'),
+    changeBotWebhooks: (change: import('../shared/botWebhooks').BotWebhookChange) => ipcRenderer.invoke('bot-webhooks-change', change),
+    onBotWebhooksChanged: (callback: () => void) => {
+        const handler = () => callback()
+        ipcRenderer.on('bot-webhooks-changed', handler)
+        return () => ipcRenderer.removeListener('bot-webhooks-changed', handler)
+    },
     // Settings › Agents «Claude account on this Mac» (decision 0021): a name only, saved through these calls.
     getLocalClaudeAccount: (): Promise<LocalClaudeAccountView> => ipcRenderer.invoke('local-claude-account-get'),
     setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }): Promise<{ ok: true; view: LocalClaudeAccountView } | { ok: false }> =>

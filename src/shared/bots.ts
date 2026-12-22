@@ -362,7 +362,7 @@ export function itemAnsweredLine(n: number, title: string, answer: string): stri
  */
 export type BotWakeStatus = 'typed' | 'opened' | 'resumed'
 /** Who woke it: another session or client over the Control API, an Autocron job, an answered item. */
-export type BotWakeWhy = 'api' | 'autocron' | 'answer'
+export type BotWakeWhy = 'api' | 'autocron' | 'answer' | 'webhook'
 
 export interface BotWakeResult {
     status: BotWakeStatus

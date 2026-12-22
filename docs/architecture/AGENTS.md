@@ -13,6 +13,10 @@ Detail that is needed when working **inside** a subsystem, split out of the root
 rules stay in the root; this file is the inventory.
 
 
+## Bot webhooks
+
+Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bot-webhooks-get` / `bot-webhooks-change` → `BotWebhooks` in main. The `bot-webhooks-changed` event signals a fresh read without sending secrets. The listener uses its own private directory under userData. See the [decision](../decisions/0031-bot-webhooks.md) and [REST and MCP contract](control-api.md#bot-webhooks).
+
 ## Key Features
 
 #### 1. Workspace Management

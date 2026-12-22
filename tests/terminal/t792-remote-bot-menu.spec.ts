@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
+import net from 'net'
 import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, chooseSidebarView, resizeMainWindow, fakeAgentShell, expectFakeAgents, type LaunchResult, APP_ROOT, REPO_ROOT } from './helpers'
@@ -13,7 +14,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
  *
  * Right-click on the remote row → the menu (Items…, Wake…, Bot settings…, Go to session, View memory…, Undo last
  * tidy-up, Remove from Sidebar), its memory line read on the Mini (the summary only — review ④), Undo off with its reason. Bot settings… → the Bots
- * tab on `event` «On Mini — connected»: MEMORY.md and SOUL.md read there, the Mini's job in words; Edit and New off with the reason;
+ * tab on `event` «On Mini — connected»: MEMORY.md and SOUL.md read there, the Mini's job in words and its webhook by name (no address: that Mac's port is not told); Edit and New off with the reason;
  * Run now → the Mini's job ran; Pause / Resume → the Mini's job off and on. Wake… from the menu → the bot wakes on the
  * Mini. Remove from Sidebar → no row, `hiddenBots: ['h-mini/event']`; Show brings it back.
  *
@@ -119,6 +120,10 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         expect(job.status, JSON.stringify(job.json)).toBe(201)
         const cronId = job.json.cron.id as string
 
+        const hooked = await miniCall('POST', '/v1/webhooks', { action: 'create', name: 'Venue mail', bot: 'event', auth: 'header' })
+        expect(hooked.status, JSON.stringify(hooked.json)).toBe(200)
+        const hookId = hooked.json.hooks[0].id as string
+
         const macApi = temp('climanager-t792-mac-api-')
         const bridge = `HOME=${q(box.home)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
         const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t792-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
@@ -187,6 +192,22 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await expect(row.locator('[data-bot-cron-words]')).toContainText('Mondays at 10:00')
         await expect(row.locator('[data-bot-cron-edit]')).toBeDisabled()
         await expect(detail.locator('[data-bot-cron-new="prompt"]')).toBeDisabled()
+        const hook = detail.locator(`[data-bot-webhook="${hookId}"]`)
+        await expect(hook.locator('[data-bot-webhook-name]')).toHaveText('Venue mail')
+        await expect(hook).toContainText('X-Webhook-Secret')
+        await expect(detail.getByTestId('bot-webhook-url')).toHaveCount(0)
+        await expect(detail.locator('[data-bot-webhooks-settings]')).toHaveCount(0)
+        await expect(detail.locator('[data-bot-section="webhooks"]')).toContainText('Made and changed on Mini')
+        await expect(detail.locator('[data-bot-webhooks-receiver]')).toHaveText('Webhooks are off on Mini — nothing is received until they are turned on.')
+        const taken = net.createServer()
+        const takenPort = await new Promise<number>((resolve) => taken.listen(0, '127.0.0.1', () => resolve((taken.address() as net.AddressInfo).port)))
+        try {
+            expect((await miniCall('POST', '/v1/webhooks', { action: 'configure', enabled: true, port: takenPort })).json).toMatchObject({ enabled: true, listening: false })
+            await detail.locator('[data-bot-refresh]').click()
+            await expect(detail.locator('[data-bot-webhooks-receiver="off"]'), 'a reason from another Mac names that Mac').toHaveText(/^Mini: /, { timeout: 20_000 })
+        } finally {
+            taken.close()
+        }
         await expect(page.locator('[data-bots-page-host="h-mini"] [data-bots-page-row="h-mini/event"]')).toHaveAttribute('aria-current', 'true')
         await shot(mac, 'bots-screen-remote', async (p) => { await expect(p.locator('[data-bot-detail="h-mini/event"] [data-bot-text="memory"]')).toBeVisible() })
 

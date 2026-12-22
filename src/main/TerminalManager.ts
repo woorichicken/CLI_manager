@@ -7,7 +7,7 @@ import { CLISessionTracker } from './CLISessionTracker'
 import { readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
 import type { AgentConversationFront } from '../shared/conversation'
 import { readFile } from 'fs/promises'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
@@ -1411,6 +1411,27 @@ export class TerminalManager {
                 resolve(group === pid && SHELL_NAMES.test(command) ? null : String(group))
             })
         })
+    }
+
+    /** A webhook may only type into the bot program. A shell or another interactive job
+     * can take over a live session. Bind Enter (including retries) to the same process. */
+    async foregroundBotProcess(id: string, command: string | undefined): Promise<string | null> {
+        const pty = this.terminals.get(id)
+        if (!pty || this.remotePtys.has(id)) return null
+        const rows = await readAgentProcesses()
+        if (!rows || this.terminals.get(id) !== pty) return null
+        const front = selectForegroundAgentProcess(rows, pty.pid)
+        if (!front) return null
+        const name = basename(front.command).replace(/^-/, '')
+        if (SHELL_NAMES.test(name)) return null
+        const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
+        const agent = classifyAgentProcess(front)
+        if (expected === 'claude' || expected === 'codex') {
+            if (agent !== expected) return null
+        } else if (!agent && (!expected || name !== expected)) {
+            return null
+        }
+        return `${front.pid}:${front.startedAt}`
     }
 
     /**
