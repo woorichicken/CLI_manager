@@ -28,7 +28,7 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * - submitted: the prompt left the input box (or the program draws none)
  * - busy:      the input box already held text — a person's draft — so nothing was typed
  * - stuck:     the prompt was still in the box after Enter and the retries
- * - gone:      the terminal is no longer running
+ * - gone:      the terminal is no longer running, or another one took its place
  */
 export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone'
 
@@ -138,8 +138,10 @@ export interface CronServiceDeps {
      * Types one line into a loop terminal and presses Enter the Control API's way: refused while the
      * input box holds a person's draft, Enter pressed again while the prompt stays in the box.
      */
-    typeIntoLoop(terminalId: string, text: string): Promise<LoopTypeResult>
+    typeIntoLoop(terminalId: string, text: string, pty: unknown): Promise<LoopTypeResult>
     hasTerminal(terminalId: string): boolean
+    /** Which terminal is there now (TerminalManager.attachedPty): a prompt that waits its turn is for that one. */
+    attachedPty(terminalId: string): unknown
     /**
      * Whether a prompt may be typed into the loop now — null when it may, else why not: only the
      * shell is left (the agent exited), or the screen shows a question where Enter would pick the
@@ -521,11 +523,12 @@ export class CronService {
             return { status: 'failed', note: `the loop in "${project.name}" is not running — open it in the Loop tab` }
         }
         const terminalId = session.terminalId
+        const pty = this.deps.attachedPty(terminalId)
         return this.oneAtATime<Pick<CronRun, 'status' | 'sessionId' | 'note'>>(terminalId, async () => {
             // asked inside the queue: the job before this one may have just opened a question
             const refusal = await this.deps.loopRefusal(terminalId)
             if (refusal) return { status: 'failed', sessionId: terminalId, note: refusal }
-            const result = await this.deps.typeIntoLoop(terminalId, job.prompt.replace(/\r?\n/g, ' '))
+            const result = await this.deps.typeIntoLoop(terminalId, job.prompt.replace(/\r?\n/g, ' '), pty)
             if (result === 'submitted') return { status: 'started', sessionId: terminalId }
             return { status: 'failed', ...(result === 'gone' ? {} : { sessionId: terminalId }), note: LOOP_TYPE_NOTES[result] }
         })

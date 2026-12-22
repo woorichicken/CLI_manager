@@ -123,6 +123,7 @@ function fixture() {
         loops: () => ({ projects: [], sessions: [] }),
         typeIntoLoop: async () => 'submitted',
         hasTerminal: () => true,
+        attachedPty: () => 'pty',
         loopRefusal: async () => null,
         ensureMainWindow: async () => {},
         focusSession: () => false,

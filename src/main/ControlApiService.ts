@@ -1413,26 +1413,44 @@ export class ControlApiService {
         )
     }
 
-    async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
-        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, text, agent))
+    /** `pty`: the terminal the prompt is for (TerminalManager.attachedPty when it was asked) — it goes into no other. */
+    async typeIntoLoop(terminalId: string, text: string, agent?: string, pty: unknown = this.deps.terminals.attachedPty(terminalId)): Promise<LoopTypeResult> {
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent))
     }
 
-    private async typeIntoLoopNow(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
-        const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
-        if (!running()) return 'gone'
-        await this.deps.mirror.flush(terminalId)
-        const box = this.promptBox(terminalId, agent)
-        if (box?.typed.trim()) return 'busy'
-        const initialScreen = !box && agent === 'claude' ? this.deps.mirror.screen(terminalId) : undefined
-        const plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
+    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string): Promise<LoopTypeResult> {
+        const { terminals, mirror } = this.deps
+        const write = async (data: string, prepare?: () => Promise<LoopTypeResult | null>): Promise<LoopTypeResult | null> => {
+            const until = Date.now() + PTY_START_TIMEOUT_MS
+            for (;;) {
+                const refused = await prepare?.()
+                if (refused) return refused
+                const ended = terminals.hasTerminal(terminalId) && mirror.hasExited(terminalId) && !terminals.awaitsNewShell(terminalId)
+                if (ended || terminals.attachedPty(terminalId) !== pty) return 'gone'
+                if (this.write(terminalId, data)) return null
+                if (Date.now() >= until) return 'gone'
+                await sleep(PTY_AWAY_POLL_MS)
+            }
+        }
+        let plainLoop: string[] | undefined
         const line = text.replace(/[\r\n]+/g, ' ')
-        await this.settleAfterEscape(terminalId)
-        const typedAt = Date.now()
-        this.write(terminalId, line)
+        let typedAt = 0
+        const refused = await write(line, async () => {
+            await mirror.flush(terminalId)
+            const box = this.promptBox(terminalId, agent)
+            if (box?.typed.trim()) return 'busy'
+            const initialScreen = !box && agent === 'claude' ? mirror.screen(terminalId) : undefined
+            plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
+            await this.settleAfterEscape(terminalId)
+            typedAt = Date.now()
+            return null
+        })
+        if (refused) return refused
         await sleep(submitDelay(line.length))
-        if (!running()) return 'gone'
-        this.write(terminalId, '\r')
-        if (!(await this.confirmSubmitted(terminalId, line, undefined, 0, agent, plainLoop))) return 'stuck'
+        const unpressed = await write('\r')
+        if (unpressed) return unpressed
+        const pressAgain = async (): Promise<void> => { await write('\r') }
+        if (!(await this.confirmSubmitted(terminalId, line, pressAgain, 0, agent, plainLoop))) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1641,7 +1659,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, pressEnter: () => void | Promise<void> = () => { this.write(sessionId, '\r') },
+        sessionId: string, text: string, pressEnter: () => void | Promise<void>,
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)

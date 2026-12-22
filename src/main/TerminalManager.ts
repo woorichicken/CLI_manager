@@ -1014,6 +1014,11 @@ export class TerminalManager {
         this.events.emit('exited', id, { by: 'app' })
     }
 
+    /** Compared, never read: the same value as long as no other pty attached under `id`. */
+    attachedPty(id: string): unknown {
+        return this.attachedPtys.get(id)
+    }
+
     /** The session is over: what attaches under its id later is the first terminal of another session. */
     forgetSession(id: string): void {
         this.attachedPtys.delete(id)

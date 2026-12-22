@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test'
 import Module from 'module'
 import os from 'os'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { CronStore } from '../../src/main/CronStore'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
@@ -628,3 +630,145 @@ test('T805 a new session\'s prompt is not typed into the shell that replaced its
     expect(await opening).toMatchObject({ promptSent: false, promptRefused: { status: 409, code: 'disconnected', written: false } })
     expect(host.typed()).toEqual([])
 })
+
+for (const { name, kind, replace } of replacements) {
+    test(`T805 a prompt for a loop that waits its turn is not typed into the new terminal: ${name}`, async () => {
+        const { host, a } = await shown(kind)
+        const finish = await a.hold(text('first in line'))
+        const typed = a.service.typeIntoLoop(SESSION, 'loop prompt')
+        await replace(a, host)
+        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        await finish()
+        expect(await typed).toBe('gone')
+        expect(host.typed()).toEqual([])
+    })
+
+    test(`T805 the Enter of a loop prompt already typed is not pressed in the new terminal: ${name}`, async () => {
+        const { host, a, first } = await shown(kind)
+        const write = a.tm.writeInput.bind(a.tm)
+        let replaced: Promise<unknown> | undefined
+        a.tm.writeInput = (id: string, data: string, source: string) => {
+            const written = write(id, data, source)
+            if (data === SLOW_TEXT) replaced = replace(a, host)
+            return written
+        }
+        const typed = a.service.typeIntoLoop(SESSION, SLOW_TEXT)
+        await expect.poll(() => replaced !== undefined).toBe(true)
+        await replaced
+        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        expect(await typed).toBe('gone')
+        expect(host.writes).toEqual([{ gen: first, data: SLOW_TEXT }])
+    })
+}
+
+test('T805 the Enter pressed again for a loop prompt left in its box is not pressed in the new terminal', async () => {
+    const { host, a, first } = await shown('viewer')
+    a.tm.foregroundProgram = async () => 'claude'
+    a.mirror.inputBox = () => ({ suggestion: '', typed: host.writes.length > 0 ? 'loop prompt' : '' })
+    const typed = a.service.typeIntoLoop(SESSION, 'loop prompt', 'claude')
+    await expect.poll(() => host.typed()).toEqual([`${first}:loop prompt`, `${first}:\r`])
+    host.start(SESSION)
+    await a.client.reattach(a.pty())
+    await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+    expect(await typed).toBe('stuck')
+    expect(host.typed()).toEqual([`${first}:loop prompt`, `${first}:\r`])
+})
+
+for (const { name, kind, back } of returns) {
+    test(`T805 control: a prompt for a loop still goes into the same pty: ${name}`, async () => {
+        const { host, a, first } = await shown(kind)
+        const finish = await a.hold(text('first in line,'))
+        const typed = a.service.typeIntoLoop(SESSION, 'loop prompt')
+        await back(a, host)
+        await expect.poll(() => a.tm.showsLiveScreen(SESSION)).toBe(true)
+        await finish()
+        expect(await typed).toBe('submitted')
+        expect(host.typed()).toEqual([`${first}:first in line,`, `${first}:loop prompt`, `${first}:\r`])
+    })
+}
+
+test('T805 control: the AI mark handed back does not stop a prompt for a loop', async () => {
+    const { host, a, first } = await shown('local')
+    const finish = await a.hold(text('first in line'))
+    const typed = a.service.typeIntoLoop(SESSION, 'loop prompt')
+    a.service.clearAiControl(SESSION)
+    expect(await finish()).toMatchObject(refusedUnwritten)
+    expect(await typed).toBe('submitted')
+    expect(host.typed()).toEqual([`${first}:loop prompt`, `${first}:\r`])
+})
+
+test('T805 control: a prompt for a loop that meets the shell starting again is typed once the same one is attached', async () => {
+    const { host, a, first } = await shown('local')
+    const finish = await a.hold(text('first in line,'))
+    const typed = a.service.typeIntoLoop(SESSION, 'loop prompt')
+    await a.lose()
+    const answered = await starting(a, host)
+    const before = finish()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    answered()
+    expect(await before).toBe('sent')
+    expect(await typed).toBe('submitted')
+    expect(host.typed()).toEqual([`${first}:first in line,`, `${first}:loop prompt`, `${first}:\r`])
+})
+
+/** Two Autocron jobs of one loop: the first holds the loop's queue until `finish`, the second was asked for meanwhile. */
+async function queued(a: App) {
+    let finish = (): void => {}
+    let entered = (): void => {}
+    const held = new Promise<void>((resolve) => { finish = resolve })
+    const reached = new Promise<void>((resolve) => { entered = resolve })
+    const data: Record<string, unknown> = {}
+    let asked = 0
+    const crons = new CronService({
+        store: new CronStore({ get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }),
+        loops: () => ({
+            projects: [{ id: 'loop', name: 'loop', path: os.tmpdir(), sourceWorkspaceId: 'w', createdAt: 0 }],
+            sessions: [{ id: 'run', loopProjectId: 'loop', terminalId: SESSION, cliToolName: undefined, status: 'ready', loopCount: 0, lastLoopAt: null, startedAt: 0 }]
+        }),
+        typeIntoLoop: (id: string, prompt: string, pty: unknown) => a.service.typeIntoLoop(id, prompt, undefined, pty),
+        hasTerminal: (id: string) => a.tm.hasTerminal(id),
+        attachedPty: (id: string) => a.tm.attachedPty(id),
+        loopRefusal: async () => {
+            if (++asked > 1) return null
+            entered()
+            await held
+            return 'the first job ends here'
+        },
+        ensureMainWindow: async () => {}, apiOn: () => true, notify() {}, focusSession: () => true, openSession: async () => { throw new Error('not here') }
+    } as unknown as CronServiceDeps)
+    const run = (name: string) => {
+        const made = crons.create({ name, schedule: '0 0 1 1 *', mode: 'attach', loopProjectId: 'loop', prompt: name }, 'app')
+        if (!made.ok) throw new Error(made.message)
+        return crons.runNow(made.cron.id)
+    }
+    const first = run('first')
+    await reached
+    const second = run('second')
+    return async () => {
+        finish()
+        await first
+        return second
+    }
+}
+
+for (const { name, kind, replace } of replacements) {
+    test(`T805 a loop job that waits behind another one is not typed into the terminal that took its place meanwhile: ${name}`, async () => {
+        const { host, a } = await shown(kind)
+        const finish = await queued(a)
+        await replace(a, host)
+        await expect.poll(shell(a)).toBe(host.ptys.get(SESSION)?.gen)
+        expect(await finish()).toMatchObject({ status: 'failed', note: 'the loop terminal is gone' })
+        expect(host.typed()).toEqual([])
+    })
+}
+
+for (const { name, kind, back } of returns) {
+    test(`T805 control: a loop job that waits behind another one goes into the same pty: ${name}`, async () => {
+        const { host, a, first } = await shown(kind)
+        const finish = await queued(a)
+        await back(a, host)
+        await expect.poll(() => a.tm.showsLiveScreen(SESSION)).toBe(true)
+        expect(await finish()).toMatchObject({ status: 'started' })
+        expect(host.typed()).toEqual([`${first}:second`, `${first}:\r`])
+    })
+}
