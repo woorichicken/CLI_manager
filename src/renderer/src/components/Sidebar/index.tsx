@@ -40,6 +40,8 @@ import { useScreenStatusCounts, useScreenStatusOptions, useSessionIdsInState } f
 import type { SidebarView } from './SidebarViewMenu'
 import { SidebarThreads } from './SidebarThreads'
 import { useThreadsView } from './useThreadsView'
+import { SidebarStarred } from './SidebarStarred'
+import { useStarredView } from './useStarredView'
 import { NewSessionDialog } from '../NewSessionDialog'
 import { requestEditSessionLabels } from './SessionLabelsDialog'
 import { SessionLabelFilterButton, useSessionLabelFilter } from './SessionLabelFilter'
@@ -977,7 +979,8 @@ export function Sidebar({
 
     // All sessions › Threads (its own icon beside List / Tree): every thread in the app.
     const threadsView = useThreadsView({ inAllSessions: isAllSessionsView, workspaces, onSelect })
-    const statusSummaryShown = isAllSessionsView && !threadsView.threadsOpen && !isSearching && dotsOn && statusOptions.statusSummary
+    const starredView = useStarredView({ workspaces, onSelect })
+    const statusSummaryShown = isAllSessionsView && !threadsView.threadsOpen && !starredView.open && !isSearching && dotsOn && statusOptions.statusSummary
     // ...and when nothing is left in its state (the last waiting session got its answer, the done one was opened):
     // an empty list with only «Clear filter» would hide every session for no reason (②).
     const statusFilterEmpty = statusIds !== null && statusIds.size === 0
@@ -987,8 +990,9 @@ export function Sidebar({
     // ⌘R while the Threads list is shown names a row there; a session with no row is left alone — else
     // its sidebar row would open in rename mode later, unasked
     useEffect(() => {
-        if (threadsView.threadsOpen && renamingSessionId && !threadsView.threads.some((thread) => thread.childId === renamingSessionId)) setRenamingSessionId(null)
-    }, [threadsView.threadsOpen, threadsView.threads, renamingSessionId])
+        if (!renamingSessionId) return
+        if (starredView.open || (threadsView.threadsOpen && !threadsView.threads.some((thread) => thread.childId === renamingSessionId))) setRenamingSessionId(null)
+    }, [threadsView.threadsOpen, threadsView.threads, starredView.open, renamingSessionId])
     // Only reaches here from a focused check box or button in the All sessions list or its toolbar;
     // Esc typed in a terminal never bubbles through the sidebar. Esc in a rename box cancels the
     // rename and must leave the pick alone.
@@ -1010,6 +1014,7 @@ export function Sidebar({
     // The keys stay the ones the header toggle and the List / Tree buttons wrote, so saved choices open as before.
     const currentView: SidebarView = isAllSessionsView ? allSessionsLayout : 'folders'
     const chooseView = (next: SidebarView) => {
+        starredView.setOpen(false)
         if (next === 'folders') {
             saveViewMode('folders')
             return
@@ -1542,9 +1547,19 @@ export function Sidebar({
                             newSessionOpen={newSessionOpen}
                             threads={isAllSessionsView ? {
                                 open: threadsView.threadsOpen,
-                                onToggle: () => threadsView.setThreadsOpen(!threadsView.threadsOpen),
+                                onToggle: () => {
+                                    starredView.setOpen(false)
+                                    threadsView.setThreadsOpen(!threadsView.threadsOpen)
+                                },
                                 waiting: threadsView.waitingThreads
                             } : undefined}
+                            starred={{
+                                open: starredView.open,
+                                onToggle: () => {
+                                    threadsView.setThreadsOpen(false)
+                                    starredView.setOpen(!starredView.open)
+                                }
+                            }}
                             // Only once some session has a role or a tag: until then the button would only
                             // squeeze "New session" in a narrow sidebar.
                             labelFilter={isAllSessionsView && (labelFilter.active || anyLabels) && (
@@ -1611,6 +1626,10 @@ export function Sidebar({
                                 </div>
                             </>
                         )}
+                    </div>
+                ) : starredView.open ? (
+                    <div data-testid="sidebar-starred-list" className="flex-1 overflow-y-auto px-2 pb-2">
+                        <SidebarStarred rows={starredView.rows} selectedId={starredView.selectedId} onOpen={(row) => void starredView.openRow(row)} />
                     </div>
                 ) : isAllSessionsView ? (
                     <>

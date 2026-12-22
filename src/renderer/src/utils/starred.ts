@@ -1,0 +1,92 @@
+import { useSyncExternalStore } from 'react'
+import type { ChatStars } from '../../../shared/conversation'
+import type { StarMiss, StarReach, StarredMessage } from '../../../shared/stars'
+
+/** Longer than a reopened agent's conversation takes to be linked and read. */
+const WANTED_MS = 20_000
+
+type Listener = () => void
+
+let stars: readonly StarredMessage[] = []
+const starListeners = new Set<Listener>()
+let following = false
+
+function publish(next: readonly StarredMessage[]): void {
+    stars = next
+    for (const listener of [...starListeners]) listener()
+}
+
+function follow(): void {
+    if (following) return
+    following = true
+    let changed = false
+    window.api.onStarsChanged((next) => {
+        changed = true
+        publish(next)
+    })
+    window.api.listStars().then((first) => { if (!changed) publish(first) }).catch((error) => console.error('[stars] could not read the list', error))
+}
+
+function subscribe(listener: Listener): () => void {
+    follow()
+    starListeners.add(listener)
+    return () => { starListeners.delete(listener) }
+}
+
+export function useStarredMessages(): readonly StarredMessage[] {
+    return useSyncExternalStore(subscribe, () => stars)
+}
+
+export type StarWindow =
+    | { kind: 'reopen'; star: StarredMessage; sessionMovedOn: boolean }
+    | { kind: 'kept'; star: StarredMessage; why: Exclude<StarReach, 'closed'> | StarMiss }
+
+let starWindow: StarWindow | null = null
+const windowListeners = new Set<Listener>()
+
+export function showStarWindow(next: StarWindow | null): void {
+    starWindow = next
+    for (const listener of [...windowListeners]) listener()
+}
+
+export function useStarWindow(): StarWindow | null {
+    return useSyncExternalStore((listener) => {
+        windowListeners.add(listener)
+        return () => { windowListeners.delete(listener) }
+    }, () => starWindow)
+}
+
+const wanted = new Map<string, { star: StarredMessage; until: number }>()
+const wantedListeners = new Map<string, Set<Listener>>()
+
+/** The session's Chat goes to this star, now or when it is next on screen within a short while. */
+export function goToStar(sessionId: string, star: StarredMessage): void {
+    wanted.set(sessionId, { star, until: Date.now() + WANTED_MS })
+    for (const listener of wantedListeners.get(sessionId) ?? []) listener()
+}
+
+export const chatStars: ChatStars = {
+    list: () => stars,
+    subscribe,
+    star: (sessionId, turn) => window.api.starMessage(sessionId, turn),
+    unstar: (starId) => window.api.unstarMessage(starId),
+    wanted: (sessionId) => {
+        const request = wanted.get(sessionId)
+        if (request && request.until < Date.now()) wanted.delete(sessionId)
+        return wanted.get(sessionId)?.star ?? null
+    },
+    subscribeWanted: (sessionId, onChange) => {
+        const listeners = wantedListeners.get(sessionId) ?? new Set()
+        wantedListeners.set(sessionId, listeners.add(onChange))
+        return () => {
+            listeners.delete(onChange)
+            if (listeners.size === 0) wantedListeners.delete(sessionId)
+        }
+    },
+    settle: (starId, miss) => {
+        const star = [...wanted].find(([, request]) => request.star.id === starId)
+        if (!star) return
+        wanted.delete(star[0])
+        if (miss) showStarWindow({ kind: 'kept', star: star[1].star, why: miss })
+    }
+}

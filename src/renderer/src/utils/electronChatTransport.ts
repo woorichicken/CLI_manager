@@ -2,6 +2,7 @@ import type { AttachResult, ChatOpenMode, ChatTransport, ConversationSnapshot } 
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { requestSettingsTab } from './openSettings'
 import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
+import { chatStars } from './starred'
 
 /**
  * The Chat view's transport inside the Electron app: main's ConversationService
@@ -40,6 +41,7 @@ export function setChatFileOpener(opener: FileOpener | null): void {
 const SEARCH_RESULTS = 30
 
 export const electronChatTransport: ChatTransport = {
+    stars: chatStars,
     async getConversation(sessionId, limit) {
         const snapshot = (await window.api.getConversation(sessionId, limit)) ?? empty(sessionId)
         if (snapshot.cwd) cwdBySession.set(sessionId, snapshot.cwd)

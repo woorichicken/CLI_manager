@@ -98,7 +98,8 @@ who leads whom; taking the middle out must not cut the rest off.
 - A pair the two sessions already have — either direction, a removed one included — is left as it is: the person's
   removal stands, and no loop or second pair appears.
 - **A hand-over (`DELETE /v1/sessions/:id?handTo=`) does not bridge**: the heir takes the closed session's place above
-  and below, as before.
+  and below, as before. Being a reply thread is not part of the place (2026-12-22, #464 review): the heir has a conversation of its
+  own, so its pair with the session above goes without the anchor.
 - **A bot's session does not bridge either** (decision 0027 «A bot's relations follow the bot», 2026-12-20): what hung
   under it is kept for the bot and put back under the bot's next session.
 - Every way of closing goes through the same `SessionRelations.forget` (the sidebar, ⌘W, a tab's End Session, the

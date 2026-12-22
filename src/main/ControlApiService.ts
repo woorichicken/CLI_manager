@@ -414,6 +414,8 @@ export interface OpenSessionInput {
     fixedId?: string
     /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
     aiMark?: boolean
+    /** Internal: the person opens it: a folder registered for it is theirs, at the top level, not the API's to clean up. */
+    byPerson?: true
     /** Internal: another Mac opened it (decision 0024). */
     fromOtherMac?: TerminalSession['fromOtherMac']
     /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
@@ -1163,12 +1165,12 @@ export class ControlApiService {
 
         let newFolder: WorkspaceFolder | undefined
         if (created) {
-            workspace.aiRegistration = {
+            if (!input.byPerson) workspace.aiRegistration = {
                 client: input.client,
                 since: Date.now(),
                 ...(input.ephemeral ? { ephemeral: true } : {})
             }
-            const placement = this.resolveFolder(input.folder)
+            const placement = input.byPerson ? undefined : this.resolveFolder(input.folder)
             if (placement) {
                 workspace.folderId = placement.folder.id
                 if (placement.created) newFolder = placement.folder

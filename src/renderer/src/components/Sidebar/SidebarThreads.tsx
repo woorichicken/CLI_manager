@@ -5,7 +5,7 @@ import type { ChatThread, ChatThreadEntry } from '../../../../shared/conversatio
 import { threadDisplayName } from '../ChatView/threadTurns'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
 
-const TIME_REFRESH_MS = 30_000
+export const TIME_REFRESH_MS = 30_000
 const STATUS_WORDS: Partial<Record<ChatThread['status'], string>> = { waiting: 'Waiting for you', working: 'Working' }
 const DOT_CLASSES: Record<ChatThread['status'], string> = {
     waiting: 'bg-amber-500 border-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.2)]',
@@ -15,7 +15,7 @@ const DOT_CLASSES: Record<ChatThread['status'], string> = {
 const STATUS_TEXT_CLASSES: Partial<Record<ChatThread['status'], string>> = { waiting: 'text-amber-400', working: 'text-blue-400' }
 
 /** Compact for a narrow row: "now", "5m", "2h", "3d". */
-function shortActivityTime(at: number, now: number): string {
+export function shortActivityTime(at: number, now: number): string {
     const minutes = Math.floor(Math.max(0, now - at) / 60_000)
     if (minutes < 1) return 'now'
     if (minutes < 60) return `${minutes}m`

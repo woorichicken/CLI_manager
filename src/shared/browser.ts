@@ -112,6 +112,54 @@ export function cleanBrowserTags(raw: unknown): string[] {
     return tags
 }
 
+/** A page opened in the Browser tab before. */
+export interface BrowserVisit {
+    url: string
+    title: string
+    count: number
+    /** The last time it was opened. */
+    at: number
+}
+
+export const BROWSER_SUGGESTIONS_MAX = 8
+const PORT_SUGGESTIONS_MAX = 4
+/** A page not opened for this long counts half. */
+const VISIT_HALF_LIFE_MS = 14 * 24 * 60 * 60 * 1000
+
+const wordsOf = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean)
+
+/** Every word in the title or the address; most used and most recent first. */
+export function rankVisits(visits: readonly BrowserVisit[], query: string, limit: number, now: number): BrowserVisit[] {
+    const words = wordsOf(query)
+    const weight = (visit: BrowserVisit): number => visit.count * 0.5 ** (Math.max(0, now - visit.at) / VISIT_HALF_LIFE_MS)
+    return visits
+        .filter((visit) => {
+            const text = `${visit.title} ${visit.url}`.toLowerCase()
+            return words.every((word) => text.includes(word))
+        })
+        .sort((a, b) => weight(b) - weight(a) || b.at - a.at)
+        .slice(0, limit)
+}
+
+/** This Mac's listening servers that belong to a folder, less those already offered as a visited page. */
+export function portSuggestions(ports: readonly { port: number; command: string; cwd?: string }[], query: string, visits: readonly BrowserVisit[]): { url: string; label: string; detail: string }[] {
+    const words = wordsOf(query)
+    const offered = new Set(visits.map((visit) => new URL(visit.url).host))
+    const seen = new Set<number>()
+    return ports
+        .filter(({ port, cwd }) => {
+            if (!cwd || cwd === '/' || seen.has(port) || offered.has(`localhost:${port}`) || offered.has(`127.0.0.1:${port}`)) return false
+            seen.add(port)
+            return true
+        })
+        .map(({ port, command, cwd }) => ({ url: `http://localhost:${port}/`, label: `localhost:${port}`, detail: `${command} · ${cwd!.split('/').filter(Boolean).at(-1)}` }))
+        .filter((entry) => {
+            const text = `${entry.url} ${entry.label} ${entry.detail}`.toLowerCase()
+            return words.every((word) => text.includes(word))
+        })
+        .slice(0, PORT_SUGGESTIONS_MAX)
+}
+
 export const BROWSER_NAME_MAX = 80
 
 export function cleanBrowserName(raw: unknown): string | null {
@@ -209,6 +257,9 @@ export interface BrowserWindowApi {
     cookieSources: () => Promise<BrowserResult<BrowserCookieSource[]>>
     importCookies: (sourceId: string, domains: string[]) => Promise<BrowserResult<BrowserCookieImport>>
     clearCookies: () => Promise<BrowserResult<boolean>>
+    /** Pages opened before that hold every word of the query. */
+    suggest: (query: string) => Promise<BrowserResult<BrowserVisit[]>>
+    clearVisits: () => Promise<BrowserResult<boolean>>
 }
 
 export interface BrowserCookieSource {

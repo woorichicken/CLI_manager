@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
+import { StarWindow } from './components/StarWindow'
 import type { SessionWorkRole } from '../../shared/sessionLabels'
 import { Sidebar } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
@@ -64,7 +65,7 @@ import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
-import { parentSessionsOf, sessionsBelow, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { parentSessionsOf, sessionsBelow, threadOriginsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
 import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
@@ -1823,6 +1824,7 @@ function App() {
     const sidebarThreadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
+    const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
     const onScreenKey = [activeSession?.id ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
     const navigationWorkspaces = useMemo(
         () => withBotHomesAsRows(withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')), shownBots, sortedWorkspaces),
@@ -2345,6 +2347,7 @@ function App() {
 
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={saveSessionLabels} />
+            <StarWindow />
             {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
             <PageSessionMenuHost
                 workspaces={workspaces}
@@ -3095,12 +3098,17 @@ function App() {
                                         />
                                         <SessionChatSlot
                                             sessionId={session.id}
+                                            threadOrigin={threadOrigins.get(session.id)}
                                             visible={isVisible && !isInGridView}
                                             enabled={isAgentSession(session)}
                                             fontSize={settings.fontSize}
                                             preferences={settings.chat}
                                             onSessionLink={handleSessionLink}
                                             onRenameSession={renameSessionById}
+                                            onEndSession={(id) => {
+                                                const owner = sessionOwnerById.get(id)
+                                                if (owner) void handleRemoveSession(owner.workspace.id, id, false, 'recent')
+                                            }}
                                             isThread={replyThreadIds.has(session.id)}
                                         />
                                         <SessionMemo

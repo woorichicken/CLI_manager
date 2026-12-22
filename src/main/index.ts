@@ -60,6 +60,9 @@ import { SessionFolders } from './SessionFolders'
 import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
+import { StarStore } from './StarStore'
+import { StarredMessages } from './StarredMessages'
+import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
@@ -81,7 +84,7 @@ import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
-import type { ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
+import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
 import { chatAgentOf, MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
@@ -355,6 +358,14 @@ const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCo
     await ensureShellAliases()
     const decision = decideAgentCommand(savedCommand, agent, (name) => cliSessionTracker.resolveAlias(name))
     return agentResumeInput(decision.inputCommand, agent, id)
+}
+/** …for every agent the Chat reads; undefined when the id is not one of that agent's. */
+const conversationResumeCommand = async (agent: ChatAgent, id: string, savedCommand: string | undefined): Promise<string | undefined> => {
+    // OpenCode and agy: the command it was started with (their session syncs stored it without session flags)
+    if (agent === 'opencode') return OPENCODE_SESSION_ID.test(id) ? `${opencodeStartCommand(savedCommand)} --session ${id}` : undefined
+    if (!CONVERSATION_ID.test(id)) return undefined
+    if (agent === 'agy') return `${agyStartCommand(savedCommand)} --conversation ${id}`
+    return agentResumeCommand(agent, id, savedCommand)
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
@@ -1651,6 +1662,51 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
     }
 }
 
+const starTranscripts = new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore })
+const isFolder = (dir: string): boolean => {
+    try {
+        return statSync(dir).isDirectory()
+    } catch {
+        return false
+    }
+}
+// Starred messages: made in the Chat view, listed in the sidebar. This Mac's windows only — no phone, no Control API.
+const starredMessages = new StarredMessages({
+    store: new StarStore(path.join(app.getPath('userData'), 'starred-messages.json')),
+    conversation: (sessionId, ref) => conversationService.turnToStar(sessionId, ref),
+    session: (sessionId) => {
+        const workspace = storedWorkspaces().find((w) => w.sessions?.some((s) => s.id === sessionId))
+        const session = workspace?.sessions.find((s) => s.id === sessionId)
+        if (!workspace || !session) return null
+        const place = session.remote ? { remoteHost: session.remote.host } : { cwd: session.cwd || workspace.path, command: session.cliCommand }
+        return { name: session.name, workspaceName: workspace.name, ...place }
+    },
+    openSession: (conversation) => storedWorkspaces().flatMap((w) => w.sessions ?? []).find((s) => {
+        const held = conversationOf(s)
+        return held !== undefined && isSameConversation(held, conversation)
+    })?.id,
+    hasRecord: (star) => starTranscripts.locate(star.agent, star.conversationId, star.cwd).length > 0,
+    folderExists: isFolder,
+    resume: async (star) => {
+        const command = await conversationResumeCommand(star.agent, star.conversationId, star.command)
+        if (!command || !star.cwd) throw new Error('This conversation cannot be resumed.')
+        const { session, terminalStarted } = await controlApiService.openSession({
+            path: star.cwd,
+            command,
+            name: star.sessionName,
+            focus: true,
+            aiMark: false,
+            byPerson: true,
+            client: 'app'
+        })
+        if (!terminalStarted) throw new Error('The session was added, but its terminal did not start.')
+        // its resume command is typed: linked now, the Chat reads the conversation without waiting for the agent to be seen
+        persistDetectedSession({ terminalId: session.id, cliSessionId: star.conversationId, cliToolName: star.agent, baseCommand: star.command ?? star.agent })
+        return session.id
+    },
+    changed: () => broadcast('stars-changed', starredMessages.list())
+})
+
 // Phone connection (Settings › Phone): a second server, off by default, set up once the app is ready.
 let phone: PhoneSetup | null = null
 
@@ -2797,16 +2853,10 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
-        if (!session?.cliSessionId || (session.cliToolName !== 'codex' && session.cliToolName !== 'claude' && session.cliToolName !== 'agy' && session.cliToolName !== 'opencode')) { pendingSessionRestores.delete(terminalId); return undefined }
-        // OpenCode: the command it was started with (OpencodeSessionSync stored it without session flags)
-        if (session.cliToolName === 'opencode') {
-            if (!OPENCODE_SESSION_ID.test(session.cliSessionId)) { pendingSessionRestores.delete(terminalId); return undefined }
-            return `${opencodeStartCommand(session.cliCommand)} --session ${session.cliSessionId}`
-        }
-        if (!CONVERSATION_ID.test(session.cliSessionId)) { pendingSessionRestores.delete(terminalId); return undefined }
-        // agy: the command it was started with (AgySessionSync stored it without conversation flags)
-        if (session.cliToolName === 'agy') return `${agyStartCommand(session.cliCommand)} --conversation ${session.cliSessionId}`
-        return agentResumeCommand(session.cliToolName, session.cliSessionId, session.cliCommand)
+        const agent = chatAgentOf(session?.cliToolName)
+        const command = session?.cliSessionId && agent ? await conversationResumeCommand(agent, session.cliSessionId, session.cliCommand) : undefined
+        if (command === undefined) pendingSessionRestores.delete(terminalId)
+        return command
     })
 
     ipcMain.handle('watch-codex-session', (_, sessionId: string, command: string): boolean => {
@@ -5274,6 +5324,13 @@ app.whenReady().then(async () => {
     refreshChatThreadSubscriptions = (): void => {
         try { refreshThreads() } catch (error) { console.warn('[chat-threads] Refresh failed:', error) }
     }
+    ipcMain.handle('stars-list', () => starredMessages.list())
+    ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
+    ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
+    ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
+    ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
+    ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
+    ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))
     ipcMain.handle('chat-threads', (_event, sessionId: unknown): ChatThread[] =>
         typeof sessionId === 'string' ? readChatThreads(sessionId) : []
     )

@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **앱이 넣은 재개 명령도 `personTypedSince` 의 시각을 바꾼다** (2026-12-22 #462 병합 검수, 6db7221b) — `src/main/TerminalManager.ts` `writeInput` 은 출처가 `control` 일 때만 `personTypedAt` 을 그대로 둬서, `startup`(앱이 스스로 친 시작·재개 명령)도 사람이 친 것으로 남는다. 지금은 영향이 없다 — 이 시각을 읽는 조건부 Autocron 은 원격 터미널이면 앞 프로그램 확인(`foregroundBotProcess` 가 null)에서 먼저 거절한다. 트리거: 이 시각을 읽는 곳이 늘거나 조건부 Autocron 이 원격 세션을 받을 때. 방향: `startup` 도 뺀다.
 - **앱을 켠 뒤 처음 붙기 전에 남이 셸을 바꾸면 구별하지 못함** (2026-12-22 입력을 붙은 터미널에 묶는 고침에서 재현, 고치지 않기로 함) — `src/main/TerminalManager.ts` `attachedPtys` 는 이번 실행에서 붙은 PTY 만 안다. 앱을 켠 뒤 첫 부착 전에 다른 클라이언트가 같은 ID 의 셸 A 를 B 로 바꾸면 A 앞으로 받은 글이나 일반 닫기가 B 에 닿는다. 순서를 끼워 넣은 시험이고 실제로 본 적은 없다. 마지막 gen 을 저장해 비교하면 이 맥·상대 맥의 재시작, 끝난 셸 재개, 봇 깨우기처럼 이 앱이 새 셸을 띄우는 정상 경우까지 거절된다(경우 18가지를 나눠 확인). 트리거: 실제 사례가 나오거나 세션 기록에 셸 식별값을 둘 다른 이유가 생길 때.
 - **화면에서 세션을 닫는 두 요청 사이에 새 셸이 붙으면 그 셸도 끝남** (2026-12-22 같은 고침의 검수에서 재현, 전부터) — `src/renderer/src/App.tsx` 가 `terminal-kill` 뒤에 `remove-session` 을 따로 보내고, 뒤 요청은 지금 붙은 PTY 를 끝낸다. 트리거: 화면의 닫기를 다시 만질 때 — 두 요청을 하나로 합치거나 첫 요청의 gen 을 끝까지 넘긴다.
 - **다른 맥 세션을 처음 넘겨받는 중에 끊기면 그동안의 출력이 미러에서 빠짐** (2026-12-22 #461 작업 중 재현) — `src/main/TerminalManager.ts` `openRemotePty` 가 첫 `attach` 의 화면을 까는(`history.adopt`) 동안은 아직 `registerPty` 전이라 `onReattached` 가 없다. 그 사이 다시 붙으면 새 화면을 버리고 `attached` 만 보낸다. 뒤 출력은 정상이다. 트리거: 처음 넘겨받기·재연결을 다시 만질 때 — 화면을 깐 뒤 연결이 바뀌었으면 최신 연결로 한 번 더 붙는다.
@@ -31,6 +32,39 @@ Any session may append to `## Open` without running a curation skill.
 - `src/main/TerminalManager.ts`의 `foregroundBotProcess`는 웹훅에서 `other-bot` 앞에 뜬 Claude·Codex도 허용한다. npx·셸 함수·실행 스크립트로 시작한 정상 봇을 구별할 수 있을 때 웹훅의 명령 일치 검사를 강화한다.
 - **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
 - **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
+
+### 만들어 두고 미룬 기능 다섯 — 제보 회차 12-22 (2026-12-22 사람 결정: 백로그)
+
+사람이 리뷰 페이지(20항목)에서 쓸 것만 고르고 「나머지는 일단 백로그로」라고 했다. 다섯 다 구현·시험까지 끝난 커밋이 있다. 브랜치는 june 의 로컬에만 있고 push 하지 않았다(1.58.0 기준이라 꺼낼 때 새 main 과 합쳐야 한다). 화면은 june `~/briefs/fb-tidy-1222/review/data-r2.html`(결정할 때 본 20항목 그대로).
+
+| 제보 | 무엇 | 커밋(브랜치) | 시험 |
+| --- | --- | --- | --- |
+| 4e0e385f | 사이드바 상태 점을 기본으로 켬. 직접 끈 사람은 그대로 | `9c94b1b0`(`feat/fb-1222-ui`) | T810 · T811 |
+| 6781dcc3 | 세션을 그 아래 세션까지 끝내지 않고 숨김 + 목록 아래 「Hidden (N)」, 폰도 따라감 | `4e8de884`(`feat/fb-1222-ui`) | T812 · T813 |
+| 516830ad | 헤더 경로에 세션 폴더 이름. 좁으면 아이콘만, 나란히 보기·Grid 창도 | `1aade84a`(`feat/fb-1222-decided`)의 `SessionBreadcrumb`·`sessionBreadcrumb`·`FullscreenTerminalView`·`App.tsx` | T840 앞 둘 · T841 |
+| 72bfaead 폰 | 폰에서도 스레드를 세션으로 열면 갈라진 뒤만. Mac 은 T842 로 들어감 | `1aade84a` 의 `phoneSetup.ts`·`shared/phone.ts`·`SessionScreen.tsx`·`chat.css` 의 44px 줄 | T843 · T263 고침 |
+| 70031d35 | 맡긴 세션이 끝나면 위 세션에 한 줄, Settings › Agents 스위치 | `a33119f0`(`feat/fb-1222-notify`, 결정 0032 초안) | T820 · T821 |
+
+- 정할 것 — 70031d35 는 기본으로 켤지(알림 한 줄마다 위 세션에 턴이 하나 생긴다)와 아래 세션이 질문에 멈춘 것도 알릴지. 6781dcc3 은 숨긴 하위 세션이 부모의 End All 로 끝나지 않고, 숨겨도 질문 알림은 폰에 온다.
+- 꺼낼 때 — `feat/fb-1222-notify` 는 827985fc 와 `ControlApiService.ts`·`index.ts` 가 충돌한다. 시험 번호가 그사이 쓰였는지 먼저 본다.
+- 트리거 — 같은 제보가 다시 오거나 사람이 번호를 짚을 때. 폰 줄은 폰에서 스레드를 여는 것을 다시 만질 때.
+
+### 스레드를 세션으로 연 Chat — 검수가 남긴 것 (2026-12-22 #464 검수, report-b)
+
+- 스레드의 터미널에서 `/resume` 으로 다른 대화를 열거나 다른 에이전트를 띄워도 예전 갈라진 시각을 적용한다 — 그 시각보다 오래된 턴이 접힌 채 시작한다. 「Show what came before」 한 번이면 다 보인다. `threadOriginsOf` 는 관계만 보고 대화 id 를 안 본다.
+- 앞 대화를 펼치는 순간 새 글이 같은 렌더에 들어오면 그 글 높이만큼 읽던 줄이 밀린다 — `ChatView/index.tsx` `keepPlace` 가 열의 끝에서 잰다. 수식으로만 확인했고 앱에서 재현하지는 않았다.
+- 관계를 기록한 뒤 CLI 가 부모 대화를 복사하기 전에 부모가 답하면, 그 답은 갈라진 뒤 시각이라 스레드의 말로 보인다(`ControlApiService.ts` `openFork`). 시각을 만들어 확인했고 실제 CLI 에서 재지 않았다.
+- 근거 — `~/briefs/feature-review-1222/report-b.md`(june).
+- 트리거 — 스레드에서 `/resume` 을 쓴 사람이 대화가 짧다고 하거나, 스레드에 그 스레드 것이 아닌 답이 보일 때. 방향: 관계에 갈라진 때의 대화 id 를 같이 적고, 지금 대화가 다르면 접지 않는다.
+
+### Browser 주소 칸 — Clear history 키보드 접근 · 한글 조합 중 Enter · 늦은 추천 행 · 비워지는 제목 (2026-12-22 #465 검수)
+
+- 관찰 1 — 주소 칸에서 Tab 을 누르면 추천 목록이 닫히고 포커스가 body 로 간다. 목록 맨 아래 「Clear history」는 마우스로만 누를 수 있다(`components/Browser/BrowserPage.tsx` 주소 칸 `onBlur` 가 목록을 닫음, #465).
+- 관찰 2 — 한글을 조합하는 중에 Enter 를 누르면 조합이 끝나기를 기다리지 않고 주소가 제출된다. main 에도 있다. Chromium 에 CDP 로 조합을 넣어 확인했고, 실제 입력기로는 아직 안 눌러 봤다.
+- 관찰 3 — 글자를 바꾼 뒤 새 조회의 답을 기다리는 동안 이전 조회의 행이 남아 있어 ↓ 로 고를 수 있다(`components/Browser/AddressSuggestions.tsx` `useAddressSuggestions`, #465). 답을 늦춰 확인했고, 실제 타자에서 얼마나 자주 나는지는 재지 않았다.
+- 관찰 4 — 정상 제목이 비워질 수 있다: `src/main/browser/BrowserVisits.ts` `SIGN_IN_TITLE` 의 `step`·`code` 가 단어 일부에도 맞아, 연도처럼 네 자리 숫자가 같이 있으면 「Footsteps 2026」·「Decode 2026」·「Barcode 2026」의 제목이 안 남는다(`visitTitle` 로 확인, 주소는 추천에 남음). 방향: 영어 단어는 경계까지 보기 — 「passcode」·「authentication」은 계속 맞아야 한다.
+- 근거 — june `~/briefs/feature-review-1222/report-a.md` · `report-a2.md`.
+- 트리거 — 주소 칸을 다시 만지거나, 주소 칸에 한글을 치다 엉뚱한 곳으로 간다는 제보가 올 때. 방향: 목록 안으로 가는 포커스에서는 닫지 않기 · 폼 제출 전에 `isComposing` 확인(먼저 실제 입력기로 재현) · 지금 글자의 답이 아닌 행은 고르지 못하게.
 
 ### 시험 번호(T번호)가 겹쳐도 아무것도 막지 않는다 (2026-12-22 #453 머지 중 발견)
 
@@ -643,11 +677,25 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
 - Owner: 없음
 
-### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
-- Discovered: 2026-12-01 fb-1201 트리아지.
-- Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
-- Why deferred: 새 저장·새 화면이 드는 기능 요청이라 모양을 사람이 정해야 한다.
-- Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
+### 제보에서 별표의 보관한 글을 지목하면 그 글이 실린다 (2f128ff1 store 검수)
+- Discovered: 2026-12-22 #470 store 검수.
+- Evidence: 「This conversation can't be opened again」 창이나 ★ 목록의 글을 제보 위젯으로 직접 지목하면 요소의 글이 제보에 실린다. Chat 의 글을 지목할 때와 같고, 보관한 글은 이미 `maskSecrets` 를 거쳤다.
+- Why deferred: 사람이 직접 고른 요소의 글이라 기존 동작과 같다(팀장 판단).
+- Trigger: 제보에 실리는 요소 글의 범위를 바꿀 때 — 별표 창·목록도 같이 정한다.
+- Owner: 없음
+
+### 별표 — 같은 대화에 시각·역할이 같은 다른 말이 있을 때 남은 것 (#470 재검수)
+- Discovered: 2026-12-22 #470 재검수(chat · store).
+- Evidence: 넷이 남는다. 글도 같거나 앞부분일 때 셋 — 끝난 마지막 답이 같은 시각의 더 긴 답으로 되감기면 그 답을 같은 말로 본다 · 16MB 앞(못 읽는 곳)에 똑같은 답이 있으면 읽힌 쪽으로 간다 · 순번이 밀린 같은 말을 다시 별표하고 옛 별을 되돌리면 별이 둘이다(잃는 것은 없음). june 의 실제 기록 683개·말 7,007개에서 그런 쌍은 0쌍이다(시각·역할만 같은 것은 Codex 222쌍, 글은 모두 다름). 글이 다를 때 하나 — 목록에서 별을 끈 뒤 기록이 바뀌어 같은 순번·역할·시각(ms)에 온 다른 답에 다시 별을 달면, 둘 중 하나가 마지막 답일 때 단 별(`mayGrow`)인 경우 `isSameMessage` 가 같은 말로 봐서 빈 행이 사라지고 앞 별을 되돌릴 수 없다(c684a89c 재현, 끈 별 하나만 잃는다). 순번까지 같은 쌍은 실제 기록에서 따로 세지 않았다.
+- Why deferred: 앞의 셋은 실제 기록에 없는 전제이고, 넷째는 별을 끈 직후 같은 자리의 기록이 바뀌어야 한다(팀장 판단).
+- Trigger: 별표가 다른 말로 갔다는 제보, 또는 에이전트가 턴 id 를 기록에 남기기 시작할 때.
+- Owner: 없음
+
+### 폰에서 별표 보기·달기 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
+- Discovered: 2026-12-22. Mac 은 별표 하나로 끝났다(「메시지 태그」 — 사람 결정 12-22: 저장·할 일 구분 없음, [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md)).
+- Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목업은 별표 리뷰 페이지 8·9번 — 답·내 말의 별, 목록 ⋯ › Starred, 닫힌 세션은 보관한 글만(0009).
+- Why deferred: 사람이 「Mac 먼저, 폰은 다음 PR」로 정했다. 폰에 보관한 글을 주는 길이라 접근 규칙(0009·0010)을 같이 봐야 한다.
+- Trigger: Mac 별표가 머지된 뒤 바로 다음 PR.
 - Owner: 없음
 
 ### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)

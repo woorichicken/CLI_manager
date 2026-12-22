@@ -17,6 +17,7 @@
 import type { PluginMentionGroup } from './plugins'
 
 import type { ChatDictation } from './dictation'
+import type { StarMiss, StarredMessage, StarResult, StarTurnRef } from './stars'
 
 /** Evidence of skill activity, not a claim that the skill's workflow completed. */
 export interface SkillActivity {
@@ -311,6 +312,8 @@ export interface ConversationSnapshot {
     home?: string
     /** which agent's transcript; null when the session has no conversation linked yet */
     agent: ChatAgent | null
+    /** the agent's own id for the conversation these turns are of (absent on a phone) */
+    conversationId?: string
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
     /**
@@ -434,6 +437,14 @@ export type InterruptResult =
  * turns up to this reply, copied from the transcript (not a summary), then the person's words.
  */
 export type ChatForkScope = 'whole' | 'excerpt'
+
+/** Where a reply thread came from: what its own Chat needs to start at the fork. */
+export interface ThreadOrigin {
+    parentId: string
+    parentName: string
+    /** Epoch ms: turns before it were copied from the parent. */
+    forkedAt: number
+}
 
 /** A fork tied to one answer; main supplies the live screen state and activity time. */
 export interface ChatThread {
@@ -621,7 +632,23 @@ export type PromptAnswerResult =
  */
 export type ChatOpenMode = 'preview' | 'outside' | 'beside'
 
+/** The starred messages, kept by the app. */
+export interface ChatStars {
+    /** every star, newest first; the same array until one changes */
+    list(): readonly StarredMessage[]
+    subscribe(onChange: () => void): () => void
+    star(sessionId: string, turn: StarTurnRef): Promise<StarResult>
+    unstar(starId: string): Promise<StarResult>
+    /** the star this session's Chat was asked to show, until it is taken */
+    wanted(sessionId: string): StarredMessage | null
+    subscribeWanted(sessionId: string, onChange: () => void): () => void
+    /** the wanted star was shown, or `miss` says why it could not be */
+    settle(starId: string, miss?: StarMiss): void
+}
+
 export interface ChatTransport {
+    /** Stars on the turns. Absent (a phone, for now): no star button. */
+    stars?: ChatStars
     getConversation(sessionId: string, limit?: number): Promise<ConversationSnapshot>
     /** Calls `onChange` whenever the conversation, the working state or the question changes. */
     subscribe(sessionId: string, onChange: (revision: number) => void): () => void
@@ -711,6 +738,8 @@ export interface ChatTransport {
 
 /** How many turns a Chat view asks for first. */
 export const CHAT_TURN_LIMIT = 200
+/** …and the most it can be given, however many it asks for. */
+export const CHAT_TURN_MAX = 2000
 
 /**
  * The phone's first page, and each «Show earlier» after it (fb-1110 3회차). 20 turns is about ten prompts —

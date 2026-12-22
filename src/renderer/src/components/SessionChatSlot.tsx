@@ -1,7 +1,8 @@
 import { MessageSquareText, X } from 'lucide-react'
-import type { ChatPreferences } from '../../../shared/conversation'
+import type { ChatPreferences, ThreadOrigin } from '../../../shared/conversation'
 import { useEffect } from 'react'
-import { ChatView, forgetReturnedPrompt } from './ChatView'
+import { forgetReturnedPrompt } from './ChatView'
+import { ThreadSessionChat } from './ChatView/ThreadSessionChat'
 import { setSessionPeek, setSessionViewMode, useSessionPeek, useSessionViewMode } from '../hooks/useSessionViewMode'
 import { electronChatTransport } from '../utils/electronChatTransport'
 import { showSessionTerminal } from '../utils/showSessionTerminal'
@@ -18,15 +19,19 @@ import { showSessionTerminal } from '../utils/showSessionTerminal'
  */
 export function SessionChatSlot({
     sessionId,
+    threadOrigin,
     visible,
     enabled,
     fontSize,
     preferences,
     onSessionLink,
     onRenameSession,
+    onEndSession,
     isThread = false
 }: {
     sessionId: string
+    /** a reply thread's parent and fork: its chat starts there */
+    threadOrigin?: ThreadOrigin
     visible: boolean
     /** the session runs Claude Code or Codex (isAgentSession) */
     enabled: boolean
@@ -36,6 +41,8 @@ export function SessionChatSlot({
     onSessionLink?: (uri: string) => void
     /** a session renamed from the chat (a thread panel's name) */
     onRenameSession?: (sessionId: string, name: string) => Promise<boolean>
+    /** a thread ended from its panel */
+    onEndSession?: (sessionId: string) => void
     /** a reply thread: its chat starts no threads of its own (12bf830d) */
     isThread?: boolean
 }) {
@@ -61,13 +68,15 @@ export function SessionChatSlot({
         )
     }
     return (
-        <ChatView
+        <ThreadSessionChat
             sessionId={sessionId}
+            threadOrigin={threadOrigin}
             transport={electronChatTransport}
             fontSize={fontSize}
             preferences={preferences}
             onSessionLink={onSessionLink}
             onRenameSession={onRenameSession}
+            onEndSession={onEndSession}
             isThread={isThread}
             onOpenSessionTerminal={(childId, command) => {
                 setSessionViewMode(childId, 'terminal')

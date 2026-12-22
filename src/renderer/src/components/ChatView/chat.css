@@ -75,6 +75,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-thread-panel-actions button:hover { color: var(--chat-fg); background: var(--chat-soft); }
 .chat-thread-open-session { padding: 4px 5px; font-size: 0.72em; white-space: nowrap; }
 .chat-thread-panel-close { position: absolute; top: 8px; right: 8px; padding: 5px; }
+.chat-thread-panel-actions .chat-thread-panel-end:hover { color: #fca5a5; }
 .chat-thread-panel-status { grid-row: 2; grid-column: 1; display: flex; align-items: center; gap: 7px; color: var(--chat-dim); font-size: 0.76em; }
 /* first in the thread conversation's column (271a1e32): it scrolls with the replies */
 .chat-thread-quote { padding: 2px 0 12px; margin-bottom: 14px; border-bottom: 1px solid var(--chat-line); }
@@ -482,6 +483,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-mine-toggle[aria-pressed="true"] { color: var(--chat-fg); border-color: var(--chat-dim); background: var(--chat-soft); }
 .chat-copy-answer button { color: var(--chat-faint); padding: 2px; border-radius: 4px; }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+.chat-copy-answer[data-starred] { opacity: 1; }
+.chat-copy-answer .chat-star[aria-pressed="true"], .chat-copy-answer .chat-star[aria-pressed="true"]:hover { color: #fbbf24; }
 /* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the answer foot's buttons show, each a 44px target, on
    one line. The copy button under the person's bubble keeps its size (#302 review) */
 .chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: -4px; }
@@ -722,4 +725,12 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .chat-scroll[data-only-mine] .chat-turn-user .chat-user-bubble:hover { outline: 1px solid var(--chat-dim); }
 /* a turn shown from elsewhere (Mine, a thread's reply), lit a moment */
 .chat-turn-found { animation: chat-turn-found 1.6s ease-out; border-radius: 10px; }
+.chat-turn-user[data-star-found].chat-turn-found { animation: none; }
+.chat-turn-user[data-star-found].chat-turn-found .chat-user-bubble { animation: chat-turn-found 1.6s ease-out; }
 @keyframes chat-turn-found { 0%, 40% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.85); } 100% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0); } }
+/* a thread opened as a session: where it came from, and the way back to the turns it copied */
+.chat-thread-origin { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--chat-line); color: var(--chat-dim); font-size: 0.85em; }
+.chat-thread-origin > svg { flex-shrink: 0; }
+.chat-thread-origin .chat-link-button { font-size: inherit; }
+.chat-thread-origin-text { min-width: 0; overflow-wrap: anywhere; }
+.chat-thread-origin-text .chat-link-button { display: inline; text-align: left; }

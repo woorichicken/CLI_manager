@@ -93,10 +93,15 @@ export function threadQuote(answer: string): string {
     return `${cut}…`
 }
 
+/** An answer as written, without the work between its parts. */
+export function answerText(reply: ConversationTurn): string {
+    return turnSegments(reply.parts).filter((segment) => segment.kind === 'answer')
+        .flatMap((segment) => segment.parts.map((part) => part.text)).join('\n\n')
+}
+
 /** The quote of one parent reply: the panel and the sidebar's Threads list both show this. */
 export function replyQuote(reply: ConversationTurn): string {
-    return threadQuote(turnSegments(reply.parts).filter((segment) => segment.kind === 'answer')
-        .flatMap((segment) => segment.parts.map((part) => part.text)).join('\n\n'))
+    return threadQuote(answerText(reply))
 }
 
 /** A question needs the person's attention before another child's ongoing work. */
