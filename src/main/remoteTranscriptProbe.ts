@@ -208,8 +208,9 @@ def copy(row):
         if agent and not files_available:
             return
         if not agent and registry.is_file():
-            key = json.loads(registry.read_bytes()).get('sessionId', '')
-            if not uuid.fullmatch(key):
+            entry = json.loads(registry.read_bytes())
+            key = entry.get('sessionId', '')
+            if str(entry.get('entrypoint') or '').startswith('sdk') or not uuid.fullmatch(key):
                 continue
             agent = 'claude'
             file = next((config / 'projects').glob('*/' + key + '.jsonl'), None)

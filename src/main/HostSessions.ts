@@ -113,6 +113,10 @@ export interface HostSessionsDeps {
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
+    /** `sessionId` is about to be closed because the other Mac no longer lists it: its pairs wait for it. */
+    setRelationsAside?(sessionId: string): void
+    /** Sessions were looked at: the waiting pairs whose sessions are both here go back. */
+    bringRelationsBack?(): void
     refreshMetadata?(host: HostSessionsHost): void
     expireHostAiMarks?(): void
     /** How the look at a host's daemon went (decision 0030): it answered, it did not, or it cannot list (too old). */
@@ -206,6 +210,8 @@ export class HostSessions {
                 for (const id of plan.drop) {
                     this.dropping.add(id)
                     try {
+                        this.deps.setRelationsAside?.(id)
+                        this.related.delete(id)
                         this.deps.close(id)
                     } catch (error) {
                         console.warn('[host-sessions] could not close', id, error)
@@ -216,6 +222,7 @@ export class HostSessions {
                 for (const info of plan.adopt) {
                     await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
                 }
+                this.deps.bringRelationsBack?.()
                 this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
                 if (live.some(t => t.hostOwn && !t.meta?.from && !t.exited)) this.deps.refreshMetadata?.(host)
             }

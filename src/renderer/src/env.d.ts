@@ -106,6 +106,7 @@ declare global {
             writeTerminal: (id: string, data: string, source?: 'startup') => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
             onTerminalRedraw: (id: string, callback: () => void) => () => void
+            onTerminalHostSize: (id: string, callback: (size: { cols: number; rows: number }) => void) => () => void
 
             // Ports
             onPortUpdate: (callback: (ports: PortInfo[]) => void) => () => void

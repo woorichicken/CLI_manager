@@ -37,6 +37,8 @@ import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
 import { AgentHookBridge } from './AgentHookBridge'
+import { settleHookAwaiting } from './hookRunning'
+import { launchStep, remoteStartCommand, shellTakesCommand } from './remoteResume'
 import { AgentStatusResolver, TerminalLookupEntry } from './AgentStatusResolver'
 import { UsageTracker, UsageThresholdAlert } from './UsageTracker'
 import { parseDiffSummary, parseFileDiff } from './diffParser'
@@ -371,7 +373,7 @@ const portManager = new PortManager(() => {
     return settings?.portMonitorEnabled !== false
 })
 // The mirror and the resolver are created further down; the System Monitor tab only asks after startup.
-const systemMonitor = new SystemMonitor(store, () => countSessionActivity(terminalMirror, (id) => agentStatusResolver.getStatus(id)))
+const systemMonitor = new SystemMonitor(store, () => countSessionActivity(terminalMirror, shownHookStatus))
 // Status panel inside the System Monitor: runs settings.statusCommand only when the tab comes to the front (or Refresh).
 // One service for the System Monitor tab and `/v1/queues`: same command, same shared run, same action rule.
 const statusService = createStatusService(() => {
@@ -462,6 +464,12 @@ const broadcast = (channel: string, payload: unknown): void => {
 // ---------------------------------------------------------------------------
 
 const terminalMirror = new TerminalMirror(terminalManager)
+function shownHookStatus(terminalId: string): AgentStatusUpdate | null {
+    return settleHookAwaiting(agentStatusResolver.getStatus(terminalId), () => ({
+        busy: terminalMirror.screenStatus(terminalId).busy,
+        idleBox: terminalMirror.showsIdleInputBox(terminalId)
+    }), Date.now())
+}
 
 // What happened to each terminal lately (crashes, erased scrollback, exits),
 // so a feedback report can say what led up to it. Memory only.
@@ -761,7 +769,15 @@ terminalManager.setRemoteDaemons({
             transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
         })
 })
-terminalManager.onRemoteConnection = (id, connected) => remoteSessions.noteDaemonConnection(id, connected)
+terminalManager.onRemoteConnection = (id, connected) => {
+    remoteSessions.noteDaemonConnection(id, connected)
+    if (connected) noteRemoteStart(id)
+}
+terminalManager.onRemoteRestarted = (id) => {
+    void remoteCommandToType(id).then((command) => {
+        if (command) terminalManager.writeInput(id, command + '\n', 'startup')
+    }).catch((error) => console.warn('[remote-resume] nothing typed:', error))
+}
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
@@ -791,6 +807,7 @@ const remoteTranscripts = new RemoteTranscripts({
             })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    keeps: (sessionId) => keepsRemoteConversation(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
     controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
@@ -843,6 +860,55 @@ function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
         .map((s) => remoteTmuxSessionFor(s.remote!, s.id))
 }
 
+/** How long a resumed agent may take to show itself on the host before «nothing runs here» is believed. */
+const REMOTE_RESUME_GRACE_MS = 20_000
+/**
+ * What to type if that connection turns out to be a new shell, read before the first look at the host can say that no
+ * agent runs there and clear the saved conversation (and its copy).
+ */
+const remoteStarts = new Map<string, { command: string | undefined; conversation: string | undefined; at: number }>()
+
+function savedRemoteConversation(sessionId: string): string | undefined {
+    const conversation = sessionById(sessionId)?.remote?.conversation
+    return conversation && `${conversation.agent}:${conversation.id}`
+}
+
+function noteRemoteStart(sessionId: string): void {
+    const remote = sessionById(sessionId)?.remote
+    if (remote?.via !== 'daemon' || remote.hostOwned) return
+    let written = false
+    try {
+        written = statSync(remoteTranscripts.copyPath(sessionId)).size > 0
+    } catch { /* no copy: nothing was ever read of a conversation there */ }
+    remoteStarts.set(sessionId, { command: remoteStartCommand(remote, written, (name) => cliSessionTracker.resolveAlias(name)), conversation: savedRemoteConversation(sessionId), at: Date.now() })
+}
+
+/** That command once the new shell is ready for it, or undefined when something else is there by now. */
+async function remoteCommandToType(sessionId: string): Promise<string | undefined> {
+    const start = remoteStarts.get(sessionId)
+    const host = sessionById(sessionId)?.remote?.host
+    const pid = terminalManager.remotePtyPid(sessionId)
+    if (!start?.command || !host || pid === undefined || start.conversation !== savedRemoteConversation(sessionId)) return undefined
+    const free = await shellTakesCommand({
+        mark: () => {
+            const pty = terminalManager.inputMark(sessionId)
+            return pty && `${pty} ${savedRemoteConversation(sessionId)}`
+        },
+        shellInFront: () => remoteTranscripts.shellInFront(host, pid),
+        outputs: () => terminalMirror.outputCount(sessionId),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    })
+    if (!free) return undefined
+    start.at = Date.now()
+    return start.command
+}
+
+/** While the saved conversation is being opened again, an agent not seen yet is not «none runs here». */
+function keepsRemoteConversation(sessionId: string): boolean {
+    const start = remoteStarts.get(sessionId)
+    return start !== undefined && Date.now() - start.at < REMOTE_RESUME_GRACE_MS && Boolean(sessionById(sessionId)?.remote?.conversation)
+}
+
 /** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
 function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
     const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -858,6 +924,8 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         return
     }
 }
+const allSessionIds = (): Set<string> =>
+    new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
 /** Why input meant for a remote session must not go now: its host does not answer (0030), or its pipe is down. */
 const remoteRefusal = (sessionId: string): string | null => {
     const remote = sessionById(sessionId)?.remote
@@ -881,7 +949,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     terminals: terminalManager,
     mirror: terminalMirror,
     broadcast,
-    hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
+    hookStatus: shownHookStatus,
     relations: sessionRelations,
     sessionFolders,
     inbox,
@@ -953,6 +1021,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             remoteSessions.end(sessionId, remote)
             remoteTranscripts.forget(sessionId)
         }
+        remoteStarts.delete(sessionId)
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -990,6 +1059,8 @@ const foreignSessions = new ForeignSessions({
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     },
+    setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
+    bringRelationsBack: () => sessionRelations.bringBack(allSessionIds()),
     onEnabled: (enabled) => {
         terminalManager.setDaemonHostsOthers(enabled)
         // two apps on one daemon would both take these over (followup8 #8)
@@ -1031,7 +1102,9 @@ const hostSessions = new HostSessions({
     },
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
-    }
+    },
+    setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
+    bringRelationsBack: () => sessionRelations.bringBack(allSessionIds())
 })
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
@@ -1649,7 +1722,7 @@ const unseenDone = new UnseenDone(mainWindowSees)
 const phoneUnseenDone = new UnseenDone(mainWindowSees)
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
-    hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
+    hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
     unseenDone,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
@@ -2640,12 +2713,18 @@ app.whenReady().then(async () => {
     }
 
     // A remote session's launcher, rewritten from the stored target each time its terminal starts (0018).
-    ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
+    ipcMain.handle('get-remote-launch-command', async (_event, sessionId: string): Promise<string | undefined> => {
         const remote = sessionById(sessionId)?.remote
         if (!remote) return undefined
         // in the host's daemon (decision 0024): the pty is a shell there already — type only its command, and nothing
         // when it did not start (there is no shell on this Mac to type into)
-        if (remote.via === 'daemon') return terminalManager.remoteDaemonStarted(sessionId) ? remote.command : undefined
+        if (remote.via === 'daemon') {
+            if (!terminalManager.remoteDaemonStarted(sessionId)) return undefined
+            const start = remoteStarts.get(sessionId)
+            if (!start) return undefined
+            const step = launchStep(start, remote.command, savedRemoteConversation(sessionId))
+            return step === 'type' ? remote.command : step === 'look' ? remoteCommandToType(sessionId) : undefined
+        }
         try {
             return remoteSessions.launchCommand(sessionId, remote)
         } catch (error) {
@@ -5564,7 +5643,7 @@ app.whenReady().then(async () => {
                 return { status: 'answered' }
             }
         },
-        hookStatus: (id) => agentStatusResolver.getStatus(id),
+        hookStatus: shownHookStatus,
         lastTurnError: lastTurnApiError,
         unseenDone: phoneUnseenDone,
         broadcast,

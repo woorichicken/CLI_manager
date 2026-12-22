@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { codexWorkingRow, isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -162,6 +162,8 @@ interface Mirror {
     title: string | null
     /** Per-second CSI move/erase counts over the last 60s (numbers only, no text). */
     eraseStats: EraseStatsWindow
+    /** How many snapshots it took over: a size queued before one belongs to what that snapshot replaced. */
+    adopted: number
     /** Suppresses erase-stats recording while replaying saved history + marker in seed(). */
     seeding: boolean
 }
@@ -224,9 +226,14 @@ export class TerminalMirror {
             mirror.eraseStats.reset()
             this.resize(mirror, cols, rows)
         })
-        terminals.events.on('resized', (id, cols, rows) => {
+        terminals.events.on('resized', (id, cols, rows, afterOutput) => {
             const mirror = this.mirrors.get(id)
-            if (mirror) this.applyResize(id, mirror, cols, rows)
+            if (!mirror) return
+            if (!afterOutput) return this.applyResize(id, mirror, cols, rows)
+            const { adopted } = mirror
+            mirror.term.write('', () => {
+                if (this.mirrors.get(id) === mirror && mirror.adopted === adopted) this.applyResize(id, mirror, cols, rows)
+            })
         })
         terminals.events.on('output', (id, data) => {
             const mirror = this.mirrors.get(id)
@@ -266,7 +273,7 @@ export class TerminalMirror {
         const mirror: Mirror = {
             term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0,
             lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
-            partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false
+            partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
         }
         term.onResize(() => this.refreshScreen(id, mirror))
         term.onScroll(() => { mirror.rowsScrolled = true })
@@ -361,6 +368,7 @@ export class TerminalMirror {
         this.resize(mirror, size.cols, size.rows)
         // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
         mirror.title = title
+        mirror.adopted++
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
@@ -862,6 +870,7 @@ export class TerminalMirror {
         const under = linesUnderInputBox(lines)
         const region = questionRegion(under)
         const asked = showsQuestion(region)
+        if (asked && under === lines && asksInItsOwnWords(lines)) return { busy: false, question: questionLine(region) }
         if (screenShowsBusy(asked && under === lines ? region : lines)) {
             const retry = screenRetry(lines)
             return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
@@ -1053,6 +1062,17 @@ function linesUnderInputBox(screen: string[]): string[] {
 /** The bottom non-blank lines of the screen, where an open question sits. */
 function questionRegion(screen: string[]): string[] {
     return screen.filter((line) => line.trim() !== '').slice(-QUESTION_REGION_LINES)
+}
+
+/**
+ * A Claude dialog is open although its text reads like a running turn: the command it asks about may be
+ * `echo "Esc to interrupt"`. A turn that does run draws its row under everything else, so only rows above the last
+ * option are taken for the dialog's own words.
+ */
+function asksInItsOwnWords(screen: string[]): boolean {
+    const lastOption = screen.findLastIndex((line) => /^\s*(?:❯\s*)?\d+\.\s/.test(line))
+    if (lastOption < 0 || screen.slice(lastOption).some(isBusyRow)) return false
+    return readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
 }
 
 // Codex request_user_input ends in “esc to interrupt”, like a running turn. Only a live

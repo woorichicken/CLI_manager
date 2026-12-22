@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { HostWaitingNotice } from './HostWaitingNotice'
+import { HostSizeNote } from './HostSizeNote'
 import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon, ITerminalDimensions } from '@xterm/addon-fit'
@@ -22,6 +23,7 @@ import {
 } from '../utils/terminalDebug'
 import { SessionStatus, HooksSettings } from '../../../shared/types'
 import { resizeKeepingBottom } from '../../../shared/terminalResize'
+import { fontToFitHostSize, type GridSize } from '../utils/hostSizedTerminal'
 import { watchStartupPrompts } from '../utils/startupPrompts'
 
 interface TerminalViewProps {
@@ -268,6 +270,17 @@ export function TerminalView({
         terminalCore?.viewport?._innerRefresh?.()
     }, [])
 
+    // Another Mac's own session (decision 0024, slice 3b): that Mac sizes the pty, so this view draws its grid and
+    // only the font follows the box. Null for every other session.
+    const hostSizeRef = useRef<GridSize | null>(null)
+    const [hostSizeNote, setHostSizeNote] = useState<(GridSize & { box: GridSize }) | null>(null)
+
+    const applyHostSize = useCallback((terminal: Terminal, host: GridSize) => {
+        if (terminal.cols === host.cols && terminal.rows === host.rows) return
+        resizeKeepingBottom(terminal, host.cols, host.rows)
+        requestAnimationFrame(() => forceViewportRefresh(terminal))
+    }, [forceViewportRefresh])
+
     const applyTerminalDimensions = useCallback((
         dimensions: ITerminalDimensions,
         options?: { focus?: boolean }
@@ -288,6 +301,16 @@ export function TerminalView({
         // after the session is shown (the mirror in main, sized like the pty,
         // never had it).
         if (!disablePtyResize && !visibleRef.current) {
+            return
+        }
+
+        const host = hostSizeRef.current
+        if (host) {
+            const font = fontToFitHostSize(host, dimensions, terminal.options.fontSize ?? fontSizeRef.current, fontSizeRef.current)
+            if (terminal.options.fontSize !== font) terminal.options.fontSize = font
+            applyHostSize(terminal, host)
+            setHostSizeNote({ ...host, box: { cols: dimensions.cols, rows: dimensions.rows } })
+            if (options?.focus) terminal.focus()
             return
         }
 
@@ -319,7 +342,7 @@ export function TerminalView({
             debugCountPtyResize(id)
             window.api.resizeTerminal(id, dimensions.cols, dimensions.rows)
         }
-    }, [disablePtyResize, forceViewportRefresh, id])
+    }, [applyHostSize, disablePtyResize, forceViewportRefresh, id])
 
     const getProposedDimensions = useCallback((): ITerminalDimensions | null => {
         const fitAddon = fitAddonRef.current
@@ -605,6 +628,21 @@ export function TerminalView({
         // Use capture phase to catch event before xterm.js handles it
         terminalRef.current?.addEventListener('contextmenu', contextMenuHandler, { capture: true })
 
+        // Another Mac's grid can leave room beside it, and xterm takes a mouse event there for its nearest cell: the
+        // program would hear a click nobody made. A drag that began inside the grid goes on as it is.
+        const marginHandler = (event: MouseEvent): void => {
+            if (!hostSizeRef.current || (event.type === 'mousemove' && event.buttons !== 0)) return
+            if ((event.target as Element | null)?.closest?.('.scrollbar')) return
+            const grid = term.element?.querySelector('.xterm-screen')?.getBoundingClientRect()
+            if (!grid || (event.clientX >= grid.left && event.clientX < grid.right && event.clientY >= grid.top && event.clientY < grid.bottom)) return
+            event.stopPropagation()
+            if (event.type !== 'mousedown') return
+            event.preventDefault()
+            term.focus()
+        }
+        terminalRef.current?.addEventListener('mousedown', marginHandler, { capture: true })
+        terminalRef.current?.addEventListener('mousemove', marginHandler, { capture: true })
+
         // Initialize backend terminal
         let initialCols = FALLBACK_PTY_COLS
         let initialRows = FALLBACK_PTY_ROWS
@@ -616,6 +654,18 @@ export function TerminalView({
         let redrawCleanup: (() => void) | null = null
         // Between main's «draw again» and the new snapshot: what arrives is in that snapshot.
         let redrawing = false
+        let drawings = 0
+        const hostSizeCleanup = window.api.onTerminalHostSize(id, (size) => {
+            if (redrawing) return
+            const drawing = drawings
+            // Shown or hidden (rendering invariant 2), once xterm has parsed the output that came before it.
+            term.write('', () => {
+                if (disposed || drawing !== drawings) return
+                hostSizeRef.current = size
+                applyHostSize(term, size)
+                requestResize({ immediate: true })
+            })
+        })
         // Set by the effect cleanup; createTerminal can resolve after it.
         let disposed = false
 
@@ -655,7 +705,8 @@ export function TerminalView({
                 // Replay at the size it was taken at; the usual fit resizes afterwards. An empty history too (a program
                 // that printed nothing, a terminal just cleared): a hidden view taken over from the terminal daemon
                 // stays at its pty's size, not the new window's box (rendering invariant 2, second review ①).
-                const size = attach.snapshotSize
+                hostSizeRef.current = attach.hostSize ?? hostSizeRef.current
+                const size = attach.hostSize ?? attach.snapshotSize
                 if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
                     term.resize(size.cols, size.rows)
                 }
@@ -743,8 +794,10 @@ export function TerminalView({
                 window.api.createTerminal(id, cwd, term.cols, term.rows, shell).then((again) => {
                     if (!disposed) {
                         try {
+                            drawings++
                             term.reset()
-                            const size = again.snapshotSize
+                            hostSizeRef.current = again.hostSize ?? hostSizeRef.current
+                            const size = again.hostSize ?? again.snapshotSize
                             if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows)
                             if (again.snapshot) term.write(again.snapshot)
                         } catch (e) {
@@ -753,6 +806,7 @@ export function TerminalView({
                     }
                     redrawing = false
                     window.api.terminalAttached(id, again.attachToken)
+                    if (!disposed && again.hostSize) requestResize({ immediate: true })
                 }, (e) => {
                     redrawing = false
                     console.error(`[Terminal ${id.slice(0, 8)}] redraw attach failed:`, e)
@@ -883,6 +937,8 @@ export function TerminalView({
         return () => {
             resizeObserver.disconnect()
             terminalElement?.removeEventListener('contextmenu', contextMenuHandler, { capture: true })
+            terminalElement?.removeEventListener('mousedown', marginHandler, { capture: true })
+            terminalElement?.removeEventListener('mousemove', marginHandler, { capture: true })
             terminalElement?.removeEventListener('copy', copyHandler, { capture: true })
             resizeManagerRef.current?.dispose()
             resizeManagerRef.current = null
@@ -891,6 +947,7 @@ export function TerminalView({
             dataCleanup = null
             redrawCleanup?.()
             redrawCleanup = null
+            hostSizeCleanup()
             debugUnregisterTerminal(id)
             term.dispose()
             // A frame queued before the unmount (the show effect's double rAF → scrollToBottom) must not reach the
@@ -1106,7 +1163,9 @@ export function TerminalView({
 
     return (
         <div
-            className="w-full h-full relative"
+            // clip, not hidden: a grid larger than the box (another Mac's size, a hidden terminal) must not make an
+            // ancestor scrollable, or focusing the cursor scrolls the whole pane away.
+            className="w-full h-full relative overflow-clip"
             onDragOver={handleDragOver}
             onDrop={handleDrop}
             onClick={() => onFocus?.(id)}
@@ -1114,6 +1173,7 @@ export function TerminalView({
         >
             <div className="w-full h-full" ref={terminalRef} />
             <HostWaitingNotice id={id} />
+            {hostSizeNote && <HostSizeNote host={hostSizeNote} box={hostSizeNote.box} />}
 
             {/* Context Menu - rendered via Portal to avoid transform issues */}
             {contextMenu.visible && createPortal(

@@ -56,6 +56,8 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  for p in $(printf \'%s\\n\' "$procs" | awk -v r="$1" \'{ c[$2] = c[$2] " " $1 } END { q = r; out = ""; while (q != "") { n = split(q, a, " "); q = ""; for (i = 1; i <= n; i++) { out = out " " a[i]; q = q c[a[i]] } } print out }\'); do',
         '    f="$HOME/.claude/sessions/$p.json"',
         '    [ -f "$f" ] || continue',
+        // `claude -p` and the SDK write a registry entry too: a one-off run, not this terminal's conversation
+        '    tr -d \'\\n\' < "$f" | grep -q \'"entrypoint"[[:space:]]*:[[:space:]]*"sdk\' && continue',
         '    id=$(tr -d \'\\n\' < "$f" | sed -n \'s/.*"sessionId"[[:space:]]*:[[:space:]]*"\\([0-9a-fA-F-]*\\)".*/\\1/p\')',
         '    [ -n "$id" ] && { printf \'%s\' "$id"; return 0; }',
         '  done',
@@ -148,6 +150,8 @@ export interface RemoteTranscriptsDeps {
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
     onConversation: (sessionId: string, conversation: RemoteConversation | null) => void
+    /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
+    keeps?: (sessionId: string) => boolean
     /** Folder for the copies. */
     dir: string
     /** ssh program (tests: a fake one). */
@@ -224,6 +228,19 @@ export class RemoteTranscripts {
         await Promise.all([...byHost].map(([host, sessions]) => this.syncHost(host, sessions)))
     }
 
+    /**
+     * Whether the shell `pid` on `host` is alone in the foreground group of its terminal; null when it could not be read.
+     * A program a login profile runs shares the shell's group, so the group's other members count too; one it runs with
+     * `exec` has the shell's pid, so the name counts as well: a common shell, or that Mac's login shell.
+     */
+    async shellInFront(host: string, pid: number): Promise<boolean | null> {
+        if (!isValidRemoteHost(host) || !Number.isInteger(pid) || pid <= 0) return null
+        const sentinel = `__CLIM_FRONT_${Math.random().toString(36).slice(2)}__`
+        const output = (await this.run(host, `ps -A -o pid= -o pgid= -o tpgid= -o comm= | awk -v p=${pid} -v own="\${SHELL##*/}" '{ g[$1] = $2 } $1 == p { t = $3; name = $4; sub(/^-/, "", name); sub(/.*\\//, "", name) } END { n = 0; for (q in g) if (g[q] == t) n++; print "${sentinel}", (p in g) ? (g[p] == t && n == 1 && (name == own || name ~ /^(ba|z|da|k|tc|c|fi)?sh$/) ? "shell" : "busy") : "gone" }'`))?.toString('utf8')
+        const answer = output?.split('\n').find((line) => line.startsWith(sentinel))?.slice(sentinel.length).trim()
+        return answer === 'shell' ? true : answer === 'busy' ? false : null
+    }
+
     private async request(host: string, rows: RemoteSyncRow[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
         if (!rows.length || pending.has(host)) return []
         const wanted = new Set(rows.map(row => row.sessionId))
@@ -264,6 +281,8 @@ export class RemoteTranscripts {
     private apply(frame: RemoteSyncFrame): void {
         const { sessionId, conversation, agent, version, offset, bytes } = frame
         const previous = this.copies.get(sessionId)
+        const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)))
+        if (empty && this.deps.keeps?.(sessionId)) return
         const changed = previous ? previous.conversation !== conversation || previous.agent !== agent
             : Boolean(conversation || this.held.has(sessionId))
         if (offset && (changed || previous?.offset !== offset || previous.version !== version)) return

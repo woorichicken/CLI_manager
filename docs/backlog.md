@@ -26,11 +26,23 @@ Any session may append to `## Open` without running a curation skill.
 - 왜 미룸 — 회고에서 백로그로 두기로 함(사람, 12-22). 지금 겹친 것의 번호를 바꿀지도 정해야 한다.
 - 트리거 — 번호를 머지 직전에 바꾸는 일이 한 번 더 생기거나 `ci.yml` 의 위생 검사를 고칠 때. 방향: 같은 번호의 파일이 `<이름>` 과 `<이름>-unit` 짝이 아니면 CI 실패, 지금 겹친 것은 예외 목록으로 시작해 줄이기만 한다. 메시지에 다음 빈 번호를 찍는다. PR 끼리 겹치는 것은 main 과 합친 결과에서 돌아야 잡힌다.
 
-### Chat 이 터미널 대화가 아닌 백그라운드 `claude -p` 대화에 붙음 — `conversation_not_found` (2026-12-22 세션 143b6506 보고)
+### 다른 맥 세션 — 검수가 남긴 것 (2026-12-22 fb-1222 결함 검수, 6db7221b)
 
-- 관찰 — 앱 1.56.0. Codex 터미널 세션(143b6506)은 살아 있었는데, Chat 이 그 세션 안에서 돈 백그라운드 Opus 검토 실행(`claude -p --no-session-persistence`)의 대화 id `b6f0e8b8` 에 연결돼 `conversation_not_found` 가 났다. 그 id 는 세션이 남긴 `hunt/review-integration.json` 의 값과 같다. 원래 Codex 대화 `01a29b74` 로 다시 잇자 `clim current` 일치 · 12턴 조회가 됐다.
-- 근거 — 세션 보고(`~/Downloads/_batches/model-optimize-1222/reports/tl-model-optimize.md`, 같은 배치 `hunt/review-integration.json`). 연결이 바뀐 앱 내부 경로는 **미확인**이다. 앱 코드는 고치지 않았다.
-- 트리거 — 같은 증상이 한 번 더 보이거나, 한 터미널 세션 안에서 `claude -p` 를 자식으로 돌리는 흐름(검토·탐색 워커)이 늘 때. 방향: 대화 감지가 세션 루트 에이전트 말고 자식 `claude -p` 의 대화 파일·id 도 집는지 보고, `--no-session-persistence` 처럼 남지 않는 대화는 후보에서 뺀다.
+- 닫아 둔 다른 맥 세션이 다시 열린다 — 그 맥이 빈 목록을 한 번 답하면 `dismissed` 에서 빠져(`HostSessions.ts`·`ForeignSessions.ts` 의 `plan.forget`) 같은 id 가 다시 보일 때 뜬다. 1.58.0 에도 있다. 관계는 안 돌아온다(T836). 방향: 데몬 `gen` 이 바뀐 빈 목록에서는 안 지우거나 날짜를 둔다.
+- `exec claude` 로 연 대화를 놓친다 — `ClaudeSessionSync.ts` 가 셸과 같은 pid 를 안 보고 부모부터 본다. 1.58.0 에도 있다. OpenCode 쪽 `terminalOf` 는 자기 pid 부터 본다.
+- 6px 로도 안 맞는 격자의 가장자리에 닿을 수 없다 — 큰 호스트 격자를 좁은 분할 칸에서 열면 넘친 열·행이 잘리고 가로로 옮길 길이 없다(`hostSizedTerminal.ts` `MIN_FONT_SIZE`).
+- 호스트에 살아 있는 자기 터미널이 없을 때 그 데몬이 죽으면 앱이 다시 안 띄운다 — T838 을 쓰다 봄(Mini 의 세션을 Enter 로 살리지 않으면 `daemon.pid` 가 20초 넘게 그대로). `sessionsFromOtherMacs` 가 켜져 있어도 다른 맥은 `no-daemon` 을 본다. 원인 코드는 아직 안 봤다.
+- 재검수(같은 날, 근거 `~/briefs/fb-review-1222/report-r2.md`)에서 뒤로 미룬 것:
+  - 두 봇이 같은 자식을 가졌을 때, 한 봇이 새 세션으로 와 자식을 되찾으면 다른 봇 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 그 봇이 돌아오면 사람이 뺀 짝이 다시 생긴다.
+  - AskUserQuestion 의 미리보기 글에 「Esc to interrupt」가 있으면 노랑이 파랑으로 바뀐다 — 미리보기는 마지막 보기 아래에 그려져 `TerminalMirror.ts` `asksInItsOwnWords` 가 도는 턴으로 읽는다.
+  - job control 을 끈 셸(`set +m`)에서 백그라운드 작업이 돌면 셸이 바쁘다고 읽혀 대화를 이어 열지 않는다(`RemoteTranscripts.ts` `shellInFront` 가 그룹 인원을 센다). 16번 본 뒤 다시 시도하지 않는다.
+  - 사람이 시작 명령에 직접 적은 `--resume`·`-c` 는 앞에 다른 프로그램이 있는지 보지 않고 그대로 들어간다(`remoteResume.ts` `launchStep`, 1.58.0 과 같음).
+  - 부재 세션 둘이 같은 때 만료되고 그 전에 사람이 부모를 바꿨으면, 고리가 아닌 짝 하나가 빠질 수 있다(`SessionRelations.ts` `expired`).
+  - 다른 맥이 막 연 세션을 이 맥이 받아 여는 동안 그 맥이 끝내면, 목록에서 최대 15초 늦게 빠진다 — `ForeignSessions.ts` `tick` 이 `openSession` 을 기다리고, 그 안의 터미널 기다림이 `PTY_START_TIMEOUT_MS` 15초다. 1.58.0 도 같다. T421 이 같은 15초를 기다려 드물게 실패한다(12-22 9회 중 1회).
+  - 이어 열기를 건너뛴 이유가 화면에 없다 — 빈 셸만 보인다(`index.ts` `remoteCommandToType`).
+  - 재접속 스냅샷이 올 때 main 미러에 아직 해석되지 않은 출력이 있으면 그 글이 새 화면 첫 줄에 섞인다 — `TerminalMirror.ts` `adopt` 의 `reset()` 은 바로 돌고 줄 선 `write` 는 그 뒤에 해석된다. 1.58.0 도 같다(4회차에 T839 로 재현: `before the gap` 뒤에 스냅샷 글).
+  - 부재 기록 상한 500 은 한 세션의 짝이 501개면 안 걸리고, 부모 64 × 자식 64(임시 짝 4,096)를 계산하는 데 약 1.1초 걸린다(66f8df60 은 약 80ms, 검수 실측).
+- 트리거 — 다른 맥 세션을 매일 쓰는 사람이 이 중 하나를 짚거나, HostSessions·ForeignSessions 를 다시 고칠 때.
 
 ### 다른 맥 목록 교환 — 토큰을 가진 누구나 남의 맥 줄을 밀어 넣을 수 있다 (2026-12-22 결정 0030 조각 5 리뷰)
 
@@ -80,6 +92,7 @@ Any session may append to `## Open` without running a curation skill.
 ### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
 
 - 관찰 — june 에서 T102·T296·T3·T400·T409·T58 이 실패하고 T234 는 간헐(위 T234 항목). 같은 판이 맥북에서는 통과했다. 1.55.0 은 `--skip-tests` 로 빌드했다.
+- 2026-12-22 — 1.58.0(f729c7f4)을 june 에서: T409 「outlives a killed app」 3/3 실패(`T409-WHILE-AWAY-5` 가 안 나옴) · T296 「#281 review ②」 는 열린 스레드 칸이 누르려는 칩을 덮어 시간 초과 · T485 쿠키 암호화는 `Ad-hoc codesign` 실패 · T231 은 View ▾ 의 탭 줄이 셋(Board · Map · Bots)인데 기대값이 2 라 어느 맥에서나 실패할 것(기대값만 3 으로 고치면 끝까지 통과).
 - 2026-12-22 — june 의 전역 pnpm 은 9.15 라 새 워크트리 `pnpm install --frozen-lockfile` 이 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`(patchedDependencies 해시)로 멈춘다. `npx -y pnpm@10.34.10 install --frozen-lockfile` 은 된다(CI 도 pnpm 10). 위 「pnpm 9」 차이의 한 근거.
 - 트리거 — 다음 릴리즈를 june 에서 시험까지 돌려 낼 때. 한 개씩 june·맥북에서 같은 판으로 돌려 환경 차이(화면 크기·폰트·셸 PATH·pnpm 9)인지 제품 결함인지부터 가른다.
 
