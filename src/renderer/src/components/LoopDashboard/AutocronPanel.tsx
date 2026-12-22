@@ -8,6 +8,7 @@ import { useLoopPageActive } from './loopPageActive'
 import type { LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
 import { AutocronBotField } from './AutocronBotField'
+import { CronAgentCommand } from './CronAgentCommand'
 
 /**
  * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
@@ -25,7 +26,7 @@ const PRESETS: Array<{ label: string; schedule: string }> = [
 const PRIMARY_BUTTON = 'px-3 py-1.5 rounded bg-purple-500/80 hover:bg-purple-500 text-xs text-white disabled:opacity-50'
 const SECONDARY_BUTTON = 'px-3 py-1.5 rounded border border-white/15 text-xs text-gray-300 hover:text-white disabled:opacity-50'
 
-const MISSED_LABELS: Record<MissedPolicy, string> = {
+export const MISSED_LABELS: Record<MissedPolicy, string> = {
     once: 'Run once when back',
     skip: 'Skip to the next time',
     notify: 'Do not run — notify me'
@@ -50,7 +51,7 @@ function useCrons() {
     return state
 }
 
-function formatWhen(ms: number | null | undefined): string {
+export function formatWhen(ms: number | null | undefined): string {
     if (!ms) return '—'
     const d = new Date(ms)
     const sameDay = d.toDateString() === new Date().toDateString()
@@ -79,25 +80,35 @@ function RunStatus({ run }: { run: CronRun | null }) {
 // Edit form
 // -------------------------------------------------------
 
+/** A new job's first values — the bot screen's «New job that wakes it» starts as a bot job for that bot. */
+export interface CronFormDefaults {
+    name?: string
+    mode?: 'new' | 'attach' | 'bot'
+    bot?: string
+    task?: 'prompt' | 'tidy'
+    prompt?: string
+}
+
 interface FormProps {
     initial?: CronView
+    defaults?: CronFormDefaults
     loopProjects: LoopProject[]
     onCancel: () => void
     /** `runNow`: the person chose «Save & run now» — the detail view runs the job once */
     onSaved: (cron: CronView, runNow: boolean) => void
 }
 
-function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
-    const [name, setName] = useState(initial?.name ?? '')
-    const [mode, setMode] = useState(initial?.mode ?? 'new')
+export function CronForm({ initial, defaults, loopProjects, onCancel, onSaved }: FormProps) {
+    const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
+    const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
     const [agentKind, setAgentKind] = useState<'command' | 'template'>(initial?.template ? 'template' : 'command')
     const [agent, setAgent] = useState(initial?.agent ?? 'claude')
     const [template, setTemplate] = useState(initial?.template ?? '')
     const [cwd, setCwd] = useState(initial?.cwd ?? '')
     const [loopProjectId, setLoopProjectId] = useState(initial?.loopProjectId ?? loopProjects[0]?.id ?? '')
-    const [bot, setBot] = useState(initial?.bot ?? '')
-    const [task, setTask] = useState<'prompt' | 'tidy'>(initial?.task === 'tidy' ? 'tidy' : 'prompt')
-    const [prompt, setPrompt] = useState(initial?.prompt ?? '')
+    const [bot, setBot] = useState(initial?.bot ?? defaults?.bot ?? '')
+    const [task, setTask] = useState<'prompt' | 'tidy'>(initial ? (initial.task === 'tidy' ? 'tidy' : 'prompt') : defaults?.task ?? 'prompt')
+    const [prompt, setPrompt] = useState(initial?.prompt ?? defaults?.prompt ?? '')
     const [schedule, setSchedule] = useState(initial?.schedule ?? '0 8 * * *')
     const [policy, setPolicy] = useState<MissedPolicy>(initial?.missed.policy ?? DEFAULT_MISSED.policy)
     const [withinHours, setWithinHours] = useState(String((initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes) / 60))
@@ -115,27 +126,30 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
         return { ok: true, text: `Next: ${formatWhen(nextRun(parsed.schedule, Date.now()))}` }
     }, [schedule])
 
+    // The box asks in hours; the server's own message speaks minutes and field names (QA 12-03 04340d89)
+    // The box only shows (and only counts) with «once»: for skip / notify what is left in it is not sent.
+    const typedMinutes = Math.round(Number(withinHours) * 60)
+    const withinProblem = policy === 'once' && (!withinHours.trim() || !Number.isFinite(typedMinutes) || typedMinutes < 1 || typedMinutes > WITHIN_MINUTES_MAX)
+        ? `"If within" must be between 1 and ${WITHIN_MINUTES_MAX / 60} hours.`
+        : undefined
+    const input: CronInput = {
+        name,
+        mode,
+        schedule,
+        ...(mode === 'bot' && task === 'tidy' ? {} : { prompt }),
+        missed: { policy, withinMinutes: policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes) },
+        ...(mode === 'new'
+            ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
+            : mode === 'attach' ? { loopProjectId } : { bot, task })
+    }
+
     const save = async (runNow: boolean) => {
         setError(null)
-        // The box asks in hours; the server's own message speaks minutes and field names (QA 12-03 04340d89)
-        // The box only shows (and only counts) with «once»: for skip / notify what is left in it is not sent.
-        const typedMinutes = Math.round(Number(withinHours) * 60)
-        if (policy === 'once' && (!withinHours.trim() || !Number.isFinite(typedMinutes) || typedMinutes < 1 || typedMinutes > WITHIN_MINUTES_MAX)) {
-            setError(`"If within" must be between 1 and ${WITHIN_MINUTES_MAX / 60} hours.`)
+        if (withinProblem) {
+            setError(withinProblem)
             return
         }
-        const withinMinutes = policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes)
         setSaving(true)
-        const input: CronInput = {
-            name,
-            mode,
-            schedule,
-            ...(mode === 'bot' && task === 'tidy' ? {} : { prompt }),
-            missed: { policy, withinMinutes },
-            ...(mode === 'new'
-                ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
-                : mode === 'attach' ? { loopProjectId } : { bot, task })
-        }
         const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)
         setSaving(false)
         // nothing runs unless the save went through — a bad form keeps its error and stays open
@@ -282,6 +296,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                     <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded border border-white/10 text-xs text-gray-400 hover:text-gray-200">Cancel</button>
                 </div>
             </div>
+            {!initial && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
         </div>
     )
 }

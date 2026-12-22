@@ -109,12 +109,12 @@ const TIDY_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-function refusedHere(path: string): ControlApiError {
+export function refusedHere(path: string): ControlApiError {
     return new ControlApiError(409, 'not_plain', `${path} is a link or not a plain file/folder — a bot's memory is never read or written through one.`)
 }
 
 /** Each folder of `rel` under the home, a plain folder (made 0700 when `create`); a link anywhere is refused. */
-function homeFolder(home: string, rel: string, create: boolean): string {
+export function homeFolder(home: string, rel: string, create: boolean): string {
     let path = home
     if (!isPlainDirectory(path)) throw refusedHere(path)
     for (const part of rel.split('/').filter(Boolean)) {
@@ -401,7 +401,7 @@ export function takeTidyLock(home: string, hooks: TidyLockHooks = {}): () => voi
     return () => void setLockAside(folder, path, body)
 }
 
-function withTidyLock<T>(home: string, work: () => T, hooks?: TidyLockHooks): T {
+export function withTidyLock<T>(home: string, work: () => T, hooks?: TidyLockHooks): T {
     const release = takeTidyLock(home, hooks)
     try {
         return work()
@@ -415,13 +415,13 @@ function memoryChanged(): ControlApiError {
 }
 
 /** A file beside its destination under a new name, for a rename into place later. */
-function stage(folder: string, body: string, mode: number): string {
+export function stage(folder: string, body: string, mode: number): string {
     const temp = join(folder, `.tidy-${randomBytes(6).toString('hex')}.tmp`)
     writeFileSync(temp, body, { mode, flag: 'wx' })
     return temp
 }
 
-function fileMode(path: string, fallback: number): number {
+export function fileMode(path: string, fallback: number): number {
     return entryExists(path) ? lstatSync(path).mode & 0o777 : fallback
 }
 

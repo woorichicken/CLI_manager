@@ -71,7 +71,9 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import type { BotWebhooks } from './BotWebhooks'
+import type { BotWebhookList, BotWebhookState } from '../shared/botWebhooks'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -406,7 +408,7 @@ export interface OpenSessionInput {
     /** Internal (BotService): a new conversation opened with nothing typed — TerminalSession.botPreamble. */
     botPreamble?: boolean
     /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
-    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>
+    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted' | 'requireForeground'>
 }
 
 export interface OpenSessionResult {
@@ -430,6 +432,7 @@ export interface SendInputInput {
     caller?: string
     /** Internal (bots): refuse with 409 input_busy while the input box holds text — the Chat's and notices' rule. */
     refuseDraft?: boolean
+    requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
     /**
@@ -628,6 +631,7 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
+    botWebhooks?: () => BotWebhooks
     /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
     bots?: () => BotService | null
     /** A bot session's conversation already holds the person's words (ConversationService.holdsPersonWords). */
@@ -1434,18 +1438,32 @@ export class ControlApiService {
             }
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
+                let target: string | null = null
+                const checkBot = async (): Promise<void> => {
+                    const { session } = this.requireSession(sessionId)
+                    const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
+                    if (!current || (target && target !== current)) {
+                        throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
+                    }
+                    target = current
+                    stillAllowed()
+                    this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
+                }
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
                     if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
+                    if (input.requireForeground) await checkBot()
                     stillAllowed()
                     this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
                     this.write(sessionId, this.encodeText(sessionId, text))
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
-                    stillAllowed()
+                    const beforeEnter = input.requireForeground ? checkBot : stillAllowed
+                    if (input.requireForeground) await checkBot()
+                    else stillAllowed()
                     this.write(sessionId, '\r')
-                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
+                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, beforeEnter, placeholdersBefore, agent)
                 }
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
@@ -1503,7 +1521,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, beforeEnter: () => void = () => undefined,
+        sessionId: string, text: string, beforeEnter: () => void | Promise<void> = () => undefined,
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1551,7 +1569,8 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            beforeEnter()
+            const check = beforeEnter()
+            if (check) await check
             this.write(sessionId, '\r')
         }
         return goneTwice()
@@ -1567,7 +1586,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        beforeEnter: () => void
+        beforeEnter: () => void | Promise<void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -1596,7 +1615,8 @@ export class ControlApiService {
             if (taken || !drawn) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            beforeEnter()
+            const check = beforeEnter()
+            if (check) await check
             this.write(sessionId, '\r')
         }
         return !holds(await input())
@@ -1899,6 +1919,26 @@ export class ControlApiService {
         }
     }
 
+    private webhooks(): BotWebhooks {
+        if (!this.deps.botWebhooks) throw new ControlApiError(503, 'unavailable', 'Webhooks are not available in this build.')
+        return this.deps.botWebhooks()
+    }
+
+    botWebhooks(): BotWebhookState {
+        return this.webhooks().view()
+    }
+
+    listBotWebhooks(bot: string): BotWebhookList {
+        if (!isBotName(bot)) throw new ControlApiError(400, 'bad_name', 'Expected a bot name.')
+        const { enabled, listening, error, hooks } = this.botWebhooks()
+        return { enabled, listening, ...(error ? { error } : {}), hooks: hooks.filter(h => h.bot === bot) }
+    }
+
+    async changeBotWebhooks(input: Record<string, unknown>): Promise<BotWebhookState> {
+        await this.webhooks().change(input)
+        return this.botWebhooks()
+    }
+
     private botService(): BotService {
         const bots = this.deps.bots?.()
         if (!bots) throw new ControlApiError(503, 'unavailable', 'Bots are not available in this build.')
@@ -1919,6 +1959,25 @@ export class ControlApiService {
 
     openBot(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
         return this.botService().open(name, origin)
+    }
+
+    /** `GET /v1/bots/:name` — the bot's list row and what its screen shows: the wake command, SOUL.md and MEMORY.md. */
+    botDetails(name: string): { bot: BotView; details: BotDetails } {
+        const bots = this.botService()
+        const details = bots.details(name)
+        return { bot: bots.view(details.name), details }
+    }
+
+    async saveBotText(name: unknown, file: unknown, input: { text: unknown; revision: unknown }): Promise<{ bot: BotView; details: BotDetails }> {
+        const bots = this.botService()
+        const details = await bots.saveText(name, file, input)
+        return { bot: bots.view(details.name), details }
+    }
+
+    async saveBotCommand(name: unknown, input: { command: unknown; revision: unknown }): Promise<{ bot: BotView; details: BotDetails }> {
+        const bots = this.botService()
+        const details = await bots.saveCommand(name, input)
+        return { bot: bots.view(details.name), details }
     }
 
     botMemory(name: string): { memory: BotMemoryView } {
@@ -2257,6 +2316,7 @@ export class ControlApiService {
         const valueOf: Record<string, () => unknown> = {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
+            botWebhooks: () => this.botWebhooks(),
             remoteHosts: () => this.listRemoteHosts()
         }
         return SETTINGS_ELSEWHERE.map((entry) => {

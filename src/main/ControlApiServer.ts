@@ -534,10 +534,16 @@ export class ControlApiServer {
                 if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')
                 return service.setSessionBot(params.id, body.bot)
             }),
+            route('GET', '/v1/webhooks', () => service.botWebhooks()),
+            route('POST', '/v1/webhooks', ({ body }) => service.changeBotWebhooks(body)),
+            route('GET', '/v1/bots/:name/webhooks', ({ params }) => service.listBotWebhooks(params.name)),
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
             route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
             route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
+            route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
+            route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),
+            route('POST', '/v1/bots/:name/command', ({ params, body }) => service.saveBotCommand(params.name, { command: body.command, revision: body.revision })),
             route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
             route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
                 const dry = query.get('dry')

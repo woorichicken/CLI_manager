@@ -16,8 +16,8 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * triage's items list, whose row opens the checklist panel on that checklist. Right-click: the info lines, Items…, Wake…, End session while awake, Home folder, Open
  * MEMORY.md, Undo (off, with its reason), Remove from Sidebar — no New session or Go to session. Wake… with one line →
  * triage awake. Plain sessions made in triage's home (the API) are drawn nowhere in the folders. Remove from Sidebar →
- * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No Bots tab, header button or View ▾ row, and an old
- * build's `app:bots` request opens no blank tab. Settings › Sidebar «Show Bots» off → no section, and the home is still
+ * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No header button; View ▾ has a Bots row (the bot
+ * screen, 2026-12-22 — T791), and a request for a page this build does not draw opens no blank tab. Settings › Sidebar «Show Bots» off → no section, and the home is still
  * in no folder (like the Playground off); `PATCH /v1/settings {showBots:false}` the same; `{showPlayground:true}` then
  * `null` → the Playground comes and goes. All sessions draws the section too (T660). 390 wide: a bot row's name still
  * shows its first letters. Codex review (2026-12-18): Home folder and Open MEMORY.md reach main's shell; a search lists
@@ -304,13 +304,13 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(row('helper')).toBeVisible()
         await expect.poll(() => readConfig(c.userDataDir).settings.hiddenBots).toEqual([])
 
-        // no Bots tab, header button or View ▾ row
+        // no header button; the Bots tab (2026-12-22) opens only when asked
         await expect(page.locator('[data-bots-button]')).toHaveCount(0)
         await expect(page.locator('[data-page-tab="app:bots"]')).toHaveCount(0)
-        // an older build's request for its Bots tab opens nothing; a known page still opens
-        await page.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:bots', title: 'Bots' } })))
+        // a request for a page this build does not draw opens nothing; a known page still opens
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:nonesuch', title: 'Nonesuch' } })))
         await page.waitForTimeout(500)
-        await softly(page.locator('[data-page-tab="app:bots"]')).toHaveCount(0)
+        await softly(page.locator('[data-page-tab="app:nonesuch"]')).toHaveCount(0)
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:board', title: 'Board' } })))
         await expect(page.locator('[data-page-tab="app:board"]')).toBeVisible()
         await page.locator('[data-page-tab-close="app:board"]').click()
@@ -324,8 +324,8 @@ test.describe('T613 sidebar Bots section', () => {
         await page.getByTestId('sidebar-search-input').fill('')
         await page.keyboard.press('Escape')
         await page.getByTestId('sidebar-view-menu').click()
-        await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab]')).toHaveCount(2)
-        await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="bots"]')).toHaveCount(0)
+        await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab]')).toHaveCount(3)
+        await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="bots"]')).toHaveCount(1)
         await page.keyboard.press('Escape')
 
         // All sessions draws the section too (bots-list-1218, T660), so it reads the bots folder; bot sessions are rows there

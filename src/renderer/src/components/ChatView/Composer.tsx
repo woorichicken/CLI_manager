@@ -15,6 +15,10 @@ import type { PluginMentionGroup } from '../../../../shared/plugins'
 
 export { appendDraft } from './draftStore'
 
+/** Per session, the texts its plugin-menu picks put in the box: they read blue while they stand word for word (both boxes of a session share them). */
+const pluginPicks = new Map<string, string[]>()
+const NO_PICKS: readonly string[] = []
+
 /** How often each `/` command was picked, so the menu offers the usual ones first (ovis `ovis:slash-usage`). */
 const USAGE_KEY = 'chat-command-usage'
 function readUsage(): Record<string, number> {
@@ -477,10 +481,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : trigger?.kind === 'plugin' ? shownPlugins : []
     // Only the command reads light blue, wherever it stands (85259f8e · 1fcd9008 · e833d0b9), and a session picked
     // with `@` (a9ed0f1c). A textarea has one colour, so its words go transparent and a copy underneath paints them.
+    const picked = pluginPicks.get(sessionId) ?? NO_PICKS
     const pieces = useMemo(
-        () => composerPieces(text, { commands: commands && wantsCommands ? commands : null, codex, builtinsAtStartOnly, sessionName: mentionNameFor }),
-        [text, commands, wantsCommands, codex, builtinsAtStartOnly]
+        () => composerPieces(text, { commands: commands && wantsCommands ? commands : null, codex, builtinsAtStartOnly, sessionName: mentionNameFor, picked }),
+        [text, commands, wantsCommands, codex, builtinsAtStartOnly, picked]
     )
+    // a pick edited or sent away is forgotten: typing the same words again later does not paint them
+    useEffect(() => {
+        const was = pluginPicks.get(sessionId)
+        if (!was) return
+        const kept = was.filter((pick) => text.includes(pick))
+        if (kept.length === was.length) return
+        if (kept.length > 0) pluginPicks.set(sessionId, kept)
+        else pluginPicks.delete(sessionId)
+    }, [text, sessionId])
     const painted = pieces.some((piece) => piece.kind !== null)
     useLayoutEffect(() => {
         if (backdrop.current && box.current) backdrop.current.scrollTop = box.current.scrollTop
@@ -508,6 +522,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     ? `${choice.item.text} `
                     : `${choice.trigger ?? '/'}${choice.name} `
         if (isCommandChoice(choice)) bumpUsage(choice.name)
+        if (isPluginChoice(choice) && choice.item.text) {
+            const before = (pluginPicks.get(sessionId) ?? []).filter((pick) => pick !== choice.item.text)
+            pluginPicks.set(sessionId, [...before, choice.item.text])
+        }
         const next = `${text.slice(0, trigger.start)}${inserted}${text.slice(caretAt)}`
         setDraft(next, trigger.start + inserted.length)
     }

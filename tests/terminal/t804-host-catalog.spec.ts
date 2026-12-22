@@ -6,7 +6,7 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, chooseSidebarView, saveMetrics, type LaunchResult, APP_ROOT } from './helpers'
 
 /**
- * T771 — decision 0030 (the person, 2026-12-21): every Mac shows every Mac's sessions; a Mac it cannot reach is shown as
+ * T804 — decision 0030 (the person, 2026-12-21): every Mac shows every Mac's sessions; a Mac it cannot reach is shown as
  * of its last answer, read only. Two real apps as T481: the «Mini» (its daemon, «Sessions from other Macs») and the
  * «MacBook» (host entry «Open new sessions in CLI Manager», the Mini's API and daemon through the fake ssh).
  *  ① a Mini session held by its app (its daemon switch turned off) is a read-only list row on the MacBook, from the copy
@@ -21,10 +21,10 @@ import { launchAppWithWorkspaces, closeApp, chooseSidebarView, saveMetrics, type
 const electronBinary = require('electron') as unknown as string
 const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 const q = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
-const SHOTS = process.env.T771_SHOTS
-const LABEL = process.env.T771_LABEL ?? 'after'
+const SHOTS = process.env.T804_SHOTS
+const LABEL = process.env.T804_LABEL ?? 'after'
 /** An older build: the same steps, captured, nothing asserted (for the before/after review). */
-const BEFORE = process.env.T771_BEFORE === '1'
+const BEFORE = process.env.T804_BEFORE === '1'
 
 type Api = <T = any>(method: string, route: string, body?: unknown) => Promise<{ status: number; json: T }>
 
@@ -35,7 +35,7 @@ async function controlApi(home: string): Promise<Api> {
     return async (method, route, body) => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't771' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't804' },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -51,10 +51,10 @@ const storedSessions = (userDataDir: string): any[] => {
 async function shot(page: LaunchResult['page'], name: string): Promise<void> {
     if (!SHOTS) return
     fs.mkdirSync(SHOTS, { recursive: true })
-    await page.screenshot({ path: path.join(SHOTS, `t771-${name}-${LABEL}.png`) })
+    await page.screenshot({ path: path.join(SHOTS, `t804-${name}-${LABEL}.png`) })
 }
 
-test.describe('T771 every Mac shows every Mac\'s sessions', () => {
+test.describe('T804 every Mac shows every Mac\'s sessions', () => {
     const apps: LaunchResult[] = []
     const temps: string[] = []
     const frozen: number[] = []
@@ -85,7 +85,7 @@ test.describe('T771 every Mac shows every Mac\'s sessions', () => {
         const box = sandbox({ tmux: false, apiForward: true })
         temps.push(box.root)
         const miniApi = path.join(box.home, '.climanager')
-        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t771-mini-ws-'), name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini seed' }] }], {
+        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t804-mini-ws-'), name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini seed' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { sessionsFromOtherMacs: { enabled: true } }
@@ -105,12 +105,12 @@ test.describe('T771 every Mac shows every Mac\'s sessions', () => {
         const inApp = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: 'App held' })
         expect(inApp.status, JSON.stringify(inApp.json)).toBe(200)
         const appId = inApp.json.session.id as string
-        expect((await miniCall('POST', `/v1/sessions/${appId}/input`, { text: 'echo T771-APP-LINE', submit: true })).status).toBe(200)
+        expect((await miniCall('POST', `/v1/sessions/${appId}/input`, { text: 'echo T804-APP-LINE', submit: true })).status).toBe(200)
 
-        const macHome = temp('climanager-t771-mac-home-')
-        const macApi = temp('climanager-t771-mac-api-')
+        const macHome = temp('climanager-t804-mac-home-')
+        const macApi = temp('climanager-t804-mac-api-')
         const bridge = `HOME=${q(box.home)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
-        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t771-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t804-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_TEST_REMOTE_BRIDGE: bridge, CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
@@ -205,7 +205,7 @@ test.describe('T771 every Mac shows every Mac\'s sessions', () => {
  * HOST_CATALOG_PERF=1 (about 3 minutes, either build — `CLIMANAGER_TEST_APP_ROOT` for the old one): the MacBook's window,
  * the real 10 s rounds, one minute with nothing changing on the Mini, one with a line printed there every 10 s. Counts
  * the catalog's IPC to the window, React commits, App renders (0 expected) and «OTHER MACS» host group renders.
- * results/<METRICS_LABEL>/t771-host-catalog-window.json.
+ * results/<METRICS_LABEL>/t804-host-catalog-window.json.
  */
 const RENDER_HOOK = `(() => {
     const PERFORMED_WORK = 1
@@ -247,7 +247,7 @@ const RENDER_HOOK = `(() => {
     }
 })()`
 
-test.describe('T771 the window while lists come in (opt-in)', () => {
+test.describe('T804 the window while lists come in (opt-in)', () => {
     test.skip(process.env.HOST_CATALOG_PERF !== '1', 'opt-in: HOST_CATALOG_PERF=1')
     const apps: LaunchResult[] = []
     const temps: string[] = []
@@ -272,7 +272,7 @@ test.describe('T771 the window while lists come in (opt-in)', () => {
         const box = sandbox({ tmux: false, apiForward: true })
         temps.push(box.root)
         const miniApi = path.join(box.home, '.climanager')
-        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t771p-mini-ws-'), name: 'Mini work', sessions: [] }], {
+        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t804p-mini-ws-'), name: 'Mini work', sessions: [] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: box.home, CLIMANAGER_HOME: miniApi }
         })
@@ -284,9 +284,9 @@ test.describe('T771 the window while lists come in (opt-in)', () => {
             expect(made.status).toBe(200)
             ids.push(made.json.session.id)
         }
-        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t771p-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t804p-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { HOME: temp('climanager-t771p-mac-home-'), CLIMANAGER_HOME: temp('climanager-t771p-mac-api-'), CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+            env: { HOME: temp('climanager-t804p-mac-home-'), CLIMANAGER_HOME: temp('climanager-t804p-mac-api-'), CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
         })
         apps.push(mac)
@@ -307,13 +307,13 @@ test.describe('T771 the window while lists come in (opt-in)', () => {
         const steady = await read()
         await reset()
         for (let i = 0; i < 6; i += 1) {
-            await miniCall('POST', `/v1/sessions/${ids[0]}/input`, { text: `echo T771-TICK-${i}`, submit: true })
+            await miniCall('POST', `/v1/sessions/${ids[0]}/input`, { text: `echo T804-TICK-${i}`, submit: true })
             await mac.page.waitForTimeout(WINDOW_MS / 6)
         }
         const changing = await read()
         const result = { build: APP_ROOT, sessionsOnMini: ids.length, windowMs: WINDOW_MS, steady, oneLineEvery10s: changing }
-        saveMetrics('t771-host-catalog-window', result)
-        console.log(`[T771-PERF] ${JSON.stringify(result)}`)
+        saveMetrics('t804-host-catalog-window', result)
+        console.log(`[T804-PERF] ${JSON.stringify(result)}`)
         expect(steady.appRenders).toBe(0)
     })
 })

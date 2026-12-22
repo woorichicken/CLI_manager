@@ -5,7 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -66,7 +66,8 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import { botsRoot } from './botHomes'
-import { botResumeCommand } from '../shared/bots'
+import { BotWebhooks } from './BotWebhooks'
+import { BOT_FILE_CHANGED_CODE, botResumeCommand, type BotDetails, type BotSaveResult } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -892,6 +893,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
     bots: () => botService,
+    botWebhooks: () => botWebhooks,
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
@@ -1135,8 +1137,9 @@ function noteRemoteBotSession(host: { target: string; hostId: string }, name: st
     if (!present.has(sessionId) || sessionById(sessionId)?.remote?.host !== host.target) return
     sessionRelations.noteBotSession(sessionId, remoteBotKey(host.hostId, name), present)
 }
+const localBotsRoot = () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder)
 const botService: BotService = new BotService({
-    root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
+    root: localBotsRoot,
     sessions: () => botSessionsIn(storedWorkspaces()),
     itemCounts: (name) => botItemCounter(() => checklists.items({ assignee: { kind: 'bot', name }, open: true }))(name),
     listing: () => {
@@ -1155,7 +1158,7 @@ const botService: BotService = new BotService({
             ...(caller ? { caller } : {}),
             refuseDraft: true,
             botPreamble: true,
-            ...(guard.stillWanted ? { stillWanted: guard.stillWanted } : {})
+            ...guard
         })
         return result.submitted !== false
     },
@@ -1174,7 +1177,7 @@ const botService: BotService = new BotService({
             focus: false,
             client: input.client,
             ...(input.caller ? { caller: input.caller } : {}),
-            promptGuard: { refuseDraft: true, ...(input.guard.stillWanted ? { stillWanted: input.guard.stillWanted } : {}) }
+            promptGuard: { refuseDraft: true, ...input.guard }
         })
         // a resume: its conversation is stored once the terminal has started (its resume command already typed), so the
         // Chat reads it at once instead of after the registry sync finds the agent
@@ -1201,6 +1204,16 @@ const botService: BotService = new BotService({
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
     ensureWindow: () => ensureMainWindowForCron()
+})
+const botWebhooks = new BotWebhooks({
+    dir: join(app.getPath('userData'), 'bot-webhooks'),
+    root: localBotsRoot,
+    reservedPorts: () => {
+        const settings = store.get('settings') as UserSettings | undefined
+        return [settings?.controlApi?.port ?? DEFAULT_CONTROL_API.port, settings?.phone?.port ?? DEFAULT_PHONE.port]
+    },
+    wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
+    changed: () => broadcast('bot-webhooks-changed', null)
 })
 const cronService: CronService = new CronService({
     store: cronStore,
@@ -2643,6 +2656,13 @@ app.whenReady().then(async () => {
     // Settings › Remote hosts «Sessions from other Macs» (decision 0024) — saved at once, like the host list.
     ipcMain.handle('sessions-from-other-macs-get', () => foreignSessions.settings())
     ipcMain.handle('sessions-from-other-macs-set', (_e, enabled: unknown) => foreignSessions.setEnabled(enabled === true))
+    ipcMain.handle('bot-webhooks-get', () => botWebhooks.view())
+    ipcMain.handle('bot-webhooks-change', (event, input) => {
+        if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+            throw new Error('Open Settings in the main window to change webhooks.')
+        }
+        return botWebhooks.change(input)
+    })
     ipcMain.handle('local-claude-account-get', () => localClaudeAccount.view())
     ipcMain.handle('local-claude-account-set', (_e, input: unknown) => localClaudeAccount.set(input))
 
@@ -4996,6 +5016,33 @@ app.whenReady().then(async () => {
     ipcMain.handle('answer-remote-bot-item', (_e, hostId: unknown, name: unknown, checklistId: unknown, itemId: unknown, text: unknown, askId: unknown) =>
         remoteBots.answer(hostId, name, checklistId, itemId, text, askId)
     )
+    // The bot screen (app tab app:bots): another Mac's bot read there, and Wake… · Undo · a job's Run now / Pause / Resume there.
+    ipcMain.handle('remote-bot-details', (_e, hostId: unknown, name: unknown) => remoteBots.details(hostId, name))
+    ipcMain.handle('remote-bot-memory', (_e, hostId: unknown, name: unknown) => remoteBots.memory(hostId, name))
+    ipcMain.handle('wake-remote-bot', (_e, hostId: unknown, name: unknown, prompt: unknown) => remoteBots.wake(hostId, name, prompt))
+    ipcMain.handle('undo-remote-bot-memory-tidy', (_e, hostId: unknown, name: unknown) => remoteBots.undoTidy(hostId, name))
+    ipcMain.handle('remote-bot-cron', (_e, hostId: unknown, cronId: unknown, action: unknown) => remoteBots.cronAction(hostId, cronId, action))
+    ipcMain.handle('save-remote-bot-text', (_e, hostId: unknown, name: unknown, file: unknown, text: unknown, revision: unknown) => remoteBots.saveText(hostId, name, file, text, revision))
+    ipcMain.handle('save-remote-bot-command', (_e, hostId: unknown, name: unknown, command: unknown, revision: unknown) => remoteBots.saveCommand(hostId, name, command, revision))
+    // MEMORY.md · SOUL.md · bot.json's command edited on the bot screen: the Control API's own checks
+    const botSave = async (save: () => Promise<unknown>): Promise<BotSaveResult> => {
+        try {
+            await save()
+            return { ok: true }
+        } catch (error) {
+            if (!(error instanceof ControlApiError)) return { ok: false, message: String(error) }
+            return { ok: false, message: error.message, ...(error.code === BOT_FILE_CHANGED_CODE ? { changed: true as const } : {}) }
+        }
+    }
+    ipcMain.handle('save-bot-text', (_e, name: unknown, file: unknown, text: unknown, revision: unknown) => botSave(() => controlApiService.saveBotText(name, file, { text, revision })))
+    ipcMain.handle('save-bot-command', (_e, name: unknown, command: unknown, revision: unknown) => botSave(() => controlApiService.saveBotCommand(name, { command, revision })))
+    ipcMain.handle('bot-details', (_e, name: unknown): { ok: true; details: BotDetails } | { ok: false; message: string } => {
+        try {
+            return { ok: true, details: controlApiService.botDetails(String(name)).details }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     ipcMain.handle('list-bots', () => {
         try {
             return controlApiService.listBots()
@@ -5539,6 +5586,7 @@ app.whenReady().then(async () => {
         }
     })
     void phone.start()
+    void botWebhooks.start()
 
     createWindow()
 
@@ -5596,6 +5644,7 @@ app.on('will-quit', () => {
     hostSessions.stop()
     hostCatalog.stop()
     cronService.stop()
+    botWebhooks.stop()
     void controlApiServer.stop()
     void phone?.server.stop()
     terminalMirror.disposeAll()

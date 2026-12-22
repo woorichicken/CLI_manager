@@ -70,10 +70,10 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 | # | Slice | Proves |
 |---|---|---|
 | 0 | This record, the relay in the backlog | — |
-| 1 ✓ | List copy: the host's `view=catalog`, the reader (`HostCatalog`), the file | T770: read, save (0600, masked), kept on failure, read back at start |
-| 2 ✓ | A host that does not answer: dimmed rows, the grey host mark, the band with Retry, input refused | T770: time words, when it counts as unreachable · T771: the Mini frozen (SIGSTOP, as asleep) → rows stay, «Can't reach Mini · as of …», Retry; resumed → cleared, same sessions |
-| 3 ✓ | List rows («OTHER MACS») for sessions the daemon cannot give | T771: a Mini session held by its app (its daemon switch off) is a list row, not a session here |
-| 4 ½ | The same mark on Board and Map (they draw the sidebar's host mark — T771 checks the Board card); the phone later (backlog) | — |
+| 1 ✓ | List copy: the host's `view=catalog`, the reader (`HostCatalog`), the file | T803: read, save (0600, masked), kept on failure, read back at start |
+| 2 ✓ | A host that does not answer: dimmed rows, the grey host mark, the band with Retry, input refused | T803: time words, when it counts as unreachable · T804: the Mini frozen (SIGSTOP, as asleep) → rows stay, «Can't reach Mini · as of …», Retry; resumed → cleared, same sessions |
+| 3 ✓ | List rows («OTHER MACS») for sessions the daemon cannot give | T804: a Mini session held by its app (its daemon switch off) is a list row, not a session here |
+| 4 ½ | The same mark on Board and Map (they draw the sidebar's host mark — T804 checks the Board card); the phone later (backlog) | — |
 
 ### Built (2026-12-22)
 
@@ -93,7 +93,7 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
   `since`, the floor rule), `HostCatalog` exchanges through `POST /v1/host-catalog` and keeps `store.json` (slice 1's
   per-host files are removed at start). A Mac known only through another shows under «OTHER MACS» with a note that
   this Mac does not reach it itself. Removing a Remote host forgets that Mac here; it comes back only if another Mac
-  still passes it on. Load before/after: T802 (in-process) and T771's opt-in window count.
+  still passes it on. Load before/after: T802 (in-process) and T804's opt-in window count.
 - Slice 5 review (2026-12-22, an independent reviewer; each case is a T800 test that failed before): the «refuse an
   unknown row at or below what this Mac knew of its owner» rule assumed every Mac held all of an owner's rows, which a
   removed-then-relearned host, a lost store at an address or a push-only Mac breaks. Now the owner keeps its live rows
@@ -111,9 +111,44 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 - Whether a memo belongs in the copy (left out: memos are the person's notes, and the copy sits on another Mac).
 - The phone: its list is this Mac's; another Mac's copy is not offered to it yet.
 
+## Slice 5 — copies merge by version and travel on (decided with the person 2026-12-22)
+
+The person, on the eli5 page for this record: «with three or more Macs, doesn't this grow too much?» Today each Mac
+asks every other Mac for its whole list every 10 s: N(N−1) reads a round, and each Mac must list the N−1 others as
+Remote hosts. The person's answer — «what about an upsert?» — is built as follows.
+
+1. **A row's key is (owner Mac, session id); its version is a number the owner gives it, not a clock.** Each Mac has
+   an id (random, kept in `userData/host-catalog/store.json`) and one counter that only goes up (kept by reserving
+   blocks of 1000, so a restart never goes back). The owner stamps a row with the counter when the row changes. A Mac
+   takes a received row only when its version is higher than the one it has. Only the owner writes its own rows; a row
+   about this Mac received from another Mac is ignored.
+2. **An ended session leaves a «gone» row (tombstone)** with the owner's next version. The owner drops its tombstones
+   after **7 days** and says up to which version it dropped them (`purgedUpTo`). Old rows cannot come back:
+   a Mac that knows an owner up to version P has every live row of that owner up to P, so a row it does not have with a
+   version ≤ P is refused; a Mac that comes back further behind than `purgedUpTo` reads that owner whole again and
+   drops what is not there.
+3. **Only what changed travels.** `POST /v1/host-catalog` carries the asking Mac's changes since its last push to that
+   Mac and `since` = the last counter it got from that Mac; the answer carries that Mac's changes since then. A Mac
+   whose counter went back (new store) is read whole.
+4. **A Mac passes on what it received.** Asking one Mac that answers brings every Mac it knows of — an off Mac's last
+   list included. One Remote host is enough to see all Macs (pushing in the same call also lets the asked Mac learn the
+   asker). «As of» is the owner's own clock when it last answered anyone (`answeredAt`), not the passing Mac's. Whether
+   a Mac this Mac does not list is still there is read from its pulse (its counter when it last answered) going up —
+   compared on this Mac's clock, so Macs' clocks never decide it: no rise in **60 s** shows «Can't reach». A Mac this Mac
+   lists keeps the direct verdict of slice 2 (its daemon and its API).
+5. **Ownership does not move** (decision 4 above): ending, renaming and relating stay with the Mac that holds the
+   session. A row received through another Mac is read only and says which Mac holds it.
+
+- A Mac is asked only while someone looks: its window shows, or another Mac asked it in the last 30 s.
+- A Mac on an older build (no `/v1/host-catalog`) is read whole as in slice 1 and its rows are not passed on.
+- A Mac nobody has heard from in **30 days** (by its own `answeredAt`) is forgotten with its rows.
+- The load is measured before and after with the same harness (`HOST_CATALOG_PERF=1`): ssh calls, requests and bytes a
+  round for 2, 3, 5 and 10 Macs; main time a round for 20, 100 and 500 sessions a Mac; sidebar renders and IPC; how long
+  until a stopped Mac is shown and cleared.
+
 ## Reversal
 
 - Wrong if the person wants another Mac's sessions usable (not only visible) while their Mac is off — that needs the
   session itself elsewhere (the relay, or a move between Macs — backlog «실행 중인 세션을 다른 맥으로 옮기기»).
-- Wrong if three or more Macs make ssh reads every 10 s too heavy — then one Mac collects for the others (the server
-  option above).
+- Wrong if three or more Macs make ssh reads every 10 s too heavy — slice 5 answers this without a server (changes
+  only, passed on); if it still is, one Mac collects for the others (the server option above).

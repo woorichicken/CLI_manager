@@ -3,8 +3,8 @@
  * edit here plus its row in the decision's table. A mark only labels; nothing here switches a feature off.
  */
 
-/** View ▾ rows that open an app tab (Board, Map — 12-02). */
-export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map'])
+/** View ▾ rows that open an app tab (Board, Map — 12-02 · Bots — 12-22). */
+export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map', 'bots'])
 
 /** The sidebar's own sections (Bots — 12-18, decision 0027): the mark sits on the section's heading. */
 export const PREVIEW_SIDEBAR_SECTIONS: ReadonlySet<string> = new Set(['bots'])
@@ -13,7 +13,7 @@ export const PREVIEW_SIDEBAR_SECTIONS: ReadonlySet<string> = new Set(['bots'])
 export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
 
 /** Settings list names (Remote hosts — 0018 · 0021, Plugins — 0016 · 0019). */
-export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins'])
+export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins', 'bots'])
 
 /** Settings rows (Settings › Terminal «Keep Sessions Across Restarts» — the terminal daemon, 0023, 12-06). */
 export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts', 'phoneMacOrder'])

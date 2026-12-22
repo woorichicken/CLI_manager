@@ -1,9 +1,10 @@
 import React, { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { EyeOff, FileText, FolderOpen, ListChecks, Power, Sunrise, Undo2 } from 'lucide-react'
+import { EyeOff, FileText, FolderOpen, ListChecks, Power, Settings2, Sunrise, Undo2 } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { tidiedWords } from '../../utils/bots'
+import { requestBotsPage } from '../../utils/botsPageRequest'
 import { useCloseOnOutside } from './ContextMenus'
 
 const ROW = 'w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-300'
@@ -34,7 +35,7 @@ interface SidebarBotMenuProps {
 
 /**
  * A bot row's right-click menu in the sidebar's Bots section (decision 0027): lines of what it holds, then Wake… (a
- * line of work), End session while it is awake, its home in Finder, its MEMORY.md, Undo of its last memory tidy-up, and
+ * line of work), Bot settings… (the Bots tab on it), End session while it is awake, its home in Finder, its MEMORY.md, Undo of its last memory tidy-up, and
  * Remove from Sidebar — the row only; its home folder and sessions are not touched. Talking to it is the row's press.
  */
 export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, otherSessions, onClose, onWake, onShowItems, onEndSession, onReload, onRemoveFromSidebar }: SidebarBotMenuProps): React.ReactElement {
@@ -114,6 +115,9 @@ export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, othe
             </button>
             <button type="button" className={ROW} data-sidebar-bot-wake onClick={() => { onWake(); onClose() }} title={`Give ${bot.name} one line of work`}>
                 <Sunrise size={12} className="text-gray-400 shrink-0" /> Wake…
+            </button>
+            <button type="button" className={ROW} data-sidebar-bot-settings onClick={() => { requestBotsPage({ name: bot.name }); onClose() }} title={`${bot.name}'s notes, items and Autocron jobs, in the Bots tab`}>
+                <Settings2 size={12} className="text-gray-400 shrink-0" /> Bot settings…
             </button>
             {sessionId && (
                 <button

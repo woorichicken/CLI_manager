@@ -15,6 +15,24 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+### Chat 이 터미널 대화가 아닌 백그라운드 `claude -p` 대화에 붙음 — `conversation_not_found` (2026-12-22 세션 143b6506 보고)
+
+- 관찰 — 앱 1.56.0. Codex 터미널 세션(143b6506)은 살아 있었는데, Chat 이 그 세션 안에서 돈 백그라운드 Opus 검토 실행(`claude -p --no-session-persistence`)의 대화 id `b6f0e8b8` 에 연결돼 `conversation_not_found` 가 났다. 그 id 는 세션이 남긴 `hunt/review-integration.json` 의 값과 같다. 원래 Codex 대화 `01a29b74` 로 다시 잇자 `clim current` 일치 · 12턴 조회가 됐다.
+- 근거 — 세션 보고(`~/Downloads/_batches/model-optimize-1222/reports/tl-model-optimize.md`, 같은 배치 `hunt/review-integration.json`). 연결이 바뀐 앱 내부 경로는 **미확인**이다. 앱 코드는 고치지 않았다.
+- 트리거 — 같은 증상이 한 번 더 보이거나, 한 터미널 세션 안에서 `claude -p` 를 자식으로 돌리는 흐름(검토·탐색 워커)이 늘 때. 방향: 대화 감지가 세션 루트 에이전트 말고 자식 `claude -p` 의 대화 파일·id 도 집는지 보고, `--no-session-persistence` 처럼 남지 않는 대화는 후보에서 뺀다.
+
+### 다른 맥 목록 교환 — 토큰을 가진 누구나 남의 맥 줄을 밀어 넣을 수 있다 (2026-12-22 결정 0030 조각 5 리뷰)
+
+- 관찰 — `POST /v1/host-catalog`(조각 5, `feat/host-catalog-upsert-1222`)는 Control API 토큰만 보고, 밀어 넣은 줄의 `owner` 가 보낸 맥인지 묻지 않는다(전달이 남의 줄을 넘기는 일이라 묶을 수 없다). 그 토큰을 가진 에이전트 세션이 가짜 맥·가짜 줄·큰 `pulse`·`purgedUpTo` 를 넣으면 모든 맥으로 퍼진다. 조각 5 에서 막은 것: 하루 넘게 앞선 시각은 거절 · 자기 id 를 앞질러 알려지면 그 맥이 새 id 로 갈아탐(`yourPulse`·`formerIds`) · 살아 있는 줄 상한 1000. 안 막은 것: 남의 `owner` 로 줄을 꾸미기, 남의 `purgedUpTo` 를 키워 그 맥 줄을 지우기. 16MB 본문 10만 줄의 가리기 시간은 안 쟀다.
+- 근거 — 독립 리뷰 6번(12-22). `src/main/hostCatalogStore.ts` `merge` · `src/main/ControlApiServer.ts` `HOST_CATALOG_ROUTE`.
+- 트리거 — 다른 사람의 맥이 이 교환에 들어올 때, 또는 에이전트 세션에 토큰을 넘기는 범위가 넓어질 때. 방향: 주인 맥이 자기 줄에 서명(맥마다 키 한 쌍, 공개키는 Remote hosts 항목·첫 교환에)하고 받는 쪽은 서명이 맞는 줄만 넘긴다. 가리기 시간은 T802 에 10만 줄 경우를 더해 먼저 잰다.
+
+### 다른 맥 목록 사본 — 호스트마다 10초에 ssh 두 번 (2026-12-22 결정 0030 작업 중 발견)
+
+- 관찰 — `feat/host-catalog-1222` 의 `HostCatalog` 가 `GET /v1/sessions?scope=all&view=catalog` 를, 0029 의 `ControlApiService.refreshHostMetadata` 가 `…&view=host-metadata` 를 각각 10초마다 같은 호스트에 `ssh -W` 로 보낸다. catalog 줄은 host-metadata 필드(이름·역할·태그)를 거의 다 담는다(AI 표시 셋만 없음). catalog 는 창이 보일 때만 묻지만, 이 맥 Control API 가 꺼져 있어도 묻는다(RemoteBots 는 안 묻는다).
+- 근거 — `src/main/HostCatalog.ts` `read` · `src/main/ControlApiService.ts` `refreshHostMetadata`(호출 `HostSessions.tick`).
+- 트리거 — 호스트가 셋 이상이 되거나, ssh 요청 수가 체감될 때(맥미니 부하·배터리). 방향: catalog 보기에 AI 표시 셋을 더해 한 요청으로 합치고, 0029 의 겹침(쓰는 중인 id 건너뛰기) 규칙을 그 읽기에 옮긴다.
+
 ### 맥이 전부 꺼져도 폰으로 보기 — Cloudflare 릴레이 (2026-12-21 사람 결정: 백로그)
 
 - 결정 — 결정 0030 「Every Mac shows every Mac's sessions」: 맥끼리 목록 사본을 나눠 갖는다. 별도 서버·릴레이는 두지 않는다. 오르카(stablyai/orca)는 tailnet 밖 폰을 위해 릴레이를 쓴다.
@@ -51,6 +69,7 @@ Any session may append to `## Open` without running a curation skill.
 ### 시험 몇 개가 june(macmini-june)에서만 실패한다 (2026-12-20 인계)
 
 - 관찰 — june 에서 T102·T296·T3·T400·T409·T58 이 실패하고 T234 는 간헐(위 T234 항목). 같은 판이 맥북에서는 통과했다. 1.55.0 은 `--skip-tests` 로 빌드했다.
+- 2026-12-22 — june 의 전역 pnpm 은 9.15 라 새 워크트리 `pnpm install --frozen-lockfile` 이 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`(patchedDependencies 해시)로 멈춘다. `npx -y pnpm@10.34.10 install --frozen-lockfile` 은 된다(CI 도 pnpm 10). 위 「pnpm 9」 차이의 한 근거.
 - 트리거 — 다음 릴리즈를 june 에서 시험까지 돌려 낼 때. 한 개씩 june·맥북에서 같은 판으로 돌려 환경 차이(화면 크기·폰트·셸 PATH·pnpm 9)인지 제품 결함인지부터 가른다.
 
 ### pnpm 심이 둘 겹치면 서로 exec 해 멈춘다 (2026-12-19 실측)
@@ -122,6 +141,7 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: PR 3 범위는 Mac 탭. 바깥 창구(폰)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
 - Trigger: 폰에서 봇 질문에 답하고 싶다는 요청.
 - 2026-12-20: Mac 사이드바에 봇 일감 목록이 생겼다(결정 0027 「A bot's items list」 — 수를 누르면 Needs you·빠른 답·Up next·Recently done, 다른 맥 봇도 그 맥에서 읽고 답함). 폰엔 아직 없다.
+- 2026-12-22 bots-screen-1222: Mac 에 봇 하나의 상세 화면(`app:bots` — MEMORY·SOUL·명령 편집, 그 봇의 Autocron, 다른 맥 봇 포함)이 생겼다(결정 0027 「A bot's detail is a tab」). 그 봇을 깨우는 웹훅 목록과 Settings › Bots(결정 0031)도 Mac 에만 있다. 폰엔 없다 — 폰이 봇 파일을 읽고 고치는 것은 결정 0009·0010 범위를 넓히는 일이라 먼저 컨펌.
 - Fix direction: 폰 목록에 Mac 사이드바처럼 Bots 묶음(봇 줄·그 세션·일감 수), 수를 누르면 Mac 과 같은 일감 목록(`src/shared/botItems.ts` `botItemSections` 그대로) — 답은 drive 기기만, 새 폰 경로(`POST /api/phone/checklist/answer`, 다른 맥 봇이면 main `RemoteBots.answer`) — 결정 0009 고침이 필요하니 먼저 컨펌.
 - Owner: 없음
 

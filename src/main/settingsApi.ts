@@ -7,7 +7,7 @@ import {
     type UserSettings
 } from '../shared/types'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
-import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotName, isBotsFolder } from '../shared/bots'
+import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotsFolder, isHiddenBotEntry } from '../shared/bots'
 
 export type SettingAccess = 'open' | 'locked' | 'read-only'
 
@@ -154,7 +154,7 @@ const hiddenBots: Check = (value) => {
     if (value.length > HIDDEN_BOTS_MAX) return bad(`must have at most ${HIDDEN_BOTS_MAX} entries`)
     const out: string[] = []
     for (const [index, entry] of value.entries()) {
-        if (!isBotName(entry)) return bad(`entry ${index}: must be a bot name (lowercase letters, digits and dashes, up to 32)`)
+        if (!isHiddenBotEntry(entry)) return bad(`entry ${index}: must be a bot name (lowercase letters, digits and dashes, up to 32), or <host id>/<bot name> for a bot on another Mac`)
         if (!out.includes(entry)) out.push(entry)
     }
     return good(out)
@@ -293,6 +293,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
 
 /** Settings that live outside UserSettings and already have their own route — the settings API points at them. */
 export const SETTINGS_ELSEWHERE = [
+    { name: 'botWebhooks', setting: 'Settings › Bots «Webhooks»', path: '/v1/webhooks', mcp: 'bot_webhooks' },
     { name: 'remoteHosts', setting: 'Settings › Remote hosts', path: '/v1/hosts', mcp: 'list_hosts · add_host · update_host · remove_host' },
     { name: 'sessionsFromOtherMacs', setting: 'Settings › Remote hosts «Sessions from other Macs»', path: '/v1/sessions-from-other-macs', mcp: 'sessions_from_other_macs' },
     { name: 'claudeAccountOnThisMac', setting: 'Settings › Agents «Claude account on this Mac»', path: '/v1/claude-account', mcp: 'claude_account_on_this_mac' }

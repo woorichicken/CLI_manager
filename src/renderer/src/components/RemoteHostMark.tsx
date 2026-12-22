@@ -16,6 +16,15 @@ interface RemoteHostMarkProps {
      * squeezes the session name. Connection colour stays; the host name lives in title and aria-label.
      */
     iconOnly?: boolean
+    /** The Mac's own name in place of its ssh alias (a bot's mark). */
+    label?: string
+    /** The connection when it is known from more than a session's terminal (remoteBotConnection). */
+    connection?: RemoteMarkConnection
+}
+
+export interface RemoteMarkConnection {
+    state: RemoteConnectionState
+    words: string
 }
 
 /** Colour and words per connection state. Never colour alone: the dot and the title say it too. */
@@ -32,12 +41,13 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; icon: string; dot
  * lists. Kept short — the alias without `user@` — and never truncated before the session name.
  * Its colour is the connection: teal connected, amber waiting to reconnect (대기), red never got through.
  */
-export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false }: RemoteHostMarkProps) {
-    const label = remoteHostLabel(host)
-    const state = useRemoteSessionState(sessionId)
+export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false, label: name, connection }: RemoteHostMarkProps) {
+    const label = name ?? remoteHostLabel(host)
+    const sessionState = useRemoteSessionState(sessionId)
     const reach = useUnreachableHostOf(host, sessionId)
     if (reach) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} />
-    const look = STATE_LOOK[state ?? 'connected']
+    const state = connection?.state ?? sessionState
+    const look = connection ? { ...STATE_LOOK[connection.state], words: connection.words } : STATE_LOOK[state ?? 'connected']
     const title = `Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
     if (iconOnly) {
         return (
