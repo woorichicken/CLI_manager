@@ -532,9 +532,15 @@ on that bot's live, AI-controlled `lead` in its home workspace. The server check
 and control pair on receipt, before typing and before each Enter attempt. A mismatch or overlapping run
 returns `409 cron_changed`. The server never opens a replacement session.
 
-The run is also refused if a person typed into the session after the server wrote the prompt: before each Enter
-the server checks the last input that reached the session through this app (its terminal, its Chat or the phone).
-It does not read the input box, so a slow or cut-off drawing does not matter. Three limits:
+The bot's program must also be in front of the terminal, by the same check a webhook wake uses. The process (its pid and
+start time) read right before the prompt is written must still be there before each Enter. Only the shell left, another
+program, the same agent started again, or a process list that cannot be read returns `409 cron_changed`. A session that
+runs on another machine cannot be checked, so **its conditional runs are always refused**, with nothing typed.
+
+The run is also refused if a person typed into the session while the server was about to write the prompt or after it
+did: right before the prompt and before each Enter the server checks the last input that reached the session through
+this app (its terminal, its Chat or the phone). After the prompt it does not read the input box, so a slow or cut-off
+drawing does not matter. Three limits:
 
 - Of what the terminal sends by itself, only focus changes and the pointer moving with no button held are left out.
   Clicks, drags, the wheel and replies to the agent's queries count as typing (a cursor position reply has the same

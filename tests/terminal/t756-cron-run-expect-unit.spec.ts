@@ -6,6 +6,7 @@ import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CronService } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
+import type { AgentProcess } from '../../src/main/CodexSessionLocator'
 import type { TerminalSession } from '../../src/shared/types'
 
 type TerminalInput = (event: unknown, id: string, data: string, restoring?: boolean) => void
@@ -13,17 +14,26 @@ type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
 let terminalInput: TerminalInput = () => {}
 const moduleWithLoad = Module as unknown as { _load: Loader }
 const realLoad = moduleWithLoad._load
+let readProcesses: () => Promise<AgentProcess[] | null> = async () => null
 moduleWithLoad._load = function (request, parent, isMain) {
     if (request === 'node-pty') return {}
     if (request === 'electron') {
         const on = (channel: string, listener: TerminalInput) => { if (channel === 'terminal-input') terminalInput = listener }
         return { ipcMain: { handle: () => {}, on }, BrowserWindow: { getAllWindows: () => [] } }
     }
-    return realLoad.call(this, request, parent, isMain)
+    const loaded = realLoad.call(this, request, parent, isMain)
+    return request === './CodexSessionLocator' ? { ...(loaded as object), readAgentProcesses: () => readProcesses() } : loaded
 }
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
 moduleWithLoad._load = realLoad
+
+const SHELL_PID = 100
+const AGENT_PID = 200
+const processes = (front: string, pid = AGENT_PID): AgentProcess[] => [
+    { pid: SHELL_PID, ppid: 1, pgid: SHELL_PID, tpgid: pid, startedAt: 1, command: 'zsh', argv: '-zsh' },
+    ...(pid === SHELL_PID ? [] : [{ pid, ppid: SHELL_PID, pgid: pid, tpgid: pid, startedAt: 2, command: front, argv: front }])
+]
 
 function fixture() {
     const root = test.info().outputPath('fake-bots')
@@ -79,7 +89,13 @@ function fixture() {
             writes.push([id, text])
             state.afterWrite()
         }
-        terminals['terminals'].set(id, { write } as never)
+        terminals['terminals'].set(id, { write, pid: SHELL_PID } as never)
+    }
+    const front = { rows: processes('claude') as AgentProcess[] | null, looks: 0, atLook: (_look: number) => {} }
+    readProcesses = async () => {
+        const rows = front.rows
+        front.atLook(++front.looks)
+        return rows
     }
     const asPerson = (send: () => void) => {
         byPerson = true
@@ -87,7 +103,7 @@ function fixture() {
         byPerson = false
     }
     const service = new ControlApiService({
-        store, bots: () => bots, hookStatus: () => null, remoteInputRefusal: () => state.remoteRefusal,
+        store, broadcast: () => {}, bots: () => bots, hookStatus: () => null, remoteInputRefusal: () => state.remoteRefusal,
         terminals,
         mirror: {
             attach: () => {}, hasExited: () => state.exited,
@@ -132,7 +148,8 @@ function fixture() {
     const run = async (body: Record<string, unknown> = { expect: observed }, cron = id) => route.handler(context({ cron }, body))
     const effects = () => ({ writes, opened, closed, notifications, runs: records.runs().filter(r => r.id !== last.id) })
     return {
-        crons, records, observed, id, last, prompt, session, state, health, run, effects, service, passedOn,
+        crons, records, observed, id, last, prompt, session, state, health, run, effects, service, passedOn, front,
+        goesRemote: () => { terminals['remotePtys'].set(session.id, 'another-mac') },
         types: (data = 'x', restoring?: boolean, sessionId = session.id) => asPerson(() => sendToApp({}, sessionId, data, restoring)),
         typesFromPhone: () => asPerson(() => { terminals.writeInput(session.id, 'x') }),
         rebind: () => { workspaces[0].sessions = [lead('keeper', 'replacement')] },
@@ -529,3 +546,91 @@ test('T756 tick still opens a missing bot session on time', async () => {
     expect(h.effects().opened).toEqual([h.observed.bot])
     expect(h.effects().runs).toEqual([expect.objectContaining({ trigger: 'scheduled', status: 'started', sessionId: 'new-session' })])
 })
+
+const notTheObservedProgram: Record<string, (h: Fixture) => void> = {
+    'only the shell left': h => { h.front.rows = processes('zsh', SHELL_PID) },
+    'another program': h => { h.front.rows = processes('vim', AGENT_PID + 1) },
+    'the same agent in another process': h => { h.front.rows = processes('claude', AGENT_PID + 1) },
+    'a session on another machine': h => h.goesRemote(),
+    'an unreadable process list': h => { h.front.rows = null }
+}
+const places = { 'before the text': 0, 'before the first Enter': 1, 'before the retry': 2 }
+
+function changeAfter(h: Fixture, written: number, change: () => void) {
+    h.state.boxDrawn = true
+    if (written === 0) change()
+    h.state.afterWrite = () => {
+        const count = h.effects().writes.length
+        h.state.draft = count <= 2 && written === 2 ? h.prompt : ''
+        if (count === written) change()
+    }
+}
+
+for (const [place, written] of Object.entries(places)) {
+    for (const [name, change] of Object.entries(notTheObservedProgram)) {
+        if (written === 0 && name === 'the same agent in another process') continue
+        test(`T756 ${name} ${place} refuses the run`, async () => {
+            const h = fixture()
+            changeAfter(h, written, () => change(h))
+            const result = await h.run().catch(error => error)
+            expect(result).toMatchObject(written === 0 ? changed : typedConflict)
+            if (written === 0) {
+                expect(result).not.toHaveProperty('details.typed', true)
+                expect(h.effects()).toEqual(noEffects)
+            } else expectTypedFailure(h, [h.prompt, '\r'].slice(0, written))
+        })
+    }
+
+    test(`T756 without expect, no program ${place} changes a scheduled or a manual run`, async () => {
+        await Promise.all(Object.values(notTheObservedProgram).flatMap(change => ['scheduled', 'manual'].map(async trigger => {
+            const h = fixture()
+            changeAfter(h, written, () => change(h))
+            if (trigger === 'manual') await h.run({}, 'job')
+            else {
+                await h.crons.tick()
+                h.advance()
+                await h.crons.tick()
+            }
+            const enters = written === 2 ? ['\r', '\r'] : ['\r']
+            expect(h.effects().writes).toEqual([h.prompt, ...enters].map(text => [h.session.id, text]))
+            expect(h.effects().runs).toEqual([expect.objectContaining({ status: 'started', trigger })])
+            expect(h.front.looks).toBe(0)
+        })))
+    })
+}
+
+test('T756 the agent restarted while the first look is read is not the one Enter goes to', async () => {
+    const h = fixture()
+    h.front.atLook = look => { if (look === 1) h.front.rows = processes('claude', AGENT_PID + 1) }
+    await expect(h.run()).rejects.toMatchObject(typedConflict)
+    expectTypedFailure(h, [h.prompt])
+})
+
+const duringTheLook: Record<string, (h: Fixture) => void> = {
+    'a person types': h => h.types(),
+    'the session is released': h => h.service.releaseSession(h.session.id)
+}
+const MICROTASKS_TO_THE_WRITE = 12
+
+for (const [name, event] of Object.entries(duringTheLook)) {
+    for (const [place, look] of [['text', 1], ['first Enter', 2]] as const) {
+        test(`T756 when ${name} as the check before the ${place} ends, nothing is written after it`, async () => {
+            for (let wait = 0; wait <= MICROTASKS_TO_THE_WRITE; wait++) {
+                const h = fixture()
+                let writtenAtEvent = -1
+                h.front.atLook = async current => {
+                    if (current !== look) return
+                    for (let i = 0; i < wait; i++) await Promise.resolve()
+                    writtenAtEvent = h.effects().writes.length
+                    event(h)
+                }
+                const result = await h.run().catch(error => error)
+                expect(writtenAtEvent).toBeGreaterThanOrEqual(look - 1)
+                expect(h.effects().writes).toHaveLength(writtenAtEvent)
+                if (writtenAtEvent < look) expect(result).toMatchObject(look === 1 ? changed : typedConflict)
+                if (wait === 0) expect(writtenAtEvent).toBe(look - 1)
+                if (wait === MICROTASKS_TO_THE_WRITE) expect(writtenAtEvent).toBe(look)
+            }
+        })
+    }
+}

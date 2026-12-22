@@ -119,7 +119,7 @@ export class CronChangedError extends Error {
     constructor(readonly typed = false) {
         super(typed
             ? 'The prompt was left in the input box and was not submitted. Clear it and check the job and session again.'
-            : 'The job, last run or controlled lead session changed.')
+            : 'The job, last run, controlled lead session or the program in front of it changed or could not be confirmed.')
     }
 }
 

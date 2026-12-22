@@ -1453,11 +1453,12 @@ export class ControlApiService {
         agent?: string
     ): Promise<boolean> {
         let written = false
-        let typedAt: number | undefined
+        let watchingFrom: number | undefined
+        let typed = false
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
             input.checkCronTarget?.()
-            if (input.checkCronTarget && typedAt !== undefined && this.deps.terminals.personTypedSince(sessionId, typedAt)) throw new CronChangedError()
+            if (input.checkCronTarget && watchingFrom !== undefined && this.deps.terminals.personTypedSince(sessionId, watchingFrom)) throw new CronChangedError()
             if (released()) {
                 this.requireSession(sessionId)
                 throw stoppedByRelease(written)
@@ -1506,9 +1507,11 @@ export class ControlApiService {
         }
         let target: string | null = null
         const checkBot = async (): Promise<void> => {
+            input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand)
             if (!current || (target && target !== current)) {
+                if (input.checkCronTarget) throw new CronChangedError()
                 throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
             }
             target = current
@@ -1517,6 +1520,7 @@ export class ControlApiService {
         }
         const finalCheck = { refuseDraft: input.refuseDraft && !input.force, stillWanted: input.stillWanted }
         const refreshBeforeWrite = async (): Promise<void> => {
+            watchingFrom = performance.now()
             if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
             if (input.requireForeground) await checkBot()
         }
@@ -1539,9 +1543,8 @@ export class ControlApiService {
                     await refreshBeforeWrite()
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
-                    const writingAt = performance.now()
                     write(this.encodeText(sessionId, text))
-                    typedAt = writingAt
+                    typed = true
                 }
                 const pressEnter = async (): Promise<void> => {
                     if (text.length === 0) await refreshBeforeWrite()
@@ -1556,7 +1559,7 @@ export class ControlApiService {
                     if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
                 }
             } catch (error) {
-                if (typedAt !== undefined && input.checkCronTarget &&
+                if (typed && input.checkCronTarget &&
                     (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
                     throw new CronChangedError(true)
                 }
@@ -2070,7 +2073,7 @@ export class ControlApiService {
             }
             checkCronTarget()
             const typedAt = Date.now()
-            const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, checkCronTarget })
+            const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, requireForeground: true, checkCronTarget })
             if (submitted) this.deps.noteApiInput?.(sessionId, prompt, { client: 'autocron' }, typedAt)
             return submitted
         })
