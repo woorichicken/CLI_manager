@@ -23,6 +23,7 @@ import { clearMemoHost, setMemoHost } from '../memoHosts'
 import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
+import { useStars, useWantedStar } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
@@ -105,6 +106,9 @@ const STOP_DRAFT_LOOKS = [400, 800, 1500]
 const SHOW_THREAD_WAIT_MS = 4_000
 /** How long a turn shown from elsewhere (Mine, a thread's reply) stays lit. */
 const FOUND_LIGHT_MS = 1_600
+
+/** A star's message is shown with what was said before it: mid-screen, or with this much above a long one. */
+const STAR_ROOM_ABOVE_PX = 12
 
 /** Within this many pixels of the end, new turns keep the view pinned to the bottom. */
 const STICK_PX = 80
@@ -222,12 +226,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [now, setNow] = useState(() => Date.now())
     const [picked, setPicked] = useState<number | null>(null)
     const [gallery, setGallery] = useState<{ images: GalleryImage[]; index: number } | null>(null)
-    const [remoteFileNotice, setRemoteFileNotice] = useState<string | null>(null)
+    const [chatNotice, setChatNotice] = useState<string | null>(null)
     useEffect(() => {
-        if (!remoteFileNotice) return
-        const timer = setTimeout(() => setRemoteFileNotice(null), 8000)
+        if (!chatNotice) return
+        const timer = setTimeout(() => setChatNotice(null), 8000)
         return () => clearTimeout(timer)
-    }, [remoteFileNotice])
+    }, [chatNotice])
     /** the reply the Fork dialog is open on, and where the keyboard was before it opened */
     const [forkTarget, setForkTarget] = useState<ForkTarget | null>(null)
     const [forkProgress, setForkProgress] = useState<ForkProgress | null>(null)
@@ -535,15 +539,15 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 const { path, line } = fileLineTarget(target)
                 if (remoteHost && transport.fetchRemoteFile) {
                     // the host's path: copied here first (decision 0026), then shown like a file of this Mac
-                    setRemoteFileNotice(`Copying ${path} from ${remoteHost}…`)
+                    setChatNotice(`Copying ${path} from ${remoteHost}…`)
                     void transport.fetchRemoteFile(sessionId, path).then((result) => {
                         if (result.status === 'ok') {
-                            setRemoteFileNotice(null)
+                            setChatNotice(null)
                             transport.openFile(sessionId, result.path, line ?? undefined, mode)
                         } else {
-                            setRemoteFileNotice(result.message)
+                            setChatNotice(result.message)
                         }
-                    }).catch(() => setRemoteFileNotice(`Could not copy ${path} from ${remoteHost}.`))
+                    }).catch(() => setChatNotice(`Could not copy ${path} from ${remoteHost}.`))
                     return
                 }
                 transport.openFile(sessionId, resolveChatPath(path, cwd, home), line ?? undefined, mode)
@@ -781,8 +785,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }
     /** a turn shown and lit a moment — after the next render, when it is one the view has to draw first */
     const revealAt = useRef<number | null>(null)
-    const revealTurn = (index: number): void => {
+    const revealsStar = useRef(false)
+    const revealTurn = (index: number, star = false): void => {
         revealAt.current = index
+        revealsStar.current = star
         setRevealTick((tick) => tick + 1)
     }
     const [revealTick, setRevealTick] = useState(0)
@@ -793,6 +799,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         if (!jumpTo(index)) return
         const turn = scroller.current?.querySelector<HTMLElement>(`[data-turn-index="${index}"]`)
         if (!turn) return
+        turn.toggleAttribute('data-star-found', revealsStar.current)
+        if (revealsStar.current && scroller.current) scroller.current.scrollTop -= Math.max(STAR_ROOM_ABOVE_PX, (scroller.current.clientHeight - turn.offsetHeight) / 2)
         turn.classList.remove('chat-turn-found')
         void turn.offsetWidth
         turn.classList.add('chat-turn-found')
@@ -837,6 +845,20 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         setLimit((current) => Math.max(current, Math.min(sourceSnapshot.totalTurns, wanted)))
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedThread, sourceSnapshot, sessionId, sidePanel, revealAsked])
+    const { marks: starMarks, press: pressStar } = useStars({ stars: transport.stars, sessionId, source: sourceSnapshot, shown: snapshot, onError: setChatNotice })
+    useWantedStar({
+        stars: panelLike ? undefined : transport.stars,
+        sessionId,
+        source: sourceSnapshot,
+        readTurns: (count) => setLimit((current) => Math.max(current, count)),
+        show: (sourceIndex) => {
+            const index = sourceSnapshot ? turns.indexOf(sourceSnapshot.turns[sourceIndex]) : -1
+            if (index < 0 || !turnShown(turns[index], index, { ...turnFilters, onlyMine: false })) return false
+            setOnlyMine(false)
+            revealTurn(index, true)
+            return true
+        }
+    })
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)
@@ -978,7 +1000,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1125,10 +1147,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 </div>
                 {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
-                {remoteFileNotice && (
+                {chatNotice && (
                     <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
-                        <span className="pt-0.5">{remoteFileNotice}</span>
-                        <button type="button" aria-label="Dismiss" title="Dismiss" className="shrink-0 px-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10" onClick={() => setRemoteFileNotice(null)}>×</button>
+                        <span className="pt-0.5">{chatNotice}</span>
+                        <button type="button" aria-label="Dismiss" title="Dismiss" className="shrink-0 px-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10" onClick={() => setChatNotice(null)}>×</button>
                     </div>
                 )}
                 {forkTarget && snapshot && (
@@ -1258,7 +1280,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function Turns({ snapshot, answerNumbers = null, foldWork, onFork, starMarks, onStar, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1305,6 +1327,8 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
                     answerNumber={answerNumbers?.get(turn)}
                     answerTotal={answerNumbers?.size}
                     fromOtherSession={fromOtherSession}
+                    starred={starMarks.has(turn)}
+                    onStar={onStar}
                 />
                 )
             })}

@@ -450,6 +450,12 @@ User Action (Renderer)
 - `mark-inbox-read(id)` · `mark-inbox-all-read`: 줄의 ✓ · 「Mark all read」. 세션을 열거나 보는 것으로는 읽지 않는다(1.22.0, 제보 b165acc4 — 그 전에는 `mark-inbox-sessions-read` 로 보이는 세션을 읽었다)
 - 코드: `src/main/InboxStore.ts`(저장·검사) · `ControlApiService.notifyInbox`(API) · `hooks/useInbox.ts` · `components/Inbox/`(종·목록·행 점). 계약은 [`control-api.md`](control-api.md) 「Inbox」
 
+#### Starred messages
+- `stars-list` → `StarredMessage[]`(최근에 단 순서 — 보관한 글은 빼고 앞부분 `preview` 만) · `stars-changed` (main → 모든 창): 바뀔 때마다 전체 목록
+- `stars-star(sessionId, { conversationId, turnIndex, turnTs, role })` · `stars-unstar(id)` · `stars-restore(id)`(이번 실행에서 뺀 것) → `{ ok } | { ok: false, message }`. main 이 그 턴을 다시 읽어 맞을 때만 단다. 같은 말에 다시 달면 그대로 `ok`
+- `stars-text(id)` → 보관한 글 · `stars-reach(id)` → `closed`·`no-record`·`no-folder`·`remote` · `stars-reopen(id)` → `{ ok, sessionId }`(이미 열린 세션이면 그 id)
+- 저장: `userData/starred-messages.json` `{ version: 1, stars }`(0600) — config.json 이 아니다. 근거 [`../decisions/0032`](../decisions/0032-starred-messages-keep-their-words.md)
+
 #### Checklists
 - `get-checklists` → `Checklist[]`(헤더 순서: 열린 것 마감 가까운 순 → 다 끝난 것 최근 순) · `checklists` (main → renderer): 바뀔 때마다 전체 목록
 - `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`

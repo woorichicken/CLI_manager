@@ -20,7 +20,8 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
+import type { StarTurnRef } from '../shared/stars'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
@@ -496,22 +497,44 @@ export class ConversationService {
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             this.dropIfIdle(sessionId, entry)
-            if (read === null) return { ...base, agent, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
-            // matched over the whole read: an entry whose turn is above the page must not take a later one
-            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns, agent) : read.turns
-            // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
-            const briefed = stripThreadBrief(marked)
-            const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
-            const all = botName ? stripBotPreamble(briefed, botName) : briefed
-            const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
+            if (read === null) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
+            const all = this.turnsAsShown(sessionId, info, agent, read.turns)
+            const turns = all.slice(-Math.max(1, Math.min(limit, CHAT_TURN_MAX)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
             const meta = Object.keys(screenMeta).length > 0 ? { ...(read.meta ?? { model: null, effort: null }), ...screenMeta } : read.meta
-            return { ...base, agent, turns, totalTurns: read.turns.length, truncated: read.truncated, meta }
+            return { ...base, agent, conversationId: info.cliSessionId, turns, totalTurns: read.turns.length, truncated: read.truncated, meta }
         } catch (error) {
             console.error('[conversation] read failed', sessionId, error)
             this.dropIfIdle(sessionId, entry)
             return { ...base, agent, unavailable: 'read-failed', turns: [], totalTurns: 0, truncated: false }
+        }
+    }
+
+    private turnsAsShown(sessionId: string, info: ConversationSessionInfo, agent: ChatAgent, turns: ConversationTurn[]): ConversationTurn[] {
+        // matched over the whole read: an entry whose turn is above the page must not take a later one
+        const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, turns, agent) : turns
+        // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
+        const briefed = stripThreadBrief(marked)
+        const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
+        return botName ? stripBotPreamble(briefed, botName) : briefed
+    }
+
+    /** The turn a star was pressed on, read again here: null when another one is at its place now. */
+    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; conversationId: string; turnIndex: number; turn: ConversationTurn } | null {
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (!info?.cliSessionId || agent === null || info.cliSessionId !== ref.conversationId) return null
+        const entry = this.entry(sessionId)
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (!read) return null
+            if (read.changed) this.bump(sessionId, entry)
+            const turn = this.turnsAsShown(sessionId, info, agent, read.turns)[ref.turnIndex]
+            if (!turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
+            return { agent, conversationId: info.cliSessionId, turnIndex: ref.turnIndex, turn }
+        } finally {
+            this.dropIfIdle(sessionId, entry)
         }
     }
 

@@ -630,11 +630,11 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
 - Owner: 없음
 
-### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
-- Discovered: 2026-12-01 fb-1201 트리아지.
-- Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
-- Why deferred: 새 저장·새 화면이 드는 기능 요청이라 모양을 사람이 정해야 한다.
-- Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
+### 폰에서 별표 보기·달기 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
+- Discovered: 2026-12-22. Mac 은 별표 하나로 끝났다(「메시지 태그」 — 사람 결정 12-22: 저장·할 일 구분 없음, [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md)).
+- Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목업은 별표 리뷰 페이지 8·9번 — 답·내 말의 별, 목록 ⋯ › Starred, 닫힌 세션은 보관한 글만(0009).
+- Why deferred: 사람이 「Mac 먼저, 폰은 다음 PR」로 정했다. 폰에 보관한 글을 주는 길이라 접근 규칙(0009·0010)을 같이 봐야 한다.
+- Trigger: Mac 별표가 머지된 뒤 바로 다음 PR.
 - Owner: 없음
 
 ### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)

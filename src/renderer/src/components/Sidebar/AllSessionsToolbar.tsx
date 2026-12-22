@@ -1,5 +1,5 @@
 import type React from 'react'
-import { MessagesSquare, Plus } from 'lucide-react'
+import { MessagesSquare, Plus, Star } from 'lucide-react'
 import { SidebarViewMenu, type SidebarView } from './SidebarViewMenu'
 
 export type AllSessionsLayout = 'list' | 'tree'
@@ -25,6 +25,8 @@ interface AllSessionsToolbarProps {
     newSessionOpen: boolean
     /** All sessions only: on, the Threads list replaces the sessions; the dropdown dims meanwhile. */
     threads?: ThreadsToggle
+    /** Both views: on, the starred messages replace the list. */
+    starred: { open: boolean; onToggle: () => void }
     /** The role/tag filter button (decision 0015), drawn after the Threads icon. All sessions only. */
     labelFilter?: React.ReactNode
 }
@@ -48,11 +50,12 @@ export function AllSessionsToolbar({
     onNewSession,
     newSessionOpen,
     threads,
+    starred,
     labelFilter
 }: AllSessionsToolbarProps) {
     return (
         <div className="flex items-center gap-1 px-1 pb-1.5" data-testid="all-sessions-toolbar" data-view={view}>
-            <SidebarViewMenu view={view} showTree={showTree} dimmed={threads?.open} onChoose={onChooseView} />
+            <SidebarViewMenu view={view} showTree={showTree} dimmed={threads?.open || starred.open} onChoose={onChooseView} />
             {threads && (
                 <button
                     data-testid="all-sessions-threads"
@@ -77,6 +80,20 @@ export function AllSessionsToolbar({
                     )}
                 </button>
             )}
+            <button
+                data-testid="sidebar-starred-toggle"
+                aria-pressed={starred.open}
+                aria-label="Starred messages"
+                onClick={starred.onToggle}
+                className={`shrink-0 flex items-center justify-center w-[26px] h-[22px] rounded border transition-colors ${
+                    starred.open
+                        ? 'border-blue-500/50 bg-blue-500/15 text-amber-400'
+                        : 'border-white/10 text-gray-400 hover:bg-white/5'
+                }`}
+                title={starred.open ? 'Back to the session list' : 'Starred messages'}
+            >
+                <Star size={13} fill={starred.open ? 'currentColor' : 'none'} />
+            </button>
             {labelFilter}
             <button
                 data-testid="all-sessions-new-session"

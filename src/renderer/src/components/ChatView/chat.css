@@ -482,6 +482,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-mine-toggle[aria-pressed="true"] { color: var(--chat-fg); border-color: var(--chat-dim); background: var(--chat-soft); }
 .chat-copy-answer button { color: var(--chat-faint); padding: 2px; border-radius: 4px; }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+.chat-copy-answer[data-starred] { opacity: 1; }
+.chat-copy-answer .chat-star[aria-pressed="true"], .chat-copy-answer .chat-star[aria-pressed="true"]:hover { color: #fbbf24; }
 /* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the answer foot's buttons show, each a 44px target, on
    one line. The copy button under the person's bubble keeps its size (#302 review) */
 .chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: -4px; }
@@ -722,4 +724,6 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .chat-scroll[data-only-mine] .chat-turn-user .chat-user-bubble:hover { outline: 1px solid var(--chat-dim); }
 /* a turn shown from elsewhere (Mine, a thread's reply), lit a moment */
 .chat-turn-found { animation: chat-turn-found 1.6s ease-out; border-radius: 10px; }
+.chat-turn-user[data-star-found].chat-turn-found { animation: none; }
+.chat-turn-user[data-star-found].chat-turn-found .chat-user-bubble { animation: chat-turn-found 1.6s ease-out; }
 @keyframes chat-turn-found { 0%, 40% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.85); } 100% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0); } }

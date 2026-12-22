@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
+import { StarWindow } from './components/StarWindow'
 import type { SessionWorkRole } from '../../shared/sessionLabels'
 import { Sidebar } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
@@ -2345,6 +2346,7 @@ function App() {
 
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={saveSessionLabels} />
+            <StarWindow />
             {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
             <PageSessionMenuHost
                 workspaces={workspaces}

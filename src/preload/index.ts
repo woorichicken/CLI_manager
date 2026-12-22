@@ -8,6 +8,7 @@ import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
+import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
@@ -624,6 +625,18 @@ const api = {
     sendQueuedChatNow: (sessionId: string, id: string): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send-queued-now', sessionId, id),
     interruptChat: (sessionId: string): Promise<InterruptResult> => ipcRenderer.invoke('chat-interrupt', sessionId),
     forkChat: (sessionId: string, request: ChatForkRequest): Promise<ChatForkResult> => ipcRenderer.invoke('chat-fork', sessionId, request),
+    listStars: (): Promise<StarredMessage[]> => ipcRenderer.invoke('stars-list'),
+    starMessage: (sessionId: string, turn: StarTurnRef): Promise<StarResult> => ipcRenderer.invoke('stars-star', sessionId, turn),
+    unstarMessage: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-unstar', id),
+    restoreStar: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-restore', id),
+    getStarText: (id: string): Promise<string | null> => ipcRenderer.invoke('stars-text', id),
+    getStarReach: (id: string): Promise<StarReach | null> => ipcRenderer.invoke('stars-reach', id),
+    reopenStar: (id: string): Promise<StarReopenResult> => ipcRenderer.invoke('stars-reopen', id),
+    onStarsChanged: (callback: (stars: StarredMessage[]) => void) => {
+        const listener = (_event: unknown, stars: StarredMessage[]) => callback(stars)
+        ipcRenderer.on('stars-changed', listener)
+        return () => ipcRenderer.removeListener('stars-changed', listener)
+    },
     getChatThreads: (sessionId: string): Promise<ChatThread[]> => ipcRenderer.invoke('chat-threads', sessionId),
     subscribeChatThreads: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-threads-subscribe', sessionId),
     unsubscribeChatThreads: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-threads-unsubscribe', sessionId),

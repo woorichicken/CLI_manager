@@ -57,6 +57,7 @@ know X".
 | [0029](0029-host-session-metadata.md) | The host app owns the name, role and tags of its own sessions | active |
 | [0030](0030-every-mac-shows-every-macs-sessions.md) | Every Mac keeps a copy of the other Macs' session lists (no server); a Mac it cannot reach is shown as of its last answer, read only; only the holding Mac ends, renames or relates | proposed |
 | [0031](0031-bot-webhooks.md) | An opt-in loopback listener delivers authenticated data to one chosen local bot per webhook | proposed |
+| [0032](0032-starred-messages-keep-their-words.md) | A star belongs to a conversation and keeps the message's words, masked, on this Mac only; a message that does not fit is never replaced by another | active |
 
 ## Template
 
