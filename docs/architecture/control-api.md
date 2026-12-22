@@ -538,6 +538,9 @@ start time) read right before the prompt is written must still be there before e
 program, the same agent started again, or a process list that cannot be read returns `409 cron_changed`. A session that
 runs on another machine cannot be checked, so **its conditional runs are always refused**, with nothing typed.
 
+A multiline prompt requires bracketed paste. If it is off at write time, the server returns `409 cron_changed`
+without sending any input.
+
 The run is also refused if a person types after the request arrives, even if they clear the input while the request
 waits in the bot or typing queue. Before the prompt and each Enter, the server checks the last input received through
 this app (its terminal, its Chat or the phone). After the prompt it does not read the input box, so a slow or cut-off

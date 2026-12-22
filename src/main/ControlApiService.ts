@@ -1542,7 +1542,7 @@ export class ControlApiService {
                     await refreshBeforeWrite()
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write(this.encodeText(sessionId, text))
+                    write(this.encodeText(sessionId, text, !!input.checkCronTarget))
                     typed = true
                 }
                 const pressEnter = async (): Promise<void> => {
@@ -3367,14 +3367,15 @@ export class ControlApiService {
         }
     }
 
-    private encodeText(sessionId: string, text: string): string {
+    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean): string {
         if (!/[\r\n]/.test(text)) return text
         // Multi-line text: a program that asked for bracketed paste receives it
-        // as one paste (Claude Code keeps it as a single prompt). Anything else
-        // gets carriage returns, which is what pressing Enter per line sends.
+        // as one paste (Claude Code keeps it as a single prompt). A carriage
+        // return would instead press Enter per line.
         if (this.deps.mirror.bracketedPaste(sessionId)) {
             return `\x1b[200~${text.replace(/\r\n?/g, '\n')}\x1b[201~`
         }
+        if (requireBracketedPaste) throw new CronChangedError()
         return text.replace(/\r?\n/g, '\r')
     }
 

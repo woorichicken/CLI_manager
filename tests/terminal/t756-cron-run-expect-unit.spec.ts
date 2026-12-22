@@ -355,6 +355,33 @@ test('T756 a controller replacement before an Enter retry stops the retry and re
     expect(h.session.aiControl?.client).toBe('replacement')
 })
 
+test('T756 multiline conditional prompts need bracketed paste at the write', async () => {
+    for (const newline of ['\n', '\r', '\r\n']) {
+        const h = fixture()
+        const updated = h.crons.update(h.id, { prompt: ['one', 'two'].join(newline) })
+        if (!updated.ok) throw new Error(updated.message)
+        h.front.atLook = () => { h.service['deps'].mirror.bracketedPaste = () => false }
+        await expect(h.run({ expect: { ...h.observed, updatedAt: updated.cron.updatedAt } })).rejects.toMatchObject(changed)
+        expect(h.effects()).toEqual(noEffects)
+    }
+})
+
+test('T756 without bracketed paste a single line still works and ordinary multiline wakes keep CR', async () => {
+    const h = fixture()
+    h.service['deps'].mirror.bracketedPaste = () => false
+    expect(await h.run()).toMatchObject({ run: { status: 'started' } })
+    const prompt = 'one\ntwo'
+    h.crons.update(h.id, { prompt })
+    expect(await h.run({})).toMatchObject({ run: { status: 'started' } })
+    await h.crons.tick()
+    h.advance()
+    await h.crons.tick()
+    expect(h.effects().runs).toContainEqual(expect.objectContaining({ trigger: 'scheduled', status: 'started' }))
+    expect(await h.webhook(prompt)).toMatchObject({ status: 'typed', promptSent: true })
+    const expected = [h.prompt, ...Array(3).fill('one\rtwo')].flatMap(text => [text, '\r'])
+    expect(h.effects().writes.map(([, text]) => text)).toEqual(expected)
+})
+
 const claudePrompt = 'line one\nline two\nline three'
 const codexPrompt = 'write alpha\n'.repeat(180).trim()
 const codexFold = (text: string) => `[Pasted Content ${[...text].length} chars]`
