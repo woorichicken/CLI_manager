@@ -1080,6 +1080,83 @@ for (const { way, go, later } of messages) {
     })
 }
 
+const waitsInNewTerminal = { status: 'queued', notice: expect.stringContaining('replaced by a new one') }
+/** FIRST is on its way when SECOND is sent and the shell is replaced: `look`, while the screen is read again; `lane`, while it waits its turn. */
+async function overtaken(c: Chatting, during: 'look' | 'lane') {
+    let second: unknown
+    const interrupt = async () => {
+        second = await c.chat.send(SESSION, 'SECOND')
+        await replaceShell(c)
+    }
+    let first: Promise<unknown>
+    if (during === 'look') {
+        const flush = c.a.mirror.flush.bind(c.a.mirror)
+        let looks = 0
+        c.a.mirror.flush = async (id: string) => {
+            if (++looks === 2) await interrupt()
+            return flush(id)
+        }
+        first = c.chat.send(SESSION, 'FIRST')
+    } else {
+        let done = (): void => {}
+        const earlier = c.chat['inLane'](SESSION, () => new Promise<void>((resolve) => { done = resolve }))
+        first = c.chat.send(SESSION, 'FIRST')
+        await expect.poll(() => c.chat['entry'](SESSION).sending).toBe(true)
+        await interrupt()
+        done()
+        await earlier
+    }
+    expect.soft(await first).toMatchObject(waitsInNewTerminal)
+    expect(second).toEqual({ status: 'queued' })
+    expect(c.host.typed()).toEqual([])
+}
+const words = (rows: { text: string }[] | undefined) => rows?.map((row) => row.text)
+
+for (const during of ['look', 'lane'] as const) {
+    test(`T805 a message kept from a replaced shell goes before the one sent after it (${during})`, async () => {
+        const c = await chatting('viewer')
+        await overtaken(c, during)
+        const shown = await c.chat.getConversation(SESSION)
+        expect.soft(words(shown.queued)).toEqual(['FIRST', 'SECOND'])
+        expect.soft(shown.queueHeld).toMatchObject({ reason: 'no_input_line' })
+        for (let i = 0; i < 3; i++) await c.poll()
+        expect(c.sent()).toEqual(['FIRST', 'SECOND'])
+    })
+
+    test(`T805 messages kept from two replaced shells go in the order they were sent (${during})`, async () => {
+        const c = await chatting('viewer')
+        await overtaken(c, during)
+        let again = async (): Promise<void> => {
+            again = async () => {}
+            const was = c.a.pty()!.gen!
+            c.host.start(SESSION)
+            void c.a.client.reattach(c.a.pty())
+            // a second loss this soon is connected again with Enter
+            await expect.poll(() => c.a.tm.awaitsNewShell(SESSION)).toBe(true)
+            c.a.enter()
+            await anotherThan(was, c.a)
+        }
+        c.state.atFront = () => again()
+        await c.poll()
+        expect.soft(words((await c.chat.getConversation(SESSION)).queued)).toEqual(['FIRST', 'SECOND'])
+        expect(c.host.typed()).toEqual([])
+        for (let i = 0; i < 3; i++) await c.poll()
+        expect(c.sent()).toEqual(['FIRST', 'SECOND'])
+    })
+
+    test(`T805 messages whose agent did not come back are listed as not sent in the order they were sent, also after a Retry (${during})`, async () => {
+        const c = await chatting('viewer')
+        await overtaken(c, during)
+        c.chat['deps'].agentProcess = async () => null
+        await c.poll()
+        expect.soft(words(await c.unsent())).toEqual(['FIRST', 'SECOND'])
+        const first = (await c.unsent()).find((row) => row.text === 'FIRST')!
+        expect(await c.chat.sendQueuedNow(SESSION, first.id)).toMatchObject({ status: 'rejected', reason: 'no_agent' })
+        expect(words(await c.unsent())).toEqual(['FIRST', 'SECOND'])
+        expect(c.host.typed()).toEqual([])
+    })
+}
+
 for (const agent of ['claude', 'opencode']) for (const sent of ['by itself', 'with Send now'] as const) {
     if (agent === 'claude' && sent === 'by itself') continue
     test(`T805 a waiting message is not typed ${sent} into a new shell before ${agent} shows its input there`, async () => {

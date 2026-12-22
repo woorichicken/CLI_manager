@@ -132,6 +132,7 @@ const NO_INPUT_LINE = {
     message: "The agent's input line is not on screen, so the message cannot be typed safely. Open the Terminal to see what it shows; your message stays here."
 } as const satisfies ChatSendResult
 const TERMINAL_REPLACED = "This session's terminal was replaced by a new one, so nothing more was typed. Look at it again."
+const WAITS_IN_NEW_TERMINAL = "This session's terminal was replaced by a new one. The message waits for the agent there."
 const NO_AGENT: ChatSendResult = {
     status: 'rejected',
     reason: 'no_agent',
@@ -798,6 +799,7 @@ export class ConversationService {
 
         const entry = this.entry(sessionId)
         const pty = this.deps.attachedPty?.(sessionId)
+        const id = `q${++queueSequence}`
         await this.refreshScreen(sessionId, entry, true)
         let blocked = this.blockedReason(sessionId, entry)
         if (blocked?.status === 'rejected' && blocked.reason === 'input_busy' && options.clearDraft !== undefined) {
@@ -835,9 +837,9 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return REVOKED
         }
-        const queue = (): ChatSendResult => {
-            entry.queue.push({
-                id: `q${++queueSequence}`,
+        const queue = (place: 'push' | 'unshift' = 'push'): void => {
+            entry.queue[place]({
+                id,
                 text,
                 process: process === true ? null : process,
                 conversation: info.cliSessionId ?? null,
@@ -846,16 +848,24 @@ export class ConversationService {
             })
             this.bump(sessionId, entry)
             this.ensureTimer()
-            return { status: 'queued' }
+        }
+        // what waits now was sent while this one was on its way: this one goes back in front of it
+        const waitForNewTerminal = (): ChatSendResult => {
+            queue('unshift')
+            this.holdQueue(sessionId, entry, NO_INPUT_LINE)
+            return { status: 'queued', notice: WAITS_IN_NEW_TERMINAL }
         }
         // working, others waiting, or another message still being typed: it waits its turn,
         // so two sends never type into the terminal at once
-        if (entry.working || entry.queue.length > 0 || entry.sending) return queue()
+        if (entry.working || entry.queue.length > 0 || entry.sending) {
+            queue()
+            return { status: 'queued' }
+        }
         entry.sending = true
         return this.inLane(sessionId, async () => {
             try {
                 if (sender && !sender.allowed()) return REVOKED
-                if (this.replaced(sessionId)) return queue()
+                if (this.replaced(sessionId)) return waitForNewTerminal()
                 // a draft moved between the terminal and the Chat while this waited for the lane: look again
                 await this.refreshScreen(sessionId, entry, true)
                 const now = this.blockedReason(sessionId, entry)
@@ -868,7 +878,7 @@ export class ConversationService {
                     this.bump(sessionId, entry)
                     return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
                 }
-                return this.keptByReplaced(sessionId, error) ? queue() : rejection(error)
+                return this.keptByReplaced(sessionId, error) ? waitForNewTerminal() : rejection(error)
             } finally {
                 entry.sending = false
                 this.dropIfIdle(sessionId, entry)
