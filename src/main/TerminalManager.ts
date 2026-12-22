@@ -982,6 +982,12 @@ export class TerminalManager {
         return this.terminals.has(id)
     }
 
+    showsLiveScreen(id: string): boolean {
+        const ptyProcess = this.terminals.get(id)
+        if (!ptyProcess || this.hostLost.has(id)) return false
+        return (ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).attached
+    }
+
     /** The terminal host took this session's shell down: Enter in it starts a new shell under its history. */
     awaitsNewShell(id: string): boolean {
         return this.hostLost.has(id) || (this.remoteFailed.has(id) && !this.terminals.has(id))

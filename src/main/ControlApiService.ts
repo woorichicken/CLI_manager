@@ -2184,9 +2184,10 @@ export class ControlApiService {
             current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
             current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
             this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
-            this.deps.hasOtherApiInput?.(sessionId, caller)
+            this.deps.hasOtherApiInput?.(sessionId, caller) ||
+            this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
         ) {
-            throw new ControlApiError(409, 'unsafe_close', 'Only idle work opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
+            throw new ControlApiError(409, 'unsafe_close', 'Only idle work on a host that answers, opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
         }
         this.closeSession(sessionId)
         return { ok: true }

@@ -336,6 +336,10 @@ export class DaemonPty {
         return this.client.connected
     }
 
+    get attached(): boolean {
+        return this.client.isAttached(this)
+    }
+
     resize(cols: number, rows: number): void {
         this.requestedSize = { cols, rows }
         this.resendsLeft = 1
@@ -774,6 +778,11 @@ export class PtyDaemonClient {
             if (!this.send({ t: 'kill', id, gen })) return
             this.unsentKills.delete(id)
         }
+    }
+
+    /** @internal */
+    isAttached(p: DaemonPty): boolean {
+        return this.connected && this.ptys.get(p.id) === p && !p.reattaching
     }
 
     /** @internal */

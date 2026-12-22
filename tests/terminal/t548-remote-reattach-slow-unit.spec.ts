@@ -5,6 +5,8 @@ import os from 'os'
 import path from 'path'
 import { Duplex } from 'stream'
 import { PtyDaemonClient, PtyDaemonSilentError, ptyDaemonPaths, type DaemonPty, type DaemonPtyExit, type PtyDaemonTransport } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { commandTransport } from '../../src/main/ptyDaemon/remoteTransport'
 import { APP_ROOT } from './helpers'
 
@@ -93,11 +95,18 @@ async function until(read: () => string, text: string, ms = 10_000): Promise<voi
  */
 class Gate {
     armed = false
+    /** The host cannot be reached: a new pipe fails to open. */
+    down = false
     private helloSeen = false
     private held: Buffer[] = []
     private outer: Duplex | null = null
 
     wrap(inner: Duplex): Duplex {
+        if (this.down) {
+            inner.on('error', () => undefined)
+            inner.destroy()
+            throw new Error('no route to host')
+        }
         const outer = new Duplex({
             read() {},
             write(chunk, _encoding, callback) {
@@ -310,7 +319,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
     })
 
     /** The app side: TerminalManager (Electron and node-pty stubbed) with the real mirror, its remote route over the bridge. */
-    function macApp(userData: string, route: { on: boolean } = { on: true }): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; out: () => string; created: () => number } {
+    function macApp(userData: string, route: { on: boolean } = { on: true }, gate = new Gate(), pipes: Duplex[] = []): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; out: () => string; created: () => number } {
         const tm = new TerminalManager()
         const mirror = new TerminalMirror(tm)
         let out = ''
@@ -330,7 +339,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         const home = tempDir('home')
         tm.setRemoteDaemons({
             route: () => (route.on ? { target: 'macmini-company', meta: { name: '기획', from: 'MacBook' } } : null),
-            client: () => remoteMac(userData, home, new Gate())
+            client: () => remoteMac(userData, home, gate, pipes)
         })
         return { tm, mirror, out: () => out, created: () => created }
     }
@@ -362,6 +371,59 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         expect(mirror.hasExited('r1')).toBe(false)
         expect((await host.list())?.filter((t) => t.id === 'r1').map((t) => t.pid), 'the same shell, not a second one').toEqual([shell])
         tm.killTerminal('r1')
+    })
+
+    test('work on a host that dropped is not closed from its last screen, and no close waits for the host to come back', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const gate = new Gate()
+        const pipes: Duplex[] = []
+        const { tm, mirror } = macApp(userData, { on: true }, gate, pipes)
+        const remotes = new RemoteSessions({ dir: tempDir('remote') })
+        tm.onRemoteConnection = (id, connected) => remotes.noteDaemonConnection(id, connected)
+        const remote = { host: 'macmini-company', via: 'daemon' }
+        const data: Record<string, unknown> = {
+            workspaces: [{
+                id: 'w', name: 'w', path: os.tmpdir(),
+                sessions: [{ id: 'lead', remote }, { id: 'work', role: 'work', remote, aiControl: { client: 'lead', since: 1 } }]
+            }]
+        }
+        const service = new ControlApiService({
+            store: { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } },
+            terminals: tm, mirror, hookStatus: () => null, broadcast() {}, relations: { recordOpened() {}, forget() {} },
+            remoteInputRefusal: (id: string) => remotes.inputRefusal(id, true)
+        } as unknown as ControlApiDeps)
+        for (const id of ['lead', 'work']) await (tm as any).attachView(id, os.tmpdir(), 90, 24)
+        service['recordOpened']('lead', 'work', 'lead')
+        const state = (): string | undefined => {
+            try { return service.getSession('work').state } catch { return undefined }
+        }
+        const close = (): unknown => {
+            try { return service.closeOwnedWork('work', 'lead') } catch (error) { return error }
+        }
+        const running = async (): Promise<number[]> => ((await host.list()) ?? []).filter((t) => t.id === 'work' && !t.exited).map((t) => t.pid)
+        const connection = (): boolean => ((tm as any).terminals.get('lead') as DaemonPty).writable
+        await expect.poll(state, { timeout: 15_000 }).toBe('idle')
+        const shell = await running()
+        expect(shell).toHaveLength(1)
+
+        gate.down = true
+        pipes[0].destroy()
+        await expect.poll(connection).toBe(false)
+        expect.soft(state(), 'its last screen still reads idle').toBe('idle')
+        expect.soft(close(), 'the host cannot be reached').toMatchObject({ status: 409, code: 'unsafe_close' })
+
+        gate.arm()
+        gate.down = false
+        await expect.poll(connection, { timeout: 20_000 }).toBe(true)
+        expect.soft(close(), 'connected, but its screen has not come yet').toMatchObject({ status: 409, code: 'unsafe_close' })
+        gate.release()
+        await sleep(2_000)
+        expect(await running(), 'the same shell runs on').toEqual(shell)
+
+        await expect.poll(close, { timeout: 15_000 }).toEqual({ ok: true })
+        await expect.poll(running, { timeout: 10_000 }).toEqual([])
+        tm.killTerminal('lead')
     })
 
     test('the session\'s route is gone when it is checked: no shell is started on this Mac, on the check or on Enter', async () => {

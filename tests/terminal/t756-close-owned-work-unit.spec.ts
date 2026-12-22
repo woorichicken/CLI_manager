@@ -16,13 +16,14 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { absent: '', exited: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
+    const live = { absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
     let onFlush = () => {}
     const service = new ControlApiService({
         store,
         terminals: {
             events: new EventEmitter(),
             hasTerminal: (id: string) => id !== live.absent,
+            showsLiveScreen: (id: string) => id !== live.behind,
             writeInput: () => true,
             killTerminal: (id: string) => killed.push(id)
         },
@@ -39,6 +40,7 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         },
         hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
         hasOtherApiInput: () => live.otherInput,
+        remoteInputRefusal: (id: string) => id === live.refused ? 'The connection to the host dropped.' : null,
         relations: { recordOpened() {}, forget() {} },
         broadcast() {}
     } as unknown as ControlApiDeps)
@@ -69,7 +71,7 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         for (const caller of ['', id, 'other', 'missing']) await refused(caller)
         await refused('lead', 'missing')
         for (const patch of [
-            { absent: 'lead' }, { exited: 'lead' }, { absent: id }, { exited: id },
+            { absent: 'lead' }, { exited: 'lead' }, { absent: id }, { exited: id }, { behind: id }, { refused: id },
             { busy: true }, { question: true }, { hookQuestion: true }, { guardOnly: true }, { otherInput: true }
         ]) {
             const saved = { ...live }
