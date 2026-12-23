@@ -174,7 +174,7 @@ Mac that signs in shows ssh's words and points there.
 
 A group is a full mesh, and that has a price the group makes easy to run into: at ten Macs a round is 90 requests, 180 ssh
 and 77 KB (0030, measured), where nine Macs listing one hub cost 9, 18 and 8 KB. Up to ten Macs is measured; **an eleventh is
-refused** until more is. The tries run at most four at a time.
+refused** until more is. Other names of a Mac are tried one at a time.
 
 ## Slices
 
