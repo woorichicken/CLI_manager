@@ -255,7 +255,7 @@ export interface ConversationServiceDeps {
      * the session owes it (ControlApiService decides, in its typing lane); `otherwise` is typed instead when it does not.
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -1660,7 +1660,7 @@ export class ConversationService {
      * message that does not go is never typed again). Typed but not submitted is `left`: the line is in the box for
      * the person, and typing it again would put it there twice.
      */
-    async deliverNotice(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt> {
+    async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
         const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
         if (!this.deps.session(sessionId)) return { status: 'gone' }
@@ -1681,7 +1681,7 @@ export class ConversationService {
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
                     if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code

@@ -1697,7 +1697,7 @@ finishedSessions = new FinishedSessions({
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
     onTyped: (parent, text, children, at) => {
         const only = children.length === 1 ? children[0] : undefined
         apiInputs.note(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)

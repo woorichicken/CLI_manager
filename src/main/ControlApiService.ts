@@ -474,6 +474,8 @@ export interface SendInputInput {
     botPreamble?: boolean
     /** Internal (bot sessions): typed instead of `text` when no preamble goes — a thread's first message with its brief. */
     otherwise?: string
+    /** Internal (finished sessions, decision 0037): the app's own line, so nobody stepped into the work (closeOwnedWork). */
+    appLine?: boolean
 }
 
 export interface WaitInput {
@@ -1516,10 +1518,10 @@ export class ControlApiService {
         return { output, submitted }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            { text, submit: true, pty: options.pty, appLine: options.appLine, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1649,7 +1651,7 @@ export class ControlApiService {
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
             }
             written = true
-            this.noteWorkInput(sessionId, input.caller)
+            if (!input.appLine) this.noteWorkInput(sessionId, input.caller)
         }
         let target: string | null = null
         const checkBot = async (): Promise<void> => {
