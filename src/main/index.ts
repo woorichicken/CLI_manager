@@ -27,8 +27,8 @@ import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
-import { setRemoteHostNames } from '../shared/remoteSession'
-import { groupDir, signInControlPath, writePrivate } from './group/groupFiles'
+import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
+import { groupDir, signInControlPath, signInHostKeys, writePrivate } from './group/groupFiles'
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
@@ -1402,7 +1402,7 @@ function machineMark(): string {
         return ''
     }
 }
-const signInSsh = { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir, controlPath: signInControlPath(remoteSshControlDir) }
+const signInSsh = { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir, controlPath: signInControlPath(remoteSshControlDir), options: signInHostKeys(groupDir(), path.join(os.homedir(), '.ssh', 'known_hosts')) }
 const macGroup: MacGroup = new MacGroup({
     store,
     version: app.getVersion(),
@@ -1422,7 +1422,7 @@ const macGroup: MacGroup = new MacGroup({
     apiOn: () => controlApiServer.state().running,
     machine: machineMark,
     macs: () => groupMacs(),
-    ask: (host) => askOverSsh(host.target, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    ask: (host) => askOverSsh(host.target, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
     // a test writes only into a home of its own
     say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
     closeDoor: (destination) => addMac.closeConnection(destination),
@@ -3436,9 +3436,9 @@ app.whenReady().then(async () => {
         fromMainWindow(event)
         if (typeof macId === 'string') macGroup.stopWaiting(macId)
     })
-    ipcMain.handle('mac-add-start', (event, address: unknown) => {
+    ipcMain.handle('mac-add-start', (event, address: unknown, newKey: unknown) => {
         fromMainWindow(event)
-        return addMac.start(typeof address === 'string' ? address : '')
+        return addMac.start(typeof address === 'string' ? address : '', newKey === true)
     })
     ipcMain.handle('mac-add-sign-in', (event, cols: unknown, rows: unknown) => {
         fromMainWindow(event)
@@ -3974,7 +3974,7 @@ app.whenReady().then(async () => {
         if (!(error instanceof ControlApiError)) throw error
         const remote = sessionById(sessionId)?.remote
         if (!remote?.hostOwned) return { error: error.message }
-        const label = hostSessionsHosts(remoteHostStore.list()).find(h => h.target === remote.host)?.name ?? remote.host
+        const label = hostSessionsHosts(remoteHostStore.list()).find(h => h.target === remote.host)?.name ?? remoteHostLabel(remote.host)
         switch (error.code) {
             case 'ssh_failed': return { error: `Could not reach ${label}. Check the SSH connection.` }
             case 'remote_timeout': return { error: `${label} did not respond in time. Check the session there before retrying.` }

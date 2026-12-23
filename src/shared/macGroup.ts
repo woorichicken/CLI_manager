@@ -419,7 +419,7 @@ export type GroupAddStep =
     | { step: 'done' }
     | { step: 'confirm'; plan: GroupAddPlan }
     /** `again`: looking once more may help. `remoteLogin`: it may be off there. */
-    | { step: 'error'; message: string; again?: boolean; remoteLogin?: boolean }
+    | { step: 'error'; message: string; again?: boolean; remoteLogin?: boolean; /** The host key is another one, and the person may take the new one. */ newKey?: boolean }
 
 export type GroupChip = { tone: 'ok' | 'wait' | 'off' | 'warn'; text: string }
 

@@ -24,6 +24,16 @@ export const sshControlPath = (destination: string, controlDir: string): string 
 /** The connection a person signed in for, by hand: only for looking at a new Mac and telling it. */
 export const signInControlPath = (controlDir: string): string => path.join(controlDir, 'in-%C')
 
+/**
+ * Which host key ssh takes while a Mac is being added: one the person says yes to goes into the app's own file, theirs is
+ * only read. Every call about that Mac needs these, also one that opens a connection of its own.
+ */
+export const signInHostKeys = (dir: string, knownHosts: string): string[] => [
+    '-o', `UserKnownHostsFile="${path.join(dir, 'known_hosts.signin')}" "${knownHosts}"`,
+    '-o', 'HostKeyAlgorithms=ssh-ed25519',
+    '-o', 'UpdateHostKeys=no'
+]
+
 /** Written beside and renamed: another Mac may be reading it over ssh. */
 export function writePrivate(file: string, text: string, mode = 0o600): void {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })

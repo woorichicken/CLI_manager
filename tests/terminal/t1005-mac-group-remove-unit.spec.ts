@@ -10,7 +10,7 @@ import { GroupNet } from './fixtures/group-net'
 import { GroupSshNet } from './fixtures/group-ssh-net'
 import { GroupLogins } from '../../src/main/group/GroupLogins'
 import { RemoteHostStore } from '../../src/main/RemoteHostStore'
-import { sshRun } from './fixtures/ssh-box'
+import { ownLogin, sshRun } from './fixtures/ssh-box'
 
 /** T1005 — decision 0035 slice 3: a Mac taken out has no way in and no connection left; the person's own stay. */
 
@@ -138,6 +138,28 @@ test.describe('T1005 taking a Mac out, over real ssh', () => {
         // it can be taken in again
         expect(await net.macs.get('Book')!.group.confirm([], net.newMac('Studio'))).toEqual({ ok: true })
         expect(net.macs.get('Book')!.group.members()).toContain(studioId)
+    })
+
+    test('a Mac that only the sign-in reaches is told over it, and its side is clean', async () => {
+        test.setTimeout(60_000)
+        await net.add('Book', '# mine\n')
+        const studio = await net.add('Studio', '# studio\n')
+        studio.behind = true
+        ownLogin(net.macs.get('Book')!.box, studio.box)
+        const before = fs.readFileSync(studio.box.keysFile)
+        const made = net.newMac('Studio')
+        const { group } = net.macs.get('Book')!
+        expect(await group.confirm([], { ...made, card: { ...made.card, port: 1 } })).toEqual({ ok: true })
+        await net.round(3)
+        expect(studio.group.group).not.toBeNull()
+        expect(ours('Studio')).toBe(1)
+        expect(net.macs.get('Book')!.closed).toEqual([])
+        expect(group.remove(net.id('Studio'))).toEqual({ ok: true })
+        await net.round(4)
+        expect(studio.group.group).toBeNull()
+        expect(fs.readFileSync(studio.box.keysFile).equals(before)).toBe(true)
+        expect(net.view('Book').leaving).toEqual([])
+        expect(net.macs.get('Book')!.closed).toEqual(['Studio'])
     })
 
     test('taken out and in again while another member is off: that one lets it in with its new key when it is on', async () => {

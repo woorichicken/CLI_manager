@@ -5,7 +5,7 @@ import { aliasMac, isGroupHost, isPort, readGroupInfo, GROUP_PROBLEM_TEXT, liveR
 import { remoteHostDestination } from '../../shared/remoteHosts'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
 import type { Door, GroupAnswer, NewMac } from './MacGroup'
-import { privateFolder, signInControlPath } from './groupFiles'
+import { privateFolder, signInControlPath, signInHostKeys } from './groupFiles'
 import { NothingSaid } from './groupOverSsh'
 import { keyFingerprint } from './selfReach'
 
@@ -60,8 +60,6 @@ interface Going {
     shown: string
 }
 
-const quoted = (file: string): string => `"${file}"`
-
 /**
  * Adding a Mac that is not registered here (decision 0035 slice 2): sign in once if no key lets this Mac in — ssh itself
  * asks, in a terminal; what is typed goes to ssh and is kept nowhere — then look, and change nothing before the person
@@ -71,6 +69,8 @@ export class AddMac {
     private going: Going | null = null
     /** Bumped by every start and cancel: an answer of an older one is dropped. */
     private run = 0
+    /** The machine whose host key was another one at the last start. */
+    private changed: string | null = null
 
     constructor(private readonly deps: AddMacDeps) {}
 
@@ -81,18 +81,18 @@ export class AddMac {
             '-o', 'ControlMaster=auto',
             '-o', `ControlPath=${signInControlPath(this.deps.controlDir)}`,
             '-o', `ControlPersist=${KEEP_SECONDS}`,
-            // a new host key is written to the first file; the person's own is only read
-            '-o', `UserKnownHostsFile=${quoted(path.join(this.deps.dir, 'known_hosts.signin'))} ${quoted(this.deps.knownHosts)}`,
+            ...signInHostKeys(this.deps.dir, this.deps.knownHosts),
             '-o', 'StrictHostKeyChecking=ask',
-            '-o', 'HostKeyAlgorithms=ssh-ed25519',
-            '-o', 'UpdateHostKeys=no',
             '-o', 'ForwardAgent=no'
         ]
     }
 
-    async start(address: string): Promise<GroupAddStep> {
+    /** `newKey`: the person takes the host key that machine shows now, in place of the one they said yes to here before. */
+    async start(address: string, newKey = false): Promise<GroupAddStep> {
         this.cancel()
         const run = this.run
+        const changed = this.changed
+        this.changed = null
         const destination = remoteHostDestination(address)
         if (!destination || aliasMac(address.trim())) return { step: 'error', message: 'Use an address like you@studio.local, or a name from your ssh config.' }
         try {
@@ -103,6 +103,8 @@ export class AddMac {
         fs.mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
         const { seen, knownAs } = await this.resolved(destination)
         const door: Door = { destination, address: address.trim(), seen }
+        // only the app's own file, and only after it was said
+        if (newKey && changed === knownAs) await this.forgetHostKey(knownAs)
         const tried = await this.try(destination)
         if (run !== this.run) return { step: 'error', message: 'Cancelled.' }
         if (tried.ok) {
@@ -110,7 +112,11 @@ export class AddMac {
             return this.look()
         }
         if (/REMOTE HOST IDENTIFICATION HAS CHANGED/.test(tried.stderr)) {
-            return { step: 'error', message: `Another machine answers at ${address.trim()} than the one you signed in to before: its ssh key is a different one. Nothing was done.` }
+            const now = /SHA256:[A-Za-z0-9+/]{43}/.exec(tried.stderr)?.[0] ?? 'not shown'
+            const said = `${address.trim()} shows another ssh host key than before: ${now}. Either that Mac was set up anew, or another machine answers there. Nothing was done.`
+            if (!/Offending .* key in .*known_hosts\.signin:\d+/.test(tried.stderr)) return { step: 'error', message: `${said} The key of before is in your own known hosts file, which CLI Manager does not change: if that Mac was set up anew, run ssh-keygen -R '${knownAs.replace(/[^\w.:[\]-]/g, '')}' and press Continue.` }
+            this.changed = knownAs
+            return { step: 'error', message: `${said} If it was set up anew, compare the key with the one shown on that Mac (Settings › Remote hosts › My Macs).`, newKey: true }
         }
         if (!/Permission denied|Host key verification failed|Too many authentication failures/i.test(tried.stderr)) {
             const why = maskSshLine(lastStderrLine(tried.stderr)) || 'No answer.'
@@ -118,6 +124,16 @@ export class AddMac {
         }
         this.going = { door, knownAs, ownLogin: false, pty: null, added: null, shown: '' }
         return { step: 'signin' }
+    }
+
+    private forgetHostKey(knownAs: string): Promise<void> {
+        const file = path.join(this.deps.dir, 'known_hosts.signin')
+        return new Promise((resolve) => {
+            execFile('/usr/bin/ssh-keygen', ['-R', knownAs, '-f', file], { timeout: CONNECT_SECONDS * 1_000 }, () => {
+                fs.rmSync(`${file}.old`, { force: true })
+                resolve()
+            })
+        })
     }
 
     /** What the person typed as ssh reads it: an alias of their config means nothing on another Mac. */

@@ -88,13 +88,13 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
             setBusy(false)
         }
     }
-    const start = (): void => {
+    const start = (newKey = false): void => {
         if (busy || !address.trim()) return
         setSignedIn(null)
         // the terminal of the try before goes first: a new one may ask only once main is ready for it
         setStep(null)
         setAttempt((n) => n + 1)
-        void go(() => window.api.startAddMac(address))
+        void go(() => window.api.startAddMac(address, newKey))
     }
     const cancel = (): void => {
         void window.api.cancelAddMac()
@@ -161,6 +161,7 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
                             </>
                         )}
                         {step?.step === 'error' && <p className="text-xs text-amber-300" role="alert" data-testid="add-mac-error">{step.message}</p>}
+                        {step?.step === 'error' && step.newKey && <button type="button" disabled={busy} onClick={() => start(true)} className="px-2 py-1 rounded text-[11px] bg-white/10 hover:bg-white/15 text-gray-200" data-testid="add-mac-new-key">It is my Mac: use the new key</button>}
                         {(!step || signing || (step.step === 'error' && step.remoteLogin)) && (
                             <p className="text-[11px] text-gray-500">
                                 The address{signing ? ' and the same fingerprint are' : ' is'} shown on that Mac: Settings › Remote hosts › My Macs. No «Remote Login»? Turn it on there: System Settings › General › Sharing.

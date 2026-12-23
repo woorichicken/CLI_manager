@@ -20,6 +20,8 @@ export interface OverSshOptions {
     timeoutMs?: number
     /** Another connection than the one the rest of the app uses (`signInControlPath`). */
     controlPath?: string
+    /** More of ssh's options (`signInHostKeys`). */
+    options?: string[]
 }
 
 /**
@@ -100,6 +102,7 @@ function runOverSsh(destination: string, command: string, input: Buffer, options
             '-o', 'ControlMaster=auto',
             '-o', `ControlPath=${options.controlPath ?? sshControlPath(destination, options.controlDir)}`,
             '-o', `ControlPersist=${CONTROL_PERSIST_SECONDS}`,
+            ...(options.options ?? []),
             destination,
             command
         ], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })

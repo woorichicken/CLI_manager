@@ -102,6 +102,8 @@ interface Leaving {
     destination: string | null
     /** The app's login to it, kept until it was told. */
     card: GroupCard | null
+    /** It never answered under that login: the connection the person signed in for is the way that is known to work. */
+    door: KeptDoor | null
     /** The group without it, as it is told. */
     group: GroupData
     told: boolean
@@ -113,7 +115,7 @@ function readLeaving(value: unknown): Leaving | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const group = readGroupData(raw.group)
     if (!group || typeof raw.name !== 'string') return null
-    return { name: groupMacName(raw.name), destination: typeof raw.destination === 'string' ? raw.destination : null, card: readGroupCard(raw.card), group, told: raw.told === true, done: raw.done === true }
+    return { name: groupMacName(raw.name), destination: typeof raw.destination === 'string' ? raw.destination : null, card: readGroupCard(raw.card), door: readDoor(raw.door), group, told: raw.told === true, done: raw.done === true }
 }
 
 /** Where a new Mac was signed in to. The connection is kept a few minutes; with a key of the person's own it opens again. */
@@ -394,8 +396,15 @@ export class MacGroup {
         const rest = (made: (other: string) => { from: string; to: string }): string[] => liveRows(group).map((entry) => entry.id)
             .filter((other) => other !== macId && !appLogin(group, made(other).from, made(other).to) && !missing.some((login) => login.from === made(other).from && login.to === made(other).to))
         const hasLogin = { to: rest((to) => ({ from: macId, to })), from: rest((from) => ({ from, to: macId })), ...(row.hasLogin?.own ? { own: row.hasLogin.own } : {}) }
-        const next = { ...row, version: Math.min(row.version + 1, GROUP_VERSION_MAX), at: this.now(), by: this.deps.me().id, hasLogin }
-        this.setGroup(groupOf(group.id, mergeRows(group.rows, [next]), group.cards), this.deps.me().id)
+        const changed = (entry: GroupRow, login: GroupRow['hasLogin']): GroupRow => ({ ...entry, version: Math.min(entry.version + 1, GROUP_VERSION_MAX), at: this.now(), by: this.deps.me().id, hasLogin: login })
+        // the other one's row may still name the direction as one of its own
+        const others = liveRows(group).flatMap((entry) => {
+            const login = entry.id !== macId ? entry.hasLogin : undefined
+            if (!login) return []
+            const [to, from] = [login.to.filter((id) => !missing.some((gap) => gap.from === entry.id && gap.to === id)), login.from.filter((id) => !missing.some((gap) => gap.to === entry.id && gap.from === id))]
+            return to.length + from.length < login.to.length + login.from.length ? [changed(entry, { ...login, to, from })] : []
+        })
+        this.setGroup(groupOf(group.id, mergeRows(group.rows, [changed(row, hasLogin), ...others]), group.cards), this.deps.me().id)
         void this.look()
         return { ok: true }
     }
@@ -466,7 +475,7 @@ export class MacGroup {
             ...this.kept.leaving,
             [macId]: {
                 name: mac?.name ?? row.name, destination: mac?.host.target ?? this.kept.doors[macId]?.destination ?? null,
-                card: appLogin(group, me, macId) ? group.cards?.[macId] ?? null : null, group: next, told: false, done: false
+                card: appLogin(group, me, macId) ? group.cards?.[macId] ?? null : null, door: this.kept.doors[macId] ?? null, group: next, told: false, done: false
             }
         }
         // nobody is left to share with: this Mac is in no group again
@@ -478,6 +487,7 @@ export class MacGroup {
 
     /** The person does not wait for a Mac that will not come back. */
     stopWaiting(macId: string): void {
+        this.closeLeavingDoor(this.kept.leaving[macId])
         delete this.kept.leaving[macId]
         this.save()
         void this.applyLogins()
@@ -498,7 +508,8 @@ export class MacGroup {
             await this.applying
             const stillOut = (): boolean => this.kept.leaving[id] === left
             if (!stillOut()) return
-            const host: HostSessionsHost = { target: left.destination, hostId: `left-${id}`, name: left.name }
+            if (left.door && !left.door.own && this.now() - left.door.at >= DOOR_MS) this.closeLeavingDoor(left)
+            const host: HostSessionsHost = left.door ? { target: left.door.destination, hostId: `door-${id}`, name: left.name } : { target: left.destination, hostId: `left-${id}`, name: left.name }
             try {
                 if (left.told) left.done = await this.saysItIsOut(host, id, left)
                 else {
@@ -509,11 +520,24 @@ export class MacGroup {
                 if (stillOut()) this.save()
             } catch (error) {
                 console.warn(`[group] could not tell ${left.name} that it was taken out:`, error instanceof Error ? error.message : error)
+                // the connection is gone: the app's own login is what is left to try
+                if (left.door) {
+                    this.closeLeavingDoor(left)
+                    this.leavingTried.delete(id)
                 // it may be on another network by now: its other names
-                if (left.card && stillOut() && (await this.deps.logins?.find(this.kept.group, id, this.leavingCards()))) this.leavingTried.delete(id)
+                } else if (left.card && stillOut() && (await this.deps.logins?.find(this.kept.group, id, this.leavingCards()))) {
+                    this.leavingTried.delete(id)
+                    void this.applyLogins()
+                }
             }
         }))
         for (const view of this.leavingViews()) if (view.itself === 'done' && !view.waiting.length) this.stopWaiting(view.id)
+    }
+
+    private closeLeavingDoor(left: Leaving | undefined): void {
+        if (!left?.door) return
+        if (!left.door.own) this.deps.closeDoor?.(left.door.destination)
+        left.door = null
     }
 
     private async saysItIsOut(host: HostSessionsHost, id: string, left: Leaving): Promise<boolean> {
@@ -522,7 +546,7 @@ export class MacGroup {
             return said?.mac.id === id && !(said.group?.id === left.group.id && liveRows(said.group).some((row) => row.id === id))
         } catch (error) {
             // the login the app made there is gone: that was its part
-            return !!left.card && /Permission denied|not in the group/.test(error instanceof Error ? error.message : '')
+            return !left.door && !!left.card && /Permission denied|not in the group/.test(error instanceof Error ? error.message : '')
         }
     }
 
@@ -647,7 +671,8 @@ export class MacGroup {
             const heard = macs.some((mac) => mac.id === id && mac.reachable) && this.kept.seen[id]?.info.group?.id === this.kept.group?.id
             if (members.has(id) && !heard) continue
             const { [id]: door, ...rest } = this.kept.doors
-            if (!door.own) this.deps.closeDoor?.(door.destination)
+            // a Mac that was taken out is told over it first
+            if (!door.own && !this.kept.leaving[id]?.door) this.deps.closeDoor?.(door.destination)
             this.kept.doors = rest
             this.save()
         }
@@ -670,7 +695,7 @@ export class MacGroup {
         const { logins } = this.deps
         for (let i = 0; i < lost.length; i += FIND_AT_ONCE) {
             const found = await Promise.all(lost.slice(i, i + FIND_AT_ONCE).map((row) => logins.find(group, row.id, this.leavingCards())))
-            if (found.includes(true)) this.deps.onChange()
+            if (found.includes(true)) await this.applyLogins()
         }
     }
 
@@ -765,7 +790,7 @@ export class MacGroup {
 
     /** The app is closing: no connection made with a password outlives it. */
     closeDoors(): void {
-        for (const door of Object.values(this.kept.doors)) if (!door.own && door.at) this.deps.closeDoor?.(door.destination)
+        for (const door of [...Object.values(this.kept.doors), ...Object.values(this.kept.leaving).flatMap((left) => (left.door ? [left.door] : []))]) if (!door.own && door.at) this.deps.closeDoor?.(door.destination)
     }
 
     private candidates(): GroupCandidate[] {
@@ -824,7 +849,7 @@ export class MacGroup {
                 setting: others.some((other) => (appLogin(group, row.id, other.id) && !reaches(row.id, other.id)) || (appLogin(group, other.id, row.id) && !reaches(other.id, row.id))),
                 signIn: this.kept.doors[row.id]?.address ?? null,
                 problems: this.kept.seen[row.id]?.info.mac.problems ?? [],
-                sameNetwork: appLogin(group, me.id, row.id) && !!group.cards?.[row.id] && !group.cards[row.id].hosts.some((host) => host.endsWith('.ts.net'))
+                sameNetwork: appLogin(group, me.id, row.id) && !!group.cards?.[row.id]?.hostKey && !group.cards[row.id].hosts.some((host) => host.endsWith('.ts.net'))
             }
         })
     }

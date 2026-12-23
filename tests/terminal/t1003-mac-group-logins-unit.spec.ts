@@ -5,11 +5,13 @@ import os from 'os'
 import path from 'path'
 import { aliasMac, appLogin, groupAlias, GROUP_VERSION_MAX, groupMacWords, heardCards, readGroupCard, readGroupData, readGroupTold, type GroupCard, type GroupData, type GroupMacView } from '../../src/shared/macGroup'
 import { KeysFileError, setOurLines, withOurs, withoutOurs } from '../../src/main/group/authorizedKeys'
-import { ensureGroupKey, gateLine, groupSshArgs, sshControlPath, writeSshConfig } from '../../src/main/group/groupFiles'
+import { ensureGroupKey, gateLine, groupSshArgs, signInHostKeys, sshControlPath, writeSshConfig } from '../../src/main/group/groupFiles'
 import { AddMac, type AddMacDeps } from '../../src/main/group/AddMac'
 import { DOOR_MS, TELL_AGAIN_MS } from '../../src/main/group/MacGroup'
 import { remoteHostLabel, setRemoteHostNames } from '../../src/shared/remoteSession'
 import { GroupSshNet } from './fixtures/group-ssh-net'
+import { openOverSsh } from '../../src/main/group/groupOverSsh'
+import { keyFingerprint } from '../../src/main/group/selfReach'
 import { closeBoxes, keygen, ownLogin, sshBox, sshRun, type SshBox } from './fixtures/ssh-box'
 
 /** T1003 — decision 0035 slice 2: a new Mac gets its logins. Real ssh and one throwaway sshd per Mac on loopback; no Electron. */
@@ -216,6 +218,16 @@ test.describe('T1003 a new Mac, over real ssh', () => {
         expect([ours('June').length, ours('Office').length, ours('Book').length]).toEqual([1, 0, 0])
         expect(net.view('Book').macs!.map((mac) => mac.missing)).toEqual([[], []])
         expect(book.group.makeLogins(net.id('Office'))).toMatchObject({ ok: false })
+        // a login of the person's that went since, and that a row still names: asked for on the other Mac's row
+        const officeHosts = net.macs.get('Office')!.hosts
+        const row = book.group.group!.rows.find((entry) => entry.name === 'Office')!
+        expect(row.hasLogin!.to).toContain(net.id('Book'))
+        officeHosts.remove(officeHosts.list().find((host) => host.name === 'Book')!.id)
+        await net.round(past)
+        expect(net.macs.get('June')!.group.makeLogins(net.id('Book'))).toEqual({ ok: true })
+        await net.round(past)
+        expect(app('Office', 'Book')).toEqual({ code: 0, text: 'in' })
+        expect(app('Office', 'June')).toEqual({ code: 0, text: 'in' })
     })
 
     test('no other member can put its key in a Mac\'s place', async () => {
@@ -372,6 +384,33 @@ test.describe('T1003 signing in to a new Mac', () => {
         later.closeConnection('studio')
         await expect.poll(check).not.toBe(0)
 
+        // said yes to before, and signed in with a key of theirs: a call with a connection of its own knows the host key too
+        fs.writeFileSync(studio.keysFile, way, { mode: 0o600 })
+        const options = { sshBinary: book.ssh, controlDir: book.controlDir }
+        await expect(openOverSsh('studio', options)).rejects.toThrow('Host key verification failed')
+        expect(await openOverSsh('studio', { ...options, options: signInHostKeys(book.groupDir, deps.knownHosts) })).toBe(false)
+
+        // set up anew: both keys are told apart, and the new one is taken only when the person says so
+        await studio.restart(true)
+        const mine = fs.readFileSync(deps.knownHosts, 'utf8')
+        const anew = new AddMac(deps)
+        const told = await anew.start('studio')
+        expect(told).toMatchObject({ step: 'error', newKey: true, message: expect.stringContaining('another ssh host key than before: SHA256:') })
+        expect((told as { message: string }).message).toContain(keyFingerprint(studio.hostKey()))
+        expect(await anew.start('studio')).toMatchObject({ step: 'error', newKey: true })
+        expect(await anew.start('studio', true)).toEqual({ step: 'signin' })
+        // not asked for: the same words again do nothing by themselves
+        fs.writeFileSync(signedKeys, `[127.0.0.1]:${studio.port} ${hostKey}\n`)
+        expect(await anew.start('studio', true)).toMatchObject({ step: 'error', newKey: true })
+        // the old key in the person's own file is theirs to take out
+        fs.writeFileSync(signedKeys, '')
+        fs.appendFileSync(deps.knownHosts, `[127.0.0.1]:${studio.port} ${hostKey}\n`)
+        const own = await anew.start('studio')
+        expect(own).toMatchObject({ step: 'error', message: expect.stringContaining('your own known hosts file') })
+        expect(own).not.toHaveProperty('newKey')
+        expect(await anew.start('studio', true)).toMatchObject({ step: 'error' })
+        expect(fs.readFileSync(deps.knownHosts, 'utf8')).toBe(`${mine}[127.0.0.1]:${studio.port} ${hostKey}\n`)
+
         // the folder those connections are in is this user's own, or nothing is done
         fs.symlinkSync(book.home, path.join(book.root, 'planted'))
         expect(await new AddMac({ ...deps, controlDir: path.join(book.root, 'planted') }).start('studio')).toMatchObject({ step: 'error', message: expect.stringContaining('own folder') })
@@ -440,6 +479,12 @@ test.describe('T1003 the files', () => {
         expect(setOurLines(real, [line('mac-1'), line('mac-2')])).toBe(true)
         expect(execFileSync('/bin/ls', ['-le', real], { encoding: 'utf8' })).toContain('everyone deny')
         expect(execFileSync('/usr/bin/xattr', ['-p', 'user.note', real], { encoding: 'utf8' })).toBe('mine\n')
+        // an ACL that forbids putting another file in its place: left as it is, and no copy stays behind
+        execFileSync('/bin/chmod', ['+a', 'everyone deny delete', real])
+        const kept = fs.readFileSync(real)
+        expect(() => setOurLines(real, [line('mac-1')])).toThrow(KeysFileError)
+        expect(fs.readFileSync(real).equals(kept)).toBe(true)
+        execFileSync('/bin/chmod', ['-N', real])
         expect(() => setOurLines(file, ['ssh-ed25519 AAAA anyone'])).toThrow(KeysFileError)
         expect(fs.readdirSync(dir).filter((name) => name.includes('climanager'))).toEqual([])
     })
