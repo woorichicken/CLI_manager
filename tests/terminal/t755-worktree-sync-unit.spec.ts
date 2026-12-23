@@ -72,6 +72,7 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
                 return { canceled: false, filePaths: ['/picked'] }
             }
         },
+        endedSessions: { finishWhere: () => {} },
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },
@@ -268,6 +269,7 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
             }
         },
         existsSync, realpathSync, mkdirSync, path, uuidv4: () => 'imported',
+        endedSessions: { finishWhere: () => {} },
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },

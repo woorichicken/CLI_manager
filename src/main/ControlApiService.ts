@@ -13,6 +13,9 @@ import {
     type RemoteHostInputError
 } from '../shared/remoteHosts'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
+import type { ClosedMemos } from './ClosedMemos'
+import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
+import { isMemoPages, memoPagesIn, putMemoPages, sameMemo } from '../shared/hostMemo'
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
@@ -180,6 +183,19 @@ export class ControlApiError extends Error {
         readonly details?: Record<string, unknown>
     ) {
         super(message)
+    }
+}
+
+/** A person writes the memo; whether an AI may is on hold (the person, 2026-10-27). Only this app passes a memo on. */
+function memoNotWritable(): ControlApiError {
+    return new ControlApiError(403, 'memo_not_writable', "The Control API does not write memos. Only the app on another Mac saves the memo of a session it shows.")
+}
+
+function isMemoRoute(path: string): boolean {
+    try {
+        return /^\/v1\/sessions\/[^/]+\/memo\/?$/i.test(decodeURIComponent(path.split('?')[0]))
+    } catch {
+        return true
     }
 }
 
@@ -660,8 +676,11 @@ export interface ControlApiDeps {
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
+    /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
+    holdsWorkspace?: (workspaceId: string) => boolean
+    onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
-    closedMemos?: { pagesOf(sessionId: string): string[] | null; remove(sessionId: string): boolean }
+    closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
@@ -1347,10 +1366,10 @@ export class ControlApiService {
             ...(input.bot && input.botPreamble ? { botPreamble: true } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
-        const keptMemo = input.fixedId ? this.deps.closedMemos?.pagesOf(input.fixedId) : null
+        const keptMemo = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
         if (keptMemo) {
-            session.memo = keptMemo[0]
-            if (keptMemo.length > 1) session.memoPages = keptMemo.slice(1)
+            putMemoPages(session, keptMemo.pages)
+            if (keptMemo.base) session.hostMemo = { base: keptMemo.base, ...(sameMemo(keptMemo.base, keptMemo.pages) ? {} : { unsent: true }) }
         }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
@@ -2112,6 +2131,22 @@ export class ControlApiService {
     private readonly metadataReads = new Map<string, Set<string>>()
     private readonly metadataWrites = new Map<string, Promise<ApiSession>>()
     private readonly hostAiSeen = new Map<string, number>()
+    private readonly memos = new HostMemos({
+        workspaces: () => this.workspaces(),
+        save: (workspaces) => this.deps.store.set('workspaces', workspaces),
+        changed: (workspaceId, session, memoWritten) => this.emit({ type: 'updated', workspaceId, sessionId: session.id, session, ...(memoWritten ? { memoWritten } : {}) }),
+        send: async (target, sessionId, memo) => {
+            const host = this.metadataHost(target)
+            if (!host) throw new ControlApiError(409, 'host_unavailable', 'The host is not enabled.')
+            const body = Buffer.from(JSON.stringify(memo))
+            if (body.length > MEMO_SEND_MAX_BYTES) return { status: 413, body: Buffer.alloc(0) }
+            return this.forwardToHost(host.hostId, {
+                method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/memo', body,
+                contentType: 'application/json', client: 'host-sessions', ownMemo: true
+            })
+        },
+        sending: (target, sessionId) => void this.metadataReads.get(target)?.add(sessionId)
+    })
     private checkedStoredHostMarks = false
 
     private metadataHost(target: string): HostSessionsHost | undefined {
@@ -2121,7 +2156,7 @@ export class ControlApiService {
     async refreshHostMetadata(target: string): Promise<void> {
         const host = this.metadataHost(target)
         if (!host || this.metadataReads.has(target)) return
-        const skip = new Set(this.metadataWrites.keys())
+        const skip = new Set([...this.metadataWrites.keys(), ...this.memos.sendingIds()])
         this.metadataReads.set(target, skip)
         try {
             const response = await this.forwardToHost(host.hostId, {
@@ -2129,7 +2164,10 @@ export class ControlApiService {
             })
             if (response.status !== 200 || this.metadataHost(target)?.hostId !== host.hostId) return
             const rows: unknown = JSON.parse(response.body.toString())
-            if (Array.isArray(rows)) this.mergeHostMetadata(target, rows.filter(isHostMetadata).filter(row => !skip.has(row.id)))
+            if (!Array.isArray(rows)) return
+            const fresh = rows.filter(isHostMetadata).filter(row => !skip.has(row.id))
+            this.mergeHostMetadata(target, fresh)
+            this.memos.take(target, new Map(fresh.map(row => [row.id, isMemoPages(row.sharedMemo) ? row.sharedMemo : undefined])))
         } catch {
             return
         } finally {
@@ -2276,19 +2314,37 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
+    /** Written on the phone: the windows are told. */
     setSessionMemo(sessionId: string, pages: string[]): boolean {
-        const workspaces = this.workspaces()
-        for (const workspace of workspaces) {
-            const session = workspace.sessions.find((s) => s.id === sessionId)
-            if (!session) continue
-            session.memo = pages[0] ?? ''
-            if (pages.length > 1) session.memoPages = pages.slice(1)
-            else delete session.memoPages
-            this.deps.store.set('workspaces', workspaces)
-            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session }, memoWritten: true })
-            return true
-        }
-        return false
+        return this.memos.write(sessionId, pages, { tell: true })
+    }
+
+    /** Written in a window; `morePages` and `seen` are absent from a caller that knows of page 1 only. */
+    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[]): boolean {
+        const session = this.findSession(sessionId)?.session
+        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen })
+    }
+
+    /** The same for a session whose end waits (decision 0036): its record is not in the store. */
+    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[]): void {
+        this.memos.writeInto(session, pages, seen)
+    }
+
+    sendWaitingMemo(sessionId: string): void {
+        this.memos.sendWaiting(sessionId)
+    }
+
+    /** `POST /v1/sessions/:id/memo` — the app on another Mac saves the memo of a session it shows from here. */
+    writeMemoFromAnotherMac(sessionId: string, body: Record<string, unknown>, client: string, forwarded: boolean): { ok: true } {
+        if (!forwarded || !client.startsWith('host-sessions@')) throw memoNotWritable()
+        const { session } = this.requireSession(sessionId)
+        if (session.remote) throw new ControlApiError(409, 'not_here', 'This session runs on another Mac.')
+        const { pages, base } = body
+        if (!isMemoPages(pages) || !isMemoPages(base) || pages.length > MEMO_PAGES_MAX) throw new ControlApiError(400, 'bad_memo', 'Give pages and base, each a list of texts.')
+        const answer = this.memos.writeFromAfar(sessionId, pages, base)
+        if (answer === 'gone') throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+        if (answer !== 'saved') throw new ControlApiError(409, 'memo_changed', 'The memo changed here meanwhile.', { pages: answer.conflict })
+        return { ok: true }
     }
 
     setSessionPinned(sessionId: string, pinned: boolean): boolean {
@@ -2884,7 +2940,7 @@ export class ControlApiService {
      * Settings › Remote hosts. Only an entry that is on; a destination in no entry is refused (unlike open_session's
      * `host`). Refusals here run no ssh.
      */
-    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean }): Promise<RemoteApiResponse> {
+    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean; ownMemo?: true }): Promise<RemoteApiResponse> {
         if (input.forwarded) {
             throw new ControlApiError(403, 'forwarded_call', 'This call was passed on from another Mac; it is not passed on again. Call that host from the Mac that has it in its list.')
         }
@@ -2899,6 +2955,7 @@ export class ControlApiService {
         if (!path) {
             throw new ControlApiError(400, 'bad_path', "The path on the host must be one of its REST routes, /v1/… — not /mcp or /v1/hosts/…/api, which would pass the call on again.")
         }
+        if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
         try {
             return await this.deps.remoteApi(destination, entry.name, { method, path, body: input.body, contentType: input.contentType, client: input.client, signal: input.signal })
@@ -3632,7 +3689,7 @@ export class ControlApiService {
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
-        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0) return false
+        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0 || this.deps.holdsWorkspace?.(workspaceId)) return false
         if (this.workspaces().some((w) => w.parentWorkspaceId === workspaceId)) return false
         this.removeWorkspace(workspaceId)
         return true
@@ -3679,6 +3736,7 @@ export class ControlApiService {
     }
 
     private removeWorkspace(workspaceId: string): void {
+        this.deps.onWorkspaceRemoving?.(workspaceId)
         this.deps.store.set('workspaces', this.workspaces().filter((w) => w.id !== workspaceId))
         this.deps.checklists.forgetWorkspace(workspaceId)
         this.emit({ type: 'workspaceRemoved', workspaceId })
@@ -3881,7 +3939,7 @@ export class ControlApiService {
     }
 
     listHostMetadata(): HostMetadata[] {
-        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote && !s.fromOtherMac).map(s => ({ ...this.metadata(s), remote: null, hidden: s.hidden === true })))
+        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote).map(s => ({ ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s) })))
     }
 
     private metadata(session: TerminalSession): Omit<HostMetadata, 'remote'> {

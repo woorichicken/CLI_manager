@@ -1,4 +1,4 @@
-import { _electron as electron, ElectronApplication, Page, expect } from '@playwright/test'
+import { _electron as electron, ElectronApplication, Locator, Page, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -767,4 +767,11 @@ export async function expectFakeAgents(api: ApiCall, sessionId: string, bin: str
     const output = async (): Promise<string> =>
         ((await api('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
     await expect.poll(async () => /(FAKE|REAL)-AGENTS-42/.exec(await output())?.[0] ?? '', { timeout: 20_000 }).toBe('FAKE-AGENTS-42')
+}
+
+/** Picks a project in the New session window (its Project box finds as you type — d7290d18). */
+export async function pickProject(form: Locator, workspaceId: string): Promise<void> {
+    await form.locator('[data-related-new-workspace]').click()
+    await form.locator(`[data-project-option="${workspaceId}"]`).click()
+    await expect(form.locator('[data-related-new-workspace]')).toHaveAttribute('data-related-new-workspace', workspaceId)
 }

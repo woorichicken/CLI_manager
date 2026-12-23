@@ -17,6 +17,7 @@ import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnR
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
+import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow, type RestoredSession } from '../shared/endedSessions'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
@@ -147,9 +148,22 @@ const api = {
     addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => ipcRenderer.invoke('add-worktree-workspace', parentWorkspaceId, branchName),
     removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean | { notice: string }> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
     removeSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('remove-session', workspaceId, sessionId),
+    endSessionWithUndo: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('end-session-with-undo', workspaceId, sessionId),
+    undoSessionEnd: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('undo-session-end', sessionId),
+    getEndedSessions: (): Promise<EndedSessionRow[]> => ipcRenderer.invoke('get-ended-sessions'),
+    onEndedSessionsChanged: (callback: (rows: EndedSessionRow[]) => void) => {
+        const listener = (_e: unknown, rows: EndedSessionRow[]) => callback(rows)
+        ipcRenderer.on(ENDED_SESSIONS_CHANNEL, listener)
+        return () => ipcRenderer.removeListener(ENDED_SESSIONS_CHANNEL, listener)
+    },
+    onSessionRestored: (callback: (restored: RestoredSession) => void) => {
+        const listener = (_e: unknown, restored: RestoredSession) => callback(restored)
+        ipcRenderer.on(SESSION_RESTORED_CHANNEL, listener)
+        return () => ipcRenderer.removeListener(SESSION_RESTORED_CHANNEL, listener)
+    },
     renameSession: (workspaceId: string, sessionId: string, newName: string): Promise<true | { error: string }> => ipcRenderer.invoke('rename-session', workspaceId, sessionId, newName),
     reorderSessions: (workspaceId: string, sessionIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-sessions', workspaceId, sessionIds),
-    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages),
+    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages, seen),
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),

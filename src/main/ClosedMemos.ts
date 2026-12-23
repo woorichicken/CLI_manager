@@ -1,4 +1,5 @@
 import type { ClosedMemo } from '../shared/closedMemos'
+import { isMemoPages, memoPagesIn, sameMemo, type HostMemo } from '../shared/hostMemo'
 
 export const CLOSED_MEMOS_KEY = 'closedMemos'
 export const CLOSED_MEMOS_MAX = 500
@@ -9,6 +10,7 @@ interface MemoSession {
     name: string
     memo?: string
     memoPages?: string[]
+    hostMemo?: HostMemo
 }
 
 interface ClosedMemosDeps {
@@ -21,7 +23,7 @@ const written = (pages: readonly unknown[]): string[] => pages.filter((page): pa
 
 function readClosedMemo(value: unknown): ClosedMemo | null {
     if (!value || typeof value !== 'object') return null
-    const { sessionId, name, folder, pages, closedAt } = value as Partial<ClosedMemo>
+    const { sessionId, name, folder, pages, closedAt, base } = value as Partial<ClosedMemo>
     if (typeof sessionId !== 'string' || !sessionId || !Array.isArray(pages)) return null
     const kept = written(pages)
     if (kept.length === 0) return null
@@ -30,7 +32,8 @@ function readClosedMemo(value: unknown): ClosedMemo | null {
         name: typeof name === 'string' ? name : '',
         folder: typeof folder === 'string' ? folder : '',
         pages: kept,
-        closedAt: typeof closedAt === 'number' && Number.isFinite(closedAt) ? closedAt : 0
+        closedAt: typeof closedAt === 'number' && Number.isFinite(closedAt) ? closedAt : 0,
+        ...(isMemoPages(base) ? { base } : {})
     }
 }
 
@@ -48,11 +51,14 @@ export class ClosedMemos {
 
     keep(session: MemoSession | undefined, folder: string): void {
         if (!session) return
-        const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)() }
+        const pages = memoPagesIn(session)
+        const shared = session.hostMemo && 'base' in session.hostMemo ? session.hostMemo : null
+        // nothing unsent: whatever is kept here is what that Mac had, so its memo wins when the session shows again
+        const base = shared ? (shared.unsent || !sameMemo(pages, shared.base) ? shared.base : written(pages)) : []
+        const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}) }
         this.latelyClosed.delete(session.id)
         this.latelyClosed.set(session.id, about)
         if (this.latelyClosed.size > LATELY_CLOSED_MAX) this.latelyClosed.delete(this.latelyClosed.keys().next().value!)
-        const pages = [session.memo ?? '', ...(session.memoPages ?? [])]
         // a session closed without a memo says nothing about one kept earlier under its id
         if (written(pages).length > 0) this.put(about, pages)
     }
@@ -65,8 +71,8 @@ export class ClosedMemos {
         return true
     }
 
-    pagesOf(sessionId: string): string[] | null {
-        return this.list().find((memo) => memo.sessionId === sessionId)?.pages ?? null
+    of(sessionId: string): ClosedMemo | null {
+        return this.list().find((memo) => memo.sessionId === sessionId) ?? null
     }
 
     remove(sessionId: string): boolean {

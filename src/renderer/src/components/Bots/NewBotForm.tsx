@@ -1,6 +1,10 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { BOT_SOUL_MAX } from '../../../../shared/bots'
 import { botNameProblem } from '../../utils/bots'
+import { newBotForAgent } from '../../utils/botForAgent'
+
+const COPIED_MS = 1500
 
 interface NewBotFormProps {
     root: string
@@ -18,7 +22,20 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
     const [soul, setSoul] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [copied, setCopied] = useState<'yes' | 'failed' | null>(null)
+    const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(() => () => {
+        if (copiedTimer.current) clearTimeout(copiedTimer.current)
+    }, [])
     const problem = botNameProblem(name, taken)
+    const wrongName = name ? problem : null
+
+    const copyForAgent = async (): Promise<void> => {
+        const text = newBotForAgent({ name, soul, root, taken })
+        setCopied(await navigator.clipboard.writeText(text).then(() => 'yes' as const, () => 'failed' as const))
+        if (copiedTimer.current) clearTimeout(copiedTimer.current)
+        copiedTimer.current = setTimeout(() => setCopied(null), COPIED_MS)
+    }
 
     const create = async (): Promise<void> => {
         if (problem || busy) return
@@ -41,7 +58,21 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
             }}
             className="rounded-[7px] border border-blue-400/30 bg-blue-500/[0.04] p-2 space-y-2"
         >
-            <div className="text-xs text-gray-200">New bot</div>
+            <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-gray-200">New bot</span>
+                <span title={wrongName ?? 'What to tell an agent so it makes the bot, to paste to it — a name and words typed here go with it'}>
+                    <button
+                        type="button"
+                        data-bots-new-copy
+                        disabled={wrongName !== null}
+                        onClick={() => void copyForAgent()}
+                        className="inline-flex items-center gap-1 h-6 px-1.5 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 whitespace-nowrap"
+                    >
+                        {copied === 'yes' ? <Check size={11} /> : <Copy size={11} />}
+                        {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy for agent'}
+                    </button>
+                </span>
+            </div>
             <input
                 autoFocus
                 data-bots-new-name
@@ -51,7 +82,7 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
                 aria-label="Bot name"
                 className="w-full h-7 rounded bg-black/30 px-2 text-xs text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-blue-400/50"
             />
-            <p className="text-[10.5px] text-gray-500" data-bots-new-hint>
+            <p className="text-[10.5px] text-gray-500 break-words" data-bots-new-hint>
                 {name && problem ? problem : `Lowercase letters, digits and dashes. Its home: ${root ? `${root}/` : ''}${name || '<name>'}/`}
             </p>
             <textarea
