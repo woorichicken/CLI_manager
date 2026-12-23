@@ -1338,7 +1338,7 @@ const cronService: CronService = new CronService({
             if (screen.question) return { kind: 'question', question: screen.question }
             // a background shell or agent the screen counts is still work in progress
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
-            return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }
+            return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         close: (sessionId) => {

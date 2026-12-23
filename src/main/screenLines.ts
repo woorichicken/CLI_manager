@@ -105,6 +105,14 @@ export function screenShowsBusy(rows: readonly string[]): boolean {
     return last !== undefined && isAgyTurnFooter(last) && shown.some((row) => AGY_SPINNER_ROW.test(row))
 }
 
+/**
+ * What Claude Code's seasonal snow falls as (2.1.356, `/snow`): braille dots, `*` and its own spinner's `✻`, moved every
+ * 160 ms over the blank cells of the screen for as long as nobody types.
+ */
+const SNOW_GLYPHS = /[\u2800-\u28ff*✻]/g
+/** A flake in a row's first cell; the glyph of a status row has one space and a word after it. */
+const SNOW_AT_ROW_START = /^(?:[\u2800-\u28ff]|[*✻](?=\s{2}|\s*$))/
+
 /** The row Claude Code draws its spinner on: a glyph at the row's start (the mock agents draw `∗`). */
 const CLAUDE_STATUS_ROW = /^[·✢✳✶✻✽∗*]\s/
 
@@ -112,7 +120,7 @@ function claudeBoxShowsBusy(rows: readonly string[], box: { top: number; bottom:
     if (isBusyRow(rows[box.top]) || rows.slice(box.bottom + 1).some(isBusyRow)) return true
     for (let row = box.top - 1; row >= 0; row--) {
         const text = rows[row]
-        if (text.trim() === '' || /^\s/.test(text)) continue
+        if (text.trim() === '' || /^\s/.test(text) || SNOW_AT_ROW_START.test(text)) continue
         return CLAUDE_STATUS_ROW.test(text) && isBusyRow(text)
     }
     return false
@@ -259,7 +267,15 @@ export function screenShowsCodexPrompt(rows: readonly string[]): boolean {
  * the agent waits for the next prompt. A dialog replaces the box, so a question never reads as this.
  */
 export function screenShowsIdleInputBox(rows: readonly string[]): boolean {
-    return !screenShowsBusy(rows) && promptBox(rows)?.first.startsWith('❯') === true
+    return promptBox(rows)?.first.startsWith('❯') === true && !screenShowsBusy(rows)
+}
+
+/**
+ * The rows to compare when asking whether the screen changed: without the snow while Claude's idle input box is on
+ * screen, as they are otherwise — in a shell or a running turn the same glyphs are a progress bar or a spinner.
+ */
+export function rowsWithoutSnow(rows: readonly string[]): readonly string[] {
+    return screenShowsIdleInputBox(rows) ? rows.map((row) => row.replace(SNOW_GLYPHS, ' ').trimEnd()) : rows
 }
 
 /** Claude Code's mode row under its input box: `⏵⏵ bypass permissions on (shift+tab to cycle)`, `⏸ plan mode on`. */

@@ -24,7 +24,7 @@ import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef }
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -211,6 +211,8 @@ export interface ConversationMirror {
     screen(id: string): string[]
     flush(id: string): Promise<void>
     lastOutputAt(id: string): number
+    /** TerminalMirror.lastScreenChangeAt; lastOutputAt without it, or when it cannot tell (null) */
+    lastScreenChangeAt?(id: string): number | null
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
     /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
@@ -1649,7 +1651,7 @@ export class ConversationService {
             const blocked = this.blockedReason(sessionId, entry)
             if (blocked?.status === 'rejected') return wait(blocked.reason === 'input_busy' ? 'input_busy' : 'awaiting_input')
             if (entry.working || entry.queue.length > 0 || entry.sending || this.lanes.has(sessionId)) return wait('working')
-            if (Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs) return wait('working')
+            if (Date.now() - (this.deps.mirror.lastScreenChangeAt?.(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)) < quietMs) return wait('working')
             if (!this.agentInputShown(sessionId)) return wait('starting')
             if ((await this.agentInFront(sessionId)) === null) return wait('no_agent')
             if (this.refusal(sessionId)) return away()
@@ -1865,7 +1867,7 @@ export class ConversationService {
         entry.lastScreenAt = outputAt
         this.settleUnsent(sessionId)
         const screen = this.deps.mirror.screen(sessionId)
-        const shownKey = rowsThroughInputBox(screen).join('\n')
+        const shownKey = rowsThroughInputBox(rowsWithoutSnow(screen)).join('\n')
         if (shownKey !== entry.shownKey) {
             entry.shownKey = shownKey
             entry.shownChangedAt = mirror.lastOutputAt(sessionId)

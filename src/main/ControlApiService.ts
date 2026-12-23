@@ -3512,6 +3512,12 @@ export class ControlApiService {
         })
     }
 
+    /** Snow never stops printing: with Claude's idle input box on screen only a change of the screen counts, else any output. */
+    private startupChangeAt(sessionId: string): number {
+        const { mirror } = this.deps
+        return (mirror.showsIdleInputBox(sessionId) ? mirror.lastScreenChangeAt(sessionId) : null) ?? mirror.lastOutputAt(sessionId)
+    }
+
     private async waitForStartup(sessionId: string, expectCommand: boolean, remote = false): Promise<boolean> {
         await sleep(STARTUP_MIN_MS)
         const started = Date.now()
@@ -3525,7 +3531,7 @@ export class ControlApiService {
                 await this.deps.mirror.flush(sessionId)
                 if (this.deps.mirror.showsAwaitingInput(sessionId)) return true
                 const composer = this.deps.mirror.inputBox(sessionId) ?? this.deps.mirror.codexInput(sessionId) ?? this.deps.mirror.opencodeInput(sessionId)
-                if (composer && Date.now() - this.deps.mirror.lastOutputAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
+                if (composer && Date.now() - this.startupChangeAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
                 await sleep(WAIT_POLL_MS)
                 continue
             }
@@ -3538,7 +3544,7 @@ export class ControlApiService {
                 programSeenAt ||= Date.now()
             }
             await this.deps.mirror.flush(sessionId)
-            const quietSince = Math.max(this.deps.mirror.lastOutputAt(sessionId), programSeenAt)
+            const quietSince = Math.max(this.startupChangeAt(sessionId), programSeenAt)
             if (Date.now() - quietSince >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
             await sleep(WAIT_POLL_MS)
         }

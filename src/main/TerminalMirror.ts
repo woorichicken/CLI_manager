@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -445,7 +445,7 @@ export class TerminalMirror {
 
     /** True when output changed the screen: its text, or identical rows printed below the last one. A repaint is neither. */
     private refreshScreen(id: string, mirror: Mirror): boolean {
-        const text = this.screen(id).join('\n')
+        const text = rowsWithoutSnow(this.screen(id)).join('\n')
         const repainting = mirror.lastOutputAt - mirror.lastRepaintAt < REPAINT_WINDOW_MS
         const printedRows = mirror.rowsScrolled && !repainting && mirror.term.buffer.active.type === 'normal'
         const changed = printedRows || text !== mirror.screenText
