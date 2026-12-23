@@ -3225,16 +3225,18 @@ app.whenReady().then(async () => {
             if (parentWorkspace) {
                 const git = simpleGit(parentWorkspace.path)
 
-                const treePath = existsSync(workspace.path) ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
+                const folderExists = existsSync(workspace.path)
+                const treePath = folderExists ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
                 const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
-                const branch = trees.find((tree) => tree.path.normalize() === treePath.normalize())?.branchName
+                const listed = trees.find((tree) => tree.path.normalize() === treePath.normalize())
+                const branch = listed?.branchName
                 // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
                 const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
-                if (branch && !onSavedBranch) kept = { notice: `Kept the worktree at ${workspace.path}: it is on ${branch}, not ${workspace.name}. Only the row was removed.` }
+                if (folderExists && (!listed || (branch && !onSavedBranch))) kept = { notice: `Kept the folder at ${workspace.path}: it could not be confirmed as this row's worktree. Only the row was removed.` }
                 try {
                     // 1. git worktree remove <path>
                     if (!kept) {
-                        await git.raw(['worktree', 'remove', workspace.path, '--force'])
+                        await git.raw(['worktree', 'remove', listed?.path ?? workspace.path, '--force'])
                         console.log(`Removed worktree: ${workspace.path}`)
                     }
                 } catch (e) {

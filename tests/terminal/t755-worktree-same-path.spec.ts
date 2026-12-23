@@ -48,7 +48,7 @@ test.describe('T755 deleting the old row of a reused worktree path', () => {
             await page.getByRole('button', { name: 'Delete', exact: true }).click()
         }
         await press('topic')
-        await expect(page.getByTestId('session-link-notice')).toContainText('it is on unrelated, not topic. Only the row was removed.')
+        await expect(page.getByTestId('session-link-notice')).toContainText(`Kept the folder at ${tree}: it could not be confirmed as this row's worktree. Only the row was removed.`)
         await expect(page.getByRole('button', { name: 'Delete worktree' })).toHaveCount(0)
         expect(fs.readFileSync(path.join(tree, 'draft.txt'), 'utf8')).toBe('not committed')
         expect(git(repo, 'branch', '--list', 'unrelated')).toContain('unrelated')

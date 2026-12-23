@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -238,7 +238,8 @@ for (const [what, saved, listed] of [
 }
 
 /** A real repository with `topic` checked out at the saved row's path, and the handlers on real Git. */
-async function realTree(root: string, change: (at: { git: (cwd: string, ...args: string[]) => string; repo: string; tree: string }) => void, folder = 'work', sessions: Workspace['sessions'] = []) {
+async function realTree(root: string, change: (at: { git: (cwd: string, ...args: string[]) => string; repo: string; tree: string }) => void, folder = 'work', sessions: Workspace['sessions'] = [],
+    raw: (args: string[], run: () => PromiseLike<string>) => PromiseLike<string> = (_, run) => run()) {
     const repo = path.join(root, folder, 'repo')
     const tree = path.join(root, folder, 'tree')
     mkdirSync(repo, { recursive: true })
@@ -258,7 +259,15 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
             get: (key: 'workspaces') => structuredClone(state[key]),
             set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
         },
-        simpleGit, existsSync, realpathSync, mkdirSync, path, uuidv4: () => 'imported',
+        simpleGit: (dir: string) => {
+            const real = simpleGit(dir)
+            return {
+                checkIsRepo: () => real.checkIsRepo(),
+                branch: (args?: string[]) => args ? real.branch(args) : real.branch(),
+                raw: (args: string[]) => raw(args, () => real.raw(args))
+            }
+        },
+        existsSync, realpathSync, mkdirSync, path, uuidv4: () => 'imported',
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },
@@ -270,6 +279,8 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         branches: () => git(repo, 'branch', '--format=%(refname:short)').split('\n').sort()
     }
 }
+
+const notice = (tree: string): string => `Kept the folder at ${tree}: it could not be confirmed as this row's worktree. Only the row was removed.`
 
 test.describe('deleting a worktree row, on real Git', () => {
     let root: string
@@ -297,13 +308,62 @@ test.describe('deleting a worktree row, on real Git', () => {
             expect(at.branches()).toEqual(['main', 'topic', 'unrelated'])
             expect(at.state.workspaces.map((row) => row.id)).toEqual([parent.id])
             expect(at.forgotten).toEqual([session.id])
-            expect(result).toEqual({ notice: `Kept the worktree at ${at.tree}: it is on unrelated, not topic. Only the row was removed.` })
+            expect(result).toEqual({ notice: notice(at.tree) })
 
             // the next sync lists it under its own branch, and that row deletes it
             await at.sync()
             expect(at.state.workspaces[1]).toMatchObject({ name: 'unrelated', branchName: 'unrelated', path: at.tree })
         })
     }
+
+    const draft = (dir: string): string | false => existsSync(dir) && readFileSync(path.join(dir, 'draft.txt'), 'utf8')
+
+    test('a folder is kept when Git cannot list its worktrees', async () => {
+        const at = await realTree(root, replaced, 'work', [], (args, run) =>
+            args[1] === 'list' ? Promise.reject(new Error('git failed')) : run())
+        expect(await at.remove()).toEqual({ notice: notice(at.tree) })
+        expect(draft(at.tree)).toBe('not committed')
+        expect(at.branches()).toEqual(['main', 'topic', 'unrelated'])
+        expect(at.state.workspaces.map((row) => row.id)).toEqual([parent.id])
+    })
+
+    test('a folder Git lists under another letter case is kept', async () => {
+        const at = await realTree(root, ({ git, repo, tree }) => {
+            git(repo, 'worktree', 'remove', tree)
+            const upper = path.join(path.dirname(tree), 'TREE')
+            git(repo, 'worktree', 'add', '-q', '-b', 'unrelated', upper)
+            writeFileSync(path.join(upper, 'draft.txt'), 'not committed')
+        })
+        test.skip(!existsSync(at.tree), 'needs a volume that ignores letter case')
+        expect(await at.remove()).toEqual({ notice: notice(at.tree) })
+        expect(draft(at.tree)).toBe('not committed')
+    })
+
+    test('a link turned to another tree while Git lists them does not take that tree', async () => {
+        const link = path.join(root, 'work', 'tree')
+        const other = `${link}-other`
+        const at = await realTree(root, ({ git, repo, tree }) => {
+            git(repo, 'worktree', 'move', tree, `${tree}-own`)
+            symlinkSync(`${tree}-own`, tree)
+            git(repo, 'worktree', 'add', '-q', '-b', 'unrelated', other)
+            writeFileSync(path.join(other, 'draft.txt'), 'not committed')
+        }, 'work', [], (args, run) => {
+            if (args[1] === 'list') { unlinkSync(link); symlinkSync(other, link) }
+            return run()
+        })
+        expect(await at.remove()).toBe(true)
+        expect(draft(other)).toBe('not committed')
+        expect(existsSync(`${link}-own`)).toBe(false)
+        expect(at.branches()).toEqual(['main', 'unrelated'])
+    })
+
+    test('a tree switched away, synced and switched back is kept without claiming another branch', async () => {
+        const at = await realTree(root, ({ git, tree }) => { git(tree, 'switch', '-q', '-c', 'unrelated') })
+        await at.sync()
+        execFileSync('git', ['switch', '-q', 'topic'], { cwd: at.tree })
+        expect(await at.remove()).toEqual({ notice: notice(at.tree) })
+        expect(existsSync(at.tree)).toBe(true)
+    })
 
     for (const [what, change, folder, left] of [
         ['on its own branch', () => undefined, 'work', ['main']],
