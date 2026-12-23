@@ -34,6 +34,7 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
         const loops = async (): Promise<any[]> => (await miniCall('GET', '/v1/loops')).json.projects
         const said = (words: string): number => fs.readdirSync(path.join(miniHome, '.claude/projects/-h')).reduce((n, file) =>
             n + fs.readFileSync(path.join(miniHome, '.claude/projects/-h', file), 'utf8').split('\n').filter((line) => line.includes('"user"') && line.includes(words)).length, 0)
+        await expect.poll(() => agents().length, { message: 'the Mini lead is up', timeout: 30_000 }).toBe(1)
         const before = agents()
 
         await page.locator('[data-loop-button]').first().click()
