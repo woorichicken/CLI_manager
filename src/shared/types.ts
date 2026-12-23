@@ -233,6 +233,11 @@ export interface UserSettings {
      */
     newSessionView?: NewSessionView
     /**
+     * Settings › Chat «Show progress reports» (f2a0aafe, default off): what an agent says between its steps — Codex's
+     * commentary — is drawn as words between the work blocks instead of inside them. On the phone too.
+     */
+    showProgressReports?: boolean
+    /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
      * the JSON is there (`queues status --json` exits 3 when something is blocked). Empty or unset

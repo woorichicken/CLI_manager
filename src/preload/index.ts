@@ -631,6 +631,7 @@ const api = {
     starMessage: (sessionId: string, turn: StarTurnRef): Promise<StarResult> => ipcRenderer.invoke('stars-star', sessionId, turn),
     unstarMessage: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-unstar', id),
     restoreStar: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-restore', id),
+    noteStar: (id: string, note: string): Promise<StarResult> => ipcRenderer.invoke('stars-note', id, note),
     getStarText: (id: string): Promise<string | null> => ipcRenderer.invoke('stars-text', id),
     getStarReach: (id: string): Promise<StarReach | null> => ipcRenderer.invoke('stars-reach', id),
     reopenStar: (id: string): Promise<StarReopenResult> => ipcRenderer.invoke('stars-reopen', id),

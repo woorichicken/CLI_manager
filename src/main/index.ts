@@ -5360,6 +5360,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
+    ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
     ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))

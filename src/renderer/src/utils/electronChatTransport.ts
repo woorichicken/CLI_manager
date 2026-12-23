@@ -3,6 +3,7 @@ import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { requestSettingsTab } from './openSettings'
 import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
 import { chatStars } from './starred'
+import { openInBrowserTab } from './openInBrowserTab'
 
 /**
  * The Chat view's transport inside the Electron app: main's ConversationService
@@ -134,6 +135,7 @@ export const electronChatTransport: ChatTransport = {
     openLink(url) {
         if (/^(https?:|mailto:)/i.test(url)) void window.api.openExternal(url)
     },
+    openLinkInApp: (sessionId, url) => void openInBrowserTab(sessionId, url),
     // the terminal's right-click items (TerminalView), on the words picked in the chat (62653864)
     async revealPath(sessionId, path) {
         return window.api.revealInFinder(path.replace(/:\d+(:\d+)?$/, ''), cwdBySession.get(sessionId))

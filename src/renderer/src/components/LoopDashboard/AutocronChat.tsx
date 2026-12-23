@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ExternalLink, MessageSquareText } from 'lucide-react'
-import type { ChatPreferences } from '../../../../shared/conversation'
+import { chatPreferencesOf, type ChatPreferences } from '../../../../shared/conversation'
 import type { TerminalSession } from '../../../../shared/types'
 import { ChatView } from '../ChatView'
 import { electronChatTransport } from '../../utils/electronChatTransport'
@@ -61,7 +61,7 @@ function useChatPreferences(): ChatPreferences | undefined {
     useEffect(() => {
         let cancelled = false
         window.api.getSettings().then((settings) => {
-            if (!cancelled) setPreferences(settings?.chat)
+            if (!cancelled) setPreferences(settings ? chatPreferencesOf(settings) : undefined)
         }).catch(() => {})
         return () => { cancelled = true }
     }, [])

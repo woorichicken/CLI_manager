@@ -85,6 +85,8 @@ import { PluginInstallRequests } from './components/Plugins/PluginInstallRequest
 import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { browserTabLabel } from '../../shared/browser'
+import { chatPreferencesOf } from '../../shared/conversation'
+import { openInBrowserTab } from './utils/openInBrowserTab'
 import { appendDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
 import { BoardPage } from './components/Board/BoardPage'
@@ -373,6 +375,7 @@ function App() {
             }
         }
     })
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports }), [settings.chat, settings.showProgressReports])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,
@@ -2740,7 +2743,7 @@ function App() {
                                 showPlayground={playgroundShown(settings)}
                                 onShowSession={(id) => showSessions([id])}
                                 fontSize={settings.fontSize}
-                                chatPreferences={settings.chat}
+                                chatPreferences={chatPreferences}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
                                 onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
@@ -2768,7 +2771,7 @@ function App() {
                                 onShowBeside={showBeside}
                                 onBack={pluginTabs.hide}
                                 fontSize={settings.fontSize}
-                                chatPreferences={settings.chat}
+                                chatPreferences={chatPreferences}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
                                 onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
@@ -3096,6 +3099,7 @@ function App() {
                                             disablePtyResize={isInGridView}
                                             onSessionLink={handleSessionLink}
                                             linkSchemes={settings.terminalLinkSchemes}
+                                            onOpenLinkInApp={isInGridView ? undefined : openInBrowserTab}
                                         />
                                         <SessionChatSlot
                                             sessionId={session.id}
@@ -3103,7 +3107,7 @@ function App() {
                                             visible={isVisible && !isInGridView}
                                             enabled={isAgentSession(session)}
                                             fontSize={settings.fontSize}
-                                            preferences={settings.chat}
+                                            preferences={chatPreferences}
                                             onSessionLink={handleSessionLink}
                                             onRenameSession={renameSessionById}
                                             onEndSession={(id) => {
