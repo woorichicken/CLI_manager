@@ -88,7 +88,7 @@ test('T896 a webhook still needs the bot itself confirmed', async () => {
 
 test('T896 only a shell that reads commands is a shell in front', () => {
     const row = (argv: string, pid = 20) => ({ pid, ppid: 1, pgid: pid, tpgid: pid, startedAt: 0, command: argv.split(' ')[0], argv })
-    for (const argv of ['-zsh', '/bin/zsh -l', 'bash', 'zsh -il', '-bash']) expect(isShellInput(row(argv), 10), argv).toBe(true)
-    expect(isShellInput(row('/bin/zsh /x/init', 10), 10), "the terminal's own shell").toBe(true)
-    for (const argv of ['/bin/sh ./bot.sh', '/bin/zsh -c eval ls', 'bash -lc ls', 'node cli.js', 'claude', 'vim']) expect(isShellInput(row(argv), 10), argv).toBe(false)
+    for (const argv of ['-zsh', '/bin/zsh -l', 'bash', 'zsh -il', '-bash']) expect(isShellInput(row(argv), 10, []), argv).toBe(true)
+    expect(isShellInput(row('/bin/zsh /x/init', 10), 10, []), "the terminal's own shell").toBe(true)
+    for (const argv of ['/bin/sh ./bot.sh', '/bin/zsh -c eval ls', 'bash -lc ls', 'node cli.js', 'claude', 'vim']) expect(isShellInput(row(argv), 10, []), argv).toBe(false)
 })

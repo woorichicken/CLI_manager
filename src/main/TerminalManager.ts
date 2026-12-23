@@ -214,8 +214,11 @@ const TERMINAL_ANSWER = /^\x1b(?:\[[IO]|\[[?>=]?[\d;]*(?:[cnRt]|\$y)|[\]P])/
 const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
 
 /** A shell reading commands: the terminal's own, or another one with no script or -c to run. */
-export function isShellInput(front: AgentProcess, shellPid: number): boolean {
-    return SHELL_NAMES.test(basename(front.command).replace(/^-/, '')) && (front.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(front.argv))
+export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentProcess[]): boolean {
+    const reads = (row: AgentProcess): boolean => SHELL_NAMES.test(basename(row.command).replace(/^-/, '')) && (row.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(row.argv))
+    // `( agent; more )`: zsh and bash run it in a copy of themselves, which ps shows under its parent's argv, and which waits for the agent
+    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row))
+    return reads(front) && !waits
 }
 
 export class TerminalManager {
@@ -1582,7 +1585,7 @@ export class TerminalManager {
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
-        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid) && (front.pid === pty.pid || !SHELL_NAMES.test(expected)) ? { shellSince: front.startedAt } : null
+        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid, rows) && (front.pid === pty.pid || !SHELL_NAMES.test(expected)) ? { shellSince: front.startedAt } : null
         const agent = classifyAgentProcess(front)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null

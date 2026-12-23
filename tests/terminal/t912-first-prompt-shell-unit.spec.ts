@@ -126,3 +126,26 @@ test("T912 the terminal's own shell in front means the command has ended, whatev
     inFront(200, '/x/claude')
     expect(await terminals.foregroundBotProcess('s', 'zsh -ic /x/claude')).toBe('200:2')
 })
+
+test('T912 an agent inside `( agent; more )` still runs; a shell started beside a leftover program does not hide it', async () => {
+    const terminals = new TerminalManager()
+    ;(terminals as unknown as { terminals: Map<string, unknown> }).terminals.set('s', { pid: 100 })
+    // [parent, argv] of each process in the front group, as macOS ps showed them; the first one leads it
+    const front = async (...group: Array<[number, string]>) => {
+        rows = [[100, 1, 100, '-zsh'], [150, 100, 150, 'bash -i'], ...group.map(([ppid, argv], i) => [200 + i, ppid, 200, argv])]
+            .map(([pid, ppid, pgid, argv]) => ({ pid, ppid, pgid, tpgid: 200, startedAt: 2, command: String(argv).split(' ')[0], argv }) as AgentProcess)
+        return terminals.foregroundBotProcess('s', 'osub')
+    }
+    expect(await front([100, '-zsh'], [200, 'opencode']), '( cd /; opencode; echo )').toBeNull()
+    expect(await front([100, '-zsh'], [200, 'opencode'], [100, 'cat']), '{ opencode; echo; } | cat').toBeNull()
+    expect(await front([100, '-zsh'], [200, '/bin/sh /x/bot.sh']), '( /bin/sh bot.sh; echo )').toBeNull()
+    expect(await front([150, 'bash -i'], [200, 'opencode']), 'the same inside a nested bash').toBeNull()
+    expect(await front([100, '-zsh'], [200, 'claude']), '( claude; echo )').toBe('201:2')
+
+    const shell = { shellSince: 2 }
+    expect(await front([100, 'bash -i']), 'nested bash').toEqual(shell)
+    expect(await front([150, 'bash -i']), 'bash -i inside bash -i').toEqual(shell)
+    expect(await front([100, '-zsh']), 'the copy alone').toEqual(shell)
+    expect(await front([100, 'bash -i'], [200, '/bin/sleep 60']), 'a wrapper left a program, then exec bash -i').toEqual(shell)
+    expect(await front([100, 'zsh -i'], [200, 'caffeinate']), '( caffeinate & exec zsh -i )').toEqual(shell)
+})
