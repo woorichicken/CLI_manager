@@ -184,6 +184,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   `ConversationService.getConversation` 이 전체 턴에 맞춰(보낸 순서대로, 같은 글로 그 뒤 6시간 안에 기록된 첫 사람 턴 — 일하는 중 보낸 말은 늦게 기록된다) 맞은 턴에 `via: { kind: 'api', from?, client? }` 를 붙인다.
   Chat 은 그 말풍선 위에 「From <세션>」을 달고, 그 말과 에이전트의 답(다음 사람 프롬프트 전까지 — `chatLib.apiReplyTurns`)을 흐리게 그린다(r2, 사람 11-29).
   Settings › Chat 「Messages from other sessions」(`chat.otherSessionMessages`, 기본 dim · hide)가 Hide 면 둘 다 그리지 않는다 — 폰은 `/me` `otherSessionMessages: 'hide'` 로 따른다. 「Mine」에서는 늘 숨긴다(레일·고정 마지막 말에서도 뺀다). Chat 보내기·폰·인박스 Reply(`typeForChat`)는 사람 몫이라 기록하지 않는다.
+  다른 맥에서 도는 세션은 그 맥의 기록을 `HostApiInputs.ts` 가 그 Chat 을 읽을 때 물어 와 합친다([`0029`](../decisions/0029-host-session-metadata.md), T860·T861). 「Mine」은 압축·알림·작업 결과만 든 턴도 뺀다.
   못 맞춘 턴은 사람 것으로 둔다. 회귀: `t203-fb1128-api-messages`
 
 - **Reply in thread**(11-14 1단계, 기존 fork 기반): 에이전트 답 머리의 갈래 아이콘(복사 옆, 툴팁 「Reply in thread (Shift+click for options)」)을 일반 클릭하면 모달 없이 Whole·첫 말 없음으로 뒤에서 연다. Shift+클릭은 기존 `ForkDialog.tsx`(Excerpt·Quote·첫 말)를 연다. 폰 터치는 기존 모달을 유지한다.

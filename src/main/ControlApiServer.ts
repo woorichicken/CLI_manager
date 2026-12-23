@@ -597,6 +597,7 @@ export class ControlApiServer {
                     : service.closeSession(params.id, handTo)
                 return { ok: true, ...result }
             }),
+            route('GET', '/v1/sessions/:id/api-inputs', ({ params }) => service.listApiInputs(params.id)),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
             route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
                 const result = service.addRelation(params.id, body.child)

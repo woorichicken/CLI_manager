@@ -26,7 +26,7 @@ python3 scripts/check-first-prompt.py          # claude 만: … check-first-pro
 
 | 무엇 | 명령 |
 | --- | --- |
-| 어떤 명령에 붙나 · 셸이 글을 실행하지 않나 · 들어간 증거 · 막기 | `pnpm test:term t860-first-prompt-unit` |
-| 실제 창과 셸: 한 번만 들어감 · 신뢰 질문 · 앱 재시작 · 터미널 데몬 | `pnpm build && pnpm test:term t861-first-prompt` |
+| 어떤 명령에 붙나 · 셸이 글을 실행하지 않나 · 들어간 증거 · 막기 | `pnpm test:term t870-first-prompt-unit` |
+| 실제 창과 셸: 한 번만 들어감 · 신뢰 질문 · 앱 재시작 · 터미널 데몬 | `pnpm build && pnpm test:term t871-first-prompt` |
 
-「들어갔다」의 증거는 화면이 아니라 에이전트가 받은 말의 기록(T861 의 `AGENT_LOG`)이다.
+「들어갔다」의 증거는 화면이 아니라 에이전트가 받은 말의 기록(T871 의 `AGENT_LOG`)이다.

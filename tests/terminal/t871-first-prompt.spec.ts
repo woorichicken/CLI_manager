@@ -5,11 +5,11 @@ import path from 'path'
 import { APP_ROOT, closeApp, fakeAgentShell, launchAppWithWorkspaces, REPO_ROOT, termText, type LaunchResult } from './helpers'
 
 /**
- * T861 — the first prompt given with the start command, in the app (decision 0033): the window's typed line, a real login
+ * T871 — the first prompt given with the start command, in the app (decision 0033): the window's typed line, a real login
  * zsh and first-prompt-agent.cjs in the place of `claude`/`codex`. What the agent took is read from its own log.
  */
 const AGENT = path.join(REPO_ROOT, 'tests/terminal/fixtures/first-prompt-agent.cjs')
-const AWKWARD = `T861 "double" 'single' $HOME \`touch PWNED1\` $(touch PWNED2) ; touch PWNED3\n둘째 줄 🙂`
+const AWKWARD = `T871 "double" 'single' $HOME \`touch PWNED1\` $(touch PWNED2) ; touch PWNED3\n둘째 줄 🙂`
 
 interface Turn { start?: string[]; via?: 'given' | 'typed'; words?: string }
 interface Ctx {
@@ -32,7 +32,7 @@ test.afterEach(async () => {
 })
 
 async function start(mode: string, extra: Record<string, string> = {}): Promise<Ctx> {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t861-')))
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t871-')))
     kept.push(root)
     const project = path.join(root, 'project')
     const home = path.join(root, 'api')
@@ -41,7 +41,7 @@ async function start(mode: string, extra: Record<string, string> = {}): Promise<
     for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(shell.bin, name), `#!/bin/bash\nexec -a ${name} node ${AGENT} ${name} "$@"\n`, { mode: 0o755 })
     const agentLog = path.join(root, 'agent.jsonl')
     const env = { ...shell.env, CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), AGENT_LOG: agentLog, AGENT_MODE: mode, ...extra }
-    const app = await launchAppWithWorkspaces([{ id: 'ws', name: 'T861', path: project, sessions: [{ id: 'lead', name: 'Lead' }] }], {
+    const app = await launchAppWithWorkspaces([{ id: 'ws', name: 'T871', path: project, sessions: [{ id: 'lead', name: 'Lead' }] }], {
         settings: { controlApi: { enabled: true, port: 0 } },
         customTemplates: [{ id: 'tpl', name: 'work', icon: 'terminal', description: '', command: 'claude --dangerously-skip-permissions --model opus --effort high' }],
         env
@@ -79,7 +79,7 @@ async function restart(from: Ctx): Promise<{ app: ElectronApplication; page: Pag
 }
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-test('T861 the words go in untouched with the command, once, and are stored nowhere', async () => {
+test('T871 the words go in untouched with the command, once, and are stored nowhere', async () => {
     test.setTimeout(90_000)
     ctx = await start('')
     const { call, turns, config, prompts, project, app } = ctx
@@ -94,7 +94,7 @@ test('T861 the words go in untouched with the command, once, and are stored nowh
     const id = opened.session.id
     const stored = (): any => config().workspaces.flatMap((w: any) => w.sessions).find((s: any) => s.id === id)
     await expect.poll(() => stored()?.cliSessionId).toBeTruthy()
-    expect(JSON.stringify(config())).not.toMatch(/T861 \\"double|first-prompts/)
+    expect(JSON.stringify(config())).not.toMatch(/T871 \\"double|first-prompts/)
     expect(stored().cliCommand).toBe('claude --dangerously-skip-permissions --model opus --effort high')
 
     // the window drawn again finds the session running: nothing is started, nothing is said again
@@ -109,11 +109,11 @@ test('T861 the words go in untouched with the command, once, and are stored nowh
     expect(await call('POST', `/v1/sessions/${id}/close-owned-work`)).toEqual({ ok: true })
 })
 
-test('T861 a new folder: the prompt waits for the trust answer, and `clim open --template` sending it again does not double it', async () => {
+test('T871 a new folder: the prompt waits for the trust answer, and `clim open --template` sending it again does not double it', async () => {
     test.setTimeout(90_000)
     ctx = await start('trust')
     const { call, turns, prompts, project } = ctx
-    const opened = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T861 do the work', role: 'work' })
+    const opened = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T871 do the work', role: 'work' })
     expect(opened).toMatchObject({ promptSent: false, promptPending: true })
     expect(opened.session.awaitingInput).toBe(true)
     expect(turns()).toEqual([])
@@ -123,20 +123,20 @@ test('T861 a new folder: the prompt waits for the trust answer, and `clim open -
     const id = opened.session.id
     await call('POST', `/v1/sessions/${id}/input`, { keys: ['down', 'enter'] })
     await call('POST', `/v1/sessions/${id}/wait`, { timeoutMs: 30_000, quietMs: 2_000 })
-    expect(turns()).toEqual(['given: T861 do the work'])
-    expect(await call('POST', `/v1/sessions/${id}/input`, { text: 'T861 do the work' })).toMatchObject({ submitted: true, note: expect.stringContaining('Not typed') })
+    expect(turns()).toEqual(['given: T871 do the work'])
+    expect(await call('POST', `/v1/sessions/${id}/input`, { text: 'T871 do the work' })).toMatchObject({ submitted: true, note: expect.stringContaining('Not typed') })
     await sleep(1_500)
     expect(turns()).toHaveLength(1)
 
     await expect.poll(async () => (await call('GET', `/v1/sessions/${id}`)).state, { timeout: 15_000 }).toBe('idle')
     // said on purpose a second time, it is typed
-    await call('POST', `/v1/sessions/${id}/input`, { text: 'T861 do the work' })
-    await expect.poll(turns).toEqual(['given: T861 do the work', 'typed: T861 do the work'])
+    await call('POST', `/v1/sessions/${id}/input`, { text: 'T871 do the work' })
+    await expect.poll(turns).toEqual(['given: T871 do the work', 'typed: T871 do the work'])
     await expect.poll(async () => (await call('GET', `/v1/sessions/${id}`)).state, { timeout: 15_000 }).toBe('idle')
     expect(await call('POST', `/v1/sessions/${id}/close-owned-work`)).toEqual({ ok: true })
 })
 
-test('T861 Codex takes it as its last argument, untouched and once', async () => {
+test('T871 Codex takes it as its last argument, untouched and once', async () => {
     test.setTimeout(120_000)
     ctx = await start('')
     const { call, turns, log, project, config } = ctx
@@ -146,35 +146,35 @@ test('T861 Codex takes it as its last argument, untouched and once', async () =>
     expect(turns()).toEqual([`given: ${AWKWARD}`])
     expect(log()[0].start!.slice(0, 5)).toEqual(['--dangerously-bypass-approvals-and-sandbox', '-c', 'check_for_update_on_startup=false', '-m', 'gpt-6-sol'])
     expect(fs.readdirSync(project)).toEqual([])
-    expect(JSON.stringify(config())).not.toMatch(/T861 \\"double|first-prompts/)
+    expect(JSON.stringify(config())).not.toMatch(/T871 \\"double|first-prompts/)
 })
 
-test('T861 Codex behind its trust question: in after the answer, once', async () => {
+test('T871 Codex behind its trust question: in after the answer, once', async () => {
     test.setTimeout(90_000)
     ctx = await start('trust')
     const { call, turns, project, prompts } = ctx
-    const opened = await call('POST', '/v1/sessions', { path: project, command: 'codex', prompt: 'T861 codex work' })
+    const opened = await call('POST', '/v1/sessions', { path: project, command: 'codex', prompt: 'T871 codex work' })
     expect(opened).toMatchObject({ promptSent: false, promptPending: true })
     expect(turns()).toEqual([])
     expect(prompts()).toEqual([])
     await call('POST', `/v1/sessions/${opened.session.id}/input`, { keys: ['down', 'enter'] })
-    await expect.poll(turns).toEqual(['given: T861 codex work'])
-    expect((await call('POST', `/v1/sessions/${opened.session.id}/input`, { text: 'T861 codex work' })).note).toContain('Not typed')
+    await expect.poll(turns).toEqual(['given: T871 codex work'])
+    expect((await call('POST', `/v1/sessions/${opened.session.id}/input`, { text: 'T871 codex work' })).note).toContain('Not typed')
     await sleep(1_500)
     expect(turns()).toHaveLength(1)
 })
 
-test('T861 an agent that ends, or no longer takes it this way: said why, never typed again', async () => {
+test('T871 an agent that ends, or no longer takes it this way: said why, never typed again', async () => {
     test.setTimeout(120_000)
     ctx = await start('deaf')
     const { call, turns, project } = ctx
-    const deaf = await call('POST', '/v1/sessions', { path: project, command: 'claude', prompt: 'T861 deaf' })
+    const deaf = await call('POST', '/v1/sessions', { path: project, command: 'claude', prompt: 'T871 deaf' })
     expect(deaf).toMatchObject({ promptSent: false, promptPending: true, note: expect.stringContaining('without taking the prompt') })
     expect(turns()).toEqual([])
     // sent again it is held back once, and says so; the next one is typed
-    expect((await call('POST', `/v1/sessions/${deaf.session.id}/input`, { text: 'T861 deaf' })).note).toContain('send it once more')
-    await call('POST', `/v1/sessions/${deaf.session.id}/input`, { text: 'T861 deaf' })
-    await expect.poll(turns).toEqual(['typed: T861 deaf'])
+    expect((await call('POST', `/v1/sessions/${deaf.session.id}/input`, { text: 'T871 deaf' })).note).toContain('send it once more')
+    await call('POST', `/v1/sessions/${deaf.session.id}/input`, { text: 'T871 deaf' })
+    await expect.poll(turns).toEqual(['typed: T871 deaf'])
 })
 
 /** Every line the app typed into the shell shows on its screen: none of them names the prompt or its file. */
@@ -184,12 +184,12 @@ async function expectNoPromptOnScreen(page: Page, id: string, words: string): Pr
     expect(typed).not.toContain(words)
 }
 
-test('T861 the app killed and started again resumes the conversation and does not say the prompt again', async () => {
+test('T871 the app killed and started again resumes the conversation and does not say the prompt again', async () => {
     test.setTimeout(120_000)
     ctx = await start('', { CLIMANAGER_TEST_PTY_DAEMON: '0' })
     const { call, turns, log, config, project } = ctx
-    const { session } = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T861 once only' })
-    expect(turns()).toEqual(['given: T861 once only'])
+    const { session } = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T871 once only' })
+    expect(turns()).toEqual(['given: T871 once only'])
     await expect.poll(() => JSON.stringify(config())).toMatch(/cliSessionId/)
 
     const { page } = await restart(ctx)
@@ -199,16 +199,16 @@ test('T861 the app killed and started again resumes the conversation and does no
     expect(second).toEqual(['--dangerously-skip-permissions', '--model', 'opus', '--effort', 'high', '--resume', id])
     await sleep(3_000)
     expect(turns()).toHaveLength(1)
-    await expectNoPromptOnScreen(page, session.id, 'T861 once only')
-    expect(JSON.stringify(config())).not.toMatch(/T861 once only|first-prompts/)
+    await expectNoPromptOnScreen(page, session.id, 'T871 once only')
+    expect(JSON.stringify(config())).not.toMatch(/T871 once only|first-prompts/)
 })
 
-test('T861 killed while the trust question holds the prompt: the start command comes back without it', async () => {
+test('T871 killed while the trust question holds the prompt: the start command comes back without it', async () => {
     test.setTimeout(120_000)
     ctx = await start('trust', { CLIMANAGER_TEST_PTY_DAEMON: '0' })
     const { call, turns, log, project, app } = ctx
     // a file of a start that never got to read it
-    const { session, promptPending } = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T861 held back' })
+    const { session, promptPending } = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T871 held back' })
     expect(promptPending).toBe(true)
     fs.writeFileSync(path.join(app.userDataDir, 'first-prompts', 'left-over.txt'), 'x')
 
@@ -217,21 +217,21 @@ test('T861 killed while the trust question holds the prompt: the start command c
     await expect.poll(() => fs.readdirSync(path.join(app.userDataDir, 'first-prompts'))).toEqual([])
     await sleep(3_000)
     expect(turns()).toEqual([])
-    await expectNoPromptOnScreen(page, session.id, 'T861 held back')
+    await expectNoPromptOnScreen(page, session.id, 'T871 held back')
 })
 
-test('T861 a session the terminal daemon kept: the held prompt still goes in once, after the answer', async () => {
+test('T871 a session the terminal daemon kept: the held prompt still goes in once, after the answer', async () => {
     test.setTimeout(120_000)
     ctx = await start('trust', { CLIMANAGER_TEST_PTY_DAEMON: '1' })
     const { call, turns, log, project } = ctx
-    const { session, promptPending } = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T861 kept' })
+    const { session, promptPending } = await call('POST', '/v1/sessions', { path: project, template: 'work', prompt: 'T871 kept' })
     expect(promptPending).toBe(true)
 
     const { page } = await restart(ctx)
     await expect.poll(() => termText(page, session.id), { timeout: 40_000 }).toContain('Yes, I trust this folder')
     expect(turns()).toEqual([])
     await page.evaluate((id) => (window as any).api.writeTerminal(id, '\r'), session.id)
-    await expect.poll(turns, { timeout: 15_000 }).toEqual(['given: T861 kept'])
+    await expect.poll(turns, { timeout: 15_000 }).toEqual(['given: T871 kept'])
     await sleep(2_000)
     expect(turns()).toHaveLength(1)
     expect(log().filter((entry) => entry.start)).toHaveLength(1)

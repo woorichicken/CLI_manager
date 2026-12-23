@@ -9,7 +9,7 @@ import { AgentStarts, firstPromptAgent, FirstPromptFiles, FIRST_PROMPT_FEATURES,
 import type { Workspace } from '../../src/shared/types'
 
 /**
- * T860 — a new session's first prompt goes in with the start command (decision 0033), without Electron: which commands
+ * T870 — a new session's first prompt goes in with the start command (decision 0033), without Electron: which commands
  * take it, that a real shell hands the words over untouched and runs none of them, what counts as «it went in», and
  * that a caller who sends the pending prompt again does not double it.
  */
@@ -22,7 +22,7 @@ function runFaster(): void {
     Date.now = () => began + (realNow() - began) * FASTER
 }
 let root = ''
-test.beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "climanger t860 it's-")) })
+test.beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "climanger t870 it's-")) })
 test.afterEach(() => {
     Date.now = realNow
     fs.rmSync(root, { recursive: true, force: true })
@@ -31,7 +31,7 @@ test.afterEach(() => {
 const AWKWARD = `"double" 'single' $HOME \`touch PWNED1\` $(touch PWNED2) \\back !! ; touch PWNED3 & | > PWNED4\n둘째 줄 한글 🙂 \${PATH}\n\t-- --flag <<EOF`
 const aliases = (name: string): string | undefined => ({ cldy: 'claude --dangerously-skip-permissions', cldp: 'claude -p', cldr: 'claude --resume' })[name]
 
-test.describe('T860 which commands take the prompt', () => {
+test.describe('T870 which commands take the prompt', () => {
     for (const command of [
         'claude', 'cldy', 'glm-on && cldy --model opus', '/opt/homebrew/bin/claude', "'/Applications/My Tools/claude' --verbose",
         'claude --dangerously-skip-permissions --model opus --effort high', 'claude --allowedTools Read Write', 'claude --add-dir /tmp'
@@ -79,7 +79,7 @@ function starts(over: Partial<AgentStartDeps> = {}, screen: Partial<AgentStartDe
     return { service, live, dir, file, offer: (prompt = 'hi', wanted = () => true) => service.offer('s', 'claude', prompt, wanted) }
 }
 
-test.describe('T860 handing it over', () => {
+test.describe('T870 handing it over', () => {
     for (const shell of ['zsh', 'bash', 'sh']) {
         test(`${shell} passes the words untouched and runs none of them`, async () => {
             const { service, offer } = starts()
@@ -170,7 +170,7 @@ test.describe('T860 handing it over', () => {
     })
 })
 
-test.describe('T860 did it go in', () => {
+test.describe('T870 did it go in', () => {
     const CLAUDE = { kind: 'claude', pid: 7 }
 
     test('the hook, the registry, the conversation file and a running turn each say so', async () => {
@@ -269,7 +269,7 @@ test.describe('T860 did it go in', () => {
     })
 })
 
-test.describe('T860 the opener', () => {
+test.describe('T870 the opener', () => {
     /** The service over a terminal whose agent asks to trust the folder until `answer()`. */
     type Live = { asks: boolean; promptedAt: number; printed: number; alive: boolean; unused: boolean; front: { kind: string; pid?: number }; handsOver: boolean }
     function app(asksFirst = true, onGiven: (live: Live, id: string, starts: AgentStarts) => void = (live) => { if (!live.asks) live.promptedAt = Date.now() }) {

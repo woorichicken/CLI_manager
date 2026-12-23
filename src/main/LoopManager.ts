@@ -72,6 +72,8 @@ export class LoopManager {
     private readonly loopCounter: LoopCounter
     /** Current detection config (mirrors LoopCounter; also drives the idle timer). */
     private config: LoopDetectionConfig
+    /** The saved loop sessions. `store.get` re-reads all of config.json, and this is looked up on every terminal's output. */
+    private sessions: LoopSession[]
 
     /** Per-terminal quiet timers: fire after QUIET_READY_MS of silence → ready */
     private readonly quietTimers = new Map<string, NodeJS.Timeout>()
@@ -91,6 +93,7 @@ export class LoopManager {
         this.terminalManager = terminalManager
         this.cliSessionTracker = cliSessionTracker
         this.broadcast = broadcast
+        this.sessions = (this.store.get('loopSessions') || []) as LoopSession[]
 
         // Build LoopCounter with persisted config and an onIteration callback.
         const config = this.loadConfig()
@@ -412,7 +415,7 @@ export class LoopManager {
     // -------------------------------------------------------------------------
 
     private buildState(sessions: LoopSession[]): LoopState {
-        return { projects: this.loadProjects(), sessions }
+        return { projects: this.loadProjects(), sessions: structuredClone(sessions) }
     }
 
     private loadProjects(): LoopProject[] {
@@ -424,10 +427,11 @@ export class LoopManager {
     }
 
     private loadSessions(): LoopSession[] {
-        return (this.store.get('loopSessions') || []) as LoopSession[]
+        return this.sessions
     }
 
     private saveSessions(sessions: LoopSession[]): void {
+        this.sessions = sessions
         this.store.set('loopSessions', sessions)
     }
 
