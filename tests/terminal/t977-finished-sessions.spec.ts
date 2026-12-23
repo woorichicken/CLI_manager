@@ -38,7 +38,7 @@ async function shot(page: Page, name: string): Promise<void> {
 
 type Call = (method: string, route: string, body?: unknown, caller?: string) => Promise<{ status: number; json: any }>
 
-async function launch(options: { leadLeavesShell?: boolean } = {}): Promise<{ call: Call; transcriptOf: (id: string) => string; configFile: string; page: Page; project: string; leadPidFile: string }> {
+async function launch(options: { leadLeavesShell?: boolean; unset?: boolean } = {}): Promise<{ call: Call; transcriptOf: (id: string) => string; configFile: string; page: Page; project: string; leadPidFile: string }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t977-'))
     fs.writeFileSync(path.join(home, '.zshrc'), '')
     const project = path.join(home, 'project')
@@ -64,7 +64,7 @@ async function launch(options: { leadLeavesShell?: boolean } = {}): Promise<{ ca
     result = await launchAppWithWorkspaces(
         [{ id: 'w977', name: 'T977 project', path: project, sessions: [lead, agent('worker', 'Login fix', '--work-ms 4000')] }] as never,
         {
-            settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: undefined } as never,
+            settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: options.unset ? undefined : true } as never,
             config: { sessionRelations: [{ from: 'lead', to: 'worker', kind: 'opened', at: Date.now() - 60_000 }] },
             env: {
                 HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim'),
@@ -152,12 +152,18 @@ test('T977 an agent that ended and left a shell gets no line, and nothing in the
     expect(fs.readdirSync(project)).toEqual([])
 })
 
-test('T977 Settings › Agents: on unless saved off, marked Preview; off types nothing', async () => {
+test('T977 Settings › Agents: off unless turned on, marked Preview; off types nothing', async () => {
     test.setTimeout(150_000)
-    const { call, configFile, page } = await launch()
+    const { call, configFile, page } = await launch({ unset: true })
     const openAgents = async (): Promise<void> => {
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByTestId('settings-category-agents').click()
+    }
+    if (!BEFORE) {
+        await send(call, 'worker', 'quiet work', 'lead')
+        await waitForBufferText(page, 'worker', 'ANSWER[1]: quiet work', 15_000)
+        await page.waitForTimeout(8000)
+        expect(await finishedLines(page)).toBe(0)
     }
     await openAgents()
     if (BEFORE) {
@@ -167,16 +173,14 @@ test('T977 Settings › Agents: on unless saved off, marked Preview; off types n
     }
     const toggle = page.getByRole('switch', { name: TITLE })
     await toggle.scrollIntoViewIfNeeded()
-    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
     await expect(page.locator('[data-setting="tell-parent-when-done"] [data-preview-mark]')).toHaveCount(1)
     await shot(page, '70031d35-settings')
     await toggle.click()
     await page.getByRole('button', { name: 'Save', exact: true }).last().click()
-    await expect.poll(() => JSON.parse(fs.readFileSync(configFile, 'utf8')).settings.tellParentWhenDone).toBe(false)
+    await expect.poll(() => JSON.parse(fs.readFileSync(configFile, 'utf8')).settings.tellParentWhenDone).toBe(true)
+    expect((await call('GET', '/v1/settings')).json.settings.tellParentWhenDone).toBe(true)
 
-    await send(call, 'worker', 'quiet work', 'lead')
-    await waitForBufferText(page, 'worker', 'ANSWER[1]: quiet work', 15_000)
-    await page.waitForTimeout(8000)
-    expect(await finishedLines(page)).toBe(0)
-    expect((await call('GET', '/v1/settings')).json.settings.tellParentWhenDone).toBe(false)
+    await send(call, 'worker', 'told work', 'lead')
+    await expect.poll(() => finishedLines(page), { timeout: 30_000 }).toBe(1)
 })
