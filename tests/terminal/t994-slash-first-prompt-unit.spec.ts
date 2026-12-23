@@ -4,7 +4,7 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 
 /**
- * T973 — `/` words typed while the agent still starts. A `/` command's panel hides the input box, so no box after Enter
+ * T994 — `/` words typed while the agent still starts. A `/` command's panel hides the input box, so no box after Enter
  * read as «it went» — also when the agent had drawn no box yet. The Enter typed before the agent reads keys is lost and
  * the words then sit in its box, answered as sent (f323: 4 of 4 with an agent that takes 6s to start).
  */
@@ -34,7 +34,7 @@ function starting(agent: Agent, startsMs: number | null, after: 'box' | 'panel' 
     const service = new ControlApiService({
         store: { get: () => [{ id: 'w', name: 'w', path: '/', sessions: [{ id: 's', name: 's', cwd: '/', cliToolName: agent }] }], set() {} },
         terminals: {
-            events: new EventEmitter(), hasTerminal: () => true, foregroundProgram: async () => '42',
+            events: new EventEmitter(), hasTerminal: () => true, attachedPty: () => 'pty', foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:1',
             writeInput(_id: string, data: string) {
                 writes.push(data)
                 if (data !== '\r') draft += data.replace(/\x1b\[20[01]~/g, '')
@@ -46,14 +46,14 @@ function starting(agent: Agent, startsMs: number | null, after: 'box' | 'panel' 
         },
         mirror, hookStatus: () => null, relations: {}, broadcast() {}
     } as unknown as ControlApiDeps)
-    return { send: (text: string) => service.typeForChat('s', text), enters: () => writes.filter((data) => data === '\r').length, draft: () => draft }
+    return { send: (text: string) => service.typeForChat('s', text), loop: (text: string) => service.typeIntoLoop('s', text, agent), enters: () => writes.filter((data) => data === '\r').length, draft: () => draft }
 }
 
 test.describe.configure({ mode: 'parallel', timeout: 40_000 })
 
 for (const agent of ['claude', 'codex'] as const) {
     for (const text of ['/pitch-deck from my notes', '/clear']) {
-        test(`T973 ${agent}: ${text} typed before the agent draws its box is sent once it is there`, async () => {
+        test(`T994 ${agent}: ${text} typed before the agent draws its box is sent once it is there`, async () => {
             const { send, enters, draft } = starting(agent, 1_500)
             expect(await send(text)).toBe(true)
             expect(draft()).toBe('')
@@ -61,13 +61,24 @@ for (const agent of ['claude', 'codex'] as const) {
         })
     }
 
-    test(`T973 ${agent}: an agent that never draws a box is not «sent», and Enter is not pressed again`, async () => {
+    test(`T994 ${agent}: a loop's first words are held to the same`, async () => {
+        const late = starting(agent, 1_500)
+        expect(await late.loop('/pitch-deck from my notes')).toBe('submitted')
+        expect(late.draft()).toBe('')
+        const never = starting(agent, null)
+        expect(await never.loop('/clear')).toBe('stuck')
+        const open = starting(agent, 0, 'panel')
+        expect(await open.loop('/config')).toBe('submitted')
+        expect(open.enters()).toBe(1)
+    })
+
+    test(`T994 ${agent}: an agent that never draws a box is not «sent», and Enter is not pressed again`, async () => {
         const { send, enters } = starting(agent, null)
         expect(await send('/clear')).toBe(false)
         expect(enters()).toBe(1)
     })
 
-    test(`T973 ${agent}: a command with no box after it still counts as sent: a panel in an open or a starting session, a screen without a box`, async () => {
+    test(`T994 ${agent}: a command with no box after it still counts as sent: a panel in an open or a starting session, a screen without a box`, async () => {
         const open = starting(agent, 0, 'panel')
         const asked = Date.now()
         expect(await open.send('/config')).toBe(true)

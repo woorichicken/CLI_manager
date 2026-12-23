@@ -1580,6 +1580,7 @@ export class ControlApiService {
         if (box?.typed.trim()) return 'busy'
         const initialScreen = !box && agent === 'claude' ? this.deps.mirror.screen(terminalId) : undefined
         const plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
+        const readsKeys = box || this.deps.mirror.bracketedPaste(terminalId) ? 0 : null
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
         if (await shellLeft()) return 'ended'
@@ -1588,7 +1589,7 @@ export class ControlApiService {
         await sleep(submitDelay(line.length))
         const enter = async (): Promise<boolean> => !(await shellLeft()) && write('\r')
         if (!(await enter())) return stopped() === 'released' ? 'released' : 'lost'
-        const submitted = await this.confirmSubmitted(terminalId, line, enter, 0, agent, plainLoop)
+        const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop)
         // A new or closed terminal, or a shell, also has an empty box. That does not confirm the old prompt.
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
         if (after) return after === 'gone' ? 'lost' : after

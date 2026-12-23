@@ -649,7 +649,7 @@ Codex's `›` line) is taken as submitted, as before.
 
 A `/` command may cover the box with its panel, so for `/…` no box after Enter also reads as submitted — except when the
 agent was still starting as the text was typed (no box, bracketed paste off). Its early Enter is lost and the text waits
-in the box, so the box has to be seen first (T973). The same goes for `promptSent` of a new session.
+in the box, so the box has to be seen first (T994). The same goes for `promptSent` of a new session and for a loop.
 
 | HTTP | Code | Details |
 |---|---|---|
