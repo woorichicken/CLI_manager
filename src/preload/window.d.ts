@@ -54,7 +54,7 @@ declare global {
             remoteNetworkOnline: () => void
             onRemoteSessionState: (callback: (data: { sessionId: string; info: import('../shared/remoteSession').RemoteConnectionInfo | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
-            removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean>
+            removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean | { notice: string }>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
             renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<true | { error: string }>
             reorderSessions: (workspaceId: string, sessionIds: string[]) => Promise<boolean>

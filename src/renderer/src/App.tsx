@@ -1514,7 +1514,8 @@ function App() {
             title: 'Delete Workspace',
             message: 'Are you sure you want to delete this workspace? This action cannot be undone.',
             onConfirm: async () => {
-                await window.api.removeWorkspace(id)
+                const removed = await window.api.removeWorkspace(id)
+                if (typeof removed === 'object') setSessionNotice(removed.notice)
                 setWorkspaces(prev => prev.filter(w => w.id !== id))
                 // Remove from workspace order as well
                 setWorkspaceOrder(prev => prev.filter(wid => wid !== id))

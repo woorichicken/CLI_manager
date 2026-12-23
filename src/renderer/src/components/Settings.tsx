@@ -2030,7 +2030,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded">
                                             <p className="text-xs text-yellow-200">
                                                 <strong>Note:</strong> Deleting a worktree removes the local directory and git worktree metadata.
-                                                The local branch is also deleted by default. Remote branches on GitHub are not affected.
+                                                The local branch is also deleted by default. If another branch is checked out there, both are kept. Remote branches on GitHub are not affected.
                                             </p>
                                         </div>
                                     </div>
