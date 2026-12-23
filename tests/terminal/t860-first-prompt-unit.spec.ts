@@ -62,7 +62,7 @@ test.describe('T860 which commands take the prompt', () => {
 
 function starts(over: Partial<AgentStartDeps> = {}, screen: Partial<AgentStartDeps['screen']> = {}) {
     const dir = path.join(root, 'first prompts')
-    const live = { front: { kind: 'shell' } as { kind: string; pid?: number }, registry: null as ReturnType<AgentStartDeps['registry']>, shell: 'zsh' as string | null, terminal: true }
+    const live = { front: { kind: 'shell' } as { kind: string; pid?: number }, registry: null as ReturnType<AgentStartDeps['registry']>, shell: 'zsh' as string | null, terminal: true, alive: true }
     const service = new AgentStarts({
         files: new FirstPromptFiles(dir),
         shellName: async () => live.shell,
@@ -71,6 +71,7 @@ function starts(over: Partial<AgentStartDeps> = {}, screen: Partial<AgentStartDe
         conversationId: () => 'conv',
         spokeSince: () => false,
         hasTerminal: () => live.terminal,
+        isAlive: () => live.alive,
         screen: { flush: async () => {}, showsAwaitingInput: () => false, showsBusy: () => false, showsUnusedInputBox: () => false, lastOutputAt: () => 0, ...screen },
         ...over
     })
@@ -223,7 +224,7 @@ test.describe('T860 did it go in', () => {
         ended.offer()
         await ended.service.take('s')
         ended.live.front = CLAUDE
-        setTimeout(() => { ended.live.front = { kind: 'shell' } }, 600)
+        setTimeout(() => { ended.live.front = { kind: 'shell' }; ended.live.alive = false }, 600)
         expect((await ended.service.outcome('s')).kind).toBe('ended')
 
         const deaf = starts({}, { showsUnusedInputBox: () => true })
@@ -270,28 +271,29 @@ test.describe('T860 did it go in', () => {
 
 test.describe('T860 the opener', () => {
     /** The service over a terminal whose agent asks to trust the folder until `answer()`. */
-    function app(asksFirst = true) {
+    type Live = { asks: boolean; promptedAt: number; printed: number; alive: boolean; unused: boolean; front: { kind: string; pid?: number }; handsOver: boolean }
+    function app(asksFirst = true, onGiven: (live: Live, id: string, starts: AgentStarts) => void = (live) => { if (!live.asks) live.promptedAt = Date.now() }) {
         const data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: root, sessions: [{ id: 'lead' }, { id: 'other' }] }] }
         const store = { get: (key: string) => structuredClone(data[key]), set: (key: string, value: unknown) => { data[key] = structuredClone(value) } }
         const writes: string[] = []
         const noted: { text: string; caller?: string; client?: string }[] = []
-        const live = { asks: asksFirst, promptedAt: 0, printed: 1 }
+        const live: Live = { asks: asksFirst, promptedAt: 0, printed: 1, alive: true, unused: false, front: { kind: 'claude', pid: 7 }, handsOver: true }
         const mirror = {
             attach() {}, detach() {}, flush: async () => {}, screen: () => ['x'], inputBox: () => null, codexInput: () => null, opencodeInput: () => null,
             hasExited: () => false, lastOutputAt: () => live.printed, lastScreenChangeAt: () => 0, showsBusy: () => writes.length > 0, showsIdleInputBox: () => false,
-            showsUnusedInputBox: () => false, showsAwaitingInput: () => live.asks, asksQuestion: () => live.asks, isPartial: () => false, bracketedPaste: () => true,
+            showsUnusedInputBox: () => live.unused, showsAwaitingInput: () => live.asks, asksQuestion: () => live.asks, isPartial: () => false, bracketedPaste: () => true,
             summary: () => ({ text: '' })
         }
         const agentStarts = new AgentStarts({
-            files: new FirstPromptFiles(path.join(root, 'prompts')), shellName: async () => 'zsh', front: async () => ({ kind: 'claude', pid: 7 }),
+            files: new FirstPromptFiles(path.join(root, 'prompts')), shellName: async () => (live.handsOver ? 'zsh' : 'fish'), front: async () => live.front,
             registry: () => (live.promptedAt ? { status: 'idle', promptedAt: live.promptedAt } : null),
-            conversationId: () => undefined, spokeSince: () => false, screen: mirror, hasTerminal: () => true
+            conversationId: () => undefined, spokeSince: () => false, screen: mirror, hasTerminal: () => true, isAlive: () => live.alive
         })
         const service = new ControlApiService({
             store, mirror, starts: agentStarts, hookStatus: () => null, relations: { recordOpened() {}, forget() {} },
             terminals: { events: new EventEmitter(), hasTerminal: () => true, hasChildProcess: async () => true, foregroundProgram: async () => 'x', attachedPty: () => 1, writeInput: (_: string, text: string) => { writes.push(text); return true } },
             noteApiInput: (_: string, text: string, origin: { caller?: string; client?: string }) => noted.push({ text, ...origin }),
-            broadcast: (_: string, event: { type?: string; sessionId?: string }) => { if (event.type === 'opened') void agentStarts.take(event.sessionId!).then(() => { if (!live.asks) live.promptedAt = Date.now() }) }
+            broadcast: (_: string, event: { type?: string; sessionId?: string }) => { if (event.type === 'opened') void agentStarts.take(event.sessionId!).then(() => { onGiven(live, event.sessionId!, agentStarts) }) }
         } as unknown as ControlApiDeps)
         const open = (over: object = {}) => service.openSession({ workspaceId: 'w', command: 'claude', prompt: 'do the work', client: 'clim', caller: 'lead', ...over })
         const answer = async (): Promise<void> => {
@@ -300,9 +302,54 @@ test.describe('T860 the opener', () => {
             live.promptedAt = Date.now()
             await new Promise((resolve) => setTimeout(resolve, 2_300))
         }
-        return { service, writes, noted, open, answer, sessions: () => (data.workspaces as Workspace[])[0].sessions }
+        return { live, service, writes, noted, open, answer, sessions: () => (data.workspaces as Workspace[])[0].sessions }
     }
     const typedText = (writes: string[]): string[] => writes.filter((text) => text !== '\r')
+
+    /** Decision 0033: `clim` types the prompt itself when neither is said, so only a certain «no» may say neither. */
+    const SHELL = { kind: 'shell', pid: 1 }
+    const ENDS: [string, 'pending' | 'neither', (live: Live, id: string, starts: AgentStarts) => void][] = [
+        ['a slow shell: no agent seen for a minute', 'pending', (live) => { live.front = SHELL }],
+        ['another program first (`setup && claude`)', 'pending', (live) => { live.front = { kind: 'other', pid: 3 } }],
+        ['the process list cannot be read', 'pending', (live) => { live.front = { kind: 'unknown' } }],
+        ['a startup question', 'pending', (live) => { live.asks = true }],
+        ['a login or welcome screen the app does not know, no hook and no registry', 'pending', () => {}],
+        ['ready and idle without it', 'pending', (live) => { live.unused = true }],
+        ['suspended with Ctrl-Z', 'pending', (live) => { setTimeout(() => { live.front = SHELL }, 700) }],
+        ['the agent ended', 'neither', (live) => { setTimeout(() => { live.front = SHELL; live.alive = false }, 700) }],
+        ['the terminal ended', 'neither', (_live, id, starts) => { setTimeout(() => starts.forget(id), 300) }]
+    ]
+    for (const [name, answers, happens] of ENDS) test(`not seen going in — ${name}: ${answers}`, async () => {
+        runFaster()
+        const a = app(false, happens)
+        const opened = await a.open()
+        expect(opened.promptSent).toBe(false)
+        expect(opened.promptPending).toBe(answers === 'pending' ? true : undefined)
+        expect(opened.note).toBeTruthy()
+        expect(a.writes).toEqual([])
+        await a.service.sendInput(opened.session.id, { text: 'do the work', client: 'clim', caller: 'lead' })
+        expect(typedText(a.writes)).toEqual(answers === 'pending' ? [] : ['do the work'])
+    })
+
+    test('never handed over: typed, and answered as before', async () => {
+        const a = app(false, (live) => { live.promptedAt = 0 })
+        a.live.handsOver = false
+        const opened = await a.open()
+        expect(opened).toMatchObject({ promptSent: true })
+        expect(opened.promptPending).toBeUndefined()
+        expect(typedText(a.writes)).toEqual(['do the work'])
+    })
+
+    test('an ignored prompt is the opener\'s only once it goes in', async () => {
+        runFaster()
+        const a = app(false, (live) => { live.unused = true })
+        await a.open()
+        expect(a.noted).toEqual([])
+        a.live.unused = false
+        a.live.promptedAt = Date.now()
+        a.live.printed++
+        await expect.poll(() => a.noted).toEqual([{ text: 'do the work', caller: 'lead', client: 'clim' }])
+    })
 
     test('goes in with the command: sent, nothing typed, the opener on record, no guard left', async () => {
         const a = app(false)

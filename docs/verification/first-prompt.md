@@ -18,9 +18,9 @@ last-reviewed: 2026-12-23
 python3 scripts/check-first-prompt.py          # claude 만: … check-first-prompt.py claude
 ```
 
-`OK` = 첫 말이 원문 그대로 한 번 들어가고, 셸이 그 글을 실행하지 않았고, 그 뒤 키보드도 받는다. 마지막 확인: 2026-12-23 claude 2.1.356 · codex 0.178.0 둘 다 OK.
+`OK` = 첫 말이 원문 그대로 한 번 들어가고, 셸이 그 글을 실행하지 않았고, 그 뒤 키보드도 받는다. 마지막 확인: 2026-12-23 claude 2.1.356·2.1.357 · codex 0.178.0 둘 다 OK.
 
-`FAIL` 이면 앱은 멈추지 않는다 — `promptSent: false` 와 까닭을 답하고 다시 치지 않는다. 고칠 곳은 `src/main/firstPrompt.ts` `INPUT_FORMS` 한 줄이다.
+`FAIL` 이면 앱은 멈추지 않는다 — `promptSent: false`·`promptPending: true` 와 까닭(`note`)을 답하고 다시 치지 않는다. 고칠 곳은 `src/main/firstPrompt.ts` `INPUT_FORMS` 한 줄이다.
 
 ## 증명
 

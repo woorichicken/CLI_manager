@@ -958,7 +958,7 @@ Claude Code and Codex take `prompt` **with their start command**, from a file (d
 - `promptSent: false`, **`promptPending: true`** — it is not in yet and goes in by itself, usually after a startup question
   (`session.awaitingInput`) is answered with `keys`. **Do not send it again.** If the same caller does, `/input` answers
   `submitted: true` with a `note` and types nothing — once, until two minutes after it went in.
-- `promptSent: false` with only `note` — the agent ended or did not take it. The app does not type it again.
+- `promptSent: false` with only `note` — it certainly did not go in: the agent or its terminal ended. The app does not type it again.
 - A release cannot take back a prompt already given: it stops only one still to be typed.
 - When it went in: the first turn of `GET /v1/sessions/:id/turns` has the time in `ts` and the opener in `via`.
 

@@ -42,8 +42,22 @@ agents' own way in (2026-12-23). Measured with the real CLIs, empty config folde
 - A caller that sends it anyway is not doubled: after `promptPending`, the same words from the same caller and client
   (both absent counts as the same) are answered `submitted: true` with a note and not typed — once, until two minutes
   after the prompt went in. `clim open --template` in a new folder does exactly this.
-- An agent that ends, or sits ready for 20 s without taking it, is said in `note` and in the Autocron run. The app
-  never types it again by itself: that could make the agent do the work twice.
+- **Neither `promptSent` nor `promptPending` means it certainly did not go in**, because `clim` then types it. Only two ends say
+  that: the agent's process is gone, or its terminal ended. Every other end after the hand-over may still turn into a
+  turn and answers `promptPending: true`:
+
+  | After the start command was typed | Answer |
+  |---|---|
+  | seen going in | `promptSent: true` |
+  | a startup question, a login or an unknown screen | `promptPending` |
+  | no agent seen for a minute (slow shell, `setup && claude`, `ps` unreadable, connection to the terminal lost) | `promptPending` |
+  | agent ready for 20 s, or an empty input box after a minute | `promptPending`, `note` says it may not take it this way any more |
+  | agent suspended (Ctrl-Z; it goes in after `fg`, measured) | `promptPending` |
+  | agent's process gone, terminal ended | neither, `note` why |
+  | never handed over (another shell, the window did not type) | typed as before |
+
+  A slow SessionStart hook (26 s measured) keeps Claude's registry at `busy`; the prompt goes in when it ends.
+- The app never types the prompt again by itself: that could make the agent do the work twice.
 - Where typing remains, Claude is ready at its SessionStart hook or its registry's `idle`; both come only after its
   startup questions. The still screen is the last resort (0003). No hook is added; the installer does not change.
 - `/v1/health` lists `first-prompt-in-command:<agent>` for each agent that takes it.

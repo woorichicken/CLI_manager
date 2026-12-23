@@ -169,10 +169,10 @@ test('T861 an agent that ends, or no longer takes it this way: said why, never t
     ctx = await start('deaf')
     const { call, turns, project } = ctx
     const deaf = await call('POST', '/v1/sessions', { path: project, command: 'claude', prompt: 'T861 deaf' })
-    expect(deaf).toMatchObject({ promptSent: false, note: expect.stringContaining('without taking the prompt') })
-    expect(deaf.promptPending).toBeUndefined()
+    expect(deaf).toMatchObject({ promptSent: false, promptPending: true, note: expect.stringContaining('without taking the prompt') })
     expect(turns()).toEqual([])
-    // the caller sends it, as the note says
+    // sent again it is held back once, and says so; the next one is typed
+    expect((await call('POST', `/v1/sessions/${deaf.session.id}/input`, { text: 'T861 deaf' })).note).toContain('send it once more')
     await call('POST', `/v1/sessions/${deaf.session.id}/input`, { text: 'T861 deaf' })
     await expect.poll(turns).toEqual(['typed: T861 deaf'])
 })

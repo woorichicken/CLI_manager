@@ -53,7 +53,7 @@ import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
-import { AgentStarts, FirstPromptFiles, readClaudeRegistry } from './firstPrompt'
+import { AgentStarts, FirstPromptFiles, isProcessAlive, readClaudeRegistry } from './firstPrompt'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
 import { remoteBotKey } from '../shared/remoteBots'
 import { allChatThreads, chatThreadParentIds, chatThreadsFor, pollChatThreadChanges, ReplyCounter } from './chatThreads'
@@ -972,7 +972,8 @@ const agentStarts: AgentStarts = new AgentStarts({
     conversationId: (id) => sessionById(id)?.cliSessionId,
     spokeSince: (id, since) => conversationService.spokeSince(id, since),
     screen: terminalMirror,
-    hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id)
+    hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id),
+    isAlive: isProcessAlive
 })
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,

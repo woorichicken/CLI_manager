@@ -1451,19 +1451,23 @@ export class ControlApiService {
     ): { sent: boolean; pending: boolean; note?: string } {
         const { outcome, at } = given
         const sent = outcome === 'taken'
-        const pending = outcome === 'question' || outcome === 'late'
-        if ((sent || pending) && origin) this.deps.noteApiInput?.(sessionId, prompt, origin, at)
+        const pending = !sent && outcome !== 'ended'
+        const note = (): void => { if (origin) this.deps.noteApiInput?.(sessionId, prompt, origin, at) }
+        // on record before it goes in, so a late landing is never the person's; an ignored one may be for nothing
+        if (sent || (pending && outcome !== 'ignored')) note()
         if (pending) {
             const guard = { text: sameWords(prompt), caller: origin?.caller, client: origin?.client, until: Infinity }
             if (origin) this.pendingPrompts.set(sessionId, guard)
             void this.deps.starts!.landed(sessionId).then((landed) => {
-                if (landed) guard.until = Date.now() + SAME_PROMPT_MS
-                else if (this.pendingPrompts.get(sessionId) === guard) this.pendingPrompts.delete(sessionId)
+                if (landed) {
+                    guard.until = Date.now() + SAME_PROMPT_MS
+                    if (outcome === 'ignored') note()
+                } else if (this.pendingPrompts.get(sessionId) === guard) this.pendingPrompts.delete(sessionId)
             })
         }
         const lastLine = outcome === 'ended' || outcome === 'ignored' ? this.deps.mirror.summary(sessionId).text : ''
-        const note = FIRST_PROMPT_NOTES[outcome]
-        return { sent, pending, ...(note ? { note: lastLine ? `${note} Last line on its screen: ${maskWords(lastLine)}` : note } : {}) }
+        const why = FIRST_PROMPT_NOTES[outcome]
+        return { sent, pending, ...(why ? { note: lastLine ? `${why} Last line on its screen: ${maskWords(lastLine)}` : why } : {}) }
     }
 
     /** The opener sending a first prompt again that goes in by itself (`clim open --template` answers the trust question, then does). */
@@ -3700,7 +3704,7 @@ function inputBusy(message: string): ControlApiError {
     return new ControlApiError(409, 'input_busy', message)
 }
 
-const PROMPT_ALREADY_GIVEN = 'Not typed: this is the first prompt the session was opened with, and it goes in by itself.'
+const PROMPT_ALREADY_GIVEN = 'Not typed: this is the first prompt the session was opened with, and it goes in by itself. If the screen shows it never did, send it once more.'
 
 const FIRST_PROMPT_NOTES: Partial<Record<FirstPromptOutcome, string>> = {
     question:
@@ -3711,8 +3715,8 @@ const FIRST_PROMPT_NOTES: Partial<Record<FirstPromptOutcome, string>> = {
         'read the screen before sending it again.',
     ended: 'The prompt was given with the start command, but the agent ended before taking it. It was not typed again.',
     ignored:
-        'The agent started without taking the prompt given with its start command (this version may no longer accept it that way). ' +
-        'It was not typed again: send it with send_input.'
+        'The agent sits ready without taking the prompt given with its start command (this version may no longer accept it that way). ' +
+        'It was not typed again. Read the screen: when it is still empty, send the prompt with send_input.'
 }
 
 const sameWords = (text: string): string => text.replace(/\r\n?/g, '\n').trim()

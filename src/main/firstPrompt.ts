@@ -75,6 +75,15 @@ export function readClaudeRegistry(configDir: string, pid: number): ClaudeRegist
     }
 }
 
+export function isProcessAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM'
+    }
+}
+
 export interface AgentStartDeps {
     files: FirstPromptFiles
     /** the terminal's shell, by name */
@@ -93,11 +102,13 @@ export interface AgentStartDeps {
         lastOutputAt(sessionId: string): number
     }
     hasTerminal: (sessionId: string) => boolean
+    isAlive: (pid: number) => boolean
 }
 
 /**
- * `declined`: not handed over, type it. `question`: it goes in after the answer. `late`: not seen, it may still go in.
- * `ended`: the agent went before taking it. `ignored`: the agent is ready and did not take it.
+ * `declined`: not handed over, type it. `ended`: the agent went before taking it. Those two are certain. After the others
+ * it may still go in: `question` once that is answered, `late` when nothing was seen, `ignored` from an agent that sits
+ * ready without it.
  */
 export type FirstPromptOutcome = 'taken' | 'declined' | 'question' | 'late' | 'ended' | 'ignored'
 
@@ -107,14 +118,14 @@ interface Handover {
     wanted: () => boolean
     state: 'offered' | 'taking' | 'handed' | 'declined'
     handedAt: number
-    agentSeen: boolean
+    /** the agent's process, once seen */
+    agentPid?: number
 }
 
 const LOOK_MS = 400
 const PICKUP_TIMEOUT_MS = 10_000
 const LANDING_TIMEOUT_MS = 60_000
 const QUESTION_STANDS_MS = 2_000
-/** Long: a caller told «ignored» sends the prompt itself, so an agent still loading must not be called that. */
 const UNTOUCHED_STANDS_MS = 20_000
 const LATER_LOOK_MS = 2_000
 /** An agent's own record may be stamped just before this clock reads the hand-over. */
@@ -146,7 +157,7 @@ export class AgentStarts {
 
     offer(sessionId: string, agent: ConversationAgent, prompt: string, wanted: () => boolean): void {
         const text = prompt.replace(/\0/g, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '')
-        this.handovers.set(sessionId, { agent, text, wanted, state: 'offered', handedAt: 0, agentSeen: false })
+        this.handovers.set(sessionId, { agent, text, wanted, state: 'offered', handedAt: 0 })
     }
 
     /** What to add to the session's start command as it is typed; '' when there is no prompt to give. Gives it once. */
@@ -179,32 +190,30 @@ export class AgentStarts {
         let questionSince = 0
         let untouchedSince = 0
         while (this.handovers.get(sessionId) === handover) {
-            if (handover.state === 'offered' && (!handover.wanted() || Date.now() - offeredAt > PICKUP_TIMEOUT_MS)) handover.state = 'declined'
+            const terminal = this.deps.hasTerminal(sessionId)
+            if (handover.state === 'offered' && (!terminal || !handover.wanted() || Date.now() - offeredAt > PICKUP_TIMEOUT_MS)) handover.state = 'declined'
             if (handover.state === 'declined') return this.finish(sessionId, 'declined')
-            if (!this.deps.hasTerminal(sessionId)) return this.finish(sessionId, 'ended')
             if (handover.state === 'handed') {
                 const seen = await this.look(sessionId, handover)
                 if (seen === 'taken' || seen === 'ended') return this.finish(sessionId, seen)
                 questionSince = seen === 'question' ? questionSince || Date.now() : 0
                 untouchedSince = seen === 'untouched' ? untouchedSince || Date.now() : 0
                 if (questionSince && Date.now() - questionSince >= QUESTION_STANDS_MS) return 'question'
-                if (untouchedSince && Date.now() - untouchedSince >= UNTOUCHED_STANDS_MS) return this.finish(sessionId, 'ignored')
-                if (Date.now() - handover.handedAt >= LANDING_TIMEOUT_MS) {
-                    return seen === 'unused' ? this.finish(sessionId, 'ignored') : 'late'
-                }
+                if (untouchedSince && Date.now() - untouchedSince >= UNTOUCHED_STANDS_MS) return 'ignored'
+                if (Date.now() - handover.handedAt >= LANDING_TIMEOUT_MS) return seen === 'unused' ? 'ignored' : 'late'
             }
             await sleep(LOOK_MS)
         }
         return 'ended'
     }
 
-    /** After `question` or `late`: resolves true once the agent took it, false when it no longer can. */
+    /** After an outcome that leaves it open: resolves true once the agent took it, false when it no longer can. */
     async landed(sessionId: string): Promise<boolean> {
         const handover = this.handovers.get(sessionId)
         let lookedAt = -1
-        while (handover && this.handovers.get(sessionId) === handover && this.deps.hasTerminal(sessionId)) {
+        while (handover && this.handovers.get(sessionId) === handover) {
             const changedAt = this.deps.screen.lastOutputAt(sessionId)
-            if (changedAt !== lookedAt || !handover.agentSeen) {
+            if (changedAt !== lookedAt || handover.agentPid === undefined || !this.deps.isAlive(handover.agentPid)) {
                 lookedAt = changedAt
                 const seen = await this.look(sessionId, handover)
                 if (seen === 'taken' || seen === 'ended') {
@@ -240,8 +249,8 @@ export class AgentStarts {
         const { kind, pid } = await this.deps.front(sessionId)
         await this.deps.screen.flush(sessionId)
         const running = kind === handover.agent
-        if (running && !handover.agentSeen) {
-            handover.agentSeen = true
+        if (running && pid !== undefined && handover.agentPid === undefined) {
+            handover.agentPid = pid
             // the shell opened the file before it started the agent
             this.deps.files.remove(sessionId)
         }
@@ -249,10 +258,11 @@ export class AgentStarts {
         const entry = running && kind === 'claude' && pid !== undefined ? this.deps.registry(pid) : null
         const id = entry?.sessionId ?? this.deps.conversationId(sessionId)
         if (id !== undefined && (this.promptedAt.get(id) ?? 0) >= since) return 'taken'
-        if ((entry?.promptedAt ?? 0) >= since) return 'taken'
         if (this.deps.spokeSince(sessionId, since)) return 'taken'
-        if (kind === 'shell') return handover.agentSeen ? 'ended' : null
-        if (kind === 'none' || kind === 'unknown') return null
+        // by its process, not by the shell in front: a suspended agent (Ctrl-Z) takes the prompt after `fg`
+        if (handover.agentPid !== undefined && !this.deps.isAlive(handover.agentPid)) return 'ended'
+        if ((entry?.promptedAt ?? 0) >= since) return 'taken'
+        if (kind === 'shell' || kind === 'none' || kind === 'unknown') return null
         if (this.deps.screen.showsAwaitingInput(sessionId)) return 'question'
         if (this.deps.screen.showsBusy(sessionId)) return 'taken'
         if (!running || !this.deps.screen.showsUnusedInputBox(sessionId)) return null
