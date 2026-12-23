@@ -191,6 +191,18 @@ test('T971 the pencil edits in the card; the card and the memo in the session al
     await expect(card(page, IDS.lead).locator('[data-memo-text]')).toHaveText('from the session')
     expect(stored(IDS.lead).memo).toBe('from the session')
 
+    // from one card's edit straight to the one under it: the first folds only after the click has landed
+    await card(page, IDS.lead).hover()
+    await card(page, IDS.lead).locator('[data-memo-edit]').click()
+    await card(page, IDS.bug).hover()
+    await card(page, IDS.bug).locator('[data-memo-edit]').click()
+    await expect(card(page, IDS.bug).locator('[data-memo-box]')).toBeFocused()
+    await expect(card(page, IDS.lead)).not.toHaveAttribute('data-editing', '')
+    await card(page, IDS.lead).locator('[data-memo-text]').click()
+    await expect(page.locator(TAB)).not.toHaveAttribute('data-active', 'true')
+    await page.keyboard.press('Meta+6')
+    await expect(text).toHaveCount(0)
+
     // a memo emptied here loses its card once the edit is over
     await card(page, IDS.lead).hover()
     await card(page, IDS.lead).locator('[data-memo-edit]').click()

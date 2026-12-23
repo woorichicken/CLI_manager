@@ -34,7 +34,7 @@ function readClosedMemo(value: unknown): ClosedMemo | null {
     }
 }
 
-/** Memos of closed sessions, newest first. A session that comes back under the same id takes its memo back. */
+/** Memos of closed sessions, newest first. A session opened again under its id takes its memo with it (openSession). */
 export class ClosedMemos {
     /** Sessions closed this run, so the memo pad's last save, which can arrive after the close, still finds its session. */
     private readonly latelyClosed = new Map<string, Omit<ClosedMemo, 'pages'>>()
@@ -52,7 +52,9 @@ export class ClosedMemos {
         this.latelyClosed.delete(session.id)
         this.latelyClosed.set(session.id, about)
         if (this.latelyClosed.size > LATELY_CLOSED_MAX) this.latelyClosed.delete(this.latelyClosed.keys().next().value!)
-        this.put(about, [session.memo ?? '', ...(session.memoPages ?? [])])
+        const pages = [session.memo ?? '', ...(session.memoPages ?? [])]
+        // a session closed without a memo says nothing about one kept earlier under its id
+        if (written(pages).length > 0) this.put(about, pages)
     }
 
     /** False when no session of that id was closed this run. */

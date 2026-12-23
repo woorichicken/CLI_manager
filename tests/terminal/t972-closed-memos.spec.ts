@@ -84,3 +84,20 @@ test('T972 closed with ⌘W, over the API and with its workspace: the memo is un
     await expect.poll(() => kept().map((m) => m.sessionId)).toEqual(['s-api', 's-key'])
     await expect(old).toHaveCount(2)
 })
+
+test('T972 Show Home Workspace turned off: its sessions leave, their memos stay', async () => {
+    const home = dir()
+    ctx = await launchAppWithWorkspaces([
+        { id: 'ws-home', name: 'me@mac', path: dir(), isHome: true, sessions: [{ id: 's-home', name: 'In Home', memo: 'kept from Home' }] },
+        { id: 'ws-a', name: 'Store', path: dir(), sessions: [{ id: 's-a', name: 'Other' }] }
+    ], { settings: { showHomeWorkspace: true, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_HOME: home } })
+    const { page, userDataDir } = ctx
+    const config = (): any => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8'))
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf8'))
+    const res = await fetch(`${discovery.url}/v1/settings`, { method: 'PATCH', headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ showHomeWorkspace: false }) })
+    expect(res.status).toBe(200)
+    await expect.poll(() => config().workspaces.some((w: any) => w.isHome)).toBe(false)
+    expect(config().closedMemos?.map((m: any) => [m.sessionId, m.pages])).toEqual([['s-home', ['kept from Home']]])
+    await page.evaluate(() => window.api.getWorkspaces())
+    expect(config().closedMemos).toHaveLength(1)
+})

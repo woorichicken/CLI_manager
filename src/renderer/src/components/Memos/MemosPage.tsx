@@ -128,6 +128,31 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
         setEditing({ id, columnStarts: starts })
     }, [])
     const endEdit = useCallback((id: string) => setEditing((now) => (now?.id === id ? null : now)), [])
+    // A press elsewhere takes the focus before it is a click. Ending the edit at once would fold this card and move the
+    // one being pressed from under the pointer, so it ends after the click.
+    const pressed = useRef(false)
+    useEffect(() => {
+        const down = (): void => { pressed.current = true }
+        const up = (): void => { pressed.current = false }
+        window.addEventListener('pointerdown', down, true)
+        window.addEventListener('pointerup', up, true)
+        window.addEventListener('pointercancel', up, true)
+        return () => {
+            window.removeEventListener('pointerdown', down, true)
+            window.removeEventListener('pointerup', up, true)
+            window.removeEventListener('pointercancel', up, true)
+        }
+    }, [])
+    const leaveEdit = useCallback((id: string) => {
+        if (!pressed.current) return endEdit(id)
+        const after = (): void => {
+            window.removeEventListener('pointerup', after, true)
+            window.removeEventListener('pointercancel', after, true)
+            setTimeout(() => endEdit(id))
+        }
+        window.addEventListener('pointerup', after, true)
+        window.addEventListener('pointercancel', after, true)
+    }, [endEdit])
     useEffect(() => {
         const box = list.current
         if (!box) return
@@ -170,6 +195,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
             onGo={onShowSession}
             onEdit={startEdit}
             onEditEnd={endEdit}
+            onLeave={leaveEdit}
             onRemoveClosed={(id) => void window.api.removeClosedMemo(id)}
         />
     )

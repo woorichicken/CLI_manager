@@ -85,6 +85,8 @@ test.describe('T970 memos of closed sessions', () => {
         expect(memos.lateSave('new', ['first words'])).toBe(true)
         expect(memos.list()[0]).toMatchObject({ name: 'name new', folder: 'Store', pages: ['first words'] })
         expect(memos.lateSave('never-here', ['x'])).toBe(false)
+        memos.keep(session('new'), 'Store')
+        expect(memos.pagesOf('new'), 'closed again without a memo: the kept one stays').toEqual(['first words'])
         memos.remove('new')
         expect(memos.lateSave('new', ['x']), 'deleted by the person').toBe(false)
     })

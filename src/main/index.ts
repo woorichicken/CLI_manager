@@ -1000,11 +1000,6 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
 const workspaceNameOf = (sessionId: string): string =>
     (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
 const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
-/** Another Mac's session shown here again under its id: the memo written for it here comes back with it. */
-const giveMemoBack = (sessionId: string): void => {
-    const pages = closedMemos.pagesOf(sessionId)
-    if (pages && controlApiService.setSessionMemo(sessionId, pages)) closedMemos.remove(sessionId)
-}
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -1091,6 +1086,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         await ensureShellAliases()
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
+    closedMemos,
     onSessionForgotten: (sessionId) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         approvalAlerts.forget(sessionId)
@@ -1146,7 +1142,6 @@ const foreignSessions = new ForeignSessions({
             fromOtherMac: { from: info.meta?.from ?? 'another Mac', ...(info.meta?.openedBy ? { openedBy: info.meta.openedBy } : {}) },
             client: 'other-macs'
         })
-        giveMemoBack(info.id)
     },
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
@@ -1188,7 +1183,6 @@ const hostSessions = new HostSessions({
             if ((error as { code?: string })?.code !== 'ambiguous_folder') throw error
             return controlApiService.openSession(input)
         })
-        giveMemoBack(info.id)
         // a bot's session there, shown again under a new id: what hung under its last one comes back under it
         const bot = remoteBots.botOf(host.target, info.id)
         if (bot) noteRemoteBotSession(host, bot, info.id)
@@ -2078,6 +2072,7 @@ function ensureHomeWorkspace(): Workspace | null {
         if (!showHomeWorkspace) {
             // Remove existing home workspace if disabled
             if (existingHome) {
+                for (const session of existingHome.sessions ?? []) closedMemos.keep(session, existingHome.name)
                 const filtered = workspaces.filter(w => !w.isHome)
                 store.set('workspaces', filtered)
                 console.log('[Home Workspace] Removed (disabled in settings)')

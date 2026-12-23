@@ -29,6 +29,7 @@ interface MemoCardProps {
     onGo: (sessionId: string) => void
     onEdit: (sessionId: string) => void
     onEditEnd: (sessionId: string) => void
+    onLeave: (sessionId: string) => void
     onRemoveClosed: (sessionId: string) => void
 }
 
@@ -43,7 +44,7 @@ function useFlash(ms: number): [boolean, (on: boolean) => void] {
     return [on, setOn]
 }
 
-export function MemoCard({ item, state, paper, ago, query, editing, startsColumn, onGo, onEdit, onEditEnd, onRemoveClosed }: MemoCardProps): React.ReactElement {
+export function MemoCard({ item, state, paper, ago, query, editing, startsColumn, onGo, onEdit, onEditEnd, onLeave, onRemoveClosed }: MemoCardProps): React.ReactElement {
     const { sessionId, workspaceId } = item
     const closed = item.closedAt !== undefined
     const card = useRef<HTMLDivElement>(null)
@@ -175,7 +176,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
             onClick={goByCard}
             onBlur={(event) => {
                 // leaving the window is not «done editing»
-                if (editing && document.hasFocus() && !event.currentTarget.contains(event.relatedTarget)) onEditEnd(sessionId)
+                if (editing && document.hasFocus() && !event.currentTarget.contains(event.relatedTarget)) onLeave(sessionId)
             }}
         >
             {editing ? (

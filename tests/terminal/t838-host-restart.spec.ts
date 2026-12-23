@@ -110,6 +110,7 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         // the Mini's person presses Enter there: the same session has a shell again
         await mini.page.evaluate(() => window.api.writeTerminal('mini-lead', '\r'))
         await expect.poll(() => session('mini-lead')?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
+        expect.soft(session('mini-lead')?.memo, 'it is never here without its memo').toBe('written here')
         await mac.page.waitForTimeout(3000)
         expect.soft(config().sessionRelations.find((r: any) => r.to === 'mini-lead') ?? null, 'the pair is back as it was').toEqual(pair)
         expect.soft(session('mini-lead'), 'its memo came back with it').toMatchObject({ memo: 'written here', memoPages: ['page two'] })
