@@ -56,7 +56,12 @@ test('T893 the Mini\'s requests in the MacBook\'s bell', async () => {
         await row.getByTestId('inbox-mark-read').click()
         await expect(bell).toHaveAttribute('data-unread', '1')
         await expect.poll(unreadThere, { timeout: 20_000 }).toBe(0)
-        await expect(mini.page.getByTestId('inbox-button').first()).toHaveAttribute('data-unread', '0')
+        // what is left in the Mini's bell is the MacBook's
+        const theirBell = mini.page.getByTestId('inbox-button').first()
+        await expect(theirBell).toHaveAttribute('data-unread', '1')
+        await theirBell.click()
+        await expect(mini.page.getByTestId('inbox-popover').locator('[data-read="false"]')).toContainText('Look at the draft')
+        await expect(mini.page.getByTestId('inbox-popover').locator('[data-read="false"] [data-owner-mac]')).toHaveText('MacBook')
 
         // off: read here all the same, and there once it answers
         await ask('Approve the post', 'review')
