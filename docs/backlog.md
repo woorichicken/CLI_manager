@@ -1898,6 +1898,14 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 화면 쪽 자르기·삽입·한 번에 하나 로직은 MIT 라 참고 가능. 터미널에서는 글자를 PTY 에 쓰고 Enter 는 치지 않는다.
 - Owner: 없음
 
+### 끝난 세션 알림(결정 0037) — 멈춘 일을 끝났다고 알리고, 멈춘 팀장을 다시 돌린다
+- Discovered: 2026-12-24 orch-lab 재현(격리 앱 + 가짜 Claude, 진짜 Claude 로는 안 봄).
+- Evidence: 일꾼을 Esc 로 멈추면 4/4 로 위 세션에 `[Session finished …]` 이 가고, 이번 턴에 답이 없으면 앞선 일의 답이 붙는다. 멈춰 둔 팀장은 그 일꾼이 끝나면 5/5 로 새 턴을 시작한다.
+- Why deferred: 1.61.0 직전이라 기본값만 끔으로 냈다(`TELL_PARENT_WHEN_DONE_DEFAULT`).
+- Trigger: 이 알림을 기본 켬으로 돌리기 전에 반드시.
+- Fix direction: 마지막 턴이 끊긴 아래 세션은 「멈췄다」고 알리거나 버리고, 끊긴 위 세션에는 다시 말을 걸 때까지 들고 있는다. 진짜 Claude 의 `[Request interrupted by user]` 기록과 답을 쓰다 끊긴 턴으로 시험한다. 같이: 밖에서 `X-Client-Name: finished` 를 쓰면 앱 줄로 보인다(`sanitizeClient`).
+- Owner: 없음
+
 ## Blocked
 
 없음.

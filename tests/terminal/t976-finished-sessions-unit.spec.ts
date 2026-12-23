@@ -293,8 +293,8 @@ test.describe('T976 a finished session tells the one that gave the work', () => 
         expect(await teller.tick()).toBe(0)
         expect(teller.list()).toEqual([])
         teller.stop()
-        expect(tellsParentWhenDone(undefined)).toBe(true)
-        expect(tellsParentWhenDone({ tellParentWhenDone: false })).toBe(false)
+        expect(tellsParentWhenDone(undefined)).toBe(false)
+        expect(tellsParentWhenDone({ tellParentWhenDone: true })).toBe(true)
     })
 
     test('the line stays one line and short, whatever the name and the answer hold', () => {
