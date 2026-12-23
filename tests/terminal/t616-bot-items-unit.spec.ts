@@ -154,6 +154,7 @@ test.describe('T616 bot items', () => {
         const answered = store.answerItem(list.id, build.id, 'beta', 'app', 5000)
         expect(answered).toMatchObject({ ok: true })
         expect(item()).toMatchObject({ status: 'working', answer: { text: 'beta', at: 5000, client: 'app' }, ask: { text: 'Which channel?' } })
+        store.noteAnswerWake(list.id, build.id, { status: 'typed', at: 5500 })
         work({ ask: { text: 'Again?' } }, undefined, 6000)
         expect(item().answer).toBeUndefined()
         expect(item().ask?.replies).toEqual([])
