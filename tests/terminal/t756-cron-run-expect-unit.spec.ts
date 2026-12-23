@@ -25,8 +25,12 @@ moduleWithLoad._load = function (request, parent, isMain) {
     const loaded = realLoad.call(this, request, parent, isMain)
     return request === './CodexSessionLocator' ? { ...(loaded as object), readAgentProcesses: () => readProcesses() } : loaded
 }
+// its own copy: another spec in this worker may have loaded one bound to another electron stub, or may load one after
+const MANAGER = require.resolve('../../src/main/TerminalManager')
+delete require.cache[MANAGER]
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+delete require.cache[MANAGER]
 moduleWithLoad._load = realLoad
 
 const SHELL_PID = 100
