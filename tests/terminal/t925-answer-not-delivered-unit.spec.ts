@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'node:events'
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { ChecklistStore, CHECKLISTS_KEY } from '../../src/main/ChecklistStore'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
@@ -257,9 +259,13 @@ test('T925 a bot session: the same rule goes with its wake', async () => {
     expect(writes).toHaveLength(1)
 })
 
+const PROMPTS = path.join(__dirname, 'fixtures', 'prompts')
+const menuScreen = (name: string) => readFileSync(path.join(PROMPTS, `${name}.txt`), 'utf8').trimEnd().split('\n')
 const BELOW = ['Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' Esc to cancel · Tab to amend']
 const CODEX_MENU = ['  Would you like to run the following command?', '', '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel']
 const codexBox = (words = '\x1b[2mAsk Codex to do anything\x1b[0m') => ['• Ready', '', `› ${words}`, '', '  ? for shortcuts']
+/** Codex leaves its cursor in the input row; one left on the last row makes the rows between read as typed. */
+const cursorInBox = (rows: string[]) => [...rows.slice(0, -1), `${rows.at(-1)}\x1b[3;3H`]
 const busyBox = (words = '') => ['✻ Working… (3s · ↓ 12 tokens)', '', ...inputBox(words).slice(2)]
 const LONG = 'hidden '.repeat(450)
 /** The end of a long answer: its first words are above what the box, or Codex's screen, shows. */
@@ -276,12 +282,12 @@ for (const [name, agent, answer, after, enters] of [
     ['Claude: a long answer that ends like a question', 'claude', `${LONG}Do you want to run the build?`, clippedBox, 1],
     ['Codex: a long answer whose first rows left the screen', 'codex', `${LONG}Do you want to run the build?`, tail, 1],
     ['Claude: a short answer like a question', 'claude', 'Do you want to run the build?', inputBox, 1],
-    ['Codex: a short answer like a question', 'codex', 'Would you like to run it? Yes, proceed', codexBox, 1]
+    ['Codex: a short answer like a question', 'codex', 'Would you like to run it? Yes, proceed', (words) => cursorInBox(codexBox(words)), 1]
 ] as Array<[string, string, string, (words: string) => string[], number]>) {
     test(`T925 before Enter — ${name}: ${enters ? 'typed and sent' : 'no Enter'}`, async () => {
         const it = setup()
         const { writes, paint, mirror } = await withScreen(it)
-        const idle = agent === 'codex' ? codexBox() : inputBox()
+        const idle = agent === 'codex' ? cursorInBox(codexBox()) : inputBox()
         paint(idle)
         await mirror.flush(WORKER)
         const deps = it.api['deps'] as unknown as { pendingAgent: () => string; terminals: { writeInput: (id: string, data: string) => void } }
@@ -295,6 +301,46 @@ for (const [name, agent, answer, after, enters] of [
         expect(wake).toMatchObject(enters ? { status: 'typed' } : { status: 'failed', note: expect.stringContaining('awaiting_input') })
     })
 }
+
+for (const [name, agent, screen, title, answer] of [
+    ['Claude’s question', 'claude', 'claude-2.1.312-askuserquestion', 'Pick', 'Enter to select · ↑/↓ to navigate · Esc to cancel'],
+    ['Claude’s permission menu', 'claude', 'claude-2.1.312-permission', 'Pick', 'Do you want to proceed?\n\nEsc to cancel · Tab to amend'],
+    ['Codex’s question', 'codex', 'codex-0.166-question-single', 'tab to add notes | enter to submit answer | esc to interrupt', '1']
+] as const) {
+    test(`T925 before Enter — an answer or a title that quotes the key hints of ${name}: no Enter into it`, async () => {
+        const it = setup(undefined, undefined, title)
+        const { writes, paint, mirror } = await withScreen(it)
+        paint(agent === 'codex' ? cursorInBox(codexBox()) : inputBox())
+        await mirror.flush(WORKER)
+        const deps = it.api['deps'] as unknown as { pendingAgent: () => string; terminals: { writeInput: (id: string, data: string) => void } }
+        deps.pendingAgent = () => agent
+        deps.terminals.writeInput = (_id, data) => {
+            writes.push(data)
+            paint(menuScreen(screen))
+        }
+        expect(await it.answer(answer)).toMatchObject({ status: 'failed', note: expect.stringContaining('awaiting_input') })
+        expect(writes).toHaveLength(1)
+    })
+}
+
+test('T925 every recorded menu still asks when the text just typed quotes its key hints', async () => {
+    const lost: string[] = []
+    let asked = 0
+    for (const file of readdirSync(PROMPTS).filter((name) => name.endsWith('.txt'))) {
+        const events = new EventEmitter()
+        const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
+        const rows = menuScreen(file.slice(0, -4))
+        events.emit('created', WORKER, 200, Math.max(30, rows.length))
+        events.emit('output', WORKER, rows.join('\r\n'))
+        await mirror.flush(WORKER)
+        if (!mirror.showsAwaitingInput(WORKER)) continue
+        asked++
+        const hints = rows.filter((row) => row.trim()).slice(-3).join('\n')
+        if (!mirror.showsAwaitingInput(WORKER, 'guard', hints)) lost.push(file)
+    }
+    expect(asked).toBeGreaterThan(20)
+    expect(lost).toEqual([])
+})
 
 test('T925 app start: a save that fails while settling interrupted answers is logged, and the next answer is still settled', () => {
     const it = setup()
