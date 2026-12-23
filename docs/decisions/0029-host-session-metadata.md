@@ -49,7 +49,7 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
 - Only the app on another Mac may call that route. The person put memo writing by an AI on hold (2026-10-27), so a direct
   call, another client name, and a memo route passed through `/v1/hosts/:host/api` or `host_api` are all refused with
   `403 memo_not_writable`. The client name is self-reported: this keeps the promise to callers that say who they are, and
-  the API token remains the boundary.
+  the API token remains the boundary. An older app on the calling Mac does not know the route and passes it on.
 - [0006](0006-control-api-reaches-every-session.md) makes the AI mark visible to the person.
   Show a mark from either Mac. Keep the host's mark separate so a host release cannot cancel a
   local wait and a local release cannot hide an AI still connected on the host. Keep the time of

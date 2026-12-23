@@ -10,7 +10,7 @@ import { pageTabInFront } from '../hooks/usePageTabFocus'
 import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
 import { commandPieces } from './ChatView/chatLib'
 import type { ChatCommand } from '../../../shared/conversation'
-import type { HostMemo } from '../../../shared/hostMemo'
+import { followPage, type HostMemo } from '../../../shared/hostMemo'
 import { HostMemoNote } from './Memos/HostMemoNote'
 import './Memos/memoPaper.css'
 
@@ -175,6 +175,16 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // The memo as it was before what is typed now: main keeps words another Mac wrote since beside these.
         const seenPages = useRef(pages)
         const [pageIndex, setPageIndex] = useState(0)
+        const pagesRef = useRef(pages)
+        pagesRef.current = pages
+        /** Pages from outside this pad. The page on screen stays the one it was, wherever it is in them now. */
+        const showPages = (next: string[]): void => {
+            const before = pagesRef.current
+            seenPages.current = next
+            pagesRef.current = next
+            setPages(next)
+            setPageIndex(index => followPage(before, index, next))
+        }
         const [confirmingDelete, setConfirmingDelete] = useState(false)
         const confirmTimerRef = useRef<NodeJS.Timeout | null>(null)
         const memo = pages[pageIndex] ?? ''
@@ -205,9 +215,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         useEffect(() => {
             if (saveTimerRef.current) return
             const stored = JSON.parse(storedPagesKey) as string[]
-            seenPages.current = stored
-            setPages(stored)
-            setPageIndex(index => Math.min(index, stored.length - 1))
+            showPages(stored)
             setConfirmingDelete(false)
         }, [storedPagesKey, sessionId])
 
@@ -219,9 +227,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             if (!write || write.seq <= seenWriteSeqRef.current) return
             seenWriteSeqRef.current = write.seq
             if (write.by === 'pad' || saveTimerRef.current) return
-            seenPages.current = write.pages
-            setPages(write.pages)
-            setPageIndex(index => Math.min(index, write.pages.length - 1))
+            showPages(write.pages)
             setConfirmingDelete(false)
         }, [write])
 

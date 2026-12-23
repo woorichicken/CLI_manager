@@ -4,6 +4,7 @@ import { isBlankMemo, isMemoPages, memoPagesIn, mergeMemos, putMemoPages, sameMe
 export const MEMO_PAGES_MAX = 500
 /** Sends for one session before the rest waits for the next look at its host. */
 const SENDS_IN_A_ROW = 5
+const UNANSWERED_MAX = 10
 
 export interface HostMemosDeps {
     workspaces(): Workspace[]
@@ -30,6 +31,8 @@ export class HostMemos {
     private readonly sends = new Map<string, Promise<void>>()
     /** Sessions here whose memo another Mac wrote this run: a pad open since before must not save over it. */
     private readonly writtenFromAfar = new Set<string>()
+    /** Sent without an answer: the host may have saved them, so finding them there is no change of its own. */
+    private readonly unanswered = new Map<string, string[][]>()
 
     constructor(private readonly deps: HostMemosDeps) {}
 
@@ -75,6 +78,11 @@ export class HostMemos {
                     session.hostMemo = { old: true }
                     told.push([workspace.id, session, false])
                 } else if (isUnsent(session)) {
+                    if (!(session.hostMemo && 'tooLong' in session.hostMemo)) toSend.push(session.id)
+                } else if (session.hostMemo && 'base' in session.hostMemo && !sameMemo(mine, session.hostMemo.base)) {
+                    // changed here by a build that does not know of this (an older one, run in between)
+                    session.hostMemo = { base: session.hostMemo.base, unsent: true }
+                    told.push([workspace.id, session, false])
                     toSend.push(session.id)
                 } else if ((session.hostMemo === undefined || isOld(session)) && !isBlankMemo(mine) && !sameMemo(mine, theirs)) {
                     // written here before memos were shared
@@ -144,7 +152,10 @@ export class HostMemos {
             const pages = memoPagesIn(session)
             const base = baseOf(session)
             this.deps.sending(target, sessionId)
+            const before = this.unanswered.get(sessionId) ?? []
+            if (!before.some((sent) => sameMemo(sent, pages))) this.unanswered.set(sessionId, [...before, pages].slice(-UNANSWERED_MAX))
             const answer = await this.deps.send(target, sessionId, { pages, base })
+            this.unanswered.delete(sessionId)
             const error = answer.status === 200 ? null : errorIn(answer.body)
             if (answer.status === 200) {
                 this.update(sessionId, (now) => {
@@ -153,14 +164,21 @@ export class HostMemos {
                 })
             } else if (error?.code === 'memo_changed' && isMemoPages(error.pages)) {
                 const theirs = error.pages
+                const own = before.some((sent) => sameMemo(sent, theirs))
                 this.update(sessionId, (now) => {
-                    putMemoPages(now, mergeMemos(base, memoPagesIn(now), theirs))
+                    putMemoPages(now, mergeMemos(own ? theirs : base, memoPagesIn(now), theirs))
                     now.hostMemo = sameMemo(memoPagesIn(now), theirs) ? { base: theirs } : { base: theirs, unsent: true }
                     return 'words'
                 })
             } else if (error?.code === 'no_route') {
                 this.update(sessionId, (now) => {
                     now.hostMemo = { old: true }
+                    return 'mark'
+                })
+                return
+            } else if (answer.status === 413 || error?.code === 'bad_memo') {
+                this.update(sessionId, (now) => {
+                    now.hostMemo = { base, unsent: true, ...(sameMemo(memoPagesIn(now), pages) ? { tooLong: true as const } : {}) }
                     return 'mark'
                 })
                 return

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, FilePlus, Pencil, Trash2 } from 'lucide-react'
 import type { MemoPaper, SessionScreenState } from '../../../../shared/types'
+import { followPage } from '../../../../shared/hostMemo'
 import { noteMemoWrite } from '../../utils/memoWrites'
 import { markFound, matchingPage, type MemoCardItem } from '../../utils/memoCards'
 import { BoardStatusIcon, type StatusIconColours } from '../Board/BoardCard'
@@ -74,6 +75,17 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     useEffect(() => saveNow, [saveNow])
 
     const [turnedTo, setTurnedTo] = useState(0)
+    const [drawn, setDrawn] = useState(pages)
+    const caretStays = useRef(false)
+    if (drawn !== pages) {
+        // the page on the card stays the one it was, wherever another Mac's words put it
+        setDrawn(pages)
+        const at = draft ? turnedTo : followPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)
+        if (at !== turnedTo) {
+            caretStays.current = editing && pages[at] === drawn[turnedTo]
+            setTurnedTo(at)
+        }
+    }
     const onCard = Math.min(turnedTo, pages.length - 1)
     const shown = editing ? onCard : matchingPage(pages, onCard, query)
     const text = pages[shown] ?? ''
@@ -132,6 +144,10 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     useEffect(() => {
         const area = box.current
         if (!editing || !area) return
+        if (caretStays.current && document.activeElement === area) {
+            caretStays.current = false
+            return
+        }
         area.focus()
         area.setSelectionRange(area.value.length, area.value.length)
     }, [editing, shown])

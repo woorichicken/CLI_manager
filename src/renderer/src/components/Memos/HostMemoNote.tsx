@@ -18,6 +18,7 @@ export function HostMemoNote({ sessionId, remote, hostMemo, className = '' }: {
 }): React.ReactElement | null {
     const reach = useUnreachableHostOf(remote?.host, sessionId)
     const unsent = hostMemo !== undefined && 'unsent' in hostMemo
+    const tooLong = hostMemo !== undefined && 'tooLong' in hostMemo
     const [late, setLate] = useState(false)
     useEffect(() => {
         if (!unsent) return setLate(false)
@@ -26,7 +27,8 @@ export function HostMemoNote({ sessionId, remote, hostMemo, className = '' }: {
     }, [unsent])
     if (remote?.via !== 'daemon') return null
     const host = reach?.name ?? remoteHostLabel(remote.host)
-    const [state, words] = unsent
+    const [state, words] = tooLong ? ['too-long', `Too long for ${host}. It stays on this Mac.`]
+        : unsent
         ? late || reach ? ['unsent', `Not on ${host} yet. It goes there when ${host} answers.`] : [null, '']
         : hostMemo !== undefined && 'old' in hostMemo ? ['old', `Only on this Mac: CLI Manager on ${host} is too old to share memos.`]
         : reach ? ['away', `Can't reach ${host}. The memo${reach.asOf === null ? ' as last seen' : ` as of ${asOfWords(reach.asOf)}`}.`]

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { ClosedMemos } from '../../src/main/ClosedMemos'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { HostMemos } from '../../src/main/HostMemos'
-import { mergeMemos, sameMemo } from '../../src/shared/hostMemo'
+import { followPage, mergeMemos, sameMemo } from '../../src/shared/hostMemo'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /** T973 — the memo of a session on another Mac is that Mac's (report c4dcf724, decision 0029): the rules, without Electron. */
@@ -52,6 +52,16 @@ test('T973 merging keeps what each side wrote', () => {
     expect(mergeMemos(['a'], ['a', 'new'], ['a2'])).toEqual(['a2', 'new'])
     expect(mergeMemos([''], ['old one here'], ['old one there'])).toEqual(['old one there', 'old one here'])
     expect(sameMemo(['a', '', ''], ['a'])).toBe(true)
+    // review: a short text inside the other's, a deletion there, pages added or taken out on one side
+    expect(mergeMemos([''], ['ok'], ['look at this'])).toEqual(['look at this', 'ok'])
+    expect(mergeMemos(['Kim, Lee'], ['Kim'], ['Kim, Lee, Park'])).toEqual(['Kim, Lee, Park', 'Kim'])
+    expect(mergeMemos(['at 3'], ['at 5'], ['at 3', 'todo'])).toEqual(['at 5', 'todo'])
+    expect(mergeMemos(['a', 'b', 'c'], ['a', 'c'], ['a2', 'b', 'c'])).toEqual(['a2', 'c'])
+    expect(mergeMemos(['a', 'b'], ['a'], ['a', 'b edited']), 'taken out here, edited there: the words stay').toEqual(['a', 'b edited'])
+    expect(mergeMemos(['a'], ['a', 'x'], ['a', 'y'])).toEqual(['a', 'y', 'x'])
+    expect(mergeMemos(['a'], [''], ['b'])).toEqual(['b'])
+    expect(followPage(['mine', 'two'], 0, ['theirs', 'mine', 'two'])).toBe(1)
+    expect(followPage(['a', 'b'], 1, ['a'])).toBe(0)
 })
 
 test('T973 on: the host\'s memo is shown, an edit goes there, and both edits survive a crossing', async () => {
@@ -80,6 +90,78 @@ test('T973 on: the host\'s memo is shown, an edit goes there, and both edits sur
     v.memos.write('s1', ['typed meanwhile', 'Mini wrote'], { seen: ['MacBook again', 'Mini wrote'] })
     await v.memos.settled('s1')
     expect(v.host.memo).toEqual(['typed meanwhile', 'Mini later'])
+})
+
+test('T973 merging never loses a page either side wrote, whatever the edits (2,000 made-up crossings)', () => {
+    let seed = 7
+    const dice = (n: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
+    let fresh = 0
+    const change = (pages: string[], who: string): { pages: string[]; wrote: string[] } => {
+        const next = [...pages]
+        const wrote: string[] = []
+        for (let i = dice(3); i >= 0; i--) {
+            const text = `${who}${fresh++};`
+            const at = dice(next.length)
+            const kind = dice(3)
+            if (kind === 0) next.splice(at, 1, text)
+            else if (kind === 1) next.splice(dice(next.length + 1), 0, text)
+            else if (next.length > 1) next.splice(at, 1)
+        }
+        for (const page of next) if (!pages.includes(page)) wrote.push(page)
+        return { pages: next, wrote }
+    }
+    for (let round = 0; round < 2000; round++) {
+        const base = Array.from({ length: 1 + dice(4) }, (_, i) => `base${i};`)
+        const mine = change(base, 'm')
+        const theirs = change(base, 't')
+        const merged = mergeMemos(base, mine.pages, theirs.pages)
+        const told = JSON.stringify({ base, mine: mine.pages, theirs: theirs.pages, merged })
+        for (const page of [...mine.wrote, ...theirs.wrote]) expect(merged.filter((p) => p === page), told).toHaveLength(1)
+        for (const page of base) if (mine.pages.includes(page) && theirs.pages.includes(page)) expect(merged, told).toContain(page)
+    }
+})
+
+test('T973 typing on through a crossing leaves one page of it, not one per save', async () => {
+    const v = viewer({}, { memo: ['p'] })
+    await v.look()
+    v.host.memo = ['plan by host']
+    v.memos.write('s1', ['plan: buy mi'], { seen: ['p'] })
+    await v.memos.settled('s1')
+    // the pad was typing and never took the merged pages
+    v.memos.write('s1', ['plan: buy milk'], { seen: ['plan: buy mi'] })
+    await v.memos.settled('s1')
+    expect(v.host.memo).toEqual(['plan by host', 'plan: buy milk'])
+    expect(v.pages()).toEqual(v.host.memo)
+})
+
+test('T973 a save whose answer was lost is not taken for the other Mac\'s words; one too long stays here and is not sent again', async () => {
+    const v = viewer({}, { memo: ['a'] })
+    await v.look()
+    v.host.answers = ['off']
+    v.memos.write('s1', ['first try'], { seen: ['a'] })
+    await v.memos.settled('s1')
+    v.host.memo = ['first try']
+    v.memos.write('s1', ['another thing'], { seen: ['first try'] })
+    await v.memos.settled('s1')
+    expect(v.host.memo).toEqual(['another thing'])
+
+    v.host.answers = [{ status: 413, error: { code: 'too_large' } }]
+    v.memos.write('s1', ['very long'], { seen: ['another thing'] })
+    await v.memos.settled('s1')
+    const sends = v.sent.length
+    await v.look()
+    expect(v.sent).toHaveLength(sends)
+    expect(v.pages()).toEqual(['very long'])
+    v.memos.write('s1', ['shorter'], { seen: ['very long'] })
+    await v.memos.settled('s1')
+    expect(v.host.memo).toEqual(['shorter'])
+})
+
+test('T973 words an older build wrote here in between are sent, not replaced', async () => {
+    const v = viewer({ memo: 'by 1.60', hostMemo: { base: ['x'] } }, { memo: ['x'] })
+    await v.look()
+    expect(v.host.memo).toEqual(['by 1.60'])
+    expect(v.pages()).toEqual(['by 1.60'])
 })
 
 test('T973 off: the last memo stays, an edit waits and goes when the host answers', async () => {
