@@ -1003,6 +1003,14 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: `POST /v1/plugins/:id/restart`(Settings·탭의 Restart 와 같은 `PluginManager.restart`) + MCP `restart_plugin`. 결과는 상태·이유만.
 - Owner: 없음
 
+### 플러그인 설치할 때 그룹의 어느 기기까지 같이 할지 고르기 (2026-12-23 사람 요청: 백로그)
+- Discovered: 2026-12-23 스탠드업 플러그인(`standup-todos`·`standup-notes`)을 june 에 설치하려다. 사람: 「플러그인 설치할때, 그룹 단계에서 어디까지 같이 할지 설정하는게 있어야할거 같음」.
+- Evidence: 설치 목록은 맥마다 따로다(`src/main/plugins/PluginManager.ts` 의 store `plugins`). june 은 `GET /v1/plugins` 가 `{ enabled: false, plugins: [] }` 였다 — 맥이 셋이면 설치·전역 스위치를 세 번 한다. 결정 0034·0035 의 그룹이 나누는 것(공지·Autocron·체크리스트·Loop·인박스)에 플러그인은 없다.
+- Why deferred: 그룹(0035)이 아직 제안 상태이고 조각 1 이 안 나왔다. 플러그인은 그 맥에서 프로그램을 돌리므로, 한 맥의 승인으로 다른 맥에 설치해도 되는지는 0016(사람이 설치 창에서 승인)을 고치는 결정이 먼저다.
+- Trigger: 0035 조각 1(이미 등록된 맥들의 그룹)이 릴리즈될 때.
+- Fix direction: 설치 창에 「어디에」 — 이 맥만(기본) · 그룹의 맥 골라서 · 그룹 전체. 정할 것: ① 한 번의 승인으로 되나, 맥마다 승인하나 ② 업데이트·끄기·지우기도 같이 가나 ③ 나중에 들어온 맥에도 설치하나 ④ 폴더 설치(`source.kind: 'folder'`)는 그 경로가 상대 맥에 없을 수 있다 — GitHub 설치만 되게 하거나 경로를 먼저 확인 ⑤ 토큰 같은 비밀은 옮기지 않고 「이 맥에는 설정이 필요함」을 보인다 ⑥ 꺼진 맥은 켜지면 이어서. 폰은 붙은 맥의 것을 쓰면 되므로 따로 고를 것이 없다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016).
 - Evidence: `ChatTransport.listPluginMentions` 는 선택 메서드고 Mac 만 구현한다(`utils/electronChatTransport.ts`). `phone/phoneChatTransport.ts` 에 없어 폰 `@` 메뉴에 플러그인 묶음이 말없이 없다. 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.
