@@ -4,7 +4,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { Terminal } from '@xterm/headless'
 import { OpenEscape } from '../../src/main/ptyDaemon/handoff'
-import { PtyDaemonClient, handsOverFrom, type PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import { PtyDaemonClient, handsOverFrom, ptyDaemonPaths, type PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { Bench, Seen, alive, daemonEntry, electronBinary, entryWith, shell, sleep, slowStart, until, type Raw } from './fixtures/daemon-handoff'
 import { REPO_ROOT } from './helpers'
 
@@ -58,6 +58,18 @@ test('a state file that cannot be removed ends nothing, and goes once it can be'
     expect(identity().pid).toBe(pid)
 })
 
+test('a state that cannot be read is not left behind', async () => {
+    const { client, paths, pid } = await bench.daemon('1.0.0')
+    await client.spawn(shell('sh', echoing))
+    const breaks = entryWith(bench.folder('code'), 'breaks', `const f = process.env.CLIMANAGER_PTY_DAEMON_HANDOFF; if (f) require('fs').truncateSync(f, 40)`)
+    const raw = await bench.raw(paths)
+    expect(await raw.ask({ t: 'handoff-check', ...target('2.0.0', breaks) })).toMatchObject({ ok: true })
+    void raw.ask({ t: 'handoff' })
+    await until(() => !alive(pid))
+    expect(bench.log(paths)).toContain('could not take over: SyntaxError')
+    expect(states(paths)).toEqual([])
+})
+
 test('a daemon that starts removes the states of daemons that are gone, not one a running daemon may be about to read', async () => {
     const userData = bench.folder('ud')
     const dir = path.join(userData, 'pty-daemon')
@@ -108,6 +120,24 @@ test('a state file that cannot be removed after a refusal still gets its answer,
     await until(() => full[0].snapshots === 1)
 })
 
+test('the states of a check and of a handoff that both could not be removed both go once they can be', async () => {
+    const { client, paths, pid } = await bench.daemon('1.0.0')
+    await fill(client)
+    const folder = bench.folder('code')
+    const [a, b] = [await bench.raw(paths), await bench.raw(paths)]
+    const wrapper = path.join(folder, 'app')
+    fs.writeFileSync(wrapper, `#!/bin/sh\nexec '${electronBinary}' "$@"\n`, { mode: 0o755 })
+    expect(await a.ask({ t: 'handoff-check', ...target('2.0.0'), execPath: wrapper })).toMatchObject({ ok: true })
+    fs.chmodSync(wrapper, 0o644)
+    const lock = `if (process.env.CLIMANAGER_PTY_DAEMON_REHEARSE) { require('fs').chmodSync(${JSON.stringify(paths.dir)}, 0o500); process.exit(1) }`
+    expect(await b.ask({ t: 'handoff-check', ...target('3.0.0', entryWith(folder, 'locks', lock)) })).toMatchObject({ ok: false })
+    fs.chmodSync(paths.dir, 0o700)
+    expect(await whileWritingState(a, paths, pid, () => fs.chmodSync(paths.dir, 0o500))).toMatchObject({ ok: false, error: expect.stringContaining('errno 13') })
+    expect(states(paths).sort()).toEqual([`handoff-${pid}-rehearsal.json`, `handoff-${pid}.json`])
+    fs.chmodSync(paths.dir, 0o700)
+    await until(() => states(paths).length === 0, 5_000, 'one of them stays')
+})
+
 test('a checkout never asks: it shares the user data of the app a person works in', async () => {
     expect(handsOverFrom({ packaged: false, ownUserData: false })).toBe(false)
     expect(handsOverFrom({ packaged: true, ownUserData: false })).toBe(true)
@@ -154,6 +184,27 @@ test('keys kept for a slow start go in whole when the last is fresh, and not at 
     left.pty.write('new\r')
     await left.shows(`heard new by ${left.pty.pid}`)
     expect(left.text).not.toContain('old')
+})
+
+test('kept keys are judged at one moment: time that passes while they go in does not cut them', async () => {
+    const client = new PtyDaemonClient(ptyDaemonPaths(bench.folder('ud')), target('1.0.0'))
+    const inside = client as unknown as { kept: unknown; send(m: { data: string }): boolean; releaseKept(same: boolean): void }
+    const sent: string[] = []
+    const real = Date.now
+    const typed = real()
+    inside.kept = ['a', 'b', 'c'].map((data) => ({ at: typed, message: { t: 'input', id: 'sh', data } }))
+    inside.send = (m) => {
+        sent.push(m.data)
+        return true
+    }
+    let clock = typed
+    Date.now = () => (clock += 3_000)
+    try {
+        inside.releaseKept(true)
+    } finally {
+        Date.now = real
+    }
+    expect(sent).toEqual(['a', 'b', 'c'])
 })
 
 test('what a program printed last before it ended is in its last screen on the other side', async () => {

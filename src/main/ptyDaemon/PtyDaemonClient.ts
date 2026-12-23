@@ -918,10 +918,11 @@ export class PtyDaemonClient {
         const kept = this.kept
         this.kept = null
         if (!kept || !sameDaemon) return
+        const now = Date.now()
         const typedLast = new Map<string, number>()
         for (const { at, message } of kept) if (message.t === 'input') typedLast.set(message.id, at)
         for (const { message } of kept) {
-            if (message.t !== 'input' || Date.now() - typedLast.get(message.id)! <= HANDOFF_INPUT_KEPT_MS) this.send(message)
+            if (message.t !== 'input' || now - typedLast.get(message.id)! <= HANDOFF_INPUT_KEPT_MS) this.send(message)
         }
     }
 

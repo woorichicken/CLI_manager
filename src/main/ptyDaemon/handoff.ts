@@ -87,8 +87,13 @@ export function removeState(file: string): string | null {
     }
 }
 
-export function readState(file: string): HandoffState {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as HandoffState
+/** `remove` must not throw. A state that cannot be read is removed too. */
+export function takeState(file: string, remove: (file: string) => void): HandoffState {
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8')) as HandoffState
+    } finally {
+        remove(file)
+    }
 }
 
 function running(pid: number): boolean {

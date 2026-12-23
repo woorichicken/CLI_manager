@@ -65,8 +65,8 @@ import {
     removeLeftoverStates,
     stateFile,
     stateProblem,
-    readState,
     removeState,
+    takeState,
     targetPrint,
     writeState,
     type HandoffPty,
@@ -1151,13 +1151,16 @@ let startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
 let handoffBusy = false
 /** What each connection's last check passed for: another app's check must not decide what this one's handoff starts. */
 const checked = new WeakMap<net.Socket, { target: HandoffTarget; print: string; at: number }>()
-/** A state this daemon has read and could not remove yet: terminal text is in it. */
-let stateLeft: string | null = null
+/** States this daemon could not remove yet: terminal text is in them. */
+const statesLeft = new Set<string>()
 
 function discardState(file: string): void {
     const problem = removeState(file)
-    if (problem && stateLeft !== file) log(problem)
-    stateLeft = problem ? file : stateLeft === file ? null : stateLeft
+    if (!problem) statesLeft.delete(file)
+    else if (!statesLeft.has(file)) {
+        statesLeft.add(file)
+        log(problem)
+    }
 }
 
 /** Why this daemon cannot be handed over just now, whatever the new code is. */
@@ -1402,8 +1405,7 @@ async function rehearseHere(file: string): Promise<void> {
         log(`rehearsal: ${e?.stack ?? String(e)}`)
         process.exit(REHEARSAL_EXIT.failed)
     })
-    const state = readState(file)
-    removeState(file)
+    const state = takeState(file, removeState)
     const problem = stateProblem(state, PTY_DAEMON_PROTOCOL)
     if (problem || !handoffNative) {
         log(`rehearsal: ${problem ?? 'no native calls to hand over with'}`)
@@ -1502,8 +1504,7 @@ function listenOn(fd: number): Promise<net.Server> {
 
 /** The daemon goes on in this code: same process, same ptys, same address. */
 async function takeOver(file: string): Promise<void> {
-    const state = readState(file)
-    discardState(file)
+    const state = takeState(file, discardState)
     const problem = stateProblem(state, PTY_DAEMON_PROTOCOL)
     if (problem) log(`taking over anyway: ${problem}`)
     generation = state.generation
@@ -1699,7 +1700,7 @@ async function main(): Promise<void> {
                 if (pidGone) log(`daemon.pid could not be written again: ${String(e)}`)
             }
         }
-        if (stateLeft && !handoffBusy) discardState(stateLeft)
+        if (!handoffBusy) for (const file of [...statesLeft]) discardState(file)
         if (tokenFileHolds() === null) {
             try {
                 publishToken()
