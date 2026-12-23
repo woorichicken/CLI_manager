@@ -1096,6 +1096,14 @@ export class TerminalManager {
         return this.remotePtys.has(id) ? undefined : this.terminals.get(id)?.pid
     }
 
+    shellName(id: string): Promise<string | null> {
+        const pid = this.shellPid(id)
+        if (pid === undefined) return Promise.resolve(null)
+        return new Promise((resolve) => {
+            execFile('ps', ['-o', 'comm=', '-p', String(pid)], (error, stdout) => resolve(error ? null : basename(stdout.trim())))
+        })
+    }
+
     /** Pid of each terminal's shell → terminal id. */
     listPtyPids(): Map<number, string> {
         const pids = new Map<number, string>()
@@ -1534,6 +1542,18 @@ export class TerminalManager {
             if (kind) kinds.set(id, kind)
         }
         return kinds
+    }
+
+    /** What runs in front, from one `ps`: `foregroundAgent` without its look into the program's files, for callers that poll. */
+    async foregroundKind(id: string): Promise<{ kind: AgentConversationFront['kind']; pid?: number }> {
+        const pid = this.terminals.get(id)?.pid
+        if (pid === undefined) return { kind: 'none' }
+        const processes = this.remotePtys.has(id) ? null : await readAgentProcesses()
+        const shell = processes?.find((entry) => entry.pid === pid)
+        if (!processes || !shell) return { kind: 'unknown' }
+        if (shell.tpgid === pid && SHELL_NAMES.test(basename(shell.command).replace(/^-/, ''))) return { kind: 'shell', pid }
+        const current = selectForegroundAgentProcess(processes, pid)
+        return current ? { kind: classifyAgentProcess(current) ?? 'other', pid: current.pid } : { kind: 'unknown' }
     }
 
     /** Read-only process inspection for the manual conversation picker. */

@@ -858,12 +858,13 @@ export function TerminalView({
                     // Try to rewrite CLI tool commands to inject --session-id
                     setTimeout(async () => {
                         const rewritten = await window.api.rewriteCliCommand(initialCommand)
+                        const firstPrompt = await window.api.takeFirstPrompt(id)
                         if (rewritten && workspaceId) {
                             // Store CLI session info and send rewritten command
                             window.api.updateSessionCliInfo(workspaceId, id, rewritten.cliSessionId, rewritten.cliToolName, rewritten.baseCommand)
-                            window.api.writeTerminal(id, rewritten.command + '\n', 'startup')
+                            window.api.writeTerminal(id, rewritten.command + firstPrompt + '\n', 'startup')
                         } else {
-                            window.api.writeTerminal(id, initialCommand + '\n', 'startup')
+                            window.api.writeTerminal(id, initialCommand + firstPrompt + '\n', 'startup')
                             // Codex takes no session id; main finds the one it picks so a restart can resume it.
                             window.api.watchCodexSession(id, initialCommand)
                         }

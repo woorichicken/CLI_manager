@@ -6,7 +6,8 @@ import { closeApp, launchAppWithWorkspaces, REPO_ROOT, type LaunchResult } from 
 
 /**
  * T854 in the app: Autocron opens an agent whose screen never stops redrawing. Under snow the prompt goes in; under a
- * decoration the app does not know the run fails after a minute, says why, and leaves no session behind.
+ * decoration the app does not know, an agent that does not take it fails the run after a minute: it says why and leaves no
+ * session behind.
  */
 const MOCK = path.join(REPO_ROOT, 'tests/terminal/fixtures/snow-mock.cjs')
 
@@ -21,7 +22,7 @@ test('T854 a scheduled run under snow is answered; one that cannot start leaves 
         const agents = ['snow', 'unknown'].map((kind) => {
             fs.mkdirSync(path.join(root, kind))
             const agent = path.join(root, kind, 'claude')
-            fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} ${kind}\n`, { mode: 0o755 })
+            fs.writeFileSync(agent, `#!/bin/bash\nexec -a claude node ${MOCK} ${kind}\n`, { mode: 0o755 })
             return agent
         })
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T854WS', path: root, sessions: [{ id: 't854-person', name: 'Person' }] }], {
@@ -38,7 +39,7 @@ test('T854 a scheduled run under snow is answered; one that cannot start leaves 
         expect(snow.run).toMatchObject({ status: 'started' })
         await expect.poll(async () => (await call('GET', `/v1/sessions/${snow.run.sessionId}/output`)).lines?.join('\n') ?? '').toContain('ANSWER: hello under snow')
 
-        expect(unknown.run).toMatchObject({ status: 'failed', note: expect.stringContaining('did not finish starting within a minute') })
+        expect(unknown.run).toMatchObject({ status: 'failed', note: expect.stringContaining('without taking the prompt') })
         expect(unknown.run.note).toContain('so it was closed.')
         expect(unknown.run.sessionId).toBeUndefined()
         const config = JSON.parse(fs.readFileSync(path.join(ctx.userDataDir, 'config.json'), 'utf8'))

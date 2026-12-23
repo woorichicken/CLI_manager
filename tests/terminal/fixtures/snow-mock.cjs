@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 /**
  * Claude Code's idle screen as an agent that never stops redrawing: `snow` lays flakes over the blank rows every 160 ms and
- * takes a prompt (typing clears them), any other word uses glyphs no version is known to draw. T854's app run.
+ * takes a prompt, given with the command or typed (either clears them); any other word uses glyphs no version is known to
+ * draw and leaves a given prompt alone. T854's app run.
  */
+const given = require('../../../scripts/mock-cli/given-prompt.cjs')
 const glyphs = process.argv[2] === 'snow' ? ['⠂', '⡀', '*', '✻'] : ['░', '▒']
 const cols = process.stdout.columns || 80
 const rows = process.stdout.rows || 24
@@ -19,8 +21,15 @@ const snow = setInterval(() => {
     fallen = next
 }, 160)
 let typed = ''
-process.stdin.setRawMode?.(true)
-process.stdin.on('data', (data) => {
+if (given.prompt && process.argv[2] === 'snow') {
+    setTimeout(() => {
+        clearInterval(snow)
+        process.stdout.write(clear() + at(5, 1, '✻ Working… (1s · esc to interrupt)'))
+        setTimeout(() => process.stdout.write(at(5, 1, `\x1b[KANSWER: ${given.prompt}`) + at(rows - 2, 3, '')), 2000)
+    }, 1500)
+}
+given.input.setRawMode?.(true)
+given.input.on('data', (data) => {
     const text = data.toString('utf8')
     if (/^\x1b/.test(text)) return
     clearInterval(snow)

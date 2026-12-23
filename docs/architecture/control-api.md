@@ -804,12 +804,12 @@ in place, and no links are copied to an heir.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect"] }` |
+| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect", "first-prompt-in-command:claude"] }` |
 | GET | `/v1/workspaces` | `?query=` substring | workspaces with `kind`, session counts, `folder` (`{ id, name }` or `null`), `registeredBy` (`ai`\|`user`), `registeredByClient`, `ephemeral` |
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
-| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptRefused?, note? }` |
+| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptPending?, promptRefused?, note? }` |
 | GET | `/v1/sessions/:id` | | session |
 | GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled, claudeAccount, addedBy, runsCliManager }] }` — Settings › Remote hosts, no ssh run. `addedBy`: `api` or `user`. `runsCliManager`: new sessions there live in its CLI Manager (decision 0024), not its tmux |
 | POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |
@@ -949,8 +949,21 @@ when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
 
 ### Opening with a prompt
 
-`prompt` is sent only when the start command is running (the shell has a child process), the
-screen has then been quiet for 2s, and no question is showing. With Claude's idle input box on screen «quiet»
+Claude Code takes `prompt` **with its start command**, from a file (decision
+[0033](../decisions/0033-first-prompt-goes-in-with-the-start-command.md)); nothing is typed into its screen. `/v1/health`
+`features` names each agent that does: `first-prompt-in-command:<agent>`.
+
+- `promptSent: true` — the agent took it.
+- `promptSent: false`, **`promptPending: true`** — it is not in yet and goes in by itself, usually after a startup question
+  (`session.awaitingInput`) is answered with `keys`. **Do not send it again.** If the same caller does, `/input` answers
+  `submitted: true` with a `note` and types nothing — once, until two minutes after it went in.
+- `promptSent: false` with only `note` — the agent ended or did not take it. The app does not type it again.
+- A release cannot take back a prompt already given: it stops only one still to be typed.
+- When it went in: the first turn of `GET /v1/sessions/:id/turns` has the time in `ts` and the opener in `via`.
+
+Otherwise — another agent, a command the app cannot read to its end, a prompt starting with `/` or `!`, a remote session, a
+bot — `prompt` is typed. It is sent only when the start command is running (the shell has a child process), Claude says it
+is ready (its SessionStart hook, or `idle` in its registry) or the screen has then been quiet for 2s, and no question is showing. With Claude's idle input box on screen «quiet»
 is the screen not changing, its seasonal snow left out (`rowsWithoutSnow`); anything else must print nothing. Otherwise
 `promptSent: false` and `note` says why — typically Claude Code asking whether to trust a new folder.
 

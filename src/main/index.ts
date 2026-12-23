@@ -53,6 +53,7 @@ import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
+import { AgentStarts, FirstPromptFiles, readClaudeRegistry } from './firstPrompt'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
 import { remoteBotKey } from '../shared/remoteBots'
 import { allChatThreads, chatThreadParentIds, chatThreadsFor, pollChatThreadChanges, ReplyCounter } from './chatThreads'
@@ -369,7 +370,7 @@ const conversationResumeCommand = async (agent: ChatAgent, id: string, savedComm
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
-terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id) })
+terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id); agentStarts.forget(id) })
 terminalManager.events.on('restoreInputFinished', (id: string) => pendingSessionRestores.delete(id))
 terminalManager.beforeRestoredInput = (id) => {
     const pending = cliSessionTracker.getPendingInput(id)
@@ -962,6 +963,17 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
+const firstPromptFiles = new FirstPromptFiles(path.join(app.getPath('userData'), 'first-prompts'))
+const agentStarts: AgentStarts = new AgentStarts({
+    files: firstPromptFiles,
+    shellName: (id) => terminalManager.shellName(id),
+    front: (id) => terminalManager.foregroundKind(id),
+    registry: (pid) => readClaudeRegistry(claudeConfigDir(), pid),
+    conversationId: (id) => sessionById(id)?.cliSessionId,
+    spokeSince: (id, since) => conversationService.spokeSince(id, since),
+    screen: terminalMirror,
+    hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id)
+})
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
@@ -1014,6 +1026,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
+    starts: agentStarts,
     hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
@@ -1045,6 +1058,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
+        agentStarts.forget(sessionId)
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -1835,6 +1849,7 @@ const getControlApiSettings = (): ControlApiSettings => {
 }
 
 agentHookBridge.on('agent-event', (event) => {
+    agentStarts.noteEvent(event)
     agentStatusResolver.applyEvent(event)
 })
 
@@ -2944,6 +2959,7 @@ app.whenReady().then(async () => {
         agySessionSync.forget(id)
         opencodeSessionSync.forget(id)
     }
+    firstPromptFiles.clear()
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()
@@ -2983,6 +2999,8 @@ app.whenReady().then(async () => {
     })
 
     // Rewrite a command through CLISessionTracker (for template/initialCommand)
+    ipcMain.handle('take-first-prompt', (event, sessionId: unknown): Promise<string> | string =>
+        event.sender === mainWindow?.webContents && typeof sessionId === 'string' ? agentStarts.take(sessionId) : '')
     ipcMain.handle('rewrite-cli-command', async (_, command: string): Promise< { command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null> => {
         await ensureShellAliases()
         const result = cliSessionTracker.rewriteCommand(command)
