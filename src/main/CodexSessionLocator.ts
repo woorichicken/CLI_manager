@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync } from 'fs'
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join, basename } from 'path'
 import { execFile } from 'child_process'
@@ -105,6 +105,8 @@ export function codexResumeFromArgv(argv: string): string | null {
 }
 
 export interface CodexProcess { pid: number; startedAt: number }
+/** A terminal whose Codex conversation is saved. `pinnedAt`: when the person chose it themselves. */
+export interface CodexLink { terminalId: string; shellPid: number; cwd: string; id: string; pinnedAt?: number }
 export interface CodexLocatorDependencies {
     findProcess?: (shellPid: number) => Promise<CodexProcess | null>
     heldRollouts?: (pid: number) => Promise<string[] | null>
@@ -331,6 +333,29 @@ export class CodexSessionLocator {
             } catch { return false }
         }
         return visit(this.sessionsDir, 3)
+    }
+
+    /**
+     * `/new`, `/resume` and `/fork` change the conversation inside one Codex: the link moves to the one that process
+     * wrote last. Only files it holds itself count — a Codex on the shared app-server holds none and keeps its link.
+     */
+    async follow(links: CodexLink[], onMoved: (terminalId: string, id: string, from: string) => void, run: AgentCommandRunner = runAgentCommand): Promise<void> {
+        const rows = links.length ? await readAgentProcesses(run) : null
+        const running = links.flatMap((link) => {
+            const front = rows && selectForegroundAgentProcess(rows, link.shellPid)
+            return front && classifyAgentProcess(front) === 'codex' ? [{ link, front }] : []
+        })
+        if (!running.length) return
+        const { stdout } = await run('/usr/sbin/lsof', ['-nP', '-p', running.map(({ front }) => front.pid).join(','), '-Fn'], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024 })
+        const held = new Map(stdout.split(/^p(?=\d+$)/m).map((part) => [parseInt(part, 10), parseHeldCodexRollouts(part)]))
+        for (const { link, front } of running) {
+            const written = (held.get(front.pid) ?? []).flatMap((file) => { const meta = readMeta(file); return meta ? [{ ...meta, at: statSync(file).mtimeMs }] : [] })
+            const last = written.filter((meta) => meta.at >= front.startedAt).sort((a, b) => b.at - a.at)[0]
+            if (!last || last.id === link.id || last.cwd !== canonical(link.cwd) || this.deps.isClaimed(last.id)) continue
+            if (link.pinnedAt && link.pinnedAt > Math.max(front.startedAt, last.startedAt)) continue
+            this.claimed.add(link.id)
+            onMoved(link.terminalId, last.id, link.id)
+        }
     }
 
     private candidates(): RolloutMeta[] {

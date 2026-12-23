@@ -38,6 +38,8 @@ export interface TerminalSession {
     notificationStatus?: NotificationStatus
     initialCommand?: string
     cliSessionId?: string
+    /** When the person linked that conversation themselves; unset when the app found it. */
+    cliSessionPinnedAt?: number
     cliToolName?: string
     /**
      * The command that started this CLI session, as written (`cldy`, not

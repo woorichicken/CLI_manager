@@ -1068,8 +1068,8 @@ export class ConversationService {
 
     /**
      * Whether the session still shows the conversation `message` was written in. Known only once the
-     * stored id changed: ClaudeSessionSync follows Claude’s `/resume`. CodexSessionLocator
-     * finds new starts, but TUI `/resume` and `/new` need an explicit connection from the session menu.
+     * stored id changed: ClaudeSessionSync follows Claude’s `/resume`, CodexSessionLocator Codex’s `/new`,
+     * `/resume` and `/fork` — except on the shared app-server, which needs an explicit connection.
      */
     private sameConversation(sessionId: string, message: QueueItem): boolean {
         if (message.conversation === null) return true
