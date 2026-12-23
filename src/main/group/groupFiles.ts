@@ -98,7 +98,7 @@ sshd*) ;;
     case $(/bin/ps -o ucomm= -p "$q" 2>/dev/null) in sshd*) p=$q ;; esac ;;
 esac
 note="$d/open/.$mac.$p.$$"
-(umask 077; LC_ALL=C /bin/ps -o lstart= -p "$p" > "$note" && [ -s "$note" ] && /bin/mv -f "$note" "$d/open/$mac.$p") 2>/dev/null || { /bin/rm -f "$note" 2>/dev/null; echo 'climanager: this connection could not be written down there' >&2; exit 77; }
+(umask 077; LC_ALL=C TZ=UTC /bin/ps -o lstart= -p "$p" > "$note" && [ -s "$note" ] && /bin/mv -f "$note" "$d/open/$mac.$p") 2>/dev/null || { /bin/rm -f "$note" 2>/dev/null; echo 'climanager: this connection could not be written down there' >&2; exit 77; }
 member
 if [ -n "$SSH_ORIGINAL_COMMAND" ]; then exec "\${SHELL:-/bin/sh}" -c "$SSH_ORIGINAL_COMMAND"; fi
 exec "\${SHELL:-/bin/sh}" -l
