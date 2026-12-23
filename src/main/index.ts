@@ -5233,6 +5233,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
         try {
             const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' })
+            if (!woke.promptSent) return { ok: false, message: `${name}'s session is open, but the line was not sent. ${woke.note ?? ''}`.trim() }
             return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }

@@ -241,6 +241,17 @@ test.describe('T690 bots on another Mac (unit)', () => {
         expect(remote.owedPreamble('macmini-june', 's-1')).toBeNull()
     })
 
+    test('Wake… on the screen: a line the host did not send is no success — its note comes back', async () => {
+        const note = 'The new session is asking a question, so the first message was not sent.'
+        let wakeAnswer = json(200, { status: 'opened', sessionId: 's-new', promptSent: false, note })
+        const remote = owingHost(async () => wakeAnswer)
+        expect(await remote.wake('h-june', 'event', 'say hello')).toEqual({ ok: false, message: `Mac mini june: event's session is open, but the line was not sent. ${note}` })
+        wakeAnswer = { status: 200, body: Buffer.from('not json') }
+        expect(await remote.wake('h-june', 'event', 'say hello')).toMatchObject({ ok: false, message: expect.stringContaining('No clear answer') })
+        wakeAnswer = json(200, { status: 'typed', sessionId: 's-1', promptSent: true })
+        expect(await remote.wake('h-june', 'event', 'say hello')).toEqual({ ok: true, message: 'Woke event on Mac mini june.' })
+    })
+
     test('review (5): this Mac\'s Control API off — nothing owed here, typed into the terminal as before', async () => {
         let apiOn = true
         const remote = owingHost(async () => json(200, { status: 'typed', promptSent: true }), () => apiOn)

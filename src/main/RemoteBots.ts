@@ -493,6 +493,14 @@ export class RemoteBots {
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
         const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim() })
         if (!result.ok) return { ok: false, message: result.message }
+        let woke: { promptSent?: unknown; note?: unknown } | null
+        try {
+            woke = JSON.parse(result.body.toString('utf-8'))
+        } catch {
+            woke = null
+        }
+        if (!woke) return { ok: false, message: `No clear answer came back from ${host.name} — look there before trying again.` }
+        if (woke.promptSent === false) return { ok: false, message: `${host.name}: ${name}'s session is open, but the line was not sent. ${typeof woke.note === 'string' ? woke.note : ''}`.trim() }
         return { ok: true, message: `Woke ${name} on ${host.name}.` }
     }
 
