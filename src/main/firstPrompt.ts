@@ -8,10 +8,12 @@ import type { AgentEvent } from '../shared/types'
 /**
  * How each agent takes a first prompt with its start command, from a file. Claude Code 2.1.353 and 2.1.356 stay
  * interactive with a redirected stdin and submit it as the first message (measured 2026-12-23, not in its docs;
- * docs/verification/first-prompt.md has the check).
+ * docs/verification/first-prompt.md has the check). Codex 0.178.0 refuses a redirected stdin and takes it as its last
+ * argument; `--` keeps a prompt that starts with a dash or names a subcommand a prompt. The words show in `ps`.
  */
 const INPUT_FORMS: Partial<Record<ConversationAgent, (quotedFile: string) => string>> = {
-    claude: (file) => ` < ${file}`
+    claude: (file) => ` < ${file}`,
+    codex: (file) => ` -- "$(cat ${file})"`
 }
 
 /** What `/v1/health` lists, so a caller knows before it opens a session who sends the prompt. */

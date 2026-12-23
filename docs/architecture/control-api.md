@@ -804,7 +804,7 @@ in place, and no links are copied to an heir.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect", "first-prompt-in-command:claude"] }` |
+| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect", "first-prompt-in-command:claude", "first-prompt-in-command:codex"] }` |
 | GET | `/v1/workspaces` | `?query=` substring | workspaces with `kind`, session counts, `folder` (`{ id, name }` or `null`), `registeredBy` (`ai`\|`user`), `registeredByClient`, `ephemeral` |
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
@@ -949,8 +949,9 @@ when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
 
 ### Opening with a prompt
 
-Claude Code takes `prompt` **with its start command**, from a file (decision
-[0033](../decisions/0033-first-prompt-goes-in-with-the-start-command.md)); nothing is typed into its screen. `/v1/health`
+Claude Code and Codex take `prompt` **with their start command**, from a file (decision
+[0033](../decisions/0033-first-prompt-goes-in-with-the-start-command.md)); nothing is typed into the screen. **Codex's prompt shows in
+`ps` on this Mac** — put no secret in it. `/v1/health`
 `features` names each agent that does: `first-prompt-in-command:<agent>`.
 
 - `promptSent: true` — the agent took it.

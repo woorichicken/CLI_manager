@@ -37,6 +37,16 @@ test.describe('T860 which commands take the prompt', () => {
         'claude --dangerously-skip-permissions --model opus --effort high', 'claude --allowedTools Read Write', 'claude --add-dir /tmp'
     ]) test(`given: ${command}`, () => expect(firstPromptAgent(command, 'hi', aliases)).toBe('claude'))
 
+    // what `clim open` gives the app for Codex (orch-lab, 2026-12-23)
+    for (const command of [
+        'codex', 'codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false -m gpt-6-sol -c model_reasoning_effort=xhigh',
+        "codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false --add-dir '/tmp/a folder'",
+        'OPENAI_API_KEY="$(security find-generic-password -s x -w)" codex -p api -c model_reasoning_effort=xhigh'
+    ]) test(`given: ${command}`, () => expect(firstPromptAgent(command, 'hi', aliases)).toBe('codex'))
+
+    for (const command of ['codex exec', 'codex resume 11111111-1111-4111-8111-111111111111', 'codex resume --last', 'codex fork', 'codex "a prompt"', 'codex login', 'codex --new-flag'])
+        test(`typed as before: ${command}`, () => expect(firstPromptAgent(command, 'hi', aliases)).toBeNull())
+
     for (const command of [
         undefined, 'zsh', 'agy', 'opencode', 'aswap run claude', 'claude -p', 'cldp', 'cldr', 'claude "already a prompt"', 'claude --some-new-flag',
         'claude | tee log', 'claude < notes.txt', 'claude --resume 11111111-1111-4111-8111-111111111111', 'claude $EXTRA', 'claude mcp list', 'claude &&'
@@ -47,7 +57,7 @@ test.describe('T860 which commands take the prompt', () => {
         for (const prompt of ['doctor', '-p is a flag', '@notes.md read it', 'see /tmp/x']) expect(firstPromptAgent('claude', prompt), prompt).toBe('claude')
     })
 
-    test('the features name every agent that takes it', () => expect(FIRST_PROMPT_FEATURES).toContain('first-prompt-in-command:claude'))
+    test('the features name every agent that takes it', () => expect(FIRST_PROMPT_FEATURES).toEqual(['first-prompt-in-command:claude', 'first-prompt-in-command:codex']))
 })
 
 function starts(over: Partial<AgentStartDeps> = {}, screen: Partial<AgentStartDeps['screen']> = {}) {
@@ -86,6 +96,21 @@ test.describe('T860 handing it over', () => {
             expect(line).not.toContain('PWNED')
         })
     }
+
+    for (const prompt of [AWKWARD, '-dash first', 'resume']) test(`Codex gets it as one argument after its own: ${JSON.stringify(prompt.slice(0, 12))}`, async () => {
+        const { service } = starts()
+        service.offer('s', 'codex', prompt, () => true)
+        const bin = path.join(root, 'codex')
+        const out = path.join(root, 'out')
+        const cwd = path.join(root, 'cwd')
+        fs.mkdirSync(cwd)
+        fs.writeFileSync(bin, '#!/bin/sh\nprintf "%s\\0" "$KEY" "$@" > "$OUT"\n', { mode: 0o755 })
+        // the environment in front runs as the person wrote it, once, by the shell
+        const line = `KEY="$(echo from-the-shell)" codex -p api${await service.take('s')}`
+        execFileSync('/bin/zsh', ['-c', line], { cwd, env: { PATH: `${root}:/usr/bin:/bin`, HOME: root, OUT: out } })
+        expect(fs.readFileSync(out, 'utf8').split('\0')).toEqual(['from-the-shell', '-p', 'api', '--', prompt, ''])
+        expect(fs.readdirSync(cwd)).toEqual([])
+    })
 
     test('only this account can read the file, and it is given once', async () => {
         const { service, offer, dir, file } = starts()

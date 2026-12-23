@@ -18,6 +18,8 @@ agents' own way in (2026-12-23). Measured with the real CLIs, empty config folde
   2.1.356). Its docs do not mention it for interactive use. Nothing shows in `ps`; 1.1 MB went through.
 - `claude -- "$(cat file)"` works too, but the text is in `ps`, fails past 1 MB, and the one word `doctor` ran the
   subcommand even after `--`. Without `--`, `--allowedTools Read "<prompt>"` swallowed the prompt.
+- `codex -- "$(cat file)"` works, with `resume` and `fork` as well (0.178.0); `codex < file` is refused. The text is in
+  `ps`. With a first prompt Codex does not show its update menu (3 of 3; without one it did, 3 of 3).
 - The documented `initialUserMessage` of a SessionStart hook (given with `--settings`) is ignored interactively: it
   worked with `-p` only, as the docs say, and is cut at 10,000 characters.
 - The prompt waits behind a folder-trust question and goes in once it is answered (3 of 3). Resuming the conversation
@@ -27,7 +29,7 @@ agents' own way in (2026-12-23). Measured with the real CLIs, empty config folde
 ## Decision
 
 - Main holds the prompt in memory, writes it to a 0600 file in a 0700 folder when the window types the start command,
-  and adds only the file's path: `< 'file'`. It is handed over once. It is never in `initialCommand`, `cliCommand` or
+  and adds only the file's path: `< 'file'` for Claude, `-- "$(cat 'file')"` for Codex. It is handed over once. It is never in `initialCommand`, `cliCommand` or
   `remote.command`, so a restart, a resume or a fork has nothing to repeat.
 - The file goes when the agent is seen running (the shell opened it first) or the terminal ends. Nothing seen: it
   stays, because a busy Mac may still be starting the shell; the next app start removes it.
@@ -48,6 +50,10 @@ agents' own way in (2026-12-23). Measured with the real CLIs, empty config folde
 
 ## Consequences
 
+- **A Codex prompt is in `ps` for as long as that Codex runs.** Any process on this Mac can read it, so a prompt must not
+  hold a secret; and `pkill -f <word>` from another session ends every Codex whose first prompt has that word — agents
+  here have ended each other's work this way before. Claude's prompt is not in `ps`. Taking the `codex` line out of
+  `INPUT_FORMS` puts Codex back to typing; it is a commit of its own for that.
 - Claude's way in is undocumented and may go. The app then says so instead of hanging; `scripts/check-first-prompt.py`
   asks the installed CLI in 15 seconds ([`../verification/first-prompt.md`](../verification/first-prompt.md)).
 - A prompt still waiting behind a question when the app quits is lost with its terminal, unless the terminal daemon

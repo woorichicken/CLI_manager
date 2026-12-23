@@ -49,9 +49,15 @@ function turn(via, words) {
     register({ status: 'busy', promptedAt })
     log({ via, words })
     record(words)
-    process.stdout.write(`${mark} ${words.split('\n')[0]}\r\n\r\n⏺ PONG\r\n\r\n`)
-    box()
-    setTimeout(() => register({ status: 'idle', promptedAt }), 60)
+    process.stdout.write(`${mark} ${words.split('\n')[0]}\r\n\r\n`)
+    // Codex keeps no registry: a turn at work shows on its screen, and a real one lasts seconds
+    if (agent === 'codex') process.stdout.write('• Working (0s • esc to interrupt)\r\n')
+    setTimeout(() => {
+        if (agent === 'codex') process.stdout.write('\x1b[1A\x1b[J')
+        process.stdout.write('⏺ PONG\r\n\r\n')
+        box()
+        register({ status: 'idle', promptedAt })
+    }, agent === 'codex' ? 1_500 : 60)
 }
 function begin() {
     register({ status: 'idle' })
