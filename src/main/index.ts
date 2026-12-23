@@ -823,7 +823,12 @@ terminalManager.onRemoteRestarted = (id) => startRemoteAgent(id, true)
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
-    return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+    if (session) return !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+    // a loop's terminal is no session here, but shows as one on the other Macs
+    const { projects, sessions } = loopManager.getState()
+    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
+    const name = projects.find((project) => project.id === projectId)?.name
+    return name ? { name: `Loop · ${name}` } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => {

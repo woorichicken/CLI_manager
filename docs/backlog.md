@@ -123,6 +123,12 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
+### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
+
+- 관찰 — 이 맥 Loop 탭의 × 는 목록에서만 빼고 터미널(과 그 안의 Claude)은 남긴다: 어디서도 안 보인 채 앱이 꺼질 때까지 돈다. Restart 는 Ctrl-C 한 번 뒤 곧바로 `claude --resume …` 을 친다 — Claude 가 살아 있으면 그 줄이 말로 들어갈 수 있다. API·다른 맥에서 부르는 길(결정 0034 조각 5)은 끝난 것을 보고 치고, 지우면 끝낸다.
+- 왜 미룸 — 이 맥 버튼의 동작이 달라지는 일이라 사람이 정한다.
+- 트리거 — Loop 를 지웠는데 사용량이 계속 줄거나, Restart 뒤 명령이 대화에 말로 남는 제보. 방향 — 두 버튼이 `loopLauncher.remove`·`launch({ restart: true })` 를 부르게.
+
 ### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
 
 - 관찰 — 폰에는 Autocron·체크리스트·Loop·인박스 화면이 없다(봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.

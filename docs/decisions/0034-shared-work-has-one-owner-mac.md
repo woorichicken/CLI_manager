@@ -91,7 +91,7 @@ checklist a lead made on one Mac is not in another's header.
 | 2 | Notices | A session visible on both Macs gets a notice exactly once; an off Mac gets it late; release |
 | 3 | Autocron: listed, paused, run, edited, made and its runs opened from any Mac | A job runs on one Mac only, with copies of it on the others; «Save & run now» runs it as it was saved or not at all |
 | 4 | Checklists: paged, checked, added to, renamed, assigned and answered from any Mac; a Control API or MCP call that names a list only another Mac has goes there (a list here wins; two owners with one title: refused, choose) | Two people changing two items both stay; an edit begun before someone else's is refused; a cut or masked text is never written back |
-| 5 | Loops: seen first, then made, restarted and removed — needs main to start a loop's terminal with no Loop page open | — |
+| 5 | Loops: seen, made, started, restarted and removed from any Mac; main starts a loop's terminal with no Loop page open (`LoopLauncher`) | Never two agents in one loop; a command is typed into a shell only, never into an agent; a removed loop leaves nothing running |
 | 6 | Inbox: asked on one Mac, seen and marked read on any | — |
 
 Not in this: running a job for a Mac that is off, moving a job between Macs, a server, the phone (a backlog line a slice).

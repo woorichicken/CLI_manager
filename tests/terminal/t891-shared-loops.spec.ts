@@ -58,6 +58,8 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
         await expect.poll(() => said('look at the queue'), { timeout: 60_000 }).toBe(1)
         expect(agents().length, 'one agent').toBe(before.length + 1)
         await expect(row).toContainText(/#[1-9]/, { timeout: 30_000 })
+        // its terminal can be looked at from here, under the loop's name
+        await expect.poll(async () => (await macCall('GET', '/v1/sessions?scope=all')).json.map((session: { name: string }) => session.name), { timeout: 30_000 }).toContain('Loop · Mini work')
         await shot(page, '1-made')
         // no page opened there for it, and nothing of it is a loop here
         expect(await mini.page.locator('[data-loop-page]').count()).toBe(0)
