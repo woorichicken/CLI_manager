@@ -51,6 +51,9 @@ declare global {
 /** Other Macs' jobs, checklists, loops or requests as last received, and how each Mac stands (decision 0034). */
             getSharedWork: <K extends import('../shared/sharedWork').SharedKind>(kind: K) => Promise<import('../shared/sharedCrons').SharedWorkState<K>>
             onSharedWork: (callback: () => void) => () => void
+            /** A checklist of another Mac, whole: a copy's texts are cut. */
+            getOwnerChecklist: (macId: string, id: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<Checklist>>
+            editOwnerChecklist: (macId: string, id: string, edit: import('../shared/sharedChecklists').ChecklistEdit, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
             getOwnerCron: (macId: string, cronId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
             actOnOwnerCron: (macId: string, cronId: string, action: import('../shared/sharedCrons').OwnerCronAction, rev: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
             /** `cronId` null: a new job on that Mac. */

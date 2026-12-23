@@ -7,6 +7,8 @@ export interface OwnerMac {
     name: string
     /** Its Remote hosts entry here. */
     hostId?: string
+    /** The ssh destination its sessions shown here carry. */
+    target?: string
     /** It is in Remote hosts here, so it can be asked to change something; else its items are only looked at. */
     direct: boolean
     reachable: boolean

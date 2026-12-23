@@ -35,6 +35,8 @@ interface RequestContext {
     params: Record<string, string>
     client: string
     signal: AbortSignal
+    method?: string
+    path?: string
     forwarded: boolean
     caller?: string
 }
@@ -394,6 +396,8 @@ export class ControlApiServer {
                     params,
                     client: sanitizeClient(req.headers['x-client-name'], 'api'),
                     signal: abort.signal,
+                    method: String(method),
+                    path: url.pathname,
                     forwarded,
                     caller
                 })
@@ -435,6 +439,16 @@ export class ControlApiServer {
     private buildRoutes(): Route[] {
         const service = this.options.service
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
+        // a checklist of another Mac: the same call there, once — passed on by its id, whatever it was named by
+        const orOwner = (handler: JsonHandler): JsonHandler => async (ctx) => {
+            const method = ctx.method as 'GET' | 'POST' | 'DELETE'
+            const rest = (ctx.path ?? '').split('/').slice(4).join('/')
+            const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
+                method, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
+                ...(method === 'POST' ? { body: ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+            }), ctx.forwarded)
+            return there ? there.body : handler(ctx)
+        }
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
@@ -717,33 +731,38 @@ export class ControlApiServer {
                 })
                 return result.created ? created(result) : result
             }),
-            route('GET', '/v1/checklists/:checklist', ({ params }) => ({ checklist: service.getChecklist(params.checklist) })),
-            route('POST', '/v1/checklists/:checklist', onRev(checklistNow, ({ params, body }) => ({
-                checklist: service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
-            }))),
-            route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
-                service.removeChecklist(params.checklist)
-                return { ok: true }
-            })),
-            route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
-                service.addChecklistItems(
-                    params.checklist,
-                    body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
-                )
-            ),
-            route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
-                checklist: service.updateChecklistItem(
-                    params.checklist,
-                    params.item,
-                    { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
-                    caller
-                )
-            }))),
-            route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
-                service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
-                const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
-                return { checklist: service.getChecklist(params.checklist), wake }
-            })),
+            ...[
+                route('GET', '/v1/checklists/:checklist', ({ params }) => ({ checklist: service.getChecklist(params.checklist) })),
+                route('POST', '/v1/checklists/:checklist', onRev(checklistNow, ({ params, body }) => ({
+                    checklist: service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
+                }))),
+                route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
+                    service.removeChecklist(params.checklist)
+                    return { ok: true }
+                })),
+                route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
+                    service.addChecklistItems(
+                        params.checklist,
+                        body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                    )
+                ),
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
+                    checklist: service.updateChecklistItem(
+                        params.checklist,
+                        params.item,
+                        { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                        caller
+                    )
+                }))),
+                route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
+                    service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
+                    const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
+                    return { checklist: service.getChecklist(params.checklist), wake }
+                })),
+                route('DELETE', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params }) => ({
+                    checklist: service.removeChecklistItem(params.checklist, params.item)
+                })))
+            ].map((entry) => ({ ...entry, handler: orOwner(entry.handler) })),
             route('GET', '/v1/checklist-items', ({ query }) => {
                 const open = query.get('open')
                 if (open !== null && !OPEN_FILTER_WORDS.has(open)) {
@@ -755,9 +774,6 @@ export class ControlApiServer {
                     open: open === '1' || open === 'true'
                 })
             }),
-            route('DELETE', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params }) => ({
-                checklist: service.removeChecklistItem(params.checklist, params.item)
-            }))),
             ...this.cronRoutes(),
             ...this.queueRoutes()
         ]

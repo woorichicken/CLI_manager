@@ -400,7 +400,7 @@ export class HostCatalog {
         return this.store.macIds().filter((id) => id !== this.store.me.id).map((id) => {
             const direct = this.hostOf(id)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
-            return { id, name: this.store.mac(id)?.name ?? '', direct: !!direct, ...(direct ? { hostId: direct.host.hostId } : {}), reachable: !!view && !view.unreachable, asOf: view?.asOf ?? null }
+            return { id, name: this.store.mac(id)?.name ?? '', direct: !!direct, ...(direct ? { hostId: direct.host.hostId, target: direct.host.target } : {}), reachable: !!view && !view.unreachable, asOf: view?.asOf ?? null }
         })
     }
 

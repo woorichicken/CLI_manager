@@ -25,6 +25,8 @@ export type OwnerCallResult =
            */
           why: 'refused' | 'changed' | 'unreachable' | 'unknown'
           code?: string
+          /** The owner's own HTTP status, when it answered. */
+          status?: number
           message: string
       }
 
@@ -90,14 +92,14 @@ export class OwnerCalls {
         if (answer.status >= 200 && answer.status < 300) return { ok: true, body: parsed(answer.body) }
         const { code, message } = remoteAnswerError(answer.body, answer.status)
         if (!isRefusal(answer.status, code)) return unknown(name)
-        if (code !== ITEM_CHANGED_CODE) return { ok: false, why: 'refused', code, message: `${name}: ${message}` }
-        return { ok: false, why: 'changed', code, message: `It was changed on ${name} meanwhile. What it says now is shown — look, then try again.` }
+        if (code !== ITEM_CHANGED_CODE) return { ok: false, why: 'refused', code, status: answer.status, message: `${name}: ${message}` }
+        return { ok: false, why: 'changed', code, status: answer.status, message: `It was changed on ${name} meanwhile. What it says now is shown — look, then try again.` }
     }
 
     /** Reads something of that Mac's, whole. Nothing is changed by it, so a lost answer is just that. */
     async read(macId: string, path: string): Promise<OwnerCallResult> {
         const name = this.deps.nameOf(macId) ?? 'That Mac'
-        const failed = (why: 'unreachable' | 'refused', message: string, code?: string): OwnerCallResult => ({ ok: false, why, message, ...(code ? { code } : {}) })
+        const failed = (why: 'unreachable' | 'refused', message: string, code?: string, status?: number): OwnerCallResult => ({ ok: false, why, message, ...(code ? { code, status } : {}) })
         if (!this.deps.apiOn()) return failed('unreachable', 'This Mac\'s Control API is off (Settings › Agents), so other Macs are not reached.')
         const target = this.deps.hostOf(macId)
         if (!target) return failed('unreachable', `${name} is not in Settings › Remote hosts here, so only this copy is shown.`)
@@ -106,7 +108,7 @@ export class OwnerCalls {
             const answer = await this.deps.call(target.host, { method: 'GET', path })
             if (answer.status === 200) return { ok: true, body: parsed(answer.body) }
             const { code, message } = remoteAnswerError(answer.body, answer.status)
-            return failed('refused', `${name}: ${message}`, code)
+            return failed('refused', `${name}: ${message}`, code, answer.status)
         } catch (error) {
             return failed('unreachable', `${name} did not answer. ${error instanceof Error ? error.message : ''}`.trim())
         }
