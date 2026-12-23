@@ -59,6 +59,7 @@ know X".
 | [0031](0031-bot-webhooks.md) | An opt-in loopback listener delivers authenticated data to one chosen local bot per webhook | proposed |
 | [0032](0032-starred-messages-keep-their-words.md) | A star belongs to a conversation and keeps the message's words, masked, on this Mac only; a message that does not fit is never replaced by another | active |
 | [0034](0034-shared-work-has-one-owner-mac.md) | Notices, Autocron jobs, checklists, loops and the inbox are seen on every Mac; one owner Mac holds and runs each, edits are asked of it once; notices go to each Mac directly | proposed |
+| [0035](0035-macs-in-one-group.md) | The person's Macs are one group: confirmed once on one Mac, told to each directly, a key of its own per Mac; what 0034 shares stays within it | proposed |
 
 ## Template
 

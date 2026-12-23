@@ -19,6 +19,7 @@ import {
     type HostCatalogState,
     type HostReachView
 } from '../shared/hostCatalog'
+import type { RemoteTarget } from '../shared/remoteSession'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
 import type { OwnerMac } from '../shared/sharedCrons'
 import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
@@ -152,6 +153,7 @@ export class HostCatalog {
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking: Promise<void> | null = null
     private lastSent = ''
+    private sent: HostCatalogState = { hosts: [] }
     private ownAt = 0
     private dirty = false
     private rowsDirty = false
@@ -696,9 +698,6 @@ export class HostCatalog {
         const sessions = this.deps.sessionsHere()
         const here = new Set(sessions.map((session) => session.id))
         const now = this.now()
-        // a verdict older than a few looks (no window asking the API, a daemon look stuck) says nothing any more
-        const fresh = <T extends string>(value: T | 'unknown', at: number): T | 'unknown' =>
-            now - at > HOST_CATALOG_STALE_MS ? 'unknown' : value
         const answeredAt = (macId: string | null): number | null => {
             const mac = macId ? this.store.mac(macId) : undefined
             return mac && mac.pulse > 0 ? Math.min(mac.answeredAt, now) : null
@@ -707,7 +706,7 @@ export class HostCatalog {
         const hosts: HostReachView[] = this.deps.hosts().filter((host) => HOST_ID.test(host.hostId)).map((host) => {
             const entry = this.entries.get(host.hostId)
             if (entry?.macId) listed.add(entry.macId)
-            const unreachable = entry ? hostUnreachable(fresh(entry.daemon, entry.daemonAt), fresh(entry.catalog, entry.catalogAt)) : false
+            const unreachable = entry ? this.unreachable(entry) : false
             const times = [entry?.daemonOkAt ?? null, entry?.readAt ?? null, answeredAt(entry?.macId ?? null)].filter((at): at is number => at !== null)
             const rows = entry?.legacy?.sessions ?? (entry?.macId ? this.store.liveRows(entry.macId) : [])
             return {
@@ -742,11 +741,19 @@ export class HostCatalog {
         return { hosts: [...hosts, ...passedOn] }
     }
 
-    /** Why typing into a session on this host must wait (decision 0030), or null while it answers. */
-    inputRefusal(target: string, sessionId: string): string | null {
-        if (!target) return null
-        const host = this.state().hosts.find((h) => h.target === target)
-        if (!host?.unreachable || !host.sessionIds.includes(sessionId)) return null
+    /** A verdict older than a few looks (no window asking the API, a daemon look stuck) says nothing any more. */
+    private unreachable(entry: HostEntry): boolean {
+        const fresh = <T extends string>(value: T | 'unknown', at: number): T | 'unknown' =>
+            this.now() - at > HOST_CATALOG_STALE_MS ? 'unknown' : value
+        return hostUnreachable(fresh(entry.daemon, entry.daemonAt), fresh(entry.catalog, entry.catalogAt))
+    }
+
+    /** Why typing into this session in its host's daemon must wait (decision 0030), or null while that host answers. Reads no settings. */
+    inputRefusal(remote: RemoteTarget | undefined): string | null {
+        if (remote?.via !== 'daemon') return null
+        const host = this.sent.hosts.find((h) => h.target === remote.host)
+        const entry = host && this.entries.get(host.hostId)
+        if (!entry || !this.unreachable(entry)) return null
         return `${cannotReachWords(host.name, host.asOf)}. The session runs there; this Mac shows its last screen, read only — try again once ${host.name} answers.`
     }
 
@@ -761,6 +768,7 @@ export class HostCatalog {
         const text = JSON.stringify(state)
         if (text === this.lastSent) return
         this.lastSent = text
+        this.sent = state
         this.shownUnreachable = new Set(state.hosts.filter((host) => host.unreachable).map((host) =>
             host.hostId.startsWith('mac:') ? host.hostId.slice(4) : this.entries.get(host.hostId)?.macId ?? host.hostId))
         this.deps.onChange(state)
