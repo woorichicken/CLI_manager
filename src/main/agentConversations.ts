@@ -35,6 +35,8 @@ export interface AgentConversationsDeps {
     write: (sessionId: string, data: string) => void
     /** Rejects connects while a startup restore owns this terminal's next input. */
     beforeConnect?: (sessionId: string) => void
+    /** The conversation is about to be linked: a session that waits to end lets go of it first (decision 0036). */
+    beforeLink?: (conversationId: string) => void
     /** Flushes and rejects questions or a nonempty input line before any mutation. */
     beforeResume: (sessionId: string) => Promise<void>
     /** The line is still empty, asked with nothing awaited before the command is typed. Throws when it is not. */
@@ -137,6 +139,7 @@ export class AgentConversations {
         const item = await this.find(input.agent, input.id, session.cwd)
         if (!item) throw new AgentConversationError(404, 'not_found', 'The conversation file is unavailable.')
         if (await canonical(item.cwd) !== await canonical(session.cwd)) throw new AgentConversationError(409, 'cwd_mismatch', 'The conversation belongs to another working folder.')
+        this.deps.beforeLink?.(input.id)
         const linkedTo = this.linkedTo(sessionId, input.agent, input.id)
         if (linkedTo) throw new AgentConversationError(409, 'linked_elsewhere', 'The conversation is linked to another terminal.', { linkedTo })
         const front = await this.deps.foreground(sessionId)

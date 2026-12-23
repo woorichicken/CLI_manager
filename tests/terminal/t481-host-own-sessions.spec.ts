@@ -172,6 +172,59 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         expect((await miniCall('POST', route + '/release')).status).toBe(200)
         await expect(row).toHaveAttribute('data-session-role', 'user', { timeout: 8000 })
         expect(stored(mac.userDataDir).sessions.find(s => s.id === id).aiControl).toBeUndefined()
+
+        // the memo is the Mini's (report c4dcf724): written there it shows here, written here it is there
+        const memoOf = (ctx: LaunchResult): string[] => {
+            const at = stored(ctx.userDataDir).sessions.find((s) => s.id === id)
+            return [at?.memo ?? '', ...(at?.memoPages ?? [])]
+        }
+        const openMemo = async (page: LaunchResult['page']): Promise<void> => {
+            await page.locator(`[data-session-item="${id}"]`).first().click()
+            await page.locator(`[data-session-memo-toggle="${id}"]`).click()
+        }
+        const memoBox = (page: LaunchResult['page']) => page.locator(`[data-session-memo-panel="${id}"] textarea`)
+        const note = mac.page.locator(`[data-session-memo-panel="${id}"] [data-memo-host-note]`)
+        await openMemo(mini.page)
+        await memoBox(mini.page).fill('written on the Mini')
+        await openMemo(mac.page)
+        await expect(memoBox(mac.page)).toHaveValue('written on the Mini', { timeout: 15_000 })
+        await memoBox(mac.page).fill('written on the MacBook')
+        await expect.poll(() => memoOf(mini), { timeout: 10_000 }).toEqual(['written on the MacBook'])
+        await expect(memoBox(mini.page), 'the Mini\'s open memo follows').toHaveValue('written on the MacBook')
+        await expect(note).toHaveCount(0)
+        expect((await macCall('POST', `/v1/hosts/Mini/api${route}/memo`, { pages: ['an AI'], base: ['written on the MacBook'] })).status).toBe(403)
+        expect((await miniCall('POST', `${route}/memo`, { pages: ['an AI'], base: ['written on the MacBook'] })).status).toBe(403)
+
+        fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini-host\n')
+        // the Mini does not answer: the memo stays, an edit waits and says so; the Mini's own words meanwhile are kept too
+        await memoBox(mac.page).fill('written while the Mini was away')
+        await expect(note).toHaveText('Not on mini-host yet. It goes there when mini-host answers.', { timeout: 10_000 })
+        if (process.env.T481_SHOTS) await mac.page.screenshot({ path: path.join(process.env.T481_SHOTS, 'memo-unsent.png') })
+        await memoBox(mini.page).fill('the Mini wrote meanwhile')
+        await expect.poll(() => memoOf(mini)).toEqual(['the Mini wrote meanwhile'])
+        fs.rmSync(path.join(box.root, 'fail-hosts'))
+        const both = ['the Mini wrote meanwhile', 'written while the Mini was away']
+        await expect.poll(() => memoOf(mini), { timeout: 20_000 }).toEqual(both)
+        await expect.poll(() => memoOf(mac)).toEqual(both)
+        await expect(note).toHaveCount(0)
+        await expect(memoBox(mac.page), 'its own page is still the one on screen').toHaveValue(both[1])
+        await memoBox(mac.page).press('End')
+        await memoBox(mac.page).pressSequentially(', and on')
+        await expect.poll(() => memoOf(mini), { timeout: 10_000 }).toEqual([both[0], both[1] + ', and on'])
+        // a new page here while the Mini adds one of its own: letters typed next are not put into the Mini's
+        fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini-host\n')
+        await mac.page.locator(`[data-session-memo-panel="${id}"]`).getByTestId('session-memo-new-page').click()
+        await mini.page.locator(`[data-session-memo-panel="${id}"]`).getByTestId('session-memo-new-page').click()
+        await memoBox(mini.page).fill('a page from the Mini')
+        await expect.poll(() => memoOf(mini).at(-1)).toBe('a page from the Mini')
+        fs.rmSync(path.join(box.root, 'fail-hosts'))
+        await expect.poll(() => memoOf(mac), { timeout: 20_000 }).toContain('a page from the Mini')
+        await mac.page.waitForTimeout(800)
+        await expect(memoBox(mac.page)).toHaveValue('')
+        await memoBox(mac.page).pressSequentially('a page from the MacBook')
+        await expect.poll(() => memoOf(mini), { timeout: 10_000 }).toEqual([both[0], both[1] + ', and on', 'a page from the Mini', 'a page from the MacBook'])
+        await mac.page.getByLabel('Close memo').click()
+        await mini.page.getByLabel('Close memo').click()
         fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini-host\n')
         expect((await macCall('POST', route + '/rename', { name: 'Offline edit' })).status).toBeGreaterThanOrEqual(400)
         expect((await macCall('GET', route)).json.name).toBe(fromSidebar)

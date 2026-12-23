@@ -5,11 +5,15 @@ import { DICTATION_LOG_AUDIO_DAYS, DICTATION_LOG_TEXT_DAYS } from '../../../shar
 /** How long "Delete all" waits for the second click before it forgets the first. */
 const CONFIRM_MS = 4000
 
+/** A setting's name, one line about it, and the rest behind its (i). */
+export type DescribeSetting = (title: string, line: string, more: string) => ReactNode
+
 interface Props {
     logOn: boolean
     audioOn: boolean
     update(patch: Partial<ChatPreferences>): void
     toggle(on: boolean, onClick: () => void, testId: string, label: string, disabled?: boolean): ReactNode
+    about: DescribeSetting
 }
 
 /**
@@ -17,7 +21,7 @@ interface Props {
  * next to what was sent, on this Mac only, to make dictation better later. The folder and Delete all act
  * at once — they do not wait for Save. Main: src/main/DictationLog.ts.
  */
-export function DictationLogSettings({ logOn, audioOn, update, toggle }: Props) {
+export function DictationLogSettings({ logOn, audioOn, update, toggle, about }: Props) {
     const [confirming, setConfirming] = useState(false)
     const [note, setNote] = useState<string | null>(null)
     const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -47,19 +51,18 @@ export function DictationLogSettings({ logOn, audioOn, update, toggle }: Props) 
         <div className="p-4 bg-black/20 border border-white/10 rounded-lg space-y-3" data-testid="chat-dictation-log-settings">
             <div className="flex items-center justify-between gap-3">
                 <div>
-                    <p className="text-sm text-white">Keep dictation log</p>
-                    <p className="text-xs text-gray-400 mt-0.5">
-                        Keeps what dictation heard next to the message you sent, to make dictation better later. On this Mac only — never in a
-                        feedback report, on a phone or through the Control API. Kept {DICTATION_LOG_TEXT_DAYS} days.
-                    </p>
+                    {about(
+                        'Keep dictation log',
+                        `What it heard next to what you sent. This Mac only, ${DICTATION_LOG_TEXT_DAYS} days.`,
+                        'To make dictation better later. Never in a feedback report, on a phone or through the Control API.'
+                    )}
                 </div>
                 {/* turning the log off turns the sound off too: on again starts without it */}
                 {toggle(logOn, () => update(logOn ? { dictationLog: false, dictationLogAudio: false } : { dictationLog: true }), 'chat-setting-dictation-log', 'Keep dictation log')}
             </div>
             <div className={`flex items-center justify-between gap-3 ${logOn ? '' : 'opacity-60'}`}>
                 <div>
-                    <p className="text-sm text-white">Also keep audio</p>
-                    <p className="text-xs text-gray-400 mt-0.5">The sound of each dictation as a WAV file. Kept {DICTATION_LOG_AUDIO_DAYS} days. Needs the log on.</p>
+                    {about('Also keep audio', `Each dictation as a WAV file, kept ${DICTATION_LOG_AUDIO_DAYS} days.`, 'Needs the log on.')}
                 </div>
                 {toggle(audioOn, () => update({ dictationLogAudio: !audioOn }), 'chat-setting-dictation-audio', 'Also keep audio', !logOn)}
             </div>

@@ -267,3 +267,8 @@ body:has([data-fk-pick-toggle='on']) .draggable {
     box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.14), 0 0 0 5px rgba(96, 165, 250, 0.45);
     transition: background 0.3s, box-shadow 0.3s;
 }
+
+@keyframes ended-session-ring {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: 100; }
+}
