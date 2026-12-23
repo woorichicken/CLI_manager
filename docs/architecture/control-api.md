@@ -987,8 +987,11 @@ A release after the session opened, while the program starts or while the prompt
 still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`
 `{ status: 409, code: "disconnected", message, written }`. The release is the answer also when the terminal did not start,
 the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
-A terminal that does not take the prompt, or its Enter, answers the same way with `code: "not_started"`, and an agent
-being started again on another Mac with `code: "agent_starting"`.
+
+Every other refusal of the prompt answers the same way, with the `status` and `code` that `POST /v1/sessions/:id/input`
+would give — `not_started`, `agent_starting`, `remote_disconnected`, `awaiting_input`, `exited`, `too_large`: the session is
+open, so the call never answers with an error that leaves its id out. With `written: true` the prompt is in the input box, or
+its Enter already went in and could not be confirmed: read the screen before sending anything, or it may go in twice. A session closed meanwhile is 404 `not_found`.
 
 ## MCP
 
