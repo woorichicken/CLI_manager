@@ -87,7 +87,7 @@ export function PhoneBotsGroup({
                             ) : (
                                 <span className={`phone-dot phone-dot-${bot.state ?? 'idle'}`} aria-hidden="true" />
                             )}
-                            <PhoneBotFace bot={bot} fallback={<Bot size={14} className="phone-row-icon phone-bot-icon" aria-hidden="true" />} />
+                            <PhoneBotFace bot={bot} moves fallback={<Bot size={14} className="phone-row-icon phone-bot-icon" aria-hidden="true" />} />
                             <span className="phone-row-text">
                                 <span className="phone-row-name" title={bot.name}>{botTitle(bot)}</span>
                                 {words && <span className="phone-row-meta phone-bot-sub" data-testid="phone-bot-sub">{words}</span>}

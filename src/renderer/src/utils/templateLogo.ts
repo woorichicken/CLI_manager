@@ -7,6 +7,9 @@
  * 30000×30000 PNG compresses to a few KB but decodes to gigabytes).
  */
 
+import { BOT_PICTURE_SOURCE_MAX_BYTES, botGifProblem } from '../../../shared/bots'
+import { isGif } from '../../../shared/gif'
+
 /** Stored size, in pixels — 2x of the sidebar slot. */
 export const TEMPLATE_LOGO_SIZE = 32
 /** Larger files are refused outright; a logo never needs this much. */
@@ -136,22 +139,36 @@ export async function readTemplateLogo(file: File): Promise<TemplateLogoResult> 
     }
 }
 
-/** A photo from a phone or a camera is a few MB. */
-export const MAX_PICTURE_FILE_BYTES = 10 * 1024 * 1024
-const PHOTO_TYPES = new Set(['image/jpeg', 'image/webp'])
-export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg'
+export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.svg'
 
-/** The middle square of a picked picture as a `size`×`size` PNG data URL (a bot's picture, decision 0027). */
-export async function readSquarePicture(file: File, size: number): Promise<TemplateLogoResult> {
-    const kind = PHOTO_TYPES.has(file.type) ? 'photo' : logoKindOf(file)
-    if (!kind) return { ok: false, error: 'Choose a PNG, JPEG, WebP or SVG picture.' }
-    if (file.size > MAX_PICTURE_FILE_BYTES) return { ok: false, error: `This file is too big (${Math.ceil(file.size / 1024 / 1024)} MB). Use one under ${MAX_PICTURE_FILE_BYTES / 1024 / 1024} MB.` }
+const startsWith = (bytes: Uint8Array, text: string, at = 0): boolean => [...text].every((letter, i) => bytes[at + i] === letter.charCodeAt(0))
+
+/** What a picked file is, by its first bytes; only an SVG, which has none of its own, goes by its name or type. */
+function pictureKindOf(bytes: Uint8Array, file: File): LogoKind | 'photo' | 'gif' | null {
+    if (isGif(bytes)) return 'gif'
+    if (pngDimensions(bytes)) return 'png'
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'photo'
+    if (startsWith(bytes, 'RIFF') && startsWith(bytes, 'WEBP', 8)) return 'photo'
+    return logoKindOf(file) === 'svg' ? 'svg' : null
+}
+
+/**
+ * A picked picture as a bot keeps it (decision 0027): the middle square as a `size`×`size` PNG data URL, or a moving GIF
+ * as it came — one past the limits is refused with the reason, never made still.
+ */
+export async function readBotPictureFile(file: File, size: number): Promise<TemplateLogoResult> {
+    if (file.size > BOT_PICTURE_SOURCE_MAX_BYTES) return { ok: false, error: `This file is too big (${Math.ceil(file.size / 1024 / 1024)} MB). Use one under ${BOT_PICTURE_SOURCE_MAX_BYTES / 1024 / 1024} MB.` }
     const unreadable: TemplateLogoResult = { ok: false, error: 'This picture could not be read. Choose another one.' }
-    if (kind === 'png') {
-        const dims = pngDimensions(new Uint8Array(await file.slice(0, PNG_HEADER_BYTES).arrayBuffer()))
-        if (!dims || dims.width > MAX_LOGO_SOURCE_PIXELS * 2 || dims.height > MAX_LOGO_SOURCE_PIXELS * 2) return unreadable
-    }
     try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const kind = pictureKindOf(bytes, file)
+        if (!kind) return { ok: false, error: 'Choose a PNG, JPEG, WebP, GIF or SVG picture.' }
+        if (kind === 'gif') {
+            const problem = botGifProblem(bytes)
+            return problem ? { ok: false, error: problem } : { ok: true, dataUrl: await readAsDataUrl(new Blob([bytes], { type: 'image/gif' })) }
+        }
+        const dims = pngDimensions(bytes)
+        if (dims && (dims.width > MAX_LOGO_SOURCE_PIXELS * 2 || dims.height > MAX_LOGO_SOURCE_PIXELS * 2)) return unreadable
         const img = await loadImage(await readAsDataUrl(kind === 'svg' ? new Blob([file], { type: 'image/svg+xml' }) : file))
         return { ok: true, dataUrl: shrinkToSquare(img, size, kind, 'cover') }
     } catch {

@@ -76,7 +76,7 @@ import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInpu
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistItemRev, checklistRev } from './sharedWorkRows'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotPictureView, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
 import type { BotWebhookList, BotWebhookState } from '../shared/botWebhooks'
 import type { BotService } from './BotService'
@@ -2344,8 +2344,8 @@ export class ControlApiService {
         return { bot: await this.botService().saveProfile(name, input) }
     }
 
-    /** `GET /v1/bots/:name/picture` — the picture as a PNG data URL and its version; both null without one. */
-    botPicture(name: unknown): { revision: string | null; picture: string | null } {
+    /** `GET /v1/bots/:name/picture` — the picture as a data URL, its version and what it is; both null without one. */
+    botPicture(name: unknown): (BotPictureView & { picture: string }) | { revision: null; picture: null } {
         return this.botService().picture(name) ?? { revision: null, picture: null }
     }
 

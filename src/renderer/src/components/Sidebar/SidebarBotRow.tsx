@@ -168,7 +168,7 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                     active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
                 } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
-                <BotFace bot={{ ...bot, hostId: null }} size={16} awake={sessionId !== null} />
+                <BotFace bot={{ ...bot, hostId: null }} size={16} moves awake={sessionId !== null} />
                 <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{botTitle(bot)}</span>
                 <BotState sessionId={sessionId} opening={opening} />
                 <BotSettingsButton onPress={onSettings} />

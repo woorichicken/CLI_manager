@@ -1,11 +1,11 @@
-import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotDetails, type BotOpenResult, type BotProfile, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotDetails, type BotOpenResult, type BotPictureView, type BotProfile, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotDetails, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
-import { pngDataUrl, readBotPicture, readBotProfile, saveBotProfile, type ShrinkPng } from './botProfile'
+import { botPictureView, pictureDataUrl, readBotPicture, readBotProfile, saveBotProfile, type BotPictureBytes, type ShrinkPng } from './botProfile'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
 import { CronChangedError, type TidyRunState } from './CronService'
@@ -283,21 +283,22 @@ export class BotService {
         return this.details(bot)
     }
 
-    /** How the bot is shown: `displayName` and `avatar.png` in its home. Its name stays. */
+    /** How the bot is shown: `displayName` and its picture, in its home. Its name stays. */
     async saveProfile(name: unknown, input: { displayName?: unknown; picture?: unknown; picturePath?: unknown }): Promise<BotView> {
         const bot = this.requireBot(name)
         await this.onLane(`${bot}#memory`, async () => saveBotProfile(botHome(this.deps.root(), bot), input, this.deps.shrinkPicture ?? (() => null)))
         return this.view(bot)
     }
 
-    /** The bot's picture with its version, or null where it has none that can be drawn. */
-    picture(name: unknown): { revision: string; picture: string } | null {
-        const png = this.picturePng(name)
-        const revision = png && readBotProfile(botHome(this.deps.root(), name as string)).picture
-        return png && revision ? { revision, picture: pngDataUrl(png) } : null
+    /** The bot's picture and what it is, or null where it has none that can be drawn. */
+    picture(name: unknown): (BotPictureView & { picture: string }) | null {
+        const view = botPictureView(botHome(this.deps.root(), this.requireBot(name)))
+        if (!view) return null
+        const { bytesOf, ...rest } = view
+        return { ...rest, picture: pictureDataUrl({ bytes: bytesOf, kind: view.type }) }
     }
 
-    picturePng(name: unknown): Buffer | null {
+    pictureBytes(name: unknown): BotPictureBytes | null {
         return readBotPicture(botHome(this.deps.root(), this.requireBot(name)))
     }
 

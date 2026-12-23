@@ -80,7 +80,7 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                     active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
                 } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
-                <span className="mr-0.5 shrink-0 flex"><BotFace bot={{ ...bot, hostId: host.hostId }} size={16} awake={Boolean(sessionId) || elsewhere} /></span>
+                <span className="mr-0.5 shrink-0 flex"><BotFace bot={{ ...bot, hostId: host.hostId }} size={16} moves awake={Boolean(sessionId) || elsewhere} /></span>
                 <span className="font-medium truncate min-w-0 flex-auto" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{botTitle(bot)}</span>
                 <RemoteHostMark host={host.host} label={host.hostName} connection={connection} yields />
                 {elsewhere

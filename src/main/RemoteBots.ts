@@ -1,4 +1,5 @@
-import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, isBotPictureUrl, readableBotProfile, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, readableBotProfile, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import { checkedPictureUrl } from './botProfile'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
@@ -400,8 +401,8 @@ export class RemoteBots {
         const kept = this.pictures.get(key)
         if (kept?.revision === revision) return kept.picture
         const read = this.readJson(host, `/v1/bots/${encodeURIComponent(name)}/picture`, '').then((answer) => {
-            const picture = answer.ok ? (answer.body as { picture?: unknown } | null)?.picture : undefined
-            if (isBotPictureUrl(picture)) return picture
+            const picture = answer.ok ? checkedPictureUrl((answer.body as { picture?: unknown } | null)?.picture) : null
+            if (picture) return picture
             if (!answer.ok && this.pictures.get(key)?.picture === read) this.pictures.delete(key)
             return null
         })

@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react'
 import { Bot, ImagePlus, Pencil } from 'lucide-react'
 import { BOT_DISPLAY_NAME_MAX, BOT_PICTURE_SIZE, botTitle, cleanBotDisplayName, type BotProfileChange, type BotSaveResult } from '../../../../shared/bots'
-import type { BotFaceInfo } from '../../hooks/useBotFaces'
-import { PICTURE_ACCEPT, readSquarePicture } from '../../utils/templateLogo'
+import { useShownPicture, type BotFaceInfo } from '../../hooks/useBotFaces'
+import { PICTURE_ACCEPT, readBotPictureFile } from '../../utils/templateLogo'
 import { BotFace } from '../BotFace'
 
 const FACE_PX = 48
@@ -36,6 +36,7 @@ export function BotProfileHeader({ bot, awake, mark, offWhy, onSave }: BotProfil
     const [name, setName] = useState<string | null>(null)
     /** undefined: as it is · null: taken out · a data URL: picked, not saved yet */
     const [picture, setPicture] = useState<string | null | undefined>(undefined)
+    const picked = useShownPicture(picture ?? undefined, true)
     const [saving, setSaving] = useState(false)
     const [problem, setProblem] = useState<string | null>(null)
     const icon = <Bot size={24} className={awake ? 'text-sky-300' : 'text-gray-500'} />
@@ -43,7 +44,7 @@ export function BotProfileHeader({ bot, awake, mark, offWhy, onSave }: BotProfil
     if (name === null) {
         return (
             <div className="flex items-center gap-3 min-w-0">
-                <FaceSlot><BotFace bot={bot} size={FACE_PX} awake={awake} fallback={icon} /></FaceSlot>
+                <FaceSlot><BotFace bot={bot} size={FACE_PX} moves awake={awake} fallback={icon} /></FaceSlot>
                 <div className="min-w-0">
                     <h2 className="flex items-center gap-2 text-base font-semibold text-gray-100 min-w-0">
                         <span className="truncate" data-bot-detail-name>{botTitle(bot)}</span>
@@ -94,7 +95,7 @@ export function BotProfileHeader({ bot, awake, mark, offWhy, onSave }: BotProfil
     }
     const pick = async (file: File | undefined): Promise<void> => {
         if (!file) return
-        const read = await readSquarePicture(file, BOT_PICTURE_SIZE)
+        const read = await readBotPictureFile(file, BOT_PICTURE_SIZE)
         setProblem(read.ok ? null : read.error)
         if (read.ok) setPicture(read.dataUrl)
     }
@@ -117,9 +118,9 @@ export function BotProfileHeader({ bot, awake, mark, offWhy, onSave }: BotProfil
             <div className="flex flex-col items-center gap-1.5">
                 <button type="button" onClick={() => picker.current?.click()} title="Choose a picture" aria-label="Choose a picture" className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/70" data-bot-picture-choose>
                     <FaceSlot>
-                        {picture ? <img src={picture} alt="" className="w-full h-full object-cover" data-bot-picture-picked />
+                        {picked ? <img src={picked} alt="" className="w-full h-full object-cover" data-bot-picture-picked />
                             : picture === null ? <ImagePlus size={20} className="text-gray-400" />
-                                : <BotFace bot={bot} size={FACE_PX} fallback={<ImagePlus size={20} className="text-gray-400" />} />}
+                                : <BotFace bot={bot} size={FACE_PX} moves fallback={<ImagePlus size={20} className="text-gray-400" />} />}
                     </FaceSlot>
                 </button>
                 {hasPicture && <button type="button" className={LINK} onClick={() => setPicture(null)} data-bot-picture-remove>Remove</button>}

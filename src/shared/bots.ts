@@ -1,5 +1,6 @@
 import type { BotMemoryView } from './botMemoryTidy'
 import type { ChecklistAssignee, ChecklistItem } from './types'
+import { gifShape } from './gif'
 
 /**
  * Bot names and the work state of a checklist item ("bot item"). A bot's name becomes the name
@@ -181,8 +182,8 @@ export interface BotDetails {
 }
 
 /**
- * How a bot is shown (decision 0027 «A bot's shown name and picture»): bot.json's `displayName` and `avatar.png`, both in
- * the home. Its name — the folder, `bot:<name>`, every route — never changes with them.
+ * How a bot is shown (decision 0027 «A bot's shown name and picture»): bot.json's `displayName` and `avatar.png` or
+ * `avatar.gif`, both in the home. Its name — the folder, `bot:<name>`, every route — never changes with them.
  */
 export interface BotProfile {
     displayName?: string
@@ -190,15 +191,22 @@ export interface BotProfile {
     picture?: string
 }
 
-export const BOT_PICTURE_FILE = 'avatar.png'
+/** A still picture, or one that moves. A home has one of them. */
+export const BOT_PICTURE_FILES = { png: 'avatar.png', gif: 'avatar.gif' } as const
+export type BotPictureKind = keyof typeof BOT_PICTURE_FILES
 export const BOT_DISPLAY_NAME_MAX = 40
 /** The side the app saves a picture at: twice the largest it is drawn. */
 export const BOT_PICTURE_SIZE = 96
 export const BOT_PICTURE_MAX_BYTES = 64 * 1024
 /** A picture put in the home by hand may be this wide; a larger one is not drawn. */
 export const BOT_PICTURE_MAX_SIDE = 1024
+/** A GIF is kept as it came, so its own size is limited; one past a limit is refused, never made still (cost: T986). */
+export const BOT_GIF_MAX_SIDE = 512
+export const BOT_GIF_MAX_BYTES = 2 * 1024 * 1024
+export const BOT_GIF_MAX_FRAMES = 300
+/** The largest file a picture is made from. */
+export const BOT_PICTURE_SOURCE_MAX_BYTES = 10 * 1024 * 1024
 const BOT_PICTURE_REVISION = /^[a-z0-9-]{1,40}$/
-const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
 
 /** Control characters and the marks that reorder text: a shown name is one plain line. */
 const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g
@@ -226,14 +234,37 @@ export function botSessionTitle(sessionName: string, bot: { name: string; displa
     return bot && sessionName === bot.name ? botTitle(bot) : sessionName
 }
 
-export function isBotPictureUrl(value: unknown): value is string {
-    return typeof value === 'string' && value.length <= Math.ceil(BOT_PICTURE_MAX_BYTES / 3) * 4 + 32 && PNG_DATA_URL.test(value)
+/** Why a GIF cannot be a bot's picture, naming every limit it is past; null when it can. */
+export function botGifProblem(bytes: Uint8Array): string | null {
+    const shape = gifShape(bytes)
+    if (!shape) return 'This GIF is damaged or cut off — it could not be read.'
+    const past = [
+        ...(shape.width > BOT_GIF_MAX_SIDE || shape.height > BOT_GIF_MAX_SIDE ? [`${shape.width}×${shape.height}px`] : []),
+        ...(bytes.length > BOT_GIF_MAX_BYTES ? [`${(Math.ceil((bytes.length / 1024 / 1024) * 10) / 10).toFixed(1)} MB`] : []),
+        ...(shape.frames > BOT_GIF_MAX_FRAMES ? [`${shape.frames} frames`] : [])
+    ]
+    if (past.length === 0) return null
+    return `This GIF is too much to keep moving: ${past.join(', ')}. Use one up to ${BOT_GIF_MAX_SIDE}×${BOT_GIF_MAX_SIDE}px, ${BOT_GIF_MAX_BYTES / 1024 / 1024} MB and ${BOT_GIF_MAX_FRAMES} frames. Nothing was changed.`
+}
+
+export const isGifUrl = (dataUrl: string): boolean => dataUrl.startsWith('data:image/gif;')
+
+/** A bot's picture as it is read: what it is, and where it is kept on the bot's Mac. */
+export interface BotPictureView {
+    revision: string
+    type: BotPictureKind
+    width: number
+    height: number
+    /** 1 for a still one */
+    frames: number
+    bytes: number
+    file: string
 }
 
 /** A change of a profile: an absent key stays, null (or an empty name) takes it out. */
 export interface BotProfileChange {
     displayName?: string | null
-    /** A PNG as a data URL. */
+    /** A PNG or a GIF as a data URL. */
     picture?: string | null
 }
 export const BOT_COMMAND_MAX = 200

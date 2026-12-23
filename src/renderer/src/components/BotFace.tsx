@@ -10,10 +10,11 @@ export function botFaceTitle(bot: Pick<BotFaceInfo, 'name' | 'displayName' | 'ho
 
 /**
  * A bot's picture, drawn the same wherever the bot is (decision 0027): round, in its slot. Without one, `fallback` —
- * the bot icon, or null where the place has its own.
+ * the bot icon, or null where the place has its own. A GIF moves only with `moves` — where the bot itself is the subject
+ * (its sidebar row, the head of its screen); among sessions, tabs and pills it stands on its first frame.
  */
-export function BotFace({ bot, size, awake = true, fallback }: { bot: BotFaceInfo; size: number; awake?: boolean; fallback?: ReactNode }): ReactElement {
-    const picture = useBotPicture(bot)
+export function BotFace({ bot, size, awake = true, moves = false, fallback }: { bot: BotFaceInfo; size: number; awake?: boolean; moves?: boolean; fallback?: ReactNode }): ReactElement {
+    const picture = useBotPicture(bot, moves)
     if (picture) {
         return (
             <img

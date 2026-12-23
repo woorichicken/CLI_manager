@@ -26,6 +26,7 @@ import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, si
 import { botSessionTitle, type BotProfile, type BotView } from '../../shared/bots'
 import { botItemSections, botItemsOf } from '../../shared/botItems'
 import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
+import type { BotPictureBytes } from '../botProfile'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
@@ -113,7 +114,7 @@ export interface PhoneBotsDeps {
     /** the bots and their homes (BotService.homes — no memory read: the list polls) */
     homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths' | keyof BotProfile>>
     /** a bot's picture, when it has one that can be drawn */
-    picture?(name: string): Buffer | null
+    picture?(name: string): BotPictureBytes | null
     /** every checklist, as the header keeps them */
     checklists(): Checklist[]
     /** the Mac row's press: BotService.open — the bot's own session, opened in its home when it has none */
@@ -312,7 +313,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const session = own ? botOwnSession(own, workspaces()) : null
         return { ...answered, bot: assignee.name, n: index + 1, sessionId: session?.session.id ?? null }
     }
-    const botPicture = (name: string): Buffer | null => (shownBotNames().includes(name) ? deps.bots?.picture?.(name) ?? null : null)
+    const botPicture = (name: string): BotPictureBytes | null => (shownBotNames().includes(name) ? deps.bots?.picture?.(name) ?? null : null)
 
     const botQuestions = (name: string): PhoneBotQuestion[] | null => {
         if (!deps.bots || !shownBotNames().includes(name)) return null

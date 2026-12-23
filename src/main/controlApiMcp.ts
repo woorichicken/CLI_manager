@@ -1,4 +1,5 @@
 import { ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
+import { BOT_GIF_MAX_BYTES, BOT_GIF_MAX_FRAMES, BOT_GIF_MAX_SIDE } from '../shared/bots'
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -794,16 +795,21 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'bot_set_profile',
         description:
-            "Change how a bot is shown in the app — its display name and picture, kept in its home (bot.json, avatar.png). The bot's name (its folder, bot:<name>) stays, and every other tool still takes that name. Leave a field out to keep it; null takes it out.",
+            "Change how a bot is shown in the app — its display name and picture, kept in its home (bot.json, avatar.png or avatar.gif). A GIF keeps moving. The bot's name (its folder, bot:<name>) stays, and every other tool still takes that name. Leave a field out to keep it; null takes it out.",
         inputSchema: {
             type: 'object',
             properties: {
                 name: { type: 'string', description: 'The bot (its real name).' },
                 display_name: { type: ['string', 'null'], description: 'Up to 40 characters, any language.' },
-                picture_path: { type: ['string', 'null'], description: 'Absolute path of a PNG on this Mac; a small square copy is kept. null takes the picture out.' }
+                picture_path: { type: ['string', 'null'], description: `Absolute path of a PNG or a GIF on this Mac, told apart by its bytes. A PNG is kept as a small square; a GIF as it is, up to ${BOT_GIF_MAX_SIDE}×${BOT_GIF_MAX_SIDE}px, ${BOT_GIF_MAX_BYTES / 1024 / 1024} MB and ${BOT_GIF_MAX_FRAMES} frames (more is refused with the reason). null takes the picture out.` }
             },
             required: ['name']
         }
+    },
+    {
+        name: 'bot_picture',
+        description: "What picture a bot has: its type (png or gif), size, frames, bytes and the file it is kept in. picture is null without one. The picture itself is not in the answer — open the file.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot (its real name).' } }, required: ['name'] }
     },
     {
         name: 'bot_wake',
@@ -1430,6 +1436,10 @@ async function callTool(
                 null,
                 1
             )
+        case 'bot_picture': {
+            const { picture, ...kept } = service.botPicture(str(args, 'name', true))
+            return JSON.stringify({ picture: picture === null ? null : kept }, null, 1)
+        }
         case 'bot_wake':
             return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
         case 'bot_open':

@@ -5882,7 +5882,7 @@ app.whenReady().then(async () => {
         },
         bots: {
             homes: () => botService.homes(),
-            picture: (name) => botService.picturePng(name),
+            picture: (name) => botService.pictureBytes(name),
             checklists: () => checklists.list(),
             open: async (name) => {
                 try {

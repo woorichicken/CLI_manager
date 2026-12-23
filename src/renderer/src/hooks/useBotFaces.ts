@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
-import { botSessionTitle, type BotView } from '../../../shared/bots'
+import { botSessionTitle, isGifUrl, type BotView } from '../../../shared/bots'
 import type { TerminalSession } from '../../../shared/types'
 import { ensureBotsRead, useKnownBot, useKnownBots } from './useBots'
+import { useReducedMotion, useStillPicture } from './useStillPicture'
 import { remoteBotOfSession, useRemoteBotOf, useRemoteBotSessionIds, type RemoteBotMark } from './useRemoteBots'
 
 /** A bot as it is drawn: its real name, the shown one, and where its picture is read. */
@@ -72,11 +73,20 @@ function readPicture(key: string, hostId: string | null, name: string): void {
         .catch(() => asked.delete(key))
 }
 
+/** What to draw for a picture: a GIF as its first frame where it does not move, or under «Reduce motion». */
+export function useShownPicture(source: string | undefined, moves: boolean): string | undefined {
+    const reduced = useReducedMotion()
+    const held = source !== undefined && isGifUrl(source) && (!moves || reduced) ? source : null
+    const still = useStillPicture(held)
+    return held ? still : source
+}
+
 /** The bot's picture as a data URL; undefined without one, or until it is read. */
-export function useBotPicture(bot: Pick<BotFaceInfo, 'name' | 'picture' | 'hostId'>): string | undefined {
+export function useBotPicture(bot: Pick<BotFaceInfo, 'name' | 'picture' | 'hostId'>, moves: boolean): string | undefined {
     const key = bot.picture ? `${bot.hostId ?? ''}\n${bot.name}\n${bot.picture}` : null
     useEffect(() => {
         if (key) readPicture(key, bot.hostId, bot.name)
     }, [key, bot.hostId, bot.name])
-    return useSyncExternalStore(subscribe, () => (key ? pictures.get(key) ?? undefined : undefined))
+    const source = useSyncExternalStore(subscribe, () => (key ? pictures.get(key) ?? undefined : undefined))
+    return useShownPicture(source, moves)
 }

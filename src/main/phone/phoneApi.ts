@@ -44,6 +44,7 @@ import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
 import type { ChatSender } from '../ConversationService'
+import type { BotPictureBytes } from '../botProfile'
 
 /**
  * The phone's REST routes after access was granted (PhoneServer). Chat calls the same
@@ -144,8 +145,8 @@ export interface PhoneApiDeps {
      * masks them. Null for no such bot. Absent: no bot routes (decision 0009 amendment 2026-12-18).
      */
     botQuestions?(name: string): PhoneBotQuestion[] | null
-    /** the bot's picture (a PNG), or null without one or for a bot the phone does not show */
-    botPicture?(name: string): Buffer | null
+    /** the bot's picture, or null without one or for a bot the phone does not show */
+    botPicture?(name: string): BotPictureBytes | null
     /** What the same bot has to do (its Mac list's «Up next»), unmasked as well. Null for no such bot. */
     botUpNext?(name: string): PhoneBotTodo[] | null
     /**
@@ -484,8 +485,8 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             return
         }
         // the address carries the picture's version, so a phone keeps it until it changes
-        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': picture.length, 'Cache-Control': 'private, max-age=604800, immutable' })
-        res.end(picture)
+        res.writeHead(200, { 'Content-Type': `image/${picture.kind}`, 'Content-Length': picture.bytes.length, 'Cache-Control': 'private, max-age=604800, immutable' })
+        res.end(picture.bytes)
         return
     }
     if (botRoute && botRoute[2] === 'open' && method === 'POST' && deps.openBot) {
