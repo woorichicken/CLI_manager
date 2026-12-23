@@ -72,17 +72,20 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-cwd">Default folder</label>
                 <input id="remote-host-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~" className={`${fieldClass} font-mono`} data-testid="remote-host-cwd" spellCheck={false} />
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-agent">Agent</label>
-                <select
-                    id="remote-host-agent"
-                    value={agent}
-                    onChange={(e) => setAgent(e.target.value)}
-                    title="What a chat message that opens with & and this host's name starts here"
-                    className={fieldClass}
-                    data-testid="remote-host-agent"
-                >
-                    <option value="">Main agent ({(BUILTIN_AGENT_TEMPLATES.find((row) => row.agent === mainAgent) ?? BUILTIN_AGENT_TEMPLATES[0]).name})</option>
-                    {BUILTIN_AGENT_TEMPLATES.map((row) => <option key={row.agent} value={row.agent}>{row.name}</option>)}
-                </select>
+                <div className="flex items-center gap-2 min-w-0">
+                    <select
+                        id="remote-host-agent"
+                        value={agent}
+                        onChange={(e) => setAgent(e.target.value)}
+                        title="What a chat message that opens with & and this host's name starts here. New session asks each time."
+                        className={`${fieldClass} shrink-0`}
+                        data-testid="remote-host-agent"
+                    >
+                        <option value="">Main agent ({(BUILTIN_AGENT_TEMPLATES.find((row) => row.agent === mainAgent) ?? BUILTIN_AGENT_TEMPLATES[0]).name})</option>
+                        {BUILTIN_AGENT_TEMPLATES.map((row) => <option key={row.agent} value={row.agent}>{row.name}</option>)}
+                    </select>
+                    <span className="min-w-0 truncate text-[11px] text-gray-500" data-testid="remote-host-agent-hint">for a chat message to {name.trim() || 'this host'}</span>
+                </div>
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-account">Claude account</label>
                 <div className="flex items-center gap-2 min-w-0">
                     <select
