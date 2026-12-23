@@ -279,6 +279,25 @@ test.describe('T803 review fixes', () => {
         expect(catalog.state().hosts[0].unreachable).toBe(false)
     })
 
+    test('asking whether a session may be typed into reads no sessions while every host answers', () => {
+        let reads = 0
+        const catalog = new HostCatalog({
+            dir: path.join(tempDir(), 'host-catalog'),
+            hosts: () => [HOST],
+            call: async () => ({ status: 409, body: Buffer.from('{}') }),
+            visible: () => true,
+            sessionsHere: () => { reads++; return [{ id: 'daemon-1', remote: { host: 'mini', via: 'daemon' } }] },
+            ownRows: () => [],
+            macName: () => 'book',
+            dismissed: () => [],
+            onChange: () => {}
+        })
+        catalog.noteDaemon('h-mini', 'ok')
+        reads = 0
+        expect(catalog.inputRefusal('mini', 'daemon-1')).toBeNull()
+        expect(reads).toBe(0)
+    })
+
     test('a kept copy that cannot be removed or read does not throw out of start or a look', async () => {
         const dir = path.join(tempDir(), 'host-catalog')
         fs.mkdirSync(path.join(dir, 'h-gone.json'), { recursive: true })

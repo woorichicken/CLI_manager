@@ -791,7 +791,9 @@ terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
 })
-terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
+terminalManager.events.on('output', (id: string, data: string) => {
+    if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
+})
 terminalManager.events.on('exited', (id: string) => {
     remoteSessions.noteExited(id)
     endAgentWait(id)
@@ -893,7 +895,17 @@ function remoteStartMark(sessionId: string): string | null {
 
 function awaitsRemoteAgent(sessionId: string): boolean {
     const shell = remoteStarts.get(sessionId)?.shell
-    return awaitsAgent(shell, () => (shell?.mark?.startsWith(`${terminalManager.inputMark(sessionId)} `) ? remoteStartMark(sessionId) : null))
+    if (!awaitsAgent(shell, () => (shell?.mark?.startsWith(`${terminalManager.inputMark(sessionId)} `) ? remoteStartMark(sessionId) : null))) return false
+    if (!shell?.inTmux || !(terminalMirror.showsComposer(sessionId) || terminalMirror.showsAwaitingInput(sessionId))) return true
+    endAgentWait(sessionId)
+    return false
+}
+
+function noteTmuxStart(sessionId: string): void {
+    const command = sessionById(sessionId)?.remote?.command
+    const now = Date.now()
+    const agent = startsAgent({ host: '', command }, (name) => cliSessionTracker.resolveAlias(name))
+    remoteStarts.set(sessionId, { command, conversation: undefined, at: now, shell: { mark: remoteStartMark(sessionId), since: now, agent, inTmux: true } })
 }
 
 function endAgentWait(sessionId: string): void {
@@ -954,9 +966,8 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 const allSessionIds = (): Set<string> =>
     new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
 /** Why input meant for a remote session must not go now: its host does not answer (0030), its pipe is down, or its agent is still starting. */
-const remoteRefusal = (sessionId: string): string | null => {
-    const remote = sessionById(sessionId)?.remote
-    return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remote): string | null => {
+    return (remote?.via === 'daemon' ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId) ? REMOTE_AGENT_STARTING : null)
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
@@ -993,8 +1004,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
-    remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
-    awaitsRemoteAgent: (sessionId) => awaitsRemoteAgent(sessionId),
+    remoteInputRefusal: (sessionId, remote) => remoteRefusal(sessionId, remote),
+    remoteState: (sessionId) => remoteSessions.state(sessionId),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),

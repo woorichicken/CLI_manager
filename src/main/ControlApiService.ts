@@ -1,5 +1,5 @@
 import os from 'os'
-import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
+import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
@@ -222,7 +222,7 @@ export interface ApiSession {
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
     /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
-    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager' } | null
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null } | null
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
@@ -634,8 +634,8 @@ export interface ControlApiDeps {
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
-    remoteInputRefusal?: (sessionId: string) => string | null
-    awaitsRemoteAgent?: (sessionId: string) => boolean
+    remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
+    remoteState?: (sessionId: string) => RemoteConnectionState | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
@@ -1806,7 +1806,7 @@ export class ControlApiService {
         // Only a new wait may take control. A release during submission ends the whole request.
         if (!afterInput) this.markAiControlled(sessionId, input.client)
         const generation = afterInput?.generation ?? this.controlGeneration(sessionId)
-        const checkWait = (): void => {
+        const checkWait = (): TerminalSession => {
             const { session } = this.requireSession(sessionId)
             if (!session.aiControl || this.controlGeneration(sessionId) !== generation) {
                 const advice = afterInput
@@ -1818,6 +1818,7 @@ export class ControlApiService {
                     `The user disconnected this session while you were waiting, or its terminal was replaced by a new one. ${advice}`
                 )
             }
+            return session
         }
         if (afterInput) checkWait()
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
@@ -1829,8 +1830,7 @@ export class ControlApiService {
         let timedOut = false
         for (;;) {
             await this.deps.mirror.flush(sessionId)
-            checkWait()
-            const state = this.stateOf(sessionId, quietMs)
+            const state = this.stateOf(checkWait(), quietMs)
             const settled = (state === 'idle' && elapsed() >= quietMs) || state === 'exited'
             if (settled) break
             if (input.signal?.aborted) break
@@ -3127,13 +3127,14 @@ export class ControlApiService {
     async peekSessions(sessionIds: string[]): Promise<SessionPeek[]> {
         const peeks: SessionPeek[] = []
         for (const sessionId of sessionIds) {
-            if (!this.hasSession(sessionId)) continue
+            const session = this.findSession(sessionId)?.session
+            if (!session) continue
             await this.deps.mirror.flush(sessionId)
             const hook = this.deps.hookStatus(sessionId)
             const summary = this.deps.mirror.summary(sessionId)
             peeks.push({
                 sessionId,
-                state: this.stateOf(sessionId, DEFAULT_QUIET_MS),
+                state: this.stateOf(session, DEFAULT_QUIET_MS),
                 awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId, 'status') || hook?.awaitingInput === true,
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
@@ -3407,9 +3408,9 @@ export class ControlApiService {
         }
     }
 
-    private stateOf(sessionId: string, quietMs: number): SessionState {
+    private stateOf({ id: sessionId, remote }: TerminalSession, quietMs: number): SessionState {
         if (this.deps.mirror.hasExited(sessionId)) return 'exited'
-        if (!this.deps.terminals.hasTerminal(sessionId) || this.deps.awaitsRemoteAgent?.(sessionId)) return 'starting'
+        if (!this.deps.terminals.hasTerminal(sessionId) || (remote && this.deps.remoteInputRefusal?.(sessionId, remote))) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
         const lastActivity = this.deps.mirror.lastScreenChangeAt(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)
         const recentOutput = Date.now() - lastActivity < quietMs
@@ -3475,7 +3476,7 @@ export class ControlApiService {
             workspaceName: workspace.name,
             cwd: session.cwd,
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
-            state: this.stateOf(session.id, DEFAULT_QUIET_MS),
+            state: this.stateOf(session, DEFAULT_QUIET_MS),
             awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
@@ -3483,7 +3484,7 @@ export class ControlApiService {
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
-                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux' }
+                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux', connection: this.deps.remoteState?.(session.id) ?? null }
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             bot: session.bot ?? null
@@ -3551,8 +3552,7 @@ export class ControlApiService {
                 }
                 await this.deps.mirror.flush(sessionId)
                 if (this.deps.mirror.showsAwaitingInput(sessionId)) return true
-                const composer = this.deps.mirror.inputBox(sessionId) ?? this.deps.mirror.codexInput(sessionId) ?? this.deps.mirror.opencodeInput(sessionId)
-                if (composer && Date.now() - this.deps.mirror.lastOutputAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
+                if (this.deps.mirror.showsComposer(sessionId) && Date.now() - this.deps.mirror.lastOutputAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
                 await sleep(WAIT_POLL_MS)
                 continue
             }

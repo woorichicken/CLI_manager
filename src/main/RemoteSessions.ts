@@ -115,16 +115,19 @@ export class RemoteSessions {
 
     /**
      * A remote terminal's live output (never a restored snapshot: the markers in old scrollback say
-     * nothing about now). The launcher and the host's script print the state as it changes.
+     * nothing about now). The launcher and the host's script print the state as it changes. True when the host
+     * starts the session's command now instead of reattaching to where it already runs.
      */
-    noteOutput(sessionId: string, data: string): void {
+    noteOutput(sessionId: string, data: string): boolean {
         const found = this.live.get(sessionId)
-        if (!found) return
+        if (!found) return false
+        let fresh = false
         let entry: LiveRemote = found
         // each marker moves on from the one before it in the same chunk (review: a connect then a drop
         // in one chunk was compared with the state before both, and ended as connected)
         for (const marker of entry.scanner.feedMarkers(data)) {
             if (marker.state === 'fresh') {
+                fresh = true
                 // the first start is fresh too (its `fresh` comes before its first `connected`); after a connection
                 // held in this run it means the host lost the session
                 if (entry.everConnected) {
@@ -146,6 +149,7 @@ export class RemoteSessions {
             entry = { ...entry, state, everConnected, retryAt, sleeping, markerAt: Date.now(), since: state === entry.state ? entry.since : Date.now() }
             this.setState(sessionId, entry)
         }
+        return fresh
     }
 
     /**

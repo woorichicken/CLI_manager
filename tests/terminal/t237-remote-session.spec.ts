@@ -129,7 +129,7 @@ test.describe('T237 remote sessions', () => {
 
         // The terminal runs on the "host": its shell starts in the host folder, and input goes there.
         const api = await controlApi(apiHome)
-        await expect.poll(async () => (await api('GET', `/v1/sessions/${remoteId}`)).json?.remote, { timeout: 10_000 }).toEqual({ host: 'fakehost', cwd: '~/proj', hostId: 'h-fake', claudeAccount: null, runsIn: 'tmux' })
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${remoteId}`)).json?.remote, { timeout: 10_000 }).toEqual({ host: 'fakehost', cwd: '~/proj', hostId: 'h-fake', claudeAccount: null, runsIn: 'tmux', connection: 'connected' })
         await expect.poll(() => fs.readFileSync(box.log, 'utf8'), { timeout: 15_000 }).toContain(`tmux-arg ${remoteTmuxSessionName(remoteId!)}`)
         const typed = await api('POST', `/v1/sessions/${remoteId}/input`, { text: 'echo "AT-$(pwd)"' })
         expect(typed.status, JSON.stringify(typed.json) + '\n' + JSON.stringify((await api('GET', `/v1/sessions/${remoteId}/output?mode=tail`)).json)).toBe(200)
@@ -245,6 +245,8 @@ test.describe('T237 remote sessions', () => {
         await expect(mark).toHaveAttribute('data-remote-state', 'waiting', { timeout: 15_000 })
         await expect(tabMark).toHaveAttribute('data-remote-state', 'waiting')
         expect(await mark.getAttribute('title')).toContain('reconnecting')
+        // quiet, but not at rest: the opener's /wait goes on, and the answer says why
+        expect((await api('POST', `/v1/sessions/${id}/wait`, { timeoutMs: 2_500 })).json).toMatchObject({ timedOut: true, session: { state: 'starting', remote: { connection: 'waiting' } } })
         // Nothing typed now may reach this Mac's launcher: text and keys are refused.
         const refused = await api('POST', `/v1/sessions/${id}/input`, { text: 'echo WHILE-WAITING' })
         expect(refused.status).toBe(409)
@@ -306,6 +308,7 @@ test.describe('T237 remote sessions', () => {
         const deadMark = page.locator(`[data-session-item="${dead}"] [data-session-host]`)
         await expect(deadMark).toHaveAttribute('data-remote-state', 'failing', { timeout: 15_000 })
         expect((await api('POST', `/v1/sessions/${dead}/input`, { text: 'echo x' })).json.error.code).toBe('remote_disconnected')
+        expect((await api('GET', `/v1/sessions/${dead}`)).json).toMatchObject({ state: 'starting', remote: { connection: 'failing' } })
         await shot(page, 'remote-failing')
     })
 
