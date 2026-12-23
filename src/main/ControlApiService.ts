@@ -25,7 +25,7 @@ import { agentOfCommand, type AgentCli } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
-import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
+import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
@@ -1827,7 +1827,7 @@ export class ControlApiService {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
-            const look = () => this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+            const look = () => this.inFront(sessionId, command, expectedAgent)
             let current = await look()
             if (input.requireForeground === 'not-shell') {
                 while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
@@ -2083,9 +2083,15 @@ export class ControlApiService {
         return (await this.deps.terminals.foregroundProgram(sessionId)) === null
     }
 
+    /** On another machine's session this Mac's processes are only the connection (a /bin/sh that keeps ssh up): «cannot tell». */
+    private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
+        if (this.workspaces().some((workspace) => workspace.sessions.some((session) => session.id === sessionId && session.remote))) return null
+        return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+    }
+
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
     private async shellLeft(sessionId: string, command: string | undefined): Promise<boolean> {
-        return typeof ((await this.deps.terminals.foregroundBotProcess(sessionId, command)) ?? '') === 'object'
+        return typeof ((await this.inFront(sessionId, command)) ?? '') === 'object'
     }
 
     /** The agent ended and left its shell. An agent stopped with Ctrl+Z is still the shell's child, and «cannot tell» is not a yes. */
