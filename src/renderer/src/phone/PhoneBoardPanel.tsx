@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { LayoutGrid, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { phoneBoardGroups } from './phoneBoard'
+import { PhoneBotFace } from './PhoneBotFace'
 import { PhoneHostTag } from './SessionRow'
 import './phone-dock.css'
 import './phone-board.css'
@@ -18,6 +19,7 @@ function BoardRow({ session, onOpen }: { session: PhoneSession; onOpen: (session
     return (
         <button type="button" className="phone-board-row" data-testid="phone-board-row" data-session-id={session.id} data-state={session.state} onClick={() => onOpen(session)}>
             <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" {...(session.state === 'done' ? { title: 'Finished — not viewed yet' } : {})} />
+            <PhoneBotFace bot={session.bot} />
             <span className="phone-row-text">
                 <span className="phone-row-name">{session.name}</span>
                 <span className="phone-row-meta">

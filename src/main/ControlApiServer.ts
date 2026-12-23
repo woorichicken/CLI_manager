@@ -15,6 +15,7 @@ import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
 import { ITEM_CHANGED_CODE } from './OwnerCalls'
 import { cronRev } from './sharedWorkRows'
+import { BOT_PICTURE_SOURCE_MAX_BYTES } from '../shared/bots'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -27,6 +28,15 @@ const DISCOVERY_FILE = 'control-api.json'
 const CALLER_SESSION_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 /** `ANY /v1/hosts/:host/api/<the host's own path>` — a call passed on to CLI Manager on that host. */
 const HOST_API_PATTERN = /^\/v1\/hosts\/([^/]+)\/api(\/.*)?$/
+
+/** A bot's picture travels in the body as base64: large enough that one past the picture's own limit is told why. */
+const BOT_PROFILE_BODY_BYTES = Math.ceil((BOT_PICTURE_SOURCE_MAX_BYTES * 4) / 3) + 64 * 1024
+const BOT_PROFILE_PATTERN = /^\/v1\/bots\/[^/]+\/profile$/
+
+function bodyLimitOf(path: string): number {
+    if (path === HOST_CATALOG_ROUTE) return HOST_CATALOG_BODY_BYTES
+    return BOT_PROFILE_PATTERN.test(path) ? BOT_PROFILE_BODY_BYTES : MAX_BODY_BYTES
+}
 
 type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
 
@@ -342,7 +352,7 @@ export class ControlApiServer {
                 } catch {
                     return fail(400, 'bad_path', 'A path segment has a broken %-escape')
                 }
-                const raw = await this.readRawBody(req)
+                const raw = await this.readRawBody(req, BOT_PROFILE_PATTERN.test(hostApi[2] ?? '') ? BOT_PROFILE_BODY_BYTES : MAX_BODY_BYTES)
                 const contentType = req.headers['content-type']
                 const answer = await this.options.service.forwardToHost(ref, {
                     method,
@@ -382,7 +392,7 @@ export class ControlApiServer {
 
                 let body: Record<string, unknown> = {}
                 if (method === 'POST' || method === 'PATCH') {
-                    const raw = await this.readBody(req, url.pathname === HOST_CATALOG_ROUTE ? HOST_CATALOG_BODY_BYTES : MAX_BODY_BYTES)
+                    const raw = await this.readBody(req, bodyLimitOf(url.pathname))
                     if (raw.trim()) {
                         try {
                             const parsed = JSON.parse(raw)
@@ -623,6 +633,8 @@ export class ControlApiServer {
             route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
             route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),
             route('POST', '/v1/bots/:name/command', ({ params, body }) => service.saveBotCommand(params.name, { command: body.command, revision: body.revision })),
+            route('POST', '/v1/bots/:name/profile', ({ params, body }) => service.saveBotProfile(params.name, body)),
+            route('GET', '/v1/bots/:name/picture', ({ params }) => service.botPicture(params.name)),
             route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
             route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
                 const dry = query.get('dry')

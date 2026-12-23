@@ -1,14 +1,17 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { Reorder } from 'framer-motion'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
-import { treeGuidesFor, type SessionForest, type TreeGuide } from '../../utils/relatedSessions'
+import type { TreeGuide } from '../../utils/relatedSessions'
+import type { MergedForest, MergedRow } from '../../utils/otherMacs'
 import { SessionItem, type TreeBranch } from './SessionItem'
+import { MacGroup, OtherMacRow } from './SidebarHostCatalog'
+import { foldRows, useTreeFolds } from './treeFolds'
 import { SidebarSessionList } from './SidebarSessionList'
 
 type SessionListProps = Omit<React.ComponentProps<typeof SidebarSessionList>, 'entries'>
 
 interface SidebarSessionTreeProps {
-    forest: SessionForest
+    forest: MergedForest<{ session: TerminalSession; workspace: Workspace }>
     listProps: SessionListProps
     /**
      * Every session the sidebar lists, before the role/tag or status filter. The fold list keeps the ids of these:
@@ -17,53 +20,8 @@ interface SidebarSessionTreeProps {
     knownIds?: ReadonlySet<string>
 }
 
-type Row = { session: TerminalSession; workspace: Workspace; depth: number }
-type ShownRow = Row & { branch: TreeBranch | null | undefined; guide?: TreeGuide }
-
-/** Folded rows, by session id. A per-machine view choice like the layout itself, so it outlives a restart. */
-const COLLAPSED_STORAGE_KEY = 'sidebar-session-tree-collapsed'
-
-function readCollapsed(): Set<string> {
-    try {
-        const stored = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) ?? '[]')
-        return new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [])
-    } catch {
-        return new Set()
-    }
-}
-
-/**
- * The rows left on screen once folded rows hide what is under them. `rows` is the forest's
- * order — each session followed by everything under it, deeper — so a row's subtree is the run of
- * deeper rows after it.
- */
-function foldRows(rows: Row[], collapsed: Set<string>, activeSessionId: string | undefined, onToggle: (id: string) => void): ShownRow[] {
-    const shown: ShownRow[] = []
-    let i = 0
-    while (i < rows.length) {
-        const row = rows[i]
-        let end = i + 1
-        while (end < rows.length && rows[end].depth > row.depth) end++
-        const hiddenCount = end - i - 1
-        const folded = hiddenCount > 0 && collapsed.has(row.session.id)
-        shown.push({
-            ...row,
-            branch: hiddenCount > 0
-                ? {
-                    collapsed: folded,
-                    hiddenCount,
-                    hiddenIds: folded ? rows.slice(i + 1, end).map(below => below.session.id) : undefined,
-                    holdsActive: folded && rows.slice(i + 1, end).some(below => below.session.id === activeSessionId),
-                    onToggle: () => onToggle(row.session.id)
-                }
-                : null
-        })
-        i = folded ? end : i + 1
-    }
-    // The guide lines follow what is on screen: a folded row has nothing shown under it.
-    const guides = treeGuidesFor(shown.map(row => row.depth))
-    return shown.map((row, index) => ({ ...row, guide: guides[index] }))
-}
+type SessionEntry = { session: TerminalSession; workspace: Workspace }
+type ShownRow = MergedRow<SessionEntry> & { branch: TreeBranch | null | undefined; guide?: TreeGuide }
 
 /**
  * The Tree layout of All sessions: each session under its parent — the session that opened it,
@@ -72,29 +30,23 @@ function foldRows(rows: Row[], collapsed: Set<string>, activeSessionId: string |
  * sessions under it folds (dca55fd6); a folded row whose part holds the active session is marked
  * instead of unfolding, since the user folded it. Rows are the same SessionItem as the list —
  * click, right-click and drag-to-relate behave alike — labelled with the workspace path, cut at
- * the front so the last folder shows.
+ * the front so the last folder shows. Another Mac's sessions this Mac cannot open are dimmed rows in the same trees
+ * (decision 0030); a tree that starts on another Mac is drawn under that Mac's name, after this Mac's.
  */
 export function SidebarSessionTree({ forest, listProps, knownIds }: SidebarSessionTreeProps) {
     const { activeSessionId, sessionStatuses, hooksSettings } = listProps
-    const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
-
-    const toggle = (sessionId: string): void => {
-        const next = new Set(collapsed)
-        if (next.has(sessionId)) next.delete(sessionId)
-        else next.add(sessionId)
-        // Closed sessions are dropped here, so the stored list does not grow forever. Not the rows a filter hides.
-        const present = knownIds ?? new Set(forest.rows.map(row => row.session.id))
-        const kept = [...next].filter(id => present.has(id))
-        setCollapsed(new Set(kept))
-        try {
-            localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify(kept))
-        } catch { /* storage blocked: the fold just won't survive a restart */ }
-    }
+    const folds = useTreeFolds()
+    const drawn = new Set([...forest.rows, ...forest.macs.flatMap(group => group.rows)].map(row => row.id))
+    // Not the rows a filter hides: they keep their folds.
+    const toggle = (sessionId: string): void => folds.toggle(sessionId, id => knownIds?.has(id) === true || drawn.has(id))
+    const folded = (rows: MergedRow<SessionEntry>[]): ShownRow[] => foldRows(rows, folds.collapsed, activeSessionId, toggle)
 
     // SessionItem is a Reorder.Item and needs a group; the order is computed, so a drop is ignored.
-    const rowGroup = (rows: ShownRow[], testId: string) => (
-        <Reorder.Group axis="y" values={rows.map(row => row.session)} onReorder={() => {}} className="space-y-0.5" data-testid={testId}>
-            {rows.map(({ workspace, session, depth, branch, guide }) => {
+    const rowGroup = (rows: ShownRow[], testId: string, inHost?: string) => (
+        <Reorder.Group axis="y" values={rows.flatMap(row => row.own ? [row.own.session] : [])} onReorder={() => {}} className="space-y-0.5" data-testid={testId}>
+            {rows.map(({ id, own, other, depth, branch, guide }) => {
+                if (other) return <OtherMacRow key={id} session={other} depth={depth} branch={branch} guide={guide} inHost={inHost} fontSize={listProps.fontSize ?? 14} />
+                const { workspace, session } = own!
                 const statusInfo = sessionStatuses?.get(session.id)
                 return (
                     <SessionItem
@@ -132,7 +84,7 @@ export function SidebarSessionTree({ forest, listProps, knownIds }: SidebarSessi
 
     return (
         <div data-testid="sidebar-session-tree">
-            {forest.rows.length > 0 && rowGroup(foldRows(forest.rows, collapsed, activeSessionId, toggle), 'session-tree-rows')}
+            {forest.rows.length > 0 && rowGroup(folded(forest.rows), 'session-tree-rows')}
             {forest.unlinked.length > 0 && (
                 <>
                     <div
@@ -143,9 +95,14 @@ export function SidebarSessionTree({ forest, listProps, knownIds }: SidebarSessi
                         Not in a tree
                     </div>
                     {/* No fold slot: these never have anything under them, and the name keeps the width. */}
-                    {rowGroup(forest.unlinked.map(entry => ({ ...entry, depth: 0, branch: undefined })), 'session-tree-unlinked-rows')}
+                    {rowGroup(forest.unlinked.map(row => ({ ...row, branch: undefined })), 'session-tree-unlinked-rows')}
                 </>
             )}
+            {forest.macs.map(group => (
+                <MacGroup key={group.host.hostId} group={group}>
+                    {rows => rowGroup(folded(rows), 'session-tree-mac-rows', group.host.hostId)}
+                </MacGroup>
+            ))}
         </div>
     )
 }

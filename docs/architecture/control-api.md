@@ -296,7 +296,8 @@ error until it has a row, and T488 counts the rows against the interface.
   move itself; `aiFolderName` is open), and every field of `chat` but the quick replies (`lockedFields` lists them;
   the dictation log's two switches are the person's — 0012). `keyboard` is open. Both have routes of their own, below.
   `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open, and
-  `showProgressReports` (Settings › Chat «Show progress reports»; null: off).
+  `showProgressReports` (Settings › Chat «Show progress reports»; null: off) too. `showDocumentsInChat` (Settings › Chat
+  «Show documents in the chat») is locked: it runs pages an answer names without a click (0013).
   The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
   `hiddenBots` (bots taken off the Bots section with Remove from Sidebar — a bot name, or `<host id>/<name>` for a bot
   on another Mac (2026-12-22, `isHiddenBotEntry`), at most 64, a bad one `400 bad_setting`) are open. With `showBots` off a bot's home is drawn nowhere in the Folders view (like the
@@ -383,7 +384,15 @@ target agent session while it rests ([decision 0025](../decisions/0025-session-n
 | Rows | `sessions[]`: `sessionId · name · workspaceName · state` (`read` · `sent` · `left` · `pending` · `skipped`) `· at · sentAt · readAt · reason · release` (`{ state, at, reason? }` or null). A session the notice reached stays listed after the target changes; a closed session's record goes |
 | Kept | electron-store `notices`, owned by main. Ended ones (expired or released) are dropped at startup **7 days** later |
 | MCP | `list_notices { mine?, session_id? }` · `add_notice { text, macs?, all?, sessions?, folders?, tags?, roles?, until? \| days? \| until_released? }` · `update_notice` · `release_notice { notice_id, sessions?, text? }` · `remove_notice` |
-| Shown | Header megaphone (Settings › Sidebar › Header buttons «Notices») opens the Notices tab (`app:notices`): New notice (text · To: All / Sessions / Session folder / Tag / Role · For: Today / Days / Until released, with the prefix it will carry), and per notice its status, target, and a row per session — Sent · time / Waiting · why / Read · time / Skipped · shell / Left in its input box — with Release… (pick sessions to tell, optional text) and Delete (two clicks). In Chat the line shows as «Session notice», faded with its answer |
+| Shown | Header megaphone (Settings › Sidebar › Header buttons «Notices») opens the Notices tab (`app:notices`): New notice (text · To: All / Sessions / Session folder / Tag / Role · For: Today / Days / Until released, with the prefix it will carry), and per notice its status, target, and a row per session — Sent · time / Waiting · why / Read · time / Skipped · shell / Left in its input box — with Copy for agent (words, who, until when, id), Edit (the form in the card's place, saving only what changed; a session that has it is not told again), Release… (pick sessions to tell, optional text) and Delete (two clicks). In Chat the line shows as «Session notice», faded with its answer |
+
+### Finished sessions
+
+A session that gave work to a session under it in the Tree (`X-Caller-Session` on `POST /v1/sessions` with a `prompt`, or
+on `…/input` with text) gets one line typed into it when that session is at rest — no route of its own
+([decision 0037](../decisions/0037-finished-sessions-tell-the-one-above.md), `src/main/FinishedSessions.ts`, T976–T978).
+Not sent when the caller waited (`…/wait`) or read its screen at rest, or when the finished session typed into the caller
+itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
 ## Checklists
 
@@ -470,9 +479,18 @@ one at a time on the bot's lane.
 | GET | `/v1/bots/:name` | — | `{ bot, details: { name, home, command, commandFromConfig, commandRevision? \| commandFixed?, soul, memory } }` — the bot screen's read (2026-12-22, decision 0027): `bot` as in the list, `command` what a wake starts (`bot.json`, else `claude`), `soul` · `memory` `{ text, truncated, revision? \| fixed? }` or null (missing or a link) — the first 32,000 characters, secrets masked line by line, a masked line carrying a mark of its own (`token: [REDACTED 1a2b3c4d]`). `revision` goes back with an edit; instead `fixed` says why there is none (`too_long` · `not_text` · `line_ends`; for the command `hidden` · `bad_config`). Another Mac's bot screen reads this there. `400 bad_name` · `404 bot_not_found` · `503 unavailable` |
 | POST | `/v1/bots/:name/files/:file` | `{ text, revision }` | `file` is `memory` (MEMORY.md) or `soul` (SOUL.md) — no other name, no path. `{ bot, details }` as read after the save. The bot screen's edit: under the home's tidy lock, by a rename, the file's mode and line ends kept. Masked lines sent back as shown are saved as the file has them. `409 bot_file_changed` (the file is not the `revision` any more — nothing written) · `409 hidden_text` (a masked line changed, removed or doubled) · `409 not_editable` · `409 not_plain` (a link) · `409 tidy_busy` · `400 too_long` (over 32,000 characters) · `400 bad_request` · `404 unknown_file` · `404 bot_not_found` · `400 bad_name`. After a tidy-up, a saved MEMORY.md turns its Undo off (`409 memory_changed` there) |
 | POST | `/v1/bots/:name/command` | `{ command, revision }` | `{ bot, details }`. bot.json's `command` under the rules of `POST /v1/bots`, its other keys kept; `""` takes it out (the default). Used from the next session the bot opens. `409 bot_file_changed` · `409 hidden_text` (the command there holds a secret) · `409 not_editable` (bot.json a link or no JSON object) · `400 bad_request` |
+| POST | `/v1/bots/:name/profile` | `{ displayName?, picture? \| picturePath? }` | `{ bot, details }`. How the bot is shown (decision 0027 «A bot's shown name and picture») — its real name, folder and `bot:<name>` stay. `displayName` one line, 40 characters; `picture` a PNG or a GIF as a data URL; `picturePath` a whole path to one on the bot's own Mac; `null` takes one out. Which it is is told by its bytes. A PNG is cropped to a small square; a GIF is kept as it is, up to 512×512px, 2 MB and 300 frames — past that `400 bad_picture` names what is too much and nothing changes. The body may be 14 MB here. `400 bad_request` · `400 too_long` · `400 bad_picture` · `404 bot_not_found` · `409 not_plain` · `409 not_editable` · `409 tidy_busy` |
+| GET | `/v1/bots/:name/picture` | — | `{ picture, revision, type, width, height, frames, bytes, file }` — `picture` a data URL, `type` `png` or `gif`; `{ picture: null, revision: null }` without one. `GET /v1/bots` has `displayName` and `picture` (its version) for a bot that has them |
 | GET | `/v1/bots/:name/memory` | — | `{ memory: { lines, tidiedAt, canUndo, changedSinceTidy, lastRefusal } }` — `lines` are MEMORY.md's non-blank lines; `tidiedAt` the last tidy-up still in place. `400 bad_name` · `404 bot_not_found` · `409 not_plain` (a link in the way) · `503 unavailable` (no bots in this build) |
 | POST | `/v1/bots/:name/memory/tidy` | `{ draft? }` · `?dry=1` | `{ dry, applied, id?, linesBefore, linesAfter, kept, merged: { groups, lines }, retired, added, dated, owned, warnings, draftFrom }`. No `draft`: the home's draft.json (`404 no_draft`). `?dry=1` (or `true`; `0`/`false` apply) checks and writes nothing; another `dry` → `400 bad_request`. A refusal → `400 <code>` with `lines` (the draft lines it is about, ≤ 10) · `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 tidy_id_taken` · `409 memory_changed` (MEMORY.md changed while it was checked) · `409 archive_changed` (the archive changed during the write; nothing kept) · `409 tidy_busy` · `503 unavailable`. `draft_changed` and `cancelled` come only from Autocron's own apply, never from this route |
 | POST | `/v1/bots/:name/memory/undo` | — | `{ undone: <id>, lines }`. `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 memory_changed` · `409 archive_changed` · `409 nothing_to_undo` · `409 history_missing` · `409 tidy_busy` · `503 unavailable` |
+
+Change a bot's name and picture — here, then a bot on another Mac (the file is on that Mac):
+
+```bash
+curl -X POST "$URL/v1/bots/event/profile" -H "Authorization: Bearer $TOKEN" -d '{"displayName":"이벤트 담당","picturePath":"/Users/me/face.gif"}'
+curl -X POST "$URL/v1/hosts/Mini/api/v1/bots/event/profile" -H "Authorization: Bearer $TOKEN" -d '{"picturePath":"/Users/me/face.gif"}'
+```
 
 ## Bot webhooks
 
@@ -768,11 +786,12 @@ carries the `pages` there now when they are no longer `base`.
 `GET /v1/sessions?scope=all&view=catalog` lists the sessions that **run on this Mac** — its own and
 those another Mac opened here (0024 slice 3a), not ones that run elsewhere — for another Mac to keep a
 copy of ([0030](../decisions/0030-every-mac-shows-every-macs-sessions.md)). Each row has `id`, `name`,
-`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy`, `from` (the Mac that opened
+`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy` (the session it sits under in this
+Mac's Tree, from the stored relations; it may run on another Mac), `from` (the Mac that opened
 it here, or null), `state`, `awaitingInput`, `lastLine` (masked: secrets, this Mac's home and account
 name), `lastOutputAt` (ms, 0 = never) and `bot`. No memo, no path, no command. Reading it marks
 nothing. A host older than this view ignores `view` and returns the full records; the reader takes the
-same fields from them (no last line).
+same fields from them (no last line). Rows come in the Tree's order; reply threads are left out.
 
 #### The exchange (slice 5)
 
@@ -784,8 +803,8 @@ of it shows, and what changed on the asking Mac since it last pushed here. The a
 now, whether it sent everything, the highest pulse it knows of the asker, whether the asker should
 push everything next time, and what changed here after `since` — every owner's rows except the asking
 Mac's own and those that came from it. `whole` lists the Macs whose every row the batch carries. A Mac
-entry is `{ id, name, pulse, answeredAt, purgedUpTo, resting?, formerIds? }` (`answeredAt` is the
-owner's own clock); a row is the catalog row plus `owner` and `version`, or a «gone» mark
+entry is `{ id, name, pulse, answeredAt, purgedUpTo, resting?, formerIds?, phoneUrl? }` (`answeredAt` is the
+owner's own clock; `phoneUrl` is where its phone page answers, `''` while Phone is off there); a row is the catalog row plus `owner` and `version`, or a «gone» mark
 `{ owner, id, version, deleted: true, at }`. A row is taken only with a higher version than the one
 kept, and only above its owner's `purgedUpTo` (an owner keeps its live rows above it). A Mac told a
 `yourPulse` higher than its own counter takes a new id and lists the old one in `formerIds`. The body may be up to 16 MB (a first push carries every row the asker knows). A Mac whose build
@@ -896,8 +915,8 @@ in place, and no links are copied to an heir.
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
 | POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptPending?, promptRefused?, note? }` |
 | GET | `/v1/sessions/:id` | | session |
-| GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled, claudeAccount, addedBy, runsCliManager }] }` — Settings › Remote hosts, no ssh run. `addedBy`: `api` or `user`. `runsCliManager`: new sessions there live in its CLI Manager (decision 0024), not its tmux |
-| POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |
+| GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled, claudeAccount, addedBy, runsCliManager, agent }] }` — Settings › Remote hosts, no ssh run. `addedBy`: `api` or `user`. `runsCliManager`: new sessions there live in its CLI Manager (decision 0024), not its tmux |
+| POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager?, agent? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `agent`: `claude` · `codex` · `agy` · `opencode`, or `''` for the main agent — what «&<name> …» in a chat starts there. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_agent` · `bad_request`, `409` `name_taken` · `too_many` |
 | POST | `/v1/hosts/:host` | any of the above | `{ host }` — only fields given change, `defaultCwd: ""` clears it. Any entry, whoever added it (0021, 2026-12-11). `404 unknown_host` |
 | DELETE | `/v1/hosts/:host` | | `{ removed, host }` — any entry; sessions open there keep running. `404 unknown_host` |
 | ANY | `/v1/hosts/:host/api/<path>` | the host's own body | the host's status and answer — see «Another Mac's API». `404 unknown_host` · `409 host_disabled` · `409 remote_api_off` · `400 bad_path` |
@@ -1092,7 +1111,7 @@ its Enter already went in and could not be confirmed: read the screen before sen
 "<title>: 2/5 checked."), `checklist_set_item` (`checklist`, `item`, `assignee`, `status`, `done_means`, `wait`), `checklist_ask`
 (`checklist`, `item`, `text`, `replies` — makes it needs_you; the caller is recorded), `checklist_answer` (`checklist`, `item`, `text`),
 `checklist_items` (`assignee`, `status` list, `open`), `checklist_remove_item`, `checklist_remove`, `bot_list`, `bot_create` (`name`, `soul`, `command`),
-`bot_wake` (`name`, `prompt`), `set_session_bot` (`session_id`, `bot`: string or null), `bot_memory_tidy` (`name`, `draft`, `dry`), `bot_memory_undo` (`name`). The Browser tools (`browser_*`, [Browser](#browser)), the notice tools ([Notices](#notices)) and `list_agent_conversations`·`connect_agent_conversation` are listed in their own sections. `checklist_answer` answers `{ checklist, wake }`. The server instructions ask a coordinating agent to keep its plan
+`bot_set_profile` (`name`, `display_name`, `picture_path` — a PNG or a GIF; null takes one out), `bot_picture` (`name` — its type, size, frames and file), `bot_wake` (`name`, `prompt`), `set_session_bot` (`session_id`, `bot`: string or null), `bot_memory_tidy` (`name`, `draft`, `dry`), `bot_memory_undo` (`name`). The Browser tools (`browser_*`, [Browser](#browser)), the notice tools ([Notices](#notices)) and `list_agent_conversations`·`connect_agent_conversation` are listed in their own sections. `checklist_answer` answers `{ checklist, wake }`. The server instructions ask a coordinating agent to keep its plan
 in a checklist and check items off as they finish, to give items to a bot or a session and put a needs_you question there, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
 `isError: true` so the model can read them; screen results are plain text, not JSON.
 

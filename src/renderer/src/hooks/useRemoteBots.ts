@@ -8,6 +8,8 @@ export interface RemoteBotMark {
     /** The ssh destination: only a session slice 3b shows from that host is this bot's. */
     host: string
     hostId: string
+    displayName?: string
+    picture?: string
 }
 
 /** The other Mac's bot a session of this app is: a host session (slice 3b) of that very host, under the bot's session id. */
@@ -43,7 +45,10 @@ function subscribe(listener: () => void): () => void {
 function marksOf(hosts: RemoteBotHost[]): Map<string, RemoteBotMark> {
     const marks = new Map<string, RemoteBotMark>()
     for (const host of hosts) {
-        for (const bot of host.bots) if (bot.sessionId) marks.set(bot.sessionId, { name: bot.name, hostName: host.hostName, host: host.host, hostId: host.hostId })
+        for (const bot of host.bots) if (bot.sessionId) {
+            const { name, displayName, picture } = bot
+            marks.set(bot.sessionId, { name, displayName, picture, hostName: host.hostName, host: host.host, hostId: host.hostId })
+        }
     }
     return marks
 }
@@ -54,7 +59,9 @@ function load(): void {
     window.api.listRemoteBots()
         .then((hosts) => {
             if (JSON.stringify(hosts) === JSON.stringify(known.hosts)) return
-            known = { hosts, marks: marksOf(hosts) }
+            const marks = marksOf(hosts)
+            // a count that moved on some row is no change to which session is whose
+            known = { hosts, marks: JSON.stringify([...marks]) === JSON.stringify([...known.marks]) ? known.marks : marks }
             for (const listener of listeners) listener()
         })
         .catch(() => {})

@@ -3,7 +3,7 @@ import { AlertCircle, Loader2 } from 'lucide-react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import type { DocPreviewOpenResult } from '../../../../shared/docPreview'
-import { DOC_PREVIEW_MESSAGE, DOC_PREVIEW_SANDBOX, docPreviewSibling } from '../../../../shared/docPreview'
+import { DOC_PREVIEW_CHAT_FRAME, DOC_PREVIEW_MESSAGE, DOC_PREVIEW_SANDBOX, docPreviewSibling } from '../../../../shared/docPreview'
 import { nextDocZoom } from '../../utils/docZoom'
 
 /**
@@ -31,10 +31,18 @@ interface HtmlDocViewProps {
     onFrameFocus?: () => void
     /** filled while the drawn page is up: ask it before closing or replacing the page */
     leaveGuard?: DocLeaveGuard
+    /** opened already by the owner (the chat's cards): not opened again here */
+    opened?: DocPreviewOpenResult
+    /** fewer flags than the preview's */
+    sandbox?: string
+    /** drawn in the chat: while folded the page may not take the focus */
+    folded?: boolean
+    /** the page holds words typed and not copied, or no longer does */
+    onDirty?: (dirty: boolean) => void
 }
 
-export function HtmlDocView({ path, line, source, onNavigate, onFrameFocus, leaveGuard }: HtmlDocViewProps) {
-    return source ? <HtmlSource path={path} line={line} /> : <HtmlFrame path={path} onNavigate={onNavigate} onFrameFocus={onFrameFocus} leaveGuard={leaveGuard} />
+export function HtmlDocView({ line, source, ...frame }: HtmlDocViewProps) {
+    return source ? <HtmlSource path={frame.path} line={line} /> : <HtmlFrame {...frame} />
 }
 
 /** each document's zoom while the app runs (memory only — not saved) */
@@ -59,8 +67,8 @@ export function zoomFocusedDocument(key: string): boolean {
     return false
 }
 
-function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard }: Pick<HtmlDocViewProps, 'path' | 'onNavigate' | 'onFrameFocus' | 'leaveGuard'>) {
-    const [opened, setOpened] = useState<DocPreviewOpenResult | null>(null)
+function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard, opened: openedByOwner, sandbox = DOC_PREVIEW_SANDBOX, folded, onDirty }: Omit<HtmlDocViewProps, 'line' | 'source'>) {
+    const [opened, setOpened] = useState<DocPreviewOpenResult | null>(openedByOwner ?? null)
     const frameRef = useRef<HTMLIFrameElement>(null)
     // ⌘+ / ⌘- (5c6ddf8f): the frame element is drawn larger and laid out smaller, as a browser zooms — the page's own
     // CSS, its policy and the bridge stay as they are (decision 0013)
@@ -82,8 +90,13 @@ function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard }: Pick<HtmlDocV
             zoomTargets.delete(frame)
         }
     }, [path, live])
-    const handlers = useRef({ onNavigate, onFrameFocus, path })
-    handlers.current = { onNavigate, onFrameFocus, path }
+    const tellFolded = useCallback(() => {
+        // the page's origin is opaque, so the message can name no other target
+        if (folded !== undefined) frameRef.current?.contentWindow?.postMessage({ type: DOC_PREVIEW_MESSAGE, folded }, '*')
+    }, [folded])
+    useEffect(tellFolded, [tellFolded])
+    const handlers = useRef({ onNavigate, onFrameFocus, onDirty, path })
+    handlers.current = { onNavigate, onFrameFocus, onDirty, path }
     // typed and not copied, as the bridge last said; and what waits for «Close anyway»
     const dirty = useRef(false)
     const [pending, setPending] = useState<{ action: () => void; verb: DocLeaveVerb } | null>(null)
@@ -105,10 +118,11 @@ function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard }: Pick<HtmlDocV
 
     useEffect(() => {
         let live = true
-        setOpened(null)
+        setOpened(openedByOwner ?? null)
         // a new page starts clean
         dirty.current = false
         setPending(null)
+        if (openedByOwner) return
         window.api.openDocPreview(path).then(
             (result) => live && setOpened(result),
             (error: unknown) => live && setOpened({ status: 'refused', reason: 'not_found', message: error instanceof Error ? error.message : String(error) })
@@ -116,7 +130,7 @@ function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard }: Pick<HtmlDocV
         return () => {
             live = false
         }
-    }, [path])
+    }, [path, openedByOwner])
 
     useEffect(() => {
         const onMessage = (event: MessageEvent): void => {
@@ -124,7 +138,10 @@ function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard }: Pick<HtmlDocV
             if (event.source !== frameRef.current?.contentWindow) return
             const data = event.data as { type?: unknown; open?: unknown; pressed?: unknown; dirty?: unknown } | null
             if (data?.type !== DOC_PREVIEW_MESSAGE) return
-            if (typeof data.dirty === 'boolean') dirty.current = data.dirty
+            if (typeof data.dirty === 'boolean') {
+                dirty.current = data.dirty
+                handlers.current.onDirty?.(data.dirty)
+            }
             if (data.pressed === true) handlers.current.onFrameFocus?.()
             const sibling = docPreviewSibling(handlers.current.path, data.open)
             if (sibling && handlers.current.onNavigate) {
@@ -164,8 +181,10 @@ function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard }: Pick<HtmlDocV
                 data-testid="html-doc-frame"
                 data-path={path}
                 title={path.split('/').pop() ?? 'Document'}
+                name={folded === undefined ? undefined : DOC_PREVIEW_CHAT_FRAME}
+                onLoad={tellFolded}
                 src={opened.url}
-                sandbox={DOC_PREVIEW_SANDBOX}
+                sandbox={sandbox}
                 referrerPolicy="no-referrer"
                 data-zoom={zoom}
                 className="w-full h-full border-0 bg-white block"

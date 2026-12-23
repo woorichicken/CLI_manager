@@ -7,6 +7,7 @@ import {
     type EditorType,
     type UserSettings
 } from '../shared/types'
+import { MAC_MENTION_TRIGGERS } from '../shared/macMention'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatPreferences, type QuickReplyColor } from '../shared/conversation'
 import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotsFolder, isHiddenBotEntry } from '../shared/bots'
@@ -196,6 +197,8 @@ const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' |
     openFilesInApp: CHAT_LOCKED,
     foldWork: CHAT_LOCKED,
     progressReports: 'Not kept here — the setting is showProgressReports.',
+    macMention: 'Not kept here — the setting is macMention.',
+    inlineDocuments: 'Not kept here — the setting is showDocumentsInChat.',
     otherSessionMessages: CHAT_LOCKED,
     dictationLog: DICTATION_LOCKED,
     dictationLogAudio: DICTATION_LOCKED
@@ -265,6 +268,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
     memoPaper: { access: 'open', check: oneOf(MEMO_PAPERS) },
     showProgressReports: { access: 'open', check: boolean },
+    showDocumentsInChat: { access: 'locked', reason: 'It draws pages an answer names, scripts and all, without a click (decision 0013) — only the person turns it on or off.' },
     statusCommand: { access: 'open', check: text() },
     statusActionCommand: { access: 'open', check: text() },
     portFilter: {
@@ -287,6 +291,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     botsFolder: { access: 'open', check: botsFolder },
     showWorktrees: { access: 'open', check: boolean },
     showPlayground: { access: 'open', check: boolean },
+    tellParentWhenDone: { access: 'open', check: boolean },
     showBots: { access: 'open', check: boolean },
     hiddenBots: { access: 'open', check: hiddenBots },
     showSourceControl: { access: 'open', check: boolean },
@@ -351,6 +356,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
             port: 'The API would move itself to another port — Settings › Agents does that.'
         }
     },
+    macMention: { access: 'open', check: object({ enabled: boolean, trigger: oneOf(MAC_MENTION_TRIGGERS) }) },
     chat: { access: 'open', check: chat, lockedFields: CHAT_LOCKED_FIELDS },
     phone: { access: 'locked', reason: 'Turns on a server that listens beyond this Mac — decision 0009.' }
 }

@@ -150,7 +150,7 @@ test.describe('T804 every Mac shows every Mac\'s sessions', () => {
         expect(miniRows.map((s: any) => s.id)).toEqual(expect.arrayContaining([daemonId, appId, 'mini-seed']))
         expect(Object.keys(miniRows[0]).sort()).toEqual(['awaitingInput', 'bot', 'from', 'id', 'lastLine', 'lastOutputAt', 'name', 'openedBy', 'owner', 'role', 'seq', 'sessionFolder', 'state', 'tags', 'version', 'via', 'workspaceName'])
         await appRow.locator('button').first().click()
-        await expect(appRow.locator('[data-host-catalog-note]')).toContainText('Held by CLI Manager on Mini')
+        await expect(appRow.locator('[data-host-catalog-note]')).toContainText('CLI Manager on Mini holds this one itself')
         await expect(section.locator('[data-host-unreachable-label]')).toHaveCount(0)
         await shot(mac.page, 'list-row')
 

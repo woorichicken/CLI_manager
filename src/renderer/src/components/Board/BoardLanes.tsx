@@ -14,6 +14,7 @@ import {
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
 import { BOARD_STATE_COLOURS, BoardCard, BoardStatusIcon, type BoardCardModel } from './BoardCard'
+import { BotFace } from '../BotFace'
 
 interface LanesProps {
     cards: ReadonlyMap<string, BoardCardModel>
@@ -60,6 +61,7 @@ function Header({ card, members, display, stateOf, onShow }: {
             <div className="flex items-center gap-1.5 font-semibold text-[12.5px] text-gray-100 min-w-0">
                 {display.statusIcon && <BoardStatusIcon state={card.state} />}
                 <Flag size={13} className="shrink-0 text-rose-400" />
+                {card.bot && <BotFace bot={card.bot} size={16} fallback={null} />}
                 <span className="truncate min-w-0" data-board-lane-name>{card.name}</span>
             </div>
             {card.line && (card.lineKind !== 'line' || display.lastLine) && (
@@ -96,6 +98,7 @@ function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: Bo
         >
             {display.statusIcon && <BoardStatusIcon state={card.state} />}
             <Crown size={14} className="shrink-0 text-rose-400" />
+            {card.bot && <BotFace bot={card.bot} size={16} fallback={null} />}
             <b className="text-[12.5px] text-gray-100 font-semibold shrink-0 max-w-[40%] truncate">{card.name}</b>
             {card.line && <span className={`truncate min-w-0 text-[11.5px] ${card.lineKind === 'question' ? 'text-amber-300' : 'text-gray-400 font-mono'}`}>{card.line}</span>}
             <span className="ml-auto shrink-0 text-[11px] text-gray-500">{display.time ? card.ago : ''}</span>

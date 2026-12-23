@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { SplitTerminalHeader } from './SplitTerminalHeader'
 import { TerminalView } from './TerminalView'
-import { Workspace, WorkspaceFolder, TerminalSession, SessionStatus, HooksSettings } from '../../../shared/types'
+import { SessionFolder, Workspace, WorkspaceFolder, TerminalSession, SessionStatus, HooksSettings } from '../../../shared/types'
 import { buildSessionBreadcrumb } from '../utils/sessionBreadcrumb'
 
 interface FullscreenTerminalViewProps {
@@ -64,6 +64,7 @@ export function FullscreenTerminalView({
 }: FullscreenTerminalViewProps) {
     const [workspaces, setWorkspaces] = useState<Workspace[]>([])
     const [folders, setFolders] = useState<WorkspaceFolder[]>([])
+    const [sessionFolders, setSessionFolders] = useState<SessionFolder[]>([])
     const [sessionStatuses, setSessionStatuses] = useState<Map<string, { status: SessionStatus, isClaudeCode: boolean }>>(new Map())
     const [activeSessionIds, setActiveSessionIds] = useState<string[]>(sessionIds)
 
@@ -71,6 +72,7 @@ export function FullscreenTerminalView({
     useEffect(() => {
         window.api.getWorkspaces().then(setWorkspaces)
         window.api.getFolders().then(setFolders)
+        window.api.getSessionFolders().then(setSessionFolders)
     }, [])
 
     // Listen for session updates from main window (one-way sync: main → grid)
@@ -136,7 +138,7 @@ export function FullscreenTerminalView({
                             <SplitTerminalHeader
                                 session={session}
                                 workspace={workspace}
-                                breadcrumb={buildSessionBreadcrumb(session, workspace, workspaces, folders)}
+                                breadcrumb={buildSessionBreadcrumb(session, workspace, workspaces, folders, sessionFolders)}
                                 onRemove={handleRemoveFromFullscreen}
                             />
                             <div className="flex-1 min-h-0 overflow-hidden">

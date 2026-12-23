@@ -1,4 +1,4 @@
-import type { AttachResult, ChatOpenMode, ChatTransport, ConversationSnapshot } from '../../../shared/conversation'
+import type { AttachResult, ChatDocumentResult, ChatOpenMode, ChatTransport, ConversationSnapshot } from '../../../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { requestSettingsTab } from './openSettings'
 import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
@@ -42,6 +42,17 @@ export function setChatFileOpener(opener: FileOpener | null): void {
 
 const SEARCH_RESULTS = 30
 
+/** Files of other machines copied for the chat's document cards, by session, path and answer. */
+const remoteCopies = new Map<string, string>()
+/** One copy at a time: a long conversation's cards must not open a row of ssh calls. */
+let copying: Promise<unknown> = Promise.resolve()
+
+async function drawable(path: string, maxBytes: number | null): Promise<ChatDocumentResult> {
+    const opened = await window.api.openDocPreview(path)
+    if (opened.status !== 'ok') return { status: 'refused', message: opened.message }
+    return maxBytes !== null && opened.size > maxBytes ? { status: 'large' } : { status: 'ok', path, url: opened.url, size: opened.size }
+}
+
 export const electronChatTransport: ChatTransport = {
     stars: chatStars,
     async getConversation(sessionId, limit) {
@@ -67,6 +78,24 @@ export const electronChatTransport: ChatTransport = {
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
     fetchRemoteFile: (sessionId, path) => window.api.fetchRemoteChatFile(sessionId, path),
+    async openDocument(sessionId, path, { answeredAt, maxBytes }, remote) {
+        if (!remote) return drawable(path, maxBytes)
+        const key = `${sessionId}\n${path}\n${answeredAt}`
+        const kept = remoteCopies.get(key)
+        if (kept) {
+            const drawn = await drawable(kept, maxBytes)
+            if (drawn.status !== 'refused') return drawn
+            remoteCopies.delete(key)
+        }
+        const copy = copying.then(() => window.api.fetchRemoteChatFile(sessionId, path, maxBytes ?? undefined))
+        copying = copy.catch(() => undefined)
+        const fetched = await copy
+        if (fetched.status === 'ok') {
+            remoteCopies.set(key, fetched.path)
+            return drawable(fetched.path, maxBytes)
+        }
+        return fetched.reason === 'too_large' && maxBytes !== null ? { status: 'large' } : { status: 'refused', message: fetched.message }
+    },
     async uploadRemoteAttachment(sessionId, file): Promise<AttachResult> {
         if (file.size > MAX_ATTACH_BYTES) {
             return { status: 'rejected', reason: 'too_large', message: `Files are limited to ${MAX_ATTACH_BYTES / 1024 / 1024} MB.` }
@@ -128,6 +157,9 @@ export const electronChatTransport: ChatTransport = {
     },
     listPluginMentions: (sessionId, query, trigger) => window.api.pluginMentions(query, sessionId, trigger),
     listPluginTriggers: () => window.api.pluginMentionTriggers(),
+    listMacs: () => window.api.listChatMacs(),
+    onMacsChanged: (callback) => window.api.onRemoteHostsChanged(() => callback()),
+    openOnMac: (sessionId, macId, task) => window.api.openChatOnMac(sessionId, macId, task),
     onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode) {
         if (fileOpener) fileOpener(path, line, sessionId, mode)

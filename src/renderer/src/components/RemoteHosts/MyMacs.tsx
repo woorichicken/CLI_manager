@@ -113,7 +113,7 @@ function MacRow({ mac, hosts, onSignIn, onRemove }: { mac: GroupMacView; hosts: 
                 ))}
                 <button type="button" onClick={onRemove} className={`${button} ml-auto`} data-testid="group-mac-remove">Remove from group…</button>
             </div>
-            {result && <CheckResult result={result} />}
+            {result && <CheckResult result={result} hostName={mac.name} />}
         </li>
     )
 }
