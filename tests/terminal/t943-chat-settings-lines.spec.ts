@@ -40,7 +40,7 @@ test('T943 Settings › Chat: one line each, the rest on its (i), and still foun
     expect(lines).toHaveLength(12)
     for (const line of lines) expect(line.rows, line.text).toBe(1)
     const more = await chat.locator('[data-setting-more]').evaluateAll((els) => els.map((el) => [el.getAttribute('title'), el.getAttribute('aria-label')]))
-    expect(more).toHaveLength(10)
+    expect(more).toHaveLength(12)
     for (const [title, label] of more) expect(title && title === label).toBe(true)
     expect(more[0][0]).toContain('remote sessions always start on the terminal')
 
