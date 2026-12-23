@@ -238,6 +238,7 @@ export interface ApiSession {
     cwd: string
     command: string | null
     state: SessionState
+    agentGone?: true // On a busy row: its agent was killed and only the shell is left. A hint for the reader; no close, wait or event looks at it.
     awaitingInput: boolean
     aiControlled: boolean
     controlledBy: string
@@ -845,6 +846,12 @@ export class ControlApiService {
     getSession(sessionId: string): ApiSession {
         const { workspace, session } = this.requireSession(sessionId)
         return this.describe(workspace, session)
+    }
+
+    async markAgentGone(rows: ApiSession[]): Promise<ApiSession[]> {
+        const quiet = (row: ApiSession): boolean => row.state === 'busy' && !row.remote && Date.now() - (this.deps.mirror.lastScreenChangeAt(row.id) ?? this.deps.mirror.lastOutputAt(row.id)) >= DEFAULT_QUIET_MS
+        const left = rows.some(quiet) ? await this.deps.terminals.shellsLeft(DEFAULT_QUIET_MS) : null
+        return rows.map((row) => left?.has(row.id) && quiet(row) ? { ...row, agentGone: true } : row)
     }
 
     async readOutput(
