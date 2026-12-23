@@ -875,7 +875,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         setLimit((current) => Math.max(current, Math.min(sourceSnapshot.totalTurns, wanted)))
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedThread, sourceSnapshot, sessionId, sidePanel, revealAsked])
-    const { marks: starMarks, press: pressStar } = useStars({ stars: transport.stars, sessionId, source: sourceSnapshot, shown: snapshot, onError: setChatNotice })
+    const { marks: starMarks, press: pressStar, noting: starNoting, note: noteStar } = useStars({ stars: transport.stars, sessionId, source: sourceSnapshot, shown: snapshot, onError: setChatNotice })
     useWantedStar({
         stars: panelLike ? undefined : transport.stars,
         sessionId,
@@ -1034,7 +1034,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starNoting} onStarNote={noteStar} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1315,7 +1315,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1364,6 +1364,8 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                     fromOtherSession={fromOtherSession}
                     starred={starMarks.has(turn)}
                     onStar={onStar}
+                    onStarNote={turn === starNoting ? onStarNote : undefined}
+                    progressReports={progressReports}
                 />
                 )
             })}

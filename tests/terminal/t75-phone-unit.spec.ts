@@ -344,6 +344,7 @@ test.describe('T75 key bar and masking', () => {
                 options: [{ index: 0, number: 1, label: `Yes, and allow ${key}`, selected: true }],
                 multi: false,
                 answerable: true,
+                dialog: 'dialog-1',
                 signature: 'sig-1'
             }
         } as ConversationSnapshot

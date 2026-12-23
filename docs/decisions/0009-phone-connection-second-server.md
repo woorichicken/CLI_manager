@@ -3,7 +3,7 @@ description: When changing how a phone reaches the app (Settings › Phone), who
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-18
+last-reviewed: 2026-12-23
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -170,6 +170,9 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   only; an item not assigned to a bot the phone shows is 404 `not_a_bot_question`; a question answered or changed
   meanwhile is the service's 409, shown on the sheet in a line. The event log records «answered <bot>'s question» on
   the bot's session. The sheet is a history entry: Back closes it.
+- **What it has to do (2026-12-23, 9d5a3314).** The row carries a second count, `todo`, and the same `questions` answer an
+  `upNext` list — the items' words, checklist, state and what they wait on, masked line by line. Read only, for the same
+  bots and devices as the questions.
 - **Only the bots the Mac sidebar shows.** A bot taken off the sidebar (`hiddenBots`), or every bot while «Show
   Bots» is off, is 404 `unknown_bot` to the questions and open routes and its items 404 to the answer route — the phone
   reaches what the Mac person can see in the Bots section, no more.

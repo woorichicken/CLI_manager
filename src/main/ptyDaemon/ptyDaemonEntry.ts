@@ -94,6 +94,7 @@ const MIRROR_LOW_WATER_BYTES = 1024 * 1024
 
 const dir = process.env.CLIMANAGER_PTY_DAEMON_DIR ?? ''
 const socketPath = process.env.CLIMANAGER_PTY_DAEMON_SOCKET ?? ''
+const appVersion = process.env.CLIMANAGER_PTY_DAEMON_APP_VERSION ?? ''
 const generation = randomBytes(8).toString('hex')
 
 function log(message: string): void {
@@ -1160,7 +1161,7 @@ async function main(): Promise<void> {
     // pid for this daemon (a recycled pid, another protocol's daemon).
     const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
     const writeIdentity = (): void => {
-        writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs, relisten: 'SIGUSR1' }) + '\n')
+        writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs, relisten: 'SIGUSR1', ...(appVersion ? { appVersion } : {}) }) + '\n')
         writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
     }
     writeIdentity()

@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import clsx from 'clsx'
-import { Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
 import { formatNoticeTime, noticeMacLabel, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
 
@@ -13,6 +13,9 @@ const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
 }
 
 const placeOf = (row: NoticeSessionView): string => (row.mac ? `${row.mac} · ${row.workspaceName}` : row.workspaceName)
+
+/** A longer list starts folded: the header already counts who got it and who read it. */
+const OPEN_SESSIONS_MAX = 5
 
 interface NoticeCardProps {
     notice: NoticeView
@@ -33,6 +36,9 @@ export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRem
     const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read' || s.state === 'left').length
     const readCount = notice.sessions.filter((s) => s.state === 'read').length
     const targets = notice.sessions.filter((s) => s.state !== 'skipped')
+    const [foldChosen, setFoldChosen] = useState<boolean | null>(null)
+    const listOpen = foldChosen ?? notice.sessions.length <= OPEN_SESSIONS_MAX
+    const waitingCount = notice.sessions.filter((s) => s.state === 'pending' || s.state === 'left').length
 
     const toggle = (id: string): void => {
         setReleaseTo((current) => {
@@ -146,7 +152,18 @@ export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRem
             )}
             {error && <p className="px-3 pt-2 text-xs text-red-300">{error}</p>}
 
-            <table className="mt-2 w-full table-fixed text-xs border-t border-white/5">
+            <button
+                type="button"
+                data-notice-sessions-toggle
+                aria-expanded={listOpen}
+                onClick={() => setFoldChosen(!listOpen)}
+                className="mt-2 w-full flex items-center gap-1 px-2 py-1.5 border-t border-white/5 text-left text-xs text-gray-400 hover:bg-white/5 hover:text-gray-200"
+            >
+                {listOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+                <span>Sessions ({notice.sessions.length})</span>
+                {!listOpen && waitingCount > 0 && <span className="text-amber-300">· {waitingCount} not delivered yet</span>}
+            </button>
+            {listOpen && <table className="w-full table-fixed text-xs border-t border-white/5">
                 <colgroup>
                     <col className="w-[38%]" />
                     <col className="w-[24%]" />
@@ -171,7 +188,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRem
                         </tr>
                     ))}
                 </tbody>
-            </table>
+            </table>}
         </article>
     )
 }

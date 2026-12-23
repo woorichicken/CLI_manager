@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CHAT_TURN_MAX, type ChatStars, type ConversationSnapshot, type ConversationTurn } from '../../../../shared/conversation'
-import { findStarredTurn, isSameConversation, starredTurns, wordsOf, type ConversationPlace, type StarredMessage } from '../../../../shared/stars'
+import { findStarredTurn, isSameConversation, starredTurns, wordsOf, type ConversationPlace, type StarredMessage, type StarTurnRef } from '../../../../shared/stars'
 
 const NO_STARS: readonly StarredMessage[] = []
 const NO_MARKS: ReadonlyMap<ConversationTurn, string> = new Map()
@@ -16,6 +16,9 @@ interface StarsOfChat {
     marks: ReadonlyMap<ConversationTurn, string>
     /** press the star of a turn of `shown` */
     press: (shownIndex: number) => void
+    /** the turn whose star was just made: it may take a note */
+    noting: ConversationTurn | null
+    note: (text: string | null) => void
 }
 
 export function useStars({ stars, sessionId, source, shown, onError }: {
@@ -35,20 +38,31 @@ export function useStars({ stars, sessionId, source, shown, onError }: {
         },
         [list, source]
     )
-    const latest = useRef({ marks, source, shown, onError })
-    latest.current = { marks, source, shown, onError }
+    // its place, not its turn: a turn is read again as another object
+    const [justStarred, setJustStarred] = useState<StarTurnRef | null>(null)
+    const noting = justStarred && source ? source.turns[justStarred.turnIndex - (source.totalTurns - source.turns.length)] ?? null : null
+    const notingId = noting ? marks.get(noting) : undefined
+    const latest = useRef({ marks, source, shown, onError, notingId })
+    latest.current = { marks, source, shown, onError, notingId }
     const press = useCallback((shownIndex: number): void => {
         const { marks: starred, source: read, shown: drawn } = latest.current
         const turn = drawn?.turns[shownIndex]
         if (!stars || !read?.conversationId || !turn) return
         const starId = starred.get(turn)
-        const asked = starId
-            ? stars.unstar(starId)
-            : stars.star(sessionId, { conversationId: read.conversationId, turnIndex: read.totalTurns - read.turns.length + read.turns.indexOf(turn), turnTs: turn.ts, role: turn.role, words: wordsOf(turn) })
+        const ref: StarTurnRef = { conversationId: read.conversationId, turnIndex: read.totalTurns - read.turns.length + read.turns.indexOf(turn), turnTs: turn.ts, role: turn.role, words: wordsOf(turn) }
+        setJustStarred(starId ? null : ref)
+        const asked = starId ? stars.unstar(starId) : stars.star(sessionId, ref)
         void asked.then((result) => { if (!result.ok) latest.current.onError(`The star was not saved — ${result.message}`) })
             .catch((error: unknown) => latest.current.onError(`The star was not saved — ${error instanceof Error ? error.message : String(error)}`))
     }, [stars, sessionId])
-    return { marks, press }
+    const note = useCallback((text: string | null): void => {
+        const starId = latest.current.notingId
+        setJustStarred(null)
+        if (!stars || !starId || !text) return
+        void stars.note(starId, text).then((result) => { if (!result.ok) latest.current.onError(`The note was not saved — ${result.message}`) })
+            .catch((error: unknown) => latest.current.onError(`The note was not saved — ${error instanceof Error ? error.message : String(error)}`))
+    }, [stars])
+    return { marks, press, noting: notingId ? noting : null, note }
 }
 
 /** Goes to the star this session was opened for: reads further back when it has to, and says so when it cannot. */

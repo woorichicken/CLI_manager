@@ -41,6 +41,7 @@ export interface SettingsEntry {
 
 const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'general', title: 'Appearance', keywords: 'theme light dark colour color' },
+    { category: 'general', title: 'Memo paper', keywords: 'memo memos note notes yellow dark colour color' },
     { category: 'general', title: 'Feedback Mode', keywords: 'feedback report widget bug' },
     { category: 'general', title: 'Show Intro and Setup', keywords: 'onboarding welcome intro film video setup wizard tutorial getting started' },
     { category: 'general', title: 'Status Command', keywords: 'status queues queue command monitor' },
@@ -69,6 +70,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Open new sessions in', keywords: 'default view new session open start terminal gui' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },
     { category: 'chat', title: 'Collapse work', keywords: 'collapse fold tools work' },
+    { category: 'chat', title: 'Show progress reports', keywords: 'progress interim report commentary codex between steps work narration' },
     { category: 'chat', title: 'Messages from other sessions', keywords: 'other session api control autocron dim hide from mine' },
     { category: 'chat', title: 'Keep my last message on top', keywords: 'pin last message top' },
     { category: 'chat', title: 'Open files in the app', keywords: 'file files preview open' },

@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import type { ChatAgent, ConversationTurn } from '../shared/conversation'
-import { findStarredTurn, isSameConversation, wordsOf, type ConversationPlace, type ReadTurns, type StarReach, type StarredMessage, type StarReopenResult, type StarResult, type StarTurnRef } from '../shared/stars'
+import { findStarredTurn, isSameConversation, STAR_NOTE_MAX, wordsOf, type ConversationPlace, type ReadTurns, type StarReach, type StarredMessage, type StarReopenResult, type StarResult, type StarTurnRef } from '../shared/stars'
 import { userTurnWords } from '../renderer/src/components/ChatView/chatLib'
 import { answerText, threadQuote } from '../renderer/src/components/ChatView/threadTurns'
 import { maskSecretLines } from './maskSecrets'
@@ -37,6 +37,12 @@ export interface StarredMessagesDeps {
 const failure = (error: unknown): { ok: false; message: string } => ({ ok: false, message: error instanceof Error ? error.message : String(error) })
 
 const masked = (text: string): string => maskSecretLines(text.split('\n'), { joinLines: false }).lines.join('\n')
+
+/** One line, masked before it is cut, as the kept words are. */
+function keptNote(note: string): string {
+    const line = masked(note.replace(/\s+/g, ' ').trim())
+    return line.length <= STAR_NOTE_MAX ? line : line.slice(0, STAR_NOTE_MAX).replace(/[\uD800-\uDBFF]$/, '')
+}
 
 function keptText(turn: ConversationTurn): string {
     const written = turn.role === 'user' ? userTurnWords(turn) : answerText(turn)
@@ -105,6 +111,12 @@ export class StarredMessages {
 
     unstar(id: string): StarResult {
         return this.change(() => this.deps.store.remove(id))
+    }
+
+    note(id: string, note: string): StarResult {
+        return this.change(() => {
+            if (!this.deps.store.setNote(id, keptNote(note))) throw new Error('That star is no longer here.')
+        })
     }
 
     restore(id: string): StarResult {

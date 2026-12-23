@@ -50,6 +50,7 @@ const visibleSession = (page: Page): Promise<string> => page.evaluate(() =>
         .join(',') || 'none')
 
 const sidebarBell = (page: Page) => page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]')
+const railBell = (page: Page) => page.locator('[data-testid="inbox-button"][data-inbox-placement="rail"]')
 const headerBell = (page: Page) => page.locator('[data-testid="inbox-button"][data-inbox-placement="header"]')
 const popover = (page: Page) => page.getByTestId('inbox-popover')
 const dot = (page: Page, sessionId: string) => page.locator(`[data-inbox-dot="${sessionId}"]`)
@@ -322,14 +323,20 @@ test.describe('T52 inbox', () => {
         const mcpRefused = await mcp('tools/call', { name: 'inbox_notify', arguments: { text: 'no session' } })
         expect(mcpRefused.isError).toBe(true)
 
-        // --- Sidebar closed: the bell moves to the main header --------------
+        // --- Sidebar closed: the bell moves to the rail, in a narrow window to the main header ---
         await page.locator('button[title^="Close Sidebar"]').click()
         await expect(sidebarBell(page)).toHaveCount(0)
-        await expect(headerBell(page)).toHaveAttribute('data-unread', '1')
-        if (shots) await page.screenshot({ path: path.join(shots, 'header-bell-1280.png') })
+        await expect(railBell(page)).toHaveAttribute('data-unread', '1')
+        if (shots) await page.screenshot({ path: path.join(shots, 'rail-bell-1280.png') })
+        await railBell(page).click()
+        await expect(popover(page)).toBeVisible()
+        await page.keyboard.press('Escape')
+        await resizeMainWindow(app, 600, 800)
+        await expect(railBell(page)).toHaveCount(0)
         await headerBell(page).click()
         await expect(popover(page)).toBeVisible()
         await page.keyboard.press('Escape')
+        await resizeMainWindow(app, 1280, 800)
 
         if (shots) {
             await resizeMainWindow(app, 390, 800)

@@ -83,6 +83,7 @@ const menu = (options: PromptOption[], extra: Partial<PromptMenu> = {}): PromptM
     options,
     multi: false,
     answerable: true,
+    dialog: 'dialog-1',
     signature: 'sig-1',
     ...extra
 })
