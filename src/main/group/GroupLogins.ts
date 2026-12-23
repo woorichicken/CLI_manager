@@ -1,7 +1,7 @@
 import path from 'path'
 import { spawn } from 'child_process'
 import os from 'os'
-import { appLogin, groupAlias, GROUP_HOSTS_MAX, isGroupHost, liveRows, type GroupCard, type GroupData, type GroupProblem, type GroupTold } from '../../shared/macGroup'
+import { appLogin, groupAlias, GROUP_HOSTS_MAX, GROUP_VERSION_MAX, isGroupHost, liveRows, type GroupCard, type GroupData, type GroupProblem, type GroupTold } from '../../shared/macGroup'
 import type { RemoteHost, RemoteHostInput } from '../../shared/remoteHosts'
 import { KeysFileError, setOurLines } from './authorizedKeys'
 import fs from 'fs'
@@ -67,7 +67,7 @@ export class GroupLogins {
         let card: GroupCard | null = null
         if (group && letsIn.length + signsIn.length > 0) {
             const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)
-            if (own && !sameCard(group.cards?.[me], own)) card = { ...own, rev: (group.cards?.[me]?.rev ?? 0) + 1 }
+            if (own && !sameCard(group.cards?.[me], own)) card = { ...own, rev: ((group.cards?.[me]?.rev ?? 0) % GROUP_VERSION_MAX) + 1 }
             if (letsIn.length) this.deps.letSessionsIn()
         }
         this.letIn(group, letsIn, problems)
@@ -94,7 +94,7 @@ export class GroupLogins {
         return { user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? kept?.port ?? reach.port, hosts, hostKey, key }
     }
 
-    /** The gate first: a line without it would let nobody in, and one more member at the gate lets nobody in without a line. */
+    /** The gate first: a line without it lets nobody in, and a Mac off its list is out also when the person's file cannot be written now. */
     private letIn(group: GroupData | null, macIds: string[], problems: GroupProblem[]): void {
         // a group that made no login here never looks at the person's file
         if (!macIds.length && !fs.existsSync(gatePath(this.dir))) return
@@ -103,10 +103,9 @@ export class GroupLogins {
             const line = key ? gateLine(group!.id, id, key, this.dir) : null
             return line ? [line] : []
         })
+        writeGate(macIds, this.dir)
         try {
-            if (macIds.length) writeGate(macIds, this.dir)
             setOurLines(this.keysFile, lines)
-            if (!macIds.length) writeGate([], this.dir)
         } catch (error) {
             console.warn(`[group] ~/.ssh/authorized_keys was left as it is: ${error instanceof KeysFileError ? error.message : error}`)
             problems.push('keys_file')

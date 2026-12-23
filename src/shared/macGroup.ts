@@ -9,7 +9,7 @@ export const GROUP_MACS_MAX = 10
 export const GROUP_ROWS_MAX = 40
 export const GROUP_VERSION_MAX = 1_000_000
 
-export const GROUP_MAC_ID = /^[A-Za-z0-9-]{1,64}$/
+export const GROUP_MAC_ID = /^[A-Za-z0-9-]{8,64}$/
 export const GROUP_ID = /^[A-Za-z0-9-]{8,64}$/
 const NAME_MAX = 64
 
@@ -163,6 +163,16 @@ export function mergeCards(rows: readonly GroupRow[], ...from: Array<Record<stri
     return Object.keys(cards).length ? cards : undefined
 }
 
+/**
+ * What another Mac says of the cards. Only a Mac itself changes its own: from anyone else the first word counts, which is
+ * how a new member learns of the others — a member could otherwise put its own key in another's place and keep it there.
+ */
+export function heardCards(mine: Record<string, GroupCard> | undefined, theirs: Record<string, GroupCard> | undefined, from: string, me: string): Record<string, GroupCard> {
+    const cards = { ...mine }
+    for (const [id, card] of Object.entries(theirs ?? {})) if (!cards[id] || (id !== me && (id === from || (cards[id].rev === 0 && card.rev > 0)))) cards[id] = card
+    return cards
+}
+
 export function groupOf(id: string, rows: GroupRow[], ...cards: Array<Record<string, GroupCard> | undefined>): GroupData {
     const merged = mergeCards(rows, ...cards)
     return { id, rows, ...(merged ? { cards: merged } : {}) }
@@ -193,7 +203,7 @@ export const groupAlias = (macId: string): string => `${GROUP_ALIAS_PREFIX}${mac
 /** The member an entry's ssh target names, or null: an entry of the person's own. */
 export function aliasMac(target: string): string | null {
     const id = target.startsWith(GROUP_ALIAS_PREFIX) ? target.slice(GROUP_ALIAS_PREFIX.length) : ''
-    return GROUP_MAC_ID.test(id) && id.length >= 8 ? id : null
+    return GROUP_MAC_ID.test(id) ? id : null
 }
 
 function readReach(value: unknown): GroupReach | null {

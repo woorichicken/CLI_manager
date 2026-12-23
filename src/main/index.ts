@@ -27,12 +27,12 @@ import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
-import { groupDir } from './group/groupFiles'
+import { groupDir, writePrivate } from './group/groupFiles'
 import { GroupLogins } from './group/GroupLogins'
-import { GROUP_INFO_PATH, MacGroup, type GroupDirectMac } from './group/MacGroup'
+import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
 import { aliasMac, type GroupTold } from '../shared/macGroup'
-import { tellOverSsh } from './group/tellOverSsh'
+import { askOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
@@ -1403,11 +1403,10 @@ const macGroup: MacGroup = new MacGroup({
     apiOn: () => controlApiServer.state().running,
     machine: machineMark,
     macs: () => groupMacs(),
-    ask: async (host) => {
-        const answer = await remoteControlApi.forward(host.target, host.name, { method: 'GET', path: GROUP_INFO_PATH, client: OWNER_CALLS_CLIENT })
-        if (answer.status !== 200) throw new Error(remoteAnswerError(answer.body, answer.status).message)
-        return JSON.parse(answer.body.toString('utf-8'))
-    },
+    ask: (host) => askOverSsh(host.target, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    // a test writes only into a home of its own
+    say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
+    closeDoor: (destination) => addMac.closeConnection(destination),
     tell: (host, told) => tellOverSsh(host.target, told, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
     onRange: () => {
         hostCatalog.rangeChanged()
@@ -1437,8 +1436,9 @@ const addMac = new AddMac({
     knownHosts: path.join(os.homedir(), '.ssh', 'known_hosts'),
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     spawnPty: (file, args, size) => (require('node-pty') as typeof import('node-pty')).spawn(file, args, { name: 'xterm-256color', ...size, cwd: os.homedir(), env: process.env as Record<string, string> }),
-    ask: async (destination, label, apiPath) => {
-        const answer = await remoteControlApi.forward(destination, label, { method: 'GET', path: apiPath, client: OWNER_CALLS_CLIENT })
+    ask: (destination) => askOverSsh(destination, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    health: async (destination, label) => {
+        const answer = await remoteControlApi.forward(destination, label, { method: 'GET', path: '/v1/health', client: OWNER_CALLS_CLIENT })
         if (answer.status === 200) return JSON.parse(answer.body.toString('utf-8'))
         const { code, message } = remoteAnswerError(answer.body, answer.status)
         throw new RemoteApiError(answer.status, code, message)
@@ -1458,7 +1458,7 @@ const addMac = new AddMac({
 })
 /** Where another Mac of the person's says who is in the group: written over ssh, never sent to the Control API. */
 const toldFolder = new ToldFolder(
-    path.join(process.env.CLIMANAGER_HOME ?? path.join(os.homedir(), '.climanager'), 'group', 'told'),
+    path.join(groupDir(), 'told'),
     (told) => macGroup.take(told),
     process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 )
@@ -6368,6 +6368,8 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    addMac.cancel()
+    macGroup.closeDoors()
     approvalAlerts.stop()
     noticeDelivery?.stop()
     foreignSessions.stop()
