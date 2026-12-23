@@ -324,8 +324,15 @@ export class MacGroup {
         const rest = (made: (other: string) => { from: string; to: string }): string[] => liveRows(group).map((entry) => entry.id)
             .filter((other) => other !== macId && !appLogin(group, made(other).from, made(other).to) && !missing.some((login) => login.from === made(other).from && login.to === made(other).to))
         const hasLogin = { to: rest((to) => ({ from: macId, to })), from: rest((from) => ({ from, to: macId })), ...(row.hasLogin?.own ? { own: row.hasLogin.own } : {}) }
-        const next = { ...row, version: Math.min(row.version + 1, GROUP_VERSION_MAX), at: this.now(), by: this.deps.me().id, hasLogin }
-        this.setGroup(groupOf(group.id, mergeRows(group.rows, [next]), group.cards), this.deps.me().id)
+        const changed = (entry: GroupRow, login: GroupRow['hasLogin']): GroupRow => ({ ...entry, version: Math.min(entry.version + 1, GROUP_VERSION_MAX), at: this.now(), by: this.deps.me().id, hasLogin: login })
+        // the other one's row may still name the direction as one of its own
+        const others = liveRows(group).flatMap((entry) => {
+            const login = entry.id !== macId ? entry.hasLogin : undefined
+            if (!login) return []
+            const [to, from] = [login.to.filter((id) => !missing.some((gap) => gap.from === entry.id && gap.to === id)), login.from.filter((id) => !missing.some((gap) => gap.to === entry.id && gap.from === id))]
+            return to.length + from.length < login.to.length + login.from.length ? [changed(entry, { ...login, to, from })] : []
+        })
+        this.setGroup(groupOf(group.id, mergeRows(group.rows, [changed(row, hasLogin), ...others]), group.cards), this.deps.me().id)
         void this.look()
         return { ok: true }
     }
@@ -480,7 +487,7 @@ export class MacGroup {
         const { logins } = this.deps
         for (let i = 0; i < lost.length; i += FIND_AT_ONCE) {
             const found = await Promise.all(lost.slice(i, i + FIND_AT_ONCE).map((row) => logins.find(group, row.id)))
-            if (found.includes(true)) this.deps.onChange()
+            if (found.includes(true)) await this.applyLogins()
         }
     }
 
@@ -634,7 +641,7 @@ export class MacGroup {
                 setting: others.some((other) => (appLogin(group, row.id, other.id) && !reaches(row.id, other.id)) || (appLogin(group, other.id, row.id) && !reaches(other.id, row.id))),
                 signIn: this.kept.doors[row.id]?.address ?? null,
                 problems: this.kept.seen[row.id]?.info.mac.problems ?? [],
-                sameNetwork: appLogin(group, me.id, row.id) && !!group.cards?.[row.id] && !group.cards[row.id].hosts.some((host) => host.endsWith('.ts.net'))
+                sameNetwork: appLogin(group, me.id, row.id) && !!group.cards?.[row.id]?.hostKey && !group.cards[row.id].hosts.some((host) => host.endsWith('.ts.net'))
             }
         })
     }

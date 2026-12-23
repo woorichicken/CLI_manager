@@ -46,7 +46,7 @@ declare global {
             removeRemoteHost: (id: string) => Promise<boolean>
             getMacGroup: () => Promise<import('../shared/macGroup').MacGroupView>
             confirmMacGroup: (macIds: string[]) => Promise<{ ok: true } | { ok: false; message: string }>
-            startAddMac: (address: string) => Promise<import('../shared/macGroup').GroupAddStep>
+            startAddMac: (address: string, newKey?: boolean) => Promise<import('../shared/macGroup').GroupAddStep>
             signInToMac: (cols: number, rows: number) => Promise<boolean>
             typeToMac: (data: string) => void
             lookAtMac: () => Promise<import('../shared/macGroup').GroupAddStep>

@@ -66,6 +66,20 @@ function readWhole(file: string): Whole {
     }
 }
 
+/** The copy has the ACL of the file, which may forbid even removing it: it must not stay behind in the person's folder. */
+function removeCopy(folder: string): void {
+    try {
+        fs.rmSync(folder, { recursive: true, force: true })
+    } catch {
+        try {
+            execFileSync('/bin/chmod', ['-R', '-N', folder], { stdio: 'ignore', timeout: 10_000 })
+            fs.rmSync(folder, { recursive: true, force: true })
+        } catch (error) {
+            console.warn('[group] a copy of ~/.ssh/authorized_keys could not be removed:', error)
+        }
+    }
+}
+
 const same = (a: Whole, b: Whole): boolean => a.stat?.ino === b.stat?.ino && a.stat?.mtimeMs === b.stat?.mtimeMs && a.bytes.equals(b.bytes)
 
 /**
@@ -116,7 +130,7 @@ export function setOurLines(file: string, lines: readonly string[]): boolean {
             if (error instanceof KeysFileError) throw error
             throw new KeysFileError(`it cannot be written (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
         } finally {
-            if (temp) fs.rmSync(temp, { recursive: true, force: true })
+            if (temp) removeCopy(temp)
         }
         if (tries >= TRIES) throw new KeysFileError('it keeps changing')
     }

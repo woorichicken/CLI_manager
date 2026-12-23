@@ -154,8 +154,8 @@ export class GroupLogins {
         for (const host of card.hosts) {
             if (!(await this.answers(groupAlias(macId), host))) continue
             if ((this.chosen[macId] ?? card.hosts[0]) === host) return false
+            // written by the next `apply`: the group may have changed while this was tried
             this.chosen = { ...this.chosen, [macId]: host }
-            writeSshConfig(group, this.deps.me(), this.chosen, this.dir)
             return true
         }
         return false
