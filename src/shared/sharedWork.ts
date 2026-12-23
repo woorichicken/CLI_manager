@@ -7,7 +7,7 @@
 export const SHARED_KINDS = ['cron', 'checklist', 'checklist-item', 'loop', 'inbox'] as const
 export type SharedKind = (typeof SHARED_KINDS)[number]
 
-/** One Mac shares at most this many items, so ten Macs fit one exchange (16 MB). */
+/** One Mac shares at most this many items, and one exchange carries at most as many: under 10 MB when every text is full. */
 export const SHARED_ITEMS_MAX = 2_000
 export const SHARED_NAME_MAX = 200
 export const SHARED_TEXT_MAX = 300
@@ -102,7 +102,7 @@ export type SharedRecord =
     | (SharedItem & { owner: string; version: number })
     | { owner: string; kind: SharedKind; id: string; version: number; deleted: true; at: number }
 
-/** Masks one text (several lines allowed). */
+/** Masks one text (one line). Its cost grows with the square of the length: only a cut text is given to it. */
 export type MaskText = (text: string) => string
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -118,12 +118,21 @@ export function readSharedKinds(value: unknown): SharedKind[] {
     return Array.isArray(value) ? SHARED_KINDS.filter((kind) => value.includes(kind)) : []
 }
 
-/** Reads the fields of one item, noting when a text was cut or masked. */
+/** What is read of a text before it is masked: its owner reads on, so a secret at the cut is seen whole. */
+export type ReadAhead = 1 | 4
+
+/** Reads the fields of one item, noting when a text here is not the whole one. */
 class Fields {
     cut: boolean
 
-    constructor(private readonly raw: Record<string, unknown>, private readonly mask: MaskText) {
+    constructor(private readonly raw: Record<string, unknown>, private readonly mask: MaskText, private readonly ahead: ReadAhead) {
         this.cut = raw.cut === true
+    }
+
+    /** A part's own fields; what is cut in it counts for the whole item. */
+    inside(key: string): Fields | null {
+        const value = this.raw[key]
+        return value && typeof value === 'object' && !Array.isArray(value) ? new Fields(value as Record<string, unknown>, this.mask, this.ahead) : null
     }
 
     text(key: string, max: number = SHARED_TEXT_MAX): string | null {
@@ -132,10 +141,15 @@ class Fields {
 
     clean(value: unknown, max: number): string | null {
         if (typeof value !== 'string') return null
-        const masked = this.mask(value)
-        const flat = masked.replace(/[\u0000-\u0020\u007f]+/g, ' ').trim()
-        if (masked !== value || flat.length > max) this.cut = true
-        return flat ? flat.slice(0, max) : null
+        const read = value.slice(0, max * this.ahead)
+        // one line before masking: a secret on the line after its name reads as one then
+        const flat = read.replace(/[\u0000-\u0020\u007f]+/g, ' ').trim()
+        // the last word may go on past what was read: half a secret does not look like one
+        const lastWord = flat.lastIndexOf(' ')
+        const whole = read.length < value.length && lastWord >= max ? flat.slice(0, lastWord) : flat
+        const text = this.mask(whole).slice(0, max).trimEnd()
+        if (text !== value.trim()) this.cut = true
+        return text || null
     }
 
     id(key: string): string | null {
@@ -156,9 +170,9 @@ class Fields {
         return this.raw[key] === true
     }
 
-    part(key: string): Record<string, unknown> | null {
+    list(key: string): unknown[] {
         const value = this.raw[key]
-        return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+        return Array.isArray(value) ? value : []
     }
 
     url(key: string): string | null {
@@ -172,17 +186,17 @@ class Fields {
 
 type Body<K extends SharedKind> = Omit<Extract<SharedItem, { kind: K }>, 'kind' | 'id' | 'rev' | 'cut'>
 
-const READERS: { [K in SharedKind]: (f: Fields, mask: MaskText) => Body<K> | null } = {
-    cron: (f, mask) => {
+const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
+    cron: (f) => {
         const name = f.text('name', SHARED_NAME_MAX)
         const schedule = f.text('schedule', SHARED_NAME_MAX)
         if (!name || !schedule) return null
-        const last = f.part('lastRun')
-        const run = last ? new Fields(last, mask) : null
+        const run = f.inside('lastRun')
         const at = run?.time('at') ?? null
         const lastRun = run && at !== null
             ? { at, status: run.text('status', SHORT_MAX) ?? '', trigger: run.text('trigger', SHORT_MAX) ?? '', note: run.text('note'), sessionId: run.id('sessionId') }
             : null
+        if (run?.cut) f.cut = true
         return {
             name,
             enabled: f.on('enabled'),
@@ -210,27 +224,24 @@ const READERS: { [K in SharedKind]: (f: Fields, mask: MaskText) => Body<K> | nul
             createdBy: f.text('createdBy', SHORT_MAX) ?? ''
         }
     },
-    'checklist-item': (f, mask) => {
+    'checklist-item': (f) => {
         const checklistId = f.id('checklistId')
         const text = f.text('text', SHARED_NAME_MAX)
         if (!checklistId || !text || !f.count('n')) return null
-        const rawAssignee = f.part('assignee')
-        const who = rawAssignee ? new Fields(rawAssignee, mask) : null
+        const who = f.inside('assignee')
         const whoId = who?.id('id') ?? null
-        const rawAsk = f.part('ask')
-        const asked = rawAsk ? new Fields(rawAsk, mask) : null
+        const asked = f.inside('ask')
         const question = asked?.text('text') ?? null
-        const replies = Array.isArray(rawAsk?.replies) ? rawAsk.replies.slice(0, REPLIES_MAX) : []
         const item: Body<'checklist-item'> = {
             checklistId,
             n: f.count('n'),
             text,
             status: f.text('status', SHORT_MAX) ?? 'planned',
             doneAt: f.time('doneAt'),
-            assignee: rawAssignee && who && whoId ? { kind: rawAssignee.kind === 'bot' ? 'bot' : 'session', id: whoId, name: who.text('name', SHARED_NAME_MAX) } : null,
+            assignee: who && whoId ? { kind: who.text('kind', SHORT_MAX) === 'bot' ? 'bot' : 'session', id: whoId, name: who.text('name', SHARED_NAME_MAX) } : null,
             wait: f.text('wait'),
             ask: asked && question
-                ? { id: asked.id('id'), text: question, replies: replies.map((reply) => asked.clean(reply, REPLY_MAX)).filter((reply): reply is string => !!reply), at: asked.count('at') }
+                ? { id: asked.id('id'), text: question, replies: asked.list('replies').slice(0, REPLIES_MAX).map((reply) => asked.clean(reply, REPLY_MAX)).filter((reply): reply is string => !!reply), at: asked.count('at') }
                 : null,
             answer: f.text('answer')
         }
@@ -252,11 +263,11 @@ const READERS: { [K in SharedKind]: (f: Fields, mask: MaskText) => Body<K> | nul
 }
 
 /** One item, read field by field — or null when it does not read (it is left out, not guessed). */
-export function readSharedItem(value: unknown, mask: MaskText = (text) => text): SharedItem | null {
+export function readSharedItem(value: unknown, mask: MaskText = (text) => text, ahead: ReadAhead = 1): SharedItem | null {
     if (!value || typeof value !== 'object') return null
     const raw = value as Record<string, unknown>
     if (!isSharedKind(raw.kind) || typeof raw.id !== 'string' || !ID.test(raw.id) || typeof raw.rev !== 'string' || !REV.test(raw.rev)) return null
-    const fields = new Fields(raw, mask)
-    const body = READERS[raw.kind](fields, mask)
+    const fields = new Fields(raw, mask, ahead)
+    const body = READERS[raw.kind](fields)
     return body ? ({ kind: raw.kind, id: raw.id, rev: raw.rev, ...body, ...(fields.cut ? { cut: true } : {}) } as SharedItem) : null
 }

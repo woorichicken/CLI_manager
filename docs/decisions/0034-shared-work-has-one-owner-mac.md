@@ -40,6 +40,8 @@ checklist a lead made on one Mac is not in another's header.
    a Mac reads an owner it reaches from that owner alone, and asks the others only for owners it does not reach, naming
    the version it holds each up to (`src/main/sharedItemStore.ts`). The first build passed them on like session rows;
    measured at ten Macs that was 70 MB at the start and 1.6 MB a busy round.
+   A batch says from which version it starts: one that starts after what the receiver holds is left, else what lies
+   between would be missed for good. A Mac writes its own items to disk before it tells anyone.
 4. **Copies are for showing.** Every text is cut and masked by the owner and again by the receiver. Run history, a
    job's whole prompt and an item's long texts are not in a copy: the detail reads them from the owner when opened, and
    so does a form before it edits a text — a masked text must never be written back over the original.
@@ -51,7 +53,7 @@ checklist a lead made on one Mac is not in another's header.
    |---|---|
    | The owner took it | the owner's row, read back at once |
    | The owner refused it | its words; a 409 on `rev` also reads the row again |
-   | It was not sent (the Mac is off, its API is off, ssh did not connect) | «<Mac> can't be reached — nothing was changed» |
+   | It was not sent (the Mac is off, its API is off, ssh did not connect, its app is from before this decision and would not look at `rev`) | «<Mac> can't be reached — nothing was changed» |
    | Sent, and the answer was lost | «It may or may not have been changed on <Mac>», and the row is read again. **Never sent a second time** |
 
    A Mac known only through another Mac is read only: there is no way to ask it.

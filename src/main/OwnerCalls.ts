@@ -29,8 +29,8 @@ export type OwnerCallResult =
       }
 
 export interface OwnerCallsDeps {
-    /** The Remote hosts entry that reaches this Mac, and whether it answered on the last look; null when none does. */
-    hostOf(macId: string): { host: HostSessionsHost; reachable: boolean } | null
+    /** The Remote hosts entry that reaches this Mac, whether it answered on the last look, and whether its app is too old to be asked; null when none does. */
+    hostOf(macId: string): { host: HostSessionsHost; reachable: boolean; older: boolean } | null
     nameOf(macId: string): string | undefined
     /** This Mac's Control API is on. Off, no other Mac is reached (decision 0005). */
     apiOn(): boolean
@@ -68,6 +68,9 @@ export class OwnerCalls {
         const target = this.deps.hostOf(macId)
         if (!target) return unreachable(`${name} is not in Settings › Remote hosts here, so it can only be looked at. Nothing was changed.`)
         if (!target.reachable) return unreachable(`${name} can't be reached — nothing was changed.`)
+
+        // an app from before 0034 would take the edit without looking at `rev`
+        if (target.older) return unreachable(`${name} runs an older CLI Manager — update it to change this from here. Nothing was changed.`)
 
         const { host } = target
         let answer: { status: number; body: Buffer }

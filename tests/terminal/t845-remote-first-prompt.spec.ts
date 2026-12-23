@@ -90,6 +90,7 @@ for (const agent of ['claude', 'codex', 'opencode'] as const) {
             const again = Date.now()
             const id = (await open('then input')).json.session.id as string
             const send = () => api('POST', `/v1/sessions/${id}/input`, { text: 'quick words' })
+            expect((await api('GET', `/v1/sessions/${id}`)).json.state, 'waiting for its agent is not idle').toBe('starting')
             expect(await send(), 'before the agent is up').toMatchObject({ status: 409, json: { error: { code: 'agent_starting', written: false } } })
             await expect.poll(async () => (await send()).status, { timeout: SOON_MS, intervals: [200] }).toBe(200)
             expect(Date.now() - again).toBeLessThan(SOON_MS)

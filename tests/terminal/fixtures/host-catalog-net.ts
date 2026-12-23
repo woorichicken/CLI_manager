@@ -133,7 +133,7 @@ export class CatalogNet {
         } else {
             mac.catalog = new (mac.source ?? HostCatalog)({
                 ...common,
-                call: async (host, request) => this.call(mac, host, request),
+                call: async (host, request) => this.exchange(mac, host, request),
                 ownRows: () => mac.rows,
                 ownItems: () => (mac.before34 ? [] : mac.items),
                 macName: () => name,
@@ -176,7 +176,8 @@ export class CatalogNet {
     /** What the last exchanges carried, newest last. */
     readonly wire: Array<{ from: string; to: string; asked: Record<string, any>; answered: Record<string, any> }> = []
 
-    private async call(from: SimMac, host: HostSessionsHost, request: HostCatalogRequest): Promise<{ status: number; body: Buffer }> {
+    /** One call between two Macs; a test puts its own in its place to hang or cut one. */
+    async exchange(from: SimMac, host: HostSessionsHost, request: HostCatalogRequest): Promise<{ status: number; body: Buffer }> {
         this.stats.requests += 1
         const mac = this.target(host)
         if (request.method === 'GET') {

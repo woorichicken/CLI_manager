@@ -76,7 +76,7 @@ test.describe('T881 an edit is asked of the owner, once', () => {
     })
 
     const owners = (more: Partial<OwnerCallsDeps> = {}): OwnerCalls => new OwnerCalls({
-        hostOf: () => ({ host: HOST, reachable: true }),
+        hostOf: () => ({ host: HOST, reachable: true, older: false }),
         nameOf: () => 'Mini',
         apiOn: () => true,
         call: async (host, request) => {
@@ -155,7 +155,7 @@ test.describe('T881 an edit is asked of the owner, once', () => {
     })
 
     test('off, not listed here, or this Mac\'s API off: not sent, and says nothing was changed', async () => {
-        for (const more of [{ hostOf: () => ({ host: HOST, reachable: false }) }, { hostOf: () => null }, { apiOn: () => false }]) {
+        for (const more of [{ hostOf: () => ({ host: HOST, reachable: false, older: false }) }, { hostOf: () => ({ host: HOST, reachable: true, older: true }) }, { hostOf: () => null }, { apiOn: () => false }]) {
             expect(await owners(more).ask('mac-mini', { method: 'POST', path: '/v1/crons/x/pause' })).toMatchObject({ ok: false, why: 'unreachable', message: expect.stringMatching(/nothing was changed/i) })
         }
         expect(calls).toBe(0)
@@ -204,14 +204,18 @@ test.describe('T881 an edit is asked of the owner, once', () => {
             'ssh: connect to host mini port 22: Operation timed out',
             'ssh: Could not resolve hostname mini: nodename nor servname provided, or not known',
             'someone@mini: Permission denied (publickey).',
+            'Load key "/x/id_old": Permission denied\nsomeone@mini: Permission denied (publickey).',
             'Connection to mini closed by remote host.',
+            // said on the way in, before another key was taken
+            'Load key "/x/id_old": Permission denied',
+            'Load key "/x/id_old": Permission denied\nConnection to mini closed by remote host.',
             'hang'
         ]) {
             fs.writeFileSync(words, `${said}\n`)
             if (said === 'hang') options.timeoutMs = 700
             const error = await call().then(() => null, (e: RemoteApiError) => e)
-            reached[said.split(' ').slice(0, 4).join(' ')] = error!.mayHaveReached
+            reached[said] = error!.mayHaveReached
         }
-        expect(reached).toEqual({ 'ssh: connect to host': false, 'ssh: Could not resolve': false, 'someone@mini: Permission denied (publickey).': false, 'Connection to mini closed': true, hang: true })
+        expect(Object.values(reached)).toEqual([false, false, false, false, true, true, true, true])
     })
 })

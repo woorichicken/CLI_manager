@@ -23,8 +23,12 @@ const REMOTE_PORT_PATTERN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/
 const REMOTE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
 /** ssh's words when the host has no listener on the forwarded port (`-W` implies ExitOnForwardFailure). */
 const FORWARD_REFUSED = /open failed|stdio forwarding failed/i
-/** ssh's words when it never got a session on the host (OpenSSH 9/10): nothing was sent. Any other end may have come after. */
-const NEVER_CONNECTED = /connect to host .* port|could not resolve hostname|permission denied|host key verification failed|banner exchange|kex_exchange_identification|no route to host/i
+/**
+ * The last thing ssh says when it never got a session on the host (OpenSSH 9/10): nothing was sent. Earlier lines do not
+ * tell — «Load key …: Permission denied» comes before a connection made with another key — and any other end may have
+ * come after the request went out.
+ */
+const NEVER_CONNECTED = /^(ssh: (connect to host .* port|Could not resolve hostname) .*|\S+@\S+: Permission denied \(.*\)\.?|Host key verification failed\.|kex_exchange_identification: .*|Connection timed out during banner exchange.*)$/
 const CLIENT_NAME_MAX = 40
 const CLIENT_MAC_MAX = 24
 /** How long ssh's process group has after SIGTERM before SIGKILL. */
@@ -332,7 +336,7 @@ export class RemoteControlApi {
     private sshFailure(label: string, stderr: string, code: number | null, sending = false): RemoteApiError {
         const last = lastStderrLine(stderr)
         const why = last ? maskSshLine(last) : code === 255 ? 'ssh could not connect.' : `ssh ended (exit ${code ?? 'signal'}).`
-        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && !NEVER_CONNECTED.test(stderr))
+        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && !NEVER_CONNECTED.test(stderr.trim().split(/\r?\n/).at(-1)?.trim() ?? ''))
     }
 
     private send(destination: string, label: string, credentials: Credentials, request: RemoteApiRequest, deadline: number): Promise<SendOutcome> {

@@ -72,7 +72,7 @@ const wiring = ts.transpile([
     lines('terminalManager.onRemoteConnection =', "// This Mac's own daemon"),
     lines("terminalManager.events.on('output', (id: string, data: string) => remoteSessions", '// A remote terminal the daemon kept'),
     lines("ipcMain.handle('get-remote-launch-command'", '    ipcMain.handle('),
-    'return { remoteTranscripts, remoteRefusal }'
+    `return { remoteTranscripts, remoteRefusal, remoteStarts, ${lines('awaitsRemoteAgent: (', '\n')} }`
 ].join('\n'), { target: ts.ScriptTarget.ES2022 })
 
 type Front = 'shell' | 'busy' | 'silent'
@@ -183,7 +183,11 @@ function app(kind: Kind, own?: string) {
         workspaces: [{ id: 'w', name: 'w', path: os.tmpdir(), sessions: [{ id: SESSION, name: 'work', type: 'regular', cwd: os.tmpdir(), ...(remote ? { remote } : {}) }] }]
     }
     const store = { get: (key: string) => structuredClone(data[key]), set: (key: string, value: unknown) => { data[key] = structuredClone(value) } }
-    const sessionById = (id: string): TerminalSession | undefined => (data.workspaces as Workspace[])[0].sessions.find((s) => s.id === id)
+    let lookups = 0
+    const sessionById = (id: string): TerminalSession | undefined => {
+        lookups++
+        return (data.workspaces as Workspace[])[0].sessions.find((s) => s.id === id)
+    }
     class Transcripts extends RemoteTranscripts {}
     Object.assign(Transcripts.prototype, { run: (_host: string, script: string) => mac.answer(script) })
     const cliSessionTracker = new CLISessionTracker()
@@ -198,12 +202,14 @@ function app(kind: Kind, own?: string) {
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
     }
-    const { remoteTranscripts, remoteRefusal } = new Function(...Object.keys(scope), wiring)(...Object.values(scope)) as {
+    const { remoteTranscripts, remoteRefusal, remoteStarts, awaitsRemoteAgent } = new Function(...Object.keys(scope), wiring)(...Object.values(scope)) as {
         remoteTranscripts: RemoteTranscripts
         remoteRefusal: (id: string) => string | null
+        remoteStarts: Map<string, remoteResume.RemoteStart>
+        awaitsRemoteAgent: (id: string) => boolean
     }
     const service = new ControlApiService({
-        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, broadcast() {}, remoteInputRefusal: remoteRefusal
+        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, broadcast() {}, remoteInputRefusal: remoteRefusal, awaitsRemoteAgent
     } as unknown as ControlApiDeps)
     let now = Date.now()
     const cronStore = new CronStore(store as never)
@@ -230,6 +236,23 @@ function app(kind: Kind, own?: string) {
     const job = (mode: 'attach' | 'bot') => ({ name: `job ${++jobs}`, schedule: '* * * * *', mode, prompt: 'go on', ...(mode === 'attach' ? { loopProjectId: 'loop' } : { bot: 'keeper' }) })
     return {
         mac, tm, client, service, remoteTranscripts, refusal: remoteRefusal,
+        state: () => service.getSession(SESSION).state,
+        sessions: () => (data.workspaces as Workspace[])[0].sessions,
+        shell: () => remoteStarts.get(SESSION)!.shell!,
+        /** Session rows read from the stored settings while `look` runs. */
+        lookupsIn: (look: () => unknown) => {
+            const before = lookups
+            look()
+            return lookups - before
+        },
+        /** This client stops following the pty without its exit code (T548), and finds the same shell still running there. */
+        loseTrack: async () => {
+            const lost = tm.terminals.get(SESSION)
+            lost.emitExit({ exitCode: -1 })
+            await expect.poll(() => tm.terminals.get(SESSION) ?? lost, { intervals: [1] }).not.toBe(lost)
+            const found = tm.terminals.get(SESSION)
+            expect([found.gen, found.pid]).toEqual([lost.gen, lost.pid])
+        },
         /** The view opens the session: a new shell, or the one that runs there. The app's own start then asks for the command. */
         open: () => tm.attachView(SESSION, os.tmpdir(), 80, 24),
         /** What the view does half a second after it opened the shell. */
@@ -665,3 +688,64 @@ test('T844 a shell that already ran there, one that is another Mac\'s, and one o
         expect(a.typed(), kind).toEqual(['hello', 'again'])
     }
 })
+
+test('T865 the same shell found again still waits for its agent, until the person types', async () => {
+    const a = app('codex')
+    await a.open()
+    await a.viewStarts()
+    const mark = a.tm.inputMark(SESSION)
+    await a.loseTrack()
+    expect.soft(a.tm.inputMark(SESSION), 'what was typed into it still counts').toBe(mark)
+    expect.soft(a.state()).toBe('starting')
+    expect.soft(await a.api(text('hello'))).toMatchObject(refused)
+    a.person('x')
+    expect.soft(a.state(), 'the person took the shell').not.toBe('starting')
+    expect.soft(await a.api(text('y'))).toBe('sent')
+    expect(a.typed()).toEqual(['codex\n', 'x', 'y'])
+})
+
+test('T865 a new shell counts from nothing', async () => {
+    const a = app('shell')
+    await a.open()
+    a.person('x')
+    expect(a.tm.inputMark(SESSION)).toMatch(/ 1$/)
+    await a.lose()
+    a.person('\r')
+    await expect.poll(() => a.tm.awaitsNewShell(SESSION) || !a.tm.hasTerminal(SESSION), { intervals: [1] }).toBe(false)
+    expect(a.tm.inputMark(SESSION)).toMatch(/ 0$/)
+})
+
+test('T865 work whose agent is still starting is not closed as done after its shell was found again', async () => {
+    const a = app('codex')
+    const lead = { id: 'lead', name: 'lead', type: 'regular', cwd: os.tmpdir() }
+    a.sessions().splice(0, 1, lead as TerminalSession)
+    a.tm.terminals.set('lead', {})
+    const viewed: Promise<void>[] = []
+    const inside = a.service as unknown as { deps: ControlApiDeps }
+    inside.deps.broadcast = (_channel, event) => {
+        if ((event as { type?: string }).type === 'opened') viewed.push(a.open().then(a.viewStarts))
+    }
+    await a.service.openSession({
+        workspaceId: 'w', fixedId: SESSION, hostSession: remoteOf.codex, command: 'codex', name: 'work', role: 'work', client: 't865', caller: 'lead'
+    } as never)
+    await Promise.all(viewed)
+    const closing = () => { try { return a.service.closeOwnedWork(SESSION, 'lead') } catch (error) { return error } }
+    expect(closing(), 'its command was just typed').toMatchObject({ code: 'unsafe_close' })
+    await a.loseTrack()
+    expect(closing()).toMatchObject({ code: 'unsafe_close' })
+})
+
+for (const [what, kind, over] of [
+    ['a command that opens no agent', 'server', () => {}],
+    ['an agent that did not show up in time', 'codex', (a) => { a.shell().since -= remoteResume.REMOTE_RESUME_GRACE_MS }],
+    ['an agent that was seen', 'codex', (a) => { a.shell().mark = null }],
+    ['a shell the person typed into', 'codex', (a) => a.person('x')]
+] as [string, Kind, (a: App) => void][]) {
+    test(`T865 the state of a session past its wait reads nothing more from the settings: ${what}`, async () => {
+        const a = app(kind)
+        await a.open()
+        await a.viewStarts()
+        over(a)
+        expect(a.lookupsIn(() => expect(a.state()).not.toBe('starting'))).toBe(0)
+    })
+}

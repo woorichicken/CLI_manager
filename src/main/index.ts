@@ -919,6 +919,11 @@ function remoteStartMark(sessionId: string): string | null {
     return pty && `${pty} ${savedRemoteConversation(sessionId)}`
 }
 
+function awaitsRemoteAgent(sessionId: string): boolean {
+    const shell = remoteStarts.get(sessionId)?.shell
+    return awaitsAgent(shell, () => (shell?.mark?.startsWith(`${terminalManager.inputMark(sessionId)} `) ? remoteStartMark(sessionId) : null))
+}
+
 function endAgentWait(sessionId: string): void {
     const shell = remoteStarts.get(sessionId)?.shell
     if (shell) shell.mark = null
@@ -980,7 +985,7 @@ const allSessionIds = (): Set<string> =>
 const remoteRefusal = (sessionId: string): string | null => {
     const remote = sessionById(sessionId)?.remote
     return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
-        ?? (awaitsAgent(remoteStarts.get(sessionId)?.shell, remoteStartMark(sessionId)) ? REMOTE_AGENT_STARTING : null)
+        ?? (awaitsRemoteAgent(sessionId) ? REMOTE_AGENT_STARTING : null)
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
@@ -1020,6 +1025,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
+    awaitsRemoteAgent: (sessionId) => awaitsRemoteAgent(sessionId),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
@@ -1177,7 +1183,8 @@ const sharedWorkRows = new SharedWorkRows({
             sessions: new Map(workspaces.flatMap((w) => w.sessions ?? []).map((s) => [s.id, s.name]))
         }
     },
-    mask: (text) => maskSecretLines(text.split('\n'), { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines.join('\n')
+    mask: (text) => maskSecretLines([text], { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines[0],
+    homeDir: os.homedir()
 })
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
