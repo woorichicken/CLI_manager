@@ -1,0 +1,111 @@
+---
+description: When changing how notices, Autocron jobs, checklists, loops or the inbox of one Mac show and are edited on another, which Mac runs a job or types a notice, or what an edit does when its owner Mac is off
+authority: Rationale for one owner Mac per notice, job, checklist, loop and inbox request — copies for showing, edits asked of the owner — and for sending notices to each Mac directly
+status: proposed
+owner: maintainer
+last-reviewed: 2026-12-23
+---
+
+# 0034. Notices, Autocron, checklists, loops and the inbox are seen on every Mac, and each has one owner Mac
+
+**Status: proposed — plan approved by the person on 2026-12-23; nothing built yet.** Builds on
+[0030](0030-every-mac-shows-every-macs-sessions.md) slice 5 (the exchange) and
+[0005](0005-ai-control-api-local-http.md) (calls passed on to a listed host).
+
+## Context
+
+The person, 2026-12-23: notices, scheduled jobs and checklists must be shared between the Macs, and loops and Autocron
+the same. The inbox was added on approval. Since 0030 every Mac shows every Mac's sessions, but the work around them
+stays on the Mac it was made on: a job on the Mac mini is edited only there, a notice reaches only this Mac's list, a
+checklist a lead made on one Mac is not in another's header.
+
+## Options considered
+
+| Option | Why not (or why) |
+|---|---|
+| Every Mac holds an original and they merge | A job would run on each Mac, and two people checking an item would overwrite each other |
+| One Mac (or a server) holds all of it | That Mac off means no jobs and no lists anywhere — the problem 0030 was asked to remove |
+| **One owner per item, copies elsewhere** (chosen) | No new service. What the owner says is what is true; an owner that is off is shown as of its last answer |
+
+## Decision
+
+1. **One owner.** The Mac an item was made on (or made for: «on which Mac») holds the original. The others keep a copy
+   to show, marked with the owner's name.
+2. **Only the owner runs a job.** Folders, logins and tools differ between Macs. No Mac runs another's job because that
+   Mac is off, and a copy is never a job: the scheduler reads its own store only.
+3. **Copies travel in 0030's exchange**, versioned and passed on like session rows, as rows of another kind (`cron`,
+   `checklist`, `checklist-item`, `loop`, `inbox`) in a field of their own. A Mac says which kinds it reads; an older
+   app gets session rows only, and would ignore the field anyway (1.59 reads any row with an id and a name as a
+   session). A kind a Mac learns later is asked for whole once.
+4. **Copies are for showing.** Every text is cut and masked by the owner and again by the receiver. Run history, a
+   job's whole prompt and an item's long texts are not in a copy: the detail reads them from the owner when opened, and
+   so does a form before it edits a text — a masked text must never be written back over the original.
+5. **An edit is asked of the owner, once,** through `/v1/hosts/:host/api/…`. It carries `rev`, a digest of the item's
+   editable part as the person saw it; an owner whose item differs refuses with 409. A run finishing or a wake being
+   noted does not change `rev`. What the person is told:
+
+   | What happened | Shown |
+   |---|---|
+   | The owner took it | the owner's row, read back at once |
+   | The owner refused it | its words; a 409 on `rev` also reads the row again |
+   | It was not sent (the Mac is off, its API is off, ssh did not connect) | «<Mac> can't be reached — nothing was changed» |
+   | Sent, and the answer was lost | «It may or may not have been changed on <Mac>», and the row is read again. **Never sent a second time** |
+
+   A Mac known only through another Mac is read only: there is no way to ask it.
+6. **Notices are the exception: every Mac delivers, each into its own sessions.**
+   - The Mac that makes a notice sends it to each chosen Mac **directly**, under one notice id. It is never passed on by
+     a third Mac: a notice is typed into an agent's input, and anyone holding a token can put a row of another owner
+     into the exchange (backlog «다른 맥 목록 교환 — 토큰을 가진 누구나 …»).
+   - One Mac listed under two names is one Mac: sending goes by the Mac's id, and a Mac that already has the id
+     changes it instead of adding one.
+   - A session is typed into by one Mac. A host's own session (`remote.hostOwned`) belongs to its host; a session one
+     Mac opened on another belongs to the Mac that opened it.
+   - An app before this change cannot take a notice. The making Mac then types into that host's sessions as today, and
+     keeps doing so until the host is known to take notices; the notice it then sends names the sessions already
+     reached, so an updated host does not type it again.
+   - A Mac that is off gets the notice when it answers, while the notice lasts. Editing, releasing and removing go the
+     same way.
+   - Session folders differ between Macs, so a notice for a folder is for this Mac only.
+
+## Slices
+
+| # | Slice | Must be proven |
+|---|---|---|
+| 1 | Kinds in the exchange, the one way to ask an owner, `rev` | An older app sees sessions only; an edit is sent once whatever happens to its answer; measured load below |
+| 2 | Notices | A session visible on both Macs gets a notice exactly once; an off Mac gets it late; release |
+| 3 | Autocron | A job runs on one Mac only, with copies of it on the others |
+| 4 | Checklists, and `clim checklist` for a list another Mac owns (two owners with one title: refused, choose) | A check on one Mac shows on the others |
+| 5 | Loops: seen first, then made, restarted and removed — needs main to start a loop's terminal with no Loop page open | — |
+| 6 | Inbox: asked on one Mac, seen and marked read on any | — |
+
+Not in this: running a job for a Mac that is off, moving a job between Macs, a server, the phone (a backlog line a slice).
+
+## Load, worked out before building (2026-12-23, the three Macs' real data)
+
+| Mac | Jobs · checklists (items) | Copies |
+|---|---|---|
+| First Mac mini | 15 · 6 (172) | 90 KB |
+| MacBook | 6 · 32 (198) | 47 KB |
+| Second Mac mini | 1 · 0 | 1.5 KB |
+
+| Macs that all list each other | 2 | 5 | 10 |
+|---|---|---|---|
+| Once, at the start | 90 KB | 0.9 MB | 4 MB |
+| A 10 s round in which each Mac changes 1 KB | 2 KB | 20 KB | 90 KB |
+| More requests or ssh | 0 | 0 | 0 — the same exchange |
+
+Slice 1 measures these and puts the numbers beside them.
+
+## Consequences
+
+- A Mac that is off holds its jobs back, and its checklists cannot be checked. That is said on the row.
+- A copy holds other Macs' checklist and job texts on this disk (0600, masked), as it already holds session names.
+- The exchange still trusts whoever holds a token. A false row can mislead a list; it cannot run a job or type a notice,
+  because neither reads copies.
+
+## Reversal
+
+- Wrong if people need an item changed while its owner is off (a checklist on a trip, say): then checks need an
+  original on every Mac and a merge rule per field.
+- Wrong if jobs must survive an off Mac: then a job needs a list of Macs allowed to run it and an agreement on which one
+  does — not a second owner.

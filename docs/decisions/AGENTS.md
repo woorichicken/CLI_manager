@@ -58,6 +58,7 @@ know X".
 | [0030](0030-every-mac-shows-every-macs-sessions.md) | Every Mac keeps a copy of the other Macs' session lists (no server); a Mac it cannot reach is shown as of its last answer, read only; only the holding Mac ends, renames or relates | proposed |
 | [0031](0031-bot-webhooks.md) | An opt-in loopback listener delivers authenticated data to one chosen local bot per webhook | proposed |
 | [0032](0032-starred-messages-keep-their-words.md) | A star belongs to a conversation and keeps the message's words, masked, on this Mac only; a message that does not fit is never replaced by another | active |
+| [0034](0034-shared-work-has-one-owner-mac.md) | Notices, Autocron jobs, checklists, loops and the inbox are seen on every Mac; one owner Mac holds and runs each, edits are asked of it once; notices go to each Mac directly | proposed |
 
 ## Template
 

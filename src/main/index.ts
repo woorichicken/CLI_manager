@@ -66,6 +66,7 @@ import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
+import { HostApiInputs } from './HostApiInputs'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
@@ -710,6 +711,15 @@ function noticeViews(): NoticeView[] {
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
 const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
+// a session that runs on another Mac: its messages were typed by that Mac's API, noted in that Mac's log
+const hostApiInputs = new HostApiInputs({
+    hostOf: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        return remote?.via === 'daemon' ? remote.host : undefined
+    },
+    read: (target, sessionId) => controlApiService.readHostApiInputs(target, sessionId),
+    onChange: (sessionId) => conversationService.marksChanged(sessionId)
+})
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
@@ -1031,6 +1041,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
+    apiInputs: (sessionId) => apiInputs.entries(sessionId),
     hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
@@ -1070,6 +1081,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
+        hostApiInputs.forget(sessionId)
         stopCodexCapture(sessionId)
         forgetClaudeSession(sessionId)
         phone?.forgetSession(sessionId)
@@ -1565,7 +1577,7 @@ const conversationService: ConversationService = new ConversationService({
     },
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
-    markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent),
+    markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent, hostApiInputs.entriesFor(sessionId, turns)),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
     threadForkedAt: (id) => sessionRelations.list().find((r) => r.to === id && !r.dismissed && r.kind === 'opened' && r.anchor)?.at ?? null,
     onChange: (sessionId, revision) => {

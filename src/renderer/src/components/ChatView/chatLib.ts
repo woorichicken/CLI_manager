@@ -499,8 +499,15 @@ export type ChatFilter = 'mine' | 'agents' | 'settings'
 
 const CHAT_FILTERS: readonly ChatFilter[] = ['mine', 'agents', 'settings']
 
+const NOT_SAID_BY_THE_PERSON: ReadonlySet<ConversationPart['kind']> = new Set(['compact', 'notice', 'task_result'])
+
+/** A message the person sent: not another session's, nor a line the agent's program put in their seat (a compaction, a notice). */
+function isPersonsTurn(turn: ConversationTurn): boolean {
+    return turn.role === 'user' && !turn.via && turn.parts.some((part) => !NOT_SAID_BY_THE_PERSON.has(part.kind))
+}
+
 export function turnShown(turn: ConversationTurn, index: number, filters: TurnFilters): boolean {
-    if (filters.onlyMine && (turn.role !== 'user' || turn.via)) return false
+    if (filters.onlyMine && !isPersonsTurn(turn)) return false
     if (filters.hiddenTurns?.has(index)) return false
     const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
     return !(fromOtherSession && (filters.hideAgents || filters.hideBySettings))

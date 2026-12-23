@@ -185,6 +185,16 @@ export function markApiTurns(
     return out ?? turns
 }
 
+/** Stored or sent entries, every field checked: a wrong value would reach the Chat's label (an object there breaks the view). */
+export function readApiInputEntries(value: unknown): ApiInputEntry[] {
+    if (!Array.isArray(value)) return []
+    const optionalText = (field: unknown): boolean => field === undefined || typeof field === 'string'
+    return value.filter((entry): entry is ApiInputEntry =>
+        typeof entry?.h === 'string' && typeof entry?.at === 'number' && Number.isFinite(entry.at) &&
+        optionalText(entry.literalHash) && optionalText(entry.claudeHash) && optionalText(entry.claudeNoTabsHash) &&
+        optionalText(entry.from) && optionalText(entry.fromName) && optionalText(entry.client)).slice(-MAX_PER_SESSION)
+}
+
 export class ApiInputLog {
     private readonly sessions = new Map<string, ApiInputEntry[]>()
     private saveTimer: NodeJS.Timeout | null = null
@@ -196,13 +206,7 @@ export class ApiInputLog {
             const saved = JSON.parse(readFileSync(file, 'utf8')) as Saved
             if (saved?.version !== 1 || typeof saved.sessions !== 'object' || saved.sessions === null) return
             for (const [sessionId, list] of Object.entries(saved.sessions)) {
-                if (!Array.isArray(list)) continue
-                // every field checked: a hand-edited value would reach the Chat's label (an object there breaks the view)
-                const optionalText = (value: unknown): boolean => value === undefined || typeof value === 'string'
-                const entries = list.filter((entry): entry is ApiInputEntry =>
-                    typeof entry?.h === 'string' && typeof entry?.at === 'number' && Number.isFinite(entry.at) &&
-                    optionalText(entry.literalHash) && optionalText(entry.claudeHash) && optionalText(entry.claudeNoTabsHash) &&
-                    optionalText(entry.from) && optionalText(entry.fromName) && optionalText(entry.client)).slice(-MAX_PER_SESSION)
+                const entries = readApiInputEntries(list)
                 if (entries.length > 0) this.sessions.set(sessionId, entries)
             }
         } catch {
@@ -240,9 +244,9 @@ export class ApiInputLog {
         return this.sessions.get(sessionId) ?? []
     }
 
-    /** The session's turns with the API's marked (markApiTurns); the same array when it has no entries. */
-    mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined, agent?: ChatAgent): ConversationTurn[] {
-        return markApiTurns(turns, this.entries(sessionId), nameOf, agent)
+    /** The session's turns with the API's marked (markApiTurns); the same array when it has no entries. `hostEntries`: what the Mac it runs on noted. */
+    mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined, agent?: ChatAgent, hostEntries: readonly ApiInputEntry[] = []): ConversationTurn[] {
+        return markApiTurns(turns, hostEntries.length ? [...this.entries(sessionId), ...hostEntries] : this.entries(sessionId), nameOf, agent)
     }
 
     /** The session is gone for good. */

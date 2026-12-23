@@ -70,7 +70,7 @@ import {
     type NoticeStore
 } from './NoticeStore'
 import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
-import { isApiMessage } from './ApiInputLog'
+import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
@@ -634,6 +634,7 @@ export interface ControlApiDeps {
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
+    apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
@@ -1906,6 +1907,32 @@ export class ControlApiService {
         } finally {
             this.metadataReads.delete(target)
         }
+    }
+
+    /** Who typed into a session that runs on `target`, as that Mac noted it; null when it did not answer (or is older). */
+    async readHostApiInputs(target: string, sessionId: string): Promise<ApiInputEntry[] | null> {
+        const host = this.metadataHost(target)
+        if (!host) return null
+        try {
+            const response = await this.forwardToHost(host.hostId, {
+                method: 'GET', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs', client: 'host-sessions'
+            })
+            if (response.status !== 200) return null
+            return readApiInputEntries((JSON.parse(response.body.toString()) as { entries?: unknown } | null)?.entries)
+        } catch {
+            return null
+        }
+    }
+
+    /** What the API typed into a session here: hashes, times and senders — never the words. */
+    listApiInputs(sessionId: string): { sessionId: string; entries: ApiInputEntry[] } {
+        this.requireSession(sessionId)
+        const names = new Map(this.workspaces().flatMap((w) => w.sessions.map((s) => [s.id, s.name] as const)))
+        const entries = (this.deps.apiInputs?.(sessionId) ?? []).map((entry) => {
+            const fromName = (entry.from && names.get(entry.from)) || entry.fromName
+            return { ...entry, ...(fromName ? { fromName } : {}) }
+        })
+        return { sessionId, entries }
     }
 
     private mergeHostMetadata(target: string, rows: IncomingHostMetadata[]): void {
