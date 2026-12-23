@@ -1,5 +1,5 @@
 import { cursorRowsText, secretPrompt, SECRET_PROMPT_ROWS } from '../renderer/src/phone/secretPrompt'
-import { canTakeLine, sameFront, shellLineProblem, type ShellFront, type ShellLineRequest, type ShellLineResult } from '../shared/shellLine'
+import { canTakeLine, sameFront, shellLineProblem, showsWordsAfterPrompt, type ShellFront, type ShellLineRequest, type ShellLineResult } from '../shared/shellLine'
 import { maskSecretLines, type MaskOptions } from './maskSecrets'
 import type { TerminalManager } from './TerminalManager'
 import type { TerminalMirror } from './TerminalMirror'
@@ -8,8 +8,8 @@ const CLEAR_LINE = '\x15'
 const INTERRUPT = '\x03'
 
 export interface ShellLineDeps {
-    terminals: Pick<TerminalManager, 'hasTerminal' | 'frontProgram' | 'mayHoldLine' | 'writeInput'>
-    mirror: Pick<TerminalMirror, 'has' | 'flush' | 'hasExited' | 'usesWholeScreen' | 'rowsToCursor' | 'size'>
+    terminals: Pick<TerminalManager, 'hasTerminal' | 'frontProgram' | 'mayHoldLine' | 'sharesKeyboard' | 'startFailure' | 'awaitsNewShell' | 'writeInput'>
+    mirror: Pick<TerminalMirror, 'has' | 'flush' | 'hasExited' | 'usesWholeScreen' | 'rowsToCursor' | 'lineToCursor' | 'size'>
     /** why nothing can be typed into a session on another machine, or null */
     refusal: (sessionId: string) => string | null
     /** one writer at a time per terminal: the Chat's, the Control API's and this one's lines never mix */
@@ -19,6 +19,9 @@ export interface ShellLineDeps {
 
 export async function readShellFront(sessionId: string, deps: Omit<ShellLineDeps, 'inLane' | 'mask'>): Promise<ShellFront> {
     const { terminals, mirror } = deps
+    const notStarted = terminals.startFailure(sessionId)
+    if (notStarted) return { kind: 'closed', reason: `Not started — ${notStarted}. Go to the session and press Enter to try again.` }
+    if (terminals.awaitsNewShell(sessionId)) return { kind: 'closed', reason: 'This shell was lost. Go to the session and press Enter to start again.' }
     const refusal = deps.refusal(sessionId)
     if (refusal) return { kind: 'closed', reason: refusal }
     if (!mirror.has(sessionId) || !terminals.hasTerminal(sessionId) || mirror.hasExited(sessionId)) {
@@ -58,13 +61,14 @@ export async function sendShellLine(sessionId: string, request: ShellLineRequest
         const write = (data: string): boolean => deps.terminals.writeInput(sessionId, data, 'direct')
         const failed: ShellLineResult = { status: 'rejected', reason: 'failed', message: 'The terminal did not take the line.' }
         if (now.kind === 'secret') return write(request.text) && write('\r') ? { status: 'sent' } : failed
-        if (deps.terminals.mayHoldLine(sessionId)) {
+        const line = deps.mirror.lineToCursor(sessionId)
+        const byAnotherMac = now.kind !== 'program' && deps.terminals.sharesKeyboard(sessionId) && showsWordsAfterPrompt(line)
+        if (deps.terminals.mayHoldLine(sessionId) || byAnotherMac) {
             if (!request.clear) {
-                const row = deps.mirror.rowsToCursor(sessionId, 1)
                 return {
                     status: 'rejected', reason: 'line_busy',
                     message: 'Something was typed in the terminal and not sent. This would run together with it.',
-                    held: maskSecretLines(row, deps.mask).lines[0] ?? ''
+                    held: maskSecretLines([line.trimEnd()], deps.mask).lines[0] ?? ''
                 }
             }
             if (!write(CLEAR_LINE)) return failed

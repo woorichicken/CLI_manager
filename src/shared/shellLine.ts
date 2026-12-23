@@ -23,6 +23,19 @@ export function sameFront(a: ShellFront, b: ShellFront): boolean {
     return true
 }
 
+const PROMPT_SIGN = '[%$#>❯›»]'
+const WORDS_AFTER_SIGN = new RegExp(`${PROMPT_SIGN}\\s+\\S`)
+const ENDS_IN_SIGN = new RegExp(`${PROMPT_SIGN}$`)
+
+/**
+ * Does the terminal's line, read off the screen up to its cursor, hold words after a prompt? A guess, for a terminal
+ * another Mac types into too: `shop % rm x` does; `shop %`, `~/a > b >` and a prompt with none of these signs do not.
+ */
+export function showsWordsAfterPrompt(line: string): boolean {
+    const text = line.trimEnd()
+    return !ENDS_IN_SIGN.test(text) && WORDS_AFTER_SIGN.test(text)
+}
+
 export interface ShellLineRequest {
     text: string
     /** what the panel showed when the line was written */

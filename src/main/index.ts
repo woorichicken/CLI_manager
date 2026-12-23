@@ -2987,7 +2987,10 @@ app.whenReady().then(async () => {
             hosts: () => remoteHostStore.list(),
             mainAgent: () => onboardingStore.get()?.mainAgent,
             workspaceOf: (id) => storedWorkspaces().find((workspace) => workspace.sessions?.some((session) => session.id === id))?.id,
-            open: (input) => controlApiService.openSession(input)
+            open: (input) => controlApiService.openSession(input),
+            startFailure: (id) => terminalManager.startFailure(id),
+            refusal: (id) => remoteRefusal(id),
+            close: (id) => void controlApiService.closeSession(id)
         })
     })
     ipcMain.handle('remote-hosts-add', (_e, input: unknown) => hostResult(remoteHostStore.add((input ?? {}) as RemoteHostInput)))

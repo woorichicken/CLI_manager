@@ -510,6 +510,17 @@ export class TerminalMirror {
         return rows
     }
 
+    /** The line the cursor is on, up to the cursor: a wrapped one whole, without what a prompt draws at the right edge. */
+    lineToCursor(id: string): string {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return ''
+        const buffer = mirror.term.buffer.active
+        const last = buffer.baseY + buffer.cursorY
+        let text = buffer.getLine(last)?.translateToString(false, 0, buffer.cursorX) ?? ''
+        for (let row = last; row > 0 && buffer.getLine(row)?.isWrapped; row--) text = (buffer.getLine(row - 1)?.translateToString(false) ?? '') + text
+        return text
+    }
+
     /** One line about the session: the agent's recap above its input box, else the last row worth reading. */
     summary(id: string): ScreenSummary {
         const mirror = this.mirrors.get(id)

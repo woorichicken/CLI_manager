@@ -30,11 +30,17 @@ export interface OpenOnMacDeps {
     /** the project the chat's session is filed in; the new one goes beside it */
     workspaceOf: (sessionId: string) => string | undefined
     open: (input: OpenSessionInput) => Promise<OpenSessionResult>
+    /** why the other Mac started nothing, or null */
+    startFailure: (sessionId: string) => string | null
+    /** why nothing can be typed there now, or null */
+    refusal: (sessionId: string) => string | null
+    close: (sessionId: string) => void
 }
 
 /**
  * `&Mini fix the build` from a chat: a session on that host with the task as its first message, under the session it was
  * written in. The person's own act — no AI mark, no «From …», and the agent of the chat gets no say over the new session.
+ * A Mac that starts nothing leaves no session behind: the words go back to the box they were written in.
  */
 export async function openOnMac(sessionId: string, hostId: string, task: string, deps: OpenOnMacDeps): Promise<OpenOnMacResult> {
     const host = deps.hosts().find((entry) => entry.id === hostId)
@@ -59,11 +65,13 @@ export async function openOnMac(sessionId: string, hostId: string, task: string,
     } catch (error) {
         return { status: 'rejected', message: error instanceof Error ? error.message : String(error) }
     }
-    const typed = opened.promptTyped === true || opened.promptRefused?.written === true
-    return {
-        status: 'opened',
-        sessionId: opened.session.id,
-        name: opened.session.name,
-        message: opened.promptSent || opened.promptPending ? 'sent' : typed ? 'unsure' : 'held'
+    if (!opened.terminalStarted) {
+        const why = deps.startFailure(opened.session.id) ?? 'its terminal did not start in time'
+        deps.close(opened.session.id)
+        return { status: 'rejected', message: `${why}.` }
     }
+    const typed = opened.promptTyped === true || opened.promptRefused?.written === true
+    const message = opened.promptSent || opened.promptPending ? 'sent' : typed ? 'unsure' : 'held'
+    const why = message === 'held' ? deps.refusal(opened.session.id) : null
+    return { status: 'opened', sessionId: opened.session.id, name: opened.session.name, message, ...(why ? { why } : {}) }
 }

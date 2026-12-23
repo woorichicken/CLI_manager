@@ -39,6 +39,8 @@ export type OpenOnMacResult =
           name: string
           /** `sent`; `held`: not typed, it is safe to send again; `unsure`: typed, but it was not seen to go in */
           message: 'sent' | 'held' | 'unsure'
+          /** `held`: why, when the way to that Mac says so */
+          why?: string
       }
     | { status: 'rejected'; message: string }
 

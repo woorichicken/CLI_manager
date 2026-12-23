@@ -1320,7 +1320,8 @@ export class ControlApiService {
         }
 
         if (!terminalStarted) {
-            addNote('The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
+            const why = this.deps.terminals.startFailure?.(session.id)
+            addNote(why ? `The session was added but its terminal did not start: ${why}.` : 'The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
             return result
         }
 
@@ -3706,6 +3707,11 @@ export class ControlApiService {
                 cleanup()
                 resolve(true)
             }
+            const onFailed = (id: string): void => {
+                if (id !== sessionId) return
+                cleanup()
+                resolve(false)
+            }
             const timer = setTimeout(() => {
                 cleanup()
                 resolve(this.deps.terminals.hasTerminal(sessionId))
@@ -3713,8 +3719,10 @@ export class ControlApiService {
             const cleanup = (): void => {
                 clearTimeout(timer)
                 this.deps.terminals.events.off('created', onCreated)
+                this.deps.terminals.events.off('startFailed', onFailed)
             }
             this.deps.terminals.events.on('created', onCreated)
+            this.deps.terminals.events.on('startFailed', onFailed)
         })
     }
 

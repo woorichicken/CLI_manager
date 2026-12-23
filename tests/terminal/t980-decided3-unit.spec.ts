@@ -74,9 +74,12 @@ test.describe('T980 &Mac', () => {
     test("opened as the person's own, under the chat's session; the words are kept only when they were not typed", async () => {
         const hosts = readRemoteHosts([{ id: 'h', name: 'Mini', target: 'mini', enabled: true }])
         const asked: any[] = []
+        const closed: string[] = []
+        let failure: string | null = null
         const run = (answer: object, task = 'fix it') => openOnMac('chat', 'h', task, {
             hosts: () => hosts, mainAgent: () => 'codex', workspaceOf: (id) => (id === 'chat' ? 'ws' : undefined),
-            open: async (input) => { asked.push(input); return { session: { id: 'new', name: 'fix it' }, promptSent: false, ...answer } as any }
+            open: async (input) => { asked.push(input); return { session: { id: 'new', name: 'fix it' }, terminalStarted: true, promptSent: false, ...answer } as any },
+            startFailure: () => failure, refusal: () => failure, close: (id) => { closed.push(id) }
         })
         expect(await run({ promptSent: true })).toEqual({ status: 'opened', sessionId: 'new', name: 'fix it', message: 'sent' })
         expect(asked[0]).toMatchObject({ workspaceId: 'ws', host: 'h', command: 'codex', prompt: 'fix it', aiMark: false, byPerson: true, openedFrom: 'chat', focus: false })
@@ -86,10 +89,19 @@ test.describe('T980 &Mac', () => {
         expect(await run({ promptRefused: { status: 409, code: 'x', message: 'x', written: true } })).toMatchObject({ message: 'unsure' })
         expect(await run({}, '  ')).toMatchObject({ status: 'rejected' })
         expect(asked).toHaveLength(4)
+        expect(closed).toEqual([])
+        failure = 'could not reach mini'
+        expect(await run({ note: 'dropped before it was typed' })).toMatchObject({ status: 'opened', message: 'held', why: 'could not reach mini' })
+        expect(closed).toEqual([])
+        // nothing started there: no session is left, and the words go back with the reason
+        expect(await run({ terminalStarted: false })).toEqual({ status: 'rejected', message: 'could not reach mini.' })
+        failure = null
+        expect(await run({ terminalStarted: false })).toMatchObject({ status: 'rejected', message: expect.stringContaining('did not start') })
+        expect(closed).toEqual(['new', 'new'])
     })
 })
 
-interface Screen { front: 'shell' | 'unknown' | 'none' | { name: string }; rows: string[]; whole?: boolean; exited?: boolean; held?: boolean; refusal?: string }
+interface Screen { front: 'shell' | 'unknown' | 'none' | { name: string }; rows: string[]; whole?: boolean; exited?: boolean; held?: boolean; refusal?: string; shared?: boolean; notStarted?: string; lost?: boolean }
 
 function terminal(screen: Screen): { deps: ShellLineDeps; keys: () => string; screen: Screen } {
     let keys = ''
@@ -101,11 +113,14 @@ function terminal(screen: Screen): { deps: ShellLineDeps; keys: () => string; sc
                 hasTerminal: () => true,
                 frontProgram: async () => (typeof screen.front === 'object' ? { kind: 'program', name: screen.front.name, group: 7 } : { kind: screen.front }),
                 mayHoldLine: () => screen.held === true,
+                sharesKeyboard: () => screen.shared === true,
+                startFailure: () => screen.notStarted ?? null,
+                awaitsNewShell: () => screen.lost === true,
                 writeInput: (_id, data) => { keys += data; return true }
             },
             mirror: {
                 has: () => true, flush: async () => undefined, hasExited: () => screen.exited === true,
-                usesWholeScreen: () => screen.whole === true, rowsToCursor: (_id, count) => screen.rows.slice(-count), size: () => ({ cols: 80, rows: 24 })
+                usesWholeScreen: () => screen.whole === true, rowsToCursor: (_id, count) => screen.rows.slice(-count), lineToCursor: () => screen.rows.at(-1) ?? '', size: () => ({ cols: 80, rows: 24 })
             },
             refusal: () => screen.refusal ?? null,
             inLane: (_id, work) => work(),
@@ -155,6 +170,29 @@ test.describe('T980 a line for a shell', () => {
         expect(t.keys()).toBe('')
         expect(await sendShellLine('s', { text: 'ls', front: { kind: 'shell' }, clear: true }, t.deps)).toEqual({ status: 'sent' })
         expect(t.keys()).toBe('\x15ls\r')
+    })
+
+    test('words another Mac typed are read off the screen, where another Mac can type', async () => {
+        const send = async (screen: Partial<Screen>) => {
+            const t = terminal({ front: 'unknown', rows: ['shop % rm -rf '], shared: true, ...screen })
+            const front = await readShellFront('s', t.deps)
+            return { result: await sendShellLine('s', { text: 'ls', front }, t.deps), keys: t.keys() }
+        }
+        expect(await send({})).toMatchObject({ result: { reason: 'line_busy', held: 'shop % rm -rf' }, keys: '' })
+        expect(await send({ front: 'shell' })).toMatchObject({ result: { reason: 'line_busy' }, keys: '' })
+        // only this Mac types here: what it typed is counted, the screen is not guessed at
+        expect(await send({ shared: false })).toMatchObject({ result: { status: 'sent' }, keys: 'ls\r' })
+        for (const prompt of ['shop % ', '~/a > src > ', '➜  shop git:(main) ✗ ', 'Name: ', '']) {
+            expect(await send({ rows: [prompt] }), prompt).toMatchObject({ result: { status: 'sent' }, keys: 'ls\r' })
+        }
+        for (const line of ['❯ git push', 'db=# select 1', '>>> x = 1', '# reboot']) expect(await send({ rows: [line] }), line).toMatchObject({ keys: '' })
+    })
+
+    test('a shell that never started, or was lost, says so instead of «ended»', async () => {
+        const reason = async (screen: Partial<Screen>) => (await readShellFront('s', terminal({ front: 'none', rows: [], ...screen }).deps) as { reason: string }).reason
+        expect(await reason({ notStarted: 'CLI Manager on mini is an older version — update it there', refusal: 'ssh fails to connect', lost: true })).toContain('older version')
+        expect(await reason({ lost: true, exited: true })).toContain('press Enter')
+        expect(await reason({ exited: true })).toBe('The shell has ended.')
     })
 
     test('⌃C goes to a program, not to a prompt', async () => {

@@ -6,7 +6,7 @@ import { ComposerSuggestion } from './ComposerSuggestion'
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
 import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, sendsQueuedNow, skillTriggerFor } from './chatLib'
 import { QuickReplyRow } from './QuickReplyRow'
-import { appendDraft, onDraftReplaced, readDraft, saveDraft } from './draftStore'
+import { appendDraft, onDraftReplaced, readDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
 import { useDictation } from './useDictation'
 import { mentionNameFor, sessionMentionText } from '../../utils/sessionMentions'
@@ -645,7 +645,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const result = await transport.openOnMac!(sessionId, target.mac.id, target.task).catch((error: unknown) => ({ status: 'rejected' as const, message: error instanceof Error ? error.message : String(error) }))
         if (result.status === 'rejected') {
             // through the saved draft: this box may show another session by now
-            appendDraft(sessionId, written)
+            returnToDraft(sessionId, written)
             if (shownSession.current === sessionId) {
                 dictation.restore(dictated)
                 setNotice({ tone: 'error', text: `Nothing opened on ${target.mac.name}: ${result.message}` })
@@ -653,7 +653,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         // the words wait in the new session's own box, not in this one, where Enter would open a second session
-        if (result.message === 'held') appendDraft(result.sessionId, target.task)
+        if (result.message === 'held') returnToDraft(result.sessionId, target.task)
         if (shownSession.current !== sessionId) return
         dictation.sent(dictated, target.task)
         setNotice({
@@ -663,7 +663,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 result.message === 'sent'
                     ? `Opened «${result.name}» on ${target.mac.name}; the message went in.`
                     : result.message === 'held'
-                      ? `Opened «${result.name}» on ${target.mac.name}, but the message did not go in — it may ask something first. Your words wait in that session's Chat box.`
+                      ? `Opened «${result.name}» on ${target.mac.name}, but the message did not go in. ${result.why ?? `${target.mac.agent} may ask something first.`} Your words wait in that session's Chat box.`
                       : `Opened «${result.name}» on ${target.mac.name}, but the message was not seen to go in — look there before sending it again.`
         })
     }

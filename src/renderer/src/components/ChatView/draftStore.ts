@@ -58,6 +58,12 @@ export function onDraftReplaced(sessionId: string, listener: Listener): () => vo
     }
 }
 
+/** Words that did not leave go back, before what was written meanwhile — into the box on screen too, if there is one. */
+export function returnToDraft(sessionId: string, text: string): void {
+    const current = readDraft(sessionId)
+    replaceDraft(sessionId, current.trim() ? `${text}\n${current}` : text)
+}
+
 /**
  * Puts text after `sessionId`'s saved draft without showing it: a queued message withdrawn for Edit
  * after the view moved to another session goes back to its own session, not into the box on

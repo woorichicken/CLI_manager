@@ -12,7 +12,7 @@ import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/t
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
-import { remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
+import { remoteDaemonRefusal, remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
 import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
 import { localClaudeAccountShell } from '../shared/localClaudeAccount'
 const pty = require('node-pty')
@@ -115,6 +115,8 @@ export interface TerminalHistoryProvider {
  */
 export interface TerminalEvents {
     created: (id: string, cols: number, rows: number) => void
+    /** The other Mac started nothing for this session; `startFailure` says why. */
+    startFailed: (id: string) => void
     directInput: (id: string) => void
     restoreInputFinished: (id: string) => void
     output: (id: string, data: string) => void
@@ -264,7 +266,7 @@ export class TerminalManager {
     private readonly remoteDaemons = new Map<string, PtyDaemonClient>()
     private readonly remotePtys = new Map<string, string>()
     /** Remote sessions that did not start (a refusal): Enter tries again; nothing runs on this Mac for them. */
-    private readonly remoteFailed = new Set<string>()
+    private readonly remoteFailed = new Map<string, string>()
     /** Another Mac's sessions this app shows from its own daemon — never ended by this app's quit. */
     private readonly foreignPtys = new Set<string>()
     /** Another Mac's own sessions this app shows from that Mac's daemon (0024 slice 3b): let go of, never ended. */
@@ -620,7 +622,7 @@ export class TerminalManager {
                     taken.pty.confirmAttached()
                     client.detach(taken.pty)
                 }
-                this.remoteFailed.add(id)
+                this.remoteStartFailed(id, `the session no longer runs on ${route.target}`)
                 this.deliverOutput(id, hostSessionGoneLine(route.target))
                 return false
             }
@@ -643,11 +645,21 @@ export class TerminalManager {
             return false
         } catch (e) {
             console.warn(`[TerminalManager] remote daemon session ${id} on ${route.target} did not start:`, e)
-            this.remoteFailed.add(id)
             this.deliverOutput(id, remoteDaemonRefusalLine(e, route.target))
             this.onRemoteConnection?.(id, false)
+            this.remoteStartFailed(id, remoteDaemonRefusal(e, route.target))
             return false
         }
+    }
+
+    private remoteStartFailed(id: string, why: string): void {
+        this.remoteFailed.set(id, why)
+        this.events.emit('startFailed', id)
+    }
+
+    /** Why the other Mac started nothing for this session, or null. */
+    startFailure(id: string): string | null {
+        return this.terminals.has(id) ? null : this.remoteFailed.get(id) ?? null
     }
 
     private remoteRechecked = new Map<string, number>()
@@ -1038,6 +1050,12 @@ export class TerminalManager {
     /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
     mayHoldLine(id: string): boolean {
         return this.lineOpen.has(id)
+    }
+
+    /** Another Mac may type into this terminal too, and what it types is not counted here. */
+    sharesKeyboard(id: string): boolean {
+        if (this.remotePtys.has(id) || this.foreignPtys.has(id)) return true
+        return this.daemonHostsOthers && (this.terminals.get(id) as { owner?: string } | undefined)?.owner === 'daemon'
     }
 
     /** What runs in front, by name. `shell`: its prompt is. `unknown`: another machine's, or `ps` did not answer. */
