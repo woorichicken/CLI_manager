@@ -560,9 +560,11 @@ const api = {
         ipcRenderer.on('notices', listener)
         return () => ipcRenderer.removeListener('notices', listener)
     },
+    getNoticeMacs: (): Promise<Array<{ id: string; name: string }>> => ipcRenderer.invoke('get-notice-macs'),
     createNotice: (draft: NoticeDraft): Promise<NoticeCallResult> => ipcRenderer.invoke('create-notice', draft),
     updateNotice: (id: string, draft: Partial<NoticeDraft>): Promise<NoticeCallResult> => ipcRenderer.invoke('update-notice', id, draft),
     releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
+    stopNoticeHere: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('stop-notice-here', id),
     removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),
     onChecklists: (callback: (checklists: Checklist[]) => void) => {

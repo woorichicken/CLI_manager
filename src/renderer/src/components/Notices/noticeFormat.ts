@@ -1,4 +1,4 @@
-import type { NoticeSessionView, NoticeView, NoticeWaitReason } from '../../../../shared/types'
+import type { NoticeMacView, NoticeSessionView, NoticeView, NoticeWaitReason } from '../../../../shared/types'
 
 /** Why a notice is not in a session yet, in the words the list shows. */
 export const NOTICE_WAIT_LABELS: Record<NoticeWaitReason, string> = {
@@ -11,6 +11,12 @@ export const NOTICE_WAIT_LABELS: Record<NoticeWaitReason, string> = {
     exited: 'shell exited',
     remote_disconnected: 'host not connected',
     failed: 'typing failed'
+}
+
+const reasonLabel = (reason: NonNullable<NoticeSessionView['reason']>): string => {
+    if (reason === 'other_mac') return 'its Mac types it'
+    if (reason === 'not_shown_there') return 'not listed on its Mac — turn on Settings › Remote hosts › Sessions from other Macs there'
+    return reason === 'shell' ? 'shell' : NOTICE_WAIT_LABELS[reason]
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -43,6 +49,14 @@ export function noticeStatusLabel(notice: Pick<NoticeView, 'status' | 'until' | 
     return notice.until === null ? 'Until released' : notice.until === todayKey() ? 'Today only' : `Until ${notice.until.slice(5)}`
 }
 
+export function noticeMacLabel(mac: NoticeMacView): string {
+    if (mac.state === 'sent') return `${mac.name} has it`
+    if (mac.state === 'api_off_here') return `${mac.name}: not sent — this Mac's Control API is off (Settings › Agents)`
+    if (mac.state === 'api_off_there') return `${mac.name}: not sent — its Control API is off (Settings › Agents there)`
+    if (mac.state === 'older') return `${mac.name} runs an older app · typed from here`
+    return `${mac.name} gets it when it answers`
+}
+
 /** One session's cell: what happened, and when or why. */
 export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean): string {
     const when = row.at !== undefined ? ` · ${formatNoticeTime(row.at)}` : ''
@@ -57,7 +71,7 @@ export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean)
             return 'Skipped · shell session'
         case 'pending':
             if (!noticeActive) return 'Not sent · ended first'
-            return row.reason && row.reason !== 'shell' ? `Waiting · ${NOTICE_WAIT_LABELS[row.reason]}` : 'Waiting'
+            return row.reason ? `Waiting · ${reasonLabel(row.reason)}` : 'Waiting'
     }
 }
 

@@ -235,8 +235,9 @@ function sessions(n: number, prefix = 's'): NoticeSessionInfo[] {
     return Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, name: `${prefix}${i}`, workspaceName: 'w', agent: true }))
 }
 
-test.describe('T619 notices read once per pass', () => {
-    test('40 new sessions: one read, one write, one change; again nothing written', () => {
+/** The notices are kept in memory (0034 slice 2): read from the config file when the store starts, never on a pass. */
+test.describe('T619 notices are not read from the config file on a pass', () => {
+    test('40 new sessions: no read, one write, one change; again nothing written', () => {
         const store = countingStore({})
         let changes = 0
         const notices = new NoticeStore(store, () => void (changes += 1))
@@ -245,12 +246,12 @@ test.describe('T619 notices read once per pass', () => {
         changes = 0
         const ids = sessions(40).map((s) => s.id)
         notices.noteSeen(notice.id, ids, 500)
-        expect(store.reads.notices).toBe(1)
+        expect(store.reads.notices ?? 0).toBe(0)
         expect(store.writes()).toBe(1)
         expect(changes).toBe(1)
         store.reset()
         notices.noteSeen(notice.id, ids, 900)
-        expect(store.reads.notices).toBe(1)
+        expect(store.reads.notices ?? 0).toBe(0)
         expect(store.writes()).toBe(0)
         expect(changes).toBe(1)
         expect(Object.values(notices.get(notice.id)!.sessions).every((r) => r.seenAt === 500)).toBe(true)
@@ -269,14 +270,14 @@ test.describe('T619 notices read once per pass', () => {
         expect(Object.keys(records)).toHaveLength(40)
     })
 
-    test('a waiting reason that did not change is one read and no write', () => {
+    test('a waiting reason that did not change is no read and no write', () => {
         const store = countingStore({})
         const notices = new NoticeStore(store)
         const notice = notices.create({ text: 'x', target: { all: true }, until: null, client: 'app' })!
         notices.noteWaiting(notice.id, 's1', 'working', 100)
         store.reset()
         notices.noteWaiting(notice.id, 's1', 'working', 200)
-        expect(store.reads.notices).toBe(1)
+        expect(store.reads.notices ?? 0).toBe(0)
         expect(store.writes()).toBe(0)
         notices.noteWaiting(notice.id, 's1', 'awaiting_input', 300)
         expect(notices.get(notice.id)!.sessions.s1.pending).toEqual({ reason: 'awaiting_input', since: 300 })
@@ -288,7 +289,7 @@ test.describe('T619 notices read once per pass', () => {
         expect(notices.get(notice.id)!.sessions.s1.release).toEqual({ pending: { reason: 'working', since: 500 } })
     })
 
-    test('a pass with nothing to type: one read of each, no typing, no write; a session opened later is typed on the next pass', async () => {
+    test('a pass with nothing to type: the notices are not read, the sessions once, no typing, no write; a session opened later is typed on the next pass', async () => {
         const store = countingStore({})
         const notices = new NoticeStore(store)
         const notice = notices.create({ text: 'use the work account', target: { all: true }, until: null, client: 'app' })!
@@ -309,7 +310,7 @@ test.describe('T619 notices read once per pass', () => {
         })
         store.reset()
         expect(await delivery.tick()).toBe(0)
-        expect({ notices: store.reads.notices, sessions: sessionReads, writes: store.writes(), typed: typed.length }).toEqual({ notices: 1, sessions: 1, writes: 0, typed: 0 })
+        expect({ notices: store.reads.notices ?? 0, sessions: sessionReads, writes: store.writes(), typed: typed.length }).toEqual({ notices: 0, sessions: 1, writes: 0, typed: 0 })
 
         open.push({ id: 'late', name: 'late', workspaceName: 'w', agent: true })
         expect(await delivery.tick()).toBe(1)
@@ -319,7 +320,7 @@ test.describe('T619 notices read once per pass', () => {
         expect(typed).toEqual(['late'])
     })
 
-    test('on its timer: a pass with nothing to type reads the notices once; a typed release line stops the timer', async () => {
+    test('on its timer: a pass with nothing to type does not read the notices; a typed release line stops the timer', async () => {
         const store = countingStore({})
         const notices = new NoticeStore(store)
         const notice = notices.create({ text: 'x', target: { all: true }, until: null, client: 'app' })!
@@ -343,7 +344,7 @@ test.describe('T619 notices read once per pass', () => {
         delivery.poke()
         await expect.poll(() => passes).toBeGreaterThan(2)
         delivery.stop()
-        expect(store.reads.notices).toBe(passes + 1)
+        expect(store.reads.notices ?? 0).toBe(0)
         expect(typed).toBe(0)
 
         const released = new NoticeDelivery({

@@ -62,3 +62,9 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Do**: on the first launch of that build (the real Keychain, not `--use-mock-keychain`), note whether macOS asks about «CLI Manager Safe Storage»; if it asks, say so in the release notes.
   - **Do**: update from the previous release with a signed-in Browser tab and other app cookies in place, and check they still read after the update (an unencrypted cookie stays readable; only going back to an older build loses them).
   - **Not before**: an unpackaged or unsigned build has no fuse, so none of these show anything there.
+
+- **`clim notices` on several Macs** (decision 0034 slice 2 — the `climanager-session` skill, `scripts/clim.mjs`)
+  - **Waits for**: the release that carries slice 2, on every Mac the skill is used from.
+  - **Do**: `clim notices add` — say that a notice now goes to every connected Mac, and add `--on this` / `--on <Mac>` (`macs` in `POST /v1/notices`); `clim notices` — show `from` and each Mac's state (`macs[]`).
+  - **Do**: on the three real Macs, one notice from june: once in one session of each, and none in a shell.
+  - **Not before**: an older app ignores `macs` and keeps the notice to itself.

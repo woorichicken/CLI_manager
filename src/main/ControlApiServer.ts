@@ -697,10 +697,12 @@ export class ControlApiServer {
             }),
             route('POST', '/v1/notices', ({ body, client, caller }) => created(service.createNotice(body, client, caller))),
             route('GET', '/v1/notices/:notice', ({ params }) => ({ notice: service.getNotice(params.notice) })),
-            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
-            route('POST', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
-            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.releaseNotice(params.notice, body)),
-            route('DELETE', '/v1/notices/:notice', ({ params }) => service.removeNotice(params.notice)),
+            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.changeNotice(params.notice, 'update', body)),
+            route('POST', '/v1/notices/:notice', ({ params, body }) => service.changeNotice(params.notice, 'update', body)),
+            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.changeNotice(params.notice, 'release', body)),
+            route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
+            route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
+            route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

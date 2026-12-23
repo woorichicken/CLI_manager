@@ -340,6 +340,39 @@ export class HostCatalog {
     }
 
     /**
+     * The other Macs listed here, each once however many entries lead to it. `current`: its app takes shared work
+     * (decision 0034); null before its first answer since this app started.
+     */
+    listedMacs(): Array<{ id: string | null; name: string; targets: string[]; host: HostSessionsHost; reachable: boolean; current: boolean | null; apiOff: boolean }> {
+        const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
+        const macs = new Map<string, ReturnType<HostCatalog['listedMacs']>[number]>()
+        for (const host of this.deps.hosts()) {
+            const entry = this.entries.get(host.hostId)
+            const id = entry?.macId ?? null
+            const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
+            const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
+            const key = id ?? `host:${host.target}`
+            const kept = macs.get(key)
+            const current = answered ? entry.kinds.length > 0 : null
+            const apiOff = entry?.catalog === 'down' && entry.daemon === 'ok'
+            if (kept) {
+                kept.targets.push(host.target)
+                // what the entry that answers now says holds, over what another last said
+                if (!kept.reachable && reachable) Object.assign(kept, { host, reachable, current, apiOff: false })
+                kept.current ??= current
+                continue
+            }
+            macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff })
+        }
+        return [...macs.values()]
+    }
+
+    /** This Mac among the others. */
+    get me(): { id: string; name: string } {
+        return { ...this.store.me }
+    }
+
+    /**
      * What this Mac holds, told to `peer` so it sends what is newer: of the Macs this one does not read itself — each of
      * those it reads sends its own. A peer that does not read every kind would leave a gap, so it is asked for no other
      * Mac's items.

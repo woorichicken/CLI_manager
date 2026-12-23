@@ -343,12 +343,16 @@ declare global {
             clearInboxRead: () => Promise<number>
             /** Session notices (decision 0025) with every target session's state. */
             getNotices: () => Promise<NoticeView[]>
+            /** The other Macs a notice can go to (decision 0034). */
+            getNoticeMacs: () => Promise<Array<{ id: string; name: string }>>
             /** A notice changed (or a session's state in one): read getNotices again. */
             onNoticesChanged: (callback: () => void) => () => void
             createNotice: (draft: NoticeDraft) => Promise<NoticeCallResult>
             updateNotice: (id: string, draft: Partial<NoticeDraft>) => Promise<NoticeCallResult>
             /** Ends it now; `sessionIds` get the release line (`text`, or the notice's own text). */
             releaseNotice: (id: string, sessionIds: string[], text?: string) => Promise<NoticeCallResult>
+            /** Ends a notice made on another Mac on this one alone. */
+            stopNoticeHere: (id: string) => Promise<NoticeCallResult>
             removeNotice: (id: string) => Promise<NoticeCallResult>
             getChecklists: () => Promise<Checklist[]>
             onChecklists: (callback: (checklists: Checklist[]) => void) => () => void

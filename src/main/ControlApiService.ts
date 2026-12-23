@@ -63,21 +63,29 @@ import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
-import {
+import { REACHED_MAX,
     checkNoticeTarget,
     checkNoticeText,
     checkNoticeUntil,
+    isDayKey,
     noticeActive,
     noticeLine,
     targetMatches,
+    releasedFromHere,
+    typedFromHere,
     viewNotice,
+    wasReached,
+    type NoticeOrigin,
+    type NoticePatch,
+    type NoticeMac,
     type NoticeSessionInfo,
     type NoticeStore
 } from './NoticeStore'
-import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
+import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistItemRev, checklistRev } from './sharedWorkRows'
+import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -660,6 +668,12 @@ export interface ControlApiDeps {
     /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
     notices?: NoticeStore
     noticeSessions?: () => NoticeSessionInfo[]
+    /** The other Macs a notice can go to (decision 0034). */
+    noticeMacs?: () => NoticeMac[]
+    /** Someone reads the list of notices: the other Macs' session rows are asked again. */
+    noticesLookedAt?: () => void
+    /** Asks the Mac that owns something to change it, once. */
+    askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
@@ -746,6 +760,20 @@ export interface ControlApiStore {
     get(key: string): unknown
     set(key: string, value: unknown): void
 }
+
+const NOTICE_ID = /^[A-Za-z0-9_-]{1,64}$/
+const NOTICE_NAME_MAX = 64
+const NOTICE_LIST_MAX = REACHED_MAX
+const badNotice = (what: string): ControlApiError => new ControlApiError(400, 'bad_request', what)
+
+function noticeOrigin(value: unknown): NoticeOrigin {
+    const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    const former = raw.former ?? []
+    if (typeof raw.id !== 'string' || !NOTICE_ID.test(raw.id) || typeof raw.name !== 'string' || !raw.name.trim()) throw badNotice('origin { id, name } is required')
+    if (!Array.isArray(former) || former.length > 16 || former.some((id) => typeof id !== 'string' || !NOTICE_ID.test(id))) throw badNotice('origin.former must be a list of ids')
+    return { id: raw.id, name: raw.name.trim().slice(0, NOTICE_NAME_MAX), former: former as string[] }
+}
+const FOLDERS_ARE_LOCAL = 'Session folders differ between Macs: a notice for a folder is for this Mac only (macs: "this").'
 
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
@@ -2904,11 +2932,15 @@ export class ControlApiService {
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
         const store = this.noticeStore()
         const sessions = this.noticeSessionList()
-        if (options.session === undefined) return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+        if (options.session === undefined) {
+            this.deps.noticesLookedAt?.()
+            return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+        }
         const session = sessions.find((s) => s.id === options.session)
         if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${options.session}. It may have been closed.`)
         const now = new Date()
-        const mine = store.list().filter((n) => noticeActive(n, now) && targetMatches(n.target, session))
+        const macs = this.deps.noticeMacs?.() ?? []
+        const mine = store.list().filter((n) => noticeActive(n, now) && targetMatches(n.target, session) && (wasReached(n, session.id) || typedFromHere(n, session, macs)))
         store.noteRead(mine.map((n) => n.id), session.id)
         return {
             notices: mine.map((n) => {
@@ -2932,6 +2964,8 @@ export class ControlApiService {
         const notice = store.create({
             text: text.text,
             target,
+            macs: this.checkMacs(body.macs, target),
+            macsChosen: body.macs !== undefined,
             until: until.until ?? null,
             client,
             ...(caller && this.hasSession(caller) ? { createdBy: caller } : {})
@@ -2944,7 +2978,7 @@ export class ControlApiService {
         const store = this.noticeStore()
         const notice = store.get(this.requireNotice(id))!
         if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
-        const patch: { text?: string; target?: NoticeTarget; until?: string | null } = {}
+        const patch: NoticePatch = {}
         if (body.text !== undefined) {
             const text = checkNoticeText(body.text)
             if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
@@ -2953,7 +2987,16 @@ export class ControlApiService {
         const until = checkNoticeUntil({ until: body.until, days: body.days, untilReleased: body.untilReleased }, { required: false })
         if (!until.ok) throw new ControlApiError(400, 'bad_request', until.message)
         if (until.until !== undefined) patch.until = until.until
-        if (body.to !== undefined || body.target !== undefined) patch.target = this.checkTarget(body.to ?? body.target)
+        if (body.to !== undefined || body.target !== undefined) {
+            patch.target = this.checkTarget(body.to ?? body.target)
+        }
+        // which Macs follows who it is for, unless somebody chose them
+        if (notice.macs !== undefined && (patch.target || body.macs !== undefined)) {
+            const target = patch.target ?? notice.target
+            const chosen = body.macs ?? (notice.macsChosen && !target.folderIds?.length ? notice.macs : undefined)
+            patch.macs = this.checkMacs(chosen, target)
+            patch.macsChosen = body.macs !== undefined
+        }
         if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
         store.update(notice.id, patch)
         return { notice: this.describeNotice(notice.id)! }
@@ -2969,11 +3012,14 @@ export class ControlApiService {
         if (releaseText && !releaseText.ok) throw new ControlApiError(400, 'bad_request', releaseText.message)
         const to: string[] = []
         for (const ref of refs as string[]) {
-            const sessionId = this.resolveSessionRef(ref)
+            const sessionId = this.resolveSessionRef(ref) ?? this.sessionElsewhere(noticeId, ref)
             if (!sessionId) throw new ControlApiError(404, 'not_found', `No session "${ref}".`)
             if (!to.includes(sessionId)) to.push(sessionId)
         }
-        const result = store.release(noticeId, { to, ...(releaseText?.ok ? { text: releaseText.text } : {}) })
+        const macs = this.deps.noticeMacs?.() ?? []
+        const notice = store.get(noticeId)!
+        const here = this.noticeSessionList().filter((session) => to.includes(session.id) && releasedFromHere(notice, session, macs)).map((session) => session.id)
+        const result = store.release(noticeId, { to, ...(notice.macs === undefined ? {} : { here }), ...(releaseText?.ok ? { text: releaseText.text } : {}) })
         if (result === 'already') throw new ControlApiError(409, 'released', 'This notice was already released.')
         return { notice: this.describeNotice(noticeId)! }
     }
@@ -2981,6 +3027,110 @@ export class ControlApiService {
     removeNotice(id: string): { removed: true } {
         this.noticeStore().remove(this.requireNotice(id))
         return { removed: true }
+    }
+
+    /**
+     * A change of a notice from a window or a caller: here when it was made here, else asked of the Mac it was made on
+     * (decision 0034) — that Mac brings it back to this one.
+     */
+    async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}): Promise<{ notice: ApiNotice } | { removed: true }> {
+        id = this.requireNotice(id)
+        const { origin } = this.noticeStore().get(id)!
+        if (origin && change === 'release' && body.here === true) {
+            this.noticeStore().stopHere(id)
+            return { notice: this.describeNotice(id)! }
+        }
+        if (!origin) return change === 'update' ? this.updateNotice(id, body) : change === 'release' ? this.releaseNotice(id, body) : this.removeNotice(id)
+        if (!this.deps.askOwner) throw new ControlApiError(409, 'made_elsewhere', `This notice was made on ${origin.name}; change it there.`)
+        const path = `/v1/notices/${encodeURIComponent(id)}`
+        const result = await this.deps.askOwner(origin.id, change === 'remove'
+            ? { method: 'DELETE', path }
+            : { method: 'POST', path: change === 'release' ? `${path}/release` : path, body })
+        if (!result.ok) throw new ControlApiError(result.why === 'refused' || result.why === 'changed' ? 409 : 502, result.code ?? `owner_${result.why}`, result.message)
+        return result.body as { notice: ApiNotice } | { removed: true }
+    }
+
+    /** `POST /v1/notice-copies`: the notices made on another Mac that this one should have; the rest of its copies go. */
+    keepNoticeCopies(body: Record<string, unknown>): { copies: Array<{ id: string; version: number; sessions: NoticeSessionView[] }> } {
+        const origin = noticeOrigin(body.origin)
+        const keep = body.keep
+        if (!Array.isArray(keep) || keep.length > NOTICE_LIST_MAX || keep.some((id) => typeof id !== 'string')) throw badNotice('keep must be a list of ids')
+        const kept = this.noticeStore().keepCopies(origin, new Set(keep as string[]))
+        const sessions = this.noticeSessionList()
+        return { copies: kept.map((notice) => ({ id: notice.id, version: notice.updatedAt, sessions: this.ownRows(notice, sessions) })) }
+    }
+
+    /** `POST /v1/notice-copies/:id`: a notice made on another Mac, or a newer version of it. Taking it twice changes nothing. */
+    receiveNotice(id: string, body: Record<string, unknown>): { sessions: NoticeSessionView[] } {
+        const store = this.noticeStore()
+        const origin = noticeOrigin(body.origin)
+        const sent = (body.notice && typeof body.notice === 'object' ? body.notice : {}) as Record<string, unknown>
+        if (!NOTICE_ID.test(id)) throw badNotice('id is not a notice id')
+        const text = checkNoticeText(sent.text)
+        if (!text.ok) throw badNotice(text.message)
+        if (sent.until !== null && (typeof sent.until !== 'string' || !isDayKey(sent.until))) throw badNotice('until must be a date or null')
+        const ids = (key: string): string[] => {
+            const list = sent[key] ?? []
+            if (!Array.isArray(list) || list.length > NOTICE_LIST_MAX || list.some((v) => typeof v !== 'string' || !NOTICE_ID.test(v))) throw badNotice(`${key} must be a list of session ids`)
+            return list as string[]
+        }
+        // sessions are named by id: one that does not run here simply matches nothing
+        const target = checkNoticeTarget(sent.target, { session: (ref) => (NOTICE_ID.test(ref) ? ref : null), folder: () => null })
+        if (!target.ok) throw badNotice(target.message)
+        const time = (key: string): number | undefined => {
+            const at = sent[key]
+            if (at !== undefined && (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0)) throw badNotice(`${key} must be a time`)
+            return at
+        }
+        const [createdAt, updatedAt, releasedAt] = [time('createdAt'), time('updatedAt'), time('releasedAt')]
+        if (!createdAt || !updatedAt) throw badNotice('createdAt and updatedAt are required')
+        const releaseText = sent.releaseText === undefined ? undefined : checkNoticeText(sent.releaseText)
+        if (releaseText && !releaseText.ok) throw badNotice(releaseText.message)
+        const sessions = this.noticeSessionList()
+        const taken = store.receive({
+            id, text: text.text, target: target.target, until: sent.until as string | null, createdAt, updatedAt, reached: ids('reached'),
+            ...(releasedAt ? { releasedAt, releaseTo: ids('releaseTo') } : {}), ...(releaseText?.ok ? { releaseText: releaseText.text } : {})
+        }, origin, new Set(sessions.filter((session) => !session.runsOn).map((session) => session.id)))
+        if (taken === 'full') throw new ControlApiError(409, 'too_many', 'Too many notices here. Remove ended ones first.')
+        if (taken === 'not_yours') throw new ControlApiError(409, 'not_yours', 'A notice with this id was made on another Mac.')
+        return { sessions: this.ownRows(store.get(id)!, sessions) }
+    }
+
+    private ownRows(notice: Notice, sessions: NoticeSessionInfo[]): NoticeSessionView[] {
+        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions
+    }
+
+    /**
+     * Which Macs a new notice is for: every listed one unless the caller says otherwise. Session folders exist on one
+     * Mac only. Chosen sessions go to the Macs they run on, so the others are not shown a notice for nobody of theirs.
+     */
+    private checkMacs(value: unknown, target: NoticeTarget): NoticeMacs {
+        const macs = this.deps.noticeMacs?.() ?? []
+        if (target.folderIds?.length) {
+            if (value !== undefined && value !== 'this') throw new ControlApiError(400, 'bad_target', FOLDERS_ARE_LOCAL)
+            return 'this'
+        }
+        if (value === 'this') return 'this'
+        if (Array.isArray(value)) {
+            const ids = value.map((ref) => macs.find((mac) => mac.id === ref || (typeof ref === 'string' && mac.name.toLowerCase() === ref.trim().toLowerCase()))?.id)
+            if (!ids.length || ids.some((id) => !id)) throw new ControlApiError(400, 'bad_target', `macs must be "all", "this", or names of Macs listed here: ${macs.filter((mac) => mac.id).map((mac) => mac.name).join(', ') || 'none'}`)
+            return [...new Set(ids as string[])]
+        }
+        if (value !== undefined && value !== 'all') throw new ControlApiError(400, 'bad_target', 'macs must be "all", "this", or a list of Macs')
+        const onlySessions = target.sessionIds?.length && !target.all && !target.tags?.length && !target.roles?.length
+        if (!onlySessions) return 'all'
+        const destinations = this.noticeSessionList().filter((session) => target.sessionIds!.includes(session.id)).flatMap((session) => session.runsOn ?? [])
+        if (!destinations.length) return 'this'
+        const ids = destinations.map((destination) => macs.find((mac) => mac.targets.includes(destination))?.id)
+        return ids.every((id): id is string => !!id) ? [...new Set(ids)] : 'all'
+    }
+
+    /** A session of another Mac as that Mac's rows name it, by id or the start of one. */
+    private sessionElsewhere(noticeId: string, ref: string): string | null {
+        const ids = [...new Set(Object.values(this.noticeStore().get(noticeId)?.delivered ?? {}).flatMap((mac) => mac.rows.map((row) => row.sessionId)))]
+        if (ids.includes(ref)) return ref
+        const matches = ref.length < 8 ? [] : ids.filter((id) => id.startsWith(ref))
+        return matches.length === 1 ? matches[0] : null
     }
 
     private noticeStore(): NoticeStore {
@@ -3026,7 +3176,7 @@ export class ControlApiService {
         const view = viewNotice(notice, sessions, {
             folder: (folderId) => this.deps.sessionFolders.list().find((f) => f.id === folderId)?.name,
             session: (sessionId) => names.sessions.get(sessionId)
-        })
+        }, new Date(), this.deps.noticeMacs?.() ?? [])
         const iso = (at: number | undefined | null): string | null => (typeof at === 'number' ? new Date(at).toISOString() : null)
         return {
             ...view,

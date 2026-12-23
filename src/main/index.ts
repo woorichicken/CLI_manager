@@ -24,6 +24,8 @@ import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
+import { NoticeShare } from './NoticeShare'
+import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
 import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
@@ -699,9 +701,11 @@ const checklists = new ChecklistStore(store, (all) => {
 // Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
 // agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
 let noticeDelivery: NoticeDelivery | null = null
+let noticeShare: NoticeShare | null = null
 const notices = new NoticeStore(store, () => {
     broadcast(NOTICES_CHANNEL, null)
     noticeDelivery?.poke()
+    void noticeShare?.tick()
 })
 /** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */
 function noticeSessionInfos(): NoticeSessionInfo[] {
@@ -715,7 +719,9 @@ function noticeSessionInfos(): NoticeSessionInfo[] {
                 ...(session.sessionFolderId ? { folderId: session.sessionFolderId } : {}),
                 ...(session.tags?.length ? { tags: session.tags } : {}),
                 ...(session.role ? { role: session.role } : {}),
-                agent: chatAgentOf(tool) !== null
+                agent: chatAgentOf(tool) !== null,
+                // in that Mac's CLI Manager, whoever opened it; an ssh + tmux session is this Mac's to type into
+                ...(session.remote?.via === 'daemon' ? { runsOn: session.remote.host } : {})
             }
         })
     )
@@ -723,10 +729,11 @@ function noticeSessionInfos(): NoticeSessionInfo[] {
 function noticeViews(): NoticeView[] {
     const sessions = noticeSessionInfos()
     const folders = sessionFolders.list()
+    const macs = noticeShare?.macs() ?? []
     return notices.list().map((notice) => viewNotice(notice, sessions, {
         folder: (id) => folders.find((f) => f.id === id)?.name,
         session: sessionNameOf
-    }))
+    }, new Date(), macs))
 }
 
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
@@ -1042,6 +1049,9 @@ const controlApiService: ControlApiService = new ControlApiService({
     checklists,
     notices,
     noticeSessions: noticeSessionInfos,
+    noticeMacs: () => noticeShare?.macs() ?? [],
+    noticesLookedAt: () => noticeShare?.lookedAt(),
+    askOwner: (macId, request) => ownerCalls.ask(macId, request),
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
@@ -1274,6 +1284,23 @@ sharedWorkChanged = (kind) => {
     sharedWorkRows.changed(kind)
     hostCatalog.ownChanged()
 }
+/** An edit of another Mac's item, asked of that Mac (decision 0034). */
+const ownerCalls = new OwnerCalls({
+    hostOf: (macId) => hostCatalog.hostOf(macId),
+    nameOf: (macId) => hostCatalog.listedMacs().find((mac) => mac.id === macId)?.name,
+    apiOn: () => controlApiServer.state().running,
+    call: (host, request) => remoteControlApi.forward(host.target, host.name, { ...request, contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
+    readAgain: (hostId) => hostCatalog.readNow(hostId)
+})
+noticeShare = new NoticeShare({
+    store: notices,
+    me: () => hostCatalog.me,
+    macs: () => hostCatalog.listedMacs(),
+    apiOn: () => controlApiServer.state().running,
+    typing: () => noticeDelivery?.typing === true,
+    call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
+    tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
+})
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
 // opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
@@ -1686,6 +1713,7 @@ const conversationService: ConversationService = new ConversationService({
 noticeDelivery = new NoticeDelivery({
     store: notices,
     sessions: noticeSessionInfos,
+    macs: () => noticeShare?.macs() ?? [],
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
     // the Chat shows the line as a notice, not as something the person typed there
     onTyped: (sessionId, text, at) => {
@@ -5292,7 +5320,11 @@ app.whenReady().then(async () => {
     })
     ipcMain.handle('clear-inbox-read', (): number => inbox.clearRead())
     // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
-    ipcMain.handle('get-notices', (): NoticeView[] => noticeViews())
+    ipcMain.handle('get-notices', (): NoticeView[] => {
+        noticeShare?.lookedAt()
+        return noticeViews()
+    })
+    ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id ? [{ id: mac.id, name: mac.name }] : [])))
     const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
         try {
             work()
@@ -5303,14 +5335,16 @@ app.whenReady().then(async () => {
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
         const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
-        return { text: d.text, to: d.target, ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+        return { text: d.text, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
     }
     ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
-    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) =>
-        noticeCall(() => controlApiService.updateNotice(String(id), noticeBody(draft))))
+    const changeNotice = async (...change: Parameters<ControlApiService['changeNotice']>): Promise<{ ok: true } | { ok: false; message: string }> =>
+        controlApiService.changeNotice(...change).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
+    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) => changeNotice(String(id), 'update', noticeBody(draft)))
     ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
-        noticeCall(() => controlApiService.releaseNotice(String(id), { sessions, text })))
-    ipcMain.handle('remove-notice', (_e, id: unknown) => noticeCall(() => controlApiService.removeNotice(String(id))))
+        changeNotice(String(id), 'release', { sessions, text }))
+    ipcMain.handle('stop-notice-here', (_e, id: unknown) => changeNotice(String(id), 'release', { here: true }))
+    ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.
     ipcMain.handle('get-checklists', () => checklists.list())
@@ -5855,6 +5889,7 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    noticeShare?.start()
 
     phone = setupPhone({
         store,
@@ -6018,6 +6053,7 @@ app.on('will-quit', () => {
     foreignSessions.stop()
     hostSessions.stop()
     hostCatalog.stop()
+    noticeShare?.stop()
     cronService.stop()
     botWebhooks.stop()
     void controlApiServer.stop()
