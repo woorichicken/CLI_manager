@@ -127,6 +127,11 @@ Any session may append to `## Open` without running a curation skill.
   - Browser 탭의 세션 고르개는 숨긴(`putAway`) 세션을 그대로 보인다(`App.tsx`).
 - 트리거 — 첫 줄은 공지가 뜻하지 않은 맥에 갔다는 말이 나오거나 폼을 다시 만질 때, 나머지는 제보가 올 때.
 
+### 폰에 다른 맥 세션 — 만들어 두고 켜지 않음 (2026-12-24, 결정 0030 조각 6 의 5)
+
+- 관찰 — 폰 List·Tree 에 다른 맥 줄을 어둡게 그리고 누르면 그 맥 폰 페이지로 가는 것까지 있다(`phone/phoneOtherMacs.ts`, T960 · T961 ③ fixme). 이 맥하고만 짝지은 폰이 다른 맥의 세션 이름과 마지막 줄을 읽게 되는 일이라 사람이 그 화면을 승인한 뒤에 켠다.
+- 트리거 — 사람이 승인하면 `src/main/index.ts` `setupPhone` 에 `otherMacs: () => { hostCatalog.looked(); return hostCatalog.state().hosts }` 를 넣고 T961 ③ 의 fixme 를 푼다.
+
 ### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
 
 - 관찰 — 이 맥 Loop 탭의 × 는 목록에서만 빼고 터미널(과 그 안의 Claude)은 남긴다: 어디서도 안 보인 채 앱이 꺼질 때까지 돈다. Restart 는 Ctrl-C 한 번 뒤 곧바로 `claude --resume …` 을 친다 — Claude 가 살아 있으면 그 줄이 말로 들어갈 수 있다. API·다른 맥에서 부르는 길(결정 0034 조각 5)은 끝난 것을 보고 치고, 지우면 끝낸다.

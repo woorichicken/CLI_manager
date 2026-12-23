@@ -1,3 +1,4 @@
+import { oldDaemonWords } from '../../../../shared/hostCatalog'
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Server } from 'lucide-react'
 import { remoteHostDestination, type CliManagerSessions, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
@@ -34,23 +35,26 @@ function CheckLine({ line, label, value, tone }: { line: string; label: string; 
     )
 }
 
-const CLI_MANAGER_SESSIONS_TEXT: Record<CliManagerSessions, string> = {
+const CLI_MANAGER_SESSIONS_TEXT: Record<Exclude<CliManagerSessions, 'daemon-too-old'>, string> = {
     ok: 'ready for sessions from this Mac',
     'no-daemon': 'not running, or «Sessions from other Macs» is off there',
-    'daemon-too-old': 'an older version — update it there',
     unknown: 'an older version — update it there',
     refused: 'its terminal host refused this Mac',
     'no-answer': 'its terminal host did not answer'
 }
 
-function cliManagerLine(result: RemoteHostCheckResult): { value: string; tone: 'ok' | 'warn' } | null {
+function cliManagerLine(result: RemoteHostCheckResult, hostName: string): { value: string; tone: 'ok' | 'warn' } | null {
     if (result.cliManager === undefined) return null
     if (result.cliManager === null) return { value: 'Not installed', tone: 'warn' }
     const sessions = result.cliManagerSessions ?? 'unknown'
+    if (sessions === 'daemon-too-old') {
+        const { why, fix } = oldDaemonWords(hostName)
+        return { value: `${result.cliManager} · ${why} ${fix}`, tone: 'warn' }
+    }
     return { value: `${result.cliManager} · ${CLI_MANAGER_SESSIONS_TEXT[sessions]}`, tone: sessions === 'ok' ? 'ok' : 'warn' }
 }
 
-function CheckResult({ result }: { result: RemoteHostCheckResult }) {
+function CheckResult({ result, hostName }: { result: RemoteHostCheckResult; hostName: string }) {
     if (!result.connected) {
         return (
             <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="false">
@@ -64,7 +68,7 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
         : result.claudeLogin === 'logged-out'
             ? 'Not logged in — over ssh a Mac\'s keychain is locked; a setup token is needed'
             : 'Unknown'
-    const cliManager = cliManagerLine(result)
+    const cliManager = cliManagerLine(result, hostName)
     return (
         <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
             <CheckLine line="connection" label="Connection" value={`Connected (${(result.tookMs / 1000).toFixed(1)} s)`} tone="ok" />
@@ -195,7 +199,7 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                     {confirmDelete ? 'Delete — sure?' : 'Delete'}
                 </button>
             </div>
-            {check && <CheckResult result={check} />}
+            {check && <CheckResult result={check} hostName={host.name} />}
         </li>
     )
 }

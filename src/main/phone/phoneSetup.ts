@@ -21,7 +21,10 @@ import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThre
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
-import { sessionForestFor, unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { mergedForest } from '../../renderer/src/utils/otherMacs'
+import type { HostReachView } from '../../shared/hostCatalog'
+import { phoneOtherMacs } from './phoneOtherMacs'
 import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, sidebarBots } from '../../renderer/src/utils/bots'
 import type { BotView } from '../../shared/bots'
 import { botItemSections, botItemsOf } from '../../shared/botItems'
@@ -103,6 +106,8 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
+    /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
+    otherMacs?(): HostReachView[]
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
     feedback?: PhoneFeedbackDeps
 }
@@ -125,6 +130,8 @@ export interface PhoneSetup {
     server: PhoneServer
     /** apply the saved setting at startup */
     start(): Promise<void>
+    /** Where a phone opens this Mac's page, '' while Phone is off or Tailscale is not known. */
+    ownUrl(): string
     /** a session was deleted */
     forgetSession(sessionId: string): void
 }
@@ -251,9 +258,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         })
         // The sidebar's Tree (Sidebar/index.tsx sessionForest): the same function over the same entries —
         // the sidebar's order with pinned first and no recently viewed order, so a look never moves a row.
-        const forest = settings?.showSessionTree === false
-            ? null
-            : sessionForestFor(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []))
+        const showsTree = settings?.showSessionTree !== false
+        const hosts = deps.otherMacs?.() ?? []
+        const forest = mergedForest(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []), hosts)
+        const otherMacs = phoneOtherMacs({ hosts, forest, macs: resolvePhoneMacOrder((settings?.phone ?? DEFAULT_PHONE).macOrder, { self: tailscale.peek()?.selfMac ?? null, peers: tailscale.peek()?.peers ?? [] }), maskLine })
         let bots: PhoneBot[] | undefined
         if (deps.bots && botsShown(settings)) {
             const items = botItems(deps.bots.checklists())
@@ -275,14 +283,15 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 .map(({ folder }) => ({ id: folder.id, name: folder.name })),
             // every folder, empty ones too: where «Move to Folder» may send a row (decision 0009 amendment 2026-12-03)
             ...(deps.moveSessionToFolder ? { allSessionFolders: sessionFolders.map((folder) => ({ id: folder.id, name: folder.name })) } : {}),
-            ...(forest
+            ...(showsTree
                 ? {
                       tree: {
-                          rows: forest.rows.map((row) => ({ id: row.session.id, depth: row.depth })),
-                          unlinked: forest.unlinked.map((entry) => entry.session.id)
+                          rows: forest.rows.map(({ id, depth }) => ({ id, depth })),
+                          unlinked: forest.unlinked.map(({ id }) => id)
                       }
                   }
-                : {})
+                : {}),
+            ...(otherMacs.length > 0 ? { otherMacs } : {})
         }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
@@ -523,6 +532,11 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         async start() {
             const state = await server.apply(settings())
             if (state.error) console.error('[phone]', state.error)
+        },
+        ownUrl() {
+            if (!server.state().running) return ''
+            const test = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_PHONE_URL : undefined
+            return test ?? tailscale.peek()?.selfMac?.url ?? ''
         },
         forgetSession(sessionId) {
             push.forgetSession(sessionId)

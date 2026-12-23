@@ -6,6 +6,7 @@ import { spawn } from 'child_process'
 import { homedir, userInfo } from 'os'
 import { Duplex } from 'stream'
 import type { PtyDaemonTransport } from './PtyDaemonClient'
+import { oldDaemonWords, type HostRefusal } from '../../shared/hostCatalog'
 import { maskSecretLines } from '../maskSecrets'
 
 /** How much of the child's stderr is kept: its last lines say why ssh gave up. */
@@ -99,9 +100,21 @@ function sshReason(text: string): string {
     return match ? ` (${maskSshLine(match[1]).replace(/[\r\n\x1b]/g, ' ').slice(0, 160)})` : ''
 }
 
+/** What a bridge's refusal means for the host's own sessions, or null when `text` is not one. */
+export function hostRefusalOf(text: string | null): HostRefusal | null {
+    const word = /pty daemon refused: ([a-z-]+)/.exec(text ?? '')?.[1]
+    if (word === 'no-daemon' || word === 'no-app') return word
+    // the bridge is the host's app on disk: a daemon it does not speak with was started by an earlier one
+    if (word === 'daemon-too-old' || word === 'protocol') return 'daemon-too-old'
+    return word ? 'refused' : null
+}
+
+const withoutLastStop = (words: string): string => words.replace(/\.$/, '')
+
 /** Why a remote daemon session did not start — the bridge's refusals, in the words the person can act on. */
 export function remoteDaemonRefusalLine(error: unknown, target: string): string {
     const text = String((error as Error)?.message ?? error)
+    const oldDaemon = oldDaemonWords(target)
     const why = text.startsWith('ssh: ')
         ? `could not reach ${target}${sshReason(text)}`
         : /no-app/.test(text)
@@ -109,7 +122,7 @@ export function remoteDaemonRefusalLine(error: unknown, target: string): string 
           : /no-daemon/.test(text)
             ? `CLI Manager on ${target} is not running, or «Sessions from other Macs» is off there`
             : /daemon-too-old|protocol/.test(text)
-              ? `CLI Manager on ${target} is an older version — update it there`
+              ? withoutLastStop(`${oldDaemon.why} ${oldDaemon.fix}`)
               : `could not reach ${target}`
     return `\r\n\x1b[2m[Not started — ${why}. Press Enter to try again.]\x1b[0m\r\n`
 }

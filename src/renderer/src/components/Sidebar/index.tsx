@@ -14,7 +14,7 @@ import { SidebarSearchInput, SidebarSearchStatus, SidebarGroupHeading, findMatch
 import { SidebarSessionList } from './SidebarSessionList'
 import { SidebarAllSessions } from './SidebarAllSessions'
 import { SidebarSessionTree } from './SidebarSessionTree'
-import { sessionForestFor, sessionTreeFor, wouldMakeLoop, handParentsInTheWay, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
+import { sessionTreeFor, wouldMakeLoop, handParentsInTheWay, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { relatedForAgent } from '../../utils/relatedForAgent'
 import { DropNotice, SessionDropContext, SessionDropContextValue, useDropNotice } from './sessionDrop'
 import { sessionsInSidebarOrder, sidebarWorkspaceOrder, orderForAllSessions, withKeptInPlace, type SessionLanding } from '../../utils/sessionNavigation'
@@ -29,6 +29,10 @@ import { useBots } from '../../hooks/useBots'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { SidebarBots } from './SidebarBots'
 import { SidebarHostCatalog } from './SidebarHostCatalog'
+import { mergedForest } from '../../utils/otherMacs'
+import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
+import type { HostCatalogRow } from '../../../../shared/hostCatalog'
+import { isSessionWorkRole } from '../../../../shared/sessionLabels'
 import { remoteBotKey } from '../../../../shared/remoteBots'
 import { remoteBotOfSession, useRemoteBots, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
@@ -937,6 +941,21 @@ export function Sidebar({
     const shownSessionEntries = statusIds
         ? labelledSessionEntries.filter(entry => statusIds.has(entry.session.id))
         : labelledSessionEntries
+    // Another Mac's sessions this Mac has only list rows for (decision 0030). The role/tag filter reads them too; a status
+    // filter leaves them out, as its counts do: it asks what needs a look here.
+    const otherHosts = useHostCatalogHosts()
+    const hostsWithRows = (keeps: (row: HostCatalogRow) => boolean) =>
+        otherHosts.map(host => ({ ...host, rows: host.rows.filter(keeps) })).filter(host => host.rows.length > 0)
+    const listedHosts = useMemo(
+        () => statusIds
+            ? []
+            : labelFilter.active
+                ? hostsWithRows(row => matchesSessionLabels({ role: isSessionWorkRole(row.role) ? row.role : undefined, tags: row.tags }, labelFilter.filter))
+                : otherHosts,
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [otherHosts, statusIds, labelFilter.active, labelFilter.filter]
+    )
+    const foundHosts = isSearching ? hostsWithRows(row => findMatchingSessions([{ session: row }], searchQuery).length > 0) : []
     // All sessions' "New session" (c63a93c0) offers the projects the sidebar shows, in its order.
     const [newSessionOpen, setNewSessionOpen] = useState(false)
     // Opened from a session folder's right-click menu: the new session is filed there (b9038a0e).
@@ -949,14 +968,14 @@ export function Sidebar({
     // first, then sidebar order.
     const sessionForest = useMemo(
         () => allSessionsLayout === 'tree'
-            ? sessionForestFor(sessionRelations, orderForAllSessions(
+            ? mergedForest(sessionRelations, orderForAllSessions(
                 sessionsInSidebarOrder(listedWorkspaces, folders, showWorktrees, showPlayground)
                     .filter(entry => !labelFilter.active || matchesSessionLabels(entry.session, labelFilter.filter))
                     .filter(entry => !statusIds || statusIds.has(entry.session.id)),
                 []
-            ))
+            ), listedHosts)
             : null,
-        [allSessionsLayout, sessionRelations, listedWorkspaces, folders, showWorktrees, showPlayground, labelFilter.active, labelFilter.filter, statusIds]
+        [allSessionsLayout, sessionRelations, listedWorkspaces, folders, showWorktrees, showPlayground, labelFilter.active, labelFilter.filter, statusIds, listedHosts]
     )
     const sessionResults = isSearching ? findMatchingSessions(sessionsInSidebarOrder(workspaces, folders, showWorktrees, showPlayground), searchQuery) : []
     const isAllSessionsView = viewMode === 'all'
@@ -1598,7 +1617,7 @@ export function Sidebar({
 
                 {isSearching ? (
                     <div data-testid="sidebar-search-results" className="flex-1 overflow-y-auto p-2 space-y-0.5">
-                        <SidebarSearchStatus query={searchQuery} projectCount={searchResults.length} sessionCount={sessionResults.length} />
+                        <SidebarSearchStatus query={searchQuery} projectCount={searchResults.length} sessionCount={sessionResults.length + foundHosts.length} />
                         {searchResults.map(workspace => (
                             <WorkspaceItem
                                 key={workspace.id}
@@ -1645,6 +1664,7 @@ export function Sidebar({
                                 </div>
                             </>
                         )}
+                        <SidebarHostCatalog hosts={foundHosts} fontSize={fontSize} allOpen />
                     </div>
                 ) : starredView.open ? (
                     <div data-testid="sidebar-starred-list" className="flex-1 overflow-y-auto px-2 pb-2">
@@ -1689,6 +1709,8 @@ export function Sidebar({
                                     if (owner) handleSessionContextMenu(event, owner.id, childId)
                                 }}
                             />
+                        ) : sessionForest && (shownSessionEntries.length > 0 || sessionForest.macs.length > 0) ? (
+                            <SidebarSessionTree forest={sessionForest} listProps={allSessionsListProps} knownIds={existingSessionIds} />
                         ) : allSessionEntries.length === 0 ? (
                             <div className="px-2 py-3 text-xs text-gray-500">No sessions yet</div>
                         ) : shownSessionEntries.length === 0 ? (
@@ -1696,8 +1718,6 @@ export function Sidebar({
                                 No session matches the filter.{' '}
                                 <button className="text-blue-300 hover:underline" onClick={() => { labelFilter.setFilter({ role: null, tag: null }); setStatusFilter(null) }}>Clear filter</button>
                             </div>
-                        ) : sessionForest ? (
-                            <SidebarSessionTree forest={sessionForest} listProps={allSessionsListProps} knownIds={existingSessionIds} />
                         ) : sessionFolderActions ? (
                             <SidebarAllSessions
                                 entries={orderForAllSessions(shownSessionEntries, recentIds)}
@@ -1717,6 +1737,7 @@ export function Sidebar({
                         ) : (
                             <SidebarSessionList entries={orderForAllSessions(shownSessionEntries, recentIds)} dividePinned {...allSessionsListProps} />
                         )}
+                        {!threadsView.threadsOpen && !sessionForest && <SidebarHostCatalog hosts={listedHosts} fontSize={fontSize} />}
                         {!threadsView.threadsOpen && hiddenSessionsLine}
                     </div>
                     {onShowSessions && (
@@ -1999,11 +2020,10 @@ export function Sidebar({
                             )
                         })}
                     </Reorder.Group>
+                    <SidebarHostCatalog hosts={otherHosts} fontSize={fontSize} />
                     {hiddenSessionsLine}
                 </div>
                 )}
-
-                <SidebarHostCatalog fontSize={fontSize} />
 
                 {botsSectionOn && onHideBots && (
                     <SidebarBots

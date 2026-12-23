@@ -19,7 +19,7 @@ import { isMemoPages, memoPagesIn, putMemoPages, sameMemo } from '../shared/host
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
-import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
+import { parentsInForest, sessionForestFor, unlistedSessionIds, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
@@ -4032,9 +4032,22 @@ export class ControlApiService {
 
     /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
     listCatalog(): HostCatalogRow[] {
-        return this.workspaces().flatMap((workspace) => workspace.sessions
-            .filter((session) => !session.remote && !session.hidden)
-            .map((session) => {
+        const workspaces = this.workspaces()
+        const relations = this.deps.relations.list()
+        const unlisted = unlistedSessionIds(relations, workspaces)
+        // a session that runs on another Mac holds its place here (one of ours may hang under it); that Mac lists it
+        const forest = sessionForestFor(relations, workspaces.flatMap((workspace) => workspace.sessions
+            .filter((session) => !unlisted.has(session.id))
+            .map((session) => ({ session, workspace }))))
+        const parents = parentsInForest(forest.rows)
+        const here = new Set(workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)))
+        const openerElsewhere = (session: TerminalSession): string | null => {
+            const opener = session.fromOtherMac?.openedBy?.id
+            return opener && !here.has(opener) ? opener : null
+        }
+        return [...forest.rows, ...forest.unlinked]
+            .filter(({ session }) => !session.remote)
+            .map(({ session, workspace }) => {
                 const summary = this.deps.mirror.summary(session.id)
                 const listed = this.describe(workspace, session)
                 return {
@@ -4044,7 +4057,7 @@ export class ControlApiService {
                     sessionFolder: listed.sessionFolder?.name ?? null,
                     role: session.role ?? null,
                     tags: session.tags ?? [],
-                    openedBy: listed.openedBy ?? session.fromOtherMac?.openedBy?.id ?? null,
+                    openedBy: parents.get(session.id) ?? openerElsewhere(session),
                     from: session.fromOtherMac?.from ?? null,
                     state: listed.state,
                     awaitingInput: listed.awaitingInput,
@@ -4052,7 +4065,7 @@ export class ControlApiService {
                     lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
                     bot: session.bot ?? null
                 }
-            }))
+            })
     }
 
     exchangeHostCatalog(body: Record<string, unknown>): unknown {
