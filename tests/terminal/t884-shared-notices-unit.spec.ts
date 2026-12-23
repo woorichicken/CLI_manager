@@ -242,7 +242,9 @@ test.describe('T884 a notice on every Mac', () => {
         expect(net.counts()).toMatchObject({ b1: 2, b2: 1 })
         const sent = reachedSessions(june.store.get(id)!)
         expect(sent).toHaveLength(1_000)
-        expect(sent.slice(0, 2), 'the open one, then the last to close').toEqual(['j1', 'gone-1000'])
+        // a session open on another Mac has a record here too: the four open ones, then the last to close
+        expect(sent.slice(0, 4).sort()).toEqual(['b1', 'b2', 'j1', 'm1'])
+        expect(sent[4]).toBe('gone-1000')
         // a session opened there after the release is told nothing
         book.sessions.push({ id: 'late', name: 'late', workspaceName: 'x', agent: true })
         await net.round(2)
