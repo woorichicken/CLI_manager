@@ -15,9 +15,12 @@ test.beforeEach(() => {
 })
 test.afterEach(() => bench.end())
 
-async function updated(paths: ReturnType<typeof ptyDaemonPaths>, version: string): Promise<PtyDaemonClient> {
+/** `open`: terminals of an app that did not ask for the handoff — its keys are refused until it is attached again. */
+async function updated(paths: ReturnType<typeof ptyDaemonPaths>, version: string, ...open: Seen[]): Promise<PtyDaemonClient> {
+    const before = open.map((s) => s.snapshots)
     const app = await bench.update(paths, version)
     expect(app.handoffProblem).toBeNull()
+    await until(() => open.every((s, i) => s.snapshots > before[i]))
     return app
 }
 
@@ -31,13 +34,18 @@ test('input the program has not taken yet arrives whole and once', async () => {
     const text = Array.from({ length: 3_000 }, (_, i) => `줄 ${i} ${'x'.repeat(i % 40)}`).join('\r') + '\r'
     for (let i = 0; i < text.length; i += 997) reader.pty.write(text.slice(i, i + 997))
     for (const version of ['2.0.0', '3.0.0']) {
-        await updated(paths, version)
+        await updated(paths, version, reader)
         reader.pty.write(`after ${version}\r`)
     }
     fs.writeFileSync(go, '')
     const wanted = text.replace(/\r/g, '\n') + 'after 2.0.0\nafter 3.0.0\n'
-    await until(() => fs.existsSync(got) && fs.statSync(got).size >= Buffer.byteLength(wanted), 15_000, 'not all of it arrived')
-    expect(fs.readFileSync(got, 'utf8') === wanted).toBe(true)
+    const read = (): string => (fs.existsSync(got) ? fs.readFileSync(got, 'utf8') : '')
+    await until(() => read() === wanted, 15_000).catch(() => {
+        const has = read()
+        let at = 0
+        while (at < wanted.length && has[at] === wanted[at]) at++
+        throw new Error(`${has.length} of ${wanted.length} characters; the first difference at ${at}: ${JSON.stringify(has.slice(at - 20, at + 60))} for ${JSON.stringify(wanted.slice(at - 20, at + 60))}`)
+    })
     reader.pty.write('\x04')
     await until(() => reader.exit !== null)
     expect(reader.exit).toEqual({ exitCode: 5 })
@@ -50,11 +58,11 @@ test('a character and a colour cut in half by the handoff come out whole, and th
     const cut = new Seen(await client.spawn(shell('cut', script)))
     await cut.shows('A')
     await sleep(100)
-    await updated(paths, '2.0.0')
+    await updated(paths, '2.0.0', cut)
     cut.pty.write('\r')
     await cut.shows('한B')
     await sleep(100)
-    await updated(paths, '3.0.0')
+    await updated(paths, '3.0.0', cut)
     cut.pty.write('\r')
     await cut.shows('RED')
     const look = (await bench.client(paths, undefined).attach('cut'))!.attach
@@ -222,8 +230,7 @@ test.describe('with the release before it', () => {
             const sh = new Seen(await app.spawn(shell('sh', 'while read x; do echo "heard $x by $$"; done; exit 8')) as never)
             sh.pty.write('one\r')
             await sh.shows(`heard one by ${sh.pty.pid}`)
-            await updated(paths, '2.0.0')
-            await until(() => sh.snapshots === 1)
+            await updated(paths, '2.0.0', sh)
             sh.pty.write('two\r')
             await sh.shows(`heard two by ${sh.pty.pid}`)
             expect(app.daemonAlive()).toBe(true)

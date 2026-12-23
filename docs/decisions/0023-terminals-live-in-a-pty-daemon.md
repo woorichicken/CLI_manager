@@ -389,6 +389,8 @@ with 0–3 terminals and 302–342 ms with 30 terminals of 2,000 lines; the rehe
   behind on its own socket. The release that bumps the number has to add listening under the new name here first.
 - *New code that passes the rehearsal and still dies in the real start* ends every shell, as a crash of the daemon does
   today. The app then says «Terminal host stopped» and starts a daemon.
+- *Another app on the daemon* (another Mac) did not ask and keeps no input: what is typed there in that instant is
+  refused or lost, as when its connection drops. It attaches again by itself.
 - *A hangup in about 30 ms of that start.* Node sets every signal back to its default as it starts, after the exec and
   before the daemon's first line; a SIGHUP then ends the daemon (measured: from 28 to 60 ms after the exec). Neither
   ignoring nor blocking it before the exec survives that. The daemon has no controlling terminal and nothing here sends
