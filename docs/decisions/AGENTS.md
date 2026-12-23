@@ -60,6 +60,7 @@ know X".
 | [0032](0032-starred-messages-keep-their-words.md) | A star belongs to a conversation and keeps the message's words, masked, on this Mac only; a message that does not fit is never replaced by another | active |
 | [0034](0034-shared-work-has-one-owner-mac.md) | Notices, Autocron jobs, checklists, loops and the inbox are seen on every Mac; one owner Mac holds and runs each, edits are asked of it once; notices go to each Mac directly | proposed |
 | [0035](0035-macs-in-one-group.md) | The person's Macs are one group: confirmed once on one Mac, told to each directly, a key of its own per Mac; what 0034 shares stays within it | proposed |
+| [0036](0036-ending-a-session-can-wait.md) | Ending a session can wait 15 seconds: gone from every list at once, its terminal alive until then, Undo puts it back as it was | proposed |
 
 ## Template
 
