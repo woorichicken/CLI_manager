@@ -42,7 +42,7 @@ function isTextField(target: EventTarget | null): boolean {
 export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, onClose, onShowSession, style }: ChecklistPanelProps) {
     const { checklists, current, index, page, select, macs, onMac, setOnMac } = nav
     const other = current?.other
-    const { shown, readOnly, ops, problem } = useChecklistOps(current)
+    const { shown, readOnly, ops, problem, asked } = useChecklistOps(current)
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
@@ -261,7 +261,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
                         {(shown ?? current).items.map((item) => (
-                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
+                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} ops={ops} readOnly={readOnly || asked.has(item.id)} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
                     {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">
@@ -314,7 +314,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         data-testid="checklist-delete"
                         data-state={confirmDelete ? 'confirm' : 'idle'}
                         onClick={remove}
-                        disabled={readOnly}
+                        disabled={readOnly || (!!current && asked.has(current.id))}
                         className={`flex items-center gap-1 ${confirmDelete ? 'text-red-300' : 'hover:text-red-300'}`}
                         title="Delete this checklist"
                     >

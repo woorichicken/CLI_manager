@@ -31,11 +31,13 @@ function here(id: string): ChecklistOps {
     }
 }
 
-function there(list: HeaderChecklist, say: (problem: string | null) => void): ChecklistOps {
+function there(list: HeaderChecklist, say: (problem: string | null) => void, wait: (key: string, on: boolean) => void): ChecklistOps {
     const { mac, rev, itemRevs } = list.other!
     const ask = async (edit: ChecklistEdit, seen?: string): Promise<ChecklistOpResult> => {
         say(null)
-        const answer = await window.api.editOwnerChecklist(mac.id, list.id, edit, seen)
+        const what = 'itemId' in edit ? edit.itemId : list.id
+        wait(what, true)
+        const answer = await window.api.editOwnerChecklist(mac.id, list.id, edit, seen).finally(() => wait(what, false))
         if (answer.ok) return { ok: true }
         say(answer.message)
         return answer
@@ -56,8 +58,10 @@ function there(list: HeaderChecklist, say: (problem: string | null) => void): Ch
  * The checklist in the panel and what can be done to it. Another Mac's is shown from its copy at once and whole when its
  * Mac answers; every change is asked of that Mac, and while it does not answer the checklist can only be read.
  */
-export function useChecklistOps(list: HeaderChecklist | null): { shown: Checklist | null; readOnly: boolean; ops: ChecklistOps; problem: string | null } {
+export function useChecklistOps(list: HeaderChecklist | null): { shown: Checklist | null; readOnly: boolean; ops: ChecklistOps; problem: string | null; asked: ReadonlySet<string> } {
     const [said, setSaid] = useState<{ id: string; text: string } | null>(null)
+    // asked of its Mac and not answered yet: pressed again now, it would be refused as changed meanwhile
+    const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
     const [whole, setWhole] = useState<{ key: string; list: Checklist } | null>(null)
     const mac = list?.other?.mac
     const askable = !!mac?.direct && mac.reachable
@@ -77,12 +81,12 @@ export function useChecklistOps(list: HeaderChecklist | null): { shown: Checklis
 
     const id = list?.id
     const ops = useMemo(
-        () => (list?.other ? there(list, (text) => setSaid(text === null ? null : { id: list.id, text })) : here(id ?? '')),
+        () => (list?.other ? there(list, (text) => setSaid(text === null ? null : { id: list.id, text }), (what, on) => setAsked((kept) => new Set(on ? [...kept, what] : [...kept].filter((entry) => entry !== what)))) : here(id ?? '')),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [id, key]
     )
     const why = !mac ? null
         : !mac.reachable ? `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
             : !mac.direct ? `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
-    return { shown: whole && whole.key === key ? whole.list : list, readOnly: why !== null, ops, problem: why ?? (said && said.id === id ? said.text : null) }
+    return { shown: whole && whole.key === key ? whole.list : list, readOnly: why !== null, ops, problem: why ?? (said && said.id === id ? said.text : null), asked }
 }
