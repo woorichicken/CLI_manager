@@ -1101,6 +1101,12 @@ export class TerminalManager {
         return this.terminals.has(id)
     }
 
+    /** A program runs in it: a terminal whose shell exited, or went down with its host, is still in the list. */
+    isAlive(id: string): boolean {
+        const pty = this.terminals.get(id)
+        return pty !== undefined && !this.exitedPtys.has(pty)
+    }
+
     showsLiveScreen(id: string): boolean {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess || this.hostLost.has(id)) return false
@@ -1203,8 +1209,28 @@ export class TerminalManager {
      * running session. Typing the start command again into one sends it to
      * whatever runs there (a live agent takes it as a prompt).
      */
-    private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
+    /**
+     * Starts a terminal no window shows. A view that comes later draws what it printed, and types nothing into it. One
+     * whose shell exited gets a new shell under its history. True when a program was in it already.
+     */
+    async startUnseen(id: string, cwd: string, shell?: string): Promise<boolean> {
         if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
+        if (this.terminals.has(id) && !this.isAlive(id)) {
+            this.hostLost.add(id)
+            await this.restartAfterHostLoss(id)
+            return false
+        }
+        return this.ensurePty(id, cwd, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS, shell)
+    }
+
+    /** Takes over those of these terminals the daemon kept, without waiting for a view: they run, and must be known to. */
+    async takeOverKept(terminals: Array<{ id: string; cwd: string }>): Promise<void> {
+        const kept = await this.adoptable
+        await Promise.all(terminals.filter(({ id }) => kept?.has(id)).map(({ id, cwd }) => this.startUnseen(id, cwd)))
+    }
+
+    /** True when the terminal was already there: running, being started, or kept by the daemon. */
+    private async ensurePty(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
         let existed = true
         let spawn = this.spawning.get(id)
         if (!spawn && !this.terminals.has(id)) {
@@ -1218,6 +1244,12 @@ export class TerminalManager {
             existed = await opening
         }
         if (spawn) await spawn
+        return existed
+    }
+
+    private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
+        if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
+        const existed = await this.ensurePty(id, cwd, cols, rows, shell)
 
         // One attach at a time per terminal: output held for an earlier view
         // is in this view's snapshot too, and releasing it later would repeat it here.

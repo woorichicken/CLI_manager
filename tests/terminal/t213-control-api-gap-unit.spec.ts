@@ -75,7 +75,7 @@ function make(options: { loops?: boolean; usage?: UsageSnapshot | null; read?: (
     const quiet = new Proxy({}, { get: () => () => false })
     const deps = {
         store,
-        terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: (id: string) => id === 'term-live' || id === SESSION }),
+        terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: (id: string) => id === 'term-live' || id === SESSION, isAlive: (id: string) => id === 'term-live' || id === SESSION }),
         mirror: new Proxy({ lastOutputAt: () => 0 }, { get: (target, key) => (key in target ? (target as Record<string | symbol, unknown>)[key] : () => false) }),
         broadcast: () => {},
         hookStatus: () => null,
@@ -126,13 +126,13 @@ test.describe('T213 Control API gap routes', () => {
             expect(res.status).toBe(200)
             expect(res.json).toEqual({
                 projects: [
-                    { id: 'lp-live', name: 'Live loop', cwd: '/work/live', running: true, status: 'ready', loopCount: 7, lastLoopAt: '2026-11-29T01:02:03.000Z' },
-                    { id: 'lp-idle', name: 'Idle loop', cwd: '/work/idle', running: false, status: null, loopCount: 0, lastLoopAt: null }
+                    { id: 'lp-live', name: 'Live loop', cwd: '/work/live', running: true, status: 'ready', loopCount: 7, lastLoopAt: '2026-11-29T01:02:03.000Z', problem: null },
+                    { id: 'lp-idle', name: 'Idle loop', cwd: '/work/idle', running: false, status: null, loopCount: 0, lastLoopAt: null, problem: null }
                 ]
             })
             // a loop session whose terminal is gone is not running (an attach cron would fail on it)
             const gone = make().service
-            ;(gone as unknown as { deps: ControlApiDeps }).deps.terminals.hasTerminal = () => false
+            ;(gone as unknown as { deps: ControlApiDeps }).deps.terminals.isAlive = () => false
             expect(gone.listLoops().projects.map((p) => p.running)).toEqual([false, false])
             // nothing leaks: no prompt, no terminal id
             expect(JSON.stringify(res.json)).not.toContain('term-live')

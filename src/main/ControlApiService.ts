@@ -24,7 +24,7 @@ import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
+import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
@@ -44,7 +44,7 @@ import {
     ChecklistAssignee,
     ChecklistItem,
     InboxRequest,
-    LoopState,
+    LoopProject, LoopState,
     UsageSnapshot,
     visibleAiControl,
     ControlApiSessionEvent,
@@ -84,10 +84,11 @@ import { REACHED_MAX,
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
-import { checklistHeadRev, checklistItemRev, checklistRev } from './sharedWorkRows'
+import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 import type { ChecklistElsewhere } from './SharedChecklists'
 import type { ChecklistRevs } from '../shared/sharedChecklists'
+import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -302,6 +303,8 @@ export interface ApiLoop {
     loopCount: number
     /** ISO time of the last counted iteration, null when none */
     lastLoopAt: string | null
+    /** Why its last start did not go all the way, null when it did. */
+    problem: string | null
 }
 
 export interface ApiUsageWindow {
@@ -711,6 +714,7 @@ export interface ControlApiDeps {
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The saved UserSettings and the same apply step as Settings › Save (rule 2026-12-16). */
     settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[], previous: Partial<UserSettings>): void }
+    loopLauncher?: () => LoopLauncher
     loops?: () => LoopState
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
@@ -804,7 +808,7 @@ export class ControlApiService {
         return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
     }
 
-    private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
+    inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
         const run = previous.then(work)
         const tail = run.then(() => undefined, () => undefined)
@@ -941,19 +945,93 @@ export class ControlApiService {
     listLoops(): { projects: ApiLoop[] } {
         if (!this.deps.loops) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
         const state = this.deps.loops()
+        return { projects: state.projects.map((project) => this.describeLoop(project, state)) }
+    }
+
+    getLoop(ref: string): ApiLoop {
+        return this.describeLoop(this.requireLoop(ref))
+    }
+
+    loopRev(ref: string): string {
+        return loopRev(this.requireLoop(ref))
+    }
+
+    async createLoop(input: { project?: unknown; prompt?: unknown }): Promise<ApiLoop> {
+        if (typeof input.project !== 'string' || !input.project.trim()) throw new ControlApiError(400, 'bad_request', 'project is required: a workspace id, name or path.')
+        const prompt = this.loopPrompt(input.prompt)
+        const workspace = this.requireProject(input.project)
+        const made = await this.launching(() => this.launcher().create(workspace.id, prompt))
+        return this.getLoop(made.id)
+    }
+
+    /** Starts it; `restart` ends what runs in it first. */
+    async startLoop(ref: string, input: { prompt?: unknown; restart?: boolean } = {}): Promise<ApiLoop> {
+        const prompt = this.loopPrompt(input.prompt)
+        const project = this.requireLoop(ref)
+        await this.launching(() => this.launcher().launch(project.id, { restart: input.restart, prompt }))
+        return this.getLoop(project.id)
+    }
+
+    /** Takes it off the Loop tab and ends its terminal. */
+    removeLoop(ref: string): void {
+        this.launcher().remove(this.requireLoop(ref).id)
+    }
+
+    /** The first prompt of a loop just started: waits for its agent, and says what went wrong. */
+    async typeFirstLoopPrompt(terminalId: string, prompt: string): Promise<string | null> {
+        const generation = this.controlGeneration(terminalId)
+        if (!(await this.waitForStartup(terminalId, true))) return 'The agent did not finish starting within a minute, so the prompt was not typed.'
+        if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'It asks a question first (for example whether to trust this folder), so the prompt was not typed. Answer it in the Loop tab.'
+        // something may run behind the shell while Claude did not start: the prompt would be a command
+        if ((await this.deps.terminals.foregroundProgram(terminalId)) === null) return 'Claude did not start, so the prompt was not typed. Look at the loop in the Loop tab.'
+        const typed = await this.typeIntoLoop(terminalId, prompt, 'claude', undefined, generation)
+        return typed === 'submitted' ? null : `About the first prompt: ${LOOP_TYPE_NOTES[typed]}.`
+    }
+
+    private loopPrompt(value: unknown): string | undefined {
+        if (value === undefined || value === null || value === '') return undefined
+        if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', 'prompt must be text.')
+        if (value.length > MAX_TEXT_LENGTH) throw new ControlApiError(413, 'too_large', `prompt is limited to ${MAX_TEXT_LENGTH} characters.`)
+        return value
+    }
+
+    private launcher(): LoopLauncher {
+        const launcher = this.deps.loopLauncher?.()
+        if (!launcher) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
+        return launcher
+    }
+
+    private async launching<T>(launch: () => Promise<T>): Promise<T> {
+        try {
+            return await launch()
+        } catch (error) {
+            if (error instanceof LoopLaunchError) throw new ControlApiError(error.code === 'unknown_loop' ? 404 : 409, error.code, error.message)
+            throw error
+        }
+    }
+
+    private requireLoop(ref: string): LoopProject {
+        const projects = this.deps.loops?.().projects ?? []
+        const byId = projects.find((entry) => entry.id === ref)
+        if (byId) return byId
+        const needle = ref.trim().toLowerCase()
+        const byName = projects.filter((entry) => entry.name.trim().toLowerCase() === needle)
+        if (byName.length > 1) throw new ControlApiError(409, 'ambiguous_loop', `More than one loop is named "${ref}". Use its id (list_loops).`)
+        if (!byName[0]) throw new ControlApiError(404, 'loop_not_found', `No loop "${ref}".`)
+        return byName[0]
+    }
+
+    private describeLoop(project: LoopProject, state = this.deps.loops!()): ApiLoop {
+        const loop = state.sessions.find((s) => s.loopProjectId === project.id)
         return {
-            projects: state.projects.map((project) => {
-                const loop = state.sessions.find((s) => s.loopProjectId === project.id)
-                return {
-                    id: project.id,
-                    name: project.name,
-                    cwd: project.path,
-                    running: !!loop && this.deps.terminals.hasTerminal(loop.terminalId),
-                    status: loop?.status ?? null,
-                    loopCount: loop?.loopCount ?? 0,
-                    lastLoopAt: loop?.lastLoopAt ? new Date(loop.lastLoopAt).toISOString() : null
-                }
-            })
+            id: project.id,
+            name: project.name,
+            cwd: project.path,
+            running: !!loop && this.deps.terminals.isAlive(loop.terminalId),
+            status: loop?.status ?? null,
+            loopCount: loop?.loopCount ?? 0,
+            lastLoopAt: loop?.lastLoopAt ? new Date(loop.lastLoopAt).toISOString() : null,
+            problem: this.deps.loopLauncher?.().problem(project.id) ?? null
         }
     }
 

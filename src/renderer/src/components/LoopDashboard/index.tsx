@@ -5,6 +5,8 @@ import { LoopList } from './LoopList'
 import { LoopStatsModal } from './LoopStatsModal'
 import { AutocronPanel } from './AutocronPanel'
 import { useLoops } from '../../hooks/useLoops'
+import { useOwnerCopies } from '../../hooks/useSharedCrons'
+import { NewLoopForm, OwnerLoopDetail } from './OwnerLoops'
 import { UserSettings, SessionStatus } from '../../../../shared/types'
 import { LoopPageActiveContext } from './loopPageActive'
 import { computeLoopLayout, type LoopLayout } from './loopLayout'
@@ -108,6 +110,19 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
     // Which project's stats modal is open (null = closed)
     const [statsProjectId, setStatsProjectId] = useState<string | null>(null)
 
+    // the other Macs' loops: looked at in the pane, where this Mac's have their terminals
+    const { macs, copies: otherLoops } = useOwnerCopies('loop', active)
+    const [pickedThere, setPickedThere] = useState<string | null>(null)
+    const [making, setMaking] = useState(false)
+    // nothing of this Mac's to show: the first of another's, until there is
+    const there = otherLoops.find((entry) => entry.key === pickedThere) ?? (projects.length === 0 && !making ? otherLoops[0] : null) ?? null
+    const makers = macs.filter((mac) => mac.direct)
+    const paneTaken = making || there !== null
+    const pickThere = useCallback((key: string) => {
+        setMaking(false)
+        setPickedThere(key)
+    }, [])
+
     // Map from projectId → terminalId (the id passed to TerminalView)
     // When a loop session is created by the main process, it carries a terminalId.
     const terminalIdForProject = useCallback(
@@ -137,6 +152,8 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
     // When a project is selected, ensure we request a terminal for it (once)
     const handleSelectProject = useCallback(
         async (projectId: string) => {
+            setPickedThere(null)
+            setMaking(false)
             setSelectedProjectId(projectId)
 
             // Open terminal if not yet opened for this project
@@ -237,6 +254,18 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
     }, [layout.mode, active, tab])
 
     const hasProjects = projects.length > 0
+    const others = (closeDrawer: boolean) => ({
+        loops: otherLoops,
+        selectedKey: making ? null : there?.key ?? null,
+        onSelect: (key: string) => {
+            pickThere(key)
+            if (closeDrawer) closeListDrawer(true)
+        },
+        ...(makers.length > 0 ? { onNew: () => {
+            setMaking(true)
+            if (closeDrawer) closeListDrawer(false)
+        } } : {})
+    })
     const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null
     const collapsed = layout.mode === 'collapsed'
 
@@ -253,7 +282,7 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                     >
                         <InfinityIcon size={13} className="text-purple-400" />
                         <span className="font-semibold">Loops</span>
-                        {projects.length > 0 && <span className="text-gray-600 font-mono">({projects.length})</span>}
+                        {projects.length + otherLoops.length > 0 && <span className="text-gray-600 font-mono">({projects.length + otherLoops.length})</span>}
                     </button>
                     <button
                         type="button"
@@ -289,7 +318,8 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                         <LoopList
                             projects={projects}
                             sessions={sessions}
-                            selectedProjectId={selectedProjectId}
+                            selectedProjectId={paneTaken ? null : selectedProjectId}
+                            others={others(false)}
                             onSelectProject={handleSelectProject}
                             onRestart={handleRestart}
                             onRemove={handleRemove}
@@ -307,7 +337,8 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                     <LoopList
                         projects={projects}
                         sessions={sessions}
-                        selectedProjectId={selectedProjectId}
+                        selectedProjectId={paneTaken ? null : selectedProjectId}
+                        others={others(true)}
                         onSelectProject={(id) => {
                             void handleSelectProject(id)
                             closeListDrawer(true)
@@ -334,21 +365,26 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                                 data-loop-list-toggle
                             >
                                 <PanelLeft size={13} className="shrink-0 text-purple-400" />
-                                <span className="truncate">{selectedProject?.name ?? 'Loop Projects'}</span>
-                                {projects.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length})</span>}
+                                <span className="truncate">{there?.copy.name ?? selectedProject?.name ?? 'Loop Projects'}</span>
+                                {projects.length + otherLoops.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length + otherLoops.length})</span>}
                             </button>
                         </div>
                     )}
                     <div className="flex-1 min-w-0 relative bg-black/10">
+                    {making ? (
+                        <NewLoopForm macs={makers} onDone={() => setMaking(false)} />
+                    ) : there ? (
+                        <OwnerLoopDetail key={there.key} loop={there} />
+                    ) : null}
                     {!hasProjects ? (
-                        <EmptyDashboard />
+                        !paneTaken && <EmptyDashboard />
                     ) : (
                         <>
                             {/* Mount all opened terminals; show only the selected one */}
                             {openedProjectIds.map((projectId) => {
                                 const terminalId = terminalIdForProject(projectId)
                                 const project = projects.find((p) => p.id === projectId)
-                                const isVisible = projectId === selectedProjectId
+                                const isVisible = projectId === selectedProjectId && !paneTaken
 
                                 if (!terminalId || !project) {
                                     // Terminal not yet created by main process — show loading placeholder
@@ -389,7 +425,7 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                             })}
 
                             {/* If selected project has no open terminal yet, show placeholder */}
-                            {selectedProjectId !== null &&
+                            {selectedProjectId !== null && !paneTaken &&
                                 !openedProjectIds.includes(selectedProjectId) && (
                                     <div className="absolute inset-0 flex items-center justify-center">
                                         <div className="text-gray-600 text-sm">

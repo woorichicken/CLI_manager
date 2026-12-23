@@ -38,7 +38,7 @@ export async function owner(box: Sandbox, more: Partial<ControlApiDeps> = {}, cr
     } as never)
     const quiet = new Proxy({}, { get: () => () => false })
     const service = new ControlApiService({
-        store, terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }), mirror: quiet, broadcast: () => undefined,
+        store, terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false, isAlive: () => false }), mirror: quiet, broadcast: () => undefined,
         hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists, remoteHosts: () => [], ...more
     } as unknown as ControlApiDeps)
     const server = new ControlApiServer({ service, crons: cronService, store, appVersion: 't881', homeDir: path.join(box.home, '.climanager') })

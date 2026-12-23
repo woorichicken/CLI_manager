@@ -28,6 +28,8 @@ import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
+import { SharedLoops } from './SharedLoops'
+import { LoopLauncher } from './LoopLauncher'
 import { isSharedKind } from '../shared/sharedWork'
 import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
@@ -443,7 +445,11 @@ const loopManager = new LoopManager(
         sharedWorkChanged('loop')
         sendToLoopPage(LOOP_CHANNELS.update, payload)
     },
-    (id) => controlApiService.endControlGeneration(id),
+    (id) => {
+        controlApiService.endControlGeneration(id)
+        loopLauncher.forget(id)
+    },
+    (id) => claudeConversationExists(id)
 )
 
 // ---------------------------------------------------------------------------
@@ -831,7 +837,12 @@ terminalManager.onRemoteRestarted = (id) => startRemoteAgent(id, true)
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
-    return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+    if (session) return !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+    // a loop's terminal is no session here, but shows as one on the other Macs
+    const { projects, sessions } = loopManager.getState()
+    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
+    const name = projects.find((project) => project.id === projectId)?.name
+    return name ? { name: `Loop · ${name}` } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => {
     if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
@@ -1023,6 +1034,19 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
+// Decision 0034 slice 5: a loop begins, on this Mac or asked for by another, with no Loop page open.
+const loopLauncher = new LoopLauncher({
+    loops: loopManager,
+    alive: (id) => terminalManager.isAlive(id),
+    alone: (id, work) => controlApiService.inTypingLane(id, work),
+    startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
+    foreground: (id) => terminalManager.foregroundProgram(id),
+    lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
+    write: (id, data) => terminalManager.writeToTerminal(id, data),
+    end: (id) => terminalManager.killTerminal(id),
+    typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
+    changed: () => sharedWorkChanged('loop')
+})
 const firstPromptFiles = new FirstPromptFiles(path.join(app.getPath('userData'), 'first-prompts'))
 const agentStarts: AgentStarts = new AgentStarts({
     files: firstPromptFiles,
@@ -1059,6 +1083,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     checklistElsewhere: (ref) => sharedChecklists.find(ref),
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
+    loopLauncher: () => loopLauncher,
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
     bots: () => botService,
@@ -1248,7 +1273,8 @@ const sharedWorkRows = new SharedWorkRows({
     crons: () => cronService.views(),
     checklists: () => checklists.list(),
     loops: () => loopManager.getState(),
-    loopRunning: (terminalId) => terminalManager.hasTerminal(terminalId),
+    loopRunning: (terminalId) => terminalManager.isAlive(terminalId),
+    loopProblem: (projectId) => loopLauncher.problem(projectId),
     inbox: () => inbox.list(),
     names: () => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -1306,6 +1332,7 @@ const ownerCalls = new OwnerCalls({
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
 })
+const sharedLoops = new SharedLoops({ ask: (macId, request) => ownerCalls.ask(macId, request) })
 const sharedChecklists = new SharedChecklists({
     ask: (macId, request) => ownerCalls.ask(macId, request),
     read: (macId, path) => ownerCalls.read(macId, path),
@@ -2604,6 +2631,16 @@ function createFullscreenTerminalWindow(sessionIds: string[]): void {
 
 // Validate cliSessionIds on startup against Claude's actual session storage.
 // If the JSONL file doesn't exist, the session was never saved — clear the stale ID.
+/** True when it cannot be told: a storage that cannot be read proves nothing. */
+function claudeConversationExists(id: string): boolean {
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')
+    try {
+        return readdirSync(projects).some((project) => existsSync(path.join(projects, project, `${id}.jsonl`)))
+    } catch {
+        return true
+    }
+}
+
 function validateCliSessionIds(): void {
     console.log('[validateCliSessionIds] Starting validation...')
     const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
@@ -3093,6 +3130,8 @@ app.whenReady().then(async () => {
         macs: hostCatalog.otherMacs(),
         items: isSharedKind(kind) ? hostCatalog.items(kind).filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) : []
     }))
+    ipcMain.handle('shared-loop-act', (_e, macId: unknown, id: unknown, action: unknown, rev: unknown) => sharedLoops.act(macId, id, action, rev))
+    ipcMain.handle('shared-loop-create', (_e, macId: unknown, input: unknown) => sharedLoops.create(macId, input))
     ipcMain.handle('shared-checklist-whole', (_e, macId: unknown, id: unknown) => sharedChecklists.whole(macId, id))
     ipcMain.handle('shared-checklist-edit', (_e, macId: unknown, id: unknown, edit: unknown, rev: unknown) => sharedChecklists.edit(macId, id, edit, rev))
     ipcMain.handle('shared-cron-detail', (_e, macId: unknown, cronId: unknown) => sharedCrons.detail(macId, cronId))
@@ -5930,6 +5969,11 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
+    const kept = loopManager.getState()
+    void terminalManager.takeOverKept(kept.sessions.map((loop) => ({ id: loop.terminalId, cwd: kept.projects.find((project) => project.id === loop.loopProjectId)?.path ?? os.homedir() })))
+        .then(() => sharedWorkChanged('loop'))
+        .catch((error) => console.warn('[loops] kept terminals were not taken over:', error))
     noticeShare?.start()
 
     phone = setupPhone({

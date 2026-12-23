@@ -1,29 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { OwnerCronDetail, OwnerMac } from '../../../shared/sharedCrons'
-import type { SharedCron } from '../../../shared/sharedWork'
+import type { SharedItem, SharedKind } from '../../../shared/sharedWork'
 
 /** Another Mac's job as this Mac has it: a copy to look at, and the Mac to ask for anything else. */
-export interface OwnerCron {
+export interface OwnerCopy<K extends SharedKind> {
     key: string
     mac: OwnerMac
-    copy: SharedCron
+    copy: Extract<SharedItem, { kind: K }>
 }
+export type OwnerCron = OwnerCopy<'cron'>
 
 export const ownerCronKey = (macId: string, cronId: string): string => `${macId}/${cronId}`
 
 /** The other Macs and their jobs (decision 0034), kept while `active` and followed as they change. */
 export function useSharedCrons(active: boolean): { macs: OwnerMac[]; crons: OwnerCron[] } {
-    const [state, setState] = useState<{ macs: OwnerMac[]; crons: OwnerCron[] }>({ macs: [], crons: [] })
+    const { macs, copies } = useOwnerCopies('cron', active)
+    return useMemo(() => ({ macs, crons: copies }), [macs, copies])
+}
+
+/** The other Macs and their items of one kind, kept while `active` and followed as they change. */
+export function useOwnerCopies<K extends SharedKind>(kind: K, active: boolean): { macs: OwnerMac[]; copies: OwnerCopy<K>[] } {
+    const [state, setState] = useState<{ macs: OwnerMac[]; copies: OwnerCopy<K>[] }>({ macs: [], copies: [] })
     useEffect(() => {
         if (!active) return undefined
         let alive = true
         const read = (): void => {
-            void window.api.getSharedWork('cron').then(({ macs, items }) => {
+            void window.api.getSharedWork(kind).then(({ macs, items }) => {
                 if (!alive) return
                 const byId = new Map(macs.map((mac) => [mac.id, mac]))
                 setState({
                     macs,
-                    crons: items.flatMap(({ owner, item }) => {
+                    copies: items.flatMap(({ owner, item }) => {
                         const mac = byId.get(owner)
                         return mac ? [{ key: ownerCronKey(owner, item.id), mac, copy: item }] : []
                     })
@@ -37,7 +44,7 @@ export function useSharedCrons(active: boolean): { macs: OwnerMac[]; crons: Owne
             alive = false
             for (const off of offs) off()
         }
-    }, [active])
+    }, [active, kind])
     return state
 }
 

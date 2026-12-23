@@ -16,7 +16,7 @@ const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 const q = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 
 export type Api = (method: string, route: string, body?: unknown) => Promise<{ status: number; json: any }>
-async function controlApi(home: string): Promise<Api> {
+export async function controlApi(home: string): Promise<Api> {
     const file = path.join(home, 'control-api.json')
     await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
     const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string }
