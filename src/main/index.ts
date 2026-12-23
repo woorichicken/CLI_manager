@@ -98,7 +98,7 @@ import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
-import { EndedSessions, writeMemo } from './EndedSessions'
+import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
 import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
@@ -1146,7 +1146,11 @@ const endedSessions = new EndedSessions({
         if (remoteBot && host) noteRemoteBotSession(host, remoteBot, session.id)
         else if (session.bot) sessionRelations.noteBotSession(session.id, localBotKey(session.bot), allSessionIds())
     },
-    restored: (restored) => broadcast(SESSION_RESTORED_CHANNEL, restored),
+    writeMemo: (session, pages, seen) => controlApiService.writeMemoInto(session, pages, seen),
+    restored: (restored) => {
+        broadcast(SESSION_RESTORED_CHANNEL, restored)
+        controlApiService.sendWaitingMemo(restored.session.id)
+    },
     changed: (rows) => broadcast(ENDED_SESSIONS_CHANNEL, rows),
     waitMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_UNDO_END_MS ? Number(process.env.CLIMANAGER_TEST_UNDO_END_MS) : UNDO_END_MS
 })
@@ -3531,21 +3535,16 @@ app.whenReady().then(async () => {
     })
 
     // Save session memo. `morePages` (pages 2..n) is left as stored when the caller does not send it.
-    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown) => {
+    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
         const session = workspace?.sessions.find(s => s.id === sessionId)
+        const texts = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((page): page is string => typeof page === 'string') : undefined
         if (!workspace || !session) {
-            return endedSessions.saveMemo(sessionId, memo, morePages) || closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen)) || closedMemos.lateSave(sessionId, [memo, ...(texts(morePages) ?? [])])
         }
 
-        writeMemo(session, memo, morePages)
-
-        store.set('workspaces', workspaces.map(w =>
-            w.id === workspaceId ? workspace : w
-        ))
-
-        return true
+        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen))
     })
 
     // 세션 순서 변경 핸들러

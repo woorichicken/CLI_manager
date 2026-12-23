@@ -1,3 +1,4 @@
+import { putMemoPages } from '../../src/shared/hostMemo'
 import { test, expect } from '@playwright/test'
 import { ENDED_SESSIONS_KEY, EndedSessions } from '../../src/main/EndedSessions'
 import { SessionRelations, SESSION_RELATIONS_KEY } from '../../src/main/SessionRelations'
@@ -57,6 +58,7 @@ function world(sessions: Record<string, TerminalSession[]>, relations: SessionRe
                 pairs.bringBack(present())
                 if (s.bot) pairs.noteBotSession(s.id, `bot:${s.bot}`, present())
             },
+            writeMemo: putMemoPages,
             restored: (r) => w.restored.push(r),
             changed: (rows) => w.rows.push(rows),
             waitMs: WAIT_MS
