@@ -1807,9 +1807,10 @@ function App() {
             currentActiveWorkspace?.sessions.find(s => s.id === activeSession?.id) ?? null,
             currentActiveWorkspace,
             sortedWorkspaces,
-            folders
+            folders,
+            sessionFolders
         ),
-        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders]
+        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders, sessionFolders]
     )
     // ⌘[ ] walks the Folders view as drawn: the bot homes its Bots section draws come after the list (decision 0027)
     const knownBots = useKnownBots()
@@ -2981,7 +2982,7 @@ function App() {
                                                 <SplitTerminalHeader
                                                     session={foundSession}
                                                     workspace={foundWorkspace}
-                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders)}
+                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders, sessionFolders)}
                                                     isActive={index === activeSplitIndex}
                                                     onRemove={handleRemoveFromSplit}
                                                     onOpenSearch={handleOpenSearchForWorkspace}
