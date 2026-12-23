@@ -507,7 +507,8 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
 | GET | `/v1/crons/:cron/runs` | `{ runs }`, newest first |
-| POST | `/v1/crons/:cron/run` | Run now → `{ run }`. Optional `expect` restricts delivery to an observed lead session (below) |
+| POST | `/v1/crons/:cron/run` | Run now → `{ run }`. Optional `expect` restricts delivery to an observed lead session (below). `wait: false`: a refusal within 1.5 s still comes back, else `202 { started: true }` — how it went is the run's row (another Mac asks this way: an agent can take a minute to come up) |
+| POST | `/v1/crons/:cron/open` | `runId` → `{ sessionId }`: that run's session, for another Mac to show (0034). One Autocron closed when it was done is opened again first; no window comes forward here. `409 session_closed` when no conversation was kept |
 | POST | `/v1/crons/:cron/pause` · `/resume` | `enabled` false / true → `{ cron }` |
 
 Not in this version: MCP tools for crons (use REST), `script`/`remote` kinds (launchd jobs and cloud crons

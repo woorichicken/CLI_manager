@@ -19,14 +19,16 @@ import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
-import { HostSessions, hostSessionsHosts } from './HostSessions'
+import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
 import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
-import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
+import { SharedCrons } from './SharedCrons'
+import { isSharedKind } from '../shared/sharedWork'
+import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -1278,8 +1280,17 @@ const hostCatalog = new HostCatalog({
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
     dismissed: (target) => [...(hostSessions.settings().dismissed[target] ?? []), ...endedSessions.ids()],
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
+    onItemsChange: () => tellSharedWork(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
+let sharedWorkTold: ReturnType<typeof setTimeout> | null = null
+/** The windows read the lists again; the many changes of one exchange are one message. */
+function tellSharedWork(): void {
+    sharedWorkTold ??= setTimeout(() => {
+        sharedWorkTold = null
+        broadcast('shared-work-changed', null)
+    }, 50)
+}
 sharedWorkChanged = (kind) => {
     sharedWorkRows.changed(kind)
     hostCatalog.ownChanged()
@@ -1287,10 +1298,19 @@ sharedWorkChanged = (kind) => {
 /** An edit of another Mac's item, asked of that Mac (decision 0034). */
 const ownerCalls = new OwnerCalls({
     hostOf: (macId) => hostCatalog.hostOf(macId),
-    nameOf: (macId) => hostCatalog.listedMacs().find((mac) => mac.id === macId)?.name,
+    nameOf: (macId) => hostCatalog.nameOf(macId),
     apiOn: () => controlApiServer.state().running,
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { ...request, contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
+})
+const sharedCrons = new SharedCrons({
+    ask: (macId, request) => ownerCalls.ask(macId, request),
+    read: (macId, path) => ownerCalls.read(macId, path),
+    nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac',
+    show: async (macId, sessionId) => {
+        const target = hostCatalog.hostOf(macId)
+        return !!target && (hostCatalog.hostsOf(macId).some((host) => sessionById(sessionId)?.remote?.host === host.target) || showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS))
+    }
 })
 noticeShare = new NoticeShare({
     store: notices,
@@ -1302,6 +1322,22 @@ noticeShare = new NoticeShare({
     tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
+/** A session that runs on another Mac's daemon, shown here (0024 slice 3b): true once it is in the list. */
+async function showHostSession(host: HostSessionsHost, sessionId: string, waitMs: number): Promise<boolean> {
+    const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
+    const deadline = Date.now() + waitMs
+    endedSessions.undo(sessionId)
+    hostSessions.reveal(host.target, sessionId)
+    let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+    while (!shown() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        if (Date.now() >= nextLook) {
+            nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+            void hostSessions.tick()
+        }
+    }
+    return shown()
+}
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
 // opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
 const remoteBots = new RemoteBots({
@@ -1317,21 +1353,7 @@ const remoteBots = new RemoteBots({
     },
     apiOn: () => controlApiServer.state().running,
     noteBotSession: (host, name, sessionId) => noteRemoteBotSession(host, name, sessionId),
-    show: async (host, sessionId, waitMs) => {
-        const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
-        const deadline = Date.now() + waitMs
-        endedSessions.undo(sessionId)
-        hostSessions.reveal(host.target, sessionId)
-        let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
-        while (!shown() && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, 250))
-            if (Date.now() >= nextLook) {
-                nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
-                void hostSessions.tick()
-            }
-        }
-        return shown()
-    }
+    show: (host, sessionId, waitMs) => showHostSession(host, sessionId, waitMs)
 })
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
@@ -1508,16 +1530,16 @@ const cronService: CronService = new CronService({
             controlApiService.closeSession(sessionId)
             return conversation
         },
-        resume: async (conversation) => {
+        resume: async (conversation, quiet) => {
             await ensureMainWindowForCron()
             const result = await controlApiService.openSession({
                 path: conversation.cwd,
                 command: await agentResumeCommand(conversation.agent, conversation.id, conversation.command),
                 name: conversation.name,
-                focus: true,
+                focus: !quiet,
                 client: 'autocron'
             })
-            bringMainWindowForward()
+            if (!quiet) bringMainWindowForward()
             return result.session.id
         },
         askPerson: (sessionId, text) => {
@@ -3059,6 +3081,15 @@ app.whenReady().then(async () => {
     ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
         typeof sessionId === 'string' && remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), 'person'))
     ipcMain.handle('host-catalog-get', () => hostCatalog.state())
+    ipcMain.handle('shared-work-get', (_e, kind: unknown) => ({
+        macs: hostCatalog.otherMacs(),
+        items: isSharedKind(kind) ? hostCatalog.items(kind).filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) : []
+    }))
+    ipcMain.handle('shared-cron-detail', (_e, macId: unknown, cronId: unknown) => sharedCrons.detail(macId, cronId))
+    ipcMain.handle('shared-cron-act', (_e, macId: unknown, cronId: unknown, action: unknown, rev: unknown) => sharedCrons.act(macId, cronId, action, rev))
+    ipcMain.handle('shared-cron-save', (_e, macId: unknown, cronId: unknown, input: unknown, rev: unknown) => sharedCrons.save(macId, cronId, input, rev))
+    ipcMain.handle('shared-cron-choices', (_e, macId: unknown) => sharedCrons.choices(macId))
+    ipcMain.handle('shared-cron-open-run', (_e, macId: unknown, cronId: unknown, runId: unknown) => sharedCrons.openRun(macId, cronId, runId))
     // Retry on a host that does not answer (decision 0030): its daemon and its API are asked now, window or not
     ipcMain.handle('host-catalog-retry', async () => {
         await Promise.all([hostCatalog.retry(), hostSessions.tick()])

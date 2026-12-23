@@ -13,12 +13,14 @@ interface BotCronSectionProps {
     /** Why the jobs could not be read (another Mac's API), else null. */
     problem: string | null
     onAction: (cron: BotCronView, action: BotCronAction) => Promise<string | null>
-    /** This Mac's jobs only: edit opens the Autocron form here. Absent with `editWhy` saying why. */
-    onEdit?: (cron: BotCronView) => void
-    /** «New job that wakes it» (a prompt job) and «New tidy-up job» — this Mac's bots only. */
+    /** Opens the Autocron form; answers why it could not. Absent with `editWhy` saying why. */
+    onEdit?: (cron: BotCronView) => void | Promise<string | null>
+    /** «New job that wakes it» (a prompt job) and «New tidy-up job». */
     onNew?: (task: 'prompt' | 'tidy') => void
-    /** Why Edit and New are off (another Mac's jobs are edited there). */
+    /** Why Edit and New are off (its Mac cannot be asked). */
     editWhy?: string
+    /** Said about one job by the form it was saved in. */
+    message?: { cronId: string; message: string } | null
 }
 
 const BUTTON = 'inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 disabled:hover:text-gray-300 disabled:hover:border-white/10 whitespace-nowrap'
@@ -48,9 +50,9 @@ function LastRun({ cron }: { cron: BotCronView }): React.ReactElement {
  * The Autocron jobs that wake one bot (decision 0027, 2026-12-22), on the bot screen: the schedule in words, the next
  * run, the last result and why it failed — with Run now, Pause / Resume and Edit, and a new job made for this bot.
  */
-export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, editWhy }: BotCronSectionProps): React.ReactElement {
+export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, editWhy, message }: BotCronSectionProps): React.ReactElement {
     const [busy, setBusy] = useState<string | null>(null)
-    const [messages, setMessages] = useState<Record<string, string>>({})
+    const [messages, setMessages] = useState<Record<string, string>>(message ? { [message.cronId]: message.message } : {})
     const act = async (cron: BotCronView, action: BotCronAction): Promise<void> => {
         setBusy(`${cron.id}:${action}`)
         const failed = await onAction(cron, action)
@@ -61,6 +63,12 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
             else delete next[cron.id]
             return next
         })
+    }
+    const edit = async (cron: BotCronView): Promise<void> => {
+        setBusy(`${cron.id}:edit`)
+        const failed = await onEdit?.(cron)
+        setBusy(null)
+        if (failed) setMessages((current) => ({ ...current, [cron.id]: failed }))
     }
     return (
         <section data-bot-section="crons" className="space-y-2">
@@ -110,7 +118,7 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
                                         {cron.enabled ? <><Pause size={11} /> Pause</> : <><Play size={11} /> Resume</>}
                                     </button>
                                     <span title={onEdit ? undefined : editWhy}>
-                                        <button type="button" className={BUTTON} disabled={!onEdit} onClick={() => onEdit?.(cron)} data-bot-cron-edit>
+                                        <button type="button" className={BUTTON} disabled={!onEdit || busy !== null} onClick={() => void edit(cron)} data-bot-cron-edit>
                                             <Pencil size={11} /> Edit
                                         </button>
                                     </span>

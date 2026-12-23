@@ -50,6 +50,16 @@ declare global {
             onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../shared/remoteSession').RemoteConversation | null }) => void) => () => void
             getRemoteSessionStates: () => Promise<Record<string, import('../shared/remoteSession').RemoteConnectionInfo>>
             remoteRetryNow: (sessionId: string) => Promise<boolean>
+/** Other Macs' jobs, checklists, loops or requests as last received, and how each Mac stands (decision 0034). */
+            getSharedWork: <K extends import('../shared/sharedWork').SharedKind>(kind: K) => Promise<import('../shared/sharedCrons').SharedWorkState<K>>
+            onSharedWork: (callback: () => void) => () => void
+            getOwnerCron: (macId: string, cronId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
+            actOnOwnerCron: (macId: string, cronId: string, action: import('../shared/sharedCrons').OwnerCronAction, rev: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
+            /** `cronId` null: a new job on that Mac. */
+            saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
+            getOwnerCronChoices: (macId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronChoices>>
+            /** Opens a run's session there and waits for it here; the answer is the session to show. */
+            openOwnerCronRun: (macId: string, cronId: string, runId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<string>>
             getHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
             retryHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
             onHostCatalog: (callback: (state: import('../shared/hostCatalog').HostCatalogState) => void) => () => void

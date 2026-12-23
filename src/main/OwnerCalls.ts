@@ -94,6 +94,24 @@ export class OwnerCalls {
         return { ok: false, why: 'changed', code, message: `It was changed on ${name} meanwhile. What it says now is shown — look, then try again.` }
     }
 
+    /** Reads something of that Mac's, whole. Nothing is changed by it, so a lost answer is just that. */
+    async read(macId: string, path: string): Promise<OwnerCallResult> {
+        const name = this.deps.nameOf(macId) ?? 'That Mac'
+        const failed = (why: 'unreachable' | 'refused', message: string, code?: string): OwnerCallResult => ({ ok: false, why, message, ...(code ? { code } : {}) })
+        if (!this.deps.apiOn()) return failed('unreachable', 'This Mac\'s Control API is off (Settings › Agents), so other Macs are not reached.')
+        const target = this.deps.hostOf(macId)
+        if (!target) return failed('unreachable', `${name} is not in Settings › Remote hosts here, so only this copy is shown.`)
+        if (!target.reachable) return failed('unreachable', `${name} can't be reached.`)
+        try {
+            const answer = await this.deps.call(target.host, { method: 'GET', path })
+            if (answer.status === 200) return { ok: true, body: parsed(answer.body) }
+            const { code, message } = remoteAnswerError(answer.body, answer.status)
+            return failed('refused', `${name}: ${message}`, code)
+        } catch (error) {
+            return failed('unreachable', `${name} did not answer. ${error instanceof Error ? error.message : ''}`.trim())
+        }
+    }
+
     private async readAgain(host: HostSessionsHost): Promise<void> {
         await this.deps.readAgain(host.hostId).catch((error) => console.warn('[owner-calls] could not read the row again:', error))
     }

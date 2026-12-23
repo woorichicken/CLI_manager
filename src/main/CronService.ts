@@ -79,7 +79,7 @@ export interface CronBackgroundDeps {
     /** Closes a session its prompt never reached, only when nothing at all happened in it. False: kept. */
     discard(sessionId: string): Promise<boolean>
     /** Opens a new session that resumes the conversation, shown in the main window. Its id. */
-    resume(conversation: CronRunConversation): Promise<string>
+    resume(conversation: CronRunConversation, quiet?: boolean): Promise<string>
     /** The session stopped on a question: the person is asked once, in the app's inbox. */
     askPerson(sessionId: string, text: string): void
 }
@@ -677,16 +677,35 @@ export class CronService {
      * session Autocron closed is resumed in a new one, which the run then points at — so «Talk here»
      * and the Chat follow it. False when the session is gone and there is nothing to resume.
      */
+    /** For another Mac: the run's session is there to be shown, opened again when it was closed — no window comes forward here. */
+    /** By the run, not its session: the other Mac may still show the session it had before it was opened again. */
+    async openForOtherMac(cronId: string, runId: string): Promise<string | null> {
+        const run = this.deps.store.runs().find((r) => r.cronId === cronId && r.id === runId)
+        const now = run?.sessionId
+        if (!run || !now) return null
+        if (this.deps.background && this.deps.background.state(now).kind !== 'gone') {
+            this.deps.background.reveal(now)
+            return now
+        }
+        if (!run.conversation || !(await this.resume(run, true))) return null
+        return this.deps.store.runs().find((r) => r.id === run.id)?.sessionId ?? null
+    }
+
     async openSession(sessionId: string, terminal?: CronOpenTerminal): Promise<boolean> {
         if (this.deps.focusSession(sessionId, terminal)) return true
         const run = this.deps.store.runs().find((r) => r.sessionId === sessionId && r.conversation)
-        if (!run?.conversation || !this.deps.background) return false
+        return run ? this.resume(run) : false
+    }
+
+    /** Opens a closed run's conversation again, once however many ask. */
+    private async resume(run: CronRun, quiet = false): Promise<boolean> {
+        if (!run.conversation || !this.deps.background) return false
         const pending = this.resuming.get(run.id)
         if (pending) {
             await pending
             return true
         }
-        const resuming = this.deps.background.resume(run.conversation)
+        const resuming = this.deps.background.resume(run.conversation, quiet)
         this.resuming.set(run.id, resuming)
         try {
             const resumedId = await resuming
