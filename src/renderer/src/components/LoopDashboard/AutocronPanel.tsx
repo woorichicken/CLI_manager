@@ -299,11 +299,18 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                         <div>
                             <span className={label}>Folder</span>
                             <div className="flex gap-2">
-                                <input className={field} value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/project" data-testid="autocron-cwd" list={mac ? 'autocron-folders' : undefined} />
+                                <input className={field} value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/project" data-testid="autocron-cwd" />
                                 {mac && (
-                                    <datalist id="autocron-folders">
-                                        {there?.folders.map((entry) => <option key={entry.path} value={entry.path}>{entry.name}</option>)}
-                                    </datalist>
+                                    <select
+                                        aria-label={`Folders on ${mac.name}`}
+                                        className={`${box} w-40 shrink-0`}
+                                        value={there?.folders.some((entry) => entry.path === cwd) ? cwd : ''}
+                                        onChange={(e) => e.target.value && setCwd(e.target.value)}
+                                        data-testid="autocron-folders"
+                                    >
+                                        <option value="">{there ? `Folders on ${mac.name}…` : 'Reading…'}</option>
+                                        {there?.folders.map((entry) => <option key={entry.path} value={entry.path} title={entry.path}>{entry.name}</option>)}
+                                    </select>
                                 )}
                                 {!mac && <button
                                     type="button"
