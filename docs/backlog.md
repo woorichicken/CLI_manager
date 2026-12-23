@@ -126,6 +126,21 @@ Any session may append to `## Open` without running a curation skill.
   - 다른 맥 tmux 안의 vim·less 를 「전체 화면」으로 못 알아봐 옆 칸 입력이 살아 있다(원격은 `frontProgram` 이 늘 `unknown`, tmux 가 대체 화면을 끔).
 - 트리거 — 이 중 하나의 제보가 오거나 `shellLine.ts` 를 다시 만질 때. 둘째·셋째부터.
 
+### 공지 고치기 · 끝난 세션 알리기 · 숨기기 — 머지 전 검토에서 남긴 것 다섯 (2026-12-24, 코드로만 읽음)
+
+- 관찰
+  - 공지의 대상을 「세션 폴더」나 이 맥 세션에서 「All sessions」로 고치면 모든 맥으로 넓어지는데 고치는 폼이 그 말을 하지 않는다(`NoticeForm.tsx` `asksMacs`, `ControlApiService.updateNotice`). 친 줄은 되돌릴 수 없다. 방향: 안내 한 문장이나 맥 고르는 줄.
+  - 다른 맥이 만든 공지를 고칠 때 이 맥의 세션 폴더를 고를 수 있지만 늘 거절된다(같은 폼).
+  - 「끝났다」는 줄이 입력칸 확인과 타자 사이의 짧은 틈에 막 치기 시작한 글과 붙을 수 있다(`ConversationService.deliverNotice` — 공지도 같다).
+  - 한 맥에서 숨긴 세션은 다른 맥의 목록 줄에서도 빠지는데, 거기에는 숨겼다는 말이 없다(`unlistedSessionIds`).
+  - Browser 탭의 세션 고르개는 숨긴(`putAway`) 세션을 그대로 보인다(`App.tsx`).
+- 트리거 — 첫 줄은 공지가 뜻하지 않은 맥에 갔다는 말이 나오거나 폼을 다시 만질 때, 나머지는 제보가 올 때.
+
+### 폰에 다른 맥 세션 — 만들어 두고 켜지 않음 (2026-12-24, 결정 0030 조각 6 의 5)
+
+- 관찰 — 폰 List·Tree 에 다른 맥 줄을 어둡게 그리고 누르면 그 맥 폰 페이지로 가는 것까지 있다(`phone/phoneOtherMacs.ts`, T960 · T961 ③ fixme). 이 맥하고만 짝지은 폰이 다른 맥의 세션 이름과 마지막 줄을 읽게 되는 일이라 사람이 그 화면을 승인한 뒤에 켠다.
+- 트리거 — 사람이 승인하면 `src/main/index.ts` `setupPhone` 에 `otherMacs: () => { hostCatalog.looked(); return hostCatalog.state().hosts }` 를 넣고 T961 ③ 의 fixme 를 푼다.
+
 ### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
 
 - 관찰 — 이 맥 Loop 탭의 × 는 목록에서만 빼고 터미널(과 그 안의 Claude)은 남긴다: 어디서도 안 보인 채 앱이 꺼질 때까지 돈다. Restart 는 Ctrl-C 한 번 뒤 곧바로 `claude --resume …` 을 친다 — Claude 가 살아 있으면 그 줄이 말로 들어갈 수 있다. API·다른 맥에서 부르는 길(결정 0034 조각 5)은 끝난 것을 보고 치고, 지우면 끝낸다.

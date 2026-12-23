@@ -68,6 +68,20 @@ function world(ids: string[], pairs: [string, string][]): World {
 }
 
 test.describe('T976 a finished session tells the one that gave the work', () => {
+    test('a plain terminal under a lead: a command that prints nothing is not finished, and holds nobody up', async () => {
+        const w = world(['lead', 'work', 'build'], [['lead', 'work'], ['work', 'build']])
+        w.sessions.build.agent = false
+        const teller = w.make()
+        teller.noteInput('work', 'lead', w.now)
+        teller.noteInput('build', 'work', w.now)
+        w.later(QUIET)
+        expect(await teller.tick()).toBe(1)
+        expect(w.typed.map((line) => line.children)).toEqual([['work']])
+        w.states.build = { state: 'exited', changedAt: w.now }
+        expect(await teller.tick()).toBe(1)
+        expect(w.typed.at(-1)!.line).toContain('Its program ended.')
+    })
+
     test('one line per request, after the turn and a quiet screen; nothing before, nothing twice', async () => {
         const w = world(['lead', 'work'], [['lead', 'work']])
         w.words.work = { text: 'Fixed the login bug.' }
@@ -84,7 +98,7 @@ test.describe('T976 a finished session tells the one that gave the work', () => 
         expect(w.typed).toEqual([{
             to: 'lead',
             children: ['work'],
-            line: '[Session finished · Name work · climanager://session/work] Fixed the login bug. (Sent by CLI Manager, not the person: you gave this work, and the session is at rest now.)'
+            line: '[Session finished · Name work · climanager://session/work] Fixed the login bug. (Sent by CLI Manager, not the person: you gave this work, and the session is at rest now. No reply needed.)'
         }])
         w.later(60_000)
         expect(await teller.tick()).toBe(0)
@@ -283,7 +297,7 @@ test.describe('T976 a finished session tells the one that gave the work', () => 
         const line = finishedLine([{ id: '0123456789', name: `a\nb ${'n'.repeat(200)}`, words: '가'.repeat(500) }])
         expect(line).not.toContain('\n')
         expect(line).toContain('climanager://session/01234567]')
-        expect([...line].length).toBeLessThan(420)
+        expect([...line].length).toBeLessThan(440)
         expect(firstAnswerLine('\n---\n## **결론**: `x` 고침\n둘째 줄')).toBe('결론: x 고침')
         expect(firstAnswerLine('| a | b |\n```\ncode\n```\n- 첫 항목')).toBe('첫 항목')
         expect(firstAnswerLine('')).toBe('')

@@ -168,7 +168,9 @@ held the MacBook's 48 sessions, **one** of them with an opener; the phone on Jun
 4. **Map as the Tree, Board not.** The Map is the same picture of who opened whom, so it has the rows as dimmed, dashed
    pills. The Board asks what needs a hand here; a card nobody can act on from this Mac only makes its columns longer.
    A status filter leaves the rows out for the same reason.
-5. **The phone has the same trees.** `GET /api/phone/sessions` carries `otherMacs`. A tap opens the session on that Mac's
+5. **The phone has the same trees — built, not switched on.** A phone paired with one Mac would read the names and last
+   lines of the others' sessions, and the person has not approved that screen yet: `index.ts` hands the phone no
+   `otherMacs`, so its list is this Mac's only (2026-12-24). As built: `GET /api/phone/sessions` carries `otherMacs`. A tap opens the session on that Mac's
    own phone page (0024's Mac order): each Mac tells the others its page's address with its catalog entry (`phoneUrl`),
    and the phone is given it only when the person's own Mac order has that address switched on. Otherwise the row says
    why. While a phone looks at the list, this Mac asks its hosts as if a window showed.

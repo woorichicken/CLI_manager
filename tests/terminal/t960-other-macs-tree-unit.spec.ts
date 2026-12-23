@@ -240,6 +240,8 @@ test.describe('T960 the phone', () => {
         expect(said(foldTreeLines(treeLines(data)!, new Set(['lead'])))).toEqual(['mine', '-there*', '[MacBook]', 'lead*'])
         expect(said(treeLines(data, null, new Set([macPart('h-MacBook')]))!)).toEqual(['mine', '-there*', '[MacBook]', 'guest'])
         expect(said(treeLines(data, 'waiting')!)).toEqual([])
+        const asks = { ...data, sessions: data.sessions.map((session) => (session.id === 'guest' ? { ...session, state: 'waiting' as const } : session)) }
+        expect(said(treeLines(asks, 'waiting')!), 'this Mac’s session under another Mac’s row').toEqual(['guest'])
     })
 
     test('List has them after this Mac’s sessions, search finds them, and the phone’s map loses none of this Mac’s', () => {

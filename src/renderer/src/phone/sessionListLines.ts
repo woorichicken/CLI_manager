@@ -176,7 +176,9 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
     // forest from the sessions left; the phone has only main's rows, so a kept row sits as deep as its kept
     // ancestors — a row whose lead was filtered out moves left under the nearest kept one, or to the edge.
     const open: Array<{ depth: number; kept: boolean }> = []
-    for (const { id, depth } of data.tree.rows) {
+    // filtering, another Mac's rows go and this Mac's sessions among them stay
+    const rows = filter ? [...data.tree.rows, ...(data.otherMacs ?? []).flatMap((mac) => mac.tree)] : data.tree.rows
+    for (const { id, depth } of rows) {
         while (open.length > 0 && open[open.length - 1].depth >= depth) open.pop()
         const session = byId.get(id)
         const kept = !!session && !session.thread && passes(session, filter)

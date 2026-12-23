@@ -6129,10 +6129,6 @@ app.whenReady().then(async () => {
         store,
         remoteState: (id) => remoteSessions.state(id),
         toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
-        otherMacs: () => {
-            hostCatalog.looked()
-            return hostCatalog.state().hosts
-        },
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,
