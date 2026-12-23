@@ -26,7 +26,7 @@ const PERSON = {
     paste: '\x1b[200~hello\x1b[201~', 'plain paste': 'hello', 'pasted reply text': '8;0$y'
 }
 
-test('T854 a terminal reply is not input from a person', () => {
+test('T857 a terminal reply is not input from a person', () => {
     for (const [name, reply] of Object.entries(REPLIES)) {
         expect(typed(reply), name).toBe(0)
         expect(typed(reply.slice(0, 4), reply.slice(4)), `${name}, split`).toBe(0)
@@ -37,7 +37,7 @@ test('T854 a terminal reply is not input from a person', () => {
     }
 })
 
-test('T854 keys a person presses still count, also right after a reply', () => {
+test('T857 keys a person presses still count, also right after a reply', () => {
     for (const [name, key] of Object.entries(PERSON)) {
         expect(typed(key), name).toBe(1)
         expect(typed(REPLIES['DECRQM 8'], key), `${name}, after a reply`).toBe(1)

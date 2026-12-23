@@ -4,13 +4,13 @@ import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, REPO_ROOT, type LaunchResult } from './helpers'
 
-const LEAD = 'a8550000-0000-4000-8000-000000000001'
+const LEAD = 'a8580000-0000-4000-8000-000000000001'
 
 async function withOwnedSessions(run: (owned: Awaited<ReturnType<typeof connect>>) => Promise<void>): Promise<void> {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t855-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t858-'))
     let ctx: LaunchResult | undefined
     try {
-        ctx = await launchAppWithWorkspaces([{ id: 'ws-855', name: 'T855WS', sessions: [{ id: LEAD, name: 'lead' }] }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-858', name: 'T858WS', sessions: [{ id: LEAD, name: 'lead' }] }], {
             env: { CLIMANAGER_HOME: home },
             settings: { controlApi: { enabled: true, port: 0 } }
         })
@@ -67,13 +67,13 @@ async function connect(ctx: LaunchResult, home: string) {
     return { ctx, api, openAnswered, pressKey, expectInput, close }
 }
 
-test('T855 the terminal answering an agent\'s startup queries keeps its session closable; a key press does not', () =>
+test('T858 the terminal answering an agent\'s startup queries keeps its session closable; a key press does not', () =>
     withOwnedSessions(async ({ openAnswered, pressKey, close }) => {
         expect(await close(await openAnswered('untouched'))).toBe(200)
         expect(await close(await pressKey('pressed', 'ArrowUp', '\x1b[A'))).toBe('unsafe_close')
     }))
 
-test('T856 Escape prevents closing even after more direct input', () =>
+test('T859 Escape prevents closing even after more direct input', () =>
     withOwnedSessions(async ({ ctx, pressKey, expectInput, close }) => {
         expect(await close(await pressKey('escaped', 'Escape', '\x1b'))).toBe('unsafe_close')
 
@@ -87,7 +87,7 @@ test('T856 Escape prevents closing even after more direct input', () =>
         expect(await close(pasted)).toBe('unsafe_close')
     }))
 
-test('T856 neither the lead nor a later terminal reply can undo Escape', () =>
+test('T859 neither the lead nor a later terminal reply can undo Escape', () =>
     withOwnedSessions(async ({ ctx, api, pressKey, expectInput, close }) => {
         for (const chunks of [['\x1b[1;1R'], ['\x1b', '[1;1R']]) {
             const session = await pressKey('reply-' + chunks.length, 'Escape', '\x1b')
