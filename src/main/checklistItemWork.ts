@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import type { ChecklistAssignee, ChecklistItem } from '../shared/types'
-import { ITEM_STATES, ITEM_WORK_LIMITS, itemState, parseAssignee, parseItemState, type ItemState, canSendAnswerAgain } from '../shared/bots'
+import { ITEM_STATES, ITEM_WORK_LIMITS, isItemClosed, itemState, parseAssignee, parseItemState, type ItemState, canSendAnswerAgain } from '../shared/bots'
 
 /**
  * The work side of a checklist item — who does it, its state, what done means, what it waits
@@ -149,8 +149,9 @@ export function checkAnswer(value: unknown): WorkCheck<{ text: string }> {
 }
 
 /** The user's answer to a needs_you item: it goes back to working, the question stays beside the answer. The same words again: one more try for an answer that did not arrive. */
-export function applyAnswer(item: ChecklistItem, text: string, client: string, now: number, expectedAskId?: string): WorkCheck<object> {
-    const again = item.answer?.text === text && canSendAnswerAgain(item)
+export function applyAnswer(item: ChecklistItem, text: string, client: string, now: number, expectedAskId?: string, anyway = false): WorkCheck<object> {
+    // `anyway` is the person's own press in the app, after a look at the session: it may go twice, and only they can tell.
+    const again = item.answer?.text === text && (canSendAnswerAgain(item) || (anyway && item.answer.wake?.status === 'failed' && !isItemClosed(item)))
     if (itemState(item) !== 'needs_you' && !again) {
         return { ok: false, code: 'not_needs_you', message: 'This item is not waiting for an answer (its status is not needs_you).' }
     }

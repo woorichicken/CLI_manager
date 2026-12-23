@@ -7,7 +7,7 @@ const REASONS: Record<string, string> = {
     input_busy: 'its input box had text in it'
 }
 
-/** Under an answer that did not reach its session: why, and Send again when nothing was typed there. */
+/** Under an answer that did not reach its session: why, and Send again — or, when it may have arrived, Send anyway. */
 export function AnswerDelivery({ item, onSendAgain }: { item: ChecklistItem; onSendAgain: () => unknown }) {
     const { status, note = '' } = item.answer?.wake ?? {}
     if (status !== 'failed' || isItemClosed(item)) return null
@@ -15,7 +15,7 @@ export function AnswerDelivery({ item, onSendAgain }: { item: ChecklistItem; onS
     return (
         <p data-testid="checklist-answer-failed" title={note} className="text-[10px] leading-4 text-red-300 break-words">
             {again ? 'Not delivered' : 'Not confirmed — look in the session'}: {REASONS[note.split(':')[0]] ?? note.replace(/^\w+: /, '')}
-            {again && <button data-testid="checklist-answer-again" onClick={onSendAgain} className="ml-1.5 underline hover:text-red-200">Send again</button>}
+            <button data-testid="checklist-answer-again" onClick={onSendAgain} className="ml-1.5 underline hover:text-red-200">{again ? 'Send again' : 'Send anyway (may arrive twice)'}</button>
         </p>
     )
 }

@@ -2945,7 +2945,7 @@ export class ControlApiService {
     }
 
     /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
-    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown } = {}): ApiChecklist {
+    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown; anyway?: true } = {}): ApiChecklist {
         const answer = checkAnswer(text)
         if (!answer.ok) throw this.workError(answer)
         for (const key of ['itemId', 'askId'] as const) {
@@ -2959,7 +2959,7 @@ export class ControlApiService {
         if (expect.itemId !== undefined && expect.itemId !== itemId) {
             throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
         }
-        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined)
+        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined, expect.anyway)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
         return this.describeChecklist(result.checklist)
@@ -3123,9 +3123,7 @@ export class ControlApiService {
                     text: item.answer.text,
                     at: iso(item.answer.at),
                     client: item.answer.client,
-                    wake: item.answer.wake
-                        ? { status: item.answer.wake.status, sessionId: item.answer.wake.sessionId ?? null, note: item.answer.wake.note ?? null, at: iso(item.answer.wake.at) }
-                        : null
+                    wake: item.answer.wake ? this.describeWake(item.answer.wake) : null
                 }
                 : null,
             updatedAt: item.updatedAt !== undefined ? iso(item.updatedAt) : null

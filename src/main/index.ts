@@ -2488,6 +2488,7 @@ app.whenReady().then(async () => {
     // The first window never waits for an interactive profile. Resume-specific checks await this separately.
     void ensureShellAliases()
     validateCliSessionIds()
+    checklists.settleInterruptedAnswers()
     // each bot's own session noted, so what hangs under it follows the bot when it closes (decision 0027, 2026-12-20)
     void botService.releaseStrayMarks().then(() => {
         const present = presentSessionIds()
@@ -5184,7 +5185,7 @@ app.whenReady().then(async () => {
         )
     })
     ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown) => {
-        const expect = { itemId: String(itemId), ...(typeof askId === 'string' && askId ? { askId } : {}) }
+        const expect = { itemId: String(itemId), anyway: true as const, ...(typeof askId === 'string' && askId ? { askId } : {}) }
         const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app', expect))
         // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
         if (answered.ok) {

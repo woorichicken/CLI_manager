@@ -28,13 +28,13 @@ function setup(assignee: string | null = `session:${WORKER}`, asker: string | un
     }
     api.createChecklist({ title: 'Trip', items: [{ text: 'Pick', ...(assignee ? { assignee } : {}) }], client: 't925' })
     api.updateChecklistItem('Trip', 1, { ask: { text: 'Colour?' } }, asker)
-    const answer = (text = 'blue', askId?: string) => {
-        api.answerChecklistItem('Trip', 1, text, 'app', { askId })
+    const answer = (text = 'blue', askId?: string, anyway?: true) => {
+        api.answerChecklistItem('Trip', 1, text, 'app', { askId, anyway })
         return api.startWakeAfterAnswer('Trip', 1, 'app').done
     }
-    const refused = (text = 'blue', askId?: string) => {
+    const refused = (text = 'blue', askId?: string, anyway?: true) => {
         try {
-            api.answerChecklistItem('Trip', 1, text, 'app', { askId })
+            api.answerChecklistItem('Trip', 1, text, 'app', { askId, anyway })
         } catch (error) {
             return (error as ControlApiError).code
         }
@@ -70,7 +70,7 @@ for (const [name, code, details] of [
     })
 }
 
-test('T925 an answer that may have arrived is not sent again', async () => {
+test('T925 an answer that may have arrived goes again only when the person says so in the app', async () => {
     const unsure: Array<(it: ReturnType<typeof setup>) => void> = [
         (it) => { it.lane.result = async () => false },
         (it) => it.refuse('input_busy', { written: true }),
@@ -83,7 +83,16 @@ test('T925 an answer that may have arrived is not sent again', async () => {
         const wake = await it.answer()
         expect(wake).toMatchObject({ status: 'failed' })
         expect(wake).not.toHaveProperty('resend')
-        expect(it.refused()).toBe('not_needs_you')
+        expect(it.refused(), 'a caller that names itself app is still a caller').toBe('not_needs_you')
+        expect(it.refused('red', undefined, true)).toBe('not_needs_you')
+
+        const before = it.typed.length
+        it.lane.result = async () => true
+        const again = it.answer('blue', undefined, true)
+        expect(it.refused('blue', undefined, true), 'a second press while it is on its way').toBe('not_needs_you')
+        expect(await again).toMatchObject({ status: 'typed' })
+        expect(it.typed.slice(before)).toEqual([`${WORKER} [Item #1 «Pick» answered] blue`])
+        expect(it.refused('blue', undefined, true), 'it has arrived').toBe('not_needs_you')
     }
 })
 
@@ -110,4 +119,30 @@ test('T925 an item given to nobody answers the session that asked; with no asker
     nobody.api.updateChecklistItem('Trip', 1, { assignee: `session:${OTHER}` })
     expect(await nobody.answer()).toMatchObject({ status: 'typed', sessionId: OTHER })
     expect(nobody.typed).toHaveLength(1)
+})
+
+test('T925 the list says which answer may go again', async () => {
+    const it = setup()
+    it.refuse('awaiting_input')
+    await it.answer()
+    expect(it.api.getChecklist('Trip').items[0].answer?.wake).toMatchObject({ status: 'failed', resend: true })
+})
+
+test('T925 an answer still on its way when the app quit is not confirmed after the next start, and nothing sends it by itself', async () => {
+    const it = setup()
+    it.lane.result = () => new Promise(() => {})
+    void it.answer()
+    const at = it.item().answer!.wake!.at
+    expect(it.item().answer!.wake).toEqual({ status: 'pending', at })
+
+    const store = { get: (key: string) => it.data[key], set: (key: string, value: unknown) => void (it.data[key] = value) }
+    new ChecklistStore(store).settleInterruptedAnswers()
+    expect(it.item()).toMatchObject({ status: 'working', answer: { text: 'blue' } })
+    expect(it.item().answer!.wake).toEqual({ status: 'failed', note: 'CLI Manager quit while sending it.', at })
+    expect(it.typed).toEqual([])
+    expect(it.refused()).toBe('not_needs_you')
+
+    const settled = JSON.stringify(it.data[CHECKLISTS_KEY])
+    new ChecklistStore(store).settleInterruptedAnswers()
+    expect(JSON.stringify(it.data[CHECKLISTS_KEY])).toBe(settled)
 })

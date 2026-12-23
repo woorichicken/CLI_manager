@@ -320,8 +320,8 @@ export class ChecklistStore {
     }
 
     /** The user's answer to a needs_you item; it goes back to working. */
-    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now(), expectedAskId?: string): WorkCheck<{ checklist: Checklist }> | 'missing' {
-        return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now, expectedAskId))
+    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now(), expectedAskId?: string, anyway = false): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now, expectedAskId, anyway))
     }
 
     /**
@@ -340,6 +340,14 @@ export class ChecklistStore {
             return true
         })
         return found ? updated : null
+    }
+
+    /** At app start: whether an answer still on its way when the app quit arrived is not known, and nobody will say. */
+    settleInterruptedAnswers(): void {
+        for (const { checklist, item } of this.items()) {
+            const wake = item.answer?.wake
+            if (wake?.status === 'pending') this.noteAnswerWake(checklist.id, item.id, { ...wake, status: 'failed', note: 'CLI Manager quit while sending it.' })
+        }
     }
 
     /** Items across every checklist, in header order then item order. */

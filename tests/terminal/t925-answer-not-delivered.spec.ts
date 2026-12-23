@@ -114,3 +114,52 @@ test('T925 an answer its session did not get says so, and Send again delivers it
         fs.rmSync(home, { recursive: true, force: true })
     }
 })
+
+test('T925 an answer the app was still sending when it quit is not confirmed; only Send anyway sends it', async () => {
+    test.setTimeout(60_000)
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t925-')))
+    const id = WORKER.replace('bbbbbbbb', '00000000')
+    const record = path.join(home, 'claude/projects/x', `${id}.jsonl`)
+    fs.mkdirSync(path.dirname(record), { recursive: true })
+    fs.writeFileSync(record, '')
+    const at = Date.now() - 60_000
+    let ctx: LaunchResult | undefined
+    try {
+        ctx = await launchAppWithWorkspaces([{
+            id: 'w-925', name: 'T925WS', path: home,
+            sessions: [{ id: WORKER, name: 'Worker', cliSessionId: id, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${record} --work-ms 200` }]
+        }], {
+            settings: { controlApi: { enabled: true, port: 0 }, showHomeWorkspace: false },
+            config: {
+                checklists: [{
+                    id: 'c-925', title: 'Trip', client: 't925', createdAt: at, updatedAt: at,
+                    items: [{
+                        id: 'i-925', text: 'Pick', status: 'working', assignee: { kind: 'session', id: WORKER }, ask: { id: 'a-925', text: 'Go ahead?', replies: ['Yes'], at },
+                        answer: { id: 'n-925', text: 'Yes', at, client: 'app', wake: { status: 'pending', at } }
+                    }]
+                }]
+            },
+            env: { HOME: home, CLIMANAGER_HOME: path.join(home, 'clim'), CLAUDE_CONFIG_DIR: path.join(home, 'claude') }
+        })
+        const { page, app } = ctx
+        await resizeMainWindow(app, 1280, 800)
+        await waitForBufferText(page, WORKER, 'Claude Code (mock)', 25_000)
+        const got = () => fs.readFileSync(record, 'utf-8').split('\n').filter((line) => line.includes('"type":"user"') && line.includes('Pick')).length
+        await page.getByTestId('checklist-chip').click()
+        const failed = page.getByTestId('checklist-answer-failed')
+        await expect(failed).toContainText('Not confirmed — look in the session: CLI Manager quit while sending it.')
+        if (process.env.T925_SHOTS) await page.screenshot({ path: path.join(process.env.T925_SHOTS, 'interrupted.png') })
+        await page.waitForTimeout(1_500)
+        expect(got(), 'nothing sends it by itself').toBe(0)
+        const again = page.getByTestId('checklist-answer-again')
+        await expect(again).toHaveText('Send anyway (may arrive twice)')
+        await again.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+        await expect.poll(got, { timeout: 10_000 }).toBe(1)
+        await expect(failed).toHaveCount(0)
+        await page.waitForTimeout(1_000)
+        expect(got()).toBe(1)
+    } finally {
+        if (ctx) await closeApp(ctx)
+        fs.rmSync(home, { recursive: true, force: true })
+    }
+})
