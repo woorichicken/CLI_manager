@@ -90,8 +90,9 @@ export interface SharedInbox extends SharedBase {
     sessionName: string | null
     wants: string
     text: string
-    /** Null also when the link holds something that reads as a secret (`cut` says so). */
     url: string | null
+    /** It has a link that is not here: it holds something that reads as a secret, or is too long. */
+    linkCut?: true
     at: number
     readAt: number | null
 }
@@ -174,6 +175,10 @@ class Fields {
     list(key: string): unknown[] {
         const value = this.raw[key]
         return Array.isArray(value) ? value : []
+    }
+
+    given(key: string): boolean {
+        return typeof this.raw[key] === 'string' && this.raw[key] !== ''
     }
 
     url(key: string): string | null {
@@ -259,7 +264,9 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
         const text = f.text('text', SHARED_NAME_MAX)
         const at = f.time('at')
         if (!sessionId || !text || at === null) return null
-        return { sessionId, sessionName: f.text('sessionName', SHARED_NAME_MAX), wants: f.text('wants', SHORT_MAX) ?? 'other', text, url: f.url('url'), at, readAt: f.time('readAt') }
+        const url = f.url('url')
+        const linkCut = !url && (f.on('linkCut') || f.given('url'))
+        return { ...(linkCut ? { linkCut: true as const } : {}), sessionId, sessionName: f.text('sessionName', SHARED_NAME_MAX), wants: f.text('wants', SHORT_MAX) ?? 'other', text, url, at, readAt: f.time('readAt') }
     }
 }
 

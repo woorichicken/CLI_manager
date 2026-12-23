@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import clsx from 'clsx'
 import { Workspace } from '../../../../shared/types'
@@ -7,6 +7,8 @@ import { useInbox } from '../../hooks/useInbox'
 import { screenChoiceCount } from '../../utils/screenChoice'
 import { InboxPopover } from './InboxPopover'
 import { badgeText } from './inboxFormat'
+
+const COMING_MS = 5_000
 
 interface InboxButtonProps {
     /** Where it sits: the sidebar header, or the main header while the sidebar is closed. */
@@ -38,6 +40,7 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
         if (rect) setAnchor(rect)
     }
 
+    const [coming, setComing] = useState<{ request: InboxRow; choices: number; until: number } | null>(null)
     const [problems, setProblems] = useState<Record<string, string>>({})
     const here = (sessionId: string): boolean => workspaces.some((workspace) => workspace.sessions?.some((session) => session.id === sessionId))
     const openRequest = async (request: InboxRow): Promise<void> => {
@@ -45,13 +48,35 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
             const choices = screenChoiceCount()
             setProblems((kept) => ({ ...kept, [request.id]: `Opening it from ${request.owner!.name}…` }))
             const answer = await window.api.openInboxElsewhere(request.owner.id, request.sessionId)
-            setProblems(({ [request.id]: _done, ...kept }) => (answer.ok ? kept : { ...kept, [request.id]: answer.message }))
-            // someone who went on to something else is not taken away from it
-            if (!answer.ok || screenChoiceCount() !== choices) return
+            if (answer.ok) setComing({ request, choices, until: Date.now() + COMING_MS })
+            else setProblems((kept) => ({ ...kept, [request.id]: answer.message }))
+            return
         }
         close()
         onShowSession(request.sessionId)
     }
+
+    // main has the session; this list gets it a moment later
+    useEffect(() => {
+        if (!coming) return
+        const { request, choices, until } = coming
+        const settle = (problem?: string): void => {
+            setComing(null)
+            setProblems(({ [request.id]: _done, ...kept }) => (problem ? { ...kept, [request.id]: problem } : kept))
+        }
+        if (!here(request.sessionId)) {
+            const late = setTimeout(() => settle(`Its session did not come up here. Open it on ${request.owner!.name}.`), Math.max(0, until - Date.now()))
+            return () => clearTimeout(late)
+        }
+        settle()
+        // someone who went on to something else is not taken away from it
+        if (screenChoiceCount() === choices) {
+            close()
+            onShowSession(request.sessionId)
+        }
+        return undefined
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [coming, workspaces])
 
     const openLink = (request: InboxRow): void => {
         if (!request.url) return

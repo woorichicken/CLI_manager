@@ -8,6 +8,10 @@ export const INBOX_READS_KEY = 'inboxReadsElsewhere'
 /** Read here and not yet known where they were sent: more than the bell ever lists. */
 const READS_MAX = 1_000
 const RETRY_MS = 30_000
+/** A Mac that keeps failing is asked ever more rarely, up to this. */
+const RETRY_MAX_MS = 15 * 60_000
+
+const keyOf = (macId: string, id: string): string => `${macId}/${id}`
 
 interface PendingRead extends ReadRequest {
     macId: string
@@ -23,13 +27,13 @@ export interface SharedInboxDeps {
 
 /**
  * The other Macs' inbox requests in this Mac's bell (decision 0034 slice 6). Read here counts here at once and is told
- * to the Mac that has the request — again until its copy says read: marking twice changes nothing, so this one edit may
- * be repeated, and it waits for a Mac that is off.
+ * to the Mac that has the request — again until its copy says so: marking twice changes nothing, so this one edit may
+ * be repeated, and it waits for a Mac that is off, also over a restart of this app. Cleared goes the same way.
  */
 export class SharedInbox {
     private reads: PendingRead[]
     private readonly telling = new Set<string>()
-    private readonly triedAt = new Map<string, number>()
+    private readonly tried = new Map<string, { at: number; times: number }>()
     private retry: ReturnType<typeof setTimeout> | null = null
 
     constructor(private readonly deps: SharedInboxDeps) {
@@ -38,66 +42,82 @@ export class SharedInbox {
             !!entry && typeof entry.id === 'string' && typeof entry.macId === 'string' && Number.isFinite(entry.seenAt)).slice(-READS_MAX)
     }
 
-    rows(): InboxRow[] {
-        const macs = new Map(this.deps.macs().map((mac) => [mac.id, mac]))
+    /** Nothing of another Mac's to show, and nothing to tell one. */
+    get idle(): boolean {
+        return this.reads.length === 0 && this.deps.copies().length === 0
+    }
+
+    rows(others = this.deps.macs()): InboxRow[] {
+        const macs = new Map(others.map((mac) => [mac.id, mac]))
+        const reads = new Map(this.reads.map((entry) => [keyOf(entry.macId, entry.id), entry]))
         return this.deps.copies().flatMap(({ owner, item }) => {
             const mac = macs.get(owner)
             if (!mac) return []
-            const read = item.readAt ?? this.reads.find((entry) => entry.macId === owner && entry.id === item.id && entry.seenAt >= item.at)?.seenAt
+            const here = reads.get(keyOf(owner, item.id))
+            const seen = here && here.seenAt >= item.at ? here : null
+            if (seen?.clear) return []
+            const read = item.readAt ?? seen?.seenAt
             return [{
                 id: item.id, sessionId: item.sessionId, kind: (INBOX_KINDS as readonly string[]).includes(item.wants) ? (item.wants as InboxKind) : 'other', text: item.text,
                 ...(item.url ? { url: item.url } : {}), at: item.at, createdAt: item.at, client: '', ...(read ? { readAt: read } : {}),
-                owner: mac, sessionName: item.sessionName, ...(item.cut && !item.url ? { linkHidden: true as const } : {})
+                owner: mac, sessionName: item.sessionName, ...(item.linkCut ? { linkHidden: true as const } : {})
             }]
         })
     }
 
     /** Marks requests of other Macs read; ids that are none of theirs are left out. */
     markRead(match: (row: InboxRow) => boolean): boolean {
-        const fresh = this.rows().filter((row) => !row.readAt && match(row)).map((row): PendingRead => ({ macId: row.owner!.id, id: row.id, seenAt: row.at }))
-        if (!fresh.length) return false
-        const replaced = new Set(fresh.map((entry) => `${entry.macId}/${entry.id}`))
-        this.save([...this.reads.filter((entry) => !replaced.has(`${entry.macId}/${entry.id}`)), ...fresh].slice(-READS_MAX))
-        for (const macId of new Set(fresh.map((entry) => entry.macId))) this.triedAt.delete(macId)
-        void this.tell()
-        return true
+        return this.note(this.rows().filter((row) => !row.readAt && match(row)).map((row) => ({ macId: row.owner!.id, id: row.id, seenAt: row.at }))) > 0
     }
 
-    /** What was read here and its Mac does not say yet, told to the Macs that answer. Called when something of theirs changed. */
-    async tell(): Promise<void> {
-        const copies = new Map(this.deps.copies().map(({ owner, item }) => [`${owner}/${item.id}`, item]))
-        const macs = new Map(this.deps.macs().map((mac) => [mac.id, mac]))
+    /** Drops what is read, here at once; how many went. */
+    clearRead(): number {
+        return this.note(this.rows().filter((row) => row.readAt).map((row) => ({ macId: row.owner!.id, id: row.id, seenAt: row.at, clear: true as const })))
+    }
+
+    private note(fresh: PendingRead[]): number {
+        if (!fresh.length) return 0
+        const replaced = new Set(fresh.map((entry) => keyOf(entry.macId, entry.id)))
+        this.save([...this.reads.filter((entry) => !replaced.has(keyOf(entry.macId, entry.id))), ...fresh].slice(-READS_MAX))
+        for (const { macId } of fresh) this.tried.delete(macId)
+        void this.tell()
+        return fresh.length
+    }
+
+    /** What was done here and its Mac does not say yet, told to the Macs that answer; looked at again while any is left. */
+    async tell(others = this.deps.macs()): Promise<void> {
+        if (this.reads.length === 0) return
+        const copies = new Map(this.deps.copies().map(({ owner, item }) => [keyOf(owner, item.id), item]))
+        const macs = new Map(others.map((mac) => [mac.id, mac]))
         const left = this.reads.filter((entry) => {
             if (!macs.has(entry.macId)) return false
-            const item = copies.get(`${entry.macId}/${entry.id}`)
+            const item = copies.get(keyOf(entry.macId, entry.id))
             // gone, read, or asked again since: nothing left to say
-            return !!item && item.readAt === null && item.at <= entry.seenAt
+            return !!item && item.at <= entry.seenAt && (entry.clear === true || item.readAt === null)
         })
         if (left.length !== this.reads.length) this.save(left)
         const now = this.deps.now?.() ?? Date.now()
-        await Promise.all([...new Set(left.map((entry) => entry.macId))].map(async (macId) => {
-            const mac = macs.get(macId)!
-            if (!mac.direct || !mac.reachable || mac.older || this.telling.has(macId) || now - (this.triedAt.get(macId) ?? -RETRY_MS) < RETRY_MS) return
-            this.telling.add(macId)
-            this.triedAt.set(macId, now)
-            const requests = left.filter((entry) => entry.macId === macId).map(({ id, seenAt }): ReadRequest => ({ id, seenAt }))
-            const answer = await this.deps.ask(macId, { method: 'POST', path: '/v1/inbox/read', body: { requests } }).catch(() => null).finally(() => this.telling.delete(macId))
-            if (answer?.ok) return
-            console.warn(`[shared-inbox] ${mac.name} was not told what is read:`, answer?.message ?? 'no answer')
-            this.retry ??= setTimeout(() => {
-                this.retry = null
-                void this.tell()
-            }, RETRY_MS)
-            this.retry.unref?.()
+        const toTell = [...new Set(left.map((entry) => entry.macId))].map((macId) => macs.get(macId)!).filter((mac) => mac.direct && !mac.older)
+        if (toTell.length) this.lookAgain()
+        await Promise.all(toTell.map(async (mac) => {
+            // one that is back is asked at once, whatever failed before it went
+            if (!mac.reachable) return void this.tried.delete(mac.id)
+            const tried = this.tried.get(mac.id)
+            if (this.telling.has(mac.id) || (tried && now - tried.at < Math.min(RETRY_MS * 2 ** (tried.times - 1), RETRY_MAX_MS))) return
+            this.telling.add(mac.id)
+            this.tried.set(mac.id, { at: now, times: (tried?.times ?? 0) + 1 })
+            const requests = left.filter((entry) => entry.macId === mac.id).map(({ macId: _mac, ...request }): ReadRequest => request)
+            const answer = await this.deps.ask(mac.id, { method: 'POST', path: '/v1/inbox/read', body: { requests } }).catch(() => null).finally(() => this.telling.delete(mac.id))
+            if (!answer?.ok) console.warn(`[shared-inbox] ${mac.name} was not told what is read:`, answer?.message ?? 'no answer')
         }))
     }
 
-    /** Drops what is read on every Mac that answers; the rest go when they can be asked. */
-    async clearRead(): Promise<void> {
-        const macs = new Map(this.deps.macs().map((mac) => [mac.id, mac]))
-        const withRead = new Set(this.rows().filter((row) => row.readAt).map((row) => row.owner!.id))
-        await Promise.all([...withRead].filter((id) => macs.get(id)!.direct && macs.get(id)!.reachable && !macs.get(id)!.older)
-            .map((id) => this.deps.ask(id, { method: 'POST', path: '/v1/inbox/clear-read' }).catch(() => null)))
+    private lookAgain(): void {
+        this.retry ??= setTimeout(() => {
+            this.retry = null
+            void this.tell()
+        }, RETRY_MS)
+        this.retry.unref?.()
     }
 
     private save(next: PendingRead[]): void {

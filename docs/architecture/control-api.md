@@ -882,8 +882,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
-| POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked. One asked again after `seenAt` stays unread. How another Mac says what was read there (0034) |
-| POST | `/v1/inbox/clear-read` | | `{ cleared }` — drops the read requests |
+| POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt, clear? }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked, or dropped with `clear: true`. One asked again after `seenAt` stays. How another Mac says what was read there (0034) |
 | GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
 | POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` | `macs`: see [Notices](#notices)
 | GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |

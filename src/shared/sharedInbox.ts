@@ -10,8 +10,9 @@ export interface InboxRow extends InboxRequest {
     linkHidden?: true
 }
 
-/** A request read here: one repeated since then is a new one, and stays unread. */
+/** A request read here, or cleared after that: one repeated since then is a new one, and stays. */
 export interface ReadRequest {
     id: string
     seenAt: number
+    clear?: true
 }

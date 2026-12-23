@@ -695,11 +695,11 @@ const inbox = new InboxStore(store, (requests) => {
     showInbox(requests)
 })
 /** Every Mac's requests, newest first (decision 0034 slice 6): this Mac's and the others' as copied here. */
-function everyInbox(own = inbox.list()): InboxRow[] {
-    return [...own, ...(sharedInbox?.rows() ?? [])].sort((a, b) => b.at - a.at)
+function everyInbox(own = inbox.list(), theirs = sharedInbox?.rows() ?? []): InboxRow[] {
+    return [...own, ...theirs].sort((a, b) => b.at - a.at)
 }
-function showInbox(own?: InboxRequest[]): void {
-    const requests = everyInbox(own)
+function showInbox(own?: InboxRequest[], theirs?: InboxRow[]): void {
+    const requests = everyInbox(own, theirs)
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
 }
@@ -1269,12 +1269,15 @@ function tellSharedWork(): void {
 let inboxElsewhere = '[]'
 /** The bell is told only when another Mac's part of it differs: a job that ran there reads nothing here. */
 function tellSharedInbox(): void {
-    const theirs = JSON.stringify(sharedInbox?.rows() ?? [])
-    if (theirs !== inboxElsewhere) {
-        inboxElsewhere = theirs
-        showInbox()
+    if (!sharedInbox || (sharedInbox.idle && inboxElsewhere === '[]')) return
+    const macs = hostCatalog.otherMacs()
+    const theirs = sharedInbox.rows(macs)
+    const now = JSON.stringify(theirs)
+    if (now !== inboxElsewhere) {
+        inboxElsewhere = now
+        showInbox(undefined, theirs)
     }
-    void sharedInbox?.tell()
+    void sharedInbox.tell(macs)
 }
 sharedWorkChanged = (kind) => {
     sharedWorkRows.changed(kind)
@@ -5297,8 +5300,10 @@ app.whenReady().then(async () => {
         if (sharedInbox?.markRead(() => true)) showInbox()
     })
     ipcMain.handle('clear-inbox-read', (): number => {
-        void sharedInbox?.clearRead()
-        return inbox.clearRead()
+        const theirs = sharedInbox?.clearRead() ?? 0
+        const own = inbox.clearRead()
+        if (theirs && !own) showInbox()
+        return own + theirs
     })
     // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
     ipcMain.handle('get-notices', (): NoticeView[] => {
@@ -5863,6 +5868,8 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    // the copies are read from disk now: they count in the badge, and what a Mac was not told yet goes on being told
+    tellSharedInbox()
     // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
     const kept = loopManager.getState()
     void terminalManager.takeOverKept(kept.sessions.map((loop) => ({ id: loop.terminalId, cwd: kept.projects.find((project) => project.id === loop.loopProjectId)?.path ?? os.homedir() })))

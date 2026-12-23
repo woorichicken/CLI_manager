@@ -47,8 +47,12 @@ test('T893 the Mini\'s requests in the MacBook\'s bell', async () => {
         await popover.locator('textarea').press('Enter')
         await expect(popover).toContainText('Sent', { timeout: 20_000 })
 
+        // let go here: it is not in this Mac's list, and comes back for the request
+        expect((await macCall('DELETE', `/v1/sessions/${miniSession}`)).status).toBe(200)
+        await expect(page.locator(`[data-session-id="${miniSession}"]`)).toHaveCount(0, { timeout: 15_000 })
         await row.click()
-        await expect(popover).toHaveCount(0)
+        await expect(popover).toHaveCount(0, { timeout: 30_000 })
+        await expect(page.getByText('Session not found')).toHaveCount(0)
         await expect(page.locator(`[data-session-id="${miniSession}"]`).first()).toBeVisible({ timeout: 20_000 })
         expect(await unreadThere(), 'opened is not read').toBe(1)
 

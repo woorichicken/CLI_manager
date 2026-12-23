@@ -3065,15 +3065,11 @@ export class ControlApiService {
     readInboxSeen(input: unknown): { read: number } {
         if (!Array.isArray(input) || input.length > INBOX_READS_MAX) throw new ControlApiError(400, 'bad_request', `requests must be a list of at most ${INBOX_READS_MAX} { id, seenAt }.`)
         const requests = input.map((entry): ReadRequest => {
-            const { id, seenAt } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
+            const { id, seenAt, clear } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
             if (typeof id !== 'string' || typeof seenAt !== 'number' || !Number.isFinite(seenAt)) throw new ControlApiError(400, 'bad_request', 'Each request needs an id and seenAt.')
-            return { id, seenAt }
+            return { id, seenAt, ...(clear === true ? { clear } : {}) }
         })
         return { read: this.deps.inbox.markSeen(requests) }
-    }
-
-    clearReadInbox(): { cleared: number } {
-        return { cleared: this.deps.inbox.clearRead() }
     }
 
     private describeInbox(request: InboxRequest): ApiInboxRequest {
