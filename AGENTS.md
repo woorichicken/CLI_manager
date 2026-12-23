@@ -999,7 +999,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T853 별표 다른 맥 앱 — 가짜 ssh 호스트의 Claude: 별표·이동, 같은 대화의 이 맥 사본엔 별이 없고, 세션을 닫으면 「It ran on fakehost」 와 보관한 글만(Open again 없음)
   - T854 터미널 응답 거르기 유닛(f191) — Electron 없이 `CLISessionTracker`: xterm 6 이 codex 0.178·Claude 2.1.356 의 시작 질의에 돌려주는 답(모드 보고 `$y`·DA·커서 위치·색, 쪼개져 와도)은 사람 입력이 아니고, 글자·Enter·화살표·붙여넣기는 답 바로 뒤에도 입력
   - T855 시작 질의 뒤 보호된 닫기 앱(f191) — `fixtures/query-tui.cjs`(녹화한 시작 질의를 보냄)를 `/v1/sessions` 로 열면 `close-owned-work` 200, 화살표를 한 번 누른 세션은 409. 고치기 전 409 로 실패
-  - T856 Esc 하나와 보호된 닫기 앱(f200, T855 스펙 파일) — 사람이 Esc 만 누른 세션은 409(뒤에 팀장이 API 로 치거나 사람이 `P` 한 글자를 더 쳐도), ESC 와 나머지(`[8;0$y`)로 쪼개진 터미널 답은 200. 고치기 전 200 으로 실패
+  - T856 Esc와 보호된 닫기(T855 스펙 파일) — 직접 입력으로 Esc 하나가 오면 즉시 개입을 기록해 409. 뒤에 P나 표지 없는 붙여넣기, 팀장 입력과 터미널 응답(통째 또는 분할)이 와도 409를 유지한다. 사람 입력 없이 xterm이 보낸 온전한 시작 응답만 있으면 T855에서 200.
   - T451 agy 대기열 유닛(fb-1212 9ac97de0) — agy 1.5.29 는 대기 메시지가 있으면 footer 가 `esc to cancel` 대신 `Press up to edit queued messages`(실측 `fixtures/agy/agy-1.5.29-*`, 계정·경로 가림) → 스피너와 함께면 일하는 중·Chat Stop 이 Esc. footer 만·말만은 아님. 옛 코드에서 4건 실패
   - T452 백그라운드 에이전트 중 대기열 유닛(fb-1212 973275a9) — 실제 claude 2.1.345 녹화 재생(`fixtures/claude-345/background-wait.jsonl.gz` — 메인 턴이 끝나 `✻ Waiting for 1 background agent to finish`, Stop 이 옴, 그때 친 말을 바로 받음): 입력 상자 아래 에이전트 패널 타이머·제목이 매초 바뀌어 대기열의 1.5초 조용함이 안 왔다 → 조용함은 상자까지의 화면(`rowsThroughInputBox`)이 바뀐 때로 잼. 옛 코드에서 안 보내져 실패
   - T453 중단된 턴 앱(fb-1212 20e528d0) — chat-mock 에 UserPromptSubmit 스풀을 쓰고 Esc → 사이드바 점 없음·Map 알약 idle(옛 빌드: 둘 다 working). `T453_SHOTS`·`T453_LABEL`

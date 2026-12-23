@@ -24,7 +24,6 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             events: new EventEmitter(),
             hasTerminal: (id: string) => id !== live.absent,
             showsLiveScreen: (id: string) => id !== live.behind,
-            pressedEscape: () => false,
             writeInput: () => true,
             killTerminal: (id: string) => killed.push(id),
             forgetSession: () => undefined
