@@ -128,6 +128,9 @@ export const electronChatTransport: ChatTransport = {
     },
     listPluginMentions: (sessionId, query, trigger) => window.api.pluginMentions(query, sessionId, trigger),
     listPluginTriggers: () => window.api.pluginMentionTriggers(),
+    listMacs: () => window.api.listChatMacs(),
+    onMacsChanged: (callback) => window.api.onRemoteHostsChanged(() => callback()),
+    openOnMac: (sessionId, macId, task) => window.api.openChatOnMac(sessionId, macId, task),
     onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode) {
         if (fileOpener) fileOpener(path, line, sessionId, mode)

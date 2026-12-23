@@ -205,6 +205,8 @@ interface PendingOutput {
     timer: NodeJS.Timeout | null
 }
 
+/** Enter, ⌃C, ⌃D or ⌃U: nothing typed before it still waits on the terminal's line. */
+const ENDS_THE_LINE = /[\r\n\x03\x04\x15]$/
 /**
  * What xterm itself writes to a program that asked: focus, device attributes, status, cursor position and mode reports,
  * window reports, and OSC and DCS answers. Everything else a view sends was typed or pasted.
@@ -278,6 +280,7 @@ export class TerminalManager {
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). `newShell`: this app just started it. */
     onRemoteConnection?: (id: string, connected: boolean, newShell?: boolean) => void
     private readonly typed = new Map<string, number>()
+    private readonly lineOpen = new Set<string>()
     /** Enter started a new shell on the other Mac in a session whose shell that Mac's terminal host took down. */
     onRemoteRestarted?: (id: string) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
@@ -1010,6 +1013,10 @@ export class TerminalManager {
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
+        if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
+            if (ENDS_THE_LINE.test(data)) this.lineOpen.delete(id)
+            else this.lineOpen.add(id)
+        }
 
         if (this.cliTracker) {
             if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
@@ -1026,6 +1033,28 @@ export class TerminalManager {
 
         ptyProcess.write(data)
         return true
+    }
+
+    /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
+    mayHoldLine(id: string): boolean {
+        return this.lineOpen.has(id)
+    }
+
+    /** What runs in front, by name. `shell`: its prompt is. `unknown`: another machine's, or `ps` did not answer. */
+    async frontProgram(id: string): Promise<{ kind: 'shell' | 'unknown' | 'none' } | { kind: 'program'; name: string; group: number }> {
+        const pty = this.terminals.get(id)
+        if (!pty) return { kind: 'none' }
+        if (this.remotePtys.has(id)) return { kind: 'unknown' }
+        const read = (format: string, pid: number): Promise<string> => new Promise((resolve) => {
+            execFile('ps', ['-o', format, '-p', String(pid)], (error, stdout) => resolve(error ? '' : stdout.trim()))
+        })
+        const nameOf = (command: string): string => command.split('/').pop()!.replace(/^-/, '')
+        const shell = /^(-?\d+)\s+(.+)$/.exec(await read('tpgid=,comm=', pty.pid))
+        if (!shell) return { kind: 'unknown' }
+        const group = Number(shell[1])
+        if (group === pty.pid && SHELL_NAMES.test(nameOf(shell[2]))) return { kind: 'shell' }
+        const front = await read('comm=', group)
+        return front ? { kind: 'program', name: nameOf(front), group } : { kind: 'unknown' }
     }
 
     personTypedSince(id: string, at: number): boolean {
@@ -1087,6 +1116,7 @@ export class TerminalManager {
     forgetSession(id: string): void {
         this.attachedPtys.delete(id)
         this.typed.delete(id)
+        this.lineOpen.delete(id)
     }
 
     hasTerminal(id: string): boolean {
@@ -1933,7 +1963,10 @@ export class TerminalManager {
     private noteAttached(id: string, pty: unknown): void {
         const last = this.attachedPtys.get(id)
         this.attachedPtys.set(id, pty)
-        if (last !== pty) this.typed.delete(id)
+        if (last !== pty) {
+            this.typed.delete(id)
+            this.lineOpen.delete(id)
+        }
         if (last !== undefined && last !== pty) this.events.emit('replaced', id)
     }
 

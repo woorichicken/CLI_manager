@@ -18,6 +18,7 @@ import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
 import { MapZoomControls } from './MapZoomControls'
 import { MapFind } from './MapFind'
+import { useMapDrag } from './useMapDrag'
 import { mapFindMatches, scrollToMapNode, stepMapFind } from './mapFindMatch'
 import { useMapHistory } from './useMapHistory'
 import { MapFocusMenu } from './MapFocusMenu'
@@ -258,6 +259,9 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         body.addEventListener('wheel', onWheel, { passive: false })
         return () => body.removeEventListener('wheel', onWheel)
     }, [active, showsCanvas, setZoom, around, scope.view])
+
+    const dropHover = useCallback(() => setHoverId(null), [])
+    useMapDrag(bodyRef, active && showsCanvas, dropHover, `${around ?? ''}:${scope.view}`)
 
     const aroundLayout = useMemo(
         () => (around && tree && scope.view === 'map' ? aroundMapLayout(tree, around, filter, bodyWidth) : null),
@@ -556,7 +560,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 />
             ) : (
                 <div className="flex-1 min-h-0 session-peek-row">
-                    <div ref={bodyRef} className="flex-1 min-w-0 min-h-0 overflow-auto" data-map-scroll onContextMenu={onContextMenu}>
+                    <div ref={bodyRef} className="flex-1 min-w-0 min-h-0 overflow-auto select-none" data-map-scroll onContextMenu={onContextMenu}>
                         {aroundLayout ? (
                             <MapCanvas
                                 layout={aroundLayout}
@@ -593,7 +597,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 <span className="truncate min-w-0 flex-1">
                     {around && tree && scope.view === 'list'
                         ? 'Click a session to go there · Esc goes back to the session tab'
-                        : 'Click a session to open it beside the map · ⌘ Click or Enter to go to session · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
+                        : 'Click a session to open it beside the map · Drag an empty spot to move the map · ⌘ Click or Enter to go to session · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
                 </span>
                 {/* the zoom lives in this row, not over the map: there it covered pills and the scroll bar (#261 review) */}
                 {showsCanvas && (

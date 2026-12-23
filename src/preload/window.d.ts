@@ -43,6 +43,8 @@ declare global {
             addRemoteHost: (input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
+            listChatMacs: () => Promise<import('../shared/macMention').ChatMac[]>
+            openChatOnMac: (sessionId: string, macId: string, task: string) => Promise<import('../shared/macMention').OpenOnMacResult>
             checkRemoteHost: (id: string) => Promise<import('../shared/remoteHosts').RemoteHostCheckResult>
             onRemoteHostsChanged: (callback: (hosts: import('../shared/remoteHosts').RemoteHost[]) => void) => () => void
             listRemoteTmuxSessions: (host: string) => Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }>
@@ -215,6 +217,8 @@ declare global {
             feedbackTerminalContext: (sessionId: string | null) => Promise<FeedbackTerminalContext>
             /** A shell's last lines with colours, masked (the Board's and the Map's session panel). */
             shellPeek: (sessionId: string) => Promise<ShellPeek>
+            sendShellLine: (sessionId: string, request: import('../shared/shellLine').ShellLineRequest) => Promise<import('../shared/shellLine').ShellLineResult>
+            interruptShell: (sessionId: string) => Promise<boolean>
             /** Tells main whether the feedback widget is shown here; the phone page follows it */
             reportFeedbackMode: (on: boolean) => void
             /** macOS main window: the header row is the short split-view one — main re-centres the traffic lights. */

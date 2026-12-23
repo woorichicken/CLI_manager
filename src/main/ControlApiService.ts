@@ -18,7 +18,7 @@ import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
-import { agentOfCommand } from '../shared/gettingStarted'
+import { agentOfCommand, type AgentCli } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
@@ -422,6 +422,8 @@ export interface OpenSessionInput {
     aiMark?: boolean
     /** Internal: the person opens it: a folder registered for it is theirs, at the top level, not the API's to clean up. */
     byPerson?: true
+    /** Internal: the session whose chat the person opened it from: drawn under it, but not that session's to close. */
+    openedFrom?: string
     /** Internal: another Mac opened it (decision 0024). */
     fromOtherMac?: TerminalSession['fromOtherMac']
     /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
@@ -443,6 +445,8 @@ export interface OpenSessionResult {
     promptSent: boolean
     /** Not in yet, and it goes in by itself (a startup question is answered first): the caller must not send it again. */
     promptPending?: true
+    /** Typed, but not seen to go in: sending it again could say it twice. */
+    promptTyped?: true
     note?: string
     /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release, a terminal that did not take it or an agent started again (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
@@ -740,6 +744,11 @@ export class ControlApiService {
     /** Asked once a new session's start is over, before what else kept its first message out: a release comes first. */
     private releasedSince(sessionId: string, generation: number): ControlApiError | null {
         return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
+    }
+
+    /** For the app's own typing (the session panel's line): waits its turn behind the Chat's and the API's. */
+    withTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
+        return this.inTypingLane(terminalId, work)
     }
 
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
@@ -1265,6 +1274,7 @@ export class ControlApiService {
             this.recordOpened(caller, session.id, input.client)
             this.deps.relations.recordOpened(caller, session.id)
         }
+        if (input.openedFrom && this.hasSession(input.openedFrom)) this.deps.relations.recordOpened(input.openedFrom, session.id)
 
         const terminalStarted = await this.waitForPty(session.id, PTY_START_TIMEOUT_MS)
         const result: OpenSessionResult = {
@@ -1331,9 +1341,10 @@ export class ControlApiService {
                     if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || ['disconnected', 'not_started', AGENT_STARTING_CODE].includes(error.code))) throw error
                     refuse(error)
                 }
-                if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
+                if (submitted && !input.byPerson) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
+                    result.promptTyped = true
                     addNote('The prompt was typed but submission could not be confirmed. Read the screen before pressing Enter again.')
                 }
             }
@@ -3814,18 +3825,20 @@ export interface ApiRemoteHost {
     addedBy: 'api' | 'user'
     /** New sessions there live in its CLI Manager's terminal host (decision 0024), not its tmux */
     runsCliManager: boolean
+    /** What a chat's `&<name> …` starts there; null = the person's main agent */
+    agent: AgentCli | null
 }
 
 function remoteHostInputFrom(body: unknown): RemoteHostInput {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }.')
+        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager?, agent? }.')
     }
     const raw = body as Record<string, unknown>
     const input: RemoteHostInput = {}
     if ('runsCliManager' in raw && typeof raw.runsCliManager !== 'boolean') {
         throw new ControlApiError(400, 'bad_request', 'runsCliManager is true or false.')
     }
-    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount', 'runsCliManager'] as const) {
+    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount', 'runsCliManager', 'agent'] as const) {
         if (key in raw) input[key] = raw[key]
     }
     return input
@@ -3847,7 +3860,8 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         enabled: host.enabled,
         claudeAccount: host.claudeAccount ?? { mode: 'none' },
         addedBy: host.addedBy === 'api' ? 'api' : 'user',
-        runsCliManager: host.runsCliManager === true
+        runsCliManager: host.runsCliManager === true,
+        agent: host.agent ?? null
     }
 }
 

@@ -6,6 +6,7 @@ import {
     type EditorType,
     type UserSettings
 } from '../shared/types'
+import { MAC_MENTION_TRIGGERS } from '../shared/macMention'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
 import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotsFolder, isHiddenBotEntry } from '../shared/bots'
 
@@ -285,6 +286,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
             port: 'The API would move itself to another port — Settings › Agents does that.'
         }
     },
+    macMention: { access: 'open', check: object({ enabled: boolean, trigger: oneOf(MAC_MENTION_TRIGGERS) }) },
     chat: {
         access: 'locked',
         reason: `${NOT_YET} Its dictation log keeps microphone text and sound (decision 0012) — opening that is the person's call.`

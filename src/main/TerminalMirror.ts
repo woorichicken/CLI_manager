@@ -494,6 +494,22 @@ export class TerminalMirror {
         return /^(?:>|dquote>|quote>|cmdsubst>|bquote>|heredoc>|pipe>|then>|else>|for>|while>|function>|do>|case>)$/.test(line)
     }
 
+    /** A full-screen program (vim, less) has the alternate screen. */
+    usesWholeScreen(id: string): boolean {
+        return this.mirrors.get(id)?.term.buffer.active.type === 'alternate'
+    }
+
+    /** The rows that end at the cursor's, as text — what a prompt check reads. */
+    rowsToCursor(id: string, count: number): string[] {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return []
+        const buffer = mirror.term.buffer.active
+        const last = buffer.baseY + buffer.cursorY
+        const rows: string[] = []
+        for (let row = Math.max(0, last - count + 1); row <= last; row++) rows.push(buffer.getLine(row)?.translateToString(true) ?? '')
+        return rows
+    }
+
     /** One line about the session: the agent's recap above its input box, else the last row worth reading. */
     summary(id: string): ScreenSummary {
         const mirror = this.mirrors.get(id)

@@ -1,4 +1,5 @@
 import type { ChatPreferences } from './conversation'
+import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
 import type { RemoteTarget } from './remoteSession'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
@@ -239,6 +240,8 @@ export interface UserSettings {
      * commentary — is drawn as words between the work blocks instead of inside them. On the phone too.
      */
     showProgressReports?: boolean
+    /** Settings › Chat «Send to a Mac» (63b0b7c9): `&Mini fix it` starts a session on that remote host. Default on, `&`. */
+    macMention?: MacMentionSetting
     /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
