@@ -13,7 +13,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { SidebarRail } from './components/Sidebar/SidebarRail'
@@ -84,7 +84,7 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { browserTabLabel } from '../../shared/browser'
 import { chatPreferencesOf } from '../../shared/conversation'
@@ -92,6 +92,7 @@ import { openInBrowserTab } from './utils/openInBrowserTab'
 import { appendDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
 import { BoardPage } from './components/Board/BoardPage'
+import { MemosPage } from './components/Memos/MemosPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
@@ -121,6 +122,12 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_NOTICE_MS = 4000
+const VIEW_PAGES = {
+    board: { id: BOARD_TAB_ID, title: 'Board' },
+    map: { id: MAP_TAB_ID, title: 'Map' },
+    memos: { id: MEMOS_TAB_ID, title: 'Memos' }
+} as const
+
 /** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
 const NO_SESSION_TABS: SessionTabEntry[] = []
 /** How long to keep trying to focus a terminal that is still being shown. */
@@ -377,6 +384,7 @@ function App() {
             }
         }
     })
+    const memoPaper = settings.memoPaper ?? DEFAULT_MEMO_PAPER
     const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports }), [settings.chat, settings.showProgressReports])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
@@ -1914,6 +1922,8 @@ function App() {
         },
         // In a thread card (the keyboard inside it), the thread's own memo there (fb-1204 7d23416f)
         onToggleMemo: () => {
+            // over the Memos tab the pad would open out of sight, under it
+            if (pluginTabs.activeId === MEMOS_TAB_ID) return
             const target = focusedThreadMemoSessionId() ?? activeSession?.id
             if (target) {
                 memoRefsMap.current.get(target)?.toggle()
@@ -1921,6 +1931,7 @@ function App() {
         },
         // Same target as Toggle Memo: the memo ⌘J would open.
         onMemoAction: (action) => {
+            if (pluginTabs.activeId === MEMOS_TAB_ID) return
             const target = focusedThreadMemoSessionId() ?? activeSession?.id
             if (target) {
                 memoRefsMap.current.get(target)?.run(action)
@@ -1967,14 +1978,15 @@ function App() {
             const target = direction < 0 ? sessionHistory.goBack() : sessionHistory.goForward()
             if (target) showSessions([target])
         },
-        // ⌘1–⌘5 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
+        // ⌘1–⌘6 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
         // it to mount); Tree with Show Session Tree off is nothing at all. Board and Map open or come to the front, as
         // View ▾ › Board → / Map → (the Map on all sessions) — the same path, never a toggle.
         onViewShortcut: (action) => {
             const target = viewShortcutTarget(action, settings.showSessionTree ?? true)
             if (!target) return
             if (target.kind === 'page') {
-                requestAppPageTab(target.page === 'board' ? BOARD_TAB_ID : MAP_TAB_ID, target.page === 'board' ? 'Board' : 'Map')
+                const { id, title } = VIEW_PAGES[target.page]
+                requestAppPageTab(id, title)
                 return
             }
             setIsSidebarOpen(true)
@@ -2808,6 +2820,19 @@ function App() {
                                 onSessionLink={handleSessionLink}
                                 onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
                             />
+                        ) : tab.pluginId === MEMOS_TAB_ID ? (
+                            <MemosPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={sortedWorkspaces}
+                                folders={folders}
+                                paper={memoPaper}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
+                                onBack={pluginTabs.hide}
+                            />
                         ) : tab.pluginId === MONITOR_TAB_ID ? (
                             <SystemMonitorPage
                                 key={tab.pluginId}
@@ -3163,6 +3188,7 @@ function App() {
                                             initialMemo={session.memo}
                                             initialMemoPages={session.memoPages}
                                             visible={isVisible && !isInGridView}
+                                            paper={memoPaper}
                                         />
                                         {/* 0018 ④: a remote session's dropped connection — since when, next try, Retry now */}
                                         {session.remote && isVisible && !isInGridView && (

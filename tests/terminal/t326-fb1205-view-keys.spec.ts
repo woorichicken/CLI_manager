@@ -93,6 +93,7 @@ test('T326 f23569f9: ⌘1–⌘5 show Folders · List · Tree and bring the Boar
     await expect(keyOf('[data-view-option="tree"]')).toHaveText('⌘3')
     await expect(keyOf('[data-view-tab="board"]')).toHaveText('⌘4')
     await expect(keyOf('[data-view-tab="map"]')).toHaveText('⌘5')
+    await expect(keyOf('[data-view-tab="memos"]')).toHaveText('⌘6')
     // the rows stay one line inside the menu
     const fits = await menu.evaluate((el) => Array.from(el.querySelectorAll<HTMLElement>('[data-view-option], [data-view-tab]'))
         // a Preview row (decision 0022) carries one more 9px line for its PREVIEW word above the name
@@ -113,6 +114,10 @@ test('T326 f23569f9: ⌘1–⌘5 show Folders · List · Tree and bring the Boar
     await press(app, '4')
     await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:board', { timeout: 5_000 })
     await expect(page.locator('[data-board-page][data-active="true"]')).toBeVisible()
+    await press(app, '5')
+    await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:map', { timeout: 5_000 })
+    await press(app, '6')
+    await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:memos', { timeout: 5_000 })
     await press(app, '5')
     await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:map', { timeout: 5_000 })
     // a second ⌘5: still in front (opens or brings forward — not a toggle)

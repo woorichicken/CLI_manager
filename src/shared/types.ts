@@ -234,6 +234,8 @@ export interface UserSettings {
      * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
      */
     newSessionView?: NewSessionView
+    /** Settings › General «Memo paper»: the colour of a memo, in the Memos tab and in a session. Unset: yellow. */
+    memoPaper?: MemoPaper
     /**
      * Settings › Chat «Show progress reports» (f2a0aafe, default off): what an agent says between its steps — Codex's
      * commentary — is drawn as words between the work blocks instead of inside them. On the phone too.
@@ -573,10 +575,10 @@ export interface FullscreenTerminalLayout {
 // Keyboard Shortcut Types
 // ============================================
 
-/** The sidebar's views and the Board · Map tabs, one key each (fb-1205 f23569f9) — View ▾ shows them at the right. */
-export type ViewShortcutAction = 'viewFolders' | 'viewList' | 'viewTree' | 'openBoard' | 'openMap'
+/** The sidebar's views and the Board · Map · Memos tabs, one key each (fb-1205 f23569f9) — View ▾ shows them at the right. */
+export type ViewShortcutAction = 'viewFolders' | 'viewList' | 'viewTree' | 'openBoard' | 'openMap' | 'openMemos'
 
-export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap']
+export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap', 'openMemos']
 
 export type ShortcutAction =
     | 'nextSession' | 'prevSession'
@@ -600,6 +602,10 @@ export type TabShortcutAction = Extract<ShortcutAction, 'toggleTabPin' | 'closeT
 
 /** The memo actions a shortcut runs on the active session's memo (its header buttons). */
 export type MemoShortcutAction = Extract<ShortcutAction, `memo${string}`>
+
+export type MemoPaper = 'yellow' | 'dark'
+export const MEMO_PAPERS: readonly MemoPaper[] = ['yellow', 'dark']
+export const DEFAULT_MEMO_PAPER: MemoPaper = 'yellow'
 
 export interface KeyBinding {
     key: string                          // Display key label (e.g., ']', '[', '`')
@@ -677,6 +683,7 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     viewTree:        { key: '3', modifiers: ['mod'], code: '3' },
     openBoard:       { key: '4', modifiers: ['mod'], code: '4' },
     openMap:         { key: '5', modifiers: ['mod'], code: '5' },
+    openMemos:       { key: '6', modifiers: ['mod'], code: '6' },
 }
 
 /**
@@ -754,6 +761,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     viewTree:        { label: 'Tree View',           description: 'Show each session under the session that opened it (needs Show Session Tree)', group: 'views' },
     openBoard:       { label: 'Board Tab',           description: 'Open the Board tab, or bring it to the front', group: 'views' },
     openMap:         { label: 'Map Tab',             description: 'Open the Map tab on all sessions, or bring it to the front', group: 'views' },
+    openMemos:       { label: 'Memos Tab',           description: 'Open every session\'s memo in a tab, or bring it to the front', group: 'views' },
 }
 
 export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
@@ -968,10 +976,10 @@ export interface SessionScreenStatusMessage {
 
 /**
  * The app page tabs (main tab row) that draw session states, so main's status poller runs while one is open in the
- * main window: the Board (agent visualisation ③) and the Map (④). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
+ * main window: the Board (agent visualisation ③), the Map (④) and Memos. Sent on APP_PAGE_TAB_OPEN_CHANNEL.
  */
-export type AppPageTabWithStatus = 'board' | 'map'
-export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map']
+export type AppPageTabWithStatus = 'board' | 'map' | 'memos'
+export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map', 'memos']
 export const APP_PAGE_TAB_OPEN_CHANNEL = 'app-page-tab-open'
 
 export const SESSION_SCREEN_STATUS_CHANNEL = 'session-screen-status'

@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react'
-import { Bot, Columns3, Map as MapIcon, PanelLeft, Search, Smartphone, type LucideIcon } from 'lucide-react'
+import { Bot, Columns3, Map as MapIcon, PanelLeft, Search, Smartphone, StickyNote, type LucideIcon } from 'lucide-react'
 import type { ShortcutAction } from '../../../../shared/types'
 import type { BotView } from '../../../../shared/bots'
 import { remoteBotKey } from '../../../../shared/remoteBots'
-import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
+import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, MEMOS_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 import { useBots } from '../../hooks/useBots'
 import { useChecklists } from '../../hooks/useChecklists'
 import { usePhoneState } from '../../hooks/usePhoneState'
@@ -16,7 +16,8 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 const RAIL_PAGES: readonly { id: string; label: string; icon: LucideIcon; action?: ShortcutAction }[] = [
     { id: BOARD_TAB_ID, label: 'Board', icon: Columns3, action: 'openBoard' },
     { id: MAP_TAB_ID, label: 'Map', icon: MapIcon, action: 'openMap' },
-    { id: BOTS_TAB_ID, label: 'Bots', icon: Bot }
+    { id: BOTS_TAB_ID, label: 'Bots', icon: Bot },
+    { id: MEMOS_TAB_ID, label: 'Memos', icon: StickyNote, action: 'openMemos' }
 ]
 
 export const RAIL_ITEM = 'relative w-full shrink-0 flex flex-col items-center gap-[3px] py-1.5 rounded-md text-[10px] leading-3 transition-colors no-drag outline-none focus-visible:ring-1 focus-visible:ring-blue-400'

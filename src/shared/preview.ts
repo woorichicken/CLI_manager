@@ -3,8 +3,8 @@
  * edit here plus its row in the decision's table. A mark only labels; nothing here switches a feature off.
  */
 
-/** View ▾ rows that open an app tab (Board, Map — 12-02 · Bots — 12-22). */
-export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map', 'bots'])
+/** View ▾ rows that open an app tab (Board, Map — 12-02 · Bots — 12-22 · Memos — 12-23). */
+export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map', 'bots', 'memos'])
 
 /** The sidebar's own sections (Bots — 12-18, decision 0027): the mark sits on the section's heading. */
 export const PREVIEW_SIDEBAR_SECTIONS: ReadonlySet<string> = new Set(['bots'])
