@@ -386,7 +386,7 @@ export function groupMacWords(mac: GroupMacView, clock: (at: number) => string):
     if (mac.bothWith.length) notes.push(`Registered both ways with ${list(mac.bothWith)}.`)
     const waiting = mac.without.filter((other) => other.off).map((other) => other.name)
     const missing = mac.without.filter((other) => !other.off).map((other) => other.name)
-    if (missing.length) warnings.push(`Not registered both ways with ${list(missing)}.`)
+    if (missing.length) warnings.push(mac.setting ? `Not both ways with ${list(missing)} yet — CLI Manager keeps trying.` : `Not registered both ways with ${list(missing)}.`)
     if (waiting.length) {
         const one = waiting.length === 1
         warnings.push(mac.setting ? `${list(waiting)} ${one ? 'is' : 'are'} off — ${one ? 'it registers by itself when it is' : 'they register by themselves when they are'} on.` : `${list(waiting)} ${one ? 'is' : 'are'} off.`)
