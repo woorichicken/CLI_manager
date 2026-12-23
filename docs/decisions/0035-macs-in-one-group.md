@@ -80,12 +80,13 @@ Entries that already reach each other become the group after one confirmation, *
   Mac's own name (`HostKeyAlias`), with `StrictHostKeyChecking yes`. No Mac has to accept a key it has not seen, and
   another machine that takes over an address is refused.
 - **Addresses.** An alias in `~/.ssh/config` means nothing on another Mac, so it is never passed on. A Mac gives its own
-  names: its Tailscale name, then `<LocalHostName>.local`, then the address the other side saw (`$SSH_CONNECTION`), with
+  names: its Tailscale name, then `<LocalHostName>.local`, then the address the adding Mac used (as its own ssh reads it, `ssh -G`), with
   its user name and port. The Mac that will use them tries them in that order, and keeps the first that shows the right
   host key. A Mac reached only by `.local` or an address is marked «same network only».
-- **ssh options.** Members reached with our key are `Host` blocks in our own file, given to ssh with `-F`; it ends with
-  `Match all` + `Include` of the person's config, so their aliases go on working. `~/.ssh/config` is not written.
-  **Every place that runs ssh has to pass it** — seven modules in main and the session launcher.
+- **ssh options.** Members reached with our key are `Host climanager-<mac id>` blocks in our own file. ssh gets it with `-F`
+  only for such a destination (`groupSshArgs`), so it needs no `Include`, and every other destination goes through the
+  person's config untouched. `~/.ssh/config` is not written. **Every place that runs ssh has to pass it** — seven modules
+  in main and the session launcher.
 - **What an entry made this way holds:** the Mac's name, «Open new sessions in CLI Manager» on, and the confirming Mac's
   folder and fixed Claude account for it (the token is a file on that Mac, so the name is right from anywhere).
   «Follow aswap» is not copied: it means the aswap of the Mac that follows.
