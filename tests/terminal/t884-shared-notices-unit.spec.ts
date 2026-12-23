@@ -22,6 +22,8 @@ interface Mac {
     /** Names of the Macs it lists; one written twice is listed under two entries. */
     lists: string[]
     off: boolean
+    /** Another id than its name's: its list of Macs was lost. */
+    id?: string
     /** «no-shared-work»: before 0034. «no-notices»: knows shared items, has no route for notices. */
     app: 'current' | 'no-shared-work' | 'no-notices'
 }
@@ -31,20 +33,27 @@ class Net {
     /** Session id → lines typed into it. */
     readonly typed = new Map<string, string[]>()
     readonly calls: string[] = []
+    /** Each Mac's config file: what a restart and another app version find. */
+    readonly disks = new Map<string, Record<string, unknown>>()
+    /** Awaited before a call arrives, to change something while it is under way. */
+    onCall: ((to: string, path: string) => void | Promise<void>) | null = null
+    readonly apiOff = new Set<string>()
     loseAnswers = false
     now = new Date(2026, 11, 23, 10, 0).getTime()
 
     add(name: string, sessions: string[] = []): Mac {
-        const data: Record<string, unknown> = {}
+        const data = (this.disks.get(name) ?? this.disks.set(name, {}).get(name))!
         const disk = { get: (key: string) => (data[key] === undefined ? undefined : structuredClone(data[key])), set: (key: string, value: unknown) => void (data[key] = JSON.parse(JSON.stringify(value))) }
-        const store = new NoticeStore(disk)
-        const mac = { name, store, sessions: sessions.map((id) => ({ id, name: id, workspaceName: `${name} work`, agent: true })), lists: [], off: false, app: 'current' } as unknown as Mac
+        // as main does it: every change makes the sender look again
+        const store: NoticeStore = new NoticeStore(disk, () => void mac.share?.tick())
+        const mac: Mac = { name, store, sessions: sessions.map((id) => ({ id, name: id, workspaceName: `${name} work`, agent: true })), lists: [], off: false, app: 'current' } as unknown as Mac
         mac.share = new NoticeShare({
-            store, now: () => this.now, me: () => ({ id: `id-${name}`, name }),
+            store, now: () => this.now, me: () => ({ id: mac.id ?? `id-${name}`, name }),
             macs: () => [...new Set(mac.lists)].map((other): NoticeShareMac => {
                 const to = this.macs.get(other)!
-                return { id: `id-${other}`, name: other, targets: mac.lists.filter((entry) => entry === other), host: { hostId: other, target: other, name: other }, reachable: !to.off, current: to.off && !this.met.has(`${name}>${other}`) ? null : to.app !== 'no-shared-work' }
+                return { id: `id-${other}`, name: other, targets: mac.lists.filter((entry) => entry === other), host: { hostId: other, target: other, name: other }, reachable: !to.off && !this.apiOff.has(other), current: to.off && !this.met.has(`${name}>${other}`) ? null : to.app !== 'no-shared-work', apiOff: this.apiOff.has(other) }
             }),
+            apiOn: () => !this.apiOff.has(name), typing: () => mac.delivery?.typing === true,
             call: async (host, path, body) => this.call(host.target, path, body)
         })
         mac.delivery = new NoticeDelivery({
@@ -75,17 +84,27 @@ class Net {
         const mac = this.macs.get(to)!
         if (mac.off) throw new Error(`ssh: connect to host ${to}`)
         this.calls.push(`${to} ${path}`)
+        await this.onCall?.(to, path)
         const answer = (status: number, value: unknown): { status: number; body: Buffer } => ({ status, body: Buffer.from(JSON.stringify(value)) })
         if (mac.app !== 'current') return answer(404, { error: { code: 'no_route', message: 'No route' } })
         const [, , , id] = path.split('/')
-        const result = mac.service.receiveNotice(id, JSON.parse(JSON.stringify(body)))
-        if (this.loseAnswers) throw new Error('the answer was lost')
+        const got = JSON.parse(JSON.stringify(body))
+        const result = id ? mac.service.receiveNotice(id, got) : mac.service.keepNoticeCopies(got)
+        if (this.loseAnswers && id) throw new Error('the answer was lost')
         return answer(200, result)
     }
 
     list(from: string, ...to: string[]): void {
         this.macs.get(from)!.lists.push(...to)
         for (const other of to) this.met.add(`${from}>${other}`)
+    }
+
+    /** The app of a Mac quits and starts again on the same file. */
+    restart(name: string): Mac {
+        const { sessions, lists, off, app } = this.macs.get(name)!
+        const next = Object.assign(this.add(name), { sessions, lists, off, app })
+        next.store.prune(new Set(sessions.map((session) => session.id)), new Date(this.now))
+        return next
     }
 
     /** `on` shows a session of its own on `viewer`, as the terminal daemon lets it (0024 slice 3b). */
@@ -109,6 +128,9 @@ class Net {
     }
 }
 
+let clock: Net
+const viewOf = (mac: Mac, id: string): ReturnType<typeof viewNotice> =>
+    viewNotice(mac.store.get(id)!, mac.sessions, { folder: () => undefined, session: () => undefined }, new Date(clock.now), mac.share.macs())
 const post = (mac: Mac, to: Record<string, unknown> = { all: true }, more: { macs?: unknown; untilReleased?: boolean } = {}): string =>
     mac.service.createNotice({ text: 'Use the work account', to, untilReleased: true, ...more }, 'app').notice.id
 
@@ -119,7 +141,7 @@ test.describe('T884 a notice on every Mac', () => {
     let mini: Mac
 
     test.beforeEach(() => {
-        net = new Net()
+        net = clock = new Net()
         june = net.add('june', ['j1'])
         book = net.add('book', ['b1', 'b2'])
         mini = net.add('mini', ['m1'])
@@ -143,7 +165,8 @@ test.describe('T884 a notice on every Mac', () => {
         june.lists = ['book', 'book']
         const id = post(june)
         await net.round(3)
-        expect(net.calls).toEqual([`book /v1/notices/${id}/from-mac`])
+        expect(net.calls.filter((call) => call.includes(id))).toEqual([`book /v1/notice-copies/${id}`])
+        expect(net.calls.filter((call) => call.startsWith('book'))).toHaveLength(3) // once told what to keep, by each Mac that lists it
         expect(mini.store.list()).toEqual([])
         expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1 })
     })
@@ -176,7 +199,6 @@ test.describe('T884 a notice on every Mac', () => {
         net.loseAnswers = false
         await net.round()
         expect(book.store.get(id)).toBeNull()
-        expect(june.store.removals()).toEqual([])
     })
 
     test('an older app: this Mac types there as before; after its update it is told who was reached, and types to the others only', async () => {
@@ -273,46 +295,237 @@ test.describe('T884 a notice on every Mac', () => {
         for (const macs of [['nobody'], [], 'some', 3]) expect(() => post(june, { all: true }, { macs }), JSON.stringify(macs)).toThrow(/macs must be/)
     })
 
-    test('a session one Mac opened on another is typed into by the opener alone', async () => {
-        // the MacBook opened it on june: a session of its own there, «from other Macs» here
-        june.sessions.push({ id: 'guest', name: 'guest', workspaceName: 'x', agent: true, openedFrom: 'book' })
-        book.sessions.push({ id: 'guest', name: 'guest', workspaceName: 'x', agent: true })
-        post(june)
-        post(mini)
-        await net.round(3)
-        expect(net.typed.get('guest')).toHaveLength(2)
+    test('a session one Mac opened on another is typed into by the Mac it runs on, however the apps change', async () => {
+        // the MacBook opened it on june: june lists it too, and types
+        june.sessions.push({ id: 'guest', name: 'guest', workspaceName: 'x', agent: true })
+        net.show('guest', 'june', 'book')
+        for (const maker of [june, book, mini]) {
+            net.typed.clear()
+            const id = post(maker)
+            await net.round(3)
+            expect(net.typed.get('guest'), maker.name).toHaveLength(1)
+            maker.service.removeNotice(id)
+        }
+        // the opener on an older app, then updated; and off the list
         net.typed.clear()
-        // the opener's app is too old to be sent one: june types it
         book.app = 'no-shared-work'
-        post(june, { sessions: ['guest'] }, { macs: 'all' })
-        await net.round(3)
+        post(mini)
+        await net.round(2)
+        book.app = 'current'
+        net.now += 11 * 60_000
+        await net.round(2)
+        june.lists = ['mini']
+        await net.round(2)
         expect(net.typed.get('guest')).toHaveLength(1)
+        // june does not list it («Sessions from other Macs» off): nobody types, and the opener's list says why
+        june.sessions = june.sessions.filter((session) => session.id !== 'guest')
+        const own = post(book)
+        await net.round(2)
+        expect(viewOf(book, own).sessions.find((row) => row.sessionId === 'guest')).toMatchObject({ state: 'pending', reason: 'not_shown_there', mac: 'june' })
     })
 
     test('what arrives is checked, and only the Mac a notice came from can change it', () => {
-        const good = { origin: { id: 'id-june', name: 'june' }, recipients: ['book'], text: 'hello', target: { all: true }, until: null, createdAt: 5, updatedAt: 5, reached: [] }
-        for (const bad of [{ ...good, text: '' }, { ...good, text: 'x'.repeat(2001) }, { ...good, until: 'soon' }, { ...good, target: {} }, { ...good, target: { folders: ['Team'] } }, { ...good, target: { roles: ['boss'] } }, { ...good, origin: { id: '../x', name: 'x' } }, { ...good, origin: undefined }, { ...good, updatedAt: 'now' }, { ...good, reached: 'b1' }]) {
-            expect(() => book.service.receiveNotice('n1', bad as never), JSON.stringify(bad).slice(0, 80)).toThrow()
-        }
+        const origin = { id: 'id-june', name: 'june', former: [] }
+        const notice = { text: 'hello', target: { all: true }, until: null, createdAt: 5, updatedAt: 5, reached: [] }
+        const good = { origin, notice }
+        const bads: unknown[] = [
+            {}, { notice }, { origin: { id: '../x', name: 'x' }, notice }, { origin: { ...origin, former: 'x' }, notice },
+            ...[{ text: '' }, { text: 'x'.repeat(2001) }, { until: 'soon' }, { target: {} }, { target: { folders: ['Team'] } }, { target: { roles: ['boss'] } }, { updatedAt: 'now' }, { reached: 'b1' }, { reached: ['../b1'] }].map((part) => ({ origin, notice: { ...notice, ...part } }))
+        ]
+        for (const bad of bads) expect(() => book.service.receiveNotice('n1', bad as never), JSON.stringify(bad).slice(0, 80)).toThrow()
+        for (const bad of [{}, { origin }, { origin, keep: 'all' }, { keep: [] }]) expect(() => book.service.keepNoticeCopies(bad as never)).toThrow()
         expect(() => book.service.receiveNotice('a/b', good)).toThrow()
         expect(book.store.list()).toEqual([])
         book.service.receiveNotice('n1', good)
-        expect(() => book.service.receiveNotice('n1', { ...good, origin: { id: 'id-mini', name: 'mini' }, updatedAt: 9 })).toThrow(/another Mac/)
-        book.service.receiveNotice('n1', { origin: { id: 'id-mini', name: 'mini' }, removed: true })
+        expect(() => book.service.receiveNotice('n1', { origin: { id: 'id-mini', name: 'mini' }, notice: { ...notice, updatedAt: 9 } })).toThrow(/another Mac/)
+        book.service.keepNoticeCopies({ origin: { id: 'id-mini', name: 'mini' }, keep: [] })
         expect(book.store.get('n1')!.text).toBe('hello')
         // an older version arriving late changes nothing
-        book.service.receiveNotice('n1', { ...good, text: 'newer', updatedAt: 9 })
+        book.service.receiveNotice('n1', { origin, notice: { ...notice, text: 'newer', updatedAt: 9 } })
         book.service.receiveNotice('n1', good)
         expect(book.store.get('n1')!.text).toBe('newer')
         // a notice made here is nobody else's to change
         const own = post(book)
-        expect(() => book.service.receiveNotice(own, { ...good, updatedAt: 9e12 })).toThrow(/another Mac/)
+        expect(() => book.service.receiveNotice(own, { origin, notice: { ...notice, updatedAt: 9e12 } })).toThrow(/another Mac/)
+    })
+
+    test('ended or removed while a Mac was off for weeks, and june restarted since: nothing is left active there', async () => {
+        const [released, removed, both] = [post(june), post(june), post(june)]
+        await net.round(3)
+        const before = net.counts()
+        book.off = true
+        await june.service.changeNotice(released, 'release', { sessions: ['b1'] })
+        june.service.removeNotice(removed)
+        await net.round(2)
+        net.now += 30 * 86_400_000
+        june = net.restart('june')
+        await net.round(2)
+        book.off = false
+        book.sessions.push({ id: 'b-new', name: 'b-new', workspaceName: 'x', agent: true })
+        await net.round(3)
+        expect(book.store.list().map((notice) => notice.id)).toEqual([both])
+        expect(net.counts()).toEqual({ ...before, 'b-new': 1 })
+    })
+
+    test('removed or released while others are on their way: not sent any more', async () => {
+        book.off = true
+        const [first, second, third] = [post(june), post(june), post(june)]
+        await net.round(2)
+        book.off = false
+        // the newest goes first
+        net.onCall = (to, path) => {
+            if (to !== 'book' || !path.endsWith(third)) return
+            net.onCall = null
+            june.service.removeNotice(second)
+            june.service.releaseNotice(first, {})
+        }
+        await net.round(3)
+        expect(book.store.list().map((notice) => notice.id)).toEqual([third])
+        expect(net.typed.get('b1')).toHaveLength(1)
+    })
+
+    test('a new notice goes out in one call a Mac, however many changes its sending makes', async () => {
+        await net.round()
+        net.calls.length = 0
+        const id = post(june, { all: true }, { macs: ['book'] })
+        await net.round(3)
+        expect(net.calls).toEqual([`book /v1/notice-copies/${id}`])
+    })
+
+    test('edited while the first text is on its way: the edit goes too', async () => {
+        await net.round()
+        net.onCall = (to, path) => {
+            if (to !== 'book' || path.split('/').length < 4) return
+            net.onCall = null
+            june.service.updateNotice(june.store.list()[0].id, { text: 'second thoughts' })
+        }
+        const id = post(june)
+        await net.round(3)
+        expect(book.store.get(id)!.text).toBe('second thoughts')
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
+    })
+
+    test('released just after an older app was updated, before the notice went there: the session is still told', async () => {
+        book.app = 'no-shared-work'
+        const id = post(june)
+        await net.round(2)
+        book.app = 'current'
+        net.now += 11 * 60_000
+        june.service.releaseNotice(id, { sessions: ['b1'] })
+        await net.round(3)
+        expect(net.typed.get('b1')).toHaveLength(2)
+        expect(net.typed.get('b2')).toHaveLength(1)
+    })
+
+    test('changing who it is for changes which Macs it goes to; a chosen Mac stays', async () => {
+        const id = post(june, { sessions: ['j1'] })
+        await net.round(2)
+        june.service.updateNotice(id, { to: { sessions: ['j1', 'b1'] } })
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 1, j1: 1 })
+        june.service.updateNotice(id, { to: { all: true } })
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
+        // narrowed, the copy there goes; widened again, nobody gets it twice
+        june.service.updateNotice(id, { macs: 'this' })
+        await net.round(2)
+        expect(book.store.get(id)).toBeNull()
+        june.service.updateNotice(id, { macs: 'all' })
+        await net.round(3)
+        expect(book.store.get(id)).toBeTruthy()
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
+        const chosen = post(june, { all: true }, { macs: ['book'] })
+        june.service.updateNotice(chosen, { to: { roles: ['lead'] } })
+        expect(june.store.get(chosen)!.macs).toEqual(['id-book'])
+    })
+
+    test('an older app on the same file reads no copy, and sees which sessions were reached', async () => {
+        const id = post(june)
+        await net.round(9)
+        expect(JSON.stringify(net.disks.get('book')!.notices ?? [])).not.toContain(id)
+        const own = (net.disks.get('june')!.notices as Array<{ id: string; sessions: Record<string, { sentAt?: number }> }>).find((notice) => notice.id === id)!
+        for (const session of ['j1', 'b1', 'b2', 'm1']) expect(own.sessions[session]?.sentAt, session).toBeTruthy()
+    })
+
+    test('typed there for an older app, that view lost, then the app updated: not again', async () => {
+        book.app = 'no-shared-work'
+        const id = post(june)
+        await net.round(2)
+        june.sessions = june.sessions.filter((session) => session.id !== 'b1')
+        june.store.forget('b1')
+        june = net.restart('june')
+        book.app = 'current'
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
+        expect(book.store.get(id)).toBeTruthy()
+    })
+
+    test('released long ago, dropped there, the list opened here: the release is not told again', async () => {
+        const id = post(june)
+        await net.round(2)
+        await june.service.changeNotice(id, 'release', { sessions: ['b1'] })
+        await net.round(2)
+        net.now += 8 * 86_400_000
+        book = net.restart('book')
+        await june.share.tick(true)
+        await net.round(2)
+        expect(net.typed.get('b1')).toHaveLength(2)
+    })
+
+    test('a Control API that is off: nothing goes there, and the list says so', async () => {
+        net.apiOff.add('book')
+        const id = post(june)
+        await net.round(2)
+        expect(viewOf(june, id).macs).toContainEqual({ name: 'book', state: 'api_off_there' })
+        net.apiOff.add('june')
+        net.now += 5_000
+        expect(viewOf(june, id).macs).toContainEqual({ name: 'mini', state: 'sent' })
+        expect(viewOf(june, id).macs).toContainEqual({ name: 'book', state: 'api_off_here' })
+        net.apiOff.clear()
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
+    })
+
+    test('a release for a session nobody knows is refused; the start of an id elsewhere is enough', async () => {
+        book.sessions.push({ id: 'b-long-enough-id', name: 'x', workspaceName: 'x', agent: true })
+        const id = post(june)
+        await net.round(2)
+        await june.share.tick(true)
+        for (const ref of ['nobody-at-all', 'b1x']) await expect(june.service.changeNotice(id, 'release', { sessions: [ref] })).rejects.toThrow(/No session/)
+        await june.service.changeNotice(id, 'release', { sessions: ['b-long-e'] })
+        await net.round(2)
+        expect(net.typed.get('b-long-enough-id')).toHaveLength(2)
+    })
+
+    test('june got a new id: its copies elsewhere are still its own', async () => {
+        const id = post(june)
+        await net.round(2)
+        june.id = 'id-june-2'
+        june.service.updateNotice(id, { text: 'newer' })
+        await net.round(3)
+        expect(book.store.get(id)).toMatchObject({ text: 'newer', origin: { id: 'id-june-2' } })
+        june.service.removeNotice(id)
+        await net.round(2)
+        expect(book.store.list()).toEqual([])
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
+    })
+
+    test('the file is read once, however often the delivery looks', async () => {
+        const disk = net.disks.get('june')!
+        post(june)
+        await net.round(2)
+        let reads = 0
+        net.disks.set('june', new Proxy(disk, { get: (target, key) => { reads += key === 'notices' || key === 'noticeCopies' ? 1 : 0; return Reflect.get(target, key) } }))
+        june = net.restart('june')
+        await net.round(5)
+        // each key: one look whether it is there, one to read it
+        expect(reads).toBeLessThanOrEqual(4)
     })
 
     test('a notice from before this change behaves as it did', async () => {
         june.store.create({ text: 'old', target: { all: true }, until: null, client: 'app' })
         await net.round(2)
-        expect(net.calls).toEqual([])
+        expect(net.calls.filter((call) => call.split('/').length > 3)).toEqual([])
         expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
     })
 })

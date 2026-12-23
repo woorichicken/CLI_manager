@@ -696,7 +696,8 @@ export class ControlApiServer {
             route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.changeNotice(params.notice, 'update', body)),
             route('POST', '/v1/notices/:notice', ({ params, body }) => service.changeNotice(params.notice, 'update', body)),
             route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.changeNotice(params.notice, 'release', body)),
-            route('POST', '/v1/notices/:notice/from-mac', ({ params, body }) => service.receiveNotice(params.notice, body)),
+            route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
+            route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
             route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined

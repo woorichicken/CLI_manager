@@ -1,6 +1,6 @@
 import type { Notice, NoticeWaitReason } from '../shared/types'
 import type { NoticeAttempt } from './ConversationService'
-import { noticeActive, noticeLine, releaseLine, targetMatches, typedFromHere, typedLine, type NoticeMac, type NoticeSessionInfo, type NoticeStore } from './NoticeStore'
+import { noticeActive, noticeLine, releaseLine, targetMatches, typedFromHere, wasReached, type NoticeMac, type NoticeSessionInfo, type NoticeStore } from './NoticeStore'
 
 /** How often the delivery looks again while something is still to type. */
 export const NOTICE_TICK_MS = 3000
@@ -62,6 +62,11 @@ export class NoticeDelivery {
         this.clearTimer()
     }
 
+    /** A pass is typing: what it types is not noted yet. */
+    get typing(): boolean {
+        return this.running
+    }
+
     /** One pass; exposed for tests. Returns how many lines went in. */
     async tick(): Promise<number> {
         return (await this.pass()).typed
@@ -105,8 +110,7 @@ export class NoticeDelivery {
             if (noticeActive(notice, now)) {
                 for (const session of sessions) {
                     if (!session.agent || !targetMatches(notice.target, session)) continue
-                    const record = notice.sessions[session.id]
-                    if (typedLine(record) || !typedFromHere(notice, session, macs)) continue
+                    if (wasReached(notice, session.id) || !typedFromHere(notice, session, macs)) continue
                     jobs.push({ notice, sessionId: session.id, kind: 'notice' })
                 }
             }
@@ -114,8 +118,8 @@ export class NoticeDelivery {
                 for (const sessionId of notice.releaseTo ?? []) {
                     const release = notice.sessions[sessionId]?.release
                     if (!release || release.sentAt !== undefined || release.leftAt !== undefined) continue
-                    const session = sessions.find((s) => s.id === sessionId && s.agent)
-                    if (!session || (!typedLine(notice.sessions[sessionId]) && !typedFromHere(notice, session, macs))) continue
+                    // a release record is there only for a session this Mac was to tell when it was released
+                    if (!sessions.some((s) => s.id === sessionId && s.agent)) continue
                     jobs.push({ notice, sessionId, kind: 'release' })
                 }
             }
@@ -127,7 +131,7 @@ export class NoticeDelivery {
         const macs = this.deps.macs?.() ?? []
         for (const notice of notices) {
             if (!noticeActive(notice, now)) continue
-            const unseen = sessions.filter((s) => !notice.sessions[s.id] && targetMatches(notice.target, s) && typedFromHere(notice, s, macs)).map((s) => s.id)
+            const unseen = sessions.filter((s) => !notice.sessions[s.id] && !notice.reached?.includes(s.id) && targetMatches(notice.target, s) && typedFromHere(notice, s, macs)).map((s) => s.id)
             if (unseen.length) this.deps.store.noteSeen(notice.id, unseen, now.getTime())
         }
     }

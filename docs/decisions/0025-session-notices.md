@@ -34,7 +34,7 @@ to every turn, (c) both. The person chose (a) with the decisions in the table be
 | Once | Each session's record (`seenAt` / `sentAt` / `leftAt` / `pending` / `readAt` / `release`) is stored, so a restart never types a line twice. A line typed but not submitted (`leftAt`) is not typed again either — it is in the input box for the person, and typing it again would put it there twice |
 | Read | A session reads its notices with `GET /v1/notices?mine=1` (`X-Caller-Session`) or `?session=<id>`, and that read is recorded (first time kept). The plain list records nothing even when a caller header is sent — `clim` sends the header from every app terminal, and a lead listing notices must not mark itself read. «Sent» says the line went in; only «Read» says the agent asked |
 | Chat | The typed line is marked like an API message (`ApiInputLog`, client `notice`) — Chat shows «Session notice» over it and fades it with its answer |
-| Several Macs | Decided in [0034](0034-shared-work-has-one-owner-mac.md) (2026-12-23): a notice goes to every connected Mac unless told otherwise, from the Mac it was made on to each directly, and each Mac types into its own sessions only. One made elsewhere can be ended on one Mac alone, for when its own Mac can't be reached — it is typed into agents here, so it must be stoppable here |
+| Several Macs | Decided in [0034](0034-shared-work-has-one-owner-mac.md) (2026-12-23): a notice goes to every connected Mac unless told otherwise, from the Mac it was made on to each directly, and each Mac types into the sessions that run on it. One made elsewhere can be ended on one Mac alone, for when its own Mac can't be reached — it is typed into agents here, so it must be stoppable here |
 
 ## Consequences
 
