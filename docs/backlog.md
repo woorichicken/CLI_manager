@@ -581,6 +581,14 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: `ControlApiService.describe`·`ApiSession` 의 `orchestrator` 와 `ORCHESTRATOR_IDLE_MS` 추적을 빼고, `control-api.md` 의 그 줄·T22·T290 의 `orchestrator` 단언을 고친다.
 - Owner: 없음
 
+### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
+- Discovered: 2026-12-23 Memos 탭(`app:memos`)과 닫은 세션의 메모 보관(`closedMemos`).
+- Evidence: 폰은 세션마다 메모를 읽고 쓰지만(T256) 모아 보는 화면이 없고, 닫은 세션의 메모는 폰 경로(`/api/phone/memo/<id>`)로 닿지 않는다.
+- Why deferred: 요청이 Mac 화면이었다. 폰은 탭 바 자리와 모든 메모를 한 번에 내보내는 경로(비밀값 가림 포함)를 따로 정해야 한다.
+- Trigger: 폰에서 메모를 모아 보고 싶다는 요청.
+- Fix direction: `phoneMemoView` 로 가린 목록을 주는 경로 하나 + 목록 ⋯ 의 화면. 닫은 메모는 읽기만.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 폰 메모의 `/` 명령 목록이 없다(fb-1204 577a424b 의 폰 짝)
 - Discovered: 2026-12-04 fb-1204 thread 묶음(T298 — Mac 메모 `/` 가 Chat 과 같은 명령 목록을 띄움).
 - Evidence: 폰 메모(`phone/PhoneMemoPanel.tsx`)는 쓰기가 되지만(T256) `/` 목록이 없다. 폰 Chat 입력칸은 `phoneChatTransport.listCommands` 로 같은 목록을 받는다(T91).

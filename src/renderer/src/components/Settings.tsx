@@ -1,4 +1,5 @@
 import { ChatViewSettings } from './ChatViewSettings'
+import { MemoPaperSetting } from './MemoPaperSetting'
 import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
@@ -646,6 +647,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </select>
                                                 <p id="settings-theme-note" className="text-xs text-gray-500 mt-1">Only the dark theme is ready.</p>
                                             </div>
+                                            <MemoPaperSetting settings={settings} setSettings={setSettings} />
                                         </div>
                                     </div>
                                     

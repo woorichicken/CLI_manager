@@ -641,6 +641,8 @@ export interface ControlApiDeps {
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
     onWorkspaceRemoving?: (workspaceId: string) => void
+    /** The memo kept from when a session of this id was closed: it opens with it. */
+    closedMemos?: { pagesOf(sessionId: string): string[] | null; remove(sessionId: string): boolean }
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
@@ -1237,6 +1239,11 @@ export class ControlApiService {
             ...(input.bot && input.botPreamble ? { botPreamble: true } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
+        const keptMemo = input.fixedId ? this.deps.closedMemos?.pagesOf(input.fixedId) : null
+        if (keptMemo) {
+            session.memo = keptMemo[0]
+            if (keptMemo.length > 1) session.memoPages = keptMemo.slice(1)
+        }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
         const generation = this.controlGeneration(session.id)
@@ -1254,6 +1261,7 @@ export class ControlApiService {
         }
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
+        if (keptMemo) this.deps.closedMemos?.remove(session.id)
 
         this.emit({
             type: 'opened',

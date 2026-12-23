@@ -52,7 +52,7 @@ export const FRAME_SHORTCUT_ACTIONS: ReadonlySet<ShortcutAction> = new Set<Short
     'nextTab', 'prevTab', 'closeTab', 'closeSession',
     'nextWorkspace', 'prevWorkspace',
     'toggleSidebar', 'toggleSettings', 'searchSessions', 'newSession', 'toggleRelated',
-    'viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap',
+    'viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap', 'openMemos',
 ])
 
 export function frameShortcutFor(press: KeyPress, shortcuts: KeyboardShortcutMap, isMac: boolean): ShortcutAction | null {
