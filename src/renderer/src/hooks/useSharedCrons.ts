@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { OwnerCronDetail, OwnerMac } from '../../../shared/sharedCrons'
 import type { SharedCron } from '../../../shared/sharedWork'
 
@@ -44,26 +44,28 @@ export function useSharedCrons(active: boolean): { macs: OwnerMac[]; crons: Owne
 export interface OwnerCronRead {
     detail: OwnerCronDetail | null
     problem: string | null
-    reload: () => void
+    reload: () => Promise<void>
 }
 
 /** The whole job and its runs, read from its own Mac when it is opened and again when its row here changes. */
-export function useOwnerCron(cron: OwnerCron): OwnerCronRead {
+export function useOwnerCron(cron: OwnerCron, saved: OwnerCronDetail | null = null): OwnerCronRead {
     const { mac, copy } = cron
-    const [read, setRead] = useState<{ detail: OwnerCronDetail | null; problem: string | null }>({ detail: null, problem: null })
-    const [again, setAgain] = useState(0)
-    const reload = useCallback(() => setAgain((n) => n + 1), [])
+    const [read, setRead] = useState<{ detail: OwnerCronDetail | null; problem: string | null }>({ detail: saved, problem: null })
+    const newest = useRef(0)
     const askable = mac.direct && mac.reachable
-    useEffect(() => {
-        if (!askable) return undefined
-        let alive = true
-        void window.api.getOwnerCron(mac.id, copy.id).then((answer) => {
-            if (!alive) return
+    const reload = useCallback(async (): Promise<void> => {
+        if (!askable) return
+        const asked = ++newest.current
+        const answer = await window.api.getOwnerCron(mac.id, copy.id)
+        if (asked === newest.current) {
             setRead((kept) => (answer.ok ? { detail: answer.value, problem: null } : { detail: kept.detail, problem: answer.message }))
-        })
-        return () => {
-            alive = false
         }
-    }, [mac.id, copy.id, copy.rev, copy.lastRun?.at, askable, again])
+    }, [mac.id, copy.id, askable])
+    useEffect(() => {
+        void reload()
+        return () => {
+            newest.current++
+        }
+    }, [reload, copy.rev, copy.lastRun?.at])
     return { ...read, reload }
 }

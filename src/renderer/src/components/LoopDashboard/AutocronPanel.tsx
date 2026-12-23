@@ -9,6 +9,7 @@ import type { LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
 import { AutocronBotField } from './AutocronBotField'
 import { CronAgentCommand } from './CronAgentCommand'
+import type { OwnerCronDetail } from '../../../../shared/sharedCrons'
 import { OwnerCronDetailView, OwnerCronRow, OwnerMacFilter } from './OwnerCrons'
 import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
 import type { OwnerCronChoices, OwnerMac } from '../../../../shared/sharedCrons'
@@ -98,7 +99,7 @@ interface FormProps {
     loopProjects: LoopProject[]
     onCancel: () => void
     /** `runNow`: the person chose «Save & run now» — the detail view runs the job once. `macId`: it was saved on that Mac. */
-    onSaved: (cron: CronView, runNow: boolean, macId?: string) => void
+    onSaved: (cron: CronView, runNow: boolean, there?: { macId: string; detail: OwnerCronDetail }) => void
     /** Macs a new job can be made on, besides this one. */
     macs?: OwnerMac[]
     /** The job lives on this other Mac (or is to be made there): it is saved there, its folders and bots are that Mac's. */
@@ -188,7 +189,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         if (mac) {
             const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, input, owner?.rev)
             setSaving(false)
-            if (answer.ok) onSaved(answer.value, runNow, mac.id)
+            if (answer.ok) onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value })
             else setError(answer.message)
             return
         }
@@ -564,10 +565,13 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
         if (layout.mode !== 'collapsed' || !active) setListDrawerOpen(false)
     }, [layout.mode, active])
 
+    // the job as its Mac took it: shown (and acted on) until it is read again
+    const [savedThere, setSavedThere] = useState<{ key: string; detail: OwnerCronDetail } | null>(null)
     const selected = crons.find((c) => c.id === selectedId) ?? null
     const selectedThere = others.crons.find((c) => c.key === selectedId) ?? null
     const pick = (id: string) => {
         setSelectedId(id)
+        setSavedThere(null)
         setEditing(null)
         if (collapsed) closeListDrawer(true)
     }
@@ -672,11 +676,12 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                         macs={others.macs.filter((mac) => mac.direct)}
                         loopProjects={loopProjects}
                         onCancel={() => setEditing(null)}
-                        onSaved={(cron, runNow, macId) => {
-                            const id = macId ? ownerCronKey(macId, cron.id) : cron.id
+                        onSaved={(cron, runNow, there) => {
+                            const id = there ? ownerCronKey(there.macId, cron.id) : cron.id
                             setEditing(null)
                             setSelectedId(id)
-                            if (macId) setAwaitedId(id)
+                            if (there) setAwaitedId(id)
+                            setSavedThere(there ? { key: id, detail: there.detail } : null)
                             if (runNow) setRunOnOpenId(id)
                         }}
                     />
@@ -694,6 +699,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     <OwnerCronDetailView
                         key={selectedThere.key}
                         cron={selectedThere}
+                        saved={savedThere?.key === selectedThere.key ? savedThere.detail : null}
                         onEdit={(detail) => {
                             setEditingThere({ ...detail, mac: selectedThere.mac })
                             setEditing('there')

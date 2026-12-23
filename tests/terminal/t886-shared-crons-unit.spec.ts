@@ -59,7 +59,7 @@ test.describe('T886 another Mac\'s jobs', () => {
     const made = async (): Promise<string> => {
         const answer = await shared.save('m', null, { name: 'Morning', schedule: '0 8 * * *', agent: 'claude', cwd: box.home, prompt: 'go\nthen stop' }, undefined)
         if (!answer.ok) throw new Error(answer.message)
-        return answer.value.id
+        return answer.value.cron.id
     }
 
     test('made there, read whole, changed there; a view that is no longer true is refused', async () => {
@@ -69,7 +69,7 @@ test.describe('T886 another Mac\'s jobs', () => {
         if (!read.ok) throw new Error(read.message)
         expect(read.value).toMatchObject({ cron: { prompt: 'go\nthen stop', cwd: box.home, enabled: true }, runs: [] })
 
-        expect(await shared.save('m', id, { ...read.value.cron, name: 'Evening', schedule: '0 20 * * *' }, read.value.rev)).toMatchObject({ ok: true, value: { name: 'Evening' } })
+        expect(await shared.save('m', id, { ...read.value.cron, name: 'Evening', schedule: '0 20 * * *' }, read.value.rev)).toMatchObject({ ok: true, value: { cron: { name: 'Evening' }, rev: expect.any(String) } })
         expect(mini.crons.list()[0]).toMatchObject({ name: 'Evening', schedule: '0 20 * * *', prompt: 'go\nthen stop' })
         for (const action of ['run', 'pause', 'remove']) {
             expect(await shared.act('m', id, action, read.value.rev), action).toMatchObject({ ok: false, message: expect.stringContaining('changed on Mini meanwhile') })
@@ -77,7 +77,10 @@ test.describe('T886 another Mac\'s jobs', () => {
         expect(mini.runs).toEqual([])
         const now = await shared.detail('m', id)
         if (!now.ok) throw new Error(now.message)
-        expect(await shared.act('m', id, 'pause', now.value.rev)).toEqual({ ok: true, value: null })
+        // what a save answers is the job as it is there: the next press needs no other look
+        const saved = await shared.save('m', id, { name: 'Night' }, now.value.rev)
+        if (!saved.ok) throw new Error(saved.message)
+        expect(await shared.act('m', id, 'pause', saved.value.rev)).toEqual({ ok: true, value: null })
         expect(mini.crons.list()[0].enabled).toBe(false)
         expect(await shared.save('m', id, { schedule: 'never' }, undefined)).toMatchObject({ ok: false, message: expect.stringMatching(/^Mini: schedule/) })
         expect(await shared.act('m', id, 'remove', undefined)).toEqual({ ok: true, value: null })
