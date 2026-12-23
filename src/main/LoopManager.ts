@@ -88,6 +88,8 @@ export class LoopManager {
         cliSessionTracker: CLISessionTracker,
         broadcast: (payload: LoopUpdatePayload) => void,
         private readonly stopInput?: (terminalId: string) => void,
+        /** Claude saves a conversation with its first message: an id nothing was said under cannot be resumed. */
+        private readonly conversationExists: (cliSessionId: string) => boolean = () => true,
     ) {
         this.store = store
         this.terminalManager = terminalManager
@@ -338,7 +340,7 @@ export class LoopManager {
         //    --session-id is injected AND captured, enabling --resume on later
         //    restarts (a bare write would bypass the tracker and never get one).
         let command: string
-        if (session.cliSessionId) {
+        if (session.cliSessionId && this.conversationExists(session.cliSessionId)) {
             command = `claude --resume ${session.cliSessionId}`
         } else {
             const rewritten = this.cliSessionTracker.rewriteCommand('claude')
