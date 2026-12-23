@@ -215,6 +215,16 @@ Any session may append to `## Open` without running a curation skill.
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
 - 트리거: 사람이 폰에서 작업 줄이 길어 못 읽겠다고 할 때.
 
+### 폰 ↔ Mac 격차 — 답에 나온 HTML 문서를 폰 Chat 안에 그리기 (Mac 짝: 65d6475e, 결정 0013 「In the chat」)
+
+- 관찰 (2026-12-23) — Mac Chat 은 Settings › Chat 「Show documents in the chat」를 켜면 문서를 답 아래에 그린다. 폰은 링크 그대로다: `phoneChatTransport` 에 `openDocument` 가 없어 카드가 안 뜬다. 폰 문서 칸은 기기마다 토큰 8개(0011)이고, 스크롤되는 Chat 안의 칸이 손가락 스크롤을 가져간다.
+- 트리거 — Mac 에서 써 보고 폰에서도 원할 때. 0011 의 토큰 수·한 번에 뜨는 칸 수(1~2)·접힌 칸만 그릴지를 같이 정한다.
+
+### 폰 ↔ Mac 격차 — 다른 맥 봇 세션의 사진 (Mac 짝: 55b297f1, 결정 0027 「A bot's shown name and picture」)
+
+- 관찰 (2026-12-23) — 폰 목록의 다른 맥 봇 세션은 보여 줄 이름만 따라오고 사진 자리는 예전 아이콘이다(`/api/phone/bots/<name>/picture` 는 그 맥 자기 봇만).
+- 트리거 — 다른 맥 봇이 폰 Bots 묶음에 들어올 때(아래 항목) 같이.
+
 ### 폰 ↔ Mac 격차 — 다른 맥의 봇이 폰 Bots 묶음에 없음 (Mac 짝: 결정 0027 「Bots on another Mac」)
 - Discovered: 2026-12-20 #415(폰 봇)를 main 에 합치며 — main 의 remote-bots-1219 가 Mac Bots 구역에 다른 맥 봇 줄(호스트 표지·누르면 그 맥에서 열어 3b 세션 Chat)을 더했다.
 - Evidence: 폰 Bots 묶음(`phone/PhoneBotsGroup.tsx`)은 이 맥 `BotService` 봇만 그린다 — `RemoteBots` 목록을 안 읽고, 3b 세션의 봇 표지(`useRemoteBotOf` 짝)도 폰 목록에 없다.

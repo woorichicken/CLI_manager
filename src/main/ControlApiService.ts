@@ -2339,6 +2339,16 @@ export class ControlApiService {
         return { bot: bots.view(details.name), details }
     }
 
+    /** `POST /v1/bots/:name/profile` — the shown name and picture. */
+    async saveBotProfile(name: unknown, input: { displayName?: unknown; picture?: unknown; picturePath?: unknown }): Promise<{ bot: BotView }> {
+        return { bot: await this.botService().saveProfile(name, input) }
+    }
+
+    /** `GET /v1/bots/:name/picture` — the picture as a PNG data URL and its version; both null without one. */
+    botPicture(name: unknown): { revision: string | null; picture: string | null } {
+        return this.botService().picture(name) ?? { revision: null, picture: null }
+    }
+
     botMemory(name: string): { memory: BotMemoryView } {
         return { memory: this.botService().memory(name) }
     }

@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react'
-import { Bot, ListTodo, Moon, Settings2 } from 'lucide-react'
+import { ListTodo, Moon, Settings2 } from 'lucide-react'
 import type { BotItemsPart } from '../../../../shared/botItems'
-import type { BotView } from '../../../../shared/bots'
+import { botTitle, type BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from './SessionItem'
 
@@ -162,13 +163,13 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                     }
                 }}
                 onContextMenu={onContextMenu}
-                title={sessionId ? `${bot.name} — ${bot.home}` : `${bot.name} is asleep — click to talk (${bot.home})`}
+                title={sessionId ? `${botFaceTitle(bot)} — ${bot.home}` : `${botFaceTitle(bot)} is asleep — click to talk (${bot.home})`}
                 className={`group flex items-center gap-2 py-1.5 px-2 rounded cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 min-w-0 ${
                     active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
                 } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
-                <Bot size={16} className={sessionId ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
-                <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
+                <BotFace bot={{ ...bot, hostId: null }} size={16} awake={sessionId !== null} />
+                <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{botTitle(bot)}</span>
                 <BotState sessionId={sessionId} opening={opening} />
                 <BotSettingsButton onPress={onSettings} />
                 <BotItemsCount

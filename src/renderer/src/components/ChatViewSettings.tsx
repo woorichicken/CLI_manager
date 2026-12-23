@@ -2,6 +2,8 @@ import { DEFAULT_NEW_SESSION_VIEW, type UserSettings } from '../../../shared/typ
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { QuickReplyEditor } from './QuickReplyEditor'
 import { DictationLogSettings } from './DictationLogSettings'
+import { PreviewMark } from './PreviewMark'
+import { PREVIEW_SETTINGS } from '../../../shared/preview'
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item, index) => item === b[index])
 
@@ -17,6 +19,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const openInApp = chat.openFilesInApp !== false
     const foldWork = chat.foldWork !== false
     const progressReports = settings.showProgressReports === true
+    const documentsInChat = settings.showDocumentsInChat === true
     const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
     const newSessionView = settings.newSessionView ?? DEFAULT_NEW_SESSION_VIEW
@@ -84,6 +87,13 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         <p className="text-xs text-gray-400 mt-0.5">On: what the agent says between steps — Codex reports its progress this way — stands in the chat, between the folded work. Off: it stays inside the work, under the line you open. A phone follows this.</p>
                     </div>
                     {toggle(progressReports, () => setSettings((prev) => ({ ...prev, showProgressReports: !progressReports })), 'chat-setting-progress-reports', 'Show progress reports')}
+                </div>
+                <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
+                    <div>
+                        <p className="text-sm text-white">{PREVIEW_SETTINGS.has('showDocumentsInChat') ? <PreviewMark>Show documents in the chat</PreviewMark> : 'Show documents in the chat'}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">On: an HTML document an answer names by its full path is drawn under the answer, folded. Unfold it to scroll and click in it, or open it large. It runs without network access. A session on another Mac copies the file from there first. The phone keeps the link.</p>
+                    </div>
+                    {toggle(documentsInChat, () => setSettings((prev) => ({ ...prev, showDocumentsInChat: !documentsInChat })), 'chat-setting-documents', 'Show documents in the chat')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
                     <div>

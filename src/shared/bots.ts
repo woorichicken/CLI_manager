@@ -179,6 +179,63 @@ export interface BotDetails {
     soul: BotTextFile | null
     memory: BotTextFile | null
 }
+
+/**
+ * How a bot is shown (decision 0027 «A bot's shown name and picture»): bot.json's `displayName` and `avatar.png`, both in
+ * the home. Its name — the folder, `bot:<name>`, every route — never changes with them.
+ */
+export interface BotProfile {
+    displayName?: string
+    /** The picture's version; the picture itself is read once per version. Absent: no picture. */
+    picture?: string
+}
+
+export const BOT_PICTURE_FILE = 'avatar.png'
+export const BOT_DISPLAY_NAME_MAX = 40
+/** The side the app saves a picture at: twice the largest it is drawn. */
+export const BOT_PICTURE_SIZE = 96
+export const BOT_PICTURE_MAX_BYTES = 64 * 1024
+/** A picture put in the home by hand may be this wide; a larger one is not drawn. */
+export const BOT_PICTURE_MAX_SIDE = 1024
+const BOT_PICTURE_REVISION = /^[a-z0-9-]{1,40}$/
+const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
+
+/** Control characters and the marks that reorder text: a shown name is one plain line. */
+const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g
+
+/** A shown name as kept: one line, spaces single, NFC. '' for none. */
+export function cleanBotDisplayName(value: unknown): string {
+    return typeof value === 'string' ? value.replace(UNSHOWN, ' ').normalize('NFC').replace(/\s+/g, ' ').trim() : ''
+}
+
+/** A profile as another file or Mac wrote it: only what can be shown. */
+export function readableBotProfile(value: { displayName?: unknown; picture?: unknown }): BotProfile {
+    const displayName = Array.from(cleanBotDisplayName(value.displayName)).slice(0, BOT_DISPLAY_NAME_MAX).join('').trim()
+    return {
+        ...(displayName ? { displayName } : {}),
+        ...(typeof value.picture === 'string' && BOT_PICTURE_REVISION.test(value.picture) ? { picture: value.picture } : {})
+    }
+}
+
+export function botTitle(bot: { name: string; displayName?: string }): string {
+    return bot.displayName ?? bot.name
+}
+
+/** A bot session still under its bot's name shows the bot's shown name; one the person renamed keeps theirs. */
+export function botSessionTitle(sessionName: string, bot: { name: string; displayName?: string } | undefined): string {
+    return bot && sessionName === bot.name ? botTitle(bot) : sessionName
+}
+
+export function isBotPictureUrl(value: unknown): value is string {
+    return typeof value === 'string' && value.length <= Math.ceil(BOT_PICTURE_MAX_BYTES / 3) * 4 + 32 && PNG_DATA_URL.test(value)
+}
+
+/** A change of a profile: an absent key stays, null (or an empty name) takes it out. */
+export interface BotProfileChange {
+    displayName?: string | null
+    /** A PNG as a data URL. */
+    picture?: string | null
+}
 export const BOT_COMMAND_MAX = 200
 export const BOT_COMMAND_RULE = `command must be one program and plain arguments (letters, digits, _ . / ~ @ % + = : , -), at most ${BOT_COMMAND_MAX} characters — no ; && || | $( ) backticks > < quotes or a leading NAME=value.`
 export const BOTS_FOLDER_MAX = 1000
@@ -382,7 +439,7 @@ export interface BotSessionRecord {
 }
 
 /** A bot as the Control API and the window list it. */
-export interface BotView {
+export interface BotView extends BotProfile {
     name: string
     home: string
     /**

@@ -373,6 +373,13 @@ body.phone-body #root {
     height: 14px;
     object-fit: contain;
 }
+.phone-bot-face {
+    width: 20px;
+    height: 20px;
+    margin-top: 0;
+    border-radius: 50%;
+    object-fit: cover;
+}
 /* the Mac row's colours for the same marks (SessionItem roleIcon) */
 /* a session's role (decision 0015), the Mac row's SESSION_ROLE_COLORS */
 .phone-row-role-lead {

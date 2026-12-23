@@ -1,9 +1,9 @@
 import type { BotWebhookList } from './botWebhooks'
-import type { BotDetails } from './bots'
+import type { BotDetails, BotProfile } from './bots'
 import type { BotMemoryView } from './botMemoryTidy'
 
 /** A bot that lives on another Mac (a Remote hosts entry that runs CLI Manager), as this app's sidebar shows it. */
-export interface RemoteBotView {
+export interface RemoteBotView extends BotProfile {
     name: string
     /** Its session on that Mac — shown here under the same id by slice 3b when it runs in that Mac's terminal host. */
     sessionId: string | null

@@ -595,6 +595,8 @@ export class ControlApiServer {
             route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
             route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),
             route('POST', '/v1/bots/:name/command', ({ params, body }) => service.saveBotCommand(params.name, { command: body.command, revision: body.revision })),
+            route('POST', '/v1/bots/:name/profile', ({ params, body }) => service.saveBotProfile(params.name, body)),
+            route('GET', '/v1/bots/:name/picture', ({ params }) => service.botPicture(params.name)),
             route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
             route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
                 const dry = query.get('dry')

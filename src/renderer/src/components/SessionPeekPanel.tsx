@@ -11,6 +11,8 @@ import { showSessionTerminal } from '../utils/showSessionTerminal'
 import { lastActivityWords, peekPanelStatus, shellTailLines } from '../utils/sessionPeek'
 import { AGO_REFRESH_MS } from '../hooks/useBoardPeeks'
 import { RemoteHostMark } from './RemoteHostMark'
+import { botSessionTitle } from '../../../shared/bots'
+import { useBotFaceOf } from '../hooks/useBotFaces'
 
 /**
  * A session beside the Board or the Map (fb-1203 cd60f1da · b943c54c): clicking a card or a pill opens it here instead
@@ -52,10 +54,11 @@ interface SessionPeekPanelProps {
 
 export function SessionPeekPanel({ session, state, exited = false, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
     const agent = isAgentSession(session)
+    const bot = useBotFaceOf(session)
     return (
         <ThreadPanel
             session
-            thread={{ childId: session.id, name: session.name, status: peekPanelStatus(state, exited) }}
+            thread={{ childId: session.id, name: botSessionTitle(session.name, bot), status: peekPanelStatus(state, exited) }}
             onClose={onClose}
             onOpenSession={() => onGoToSession(session.id)}
             onRename={onRename ? (name) => onRename(session.id, name) : undefined}

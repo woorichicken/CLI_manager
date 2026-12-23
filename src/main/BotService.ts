@@ -1,10 +1,11 @@
-import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotDetails, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotDetails, type BotOpenResult, type BotProfile, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotDetails, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
+import { pngDataUrl, readBotPicture, readBotProfile, saveBotProfile, type ShrinkPng } from './botProfile'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
 import { CronChangedError, type TidyRunState } from './CronService'
@@ -89,6 +90,8 @@ export interface BotServiceDeps {
     /** New sessions are spawned by the main window, so it has to exist (Autocron's ensureMainWindow). */
     ensureWindow?(): Promise<void>
     now?(): number
+    /** A picture too large to keep, made small (Electron's nativeImage). Without it only one already small is taken. */
+    shrinkPicture?: ShrinkPng
     /**
      * What `list()` reads, once for all its bots: the sessions, the item counts and the home workspaces taken from one
      * read of the store. Without it `list()` asks `sessions`, `itemCounts` and `homeWorkspacePaths` per bot.
@@ -216,6 +219,7 @@ export class BotService {
         return {
             name,
             home,
+            ...readBotProfile(home),
             homeWorkspacePaths: listing.homeWorkspacePaths(home),
             sessionId: own?.id ?? null,
             ...(own?.botPreamble ? { preambleOwed: true as const } : {}),
@@ -279,6 +283,24 @@ export class BotService {
         return this.details(bot)
     }
 
+    /** How the bot is shown: `displayName` and `avatar.png` in its home. Its name stays. */
+    async saveProfile(name: unknown, input: { displayName?: unknown; picture?: unknown; picturePath?: unknown }): Promise<BotView> {
+        const bot = this.requireBot(name)
+        await this.onLane(`${bot}#memory`, async () => saveBotProfile(botHome(this.deps.root(), bot), input, this.deps.shrinkPicture ?? (() => null)))
+        return this.view(bot)
+    }
+
+    /** The bot's picture with its version, or null where it has none that can be drawn. */
+    picture(name: unknown): { revision: string; picture: string } | null {
+        const png = this.picturePng(name)
+        const revision = png && readBotProfile(botHome(this.deps.root(), name as string)).picture
+        return png && revision ? { revision, picture: pngDataUrl(png) } : null
+    }
+
+    picturePng(name: unknown): Buffer | null {
+        return readBotPicture(botHome(this.deps.root(), this.requireBot(name)))
+    }
+
     /** MEMORY.md's size and its last tidy-up. */
     memory(name: unknown): BotMemoryView {
         const bot = this.requireBot(name)
@@ -325,14 +347,14 @@ export class BotService {
     }
 
     /** The bots and their homes, read only — no memory read, no mark taken off, no working folder cleared. */
-    homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>> {
+    homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths' | keyof BotProfile>> {
         const root = this.deps.root()
         const names = readBotNames(root)
         if (names.length === 0) return []
         const paths = this.deps.listing?.().homeWorkspacePaths ?? ((home: string) => this.deps.homeWorkspacePaths?.(home) ?? [])
         return names.map((name) => {
             const home = botHome(root, name)
-            return { name, home, homeWorkspacePaths: paths(home) }
+            return { name, home, ...readBotProfile(home), homeWorkspacePaths: paths(home) }
         })
     }
 

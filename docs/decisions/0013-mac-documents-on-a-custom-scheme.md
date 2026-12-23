@@ -47,6 +47,32 @@ to serve the page from.
 - **A split pane holds a document by a `doc:` id in the split's list.** It takes a place like a session; places that look a
   session up by id find none, and the grid window, the recent list and the Related dialog skip it. Not saved: the split is not.
 
+## In the chat (2026-12-23, report 65d6475e)
+
+An answer that names an HTML document can draw it right there: Settings › Chat «Show documents in the chat»
+(`showDocumentsInChat`, Preview, **off** — off, a chat makes no frame at all).
+
+- **Which.** Documents the answer names by their whole path (`/…` or `~/…`, `.html` · `.htm`), in order, each once, under
+  the answer when it is done. Not a relative path or a `:line` (sources an answer talks about), not one inside a code
+  block. Three at first, the rest behind «Show N more documents».
+- **The same frame**, with one flag less: no `allow-modals`, since nobody pressed anything for it to appear. Same scheme,
+  policy, bridge and side files; a page still reaches no network. The preview (Open large) is one press away.
+- **Folded it is a picture of the page:** 240px, `inert`, under a cover that takes the press — the wheel scrolls the chat,
+  and a page asking for the focus does not take it from the message box (`inert` does not reach a page in another process, so
+  the bridge drops `focus()` while the window says it is folded). Unfolded (as tall as the chat shows, at most 900px) it is
+  a page: scrolled, pressed, typed in. Words typed and not copied keep it up and say that leaving the chat loses them.
+- **Heights are fixed before anything is read**, so nothing moves as pages load. A document that cannot be drawn is its header
+  line with the reason; that and unfolded are remembered while the app runs, so a chat opened again is as tall as it was left.
+- **A page is up only near the screen** (put up 300px before it, after 150ms; taken down 1,500px away). Over 12 MB it waits
+  for a press.
+- **A session on another machine**: the file is copied as a press on its link would (0026: named paths only, the protected
+  list), once per answer, one at a time; over 12 MB nothing is copied until asked. Pictures beside it stay there (0026).
+- **Tokens**: a document keeps one token while it is known, and 128 are kept (was 32, one per open), so a long chat's cards
+  do not cut off a page open beside it.
+- An older answer draws the file as it is **now**: the chat keeps a path, not a copy.
+- **The phone keeps the link.** Its frames are limited to 8 tokens a device and a page inside a scrolling chat takes the
+  finger's scroll (0011) — `docs/backlog.md`.
+
 ## Consequences
 
 - A report's web fonts and web pictures do not load, as on the phone. Its links to the web do nothing; the Browser button opens

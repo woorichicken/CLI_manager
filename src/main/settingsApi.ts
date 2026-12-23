@@ -203,6 +203,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     keepSessionsAcrossRestarts: { access: 'open', check: boolean },
     newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
     showProgressReports: { access: 'open', check: boolean },
+    showDocumentsInChat: { access: 'open', check: boolean },
     statusCommand: { access: 'open', check: text() },
     statusActionCommand: { access: 'open', check: text() },
     portFilter: {

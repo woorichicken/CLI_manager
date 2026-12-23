@@ -144,6 +144,8 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             return {
                 key,
                 name: target.name,
+                displayName: row?.displayName,
+                picture: row?.picture,
                 host: host ?? { hostId: target.hostId, hostName: 'another Mac', host: '', bots: [], problem: 'no longer on in Settings › Remote hosts' },
                 sessionId: row?.sessionId ?? null,
                 awake: Boolean(row?.sessionId),
@@ -166,6 +168,8 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
         return {
             key,
             name: target.name,
+            displayName: row?.displayName,
+            picture: row?.picture,
             awake: Boolean(row?.sessionId),
             openItems: row?.openItems ?? 0,
             needsYou: row?.needsYou ?? 0,

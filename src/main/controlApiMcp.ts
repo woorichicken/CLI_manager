@@ -774,7 +774,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'bot_list',
         description:
-            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
+            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its name (what every other tool takes), its displayName and picture version when it has them (how the app draws it), its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -787,6 +787,20 @@ const TOOLS: ToolDefinition[] = [
                 name: { type: 'string', description: 'Lowercase letters, digits and dashes (up to 32) — the folder name.' },
                 soul: { type: 'string', description: 'SOUL.md text. A short template when omitted.' },
                 command: { type: 'string', description: 'The program to start, one line (e.g. "claude", "codex").' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_set_profile',
+        description:
+            "Change how a bot is shown in the app — its display name and picture, kept in its home (bot.json, avatar.png). The bot's name (its folder, bot:<name>) stays, and every other tool still takes that name. Leave a field out to keep it; null takes it out.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot (its real name).' },
+                display_name: { type: ['string', 'null'], description: 'Up to 40 characters, any language.' },
+                picture_path: { type: ['string', 'null'], description: 'Absolute path of a PNG on this Mac; a small square copy is kept. null takes the picture out.' }
             },
             required: ['name']
         }
@@ -1407,6 +1421,15 @@ async function callTool(
             return JSON.stringify(service.listBots(), null, 1)
         case 'bot_create':
             return JSON.stringify(service.createBot({ name: str(args, 'name', true), soul: str(args, 'soul'), command: str(args, 'command') }), null, 1)
+        case 'bot_set_profile':
+            return JSON.stringify(
+                await service.saveBotProfile(str(args, 'name', true), {
+                    ...('display_name' in args ? { displayName: args.display_name } : {}),
+                    ...('picture_path' in args ? (args.picture_path === null ? { picture: null } : { picturePath: args.picture_path }) : {})
+                }),
+                null,
+                1
+            )
         case 'bot_wake':
             return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
         case 'bot_open':

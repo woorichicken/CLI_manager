@@ -74,6 +74,7 @@ import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
+import type { ShrinkPng } from './botProfile'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
@@ -1322,8 +1323,20 @@ function noteRemoteBotSession(host: { target: string; hostId: string }, name: st
     sessionRelations.noteBotSession(sessionId, remoteBotKey(host.hostId, name), present)
 }
 const localBotsRoot = () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder)
+/** The middle square of a picture at `size` pixels. */
+const shrinkPicture: ShrinkPng = (png, size) => {
+    const image = nativeImage.createFromBuffer(png)
+    if (image.isEmpty()) return null
+    const { width, height } = image.getSize()
+    const side = Math.min(width, height)
+    return image
+        .crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side })
+        .resize({ width: size, height: size, quality: 'best' })
+        .toPNG()
+}
 const botService: BotService = new BotService({
     root: localBotsRoot,
+    shrinkPicture,
     sessions: () => botSessionsIn(storedWorkspaces()),
     itemCounts: (name) => botItemCounter(() => checklists.items({ assignee: { kind: 'bot', name }, open: true }))(name),
     listing: () => {
@@ -5344,6 +5357,18 @@ app.whenReady().then(async () => {
     }
     ipcMain.handle('save-bot-text', (_e, name: unknown, file: unknown, text: unknown, revision: unknown) => botSave(() => controlApiService.saveBotText(name, file, { text, revision })))
     ipcMain.handle('save-bot-command', (_e, name: unknown, command: unknown, revision: unknown) => botSave(() => controlApiService.saveBotCommand(name, { command, revision })))
+    ipcMain.handle('save-bot-profile', (_e, name: unknown, change: { displayName?: unknown; picture?: unknown } | undefined) =>
+        botSave(() => controlApiService.saveBotProfile(name, { displayName: change?.displayName, picture: change?.picture }))
+    )
+    ipcMain.handle('save-remote-bot-profile', (_e, hostId: unknown, name: unknown, change: unknown) => remoteBots.saveProfile(hostId, name, change))
+    ipcMain.handle('bot-picture', (_e, hostId: unknown, name: unknown): Promise<string | null> | string | null => {
+        if (hostId !== null) return remoteBots.picture(hostId, name)
+        try {
+            return controlApiService.botPicture(name).picture
+        } catch {
+            return null
+        }
+    })
     ipcMain.handle('bot-details', (_e, name: unknown): { ok: true; details: BotDetails } | { ok: false; message: string } => {
         try {
             return { ok: true, details: controlApiService.botDetails(String(name)).details }
@@ -5651,9 +5676,9 @@ app.whenReady().then(async () => {
     })
     // the view switch carries what was being written (4b9cb0c2)
     // a remote session's chat opens a file it names: copied from the host first (decision 0026)
-    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown, maxBytes: unknown) =>
         typeof sessionId === 'string' && typeof filePath === 'string'
-            ? remoteFiles.fetch(sessionId, filePath)
+            ? remoteFiles.fetch(sessionId, filePath, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
     // a file attached in a remote session's chat is written on the host, where its agent reads it
@@ -5857,6 +5882,7 @@ app.whenReady().then(async () => {
         },
         bots: {
             homes: () => botService.homes(),
+            picture: (name) => botService.picturePng(name),
             checklists: () => checklists.list(),
             open: async (name) => {
                 try {
@@ -5891,6 +5917,7 @@ app.whenReady().then(async () => {
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
         isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
+        remoteBotOf: (session) => (session.remote?.hostOwned ? remoteBots.shownBotOf(session.remote.host, session.id) : undefined),
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes

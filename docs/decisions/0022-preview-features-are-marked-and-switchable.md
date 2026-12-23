@@ -47,6 +47,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
   | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
   | Phone Mac order (0024 slice 4) | Settings › Phone › the «Mac order» heading (`PREVIEW_SETTINGS`) — Settings › Phone itself stays unmarked |
+  | Documents in the chat (0013) | Settings › Chat › «Show documents in the chat» (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off |
 
   The What's new card (`components/WhatsNew/`, onboarding 12-07) marks a page's title when its feature is in this
   list — read from `preview.ts`, not a list of its own.

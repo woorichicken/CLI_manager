@@ -577,6 +577,8 @@ export interface ChatPreferences {
     foldWork?: boolean
     /** Settings › Chat «Show progress reports» (`UserSettings.showProgressReports`): the agent's words between steps stand outside the work blocks. */
     progressReports?: boolean
+    /** Settings › Chat «Show documents in the chat» (`UserSettings.showDocumentsInChat`): an HTML document an answer names is drawn under it. */
+    inlineDocuments?: boolean
     /**
      * Messages the Control API typed — another session, Autocron, an AI outside the app — and the agent's answers to
      * them (efa3932b r2): `'dim'` shows them faded under «From <session>», `'hide'` leaves them out of the chat. «Mine»
@@ -586,8 +588,8 @@ export interface ChatPreferences {
 }
 
 /** What the Chat follows of the app's settings; a setting of its own beside `chat` joins it here. */
-export function chatPreferencesOf(settings: { chat?: ChatPreferences; showProgressReports?: boolean }): ChatPreferences {
-    return { ...settings.chat, progressReports: settings.showProgressReports === true }
+export function chatPreferencesOf(settings: { chat?: ChatPreferences; showProgressReports?: boolean; showDocumentsInChat?: boolean }): ChatPreferences {
+    return { ...settings.chat, progressReports: settings.showProgressReports === true, inlineDocuments: settings.showDocumentsInChat === true }
 }
 
 export const DEFAULT_QUICK_REPLIES = ['continue', 'yes', 'no', 'retry']
@@ -643,6 +645,19 @@ export type PromptAnswerResult =
  * web page beside the session in split view (VS Code's 「open to the side」).
  */
 export type ChatOpenMode = 'preview' | 'outside' | 'beside'
+
+/** A document opened for the chat: `path` is this Mac's file, `url` its address in the sandboxed frame. */
+export type ChatDocumentResult =
+    | { status: 'ok'; path: string; url: string; size: number }
+    /** over the caller's `maxBytes`: nothing was drawn, nor copied from another machine */
+    | { status: 'large' }
+    | { status: 'refused'; message: string }
+
+export interface ChatDocumentRequest {
+    /** The answer that names it: a remote file is copied once per answer, so a later answer gets the file as it is then. */
+    answeredAt: string
+    maxBytes: number | null
+}
 
 /** The starred messages, kept by the app. */
 export interface ChatStars {
@@ -720,6 +735,11 @@ export interface ChatTransport {
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.
      */
     openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
+    /**
+     * An HTML document an answer names, ready to be drawn in the chat (decision 0013): `path` as the chat resolved it, the
+     * host's in a remote session's chat (`remote` — copied here first). Absent (a phone): documents stay links.
+     */
+    openDocument?(sessionId: string, path: string, request: ChatDocumentRequest, remote: boolean): Promise<ChatDocumentResult>
     /**
      * A remote session's chat (decision 0026 · 0018): copies a file the conversation names from the host to this Mac, to
      * be shown with openFile. Absent (a phone): a remote chat's paths stay words.

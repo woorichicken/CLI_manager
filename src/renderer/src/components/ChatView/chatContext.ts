@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { ChatOpenMode, ChatTransport } from '../../../../shared/conversation'
+import type { ChatDocumentRequest, ChatDocumentResult, ChatOpenMode, ChatTransport } from '../../../../shared/conversation'
 
 /** One picture of a gallery the lightbox steps through. */
 export interface GalleryImage {
@@ -24,6 +24,15 @@ export interface ChatActions {
     canOpenPaths: boolean
     /** shows the session(s) a `climanager://session/…` link names; absent where nothing can (b2020233) */
     openSessionLink?: (uri: string) => void
+    /** Documents an answer names are drawn under it; null: they stay links (the setting is off, or nothing here can draw one). */
+    documents: {
+        /** `~` in a path: this Mac's home, or the host's marker in a remote session's chat */
+        home?: string
+        remote: boolean
+        open(path: string, request: ChatDocumentRequest): Promise<ChatDocumentResult>
+        /** a card grew or shrank by a press: the chat reads again whether it is at its end */
+        onResized(): void
+    } | null
     openGallery(images: GalleryImage[], index: number): void
 }
 

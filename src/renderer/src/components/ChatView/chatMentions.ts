@@ -1,4 +1,5 @@
 import type { ConversationPart, ConversationTurn, ToolPart } from '../../../../shared/conversation'
+import { BROWSER_PAGE_EXTENSIONS, fileExtension } from '../../../../shared/fileKinds'
 import { codeIsFilePath, codeIsSessionLink, fileLineTarget, FILE_LINK_COUNT, FILE_LINK_LIMIT, foldUserMessage, isTodoTool, resolveChatPath, splitAppAttachments, splitFilePaths, splitSessionLinks, todoSnapshot, toolFile } from './chatLib'
 import { parseMarkdown, type InlineNode, type MarkdownBlock } from './markdown/parseMarkdown'
 
@@ -9,14 +10,26 @@ import { parseMarkdown, type InlineNode, type MarkdownBlock } from './markdown/p
  * person never saw as a link is not a way in. Pure, no DOM: main runs it.
  */
 
+/** Where the found targets go. */
+interface Targets {
+    add(target: string): unknown
+}
+/** In place of a folder: the targets are handed on as the agent wrote them. */
+const AS_WRITTEN = Symbol('as written')
+type Folder = string | undefined | typeof AS_WRITTEN
+
 /** A target the chat would open: its line suffix off, resolved as `openPath` resolves it (ChatView/index.tsx). */
-function addTarget(out: Set<string>, target: string, cwd: string | undefined, home: string | undefined): void {
+function addTarget(out: Targets, target: string, cwd: Folder, home: string | undefined): void {
+    if (cwd === AS_WRITTEN) {
+        out.add(target)
+        return
+    }
     const resolved = resolveChatPath(fileLineTarget(target).path, cwd, home)
     if (resolved.startsWith('/')) out.add(resolved)
 }
 
 /** LinkedText: session links are taken out first, then the paths in what is left. */
-export function addLinkedText(out: Set<string>, text: string, cwd: string | undefined, home: string | undefined): void {
+export function addLinkedText(out: Targets, text: string, cwd: Folder, home: string | undefined): void {
     const pieces = text.includes('climanager://') ? splitSessionLinks(text).filter((part): part is string => typeof part === 'string') : [text]
     for (const piece of pieces) {
         if (piece.length > FILE_LINK_LIMIT) continue
@@ -26,7 +39,7 @@ export function addLinkedText(out: Set<string>, text: string, cwd: string | unde
     }
 }
 
-function walkInline(out: Set<string>, nodes: InlineNode[], cwd: string | undefined, home: string | undefined): void {
+function walkInline(out: Targets, nodes: InlineNode[], cwd: Folder, home: string | undefined): void {
     for (const node of nodes) {
         switch (node.type) {
             case 'text':
@@ -53,7 +66,7 @@ function walkInline(out: Set<string>, nodes: InlineNode[], cwd: string | undefin
     }
 }
 
-function walkBlocks(out: Set<string>, blocks: MarkdownBlock[], cwd: string | undefined, home: string | undefined): void {
+function walkBlocks(out: Targets, blocks: MarkdownBlock[], cwd: Folder, home: string | undefined): void {
     for (const block of blocks) {
         switch (block.type) {
             case 'heading':
@@ -82,7 +95,7 @@ function walkBlocks(out: Set<string>, blocks: MarkdownBlock[], cwd: string | und
     }
 }
 
-function addMarkdown(out: Set<string>, text: string, cwd: string | undefined, home: string | undefined): void {
+function addMarkdown(out: Targets, text: string, cwd: Folder, home: string | undefined): void {
     walkBlocks(out, parseMarkdown(text, 0, false), cwd, home)
 }
 
@@ -132,6 +145,23 @@ function addPart(out: Set<string>, part: ConversationPart, role: ConversationTur
         default:
             break
     }
+}
+
+/** A target as written, kept only when it is the whole address of a web document and names no line of its source. */
+function wholeDocumentPath(target: string): boolean {
+    return /^~?\//.test(target) && !target.includes('\n') && BROWSER_PAGE_EXTENSIONS.has(fileExtension(target)) && fileLineTarget(target).line === null
+}
+
+/**
+ * The web documents an answer names by their whole path (`/…` or `~/…`), in the order it names them, as absolute paths
+ * — what the chat draws in place (Settings › Chat «Show documents in the chat»). A path relative to the project
+ * (`src/index.html`) is code being talked about more often than a page to read, and stays a link.
+ */
+export function answerDocuments(markdown: string, home: string | undefined): string[] {
+    const out = new Set<string>()
+    const collect = { add: (target: string) => { if (wholeDocumentPath(target)) out.add(resolveChatPath(target, undefined, home)) } }
+    walkBlocks(collect, parseMarkdown(markdown, 0, false), AS_WRITTEN, undefined)
+    return [...out].filter((path) => path.startsWith('/'))
 }
 
 /** Every file the conversation's turns show as a link. */

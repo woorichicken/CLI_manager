@@ -7,6 +7,8 @@ import { useTemplateLogo } from '../../hooks/useTemplateLogos'
 import type { BoardDisplay } from '../../utils/board'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
+import type { BotFaceInfo } from '../../hooks/useBotFaces'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 
 /** One colour per state — the sidebar's dot colours (blue · amber · red · green · grey). */
@@ -79,6 +81,7 @@ export interface BoardCardModel {
     remoteCwd?: string
     /** the session's shell has exited (its peek): said on the card, whatever its last state */
     exited?: boolean
+    bot?: BotFaceInfo
 }
 
 const CARD_TONES: Record<SessionScreenState, string> = {
@@ -126,7 +129,8 @@ export const BoardCard = React.memo(function BoardCard({ card, display, depth = 
         >
             <div className="flex items-center gap-1.5 text-xs text-gray-100 min-w-0">
                 {display.statusIcon && <BoardStatusIcon state={card.state} />}
-                <span className="truncate min-w-0" data-board-card-name>{card.name}</span>
+                {card.bot && <BotFace bot={card.bot} size={14} fallback={null} />}
+                <span className="truncate min-w-0" data-board-card-name title={card.bot && botFaceTitle(card.bot)}>{card.name}</span>
                 {card.exited && <span className="shrink-0 rounded px-1 text-[10px] text-red-300 bg-red-500/15" data-board-card-exited>{EXITED_LABEL}</span>}
                 {card.remoteHost && <RemoteHostMark host={card.remoteHost} sessionId={card.id} cwd={card.remoteCwd} compact />}
             </div>

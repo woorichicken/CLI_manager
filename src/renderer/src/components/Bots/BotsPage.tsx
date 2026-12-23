@@ -9,6 +9,9 @@ import { reloadRemoteBots, useRemoteBots } from '../../hooks/useRemoteBots'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
+import { botTitle } from '../../../../shared/bots'
+import type { BotFaceInfo } from '../../hooks/useBotFaces'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
 import { BotDetail, type BotScreenActions } from './BotDetail'
@@ -35,7 +38,7 @@ function RemoteBotListRow({ host, bot, selected, onPick }: { host: RemoteBotHost
     return (
         <BotListRow
             testKey={remoteBotKey(host.hostId, bot.name)}
-            name={bot.name}
+            bot={{ ...bot, hostId: host.hostId, hostName: host.hostName }}
             mark={<RemoteHostMark host={host.host} label={host.hostName} connection={connection} compact />}
             awake={bot.sessionId !== null}
             needsYou={bot.needsYou}
@@ -45,11 +48,11 @@ function RemoteBotListRow({ host, bot, selected, onPick }: { host: RemoteBotHost
     )
 }
 
-function BotListRow({ name, sub, mark, awake, needsYou, selected, onPick, testKey }: { name: string; sub?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
+function BotListRow({ bot, sub, mark, awake, needsYou, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
     return (
-        <button type="button" className={`${ROW} ${selected ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
-            <Bot size={14} className={awake ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
-            <span className="truncate flex-1 min-w-0">{name}</span>
+        <button type="button" className={`${ROW} ${selected ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} title={botFaceTitle(bot)} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
+            <BotFace bot={bot} size={18} awake={awake} />
+            <span className="truncate flex-1 min-w-0">{botTitle(bot)}</span>
             {mark}
             {sub && <span className="shrink-0 text-[10.5px] text-gray-500 truncate max-w-[90px]">{sub}</span>}
             {needsYou > 0 && <span className="shrink-0 text-[10.5px] text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
@@ -182,9 +185,18 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             onSaveCommand: (command, revision) => remote
                 ? window.api.saveRemoteBotCommand(remote, target.name, command, revision)
                 : window.api.saveBotCommand(target.name, command, revision),
+            onSaveProfile: async (change) => {
+                const saved = await (remote ? window.api.saveRemoteBotProfile(remote, target.name, change) : window.api.saveBotProfile(target.name, change))
+                if (saved.ok) {
+                    if (remote) reloadRemoteBots()
+                    else reload()
+                    void refresh()
+                }
+                return saved
+            },
             onRefresh: refresh
         }
-    }, [target, refresh, talkTo, bot?.details?.home])
+    }, [target, refresh, reload, talkTo, bot?.details?.home])
 
     const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
     const selectedKey = target ? botsPageKey(target) : null
@@ -202,7 +214,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                             <BotListRow
                                 key={entry.name}
                                 testKey={entry.name}
-                                name={entry.name}
+                                bot={{ ...entry, hostId: null }}
                                 awake={entry.sessionId !== null}
                                 needsYou={entry.needsYou}
                                 selected={selectedKey === entry.name}

@@ -79,13 +79,13 @@ function loadImage(src: string): Promise<HTMLImageElement> {
  * anything (width="60000" fits in a few bytes): halving from it would ask for canvases far past the
  * browser's limit, which come out blank (PR #138 review).
  */
-function shrinkToSquare(img: HTMLImageElement, size: number, kind: LogoKind): string {
+function shrinkToSquare(img: HTMLImageElement, size: number, kind: LogoKind | 'photo', fit: 'contain' | 'cover' = 'contain'): string {
     // An SVG with only a viewBox can report 0×0; any square box fits it, so draw it at full size.
     let width = img.naturalWidth || size
     let height = img.naturalHeight || size
     let source: CanvasImageSource = img
 
-    while (kind === 'png' && width > size * 2 && height > size * 2) {
+    while (kind !== 'svg' && width > size * 2 && height > size * 2) {
         const half = document.createElement('canvas')
         half.width = Math.max(1, Math.round(width / 2))
         half.height = Math.max(1, Math.round(height / 2))
@@ -104,7 +104,7 @@ function shrinkToSquare(img: HTMLImageElement, size: number, kind: LogoKind): st
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('no canvas')
     ctx.imageSmoothingQuality = 'high'
-    const scale = Math.min(size / width, size / height)
+    const scale = (fit === 'cover' ? Math.max : Math.min)(size / width, size / height)
     const drawWidth = width * scale
     const drawHeight = height * scale
     ctx.drawImage(source, (size - drawWidth) / 2, (size - drawHeight) / 2, drawWidth, drawHeight)
@@ -133,5 +133,28 @@ export async function readTemplateLogo(file: File): Promise<TemplateLogoResult> 
         return { ok: true, dataUrl: shrinkToSquare(img, TEMPLATE_LOGO_SIZE, kind) }
     } catch {
         return { ok: false, error: 'This image could not be read. Choose another PNG or SVG.' }
+    }
+}
+
+/** A photo from a phone or a camera is a few MB. */
+export const MAX_PICTURE_FILE_BYTES = 10 * 1024 * 1024
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/webp'])
+export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg'
+
+/** The middle square of a picked picture as a `size`×`size` PNG data URL (a bot's picture, decision 0027). */
+export async function readSquarePicture(file: File, size: number): Promise<TemplateLogoResult> {
+    const kind = PHOTO_TYPES.has(file.type) ? 'photo' : logoKindOf(file)
+    if (!kind) return { ok: false, error: 'Choose a PNG, JPEG, WebP or SVG picture.' }
+    if (file.size > MAX_PICTURE_FILE_BYTES) return { ok: false, error: `This file is too big (${Math.ceil(file.size / 1024 / 1024)} MB). Use one under ${MAX_PICTURE_FILE_BYTES / 1024 / 1024} MB.` }
+    const unreadable: TemplateLogoResult = { ok: false, error: 'This picture could not be read. Choose another one.' }
+    if (kind === 'png') {
+        const dims = pngDimensions(new Uint8Array(await file.slice(0, PNG_HEADER_BYTES).arrayBuffer()))
+        if (!dims || dims.width > MAX_LOGO_SOURCE_PIXELS * 2 || dims.height > MAX_LOGO_SOURCE_PIXELS * 2) return unreadable
+    }
+    try {
+        const img = await loadImage(await readAsDataUrl(kind === 'svg' ? new Blob([file], { type: 'image/svg+xml' }) : file))
+        return { ok: true, dataUrl: shrinkToSquare(img, size, kind, 'cover') }
+    } catch {
+        return unreadable
     }
 }

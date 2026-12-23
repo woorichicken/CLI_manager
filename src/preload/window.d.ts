@@ -9,7 +9,7 @@ import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
+import type { BotDetails, BotProfileChange, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
@@ -372,6 +372,9 @@ declare global {
             /** The same on another Mac, through its Control API. */
             saveRemoteBotText: (hostId: string, name: string, file: BotTextName, text: string, revision: string) => Promise<BotSaveResult>
             saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string) => Promise<BotSaveResult>
+            saveBotProfile: (name: string, change: BotProfileChange) => Promise<BotSaveResult>
+            saveRemoteBotProfile: (hostId: string, name: string, change: BotProfileChange) => Promise<BotSaveResult>
+            botPicture: (hostId: string | null, name: string) => Promise<string | null>
             botDetails: (name: string) => Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }>
             /** Opens a bot on its own Mac; resolves once its session shows here (slice 3b), or says why not. */
             openRemoteBot: (hostId: string, name: string) => Promise<RemoteBotOpenResult>
@@ -401,7 +404,7 @@ declare global {
             sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions) => Promise<ChatSendResult>
             cancelQueuedChat: (sessionId: string) => Promise<void>
             placeChatDraftInTerminal: (sessionId: string, text: string) => Promise<DraftToTerminalResult>
-            fetchRemoteChatFile: (sessionId: string, path: string) => Promise<import('../shared/conversation').RemoteFileResult>
+            fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number) => Promise<import('../shared/conversation').RemoteFileResult>
             uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array) => Promise<AttachResult>
             takeTerminalDraft: (sessionId: string, returned?: string) => Promise<DraftFromTerminalResult>
             discardQueuedChat: (sessionId: string, id: string) => Promise<boolean>

@@ -144,6 +144,8 @@ export interface PhoneApiDeps {
      * masks them. Null for no such bot. Absent: no bot routes (decision 0009 amendment 2026-12-18).
      */
     botQuestions?(name: string): PhoneBotQuestion[] | null
+    /** the bot's picture (a PNG), or null without one or for a bot the phone does not show */
+    botPicture?(name: string): Buffer | null
     /** What the same bot has to do (its Mac list's «Up next»), unmasked as well. Null for no such bot. */
     botUpNext?(name: string): PhoneBotTodo[] | null
     /**
@@ -453,7 +455,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         return
     }
 
-    const botRoute = /^\/api\/phone\/bots\/([^/]+)\/(questions|open)$/.exec(path)
+    const botRoute = /^\/api\/phone\/bots\/([^/]+)\/(questions|open|picture)$/.exec(path)
     if (botRoute && botRoute[2] === 'questions' && method === 'GET' && deps.botQuestions) {
         if (!askedByThePage(req)) {
             send(res, 403, { error: 'cross_site' })
@@ -468,6 +470,22 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         }
         const reply: PhoneBotQuestionsResponse = { questions: questions.map((question) => maskQuestion(question, deps)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, deps)) }
         send(res, 200, reply)
+        return
+    }
+    if (botRoute && botRoute[2] === 'picture' && method === 'GET' && deps.botPicture) {
+        if (!askedByThePage(req)) {
+            send(res, 403, { error: 'cross_site' })
+            return
+        }
+        const name = decodedSegment(botRoute[1])
+        const picture = name === null ? null : deps.botPicture(name)
+        if (!picture) {
+            send(res, 404, { error: 'no_picture' })
+            return
+        }
+        // the address carries the picture's version, so a phone keeps it until it changes
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': picture.length, 'Cache-Control': 'private, max-age=604800, immutable' })
+        res.end(picture)
         return
     }
     if (botRoute && botRoute[2] === 'open' && method === 'POST' && deps.openBot) {

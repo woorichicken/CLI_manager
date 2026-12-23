@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Bot, ListTodo, MessageCircleQuestionMark, Moon } from 'lucide-react'
 import type { BotItemsPart } from '../../../shared/botItems'
 import { PHONE_API, type PhoneBot, type PhoneBotOpenResponse } from '../../../shared/phone'
+import { botTitle } from '../../../shared/bots'
+import { PhoneBotFace } from './PhoneBotFace'
 import './phone-bots.css'
 import { PhoneApiError, postJson } from './api'
 
@@ -85,9 +87,9 @@ export function PhoneBotsGroup({
                             ) : (
                                 <span className={`phone-dot phone-dot-${bot.state ?? 'idle'}`} aria-hidden="true" />
                             )}
-                            <Bot size={14} className="phone-row-icon phone-bot-icon" aria-hidden="true" />
+                            <PhoneBotFace bot={bot} fallback={<Bot size={14} className="phone-row-icon phone-bot-icon" aria-hidden="true" />} />
                             <span className="phone-row-text">
-                                <span className="phone-row-name">{bot.name}</span>
+                                <span className="phone-row-name" title={bot.name}>{botTitle(bot)}</span>
                                 {words && <span className="phone-row-meta phone-bot-sub" data-testid="phone-bot-sub">{words}</span>}
                             </span>
                         </button>

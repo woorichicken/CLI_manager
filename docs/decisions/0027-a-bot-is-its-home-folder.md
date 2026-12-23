@@ -155,6 +155,22 @@ a menu. The PR 3 tab's code is not in the history (#404 was squashed), so the ta
 | Another Mac's row menu | The row swallowed the right-click (`SidebarRemoteBotRow`). Now the same menu as this Mac's, through that Mac's API: Items…, Wake… (its one-line box under the row), Bot settings…, Go to session (the row's press), View memory… (the tab, read only), Undo last tidy-up (off with the reason until that Mac's memory summary — read as the menu opens — says it can) and Remove from Sidebar. With this Mac's Control API off, Wake… and Go to session are off and say why |
 | Remove from Sidebar there | `hiddenBots` also takes `<host id>/<name>` (`isHiddenBotEntry`): the same name can live on both Macs, hiding one leaves the other. «N hidden — Show» and Settings › Sidebar count and put back both |
 
+## A bot's shown name and picture (2026-12-23, report 55b297f1)
+
+A person may call a bot something else and give it a face. Both are only how it is **drawn**: its real name stays its
+folder, its address (`/v1/bots/<name>`), `bot:<name>` on items and the name of its session in the store.
+
+- **Kept in the home**, so every Mac that reads the bot draws the same: `displayName` in `bot.json` beside `command` (one
+  line, 40 characters), the picture in `avatar.png` (96px square PNG, at most 64 KB; any picked picture is cropped and made
+  small first). Written under the tidy lock by a rename; a link is refused; `null` takes one out.
+- **`GET /v1/bots` carries the name and the picture's version**, not the picture: that is read once per version from
+  `GET /v1/bots/:name/picture`, from another Mac over the call its list already uses.
+- **One component draws it** (`BotFace`): the sidebar rows, All sessions, tabs, the header's path, Map, Board, the panel
+  beside them, Related and the bot screen; `PhoneBotFace` on the phone. No picture → the icon there before. The real name is
+  in the tooltip, and beside the shown one on the bot screen, where both are changed (another Mac's bot too).
+- **A session shows its bot's name only while it still has the bot's real one** — one the person renamed keeps theirs.
+- A phone draws the pictures of its own Mac's bots; one of another Mac has the name only.
+
 ## Consequences
 
 - A bot moves, is backed up or is edited with ordinary file tools; deleting a bot is deleting its folder.

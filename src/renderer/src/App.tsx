@@ -20,6 +20,7 @@ import { SidebarRail } from './components/Sidebar/SidebarRail'
 import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
+import { useBotFaces } from './hooks/useBotFaces'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
 import { noteScreenChoice } from './utils/screenChoice'
 import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
@@ -377,7 +378,7 @@ function App() {
             }
         }
     })
-    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports }), [settings.chat, settings.showProgressReports])
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports, showDocumentsInChat: settings.showDocumentsInChat }), [settings.chat, settings.showProgressReports, settings.showDocumentsInChat])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,
@@ -1091,10 +1092,11 @@ function App() {
         if (owner) handleSelect(owner.workspace, owner.session)
     }, [sessionsRestored, sessionTabs.loaded, sessionTabsEnabled])
 
+    const botFaces = useBotFaces()
     const sessionTabEntries: SessionTabEntry[] = useMemo(() => sessionTabs.ids.flatMap((id) => {
         const owner = sessionOwnerById.get(id)
-        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
-    }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById])
+        return owner ? [{ id, name: owner.session.name, title: botFaces.titleOf(owner.session), bot: botFaces.faceOf(owner.session), workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
+    }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById, botFaces])
 
     const handleResumePrepared = (sessionId: string): void => {
         showSessions([sessionId])
@@ -1794,9 +1796,10 @@ function App() {
             currentActiveWorkspace?.sessions.find(s => s.id === activeSession?.id) ?? null,
             currentActiveWorkspace,
             sortedWorkspaces,
-            folders
+            folders,
+            botFaces.titleOf
         ),
-        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders]
+        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders, botFaces]
     )
     // ⌘[ ] walks the Folders view as drawn: the bot homes its Bots section draws come after the list (decision 0027)
     const knownBots = useKnownBots()
@@ -2953,7 +2956,7 @@ function App() {
                                                 <SplitTerminalHeader
                                                     session={foundSession}
                                                     workspace={foundWorkspace}
-                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders)}
+                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders, botFaces.titleOf)}
                                                     isActive={index === activeSplitIndex}
                                                     onRemove={handleRemoveFromSplit}
                                                     onOpenSearch={handleOpenSearchForWorkspace}

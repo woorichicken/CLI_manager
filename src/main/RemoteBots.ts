@@ -1,4 +1,4 @@
-import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, isBotPictureUrl, readableBotProfile, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
@@ -79,6 +79,7 @@ export function parseRemoteBots(body: unknown): RemoteBotView[] {
         seen.add(bot.name)
         bots.push({
             name: bot.name,
+            ...readableBotProfile(bot),
             sessionId: typeof bot.sessionId === 'string' && SESSION_ID.test(bot.sessionId) ? bot.sessionId : null,
             needsYou: count(bot.needsYou),
             openItems: count(bot.openItems),
@@ -257,6 +258,8 @@ export class RemoteBots {
     /** A bot's items list, by `<target>\n<name>` — the last answer kept while a read fails. */
     private readonly itemLists = new Map<string, RemoteBotItems>()
     private readonly itemReads = new Map<string, Promise<RemoteBotItems>>()
+    /** Each remote bot's picture by `<target>\n<name>`, with the version its list row had when it was read. */
+    private readonly pictures = new Map<string, { revision: string; picture: Promise<string | null> }>()
 
     constructor(private readonly deps: RemoteBotsDeps) {}
 
@@ -382,6 +385,28 @@ export class RemoteBots {
         if (answer.status >= 500) return unknown()
         if (answer.status !== 200) return { ok: false, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
         return { ok: true }
+    }
+
+    /**
+     * A remote bot's picture (`GET /v1/bots/:name/picture` there), read once per version its list row names. Null
+     * without one; a failed read is asked again at the next draw.
+     */
+    async picture(hostId: unknown, name: unknown): Promise<string | null> {
+        const host = this.hostOf(hostId)
+        if (!host || !isBotName(name) || !this.deps.apiOn()) return null
+        const revision = this.known.get(host.target)?.bots.find((bot) => bot.name === name)?.picture
+        if (!revision) return null
+        const key = `${host.target}\n${name}`
+        const kept = this.pictures.get(key)
+        if (kept?.revision === revision) return kept.picture
+        const read = this.readJson(host, `/v1/bots/${encodeURIComponent(name)}/picture`, '').then((answer) => {
+            const picture = answer.ok ? (answer.body as { picture?: unknown } | null)?.picture : undefined
+            if (isBotPictureUrl(picture)) return picture
+            if (!answer.ok && this.pictures.get(key)?.picture === read) this.pictures.delete(key)
+            return null
+        })
+        this.pictures.set(key, { revision, picture: read })
+        return read
     }
 
     private hostOf(hostId: unknown): HostSessionsHost | null {
@@ -512,6 +537,15 @@ export class RemoteBots {
         return this.save(hostId, name, 'command', { command, revision })
     }
 
+    /** How a bot on another Mac is shown, saved in its home there (`POST /v1/bots/:name/profile`). */
+    async saveProfile(hostId: unknown, name: unknown, change: unknown): Promise<BotSaveResult> {
+        const { displayName, picture } = (change && typeof change === 'object' ? change : {}) as { displayName?: unknown; picture?: unknown }
+        const saved = await this.save(hostId, name, 'profile', { displayName, picture })
+        const host = this.hostOf(hostId)
+        if (saved.ok && host) await this.refresh(host)
+        return saved
+    }
+
     /** Undo last tidy-up on another Mac's bot (`POST /v1/bots/:name/memory/undo` there). */
     async undoTidy(hostId: unknown, name: unknown): Promise<RemoteBotActionResult> {
         const host = this.hostOf(hostId)
@@ -538,6 +572,11 @@ export class RemoteBots {
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
         const result = await this.post(host, `/v1/crons/${encodeURIComponent(cronId)}/${action}`)
         return result.ok ? { ok: true } : { ok: false, message: result.message }
+    }
+
+    /** How the bot on host `target` whose session `sessionId` is goes by, as last read. */
+    shownBotOf(target: string, sessionId: string): { name: string; displayName?: string } | undefined {
+        return this.known.get(target)?.bots.find((bot) => bot.sessionId === sessionId)
     }
 
     /** The bot on host `target` whose session `sessionId` is, as last read. */
