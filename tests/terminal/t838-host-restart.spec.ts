@@ -87,6 +87,8 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         await expect.poll(() => session('mini-lead')?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
         expect((await api('POST', '/v1/sessions/mac-boss/relations', { child: 'mini-lead' })).status).toBe(201)
         const pair = config().sessionRelations.find((r: any) => r.to === 'mini-lead')
+        const miniIn = config().workspaces.find((w: any) => w.sessions.some((s: any) => s.id === 'mini-lead')).id
+        await mac.page.evaluate((workspaceId) => window.api.updateSessionMemo(workspaceId, 'mini-lead', 'written here', ['page two']), miniIn)
         const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-mac', host: 'Mini', name: 'Mini worker', command: `${agent} --model haiku`, focus: true })
         expect(opened.status, JSON.stringify(opened.json)).toBe(200)
         const id = opened.json.session.id as string
@@ -104,11 +106,14 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         await restartHost()
         await expect.poll(() => session('mini-lead') ?? null, { timeout: 20_000 }).toBeNull()
         expect(config().sessionRelations.filter((r: any) => r.to === 'mini-lead')).toEqual([])
+        expect.soft(config().closedMemos?.map((m: any) => m.pages), 'its memo is kept meanwhile').toEqual([['written here', 'page two']])
         // the Mini's person presses Enter there: the same session has a shell again
         await mini.page.evaluate(() => window.api.writeTerminal('mini-lead', '\r'))
         await expect.poll(() => session('mini-lead')?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
         await mac.page.waitForTimeout(3000)
         expect.soft(config().sessionRelations.find((r: any) => r.to === 'mini-lead') ?? null, 'the pair is back as it was').toEqual(pair)
+        expect.soft(session('mini-lead'), 'its memo came back with it').toMatchObject({ memo: 'written here', memoPages: ['page two'] })
+        expect.soft(config().closedMemos).toEqual([])
         await chooseSidebarView(mac.page, 'tree')
         await expect.soft(mac.page.locator('[data-session-item="mini-lead"]').first()).toBeVisible()
         await mac.page.waitForTimeout(1000)

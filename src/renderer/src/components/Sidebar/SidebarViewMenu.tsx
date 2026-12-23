@@ -3,7 +3,7 @@ import type React from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronDown } from 'lucide-react'
 import { MENU_Z_INDEX } from '../../constants/styles'
-import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
+import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, MEMOS_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 import type { ViewShortcutAction } from '../../../../shared/types'
 import { PREVIEW_TAB_PAGES } from '../../../../shared/preview'
@@ -22,17 +22,17 @@ const VIEW_LABELS: Record<SidebarView, string> = {
  * Pages under the divider that open as a tab in the main tab row instead of changing the sidebar (agent
  * visualisation ③ ④, mock V). Map opens on All sessions.
  */
-export type ViewTabPage = 'board' | 'map' | 'bots'
+export type ViewTabPage = 'board' | 'map' | 'bots' | 'memos'
 
-const TAB_PAGES: ViewTabPage[] = ['board', 'map', 'bots']
+const TAB_PAGES: ViewTabPage[] = ['board', 'map', 'bots', 'memos']
 
-const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board', map: 'Map', bots: 'Bots' }
+const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board', map: 'Map', bots: 'Bots', memos: 'Memos' }
 
-const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID, map: MAP_TAB_ID, bots: BOTS_TAB_ID }
+const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID, map: MAP_TAB_ID, bots: BOTS_TAB_ID, memos: MEMOS_TAB_ID }
 
-/** Each row's key (fb-1205 f23569f9, ⌘1–⌘5 by default) — shown at the right as Settings › Keyboard has it, or not at all. */
+/** Each row's key (fb-1205 f23569f9, ⌘1–⌘6 by default) — shown at the right as Settings › Keyboard has it, or not at all. */
 const VIEW_ACTIONS: Record<SidebarView, ViewShortcutAction> = { folders: 'viewFolders', list: 'viewList', tree: 'viewTree' }
-const TAB_ACTIONS: Partial<Record<ViewTabPage, ViewShortcutAction>> = { board: 'openBoard', map: 'openMap' }
+const TAB_ACTIONS: Partial<Record<ViewTabPage, ViewShortcutAction>> = { board: 'openBoard', map: 'openMap', memos: 'openMemos' }
 
 function ShortcutKeys({ keys }: { keys: string }) {
     if (!keys) return null

@@ -1,4 +1,5 @@
 import {
+    MEMO_PAPERS,
     DEFAULT_CONTROL_API,
     DEFAULT_LOOP_DETECTION,
     DEFAULT_USAGE_ALERTS,
@@ -202,6 +203,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     terminalLinkSchemes: { access: 'open', check: linkSchemes },
     keepSessionsAcrossRestarts: { access: 'open', check: boolean },
     newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
+    memoPaper: { access: 'open', check: oneOf(MEMO_PAPERS) },
     showProgressReports: { access: 'open', check: boolean },
     statusCommand: { access: 'open', check: text() },
     statusActionCommand: { access: 'open', check: text() },

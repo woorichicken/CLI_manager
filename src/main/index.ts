@@ -62,6 +62,7 @@ import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
 import { StarStore } from './StarStore'
+import { ClosedMemos } from './ClosedMemos'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
@@ -983,6 +984,14 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
+const workspaceNameOf = (sessionId: string): string =>
+    (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
+const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
+/** Another Mac's session shown here again under its id: the memo written for it here comes back with it. */
+const giveMemoBack = (sessionId: string): void => {
+    const pages = closedMemos.pagesOf(sessionId)
+    if (pages && controlApiService.setSessionMemo(sessionId, pages)) closedMemos.remove(sessionId)
+}
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -1070,6 +1079,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
         botService.noteSession(sessionById(sessionId))
         browserService?.forgetSession(sessionId)
@@ -1122,6 +1132,7 @@ const foreignSessions = new ForeignSessions({
             fromOtherMac: { from: info.meta?.from ?? 'another Mac', ...(info.meta?.openedBy ? { openedBy: info.meta.openedBy } : {}) },
             client: 'other-macs'
         })
+        giveMemoBack(info.id)
     },
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
@@ -1163,6 +1174,7 @@ const hostSessions = new HostSessions({
             if ((error as { code?: string })?.code !== 'ambiguous_folder') throw error
             return controlApiService.openSession(input)
         })
+        giveMemoBack(info.id)
         // a bot's session there, shown again under a new id: what hung under its last one comes back under it
         const bot = remoteBots.botOf(host.target, info.id)
         if (bot) noteRemoteBotSession(host, bot, info.id)
@@ -3395,10 +3407,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
-        if (!workspace) return false
-
-        const session = workspace.sessions.find(s => s.id === sessionId)
-        if (!session) return false
+        const session = workspace?.sessions.find(s => s.id === sessionId)
+        if (!workspace || !session) return closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
 
         session.memo = memo
         if (Array.isArray(morePages)) {
@@ -5405,6 +5415,8 @@ app.whenReady().then(async () => {
     refreshChatThreadSubscriptions = (): void => {
         try { refreshThreads() } catch (error) { console.warn('[chat-threads] Refresh failed:', error) }
     }
+    ipcMain.handle('closed-memos-list', () => closedMemos.list())
+    ipcMain.handle('closed-memos-remove', (_e, sessionId: unknown) => typeof sessionId === 'string' && closedMemos.remove(sessionId))
     ipcMain.handle('stars-list', () => starredMessages.list())
     ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
