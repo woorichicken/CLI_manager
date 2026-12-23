@@ -65,6 +65,44 @@ test.describe('T24 restore startup prompts', () => {
         ])).toEqual(['\r'])
     })
 
+    test('Codex 0.178 skips the update menu and leaves the banner alone', () => {
+        const menu = [
+            '  Update available · 0.178.0 → 0.179.0',
+            '  Release notes: https://github.com/openai/codex/releases/latest',
+            '› 1. Update now (runs `brew upgrade --cask codex`)',
+            '  2. Skip',
+            '  3. Skip until next version',
+            '  enter continue · esc skip'
+        ]
+        expect(startupPromptAnswer(menu)).toEqual(['2'])
+        expect(startupPromptAnswer(menu.slice(0, 3))).toBeNull()
+        expect(startupPromptAnswer([
+            '╭─────────────────────────────────────────────────╮',
+            '│ ✨_\u200aUpdate available! 0.178.0 -> 0.179.0         │',
+            '│ Run brew upgrade --cask codex to update.        │',
+            '│                                                 │',
+            '│ See full release notes:                         │',
+            '│ https://github.com/openai/codex/releases/latest │',
+            '╰─────────────────────────────────────────────────╯',
+            '› Ask Codex to do anything'
+        ])).toBeNull()
+    })
+
+    test('Codex 0.178 confirms folder trust but leaves hooks for review', () => {
+        expect(startupPromptAnswer([
+            '  Trust this folder? Codex can read, edit, and run files here.',
+            '› 1. Trust and continue',
+            '  2. Quit',
+            '  enter continue · esc quit'
+        ])).toEqual(['\r'])
+        expect(startupPromptAnswer([
+            '  Hooks need review',
+            '› 1. Review hooks',
+            '  2. Trust all and continue',
+            '  3. Continue without trusting'
+        ])).toBeNull()
+    })
+
     test('a restored session answers Yes; a fresh start is left to the user', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t22-'))
         temps.push(dir)

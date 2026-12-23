@@ -26,12 +26,13 @@ const ARROW_UP = '\x1b[A'
 const ENTER = '\r'
 
 const CLAUDE_TRUST_YES = /Yes, I trust this folder/
-const CODEX_UPDATE = /Update available!/
+// The bordered "│ … Update available!" banner stays after Skip.
+const CODEX_UPDATE = /^\s*(?:✨\s*)?Update available(?:!|\s+·\s+\d)/
 const CODEX_UPDATE_SKIP = /^\s*(?:[❯›>]\s*)?2\.\s*Skip\s*$/
 /** Measured: "2" alone picks Skip and closes the question. */
 const CODEX_SKIP_KEY = '2'
-const CODEX_TRUST = /Do you trust the contents of this directory/
-const CODEX_TRUST_YES = /\bYes, continue\b/
+const CODEX_TRUST = /Do you trust the contents of this directory|Trust this folder\?/
+const CODEX_TRUST_YES = /\bYes, continue\b|\bTrust and continue\b/
 
 /** How long after a resume a question may still appear. Agents take seconds to start under load. */
 export const STARTUP_PROMPT_WATCH_MS = 60_000
