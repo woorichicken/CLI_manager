@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { MIN_QUIET_MS, TerminalMirror } from '../../src/main/TerminalMirror'
+import type { TerminalSession } from '../../src/shared/types'
 
 const size = { cols: 103, rows: 41 }
 const quietMs = 1500
@@ -314,7 +315,7 @@ test('T757 a shell that clears the screen once and adds a new line every 600ms s
 })
 
 const QUIET_TIMES = [MIN_QUIET_MS, 500, quietMs]
-const stateAt = (quiet: number): string => harness.api['stateOf']('s', quiet)
+const stateAt = (quiet: number): string => harness.api['stateOf']({ id: 's' } as TerminalSession, quiet)
 
 for (const every of [50, 99, 100, 150, 199]) {
     test(`T757 a shell printing one line at a steady ${every}ms after a single clear never reads idle at any quiet time, and does once it stops`, async () => {

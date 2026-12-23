@@ -271,12 +271,36 @@ test.describe('T803 review fixes', () => {
         await catalog.tick()
         catalog.noteDaemon('h-mini', 'down')
         expect(catalog.state().hosts[0]).toMatchObject({ unreachable: true, sessionIds: ['daemon-1'] })
-        expect(catalog.inputRefusal('mini', 'daemon-1')).toContain("Can't reach Mac mini")
-        expect(catalog.inputRefusal('mini', 'tmux-1')).toBeNull()
-        expect(catalog.inputRefusal('other', 'local-1')).toBeNull()
+        expect(catalog.inputRefusal({ host: 'mini', via: 'daemon' })).toContain("Can't reach Mac mini")
+        expect(catalog.inputRefusal({ host: 'mini' })).toBeNull()
+        expect(catalog.inputRefusal({ host: 'other', via: 'daemon' })).toBeNull()
+        expect(catalog.inputRefusal(undefined)).toBeNull()
         // a verdict nobody renewed for over three looks says nothing any more
         now += 60_000
+        expect(catalog.inputRefusal({ host: 'mini', via: 'daemon' })).toBeNull()
         expect(catalog.state().hosts[0].unreachable).toBe(false)
+    })
+
+    test('asking whether a session may be typed into reads no settings, whichever host is unreachable', async () => {
+        let reads = 0
+        const catalog = new HostCatalog({
+            dir: path.join(tempDir(), 'host-catalog'),
+            hosts: () => { reads++; return [HOST, { hostId: 'h-air', name: 'Air', target: 'air' }] },
+            call: async () => ({ status: 409, body: Buffer.from('{}') }),
+            visible: () => true,
+            sessionsHere: () => { reads++; return [{ id: 'daemon-1', remote: { host: 'mini', via: 'daemon' } }] },
+            ownRows: () => [],
+            macName: () => 'book',
+            dismissed: () => { reads++; return [] },
+            onChange: () => {}
+        })
+        await catalog.tick()
+        catalog.noteDaemon('h-mini', 'ok')
+        catalog.noteDaemon('h-air', 'down')
+        reads = 0
+        expect(catalog.inputRefusal({ host: 'mini', via: 'daemon' })).toBeNull()
+        expect(catalog.inputRefusal({ host: 'air', via: 'daemon' })).toContain("Can't reach Air")
+        expect(reads).toBe(0)
     })
 
     test('a kept copy that cannot be removed or read does not throw out of start or a look', async () => {
