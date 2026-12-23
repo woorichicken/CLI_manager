@@ -112,6 +112,10 @@ const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
 
 const WAIT_POLL_MS = 200
+/** `zsh -ic claude`, `/bin/sh bot.sh`: a shell that runs something, and leaves the terminal's own shell in front when that ends. */
+const SHELL_RUNS_PROGRAM = /^\s*(?:\S*\/)?(?:zsh|bash|sh|dash|ksh)(?:\s+-[^\sc]+)*\s+(?:-\S*c|[^-\s])/
+/** A shell this new may still be starting its agent. */
+const AGENT_START_MS = 20_000
 const READY_ASK_MS = 500
 /** How long after a pending first prompt went in its opener's own second send of it is still taken for the same one. */
 const SAME_PROMPT_MS = 2 * 60_000
@@ -488,7 +492,8 @@ export interface SendInputInput {
     caller?: string
     /** Refuse text with 409 input_busy while the input box holds a draft, unless forced. */
     refuseDraft?: boolean
-    requireForeground?: boolean
+    /** true: only into the bot's own program (webhooks, conditional runs). 'not-shell' (`requireAgent` over REST): into anything but a shell its program left behind. */
+    requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
     checkCronTarget?: () => void
@@ -1463,6 +1468,7 @@ export class ControlApiService {
                     submitted = await this.typeAndSubmit(session.id, {
                         text: input.prompt, submit: true, generation, caller,
                         refuseDraft: input.refuseDraft,
+                        ...(commandAgent(command, this.deps.resolveAlias) ?? agentOfCommand(command) ?? SHELL_RUNS_PROGRAM.test(command ?? '') ? { requireForeground: 'not-shell' as const } : {}),
                         ...input.promptGuard,
                         ...(input.bot ? { botPreamble: true } : {})
                     })
@@ -1678,6 +1684,7 @@ export class ControlApiService {
             return generation !== undefined && this.controlGeneration(terminalId) !== generation ? 'released' : null
         }
         const write = (data: string): boolean => !stopped() && this.write(terminalId, data, data === '\r')
+        const shellLeft = (): Promise<boolean> => this.shellLeft(terminalId, agent)
         const before = stopped()
         if (before) return before
         await this.deps.mirror.flush(terminalId)
@@ -1687,13 +1694,15 @@ export class ControlApiService {
         const plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
+        if (await shellLeft()) return 'ended'
         const typedAt = Date.now()
         if (!write(line)) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
-        if (!write('\r')) return stopped() === 'released' ? 'released' : 'lost'
-        const submitted = await this.confirmSubmitted(terminalId, line, () => write('\r'), 0, agent, plainLoop)
-        // A new or closed terminal also has an empty box. That does not confirm the old prompt.
-        const after = stopped()
+        const enter = async (): Promise<boolean> => !(await shellLeft()) && write('\r')
+        if (!(await enter())) return stopped() === 'released' ? 'released' : 'lost'
+        const submitted = await this.confirmSubmitted(terminalId, line, enter, 0, agent, plainLoop)
+        // A new or closed terminal, or a shell, also has an empty box. That does not confirm the old prompt.
+        const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
         if (after) return after === 'gone' ? 'lost' : after
         if (!submitted) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
@@ -1762,11 +1771,7 @@ export class ControlApiService {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
         this.refuseRemote(sessionId, written)
-
-        if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
-        if (input.text !== undefined && !input.force) {
-            await this.deps.mirror.flush(sessionId)
-            stillAllowed()
+        const refuseQuestion = (): void => {
             if (asks(sessionId)) {
                 throw new ControlApiError(
                     409,
@@ -1775,6 +1780,13 @@ export class ControlApiService {
                         'Read the screen and answer with keys, or pass force: true to type text anyway.'
                 )
             }
+        }
+
+        if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
+        if (input.text !== undefined && !input.force) {
+            await this.deps.mirror.flush(sessionId)
+            stillAllowed()
+            refuseQuestion()
             this.refuseUnwanted(sessionId, input, agent)
         }
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
@@ -1788,17 +1800,32 @@ export class ControlApiService {
             written = true
             this.noteWorkInput(sessionId, input.caller)
         }
+        // only a bot's own command may be a shell; a sender that needs an agent never wants one
+        const own = this.requireSession(sessionId).session
+        const command = own.bot || input.requireForeground === true ? own.initialCommand : undefined
+        const agentEnded = (): ControlApiError =>
+            inputStopped('no_foreground', `The ${own.bot ? "bot's " : ''}agent has ended: only a shell is in front in its session.${written ? '' : ' Nothing was typed.'} End that session, or start the agent in it, then send it again.`, written)
         let target: string | null = null
         const checkBot = async (): Promise<void> => {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
-            const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand, expectedAgent)
-            if (!current || (target && target !== current)) {
+            const look = () => this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+            let current = await look()
+            if (input.requireForeground === 'not-shell') {
+                while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
+                    await sleep(SUBMIT_CONFIRM_POLL_MS)
+                    current = await look()
+                    if (current && typeof current === 'object') continue
+                    await this.waitForStartup(sessionId, true)
+                    refuseQuestion()
+                    current = await look()
+                }
+                if (current && typeof current === 'object') throw agentEnded()
+            } else if (!current || typeof current === 'object' || (target && target !== current)) {
                 if (input.checkCronTarget) throw new CronChangedError()
                 throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
-            }
-            target = current
+            } else target = current
             stillAllowed()
             this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
         }
@@ -1840,6 +1867,8 @@ export class ControlApiService {
                     await sleep(submitDelay(text.length))
                     await pressEnter()
                     if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
+                    // a shell in front now: the box is empty because the agent ended, which does not say it took the text
+                    if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
                 }
             } catch (error) {
                 if (typed && input.checkCronTarget &&
@@ -1858,6 +1887,7 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
+            if (input.requireForeground === 'not-shell') await checkBot()
             write(key)
         }
 
@@ -1920,7 +1950,7 @@ export class ControlApiService {
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, pressEnter: () => boolean | Promise<void>,
+        sessionId: string, text: string, pressEnter: () => Promise<boolean | void>,
         placeholdersBefore = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
@@ -1986,7 +2016,7 @@ export class ControlApiService {
         sessionId: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        pressEnter: () => boolean | Promise<void>
+        pressEnter: () => Promise<boolean | void>
     ): Promise<boolean> {
         let emptyLooks = 0
         let taken = false
@@ -2023,6 +2053,11 @@ export class ControlApiService {
     private async frontIsShell(sessionId: string): Promise<boolean | null> {
         if (typeof this.deps.terminals.foregroundProgram !== 'function') return null
         return (await this.deps.terminals.foregroundProgram(sessionId)) === null
+    }
+
+    /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
+    private async shellLeft(sessionId: string, command: string | undefined): Promise<boolean> {
+        return typeof ((await this.deps.terminals.foregroundBotProcess(sessionId, command)) ?? '') === 'object'
     }
 
     /** The agent ended and left its shell. An agent stopped with Ctrl+Z is still the shell's child, and «cannot tell» is not a yes. */

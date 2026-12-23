@@ -146,8 +146,8 @@ test('T214 turns, loops and usage over the live Control API', async () => {
     expect(loops.status).toBe(200)
     expect(loops.json).toEqual({
         projects: [
-            { id: 'lp-seeded', name: 'Seeded loop', cwd: project, running: false, status: 'stopped', loopCount: 4, lastLoopAt: '2026-11-29T01:02:03.000Z' },
-            { id: 'lp-bare', name: 'Bare loop', cwd: home, running: false, status: null, loopCount: 0, lastLoopAt: null }
+            { id: 'lp-seeded', name: 'Seeded loop', cwd: project, running: false, status: 'stopped', loopCount: 4, lastLoopAt: '2026-11-29T01:02:03.000Z', problem: null },
+            { id: 'lp-bare', name: 'Bare loop', cwd: home, running: false, status: null, loopCount: 0, lastLoopAt: null, problem: null }
         ]
     })
     // what the Loop tab's own list says (the ids an attach cron takes)

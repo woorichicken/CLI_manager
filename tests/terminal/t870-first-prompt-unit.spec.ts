@@ -266,7 +266,7 @@ test.describe('T870 the opener', () => {
         })
         const service = new ControlApiService({
             store, mirror, starts: agentStarts, hookStatus: () => null, relations: { recordOpened() {}, forget() {} },
-            terminals: { events: new EventEmitter(), hasTerminal: () => true, hasChildProcess: async () => true, foregroundProgram: async () => 'x', attachedPty: () => 1, writeInput: (_: string, text: string) => { writes.push(text); return true } },
+            terminals: { events: new EventEmitter(), hasTerminal: () => true, hasChildProcess: async () => true, foregroundProgram: async () => 'x', foregroundBotProcess: async () => null, attachedPty: () => 1, writeInput: (_: string, text: string) => { writes.push(text); return true } },
             noteApiInput: (_: string, text: string, origin: { caller?: string; client?: string }) => noted.push({ text, ...origin }),
             broadcast: (_: string, event: { type?: string; sessionId?: string }) => { if (event.type === 'opened') void agentStarts.take(event.sessionId!).then(() => { onGiven(live, event.sessionId!, agentStarts) }) }
         } as unknown as ControlApiDeps)
