@@ -33,7 +33,7 @@ import { SystemMonitor } from './SystemMonitor'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
 import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
-import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
+import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
@@ -100,6 +100,8 @@ import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
+import { EndedSessions } from './EndedSessions'
+import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
 import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
@@ -295,6 +297,8 @@ const codexSessionLocator = new CodexSessionLocator(undefined, {
     isClaimed: (id) => ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => w.sessions.some((s) => s.cliSessionId === id))
 })
 const codexCaptureStops = new Map<string, () => void>()
+/** One ps and one lsof a pass, however many sessions — still rarer than the 10s syncs that only read files. */
+const CODEX_FOLLOW_MS = 30_000
 /**
  * Sessions running a Codex that has written no rollout yet — Codex writes it with the first message,
  * and the app finds the conversation by that file. Until then the Chat shows «no conversation yet» and
@@ -622,6 +626,7 @@ function currentUsername(): string | undefined {
 const HISTORY_SAVE_ON_QUIT_TIMEOUT_MS = 2000
 
 async function saveHistoryBeforeQuit(): Promise<void> {
+    endedSessions.finishAll()
     await Promise.race([
         scrollbackStore.saveDirty(),
         new Promise((resolve) => setTimeout(resolve, HISTORY_SAVE_ON_QUIT_TIMEOUT_MS))
@@ -1096,6 +1101,8 @@ const controlApiService: ControlApiService = new ControlApiService({
         await ensureShellAliases()
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
+    holdsWorkspace: (id) => endedSessions.holdsWorkspace(id),
+    onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     onSessionForgotten: (sessionId) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
@@ -1135,6 +1142,28 @@ const controlApiService: ControlApiService = new ControlApiService({
         phone?.forgetSession(sessionId)
     }
 })
+// Settings › Sidebar «Undo After Ending a Session» (decision 0036).
+const endedSessions = new EndedSessions({
+    store,
+    enabled: () => (store.get('settings') as UserSettings | undefined)?.undoSessionEnd === true,
+    close: (sessionId) => void controlApiService.closeSession(sessionId),
+    setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
+    bringRelationsBack: (session) => {
+        sessionRelations.bringBack(allSessionIds())
+        // what hung under a bot's session waits for the bot, not for the session (decision 0027)
+        const remoteBot = session.remote?.hostOwned ? remoteBots.botOf(session.remote.host, session.id) : undefined
+        const host = remoteBot ? hostSessionsHosts(remoteHostStore.list()).find((h) => h.target === session.remote?.host) : undefined
+        if (remoteBot && host) noteRemoteBotSession(host, remoteBot, session.id)
+        else if (session.bot) sessionRelations.noteBotSession(session.id, localBotKey(session.bot), allSessionIds())
+    },
+    writeMemo: (session, pages, seen) => controlApiService.writeMemoInto(session, pages, seen),
+    restored: (restored) => {
+        broadcast(SESSION_RESTORED_CHANNEL, restored)
+        controlApiService.sendWaitingMemo(restored.session.id)
+    },
+    changed: (rows) => broadcast(ENDED_SESSIONS_CHANNEL, rows),
+    waitMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_UNDO_END_MS ? Number(process.env.CLIMANAGER_TEST_UNDO_END_MS) : UNDO_END_MS
+})
 // Settings › Remote hosts «Sessions from other Macs» (decision 0024): while on, this Mac's daemon runs and stays
 // connected, and the ptys another Mac opened in it are shown here as sessions (same id), in «From other Macs».
 const foreignSessions = new ForeignSessions({
@@ -1142,6 +1171,7 @@ const foreignSessions = new ForeignSessions({
     list: () => ptyDaemon.list(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info) => {
+        if (endedSessions.holds(info.id)) return
         await controlApiService.openSession({
             path: os.homedir(),
             name: info.meta?.name || 'From another Mac',
@@ -1179,6 +1209,7 @@ const hostSessions = new HostSessions({
     noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, host) => {
+        if (endedSessions.holds(info.id)) return
         const input = {
             path: os.homedir(),
             name: info.meta?.name || `Session on ${host.name}`,
@@ -1245,7 +1276,7 @@ const hostCatalog = new HostCatalog({
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
-    dismissed: (target) => hostSessions.settings().dismissed[target] ?? [],
+    dismissed: (target) => [...(hostSessions.settings().dismissed[target] ?? []), ...endedSessions.ids()],
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
@@ -1289,6 +1320,7 @@ const remoteBots = new RemoteBots({
     show: async (host, sessionId, waitMs) => {
         const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
         const deadline = Date.now() + waitMs
+        endedSessions.undo(sessionId)
         hostSessions.reveal(host.target, sessionId)
         let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
         while (!shown() && Date.now() < deadline) {
@@ -1420,6 +1452,7 @@ const botService: BotService = new BotService({
     },
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
+    endWaiting: (bot) => endedSessions.finishWhere((session) => session.bot === bot),
     ensureWindow: () => ensureMainWindowForCron()
 })
 const botWebhooks = new BotWebhooks({
@@ -1728,6 +1761,7 @@ const agentConversations = new AgentConversations({
     beforeConnect: (id) => {
         if (pendingSessionRestores.has(id)) throw new AgentConversationError(409, 'input_busy', 'Session restoration is still preparing. Wait before connecting.')
     },
+    beforeLink: (conversationId) => endedSessions.finishWhere((session) => session.cliSessionId?.toLowerCase() === conversationId.toLowerCase()),
     beforeResume: async (id) => {
         await terminalMirror.flush(id)
         if (terminalMirror.showsAwaitingInput(id)) throw new AgentConversationError(409, 'awaiting_input', 'Answer the question in Terminal before resuming a conversation.')
@@ -1751,7 +1785,7 @@ const agentConversations = new AgentConversations({
     },
     update: (id, info) => {
         stopCodexCapture(id)
-        persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand })
+        persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand, pinnedAt: Date.now() })
     },
     write: (id, data) => terminalManager.writeInput(id, data),
     forget: (id) => forgetClaudeSession(id),
@@ -1759,7 +1793,7 @@ const agentConversations = new AgentConversations({
     claudeConfigDir
 })
 
-function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string }): void {
+function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string; pinnedAt?: number }): void {
     const workspaces = store.get('workspaces') as Workspace[]
     for (const ws of workspaces) {
         const session = ws.sessions.find((s) => s.id === info.terminalId)
@@ -1767,6 +1801,7 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
         // `claude` typed into a remote session runs on the host: its conversation is found there (remote.conversation)
         if (session.remote) return
         session.cliSessionId = info.cliSessionId
+        session.cliSessionPinnedAt = info.pinnedAt
         session.cliToolName = info.cliToolName
         if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
             // AgySessionSync / OpencodeSessionSync hand over the command without its session flags (resumableCommand)
@@ -1814,6 +1849,7 @@ const starredMessages = new StarredMessages({
     resume: async (star) => {
         const command = await conversationResumeCommand(star.agent, star.conversationId, star.command)
         if (!command || !star.cwd) throw new Error('This conversation cannot be resumed.')
+        endedSessions.finishWhere((session) => session.cliSessionId === star.conversationId)
         const { session, terminalStarted } = await controlApiService.openSession({
             path: star.cwd,
             command,
@@ -2956,6 +2992,7 @@ app.whenReady().then(async () => {
                         // A prepared fallback command must not replace the original stored options.
                         if (session?.cliToolName === 'codex' && session.cliSessionId?.toLowerCase() === cliSessionId.toLowerCase()) return
                         await agentConversations.connect(terminalId, { agent: 'codex', id: cliSessionId, force: true }, { baseCommand })
+                        persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand }) // seen running: not a link made by hand
                         return
                     }
                 }
@@ -3129,6 +3166,16 @@ app.whenReady().then(async () => {
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()
+    setInterval(() => {
+        const linked = (): CodexLink[] => {
+            const shells = new Map([...terminalManager.listPtyPids()].map(([pid, id]) => [id, pid]))
+            return storedWorkspaces().flatMap((w) => w.sessions.flatMap((s) => s.cliToolName === 'codex' && s.cliSessionId && !s.remote && !codexCaptureStops.has(s.id) && shells.has(s.id)
+                ? [{ terminalId: s.id, shellPid: shells.get(s.id)!, cwd: s.cwd || w.path, id: s.cliSessionId, pinnedAt: s.cliSessionPinnedAt }] : []))
+        }
+        void codexSessionLocator.follow(linked, (terminalId, cliSessionId) => {
+            persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand: storedLinks().get(terminalId)?.cliCommand ?? 'codex' })
+        }).catch((error) => console.warn('[codex-session] follow failed:', error))
+    }, CODEX_FOLLOW_MS).unref()
 
     // Update CLI session info on a session (from renderer, e.g., template rewrite)
     ipcMain.handle('update-session-cli-info', (_, workspaceId: string, sessionId: string, cliSessionId: string, cliToolName: string, cliCommand?: string): boolean => {
@@ -3415,6 +3462,8 @@ app.whenReady().then(async () => {
             return false
         }
 
+        endedSessions.finishWhere((_session, workspaceId) => workspaceId === id)
+
         // Worktree workspace인 경우 git worktree remove 실행
         if (workspace.parentWorkspaceId && workspace.branchName) {
             const parentWorkspace = workspaces.find((w: Workspace) => w.id === workspace.parentWorkspaceId)
@@ -3463,6 +3512,9 @@ app.whenReady().then(async () => {
         return kept ?? true
     })
 
+    ipcMain.handle('end-session-with-undo', (_, workspaceId: string, sessionId: string): boolean => endedSessions.end(workspaceId, sessionId))
+    ipcMain.handle('undo-session-end', (_, sessionId: string): boolean => endedSessions.undo(sessionId))
+    ipcMain.handle('get-ended-sessions', () => endedSessions.rows())
     ipcMain.handle('remove-session', (_, workspaceId: string, sessionId: string) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
@@ -3511,24 +3563,16 @@ app.whenReady().then(async () => {
     })
 
     // Save session memo. `morePages` (pages 2..n) is left as stored when the caller does not send it.
-    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown) => {
+    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
         const session = workspace?.sessions.find(s => s.id === sessionId)
-        if (!workspace || !session) return closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
-
-        session.memo = memo
-        if (Array.isArray(morePages)) {
-            const pages = morePages.filter((page): page is string => typeof page === 'string')
-            if (pages.length > 0) session.memoPages = pages
-            else delete session.memoPages
+        const texts = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((page): page is string => typeof page === 'string') : undefined
+        if (!workspace || !session) {
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen)) || closedMemos.lateSave(sessionId, [memo, ...(texts(morePages) ?? [])])
         }
 
-        store.set('workspaces', workspaces.map(w =>
-            w.id === workspaceId ? workspace : w
-        ))
-
-        return true
+        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen))
     })
 
     // 세션 순서 변경 핸들러
@@ -5817,6 +5861,8 @@ app.whenReady().then(async () => {
     }
 
 
+    // Before the window loads and before anything is pruned: what waited to end when the last run died (decision 0036).
+    endedSessions.recover()
     // Before the window loads, so the sidebar never shows a leftover scratch registration.
     controlApiService.pruneSpentEphemeral()
     const existingSessionIds = new Set(
@@ -6027,13 +6073,21 @@ app.on('before-quit', async (event) => {
     if (process.env.CLIMANGER_TEST_USERDATA) {
         isQuitting = true
         event.preventDefault()
+        endedSessions.finishAll()
         void terminalManager.killAll().finally(() => app.quit())
         return
     }
 
     // Check if there are active terminals
-    const terminalCount = terminalManager.getTerminalCount()
+    // (an ended session that still waits for Undo is not one to ask about — decision 0036)
+    const terminalCount = terminalManager.listTerminalIds().filter((id) => !endedSessions.holds(id)).length
     if (terminalCount === 0) {
+        if (endedSessions.ids().length > 0) {
+            isQuitting = true
+            event.preventDefault()
+            void saveHistoryBeforeQuit().then(() => terminalManager.killAll()).finally(() => app.quit())
+            return
+        }
         // No active terminals — just quit. Session IDs preserved for resume.
         // validateCliSessionIds() on next startup cleans up stale ones.
         return
