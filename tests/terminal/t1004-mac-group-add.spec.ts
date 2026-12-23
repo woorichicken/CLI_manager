@@ -65,6 +65,9 @@ test('T1004 a new Mac is signed in to once, and registered on all', async () => 
         await page.getByTestId('add-mac-continue').click()
         const terminal = page.getByTestId('add-mac-terminal')
         await expect(terminal).toContainText('yes/no', { timeout: 30_000 })
+        // the fingerprint is there to be compared: none of it is cut off
+        const [outer, inner] = await Promise.all([terminal.boundingBox(), terminal.locator('.xterm-screen').boundingBox()])
+        expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width)
         expect((await terminal.locator('.xterm-rows').innerText()).replace(/\s+/g, '')).toContain(fingerprint)
         await page.keyboard.type('yes\r')
         await expect(terminal).toContainText('passphrase', { timeout: 30_000 })

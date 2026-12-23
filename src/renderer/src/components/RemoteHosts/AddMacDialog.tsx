@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { macNames, type GroupAddPlan, type GroupAddStep } from '../../../../shared/macGroup'
 
-const ROWS = 8
+const ROWS = 10
 const COLS = 72
 
 /** ssh's own terminal: it shows the fingerprint and asks for the password. What is typed goes to it and is kept nowhere. */
@@ -11,7 +11,7 @@ function SignIn({ onDone }: { onDone: (ok: boolean) => void }) {
     const done = useRef(onDone)
     done.current = onDone
     useEffect(() => {
-        const term = new Terminal({ rows: ROWS, cols: COLS, fontSize: 12, fontFamily: 'Menlo, Monaco, monospace', cursorBlink: true, scrollback: 200, theme: { background: '#000000', foreground: '#e0e0e0' } })
+        const term = new Terminal({ rows: ROWS, cols: COLS, fontSize: 11, fontFamily: 'Menlo, Monaco, monospace', cursorBlink: true, scrollback: 200, theme: { background: '#000000', foreground: '#e0e0e0' } })
         term.open(box.current!)
         const stop = window.api.onMacSignIn((said) => {
             if (said.data !== undefined) term.write(said.data)
