@@ -19,12 +19,23 @@ import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
-import { HostSessions, hostSessionsHosts } from './HostSessions'
+import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
-import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
+import { NoticeShare } from './NoticeShare'
+import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
+import { SharedChecklists } from './SharedChecklists'
+import { SharedCrons } from './SharedCrons'
+import { SharedLoops } from './SharedLoops'
+import { SharedInbox } from './SharedInbox'
+import type { InboxRow } from '../shared/sharedInbox'
+import type { OwnerAnswer } from '../shared/sharedCrons'
+import type { InboxRequest } from '../shared/types'
+import { LoopLauncher } from './LoopLauncher'
+import { isSharedKind } from '../shared/sharedWork'
+import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -438,7 +449,11 @@ const loopManager = new LoopManager(
         sharedWorkChanged('loop')
         sendToLoopPage(LOOP_CHANNELS.update, payload)
     },
-    (id) => controlApiService.endControlGeneration(id),
+    (id) => {
+        controlApiService.endControlGeneration(id)
+        loopLauncher.forget(id)
+    },
+    (id) => claudeConversationExists(id)
 )
 
 // ---------------------------------------------------------------------------
@@ -687,9 +702,17 @@ function updateInboxBadge(unread: number): void {
 
 const inbox = new InboxStore(store, (requests) => {
     sharedWorkChanged('inbox')
+    showInbox(requests)
+})
+/** Every Mac's requests, newest first (decision 0034 slice 6): this Mac's and the others' as copied here. */
+function everyInbox(own = inbox.list(), theirs = sharedInbox?.rows() ?? []): InboxRow[] {
+    return [...own, ...theirs].sort((a, b) => b.at - a.at)
+}
+function showInbox(own?: InboxRequest[], theirs?: InboxRow[]): void {
+    const requests = everyInbox(own, theirs)
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
-})
+}
 
 const checklists = new ChecklistStore(store, (all) => {
     sharedWorkChanged('checklist')
@@ -699,9 +722,12 @@ const checklists = new ChecklistStore(store, (all) => {
 // Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
 // agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
 let noticeDelivery: NoticeDelivery | null = null
+let noticeShare: NoticeShare | null = null
+let sharedInbox: SharedInbox | null = null
 const notices = new NoticeStore(store, () => {
     broadcast(NOTICES_CHANNEL, null)
     noticeDelivery?.poke()
+    void noticeShare?.tick()
 })
 /** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */
 function noticeSessionInfos(): NoticeSessionInfo[] {
@@ -715,7 +741,9 @@ function noticeSessionInfos(): NoticeSessionInfo[] {
                 ...(session.sessionFolderId ? { folderId: session.sessionFolderId } : {}),
                 ...(session.tags?.length ? { tags: session.tags } : {}),
                 ...(session.role ? { role: session.role } : {}),
-                agent: chatAgentOf(tool) !== null
+                agent: chatAgentOf(tool) !== null,
+                // in that Mac's CLI Manager, whoever opened it; an ssh + tmux session is this Mac's to type into
+                ...(session.remote?.via === 'daemon' ? { runsOn: session.remote.host } : {})
             }
         })
     )
@@ -723,10 +751,11 @@ function noticeSessionInfos(): NoticeSessionInfo[] {
 function noticeViews(): NoticeView[] {
     const sessions = noticeSessionInfos()
     const folders = sessionFolders.list()
+    const macs = noticeShare?.macs() ?? []
     return notices.list().map((notice) => viewNotice(notice, sessions, {
         folder: (id) => folders.find((f) => f.id === id)?.name,
         session: sessionNameOf
-    }))
+    }, new Date(), macs))
 }
 
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
@@ -821,7 +850,12 @@ terminalManager.onRemoteRestarted = (id) => startRemoteAgent(id, true)
 // This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
 terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
-    return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+    if (session) return !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+    // a loop's terminal is no session here, but shows as one on the other Macs
+    const { projects, sessions } = loopManager.getState()
+    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
+    const name = projects.find((project) => project.id === projectId)?.name
+    return name ? { name: `Loop · ${name}` } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => {
     if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
@@ -1013,6 +1047,19 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
+// Decision 0034 slice 5: a loop begins, on this Mac or asked for by another, with no Loop page open.
+const loopLauncher = new LoopLauncher({
+    loops: loopManager,
+    alive: (id) => terminalManager.isAlive(id),
+    alone: (id, work) => controlApiService.inTypingLane(id, work),
+    startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
+    foreground: (id) => terminalManager.foregroundProgram(id),
+    lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
+    write: (id, data) => terminalManager.writeToTerminal(id, data),
+    end: (id) => terminalManager.killTerminal(id),
+    typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
+    changed: () => sharedWorkChanged('loop')
+})
 const firstPromptFiles = new FirstPromptFiles(path.join(app.getPath('userData'), 'first-prompts'))
 const agentStarts: AgentStarts = new AgentStarts({
     files: firstPromptFiles,
@@ -1042,8 +1089,14 @@ const controlApiService: ControlApiService = new ControlApiService({
     checklists,
     notices,
     noticeSessions: noticeSessionInfos,
+    noticeMacs: () => noticeShare?.macs() ?? [],
+    noticesLookedAt: () => noticeShare?.lookedAt(),
+    askOwner: (macId, request) => ownerCalls.ask(macId, request),
+    readOwner: (macId, path) => ownerCalls.read(macId, path),
+    checklistElsewhere: (ref) => sharedChecklists.find(ref),
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
+    loopLauncher: () => loopLauncher,
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
     bots: () => botService,
@@ -1233,7 +1286,8 @@ const sharedWorkRows = new SharedWorkRows({
     crons: () => cronService.views(),
     checklists: () => checklists.list(),
     loops: () => loopManager.getState(),
-    loopRunning: (terminalId) => terminalManager.hasTerminal(terminalId),
+    loopRunning: (terminalId) => terminalManager.isAlive(terminalId),
+    loopProblem: (projectId) => loopLauncher.problem(projectId),
     inbox: () => inbox.list(),
     names: () => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -1268,13 +1322,93 @@ const hostCatalog = new HostCatalog({
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
     dismissed: (target) => [...(hostSessions.settings().dismissed[target] ?? []), ...endedSessions.ids()],
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
+    onItemsChange: () => tellSharedWork(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
+let sharedWorkTold: ReturnType<typeof setTimeout> | null = null
+/** The windows read the lists again; the many changes of one exchange are one message. */
+function tellSharedWork(): void {
+    sharedWorkTold ??= setTimeout(() => {
+        sharedWorkTold = null
+        broadcast('shared-work-changed', null)
+        tellSharedInbox()
+    }, 50)
+}
+let inboxElsewhere = '[]'
+/** The bell is told only when another Mac's part of it differs: a job that ran there reads nothing here. */
+function tellSharedInbox(): void {
+    if (!sharedInbox || (sharedInbox.idle && inboxElsewhere === '[]')) return
+    const macs = hostCatalog.otherMacs()
+    const theirs = sharedInbox.rows(macs)
+    const now = JSON.stringify(theirs)
+    if (now !== inboxElsewhere) {
+        inboxElsewhere = now
+        showInbox(undefined, theirs)
+    }
+    void sharedInbox.tell(macs)
+}
 sharedWorkChanged = (kind) => {
     sharedWorkRows.changed(kind)
     hostCatalog.ownChanged()
 }
+/** An edit of another Mac's item, asked of that Mac (decision 0034). */
+const ownerCalls = new OwnerCalls({
+    hostOf: (macId) => hostCatalog.hostOf(macId),
+    nameOf: (macId) => hostCatalog.nameOf(macId),
+    apiOn: () => controlApiServer.state().running,
+    call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
+    readAgain: (hostId) => hostCatalog.readNow(hostId)
+})
+sharedInbox = new SharedInbox({
+    store,
+    copies: () => hostCatalog.items('inbox').filter((entry) => !entry.own),
+    macs: () => hostCatalog.otherMacs(),
+    ask: (macId, request) => ownerCalls.ask(macId, request)
+})
+const sharedLoops = new SharedLoops({ ask: (macId, request) => ownerCalls.ask(macId, request) })
+const sharedChecklists = new SharedChecklists({
+    ask: (macId, request) => ownerCalls.ask(macId, request),
+    read: (macId, path) => ownerCalls.read(macId, path),
+    copies: () => hostCatalog.items('checklist').filter((entry) => !entry.own)
+})
+/** A session of another Mac, by whichever of its names here it came: true once it is in the list. */
+async function showOwnerSession(macId: string, sessionId: string): Promise<boolean> {
+    if (hostCatalog.hostsOf(macId).some((host) => sessionById(sessionId)?.remote?.host === host.target)) return true
+    const target = hostCatalog.hostOf(macId)
+    return !!target && target.reachable && showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS)
+}
+const sharedCrons = new SharedCrons({
+    ask: (macId, request) => ownerCalls.ask(macId, request),
+    read: (macId, path) => ownerCalls.read(macId, path),
+    nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac',
+    show: (macId, sessionId) => showOwnerSession(macId, sessionId)
+})
+noticeShare = new NoticeShare({
+    store: notices,
+    me: () => hostCatalog.me,
+    macs: () => hostCatalog.listedMacs(),
+    apiOn: () => controlApiServer.state().running,
+    typing: () => noticeDelivery?.typing === true,
+    call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
+    tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
+})
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
+/** A session that runs on another Mac's daemon, shown here (0024 slice 3b): true once it is in the list. */
+async function showHostSession(host: HostSessionsHost, sessionId: string, waitMs: number): Promise<boolean> {
+    const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
+    const deadline = Date.now() + waitMs
+    endedSessions.undo(sessionId)
+    hostSessions.reveal(host.target, sessionId)
+    let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+    while (!shown() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        if (Date.now() >= nextLook) {
+            nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
+            void hostSessions.tick()
+        }
+    }
+    return shown()
+}
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
 // opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
 const remoteBots = new RemoteBots({
@@ -1290,21 +1424,7 @@ const remoteBots = new RemoteBots({
     },
     apiOn: () => controlApiServer.state().running,
     noteBotSession: (host, name, sessionId) => noteRemoteBotSession(host, name, sessionId),
-    show: async (host, sessionId, waitMs) => {
-        const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
-        const deadline = Date.now() + waitMs
-        endedSessions.undo(sessionId)
-        hostSessions.reveal(host.target, sessionId)
-        let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
-        while (!shown() && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, 250))
-            if (Date.now() >= nextLook) {
-                nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
-                void hostSessions.tick()
-            }
-        }
-        return shown()
-    }
+    show: (host, sessionId, waitMs) => showHostSession(host, sessionId, waitMs)
 })
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
@@ -1481,16 +1601,16 @@ const cronService: CronService = new CronService({
             controlApiService.closeSession(sessionId)
             return conversation
         },
-        resume: async (conversation) => {
+        resume: async (conversation, quiet) => {
             await ensureMainWindowForCron()
             const result = await controlApiService.openSession({
                 path: conversation.cwd,
                 command: await agentResumeCommand(conversation.agent, conversation.id, conversation.command),
                 name: conversation.name,
-                focus: true,
+                focus: !quiet,
                 client: 'autocron'
             })
-            bringMainWindowForward()
+            if (!quiet) bringMainWindowForward()
             return result.session.id
         },
         askPerson: (sessionId, text) => {
@@ -1686,6 +1806,7 @@ const conversationService: ConversationService = new ConversationService({
 noticeDelivery = new NoticeDelivery({
     store: notices,
     sessions: noticeSessionInfos,
+    macs: () => noticeShare?.macs() ?? [],
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
     // the Chat shows the line as a notice, not as something the person typed there
     onTyped: (sessionId, text, at) => {
@@ -2546,6 +2667,16 @@ function createFullscreenTerminalWindow(sessionIds: string[]): void {
 
 // Validate cliSessionIds on startup against Claude's actual session storage.
 // If the JSONL file doesn't exist, the session was never saved — clear the stale ID.
+/** True when it cannot be told: a storage that cannot be read proves nothing. */
+function claudeConversationExists(id: string): boolean {
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')
+    try {
+        return readdirSync(projects).some((project) => existsSync(path.join(projects, project, `${id}.jsonl`)))
+    } catch {
+        return true
+    }
+}
+
 function validateCliSessionIds(): void {
     console.log('[validateCliSessionIds] Starting validation...')
     const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
@@ -3031,6 +3162,19 @@ app.whenReady().then(async () => {
     ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
         typeof sessionId === 'string' && remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), 'person'))
     ipcMain.handle('host-catalog-get', () => hostCatalog.state())
+    ipcMain.handle('shared-work-get', (_e, kind: unknown) => ({
+        macs: hostCatalog.otherMacs(),
+        items: isSharedKind(kind) ? hostCatalog.items(kind).filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) : []
+    }))
+    ipcMain.handle('shared-loop-act', (_e, macId: unknown, id: unknown, action: unknown, rev: unknown) => sharedLoops.act(macId, id, action, rev))
+    ipcMain.handle('shared-loop-create', (_e, macId: unknown, input: unknown) => sharedLoops.create(macId, input))
+    ipcMain.handle('shared-checklist-whole', (_e, macId: unknown, id: unknown) => sharedChecklists.whole(macId, id))
+    ipcMain.handle('shared-checklist-edit', (_e, macId: unknown, id: unknown, edit: unknown, rev: unknown) => sharedChecklists.edit(macId, id, edit, rev))
+    ipcMain.handle('shared-cron-detail', (_e, macId: unknown, cronId: unknown) => sharedCrons.detail(macId, cronId))
+    ipcMain.handle('shared-cron-act', (_e, macId: unknown, cronId: unknown, action: unknown, rev: unknown) => sharedCrons.act(macId, cronId, action, rev))
+    ipcMain.handle('shared-cron-save', (_e, macId: unknown, cronId: unknown, input: unknown, rev: unknown) => sharedCrons.save(macId, cronId, input, rev))
+    ipcMain.handle('shared-cron-choices', (_e, macId: unknown) => sharedCrons.choices(macId))
+    ipcMain.handle('shared-cron-open-run', (_e, macId: unknown, cronId: unknown, runId: unknown) => sharedCrons.openRun(macId, cronId, runId))
     // Retry on a host that does not answer (decision 0030): its daemon and its API are asked now, window or not
     ipcMain.handle('host-catalog-retry', async () => {
         await Promise.all([hostCatalog.retry(), hostSessions.tick()])
@@ -5283,16 +5427,34 @@ app.whenReady().then(async () => {
     // Inbox: requests sessions sent through the Control API (InboxStore). The renderer reads
     // them here and marks one read only when the user checks it off, or all with "Mark all read"
     // (report b165acc4: opening a session must not clear what it asked for).
-    ipcMain.handle('get-inbox', () => inbox.list())
+    ipcMain.handle('get-inbox', () => everyInbox())
+    // the session runs on that Mac: shown here once it is in the list
+    ipcMain.handle('shared-inbox-open', async (_e, macId: unknown, sessionId: unknown): Promise<OwnerAnswer<string>> => {
+        if (typeof macId !== 'string' || typeof sessionId !== 'string') return { ok: false, message: 'Not a request.' }
+        const name = hostCatalog.nameOf(macId) || 'that Mac'
+        return (await showOwnerSession(macId, sessionId))
+            ? { ok: true, value: sessionId }
+            : { ok: false, message: `That session runs on ${name} and cannot be shown here now. Open it there.` }
+    })
     ipcMain.handle('mark-inbox-read', (_e, id: string): void => {
-        if (typeof id === 'string') inbox.markRead(id)
+        if (typeof id === 'string' && !inbox.markRead(id) && sharedInbox?.markRead((row) => row.id === id)) showInbox()
     })
     ipcMain.handle('mark-inbox-all-read', (): void => {
         inbox.markAllRead()
+        if (sharedInbox?.markRead(() => true)) showInbox()
     })
-    ipcMain.handle('clear-inbox-read', (): number => inbox.clearRead())
+    ipcMain.handle('clear-inbox-read', (): number => {
+        const theirs = sharedInbox?.clearRead() ?? 0
+        const own = inbox.clearRead()
+        if (theirs && !own) showInbox()
+        return own + theirs
+    })
     // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
-    ipcMain.handle('get-notices', (): NoticeView[] => noticeViews())
+    ipcMain.handle('get-notices', (): NoticeView[] => {
+        noticeShare?.lookedAt()
+        return noticeViews()
+    })
+    ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id ? [{ id: mac.id, name: mac.name }] : [])))
     const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
         try {
             work()
@@ -5303,14 +5465,16 @@ app.whenReady().then(async () => {
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
         const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
-        return { text: d.text, to: d.target, ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+        return { text: d.text, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
     }
     ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
-    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) =>
-        noticeCall(() => controlApiService.updateNotice(String(id), noticeBody(draft))))
+    const changeNotice = async (...change: Parameters<ControlApiService['changeNotice']>): Promise<{ ok: true } | { ok: false; message: string }> =>
+        controlApiService.changeNotice(...change).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
+    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) => changeNotice(String(id), 'update', noticeBody(draft)))
     ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
-        noticeCall(() => controlApiService.releaseNotice(String(id), { sessions, text })))
-    ipcMain.handle('remove-notice', (_e, id: unknown) => noticeCall(() => controlApiService.removeNotice(String(id))))
+        changeNotice(String(id), 'release', { sessions, text }))
+    ipcMain.handle('stop-notice-here', (_e, id: unknown) => changeNotice(String(id), 'release', { here: true }))
+    ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.
     ipcMain.handle('get-checklists', () => checklists.list())
@@ -5843,7 +6007,7 @@ app.whenReady().then(async () => {
     noticeDelivery?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
-    updateInboxBadge(inbox.unreadCount())
+    updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
     approvalAlerts.start()
@@ -5855,6 +6019,14 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    // the copies are read from disk now: they count in the badge, and what a Mac was not told yet goes on being told
+    tellSharedInbox()
+    // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
+    const kept = loopManager.getState()
+    void terminalManager.takeOverKept(kept.sessions.map((loop) => ({ id: loop.terminalId, cwd: kept.projects.find((project) => project.id === loop.loopProjectId)?.path ?? os.homedir() })))
+        .then(() => sharedWorkChanged('loop'))
+        .catch((error) => console.warn('[loops] kept terminals were not taken over:', error))
+    noticeShare?.start()
 
     phone = setupPhone({
         store,
@@ -6018,6 +6190,7 @@ app.on('will-quit', () => {
     foreignSessions.stop()
     hostSessions.stop()
     hostCatalog.stop()
+    noticeShare?.stop()
     cronService.stop()
     botWebhooks.stop()
     void controlApiServer.stop()

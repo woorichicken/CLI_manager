@@ -36,6 +36,8 @@ interface RequestContext {
     params: Record<string, string>
     client: string
     signal: AbortSignal
+    method?: string
+    path?: string
     forwarded: boolean
     caller?: string
 }
@@ -56,6 +58,9 @@ class Accepted {
     constructor(readonly value: unknown) {}
 }
 const accepted = (value: unknown): Accepted => new Accepted(value)
+
+/** How long a run asked for with `wait: false` is watched before the caller is let go. */
+const RUN_REFUSAL_MS = 1_500
 
 const OPEN_FILTER_WORDS = new Set(['1', 'true', '0', 'false'])
 
@@ -395,6 +400,8 @@ export class ControlApiServer {
                     params,
                     client: sanitizeClient(req.headers['x-client-name'], 'api'),
                     signal: abort.signal,
+                    method: String(method),
+                    path: url.pathname,
                     forwarded,
                     caller
                 })
@@ -435,7 +442,18 @@ export class ControlApiServer {
 
     private buildRoutes(): Route[] {
         const service = this.options.service
+        const loopNow = ({ loop }: Record<string, string>): string => service.loopRev(loop)
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
+        // a checklist of another Mac: the same call there, once
+        const orOwner = (handler: JsonHandler): JsonHandler => async (ctx) => {
+            const method = ctx.method as 'GET' | 'POST' | 'DELETE'
+            const rest = (ctx.path ?? '').split('/').slice(4).join('/')
+            const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
+                method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
+                ...(method === 'POST' ? { body: ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+            }), ctx.forwarded)
+            return there ? there.body : handler(ctx)
+        }
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
@@ -503,6 +521,14 @@ export class ControlApiServer {
                 service.readTurns(params.id, { controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
+            route('POST', '/v1/loops', async ({ body }) => created({ loop: await service.createLoop({ project: body.project, prompt: body.prompt }) })),
+            route('GET', '/v1/loops/:loop', ({ params }) => ({ loop: service.getLoop(params.loop) })),
+            route('POST', '/v1/loops/:loop/start', onRev(loopNow, async ({ params, body }) => ({ loop: await service.startLoop(params.loop, { prompt: body.prompt }) }))),
+            route('POST', '/v1/loops/:loop/restart', onRev(loopNow, async ({ params, body }) => ({ loop: await service.startLoop(params.loop, { prompt: body.prompt, restart: true }) }))),
+            route('DELETE', '/v1/loops/:loop', onRev(loopNow, ({ params }) => {
+                service.removeLoop(params.loop)
+                return { ok: true }
+            })),
             route('GET', '/v1/usage', () => service.getUsage()),
             route('GET', '/v1/plugins', () => service.listPlugins()),
             // the in-app Browser (decision 0026): any session uses any tab, one at a time
@@ -693,6 +719,7 @@ export class ControlApiServer {
                 const unread = query.get('unread')
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })
             }),
+            route('POST', '/v1/inbox/read', ({ body }) => service.readInboxSeen(body.requests)),
             route('POST', '/v1/inbox/:id/read', ({ params }) => service.readInbox(params.id)),
             route('GET', '/v1/notices', ({ query, caller }) => {
                 const mine = query.get('mine')
@@ -707,10 +734,12 @@ export class ControlApiServer {
             }),
             route('POST', '/v1/notices', ({ body, client, caller }) => created(service.createNotice(body, client, caller))),
             route('GET', '/v1/notices/:notice', ({ params }) => ({ notice: service.getNotice(params.notice) })),
-            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
-            route('POST', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
-            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.releaseNotice(params.notice, body)),
-            route('DELETE', '/v1/notices/:notice', ({ params }) => service.removeNotice(params.notice)),
+            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.changeNotice(params.notice, 'update', body)),
+            route('POST', '/v1/notices/:notice', ({ params, body }) => service.changeNotice(params.notice, 'update', body)),
+            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.changeNotice(params.notice, 'release', body)),
+            route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
+            route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
+            route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {
@@ -729,33 +758,39 @@ export class ControlApiServer {
                 })
                 return result.created ? created(result) : result
             }),
-            route('GET', '/v1/checklists/:checklist', ({ params }) => ({ checklist: service.getChecklist(params.checklist) })),
-            route('POST', '/v1/checklists/:checklist', onRev(checklistNow, ({ params, body }) => ({
-                checklist: service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
-            }))),
-            route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
-                service.removeChecklist(params.checklist)
-                return { ok: true }
-            })),
-            route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
-                service.addChecklistItems(
-                    params.checklist,
-                    body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
-                )
-            ),
-            route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
-                checklist: service.updateChecklistItem(
-                    params.checklist,
-                    params.item,
-                    { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
-                    caller
-                )
-            }))),
-            route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
-                service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
-                const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
-                return { checklist: service.getChecklist(params.checklist), wake }
-            })),
+            ...[
+                route('GET', '/v1/checklists/:checklist', ({ params }) => service.checklistWithRevs(params.checklist)),
+                route('POST', '/v1/checklists/:checklist', onRev(({ checklist }) => service.checklistHeadRev(checklist), ({ params, body }) => {
+                    const checklist = service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
+                    return { checklist, headRev: service.checklistHeadRev(checklist.id) }
+                })),
+                route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
+                    service.removeChecklist(params.checklist)
+                    return { ok: true }
+                })),
+                route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
+                    service.addChecklistItems(
+                        params.checklist,
+                        body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                    )
+                ),
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
+                    checklist: service.updateChecklistItem(
+                        params.checklist,
+                        params.item,
+                        { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                        caller
+                    )
+                }))),
+                route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
+                    service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
+                    const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
+                    return { checklist: service.getChecklist(params.checklist), wake }
+                })),
+                route('DELETE', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params }) => ({
+                    checklist: service.removeChecklistItem(params.checklist, params.item)
+                })))
+            ].map((entry) => ({ ...entry, handler: orOwner(entry.handler) })),
             route('GET', '/v1/checklist-items', ({ query }) => {
                 const open = query.get('open')
                 if (open !== null && !OPEN_FILTER_WORDS.has(open)) {
@@ -767,9 +802,6 @@ export class ControlApiServer {
                     open: open === '1' || open === 'true'
                 })
             }),
-            route('DELETE', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params }) => ({
-                checklist: service.removeChecklistItem(params.checklist, params.item)
-            }))),
             ...this.cronRoutes(),
             ...this.queueRoutes()
         ]
@@ -814,6 +846,13 @@ export class ControlApiServer {
             route('DELETE', '/v1/crons/:cron', onRev(jobNow, ({ params }) => ({ removed: crons().remove(job(params.cron).id) }))),
             route('GET', '/v1/crons/:cron/runs', ({ params }) => ({ runs: crons().runs(job(params.cron).id) ?? [] })),
             route('POST', '/v1/crons/:cron/run', onRev(jobNow, async ({ params, body }) => {
+                if (body.wait === false && !('expect' in body)) {
+                    // a refusal comes at once; past that the run's own row says how it went
+                    const run = crons().runNow(job(params.cron).id)
+                    run.catch((error) => console.warn('[autocron] a run started for another caller failed:', error))
+                    const early = await Promise.race([run, new Promise<null>((resolve) => setTimeout(resolve, RUN_REFUSAL_MS, null))])
+                    return early ? { run: early } : accepted({ started: true })
+                }
                 if (!('expect' in body)) return { run: await crons().runNow(job(params.cron).id) }
                 const expected = cronExpectation(body.expect)
                 try {
@@ -828,6 +867,13 @@ export class ControlApiServer {
                     throw error
                 }
             })),
+            // another Mac shows a run's session: opened again when Autocron closed it, and no window comes forward here
+            route('POST', '/v1/crons/:cron/open', async ({ params, body }) => {
+                if (typeof body.runId !== 'string') throw new ControlApiError(400, 'bad_request', 'runId is required.')
+                const sessionId = await crons().openForOtherMac(job(params.cron).id, body.runId)
+                if (!sessionId) throw new ControlApiError(409, 'session_closed', 'That run\'s session is closed, and no conversation was kept to open again.')
+                return { sessionId }
+            }),
             route('POST', '/v1/crons/:cron/pause', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron }))),
             route('POST', '/v1/crons/:cron/resume', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron })))
         ]

@@ -10,19 +10,21 @@ interface ItemAskBoxProps {
     askedBy?: string
     /** Where the answer goes; this Mac's checklist when not given (a bot on another Mac answers on that Mac). */
     onAnswer?: (text: string) => Promise<{ ok: true } | { ok: false; message: string }>
+    /** The question is not here whole yet: nobody answers one they have read half of. */
+    reading?: boolean
 }
 
 /**
  * A needs_you item's question: the words, a button per quick reply, and a box for an answer in
  * the user's own words. Answering sends it to main, which moves the item back to working.
  */
-export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer }: ItemAskBoxProps) {
+export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, reading = false }: ItemAskBoxProps) {
     const [text, setText] = useState('')
     const [sending, setSending] = useState(false)
     const [error, setError] = useState<string | null>(null)
 
     const answer = async (words: string): Promise<void> => {
-        if (sending || !words.trim()) return
+        if (sending || reading || !words.trim()) return
         setSending(true)
         const result = onAnswer ? await onAnswer(words.trim()) : await window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)
         setSending(false)
@@ -43,6 +45,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer }: Item
             <p data-testid="checklist-item-ask-text" className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-4 text-amber-100">
                 {ask.text}
             </p>
+            {reading && <p data-testid="checklist-item-ask-reading" className="mt-0.5 text-[10px] text-gray-500">Reading the rest of the question…</p>}
             {askedBy && <p className="mt-0.5 text-[10px] text-gray-500">asked by {askedBy}</p>}
             {ask.replies.length > 0 && (
                 <div className="flex flex-wrap gap-1 mt-1.5">
@@ -50,7 +53,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer }: Item
                         <button
                             key={reply}
                             data-testid="checklist-item-reply"
-                            disabled={sending}
+                            disabled={sending || reading}
                             onClick={() => void answer(reply)}
                             className="rounded border border-amber-400/40 px-1.5 h-5 text-[11px] text-amber-100 hover:bg-amber-500/20 disabled:opacity-40"
                         >
@@ -75,7 +78,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer }: Item
                 />
                 <button
                     data-testid="checklist-item-answer-send"
-                    disabled={sending || !text.trim()}
+                    disabled={sending || reading || !text.trim()}
                     onClick={() => void answer(text)}
                     className="shrink-0 p-1 rounded text-amber-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
                     title="Send answer (Enter)"

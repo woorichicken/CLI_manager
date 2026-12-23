@@ -88,6 +88,8 @@ export class LoopManager {
         cliSessionTracker: CLISessionTracker,
         broadcast: (payload: LoopUpdatePayload) => void,
         private readonly stopInput?: (terminalId: string) => void,
+        /** Claude saves a conversation with its first message: an id nothing was said under cannot be resumed. */
+        private readonly conversationExists: (cliSessionId: string) => boolean = () => true,
     ) {
         this.store = store
         this.terminalManager = terminalManager
@@ -294,6 +296,25 @@ export class LoopManager {
      * counter and sends a resume or fresh-start command to the PTY.
      */
     restart(loopSessionId: string): LoopSession | null {
+        const command = this.relaunch(loopSessionId)
+        const session = this.loadSessions().find((s) => s.id === loopSessionId)
+        if (!command || !session) return null
+
+        // Send to the PTY.  Wrapped in try/catch because the PTY may be gone.
+        // A leading Ctrl-C clears any partial shell input before the command.
+        // (Restart targets stopped sessions; if claude is unexpectedly still
+        // alive, Ctrl-C interrupts its current turn rather than corrupting it.)
+        try {
+            this.terminalManager.writeToTerminal(session.terminalId, '\x03')
+            this.terminalManager.writeToTerminal(session.terminalId, `${command}\r`)
+        } catch (e) {
+            console.warn(`[LoopManager] restart: PTY write failed for ${session.terminalId}:`, e)
+        }
+        return session
+    }
+
+    /** Counts from zero again and says what to type into the loop's shell; null when the loop is gone. */
+    relaunch(loopSessionId: string): string | null {
         const sessions = this.loadSessions()
         const session = sessions.find((s) => s.id === loopSessionId)
         if (!session) return null
@@ -319,7 +340,7 @@ export class LoopManager {
         //    --session-id is injected AND captured, enabling --resume on later
         //    restarts (a bare write would bypass the tracker and never get one).
         let command: string
-        if (session.cliSessionId) {
+        if (session.cliSessionId && this.conversationExists(session.cliSessionId)) {
             command = `claude --resume ${session.cliSessionId}`
         } else {
             const rewritten = this.cliSessionTracker.rewriteCommand('claude')
@@ -332,21 +353,10 @@ export class LoopManager {
             }
         }
 
-        // Send to the PTY.  Wrapped in try/catch because the PTY may be gone.
-        // A leading Ctrl-C clears any partial shell input before the command.
-        // (Restart targets stopped sessions; if claude is unexpectedly still
-        // alive, Ctrl-C interrupts its current turn rather than corrupting it.)
-        try {
-            this.terminalManager.writeToTerminal(session.terminalId, '\x03')
-            this.terminalManager.writeToTerminal(session.terminalId, `${command}\r`)
-        } catch (e) {
-            console.warn(`[LoopManager] restart: PTY write failed for ${session.terminalId}:`, e)
-        }
-
         this.saveSessions(sessions)
         const state = this.buildState(sessions)
         this.broadcast({ state })
-        return session
+        return command
     }
 
     /**

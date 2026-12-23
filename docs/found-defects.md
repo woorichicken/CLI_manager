@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 Electron — 보이지 않는 창에서 자동완성 목록(`<datalist>`)이 뜨면 앱이 죽는다
+- Date: 2026-12-23
+- Where: Electron 자체(본체 프로세스 SIGSEGV). 제품에서 남은 자리는 Autocron 폼의 Agent 칸(`AutocronPanel.tsx` `autocron-agents`) 하나.
+- What: 숨은 창에서 칸을 목록 항목과 맞는 글로 채우면 바로 죽는다 — 앱 없이 만든 재현에서 6번 중 6번, 목록 없는 칸은 3번 중 0번. 보이는 창에서도 그런지는 확인하지 못했다(사람이 쓰는 동안의 제보는 없다). 헤드리스 시험이 `claude` 처럼 목록에 있는 값을 Agent 칸에 넣으면 앱이 죽는다.
+- Surfaced by: T887 이 다른 맥 폴더 칸(처음엔 datalist)을 채우자 앱이 죽음 → 그 칸은 `<select>` 로 바꿈.
+- Fix direction: Agent 칸도 `<select>` + 글 칸으로. Electron 을 올릴 때 다시 잰다.
+
 ### 🐛 메인 머리 — 폭 390 에서 사이드바를 닫으면 인박스 종이 잘려 안 보인다
 - Date: 2026-12-23
 - Where: `src/renderer/src/App.tsx` 메인 머리 왼쪽 묶음(`overflow-hidden`, `CLOSED_HEADER_MIN_WIDTH` 은 버튼 하나 몫만).

@@ -12,7 +12,7 @@ interface StatusDotProps {
     status: LoopStatus | undefined
 }
 
-function StatusDot({ status }: StatusDotProps) {
+export function StatusDot({ status }: StatusDotProps) {
     if (!status || status === 'stopped') {
         // Hollow red dot
         return (

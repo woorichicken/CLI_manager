@@ -21,6 +21,7 @@ import {
 } from '../shared/hostCatalog'
 import type { RemoteTarget } from '../shared/remoteSession'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
+import type { OwnerMac } from '../shared/sharedCrons'
 import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
 import { readHeldUpTo, readSharedBatch, readSharedItemsData, SharedItemStore, type HeldUpTo, type SharedBatch, type SharedItemsData } from './sharedItemStore'
@@ -91,6 +92,8 @@ export interface HostCatalogDeps {
     macName(): string
     dismissed(target: string): string[]
     onChange(state: HostCatalogState): void
+    /** A job, checklist, loop or request of some Mac changed here. */
+    onItemsChange?(): void
     pollMs?: number
     now?: () => number
     newMacId?: () => string
@@ -332,11 +335,61 @@ export class HostCatalog {
 
     /** The Remote hosts entry that reaches a Mac — one that answers before one that does not — or null: known only through another. */
     hostOf(macId: string): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
+        return this.bestHost(this.hostsOf(macId), this.views())
+    }
+
+    /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
+    hostsOf(macId: string): HostSessionsHost[] {
+        return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
+    }
+
+    nameOf(macId: string): string | undefined {
+        return this.store.mac(macId)?.name
+    }
+
+    private views(): Map<string, HostReachView> {
+        return new Map(this.state().hosts.map((view) => [view.hostId, view]))
+    }
+
+    private bestHost(hosts: HostSessionsHost[], views: Map<string, HostReachView>): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
+        const found = hosts.map((host) => {
+            const entry = this.entries.get(host.hostId)!
+            return { host, reachable: views.get(host.hostId)?.unreachable !== true, older: !entry.kinds.length && entry.catalog === 'ok' }
+        })
+        return found.find((entry) => entry.reachable && !this.apiDown(entry.host.hostId)) ?? found.find((entry) => entry.reachable) ?? found[0] ?? null
+    }
+
+    /**
+     * The other Macs listed here, each once however many entries lead to it. `current`: its app takes shared work
+     * (decision 0034); null before its first answer since this app started.
+     */
+    listedMacs(): Array<{ id: string | null; name: string; targets: string[]; host: HostSessionsHost; reachable: boolean; current: boolean | null; apiOff: boolean }> {
         const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
-        const found = this.deps.hosts()
-            .filter((host) => this.entries.get(host.hostId)?.macId === macId)
-            .map((host) => ({ host, reachable: views.get(host.hostId)?.unreachable !== true, older: !this.entries.get(host.hostId)!.kinds.length && this.entries.get(host.hostId)!.catalog === 'ok' }))
-        return found.find((entry) => entry.reachable) ?? found[0] ?? null
+        const macs = new Map<string, ReturnType<HostCatalog['listedMacs']>[number]>()
+        for (const host of this.deps.hosts()) {
+            const entry = this.entries.get(host.hostId)
+            const id = entry?.macId ?? null
+            const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
+            const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
+            const key = id ?? `host:${host.target}`
+            const kept = macs.get(key)
+            const current = answered ? entry.kinds.length > 0 : null
+            const apiOff = entry?.catalog === 'down' && entry.daemon === 'ok'
+            if (kept) {
+                kept.targets.push(host.target)
+                // what the entry that answers now says holds, over what another last said
+                if (!kept.reachable && reachable) Object.assign(kept, { host, reachable, current, apiOff: false })
+                kept.current ??= current
+                continue
+            }
+            macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff })
+        }
+        return [...macs.values()]
+    }
+
+    /** This Mac among the others. */
+    get me(): { id: string; name: string } {
+        return { ...this.store.me }
     }
 
     /**
@@ -355,12 +408,43 @@ export class HostCatalog {
         return holds
     }
 
+    /** Whose apps the windows were last told do not answer. */
+    private toldApiDown = ''
+
+    private noteItems(): void {
+        this.itemsDirty = this.dirty = true
+        this.deps.onItemsChange?.()
+    }
+
+    /** The other Macs whose items may be here, and how each stands: a listed one, or one known through another. */
+    otherMacs(): OwnerMac[] {
+        const views = this.views()
+        const hosts = this.deps.hosts()
+        return this.store.macIds().filter((id) => id !== this.store.me.id).map((id) => {
+            const entries = hosts.filter((host) => this.entries.get(host.hostId)?.macId === id)
+            const direct = this.bestHost(entries, views)
+            const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
+            const appClosed = !!direct && this.apiDown(direct.host.hostId)
+            return {
+                id, name: this.store.mac(id)?.name ?? '', direct: !!direct, hostIds: entries.map((host) => host.hostId), older: direct?.older ?? false,
+                reachable: !!view && !view.unreachable && !appClosed,
+                asOf: view?.asOf ?? (appClosed ? this.entries.get(direct!.host.hostId)!.readAt : null)
+            }
+        })
+    }
+
+    /** CLI Manager there did not answer the last look. Its terminals may still run in its daemon; its jobs and lists need the app. */
+    private apiDown(hostId: string): boolean {
+        const entry = this.entries.get(hostId)
+        return entry?.catalog === 'down' && this.now() - entry.catalogAt <= HOST_CATALOG_STALE_MS
+    }
+
     /** Kept on disk before anyone is told: a kill in between would leave the others a copy this Mac knows nothing of. */
     private refreshOwnItems(now: number): void {
         try {
             const items = this.deps.ownItems?.()
             if (!items || !this.shared.setOwn(items, now)) return
-            this.itemsDirty = this.dirty = true
+            this.noteItems()
             this.saveItems()
         } catch (error) {
             console.warn('[host-catalog] could not list or keep this Mac\'s jobs and checklists:', error)
@@ -368,12 +452,12 @@ export class HostCatalog {
     }
 
     private takeItems(part: SharedPart, from: string, readItself: boolean): void {
-        if (readItself && !part.kinds.length && this.shared.forget(from)) this.itemsDirty = this.dirty = true
-        if (this.shared.take(part, new Set(this.store.macIds()))) this.itemsDirty = this.dirty = true
+        if (readItself && !part.kinds.length && this.shared.forget(from)) this.noteItems()
+        if (this.shared.take(part, new Set(this.store.macIds()))) this.noteItems()
     }
 
     private dropUnknownOwners(): void {
-        if (this.shared.retain(new Set(this.store.macIds()))) this.itemsDirty = this.dirty = true
+        if (this.shared.retain(new Set(this.store.macIds()))) this.noteItems()
     }
 
     private refreshOwn(now: number, force = false): void {
@@ -675,6 +759,11 @@ export class HostCatalog {
 
     /** Sends the state when it differs from the last sent (sessions here or dismissals may have changed too). */
     emit(): void {
+        const down = [...this.entries.keys()].filter((hostId) => this.apiDown(hostId)).join()
+        if (down !== this.toldApiDown) {
+            this.toldApiDown = down
+            this.deps.onItemsChange?.()
+        }
         const state = this.state()
         const text = JSON.stringify(state)
         if (text === this.lastSent) return

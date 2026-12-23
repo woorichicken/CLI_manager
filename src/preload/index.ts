@@ -1,3 +1,8 @@
+import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
+import type { SharedKind } from '../shared/sharedWork'
+import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
+import type { InboxRow } from '../shared/sharedInbox'
+import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
 import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
@@ -108,6 +113,21 @@ const api = {
         ipcRenderer.invoke('list-remote-tmux-sessions', host),
     getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionInfo>> => ipcRenderer.invoke('get-remote-session-states'),
     remoteRetryNow: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('remote-retry-now', sessionId),
+    getSharedWork: <K extends SharedKind>(kind: K): Promise<SharedWorkState<K>> => ipcRenderer.invoke('shared-work-get', kind),
+    onSharedWork: (callback: () => void) => {
+        const handler = () => callback()
+        ipcRenderer.on('shared-work-changed', handler)
+        return () => ipcRenderer.removeListener('shared-work-changed', handler)
+    },
+    actOnOwnerLoop: (macId: string, loopId: string, action: OwnerLoopAction, rev?: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-loop-act', macId, loopId, action, rev),
+    createOwnerLoop: (macId: string, loop: NewLoop): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-loop-create', macId, loop),
+    getOwnerChecklist: (macId: string, id: string): Promise<OwnerAnswer<WholeChecklist>> => ipcRenderer.invoke('shared-checklist-whole', macId, id),
+    editOwnerChecklist: (macId: string, id: string, edit: ChecklistEdit, rev?: string): Promise<OwnerAnswer<ChecklistSaved | null>> => ipcRenderer.invoke('shared-checklist-edit', macId, id, edit, rev),
+    getOwnerCron: (macId: string, cronId: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-detail', macId, cronId),
+    actOnOwnerCron: (macId: string, cronId: string, action: OwnerCronAction, rev: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-cron-act', macId, cronId, action, rev),
+    saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-save', macId, cronId, input, rev),
+    getOwnerCronChoices: (macId: string): Promise<OwnerAnswer<OwnerCronChoices>> => ipcRenderer.invoke('shared-cron-choices', macId),
+    openOwnerCronRun: (macId: string, cronId: string, runId: string): Promise<OwnerAnswer<string>> => ipcRenderer.invoke('shared-cron-open-run', macId, cronId, runId),
     getHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-get'),
     retryHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-retry'),
     onHostCatalog: (callback: (state: HostCatalogState) => void): (() => void) => {
@@ -545,8 +565,9 @@ const api = {
     getSessionTabs: (): Promise<SessionTabsState> => ipcRenderer.invoke('get-session-tabs'),
     setSessionTabs: (state: SessionTabsState): Promise<void> => ipcRenderer.invoke('set-session-tabs', state),
     reportSidebarSessionOrder: (sessionIds: string[]): void => ipcRenderer.send('sidebar-session-order', sessionIds),
-    getInbox: (): Promise<InboxRequest[]> => ipcRenderer.invoke('get-inbox'),
-    onInbox: (callback: (requests: InboxRequest[]) => void) => {
+    openInboxElsewhere: (macId: string, sessionId: string): Promise<OwnerAnswer<string>> => ipcRenderer.invoke('shared-inbox-open', macId, sessionId),
+    getInbox: (): Promise<InboxRow[]> => ipcRenderer.invoke('get-inbox'),
+    onInbox: (callback: (requests: InboxRow[]) => void) => {
         const listener = (_e: unknown, requests: InboxRequest[]) => callback(requests)
         ipcRenderer.on('inbox', listener)
         return () => ipcRenderer.removeListener('inbox', listener)
@@ -560,9 +581,11 @@ const api = {
         ipcRenderer.on('notices', listener)
         return () => ipcRenderer.removeListener('notices', listener)
     },
+    getNoticeMacs: (): Promise<Array<{ id: string; name: string }>> => ipcRenderer.invoke('get-notice-macs'),
     createNotice: (draft: NoticeDraft): Promise<NoticeCallResult> => ipcRenderer.invoke('create-notice', draft),
     updateNotice: (id: string, draft: Partial<NoticeDraft>): Promise<NoticeCallResult> => ipcRenderer.invoke('update-notice', id, draft),
     releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
+    stopNoticeHere: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('stop-notice-here', id),
     removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),
     onChecklists: (callback: (checklists: Checklist[]) => void) => {

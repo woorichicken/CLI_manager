@@ -2,18 +2,28 @@ import { useEffect, useState } from 'react'
 import type { BotView } from '../../../../shared/bots'
 
 /** The «Bot» field of an Autocron job that wakes a bot: the bots in the bots folder, or how to make one. */
-export function AutocronBotField({ value, onChange, task, onTask, label, field }: {
+export function AutocronBotField({ value, onChange, task, onTask, label, field, elsewhere, unread }: {
     value: string
     onChange: (name: string) => void
     task: 'prompt' | 'tidy'
     onTask: (task: 'prompt' | 'tidy') => void
     label: string
     field: string
+    /** Another Mac's bots by name (null while they are read): the job is made there. */
+    elsewhere?: string[] | null
+    /** That Mac did not say which bots it has. */
+    unread?: string
 }) {
-    const [bots, setBots] = useState<BotView[] | null>(null)
+    const [own, setBots] = useState<BotView[] | null>(null)
+    const bots: Array<Pick<BotView, 'name'> & { sessionId?: string | null }> | null = elsewhere === undefined ? own : elsewhere?.map((name) => ({ name })) ?? null
     const [root, setRoot] = useState('')
 
     useEffect(() => {
+        if (elsewhere !== undefined) {
+            // one that is chosen and not listed there stays: the person says who is woken instead
+            if (elsewhere?.length && !value) onChange(elsewhere[0])
+            return undefined
+        }
         let alive = true
         void window.api.listBots().then((result) => {
             if (!alive) return
@@ -25,18 +35,20 @@ export function AutocronBotField({ value, onChange, task, onTask, label, field }
             alive = false
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
+    }, [elsewhere])
 
     return (
         <div>
             <span className={label}>Bot</span>
-            {bots !== null && bots.length === 0 ? (
+            {unread && !value ? (
+                <p className="text-xs text-amber-300" data-testid="autocron-bots-unread">{unread}</p>
+            ) : bots !== null && bots.length === 0 && !value ? (
                 <p className="text-xs text-gray-500" data-testid="autocron-no-bots">
                     No bots yet — a bot is a folder with a SOUL.md in {root || 'the bots folder'} (<code>clim bot new &lt;name&gt;</code>).
                 </p>
             ) : (
                 <select className={field} value={value} onChange={(e) => onChange(e.target.value)} data-testid="autocron-bot">
-                    {value && !bots?.some((b) => b.name === value) && <option value={value}>{value}</option>}
+                    {value && !bots?.some((b) => b.name === value) && <option value={value}>{value}{elsewhere ? ' — not in that Mac\'s bots folder' : ''}</option>}
                     {bots?.map((b) => (
                         <option key={b.name} value={b.name}>{b.name}{b.sessionId ? ' · has a session' : ''}</option>
                     ))}

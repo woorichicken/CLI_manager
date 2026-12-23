@@ -125,6 +125,34 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
+### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
+
+- 관찰 — 이 맥 Loop 탭의 × 는 목록에서만 빼고 터미널(과 그 안의 Claude)은 남긴다: 어디서도 안 보인 채 앱이 꺼질 때까지 돈다. Restart 는 Ctrl-C 한 번 뒤 곧바로 `claude --resume …` 을 친다 — Claude 가 살아 있으면 그 줄이 말로 들어갈 수 있다. API·다른 맥에서 부르는 길(결정 0034 조각 5)은 끝난 것을 보고 치고, 지우면 끝낸다.
+- 왜 미룸 — 이 맥 버튼의 동작이 달라지는 일이라 사람이 정한다.
+- 트리거 — Loop 를 지웠는데 사용량이 계속 줄거나, Restart 뒤 명령이 대화에 말로 남는 제보. 방향 — 두 버튼이 `loopLauncher.remove`·`launch({ restart: true })` 를 부르게.
+
+### 맥끼리 같이 쓰기 — 머지 전 검토에서 남긴 것 일곱 (2026-12-23 결정 0034, #486·#489·#492·#493)
+
+- 관찰(독립 검토자 셋이 코드로 읽음 — 앱에서 재현하지는 않았다)
+  - 다른 맥이 한 번 답을 못 하면 체크리스트가 읽기 전용으로 바뀌며 쓰던 답이 사라진다(`ChecklistItemRow.tsx` `ItemAskBox`). 409 로 거절된 항목·제목의 고친 글도 버려진다 — 0034 는 다시 저장할 수 있다고 적었다.
+  - 공지 `macs: "this"` 에 다른 맥 세션을 이름으로 주면 만들었다고 답하고 아무 데도 안 간다(`ControlApiService.ts` `checkMacs`). 방향: 빠진 세션을 답에 적거나 거절.
+  - userData 를 복제한 맥이 `noticeOriginIds` 를 물려받아, 원래 맥이 새로 만든 공지를 셋째 맥에서 지우게 할 수 있다(`NoticeStore.ts` `originIds`·`keepCopies`).
+  - Loop 의 셸이 끝난 뒤 다시 켤 때 옛 `lastOutputAt` 이 남아 셸 준비 확인이 바로 통과한다(`LoopLauncher.ts`). T898 의 틀이 이 값을 비워서 안 보인다.
+  - Loop 의 `problem` 이 그 Loop 를 가진 맥의 Loop 화면에는 안 보이고, 다음 회차가 돌면 사라진다.
+  - Loop 를 지우는 동안 시작이 줄에서 기다리면 새 셸이 남을 수 있다(`LoopLauncher.ts`).
+  - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
+- 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
+
+### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
+
+- 관찰 — 폰에는 Autocron·체크리스트·Loop·인박스 화면이 없다(봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
+- 트리거 — 밖에서 예약을 멈추거나 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.
+
+### 폰 — 공지 보기·해제, 다른 맥 것까지 (Mac 짝: 결정 0034 조각 2)
+
+- 관찰 — 폰에는 공지 화면이 아예 없다(0025). 공지가 모든 맥에 가게 됐으니 밖에서 하나를 끝내려면 맥 화면이 있어야 한다.
+- 트리거 — 밖에서 공지를 만들거나 끝내고 싶은 일이 생길 때. 방향 — 보기 + 해제만, `changeNotice` 를 그대로 부른다.
+
 ### 폰 — 다른 맥 세션 목록·「Can't reach」 표지 (Mac 짝: 결정 0030)
 
 - 관찰 — 0030 은 Mac 사이드바에만 다른 맥 목록 사본·끊김 표지를 그린다. 폰 목록은 그 폰이 붙은 맥의 세션뿐이다(0009).
@@ -471,7 +499,7 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 사람이 구현을 승인할 때 · 맥북이 꺼진 동안 돌아야 할 예약이 처음 생길 때.
 - Fix direction(추천): Autocron 작업에 `host`·`remoteCwd` 칸. 저장·수정·멈춤·삭제 때 맥북 앱이 ssh 로 호스트의 launchd 예약(plist + 실행 스크립트)을 맞춘다 → 그 시각 호스트가 `tmux -L climanager new-session -d -s clim-cron-…` 로 에이전트를 띄우고 실행 기록을 호스트 파일에 남김 → 맥북 앱이 켜지면 그 기록을 읽어 Runs 에 보이고 「Open session」은 Attach 로 연다. 같이: Control API·`clim` 에 호스트 tmux 세션 Attach. 대안: 맥미니에서도 앱을 켜고 그 앱의 Autocron 을 맥북에서 원격 API 로 다룬다 — 목록이 두 앱으로 갈라지고 그 세션은 맥북에서 붙을 수 없지만, 사람이 12-17 「remote host 에 등록된건 할수 있도록」으로 이 길을 열었다(아래).
 - 2026-12-17 원격 API(`feat/remote-api-forward-1217` — `/v1/hosts/:host/api/…` · MCP `host_api` · `clim --on <호스트>`, 결정 0005 고침)로 맥북에서 맥미니 앱의 Autocron 을 보고·만들고·고칠 수 있게 됨 — 남은 것: 맥미니 앱이 꺼져 있을 때(그때는 `409 remote_api_off`, 예약도 안 돎).
-- 2026-12-23 다른 맥의 예약을 같은 목록에서 보고 고치기는 [결정 0034](decisions/0034-shared-work-has-one-owner-mac.md) 조각 3 으로 간다. 꺼진 맥 대신 돌리기는 거기서도 안 한다 — 이 항목에 남는 것.
+- 2026-12-23 다른 맥의 예약을 같은 목록에서 보고 고치기는 [결정 0034](decisions/0034-shared-work-has-one-owner-mac.md) 조각 3 으로 됐다(목록·멈춤·고치기·실행·만들기·세션 열기). 꺼진 맥 대신 돌리기는 거기서도 안 한다 — 이 항목에 남는 것.
 - Owner: 없음
 
 ### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기

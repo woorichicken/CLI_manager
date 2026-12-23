@@ -1,7 +1,8 @@
 import React from 'react'
-import { Infinity as InfinityIcon } from 'lucide-react'
+import { Infinity as InfinityIcon, Plus } from 'lucide-react'
 import { LoopProject, LoopSession } from '../../../../shared/types'
 import { LoopListItem } from './LoopListItem'
+import { OwnerLoopRow, type OwnerLoop } from './OwnerLoops'
 
 interface LoopListProps {
     projects: LoopProject[]
@@ -11,6 +12,8 @@ interface LoopListProps {
     onRestart: (sessionId: string) => void
     onRemove: (projectId: string) => void
     onShowStats: (projectId: string) => void
+    /** The other Macs' loops and what picks one; absent, only this Mac's are listed. */
+    others?: { loops: OwnerLoop[]; selectedKey: string | null; onSelect: (key: string) => void; onNew?: () => void }
 }
 
 export function LoopList({
@@ -21,6 +24,7 @@ export function LoopList({
     onRestart,
     onRemove,
     onShowStats,
+    others,
 }: LoopListProps) {
     const sessionByProject = (projectId: string): LoopSession | undefined =>
         sessions.find((s) => s.loopProjectId === projectId)
@@ -35,14 +39,19 @@ export function LoopList({
                 </span>
                 {projects.length > 0 && (
                     <span className="ml-auto text-xs text-gray-600 font-mono">
-                        {projects.length}
+                        {projects.length + (others?.loops.length ?? 0)}
                     </span>
+                )}
+                {others?.onNew && (
+                    <button type="button" onClick={others.onNew} className={`${projects.length > 0 ? '' : 'ml-auto '}flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200`} title="New loop on another Mac" data-testid="loop-new">
+                        <Plus size={12} /> New
+                    </button>
                 )}
             </div>
 
             {/* Project list */}
             <div className="flex-1 overflow-y-auto py-1 px-1">
-                {projects.length === 0 ? (
+                {projects.length === 0 && !others?.loops.length ? (
                     <EmptyProjectsHint />
                 ) : (
                     projects.map((project) => (
@@ -58,6 +67,7 @@ export function LoopList({
                         />
                     ))
                 )}
+                {others?.loops.map((loop) => <OwnerLoopRow key={loop.key} loop={loop} selected={loop.key === others.selectedKey} onPick={() => others.onSelect(loop.key)} />)}
             </div>
         </div>
     )

@@ -24,7 +24,7 @@ import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
+import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
@@ -44,7 +44,7 @@ import {
     ChecklistAssignee,
     ChecklistItem,
     InboxRequest,
-    LoopState,
+    LoopProject, LoopState,
     UsageSnapshot,
     visibleAiControl,
     ControlApiSessionEvent,
@@ -63,21 +63,33 @@ import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
-import {
+import { REACHED_MAX,
     checkNoticeTarget,
     checkNoticeText,
     checkNoticeUntil,
+    isDayKey,
     noticeActive,
     noticeLine,
     targetMatches,
+    releasedFromHere,
+    typedFromHere,
     viewNotice,
+    wasReached,
+    type NoticeOrigin,
+    type NoticePatch,
+    type NoticeMac,
     type NoticeSessionInfo,
     type NoticeStore
 } from './NoticeStore'
-import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
+import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
-import { checklistItemRev, checklistRev } from './sharedWorkRows'
+import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
+import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
+import type { ChecklistElsewhere } from './SharedChecklists'
+import type { ChecklistRevs } from '../shared/sharedChecklists'
+import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
+import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -294,6 +306,8 @@ export interface ApiLoop {
     loopCount: number
     /** ISO time of the last counted iteration, null when none */
     lastLoopAt: string | null
+    /** Why its last start did not go all the way, null when it did. */
+    problem: string | null
 }
 
 export interface ApiUsageWindow {
@@ -662,6 +676,15 @@ export interface ControlApiDeps {
     /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
     notices?: NoticeStore
     noticeSessions?: () => NoticeSessionInfo[]
+    /** The other Macs a notice can go to (decision 0034). */
+    noticeMacs?: () => NoticeMac[]
+    /** Someone reads the list of notices: the other Macs' session rows are asked again. */
+    noticesLookedAt?: () => void
+    /** Where a checklist that is not on this Mac is (decision 0034 slice 4). */
+    checklistElsewhere?: (ref: string) => ChecklistElsewhere
+    readOwner?: (macId: string, path: string) => Promise<OwnerCallResult>
+    /** Asks the Mac that owns something to change it, once. */
+    askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
@@ -694,6 +717,7 @@ export interface ControlApiDeps {
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The saved UserSettings and the same apply step as Settings › Save (rule 2026-12-16). */
     settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[], previous: Partial<UserSettings>): void }
+    loopLauncher?: () => LoopLauncher
     loops?: () => LoopState
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
@@ -749,6 +773,20 @@ export interface ControlApiStore {
     set(key: string, value: unknown): void
 }
 
+const NOTICE_ID = /^[A-Za-z0-9_-]{1,64}$/
+const NOTICE_NAME_MAX = 64
+const NOTICE_LIST_MAX = REACHED_MAX
+const badNotice = (what: string): ControlApiError => new ControlApiError(400, 'bad_request', what)
+
+function noticeOrigin(value: unknown): NoticeOrigin {
+    const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    const former = raw.former ?? []
+    if (typeof raw.id !== 'string' || !NOTICE_ID.test(raw.id) || typeof raw.name !== 'string' || !raw.name.trim()) throw badNotice('origin { id, name } is required')
+    if (!Array.isArray(former) || former.length > 16 || former.some((id) => typeof id !== 'string' || !NOTICE_ID.test(id))) throw badNotice('origin.former must be a list of ids')
+    return { id: raw.id, name: raw.name.trim().slice(0, NOTICE_NAME_MAX), former: former as string[] }
+}
+const FOLDERS_ARE_LOCAL = 'Session folders differ between Macs: a notice for a folder is for this Mac only (macs: "this").'
+
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
@@ -773,7 +811,7 @@ export class ControlApiService {
         return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
     }
 
-    private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
+    inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
         const run = previous.then(work)
         const tail = run.then(() => undefined, () => undefined)
@@ -910,19 +948,93 @@ export class ControlApiService {
     listLoops(): { projects: ApiLoop[] } {
         if (!this.deps.loops) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
         const state = this.deps.loops()
+        return { projects: state.projects.map((project) => this.describeLoop(project, state)) }
+    }
+
+    getLoop(ref: string): ApiLoop {
+        return this.describeLoop(this.requireLoop(ref))
+    }
+
+    loopRev(ref: string): string {
+        return loopRev(this.requireLoop(ref))
+    }
+
+    async createLoop(input: { project?: unknown; prompt?: unknown }): Promise<ApiLoop> {
+        if (typeof input.project !== 'string' || !input.project.trim()) throw new ControlApiError(400, 'bad_request', 'project is required: a workspace id, name or path.')
+        const prompt = this.loopPrompt(input.prompt)
+        const workspace = this.requireProject(input.project)
+        const made = await this.launching(() => this.launcher().create(workspace.id, prompt))
+        return this.getLoop(made.id)
+    }
+
+    /** Starts it; `restart` ends what runs in it first. */
+    async startLoop(ref: string, input: { prompt?: unknown; restart?: boolean } = {}): Promise<ApiLoop> {
+        const prompt = this.loopPrompt(input.prompt)
+        const project = this.requireLoop(ref)
+        await this.launching(() => this.launcher().launch(project.id, { restart: input.restart, prompt }))
+        return this.getLoop(project.id)
+    }
+
+    /** Takes it off the Loop tab and ends its terminal. */
+    removeLoop(ref: string): void {
+        this.launcher().remove(this.requireLoop(ref).id)
+    }
+
+    /** The first prompt of a loop just started: waits for its agent, and says what went wrong. */
+    async typeFirstLoopPrompt(terminalId: string, prompt: string): Promise<string | null> {
+        const generation = this.controlGeneration(terminalId)
+        if (!(await this.waitForStartup(terminalId, true))) return 'The agent did not finish starting within a minute, so the prompt was not typed.'
+        if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'It asks a question first (for example whether to trust this folder), so the prompt was not typed. Answer it in the Loop tab.'
+        // something may run behind the shell while Claude did not start: the prompt would be a command
+        if ((await this.deps.terminals.foregroundProgram(terminalId)) === null) return 'Claude did not start, so the prompt was not typed. Look at the loop in the Loop tab.'
+        const typed = await this.typeIntoLoop(terminalId, prompt, 'claude', undefined, generation)
+        return typed === 'submitted' ? null : `About the first prompt: ${LOOP_TYPE_NOTES[typed]}.`
+    }
+
+    private loopPrompt(value: unknown): string | undefined {
+        if (value === undefined || value === null || value === '') return undefined
+        if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', 'prompt must be text.')
+        if (value.length > MAX_TEXT_LENGTH) throw new ControlApiError(413, 'too_large', `prompt is limited to ${MAX_TEXT_LENGTH} characters.`)
+        return value
+    }
+
+    private launcher(): LoopLauncher {
+        const launcher = this.deps.loopLauncher?.()
+        if (!launcher) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
+        return launcher
+    }
+
+    private async launching<T>(launch: () => Promise<T>): Promise<T> {
+        try {
+            return await launch()
+        } catch (error) {
+            if (error instanceof LoopLaunchError) throw new ControlApiError(error.code === 'unknown_loop' ? 404 : 409, error.code, error.message)
+            throw error
+        }
+    }
+
+    private requireLoop(ref: string): LoopProject {
+        const projects = this.deps.loops?.().projects ?? []
+        const byId = projects.find((entry) => entry.id === ref)
+        if (byId) return byId
+        const needle = ref.trim().toLowerCase()
+        const byName = projects.filter((entry) => entry.name.trim().toLowerCase() === needle)
+        if (byName.length > 1) throw new ControlApiError(409, 'ambiguous_loop', `More than one loop is named "${ref}". Use its id (list_loops).`)
+        if (!byName[0]) throw new ControlApiError(404, 'loop_not_found', `No loop "${ref}".`)
+        return byName[0]
+    }
+
+    private describeLoop(project: LoopProject, state = this.deps.loops!()): ApiLoop {
+        const loop = state.sessions.find((s) => s.loopProjectId === project.id)
         return {
-            projects: state.projects.map((project) => {
-                const loop = state.sessions.find((s) => s.loopProjectId === project.id)
-                return {
-                    id: project.id,
-                    name: project.name,
-                    cwd: project.path,
-                    running: !!loop && this.deps.terminals.hasTerminal(loop.terminalId),
-                    status: loop?.status ?? null,
-                    loopCount: loop?.loopCount ?? 0,
-                    lastLoopAt: loop?.lastLoopAt ? new Date(loop.lastLoopAt).toISOString() : null
-                }
-            })
+            id: project.id,
+            name: project.name,
+            cwd: project.path,
+            running: !!loop && this.deps.terminals.isAlive(loop.terminalId),
+            status: loop?.status ?? null,
+            loopCount: loop?.loopCount ?? 0,
+            lastLoopAt: loop?.lastLoopAt ? new Date(loop.lastLoopAt).toISOString() : null,
+            problem: this.deps.loopLauncher?.().problem(project.id) ?? null
         }
     }
 
@@ -2956,11 +3068,15 @@ export class ControlApiService {
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
         const store = this.noticeStore()
         const sessions = this.noticeSessionList()
-        if (options.session === undefined) return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+        if (options.session === undefined) {
+            this.deps.noticesLookedAt?.()
+            return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+        }
         const session = sessions.find((s) => s.id === options.session)
         if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${options.session}. It may have been closed.`)
         const now = new Date()
-        const mine = store.list().filter((n) => noticeActive(n, now) && targetMatches(n.target, session))
+        const macs = this.deps.noticeMacs?.() ?? []
+        const mine = store.list().filter((n) => noticeActive(n, now) && targetMatches(n.target, session) && (wasReached(n, session.id) || typedFromHere(n, session, macs)))
         store.noteRead(mine.map((n) => n.id), session.id)
         return {
             notices: mine.map((n) => {
@@ -2984,6 +3100,8 @@ export class ControlApiService {
         const notice = store.create({
             text: text.text,
             target,
+            macs: this.checkMacs(body.macs, target),
+            macsChosen: body.macs !== undefined,
             until: until.until ?? null,
             client,
             ...(caller && this.hasSession(caller) ? { createdBy: caller } : {})
@@ -2996,7 +3114,7 @@ export class ControlApiService {
         const store = this.noticeStore()
         const notice = store.get(this.requireNotice(id))!
         if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
-        const patch: { text?: string; target?: NoticeTarget; until?: string | null } = {}
+        const patch: NoticePatch = {}
         if (body.text !== undefined) {
             const text = checkNoticeText(body.text)
             if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
@@ -3005,7 +3123,16 @@ export class ControlApiService {
         const until = checkNoticeUntil({ until: body.until, days: body.days, untilReleased: body.untilReleased }, { required: false })
         if (!until.ok) throw new ControlApiError(400, 'bad_request', until.message)
         if (until.until !== undefined) patch.until = until.until
-        if (body.to !== undefined || body.target !== undefined) patch.target = this.checkTarget(body.to ?? body.target)
+        if (body.to !== undefined || body.target !== undefined) {
+            patch.target = this.checkTarget(body.to ?? body.target)
+        }
+        // which Macs follows who it is for, unless somebody chose them
+        if (notice.macs !== undefined && (patch.target || body.macs !== undefined)) {
+            const target = patch.target ?? notice.target
+            const chosen = body.macs ?? (notice.macsChosen && !target.folderIds?.length ? notice.macs : undefined)
+            patch.macs = this.checkMacs(chosen, target)
+            patch.macsChosen = body.macs !== undefined
+        }
         if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
         store.update(notice.id, patch)
         return { notice: this.describeNotice(notice.id)! }
@@ -3021,11 +3148,14 @@ export class ControlApiService {
         if (releaseText && !releaseText.ok) throw new ControlApiError(400, 'bad_request', releaseText.message)
         const to: string[] = []
         for (const ref of refs as string[]) {
-            const sessionId = this.resolveSessionRef(ref)
+            const sessionId = this.resolveSessionRef(ref) ?? this.sessionElsewhere(noticeId, ref)
             if (!sessionId) throw new ControlApiError(404, 'not_found', `No session "${ref}".`)
             if (!to.includes(sessionId)) to.push(sessionId)
         }
-        const result = store.release(noticeId, { to, ...(releaseText?.ok ? { text: releaseText.text } : {}) })
+        const macs = this.deps.noticeMacs?.() ?? []
+        const notice = store.get(noticeId)!
+        const here = this.noticeSessionList().filter((session) => to.includes(session.id) && releasedFromHere(notice, session, macs)).map((session) => session.id)
+        const result = store.release(noticeId, { to, ...(notice.macs === undefined ? {} : { here }), ...(releaseText?.ok ? { text: releaseText.text } : {}) })
         if (result === 'already') throw new ControlApiError(409, 'released', 'This notice was already released.')
         return { notice: this.describeNotice(noticeId)! }
     }
@@ -3033,6 +3163,110 @@ export class ControlApiService {
     removeNotice(id: string): { removed: true } {
         this.noticeStore().remove(this.requireNotice(id))
         return { removed: true }
+    }
+
+    /**
+     * A change of a notice from a window or a caller: here when it was made here, else asked of the Mac it was made on
+     * (decision 0034) — that Mac brings it back to this one.
+     */
+    async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}): Promise<{ notice: ApiNotice } | { removed: true }> {
+        id = this.requireNotice(id)
+        const { origin } = this.noticeStore().get(id)!
+        if (origin && change === 'release' && body.here === true) {
+            this.noticeStore().stopHere(id)
+            return { notice: this.describeNotice(id)! }
+        }
+        if (!origin) return change === 'update' ? this.updateNotice(id, body) : change === 'release' ? this.releaseNotice(id, body) : this.removeNotice(id)
+        if (!this.deps.askOwner) throw new ControlApiError(409, 'made_elsewhere', `This notice was made on ${origin.name}; change it there.`)
+        const path = `/v1/notices/${encodeURIComponent(id)}`
+        const result = await this.deps.askOwner(origin.id, change === 'remove'
+            ? { method: 'DELETE', path }
+            : { method: 'POST', path: change === 'release' ? `${path}/release` : path, body })
+        if (!result.ok) throw new ControlApiError(result.why === 'refused' || result.why === 'changed' ? 409 : 502, result.code ?? `owner_${result.why}`, result.message)
+        return result.body as { notice: ApiNotice } | { removed: true }
+    }
+
+    /** `POST /v1/notice-copies`: the notices made on another Mac that this one should have; the rest of its copies go. */
+    keepNoticeCopies(body: Record<string, unknown>): { copies: Array<{ id: string; version: number; sessions: NoticeSessionView[] }> } {
+        const origin = noticeOrigin(body.origin)
+        const keep = body.keep
+        if (!Array.isArray(keep) || keep.length > NOTICE_LIST_MAX || keep.some((id) => typeof id !== 'string')) throw badNotice('keep must be a list of ids')
+        const kept = this.noticeStore().keepCopies(origin, new Set(keep as string[]))
+        const sessions = this.noticeSessionList()
+        return { copies: kept.map((notice) => ({ id: notice.id, version: notice.updatedAt, sessions: this.ownRows(notice, sessions) })) }
+    }
+
+    /** `POST /v1/notice-copies/:id`: a notice made on another Mac, or a newer version of it. Taking it twice changes nothing. */
+    receiveNotice(id: string, body: Record<string, unknown>): { sessions: NoticeSessionView[] } {
+        const store = this.noticeStore()
+        const origin = noticeOrigin(body.origin)
+        const sent = (body.notice && typeof body.notice === 'object' ? body.notice : {}) as Record<string, unknown>
+        if (!NOTICE_ID.test(id)) throw badNotice('id is not a notice id')
+        const text = checkNoticeText(sent.text)
+        if (!text.ok) throw badNotice(text.message)
+        if (sent.until !== null && (typeof sent.until !== 'string' || !isDayKey(sent.until))) throw badNotice('until must be a date or null')
+        const ids = (key: string): string[] => {
+            const list = sent[key] ?? []
+            if (!Array.isArray(list) || list.length > NOTICE_LIST_MAX || list.some((v) => typeof v !== 'string' || !NOTICE_ID.test(v))) throw badNotice(`${key} must be a list of session ids`)
+            return list as string[]
+        }
+        // sessions are named by id: one that does not run here simply matches nothing
+        const target = checkNoticeTarget(sent.target, { session: (ref) => (NOTICE_ID.test(ref) ? ref : null), folder: () => null })
+        if (!target.ok) throw badNotice(target.message)
+        const time = (key: string): number | undefined => {
+            const at = sent[key]
+            if (at !== undefined && (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0)) throw badNotice(`${key} must be a time`)
+            return at
+        }
+        const [createdAt, updatedAt, releasedAt] = [time('createdAt'), time('updatedAt'), time('releasedAt')]
+        if (!createdAt || !updatedAt) throw badNotice('createdAt and updatedAt are required')
+        const releaseText = sent.releaseText === undefined ? undefined : checkNoticeText(sent.releaseText)
+        if (releaseText && !releaseText.ok) throw badNotice(releaseText.message)
+        const sessions = this.noticeSessionList()
+        const taken = store.receive({
+            id, text: text.text, target: target.target, until: sent.until as string | null, createdAt, updatedAt, reached: ids('reached'),
+            ...(releasedAt ? { releasedAt, releaseTo: ids('releaseTo') } : {}), ...(releaseText?.ok ? { releaseText: releaseText.text } : {})
+        }, origin, new Set(sessions.filter((session) => !session.runsOn).map((session) => session.id)))
+        if (taken === 'full') throw new ControlApiError(409, 'too_many', 'Too many notices here. Remove ended ones first.')
+        if (taken === 'not_yours') throw new ControlApiError(409, 'not_yours', 'A notice with this id was made on another Mac.')
+        return { sessions: this.ownRows(store.get(id)!, sessions) }
+    }
+
+    private ownRows(notice: Notice, sessions: NoticeSessionInfo[]): NoticeSessionView[] {
+        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions
+    }
+
+    /**
+     * Which Macs a new notice is for: every listed one unless the caller says otherwise. Session folders exist on one
+     * Mac only. Chosen sessions go to the Macs they run on, so the others are not shown a notice for nobody of theirs.
+     */
+    private checkMacs(value: unknown, target: NoticeTarget): NoticeMacs {
+        const macs = this.deps.noticeMacs?.() ?? []
+        if (target.folderIds?.length) {
+            if (value !== undefined && value !== 'this') throw new ControlApiError(400, 'bad_target', FOLDERS_ARE_LOCAL)
+            return 'this'
+        }
+        if (value === 'this') return 'this'
+        if (Array.isArray(value)) {
+            const ids = value.map((ref) => macs.find((mac) => mac.id === ref || (typeof ref === 'string' && mac.name.toLowerCase() === ref.trim().toLowerCase()))?.id)
+            if (!ids.length || ids.some((id) => !id)) throw new ControlApiError(400, 'bad_target', `macs must be "all", "this", or names of Macs listed here: ${macs.filter((mac) => mac.id).map((mac) => mac.name).join(', ') || 'none'}`)
+            return [...new Set(ids as string[])]
+        }
+        if (value !== undefined && value !== 'all') throw new ControlApiError(400, 'bad_target', 'macs must be "all", "this", or a list of Macs')
+        const onlySessions = target.sessionIds?.length && !target.all && !target.tags?.length && !target.roles?.length
+        if (!onlySessions) return 'all'
+        const destinations = this.noticeSessionList().filter((session) => target.sessionIds!.includes(session.id)).flatMap((session) => session.runsOn ?? [])
+        if (!destinations.length) return 'this'
+        const ids = destinations.map((destination) => macs.find((mac) => mac.targets.includes(destination))?.id)
+        return ids.every((id): id is string => !!id) ? [...new Set(ids)] : 'all'
+    }
+
+    /** A session of another Mac as that Mac's rows name it, by id or the start of one. */
+    private sessionElsewhere(noticeId: string, ref: string): string | null {
+        const ids = [...new Set(Object.values(this.noticeStore().get(noticeId)?.delivered ?? {}).flatMap((mac) => mac.rows.map((row) => row.sessionId)))]
+        if (ids.includes(ref)) return ref
+        const matches = ref.length < 8 ? [] : ids.filter((id) => id.startsWith(ref))
+        return matches.length === 1 ? matches[0] : null
     }
 
     private noticeStore(): NoticeStore {
@@ -3078,7 +3312,7 @@ export class ControlApiService {
         const view = viewNotice(notice, sessions, {
             folder: (folderId) => this.deps.sessionFolders.list().find((f) => f.id === folderId)?.name,
             session: (sessionId) => names.sessions.get(sessionId)
-        })
+        }, new Date(), this.deps.noticeMacs?.() ?? [])
         const iso = (at: number | undefined | null): string | null => (typeof at === 'number' ? new Date(at).toISOString() : null)
         return {
             ...view,
@@ -3107,6 +3341,17 @@ export class ControlApiService {
         const request = this.deps.inbox.markRead(requestId)
         if (!request) throw new ControlApiError(404, 'not_found', `No inbox request with id ${requestId}.`)
         return this.describeInbox(request)
+    }
+
+    /** Requests read on another Mac. */
+    readInboxSeen(input: unknown): { read: number } {
+        if (!Array.isArray(input) || input.length > INBOX_READS_MAX) throw new ControlApiError(400, 'bad_request', `requests must be a list of at most ${INBOX_READS_MAX} { id, seenAt }.`)
+        const requests = input.map((entry): ReadRequest => {
+            const { id, seenAt, clear } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
+            if (typeof id !== 'string' || typeof seenAt !== 'number' || !Number.isFinite(seenAt)) throw new ControlApiError(400, 'bad_request', 'Each request needs an id and seenAt.')
+            return { id, seenAt, ...(clear === true ? { clear } : {}) }
+        })
+        return { read: this.deps.inbox.markSeen(requests) }
     }
 
     private describeInbox(request: InboxRequest): ApiInboxRequest {
@@ -3189,6 +3434,19 @@ export class ControlApiService {
     /** Digests of what an edit would change, for `?rev=` (decision 0034). */
     checklistRev(ref: string): string {
         return checklistRev(this.requireChecklist(ref))
+    }
+
+    checklistHeadRev(ref: string): string {
+        return checklistHeadRev(this.requireChecklist(ref))
+    }
+
+    /** A checklist with the digests of all of it, read at one moment. */
+    checklistWithRevs(ref: string): { checklist: ApiChecklist } & ChecklistRevs {
+        const target = this.requireChecklist(ref)
+        return {
+            checklist: this.describeChecklist(target), rev: checklistRev(target), headRev: checklistHeadRev(target),
+            itemRevs: Object.fromEntries(target.items.map((item) => [item.id, checklistItemRev(item)]))
+        }
     }
 
     checklistItemRev(ref: string, itemRef: unknown): string {
@@ -3297,6 +3555,26 @@ export class ControlApiService {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
         return this.describeChecklist(this.deps.checklists.removeItem(target.id, itemId) ?? target)
+    }
+
+    /**
+     * The same call on the Mac that has the checklist, when this one has none by that id or title; null: it is this Mac's
+     * to answer. A checklist here wins over one of the same title elsewhere; two elsewhere are refused.
+     */
+    async onChecklistOwner(ref: string, call: (ref: string) => OwnerRequest | { method: 'GET'; path: string }, forwarded = false): Promise<{ body: unknown } | null> {
+        if (forwarded || this.deps.checklists.resolve(ref)) return null
+        const there = this.deps.checklistElsewhere?.(ref) ?? null
+        if (!there || !this.deps.askOwner || !this.deps.readOwner) return null
+        if ('ambiguous' in there) throw new ControlApiError(409, 'ambiguous_checklist', `More than one Mac has a checklist titled "${ref}": ${there.ambiguous.join(', ')}. Use its id.`)
+        // by the title it was named by, when it was: its own Mac knows which checklist has that title now
+        const request = call(encodeURIComponent(there.ref))
+        // «delete Release» said twice removes the one here, then would go on to another Mac's of that title
+        if (request.method === 'DELETE' && there.ref !== there.id && request.path.split('/').length === 4) {
+            throw new ControlApiError(409, 'checklist_elsewhere', `No checklist "${ref}" on this Mac; ${there.macName} has one. To delete that one, name it by its id: ${there.id}`)
+        }
+        const result = request.method === 'GET' ? await this.deps.readOwner(there.macId, request.path) : await this.deps.askOwner(there.macId, request as OwnerRequest)
+        if (!result.ok) throw new ControlApiError(result.status ?? (result.why === 'unreachable' || result.why === 'unknown' ? 502 : 409), result.code ?? `owner_${result.why}`, result.message)
+        return { body: result.body }
     }
 
     private requireChecklist(ref: string): Checklist {
@@ -3914,6 +4192,8 @@ export class ControlApiService {
     }
 }
 
+/** More than the inbox ever keeps. */
+const INBOX_READS_MAX = 1_000
 /** Refusals made before the first character. Any other one may come after it, unless it says `written: false`. */
 const REFUSED_UNTYPED = new Set(['awaiting_input', 'input_busy', 'superseded', 'exited', 'not_started', 'busy', 'bot_not_found'])
 const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import clsx from 'clsx'
-import type { NoticeTarget, SessionFolder } from '../../../../shared/types'
+import type { NoticeDraft, NoticeMacs, NoticeTarget, SessionFolder } from '../../../../shared/types'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
 import { previewPrefix, todayKey, untilForDays } from './noticeFormat'
 
@@ -20,19 +20,25 @@ const WHO_LABELS: Record<Who, string> = { all: 'All sessions', sessions: 'Sessio
 const DEFAULT_DAYS = 3
 const MAX_DAYS = 366
 
+const choiceClass = (chosen: boolean): string =>
+    clsx('h-7 px-2.5 rounded text-xs border transition-colors', chosen ? 'border-blue-400/60 bg-blue-500/15 text-blue-100' : 'border-white/10 text-gray-400 hover:bg-white/5')
+
 interface NoticeFormProps {
     sessions: NoticePickSession[]
     folders: SessionFolder[]
-    onPost: (draft: { text: string; target: NoticeTarget; until: string | null }) => Promise<string | null>
+    /** The other Macs a notice can go to; none: the choice is not shown. */
+    macs: Array<{ id: string; name: string }>
+    onPost: (draft: NoticeDraft) => Promise<string | null>
     onCancel: () => void
 }
 
 /** A new notice: the words, who gets them, and how long they last. Posting hands it to main; nothing is typed here. */
-export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormProps): React.ReactElement {
+export function NoticeForm({ sessions, folders, macs, onPost, onCancel }: NoticeFormProps): React.ReactElement {
     const [text, setText] = useState('')
     const [who, setWho] = useState<Who>('all')
     const [picked, setPicked] = useState<Set<string>>(new Set())
     const [query, setQuery] = useState('')
+    const [onMacs, setOnMacs] = useState<NoticeMacs>('all')
     const [length, setLength] = useState<Length>('today')
     const [daysText, setDaysText] = useState(String(DEFAULT_DAYS))
     const [error, setError] = useState<string | null>(null)
@@ -60,6 +66,14 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
     const days = /^\d+$/.test(daysText.trim()) ? Number(daysText) : NaN
     const daysValid = days >= 1 && days <= MAX_DAYS
     const until = length === 'released' ? null : length === 'today' ? todayKey() : daysValid ? untilForDays(days) : null
+
+    // chosen sessions already say which Macs; session folders exist on this one only
+    const asksMacs = macs.length > 0 && who !== 'folders' && who !== 'sessions'
+    const chosenMacs = Array.isArray(onMacs) ? onMacs : []
+    const toggleMac = (id: string): void => {
+        const next = chosenMacs.includes(id) ? chosenMacs.filter((mac) => mac !== id) : [...chosenMacs, id]
+        setOnMacs(next.length ? next : 'all')
+    }
 
     const chooseWho = (next: Who): void => {
         setWho(next)
@@ -92,7 +106,7 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
         if (length === 'days' && !daysValid) return setError(`Days must be a whole number from 1 (today only) to ${MAX_DAYS}.`)
         setPosting(true)
         setError(null)
-        const refused = await onPost({ text, target: to, until })
+        const refused = await onPost({ text, target: to, until, ...(asksMacs ? { macs: onMacs } : {}) })
         setPosting(false)
         if (refused) setError(refused)
     }
@@ -118,7 +132,7 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
                         aria-checked={who === option}
                         data-notice-who={option}
                         onClick={() => chooseWho(option)}
-                        className={clsx('h-7 px-2.5 rounded text-xs border transition-colors', who === option ? 'border-blue-400/60 bg-blue-500/15 text-blue-100' : 'border-white/10 text-gray-400 hover:bg-white/5')}
+                        className={choiceClass(who === option)}
                     >
                         {WHO_LABELS[option]}
                     </button>
@@ -147,6 +161,19 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
                     </div>
                 </div>
             )}
+            {asksMacs && (
+                <div data-notice-macs className="flex flex-wrap items-center gap-1.5" role="group" aria-label="On which Macs">
+                    <span className="text-[11px] uppercase tracking-wider text-gray-500 mr-1">On</span>
+                    {([['all', 'All Macs'], ['this', 'This Mac']] as const).map(([option, label]) => (
+                        <button key={option} type="button" aria-pressed={onMacs === option} data-notice-mac={option} onClick={() => setOnMacs(option)} className={choiceClass(onMacs === option)}>{label}</button>
+                    ))}
+                    {macs.map((mac) => (
+                        <button key={mac.id} type="button" aria-pressed={chosenMacs.includes(mac.id)} data-notice-mac={mac.id} onClick={() => toggleMac(mac.id)} className={choiceClass(chosenMacs.includes(mac.id))}>{mac.name}</button>
+                    ))}
+                    {chosenMacs.length > 0 && <span className="text-[11px] text-gray-500">and this Mac</span>}
+                </div>
+            )}
+            {who === 'folders' && macs.length > 0 && <p data-notice-folder-local className="text-[11px] text-gray-500">Session folders differ between Macs, so this goes to this Mac only.</p>}
             <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="How long">
                 <span className="text-[11px] uppercase tracking-wider text-gray-500 mr-1">For</span>
                 {([['today', 'Today'], ['days', 'Days'], ['released', 'Until released']] as Array<[Length, string]>).map(([option, label]) => (
@@ -157,7 +184,7 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
                         aria-checked={length === option}
                         data-notice-length={option}
                         onClick={() => setLength(option)}
-                        className={clsx('h-7 px-2.5 rounded text-xs border transition-colors', length === option ? 'border-blue-400/60 bg-blue-500/15 text-blue-100' : 'border-white/10 text-gray-400 hover:bg-white/5')}
+                        className={choiceClass(length === option)}
                     >
                         {label}
                     </button>
@@ -179,7 +206,7 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
             </div>
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                 <p className="text-xs text-blue-200">
-                    <strong>Tip:</strong> Each agent session gets it once, typed while it rests — never over a question or text in its input box, never into a shell. Sessions opened while it lasts get it too.
+                    <strong>Tip:</strong> Each agent session gets it once, typed while it rests — never over a question or text in its input box, never into a shell. Sessions opened while it lasts get it too.{macs.length > 0 && ' Each Mac types into its own sessions; one that is off gets it when it answers.'}
                 </p>
             </div>
             {error && <p data-notice-error className="text-xs text-red-300">{error}</p>}

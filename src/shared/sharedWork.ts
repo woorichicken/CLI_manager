@@ -81,6 +81,7 @@ export interface SharedLoop extends SharedBase {
     status: string | null
     loopCount: number
     lastLoopAt: number | null
+    problem: string | null
 }
 
 export interface SharedInbox extends SharedBase {
@@ -89,8 +90,9 @@ export interface SharedInbox extends SharedBase {
     sessionName: string | null
     wants: string
     text: string
-    /** Null also when the link holds something that reads as a secret (`cut` says so). */
     url: string | null
+    /** It has a link that is not here: it holds something that reads as a secret, or is too long. */
+    linkCut?: true
     at: number
     readAt: number | null
 }
@@ -175,6 +177,10 @@ class Fields {
         return Array.isArray(value) ? value : []
     }
 
+    given(key: string): boolean {
+        return typeof this.raw[key] === 'string' && this.raw[key] !== ''
+    }
+
     url(key: string): string | null {
         const value = this.raw[key]
         if (typeof value !== 'string') return null
@@ -251,14 +257,16 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
     loop: (f) => {
         const name = f.text('name', SHARED_NAME_MAX)
         if (!name) return null
-        return { name, folder: f.text('folder', SHARED_NAME_MAX), running: f.on('running'), status: f.text('status', SHORT_MAX), loopCount: f.count('loopCount'), lastLoopAt: f.time('lastLoopAt') }
+        return { name, folder: f.text('folder', SHARED_NAME_MAX), running: f.on('running'), status: f.text('status', SHORT_MAX), loopCount: f.count('loopCount'), lastLoopAt: f.time('lastLoopAt'), problem: f.text('problem') }
     },
     inbox: (f) => {
         const sessionId = f.id('sessionId')
         const text = f.text('text', SHARED_NAME_MAX)
         const at = f.time('at')
         if (!sessionId || !text || at === null) return null
-        return { sessionId, sessionName: f.text('sessionName', SHARED_NAME_MAX), wants: f.text('wants', SHORT_MAX) ?? 'other', text, url: f.url('url'), at, readAt: f.time('readAt') }
+        const url = f.url('url')
+        const linkCut = !url && (f.on('linkCut') || f.given('url'))
+        return { ...(linkCut ? { linkCut: true as const } : {}), sessionId, sessionName: f.text('sessionName', SHARED_NAME_MAX), wants: f.text('wants', SHORT_MAX) ?? 'other', text, url, at, readAt: f.time('readAt') }
     }
 }
 

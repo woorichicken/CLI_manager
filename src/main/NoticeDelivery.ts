@@ -1,6 +1,6 @@
 import type { Notice, NoticeWaitReason } from '../shared/types'
 import type { NoticeAttempt } from './ConversationService'
-import { noticeActive, noticeLine, releaseLine, targetMatches, type NoticeSessionInfo, type NoticeStore } from './NoticeStore'
+import { noticeActive, noticeLine, releaseLine, targetMatches, typedFromHere, wasReached, type NoticeMac, type NoticeSessionInfo, type NoticeStore } from './NoticeStore'
 
 /** How often the delivery looks again while something is still to type. */
 export const NOTICE_TICK_MS = 3000
@@ -13,6 +13,8 @@ export const NOTICE_QUIET_MS = 2000
 export interface NoticeDeliveryDeps {
     store: NoticeStore
     sessions(): NoticeSessionInfo[]
+    /** The other Macs, which type into their own sessions (decision 0034). */
+    macs?(): NoticeMac[]
     /** ConversationService.deliverNotice */
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
     /** A line went into a session (the Chat marks it as a notice). */
@@ -60,6 +62,11 @@ export class NoticeDelivery {
         this.clearTimer()
     }
 
+    /** A pass is typing: what it types is not noted yet. */
+    get typing(): boolean {
+        return this.running
+    }
+
     /** One pass; exposed for tests. Returns how many lines went in. */
     async tick(): Promise<number> {
         return (await this.pass()).typed
@@ -98,12 +105,12 @@ export class NoticeDelivery {
     /** `notices` as read before noteSeen: its seenAt records are not what a job is told by. */
     private jobsIn(sessions: NoticeSessionInfo[], notices: Notice[], now: Date): Job[] {
         const jobs: Job[] = []
+        const macs = this.deps.macs?.() ?? []
         for (const notice of notices.slice().reverse()) {
             if (noticeActive(notice, now)) {
                 for (const session of sessions) {
                     if (!session.agent || !targetMatches(notice.target, session)) continue
-                    const record = notice.sessions[session.id]
-                    if (record?.sentAt !== undefined || record?.leftAt !== undefined) continue
+                    if (wasReached(notice, session.id) || !typedFromHere(notice, session, macs)) continue
                     jobs.push({ notice, sessionId: session.id, kind: 'notice' })
                 }
             }
@@ -111,6 +118,7 @@ export class NoticeDelivery {
                 for (const sessionId of notice.releaseTo ?? []) {
                     const release = notice.sessions[sessionId]?.release
                     if (!release || release.sentAt !== undefined || release.leftAt !== undefined) continue
+                    // a release record is there only for a session this Mac was to tell when it was released
                     if (!sessions.some((s) => s.id === sessionId && s.agent)) continue
                     jobs.push({ notice, sessionId, kind: 'release' })
                 }
@@ -120,9 +128,10 @@ export class NoticeDelivery {
     }
 
     private noteSeen(sessions: NoticeSessionInfo[], notices: Notice[], now: Date): void {
+        const macs = this.deps.macs?.() ?? []
         for (const notice of notices) {
             if (!noticeActive(notice, now)) continue
-            const unseen = sessions.filter((s) => !notice.sessions[s.id] && targetMatches(notice.target, s)).map((s) => s.id)
+            const unseen = sessions.filter((s) => !notice.sessions[s.id] && !notice.reached?.includes(s.id) && targetMatches(notice.target, s) && typedFromHere(notice, s, macs)).map((s) => s.id)
             if (unseen.length) this.deps.store.noteSeen(notice.id, unseen, now.getTime())
         }
     }

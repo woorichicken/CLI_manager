@@ -67,3 +67,14 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Waits for**: the release with `GET /v1/quick-replies` — an app without it answers `404`.
   - **Do**: `clim quick-replies [list | add "<text>" [--color c] [--at n] | edit <id|text> [--text t] [--color c|none] [--at n] | rm <id|text>]`, `clim shortcuts [list | set <action> <mod+shift+u> | reset <action>]`, both with `--on <host>`, and `clim quick-replies copy --to <host>` · `clim shortcuts copy --to <host>` (one `PATCH /v1/settings` on the other Mac).
   - **Not before**: every Mac named in `--on` or `--to` needs the release too.
+
+- **`clim checklist` for a list on another Mac** (decision 0034 slice 4 — the `climanager-session` skill)
+  - **Waits for**: the release that carries slice 4, on every Mac the skill is used from.
+  - **Do**: nothing in `clim.mjs` — the app passes the call on by itself. In the skill, drop «on june without `--on macmini-june`» for lists on other Macs, and say what `409 ambiguous_checklist` names.
+  - **Do**: on the real Macs, check one item of the «CLI Manager 개선 제보» list from a Mac that does not have it, and uncheck it.
+
+- **`clim notices` on several Macs** (decision 0034 slice 2 — the `climanager-session` skill, `scripts/clim.mjs`)
+  - **Waits for**: the release that carries slice 2, on every Mac the skill is used from.
+  - **Do**: `clim notices add` — say that a notice now goes to every connected Mac, and add `--on this` / `--on <Mac>` (`macs` in `POST /v1/notices`); `clim notices` — show `from` and each Mac's state (`macs[]`).
+  - **Do**: on the three real Macs, one notice from june: once in one session of each, and none in a shell.
+  - **Not before**: an older app ignores `macs` and keeps the notice to itself.

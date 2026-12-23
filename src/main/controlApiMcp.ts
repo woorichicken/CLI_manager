@@ -1,4 +1,4 @@
-import { ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
+import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -214,8 +214,23 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_loops',
-        description: "List the Loop tab's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
+        description: "List the Loop tab's projects (id, name, cwd, running). The id is what an attach cron's loop project takes.",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'create_loop',
+        description: 'Add a workspace to the Loop tab and start Claude Code in it, with no window needed. prompt is typed once Claude is up (for example "/loop 10m look at the queue"). A workspace that is already a loop is started again if it does not run.',
+        inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Workspace id, name or path (list_workspaces)' }, prompt: { type: 'string' } }, required: ['project'] }
+    },
+    {
+        name: 'start_loop',
+        description: 'Start a loop that does not run, going on with its conversation. restart: true ends what runs in it first.',
+        inputSchema: { type: 'object', properties: { loop: { type: 'string', description: 'Loop id or name (list_loops)' }, prompt: { type: 'string' }, restart: { type: 'boolean' } }, required: ['loop'] }
+    },
+    {
+        name: 'remove_loop',
+        description: 'Take a loop off the Loop tab and end its terminal. The folder and the conversation file stay. Only when the user asked for it.',
+        inputSchema: { type: 'object', properties: { loop: { type: 'string', description: 'Loop id or name (list_loops)' } }, required: ['loop'] }
     },
     {
         name: 'get_usage',
@@ -624,10 +639,11 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'add_notice',
         description:
-            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles.",
+            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles. It goes to every Mac listed in Settings › Remote hosts, each typing into its own sessions, unless macs says otherwise.",
         inputSchema: {
             type: 'object',
             properties: {
+                macs: { type: 'array', items: { type: 'string' }, description: 'Names of the Macs it is for; ["this"] for this Mac only. Default: all. A notice for a session folder is for this Mac.' },
                 text: { type: 'string', description: 'What the sessions should know. Up to 2000 characters.' },
                 all: { type: 'boolean', description: 'Every session.' },
                 sessions: { type: 'array', items: { type: 'string' }, description: 'Session ids (or an 8-character id prefix).' },
@@ -1069,6 +1085,48 @@ function num(args: Record<string, unknown>, key: string): number | undefined {
     return value
 }
 
+/** A checklist tool on a checklist another Mac has: the same call as its REST route there (decision 0034). Null: it is this Mac's. */
+async function onChecklistOwner(service: ControlApiService, name: string, args: Record<string, unknown>, client: string, forwarded: boolean): Promise<string | null> {
+    if (typeof args.checklist !== 'string') return null
+    const item = encodeURIComponent(String(args.item ?? ''))
+    const itemPath = `/items/${item}`
+    const call = ((): { method: 'POST' | 'DELETE'; rest?: string; body?: unknown } | null => {
+        switch (name) {
+            case 'checklist_update': return { method: 'POST', body: { title: args.title, due: args.due, project: args.project } }
+            case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
+            case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
+            case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies } } }
+            case 'checklist_answer': return { method: 'POST', rest: `${itemPath}/answer`, body: { text: str(args, 'text', true), itemId: args.item_id, askId: args.ask_id } }
+            case 'checklist_check': return { method: 'POST', rest: itemPath, body: { done: bool(args, 'done') ?? true } }
+            case 'checklist_remove_item': return { method: 'DELETE', rest: itemPath }
+            case 'checklist_remove': return { method: 'DELETE' }
+            default: return null
+        }
+    })()
+    if (!call) return null
+    const there = await service.onChecklistOwner(args.checklist, (ref) => ({ method: call.method, client, path: `/v1/checklists/${ref}${call.rest ?? ''}`, ...(call.body ? { body: call.body } : {}) }), forwarded)
+    if (!there) return null
+    const body = there.body as { checklist?: ApiChecklist } | null
+    if (name === 'checklist_remove') return 'Removed.'
+    if (name === 'checklist_check' && body?.checklist) return checkedWords(body.checklist)
+    // these two say more than the checklist, here too
+    return JSON.stringify(name === 'checklist_add_items' || name === 'checklist_answer' ? body : body?.checklist ?? body, null, 1)
+}
+
+const checkedWords = (checklist: Pick<ApiChecklist, 'title' | 'done' | 'total' | 'complete'>): string =>
+    `${checklist.title}: ${checklist.done}/${checklist.total} checked${checklist.complete ? ' — all done' : ''}.`
+
+/** `done_means` is this tool's spelling of the REST body's `doneMeans`. */
+function checklistItemsArg(items: unknown): unknown {
+    return Array.isArray(items)
+        ? items.map((entry: unknown) =>
+              entry && typeof entry === 'object' && 'done_means' in entry
+                  ? { ...(entry as Record<string, unknown>), doneMeans: (entry as Record<string, unknown>).done_means }
+                  : entry
+          )
+        : items
+}
+
 /** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
 function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {}
@@ -1085,6 +1143,8 @@ function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<st
     if (args.until !== undefined) body.until = str(args, 'until')
     if (args.days !== undefined) body.days = args.days
     if (bool(args, 'until_released')) body.untilReleased = true
+    const macs = creating ? strList(args, 'macs') : undefined
+    if (macs) body.macs = macs.length === 1 && (macs[0] === 'this' || macs[0] === 'all') ? macs[0] : macs
     return body
 }
 
@@ -1137,6 +1197,8 @@ async function callTool(
     caller?: string,
     forwarded = false
 ): Promise<string> {
+    const elsewhere = await onChecklistOwner(service, name, args, client, forwarded)
+    if (elsewhere !== null) return elsewhere
     switch (name) {
         case 'list_workspaces':
             return JSON.stringify(service.listWorkspaces(str(args, 'query')), null, 1)
@@ -1217,6 +1279,13 @@ async function callTool(
             return JSON.stringify(await service.readTurns(str(args, 'session_id', true)!, { limit: num(args, 'limit'), client, caller }), null, 1)
         case 'list_loops':
             return JSON.stringify(service.listLoops(), null, 1)
+        case 'create_loop':
+            return JSON.stringify(await service.createLoop({ project: args.project, prompt: args.prompt }), null, 1)
+        case 'start_loop':
+            return JSON.stringify(await service.startLoop(str(args, 'loop', true)!, { prompt: args.prompt, restart: bool(args, 'restart') }), null, 1)
+        case 'remove_loop':
+            service.removeLoop(str(args, 'loop', true)!)
+            return 'Removed.'
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
         case 'browser_tabs':
@@ -1414,11 +1483,11 @@ async function callTool(
         case 'add_notice':
             return JSON.stringify(service.createNotice(noticeArgs(args, true), client, caller), null, 1)
         case 'update_notice':
-            return JSON.stringify(service.updateNotice(str(args, 'notice_id', true)!, noticeArgs(args, false)), null, 1)
+            return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'update', noticeArgs(args, false)), null, 1)
         case 'release_notice':
-            return JSON.stringify(service.releaseNotice(str(args, 'notice_id', true)!, { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
+            return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'release', { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
         case 'remove_notice':
-            return JSON.stringify(service.removeNotice(str(args, 'notice_id', true)!), null, 1)
+            return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'remove'), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {
@@ -1447,16 +1516,8 @@ async function callTool(
                 null,
                 1
             )
-        case 'checklist_add_items': {
-            const items = Array.isArray(args.items)
-                ? args.items.map((entry: unknown) =>
-                      entry && typeof entry === 'object' && 'done_means' in entry
-                          ? { ...(entry as Record<string, unknown>), doneMeans: (entry as Record<string, unknown>).done_means }
-                          : entry
-                  )
-                : args.items
-            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, items), null, 1)
-        }
+        case 'checklist_add_items':
+            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, checklistItemsArg(args.items)), null, 1)
         case 'checklist_set_item': {
             const checklist = service.updateChecklistItem(
                 str(args, 'checklist', true)!,
@@ -1511,7 +1572,7 @@ async function callTool(
             return JSON.stringify(service.listChecklistItems({ assignee: args.assignee, status: args.status, open: bool(args, 'open') }), null, 1)
         case 'checklist_check': {
             const checklist = service.updateChecklistItem(str(args, 'checklist', true)!, args.item, { done: bool(args, 'done') ?? true })
-            return `${checklist.title}: ${checklist.done}/${checklist.total} checked${checklist.complete ? ' — all done' : ''}.`
+            return checkedWords(checklist)
         }
         case 'checklist_remove_item':
             return JSON.stringify(service.removeChecklistItem(str(args, 'checklist', true)!, args.item), null, 1)

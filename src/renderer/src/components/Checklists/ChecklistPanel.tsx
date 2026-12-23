@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Plus, Trash2, X } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
-import type { CurrentChecklist } from '../../hooks/useChecklists'
+import type { CurrentChecklist, HeaderChecklist } from '../../hooks/useChecklists'
+import { useChecklistOps } from '../../utils/checklistOps'
+import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { DueEditor } from './DueEditor'
 import { checklistForAgent } from '../../utils/checklistForAgent'
@@ -25,6 +27,9 @@ const DELETE_CONFIRM_MS = 3000
 // How long "Copied" stays on the button.
 const COPIED_MS = 1500
 
+/** The names another Mac gives the sessions on its checklist: they are not among this Mac's. */
+const theirNames = (other: HeaderChecklist['other']): Array<[string, string]> => Object.entries(other?.sessionNames ?? {})
+
 /** A field where ← → and Esc mean something already (a checkbox is not one). */
 function isTextField(target: EventTarget | null): boolean {
     if (target instanceof HTMLInputElement) return target.type !== 'checkbox'
@@ -38,7 +43,14 @@ function isTextField(target: EventTarget | null): boolean {
  * project in view.
  */
 export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, onClose, onShowSession, style }: ChecklistPanelProps) {
-    const { checklists, current, index, page, select } = nav
+    const { checklists, current: picked, index, page, select, macs, onMac, setOnMac } = nav
+    const other = picked?.other
+    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
+    const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
+    // one edit of the deadline can save more than once: each starts from what the one before it left
+    const dueEditRef = useRef<{ seen: string | undefined; saved: Promise<void> }>({ seen: undefined, saved: Promise.resolve() })
+    // two Macs set up from one copy can hold checklists of the same id
+    const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
@@ -56,6 +68,12 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         for (const workspace of workspaces) for (const session of workspace.sessions ?? []) names.set(session.id, session.name)
         return names
     }, [workspaces])
+    // another Mac's items go to its own sessions; the ones that show here carry the same ids
+    const hostIds = other?.mac.hostIds
+    const assignable = useMemo(() => {
+        if (!hostIds) return undefined
+        return new Map(workspaces.flatMap((workspace) => (workspace.sessions ?? []).filter((session) => session.remote?.hostId && hostIds.includes(session.remote.hostId)).map((session): [string, string] => [session.id, session.name])))
+    }, [workspaces, hostIds])
 
     // First field on open: the item field when there is a checklist, else the new title.
     useEffect(() => {
@@ -77,7 +95,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     useEffect(() => {
         setConfirmDelete(false)
         setEditingTitle(false)
-    }, [current?.id])
+    }, [shownKey])
 
     useEffect(() => {
         if (!confirmDelete) return
@@ -107,6 +125,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         if (!title) return
         const id = await window.api.createChecklist(title, activeWorkspaceId)
         if (!id) return
+        // made on this Mac: a filter on another would hide it, and the next line typed would go to that Mac's list
+        setOnMac(null)
         select(id)
         setNewTitle('')
         setCreating(false)
@@ -115,20 +135,30 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
 
     const addItem = async (e: React.FormEvent): Promise<void> => {
         e.preventDefault()
-        if (!current || !itemDraft.trim()) return
-        if (await window.api.addChecklistItem(current.id, itemDraft)) setItemDraft('')
+        if (!current || !itemDraft.trim() || asked.has(current.id)) return
+        const sent = itemDraft
+        if ((await ops.addItem(sent)).ok) setItemDraft((now) => (now === sent ? '' : now))
     }
 
     const commitTitle = (): void => {
         setEditingTitle(false)
         const title = titleDraft.replace(/\s+/g, ' ').trim()
-        if (current && title && title !== current.title) void window.api.updateChecklist(current.id, { title })
+        if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
+    }
+
+    const saveDue = (due: string | null): void => {
+        const edit = dueEditRef.current
+        const save = async (): Promise<void> => {
+            const answer = await ops.update({ due }, edit.seen)
+            if (answer.ok && answer.headRev) edit.seen = answer.headRev
+        }
+        edit.saved = edit.saved.then(save, save)
     }
 
     const copyForAgent = async (): Promise<void> => {
         if (!current) return
-        const project = workspaces.find((w) => w.id === current.workspaceId)?.name
-        await navigator.clipboard.writeText(checklistForAgent(current, project, sessionNames))
+        const project = other ? other.project ?? undefined : workspaces.find((w) => w.id === current.workspaceId)?.name
+        await navigator.clipboard.writeText(checklistForAgent(current, project, new Map([...sessionNames, ...theirNames(other)])))
         setCopied(true)
         setTimeout(() => setCopied(false), COPIED_MS)
     }
@@ -136,7 +166,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const remove = (): void => {
         if (!current) return
         if (!confirmDelete) return setConfirmDelete(true)
-        void window.api.removeChecklist(current.id)
+        void ops.remove()
         setConfirmDelete(false)
     }
 
@@ -157,6 +187,20 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
             className="fixed z-[100] flex flex-col rounded-lg border border-white/10 bg-[#1e1e1e]/95 backdrop-blur shadow-2xl text-gray-200 outline-none"
             style={style}
         >
+            {macs.length > 0 && (
+                <select
+                    data-testid="checklist-mac-filter"
+                    aria-label="Which Mac's checklists"
+                    value={onMac ?? ''}
+                    onChange={(e) => setOnMac(e.target.value || null)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="mx-2 mt-2 rounded bg-white/5 px-1 h-6 text-[11px] text-gray-300 outline-none [color-scheme:dark]"
+                >
+                    <option value="">All Macs</option>
+                    <option value="this">This Mac</option>
+                    {macs.map((mac) => <option key={mac.id} value={mac.id}>{mac.name}</option>)}
+                </select>
+            )}
             {current && (
                 <>
                     <div className="flex items-center gap-1 px-2 pt-2">
@@ -181,6 +225,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <span
                                 data-testid="checklist-title"
                                 onDoubleClick={() => {
+                                    if (readOnly || !titleWhole) return
+                                    titleSeenRef.current = { title: current.title, rev: ops.headSeen() }
                                     setTitleDraft(current.title)
                                     setEditingTitle(true)
                                 }}
@@ -199,10 +245,12 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2 text-[11px] text-gray-400">
-                        <select
+                        {other && <OwnerMacMark mac={other.mac} />}
+                        {other && other.project && <span data-testid="checklist-project-name" className="max-w-[9rem] truncate" title={`Project on ${other.mac.name}`}>{other.project}</span>}
+                        {!other && <select
                             data-testid="checklist-project"
                             value={current.workspaceId ?? ''}
-                            onChange={(e) => void window.api.updateChecklist(current.id, { workspaceId: e.target.value || null })}
+                            onChange={(e) => void ops.update({ workspaceId: e.target.value || null })}
                             onKeyDown={(e) => e.stopPropagation()}
                             className="max-w-[9rem] truncate bg-white/5 rounded px-1 py-0.5 outline-none [color-scheme:dark]"
                             title="Project"
@@ -211,13 +259,18 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             {workspaces.map((w) => (
                                 <option key={w.id} value={w.id}>{w.name}</option>
                             ))}
-                        </select>
-                        <DueEditor
+                        </select>}
+                        {readOnly ? current.due && <span>{current.due}</span> : <DueEditor
+                            key={shownKey}
                             due={current.due}
                             todayKey={todayKey}
                             complete={complete}
-                            onSave={(due) => void window.api.updateChecklist(current.id, { due })}
-                        />
+                            disabled={!titleWhole}
+                            onStart={() => {
+                                dueEditRef.current = { seen: ops.headSeen(), saved: Promise.resolve() }
+                            }}
+                            onSave={saveDue}
+                        />}
                         {maker && current.createdBy && (showSession ? (
                             <button
                                 data-testid="checklist-maker"
@@ -231,6 +284,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <span data-testid="checklist-maker" className="truncate">by {maker}</span>
                         ))}
                     </div>
+                    {problem && <p data-testid="checklist-owner-problem" role="alert" className="mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
                     <div className="h-[3px] mx-3 mb-1 rounded bg-white/10" title={`${done} of ${total} checked`}>
                         <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
                     </div>
@@ -239,10 +293,10 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
                         {current.items.map((item) => (
-                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} sessionNames={sessionNames} onShowSession={showSession} />
+                            <ChecklistItemRow key={`${shownKey}/${item.id}`} here={!other} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
-                    <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">
+                    {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">
                         <input
                             ref={addRef}
                             data-testid="checklist-add-input"
@@ -257,7 +311,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         <button type="submit" disabled={!itemDraft.trim()} className="shrink-0 text-gray-400 hover:text-gray-200 disabled:opacity-30" aria-label="Add item">
                             <Plus size={14} />
                         </button>
-                    </form>
+                    </form>}
                 </>
             )}
             {showNewForm ? (
@@ -292,6 +346,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         data-testid="checklist-delete"
                         data-state={confirmDelete ? 'confirm' : 'idle'}
                         onClick={remove}
+                        disabled={readOnly || (!!current && asked.has(current.id))}
                         className={`flex items-center gap-1 ${confirmDelete ? 'text-red-300' : 'hover:text-red-300'}`}
                         title="Delete this checklist"
                     >

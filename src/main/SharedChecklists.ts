@@ -1,0 +1,123 @@
+import type { ItemState } from '../shared/bots'
+import type { OwnerAnswer } from '../shared/sharedCrons'
+import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
+import type { SharedItem } from '../shared/sharedWork'
+import type { Checklist, ChecklistItem } from '../shared/types'
+import { cleanText } from './ChecklistStore'
+import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/
+
+export interface SharedChecklistsDeps {
+    ask(macId: string, request: OwnerRequest): Promise<OwnerCallResult>
+    read(macId: string, path: string): Promise<OwnerCallResult>
+    /** The other Macs' checklists as copied here. */
+    copies(): Array<{ owner: string; ownerName: string; item: Extract<SharedItem, { kind: 'checklist' }> }>
+}
+
+/** `ref`: what its own Mac finds it by. `id`, `macName`: for a call that takes no title. */
+export type ChecklistElsewhere = { macId: string; macName: string; id: string; ref: string } | { ambiguous: string[] } | null
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {})
+const text = (value: unknown, max = 8_000): string | undefined => (typeof value === 'string' && value ? value.slice(0, max) : undefined)
+const at = (value: unknown): number | undefined => {
+    const time = typeof value === 'string' ? Date.parse(value) : NaN
+    return Number.isFinite(time) ? time : undefined
+}
+
+function readItem(value: unknown): ChecklistItem | null {
+    const raw = record(value)
+    if (typeof raw.id !== 'string' || !ID.test(raw.id) || typeof raw.text !== 'string') return null
+    const who = record(raw.assignee)
+    const ask = record(raw.ask)
+    const answer = record(raw.answer)
+    const status = raw.status as ItemState
+    const askText = text(ask.text)
+    const answerText = text(answer.text)
+    const doneMeans = text(raw.doneMeans)
+    const wait = text(raw.wait)
+    return {
+        id: raw.id, text: raw.text.slice(0, 1_000), createdAt: 0,
+        ...(raw.done === true ? { doneAt: at(raw.doneAt) ?? 1 } : {}),
+        ...(status === 'working' || status === 'waiting' || status === 'needs_you' || status === 'canceled' ? { status } : {}),
+        ...(who.kind === 'bot' && typeof who.name === 'string' ? { assignee: { kind: 'bot', name: who.name.slice(0, 64) } as const } : {}),
+        ...(who.kind === 'session' && typeof who.id === 'string' ? { assignee: { kind: 'session', id: who.id.slice(0, 64) } as const } : {}),
+        ...(doneMeans ? { doneMeans } : {}), ...(wait ? { wait } : {}),
+        ...(askText ? { ask: { ...(typeof ask.id === 'string' ? { id: ask.id.slice(0, 64) } : {}), text: askText, replies: Array.isArray(ask.replies) ? ask.replies.slice(0, 5).flatMap((reply) => text(reply, 80) ?? []) : [], at: at(ask.at) ?? 0 } } : {}),
+        ...(answerText ? { answer: { text: answerText, at: at(answer.at) ?? 0, client: text(answer.client, 64) ?? '' } } : {})
+    }
+}
+
+/** A checklist as its own Mac's API gives it, in the shape the panel draws; null when it is not one. */
+export function readOwnerChecklist(value: unknown): Checklist | null {
+    const raw = record(value)
+    if (typeof raw.id !== 'string' || !ID.test(raw.id) || typeof raw.title !== 'string' || !Array.isArray(raw.items)) return null
+    const due = text(raw.due, 10)
+    return {
+        id: raw.id, title: raw.title.slice(0, 1_000), items: raw.items.slice(0, 500).map(readItem).filter((item): item is ChecklistItem => !!item),
+        createdAt: at(raw.createdAt) ?? 0, updatedAt: at(raw.updatedAt) ?? 0, client: text(raw.client, 64) ?? '', ...(due ? { due } : {})
+    }
+}
+
+/**
+ * Another Mac's checklists, looked at and changed from here (decision 0034 slice 4): everything is asked of the Mac that
+ * owns the checklist, an item at a time, so two people checking two items never overwrite each other.
+ */
+export class SharedChecklists {
+    constructor(private readonly deps: SharedChecklistsDeps) {}
+
+    async whole(macId: unknown, checklistId: unknown): Promise<OwnerAnswer<WholeChecklist>> {
+        if (!isId(macId) || !isId(checklistId)) return NOT_ONE
+        const answer = await this.deps.read(macId, `/v1/checklists/${checklistId}`)
+        if (!answer.ok) return { ok: false, message: answer.message }
+        const body = record(answer.body)
+        const checklist = readOwnerChecklist(body.checklist)
+        if (!checklist || !isRev(body.rev) || !isRev(body.headRev)) return NOT_ONE
+        const itemRevs = Object.fromEntries(checklist.items.flatMap((item) => {
+            const rev = record(body.itemRevs)[item.id]
+            return isRev(rev) ? [[item.id, rev]] : []
+        }))
+        return { ok: true, value: { checklist, revs: { rev: body.rev, headRev: body.headRev, itemRevs } } }
+    }
+
+    async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<ChecklistSaved | null>> {
+        const request = isId(macId) && isId(checklistId) ? requestOf(checklistId, edit as ChecklistEdit) : null
+        if (!request) return NOT_ONE
+        const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
+        const headRev = result.ok ? record(result.body).headRev : undefined
+        return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) }
+    }
+
+    /**
+     * Where a checklist named by id or title is, when it is not on this Mac. The same title on two Macs is nobody's: the
+     * caller has to say which.
+     */
+    find(ref: string): ChecklistElsewhere {
+        const copies = this.deps.copies()
+        const byId = copies.find((copy) => copy.item.id === ref)
+        if (byId) return { macId: byId.owner, macName: byId.ownerName, id: ref, ref }
+        const title = cleanText(ref)
+        const named = copies.filter((copy) => copy.item.title.toLowerCase() === title.toLowerCase())
+        if (named.length > 1) return { ambiguous: named.map((copy) => `${copy.ownerName} (${copy.item.id})`) }
+        return named.length ? { macId: named[0].owner, macName: named[0].ownerName, id: named[0].item.id, ref: title } : null
+    }
+}
+
+const isRev = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value)
+const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value)
+const NOT_ONE: { ok: false; message: string } = { ok: false, message: 'Not a checklist.' }
+
+function requestOf(checklistId: string, edit: ChecklistEdit): OwnerRequest | null {
+    const path = `/v1/checklists/${checklistId}`
+    const item = 'itemId' in edit ? edit.itemId : null
+    if (item !== null && !isId(item)) return null
+    switch (edit.kind) {
+        case 'update': return { method: 'POST', path, body: { title: edit.title, due: edit.due } }
+        case 'remove': return { method: 'DELETE', path }
+        case 'add-item': return { method: 'POST', path: `${path}/items`, body: { text: edit.text } }
+        case 'item': return { method: 'POST', path: `${path}/items/${item}`, body: { text: edit.text, done: edit.done, assignee: edit.assignee } }
+        case 'remove-item': return { method: 'DELETE', path: `${path}/items/${item}` }
+        case 'answer': return { method: 'POST', path: `${path}/items/${item}/answer`, body: { text: edit.text, itemId: item, ...(edit.askId ? { askId: edit.askId } : {}) } }
+        default: return null
+    }
+}

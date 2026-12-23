@@ -1588,6 +1588,39 @@ export interface Notice {
     releaseTo?: string[]
     /** Per target session: pushed, waiting, read. A closed session's record goes with it. */
     sessions: Record<string, NoticeSessionRecord>
+    /** Which Macs it is for (decision 0034): every one listed, this one, or these by id. Absent: made before that. */
+    macs?: NoticeMacs
+    /** Somebody chose `macs`; otherwise it follows the target when that is changed. */
+    macsChosen?: true
+    /** On a copy: the Mac it was made on has it no more, or not for this Mac. Kept unseen: sent again, it knows whom it reached. */
+    droppedAt?: number
+    /** Sessions the line went into whose record is not here any more, or that another Mac typed it into. */
+    reached?: string[]
+    /** Made on another Mac, which holds the original and is asked for every change. */
+    origin?: { id: string; name: string }
+    /** On a copy: ended on this Mac alone, when the Mac it was made on cannot be asked. */
+    stoppedHere?: number
+    /** On the original, by Mac id: which version that Mac took, and its sessions as it last said. */
+    delivered?: Record<string, NoticeDelivered>
+}
+
+export type NoticeMacs = 'all' | 'this' | string[]
+
+export interface NoticeDelivered {
+    name: string
+    /** The notice's `updatedAt` that Mac has. */
+    version: number
+    rows: NoticeSessionView[]
+}
+
+/** Another Mac a notice goes to, as its list shows it. */
+export interface NoticeMacView {
+    name: string
+    /**
+     * sent: it has the notice · waiting: it gets it when it answers · older: its app
+     * cannot take one, this Mac types there · api_off_*: nothing goes there while that Control API is off.
+     */
+    state: 'sent' | 'waiting' | 'older' | 'api_off_here' | 'api_off_there'
 }
 
 /** What a notice's list shows for one session. */
@@ -1603,8 +1636,11 @@ export interface NoticeSessionView {
     sentAt?: number
     readAt?: number
     /** pending: why; skipped: why it is not typed there (a shell) */
-    reason?: NoticeWaitReason | 'shell'
+    /** shell: never typed into · other_mac: the Mac it runs on types it · not_shown_there: that Mac does not list it. */
+    reason?: NoticeWaitReason | 'shell' | 'other_mac' | 'not_shown_there'
     release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+    /** The other Mac it runs on, which typed it there. */
+    mac?: string
 }
 
 /** The terminal daemon now running: `version` is the app that started it, null when that app was too old to note it. */
@@ -1632,6 +1668,9 @@ export interface NoticeView {
     releasedAt: number | null
     releaseText: string | null
     sessions: NoticeSessionView[]
+    /** The Mac it was made on, when that is another one. */
+    from: string | null
+    macs: NoticeMacView[]
 }
 
 /** What a Notices tab edit answers: done, or the same message the Control API would refuse with. */
@@ -1641,6 +1680,7 @@ export type NoticeCallResult = { ok: true } | { ok: false; message: string }
 export interface NoticeDraft {
     text: string
     target: NoticeTarget
+    macs?: NoticeMacs
     until: string | null
 }
 

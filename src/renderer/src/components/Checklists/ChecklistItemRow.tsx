@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { UserPlus, X } from 'lucide-react'
 import type { ChecklistItem } from '../../../../shared/types'
 import { itemState } from '../../../../shared/bots'
+import type { ChecklistOps } from '../../utils/checklistOps'
 import { ItemWorkChips } from './ItemWorkChips'
 import { ItemAskBox } from './ItemAskBox'
 import { ItemAssignForm } from './ItemAssignForm'
@@ -10,6 +11,18 @@ import { AnswerDelivery } from './AnswerDelivery'
 interface ChecklistItemRowProps {
     checklistId: string
     item: ChecklistItem
+    ops: ChecklistOps
+    /** It cannot be changed from here now (another Mac's, not reached). */
+    readOnly?: boolean
+    /** A change of it is on its way to its Mac. */
+    busy?: boolean
+    /** Its words are all here, as they are kept. */
+    whole?: boolean
+    /** It is on this Mac's own checklist: an answer that was not delivered is sent again from here. */
+    here: boolean
+    /** The sessions it can be given to, when not every open one (another Mac's own). */
+    assignable?: Map<string, string>
+    assigneeName?: string | null
     /** Open sessions by id: the assignee chip's name, the Assign… session list. */
     sessionNames: Map<string, string>
     onShowSession?: (sessionId: string) => void
@@ -20,7 +33,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -28,6 +41,14 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
     const [doneMeansOpen, setDoneMeansOpen] = useState(false)
     const [draft, setDraft] = useState(item.text)
     const inputRef = useRef<HTMLInputElement>(null)
+    // the item as it was when the edit began
+    const seenRef = useRef<{ text: string; rev: string | undefined }>({ text: item.text, rev: undefined })
+    const assignSeenRef = useRef<string | undefined>(undefined)
+    const locked = readOnly || busy
+    const openAssign = (open: boolean): void => {
+        if (open) assignSeenRef.current = ops.itemSeen(item.id)
+        setAssigning(open)
+    }
     // Esc ends the edit by blurring the input; the blur must not save what Esc discarded.
     const discardRef = useRef(false)
 
@@ -42,7 +63,7 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
             return
         }
         const text = draft.replace(/\s+/g, ' ').trim()
-        if (text && text !== item.text) void window.api.updateChecklistItem(checklistId, item.id, { text })
+        if (text && text !== seenRef.current.text) void ops.updateItem(item.id, { text }, seenRef.current.rev)
     }
 
     const keys = (e: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -61,7 +82,7 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
             data-item-status={state}
             onContextMenu={(e) => {
                 e.preventDefault()
-                setAssigning(true)
+                if (!locked) openAssign(true)
             }}
             className="group px-3 py-1 hover:bg-white/5"
         >
@@ -70,8 +91,9 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                     type="checkbox"
                     data-testid="checklist-item-check"
                     checked={done}
-                    onChange={() => void window.api.updateChecklistItem(checklistId, item.id, { done: !done })}
-                    className="mt-1 shrink-0 accent-emerald-500 cursor-pointer"
+                    disabled={locked}
+                    onChange={() => void ops.updateItem(item.id, { done: !done })}
+                    className="mt-1 shrink-0 accent-emerald-500 cursor-pointer disabled:cursor-default disabled:opacity-50"
                     aria-label={done ? `Uncheck "${item.text}"` : `Check "${item.text}"`}
                 />
                 {editing ? (
@@ -89,6 +111,8 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                     <span
                         data-testid="checklist-item-text"
                         onDoubleClick={() => {
+                            if (locked || !whole) return
+                            seenRef.current = { text: item.text, rev: ops.itemSeen(item.id) }
                             setDraft(item.text)
                             setEditing(true)
                         }}
@@ -98,9 +122,9 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                         {item.text}
                     </span>
                 )}
-                <button
+                {!locked && <><button
                     data-testid="checklist-item-assign-open"
-                    onClick={() => setAssigning((open) => !open)}
+                    onClick={() => openAssign(!assigning)}
                     className="shrink-0 mt-1 text-gray-500 hover:text-sky-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                     title="Assign… (or right-click the item)"
                     aria-label={`Assign "${item.text}"`}
@@ -109,13 +133,13 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                 </button>
                 <button
                     data-testid="checklist-item-remove"
-                    onClick={() => void window.api.removeChecklistItem(checklistId, item.id)}
+                    onClick={() => void ops.removeItem(item.id)}
                     className="shrink-0 mt-1 text-gray-500 hover:text-red-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                     title="Delete item"
                     aria-label={`Delete "${item.text}"`}
                 >
                     <X size={12} />
-                </button>
+                </button></>}
             </div>
             <div className="pl-5">
                 <ItemWorkChips
@@ -124,6 +148,7 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                     doneMeansOpen={doneMeansOpen}
                     onToggleDoneMeans={() => setDoneMeansOpen((open) => !open)}
                     onShowSession={onShowSession}
+                    assigneeName={assigneeName}
                 />
                 {doneMeansOpen && item.doneMeans && (
                     <p data-testid="checklist-item-done-means" className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-gray-400">{item.doneMeans}</p>
@@ -133,12 +158,13 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                         Answered: {item.answer.text}
                     </p>
                 )}
-                <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />
-                {state === 'needs_you' && item.ask && (
-                    <ItemAskBox checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
+                {here && <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />}
+                {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
+                {state === 'needs_you' && item.ask && !readOnly && (
+                    <ItemAskBox reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                 )}
                 {assigning && (
-                    <ItemAssignForm checklistId={checklistId} itemId={item.id} current={item.assignee} sessionNames={sessionNames} onDone={() => setAssigning(false)} />
+                    <ItemAssignForm onAssign={(assignee) => ops.assign(item.id, assignee, assignSeenRef.current)} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
                 )}
             </div>
         </li>

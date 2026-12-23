@@ -13,6 +13,8 @@ export interface OwnerRequest {
     body?: unknown
     /** The item's `rev` as the person saw it; leave it out when no earlier view is being edited (a new item). */
     rev?: string
+    /** Who asked, when it was someone other than the person at this Mac's window. */
+    client?: string
 }
 
 export type OwnerCallResult =
@@ -25,6 +27,8 @@ export type OwnerCallResult =
            */
           why: 'refused' | 'changed' | 'unreachable' | 'unknown'
           code?: string
+          /** The owner's own HTTP status, when it answered. */
+          status?: number
           message: string
       }
 
@@ -34,7 +38,7 @@ export interface OwnerCallsDeps {
     nameOf(macId: string): string | undefined
     /** This Mac's Control API is on. Off, no other Mac is reached (decision 0005). */
     apiOn(): boolean
-    call(host: HostSessionsHost, request: { method: string; path: string; body?: Buffer }): Promise<{ status: number; body: Buffer }>
+    call(host: HostSessionsHost, request: { method: string; path: string; body?: Buffer; client?: string }): Promise<{ status: number; body: Buffer }>
     /** Reads that Mac again, so its row here is the owner's own. */
     readAgain(hostId: string): Promise<unknown>
 }
@@ -78,6 +82,7 @@ export class OwnerCalls {
             answer = await this.deps.call(host, {
                 method: request.method,
                 path: request.rev === undefined ? request.path : `${request.path}${request.path.includes('?') ? '&' : '?'}rev=${encodeURIComponent(request.rev)}`,
+                ...(request.client ? { client: request.client } : {}),
                 ...(request.body === undefined ? {} : { body: Buffer.from(JSON.stringify(request.body)) })
             })
         } catch (error) {
@@ -90,8 +95,26 @@ export class OwnerCalls {
         if (answer.status >= 200 && answer.status < 300) return { ok: true, body: parsed(answer.body) }
         const { code, message } = remoteAnswerError(answer.body, answer.status)
         if (!isRefusal(answer.status, code)) return unknown(name)
-        if (code !== ITEM_CHANGED_CODE) return { ok: false, why: 'refused', code, message: `${name}: ${message}` }
-        return { ok: false, why: 'changed', code, message: `It was changed on ${name} meanwhile. What it says now is shown — look, then try again.` }
+        if (code !== ITEM_CHANGED_CODE) return { ok: false, why: 'refused', code, status: answer.status, message: `${name}: ${message}` }
+        return { ok: false, why: 'changed', code, status: answer.status, message: `It was changed on ${name} meanwhile. What it says now is shown — look, then try again.` }
+    }
+
+    /** Reads something of that Mac's, whole. Nothing is changed by it, so a lost answer is just that. */
+    async read(macId: string, path: string): Promise<OwnerCallResult> {
+        const name = this.deps.nameOf(macId) ?? 'That Mac'
+        const failed = (why: 'unreachable' | 'refused', message: string, code?: string, status?: number): OwnerCallResult => ({ ok: false, why, message, ...(code ? { code, status } : {}) })
+        if (!this.deps.apiOn()) return failed('unreachable', 'This Mac\'s Control API is off (Settings › Agents), so other Macs are not reached.')
+        const target = this.deps.hostOf(macId)
+        if (!target) return failed('unreachable', `${name} is not in Settings › Remote hosts here, so only this copy is shown.`)
+        if (!target.reachable) return failed('unreachable', `${name} can't be reached.`)
+        try {
+            const answer = await this.deps.call(target.host, { method: 'GET', path })
+            if (answer.status === 200) return { ok: true, body: parsed(answer.body) }
+            const { code, message } = remoteAnswerError(answer.body, answer.status)
+            return failed('refused', `${name}: ${message}`, code, answer.status)
+        } catch (error) {
+            return failed('unreachable', `${name} did not answer. ${error instanceof Error ? error.message : ''}`.trim())
+        }
     }
 
     private async readAgain(host: HostSessionsHost): Promise<void> {

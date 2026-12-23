@@ -1,58 +1,17 @@
 import { test, expect } from '@playwright/test'
-import { EventEmitter } from 'events'
 import fs from 'fs'
 import path from 'path'
-import { DEFAULT_CONTROL_API } from '../../src/shared/types'
-import { ChecklistStore } from '../../src/main/ChecklistStore'
-import { ControlApiServer } from '../../src/main/ControlApiServer'
-import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
-import { CronService } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 import { OwnerCalls, type OwnerCallsDeps } from '../../src/main/OwnerCalls'
 import { RemoteApiError, RemoteControlApi } from '../../src/main/RemoteControlApi'
 import { checklistItemRev, checklistRev, cronRev } from '../../src/main/sharedWorkRows'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+import { owner, type Owner } from './fixtures/owner-mac'
 
 /**
  * T881 — decision 0034: an edit of another Mac's job or checklist is asked of the Mac that owns it, once. The owner is a
  * real ControlApiServer over real stores, reached through RemoteControlApi and the fake ssh (no Electron).
  */
-
-interface Owner {
-    crons: CronStore
-    checklists: ChecklistStore
-    runs: string[]
-    stop: () => Promise<void>
-}
-
-function memory(data: Record<string, unknown> = {}): { get: (key: string) => unknown; set: (key: string, value: unknown) => void } {
-    return { get: (key) => structuredClone(data[key]), set: (key, value) => void (data[key] = structuredClone(value)) }
-}
-
-async function owner(box: Sandbox): Promise<Owner> {
-    const store = memory()
-    const checklists = new ChecklistStore(store)
-    const crons = new CronStore(store)
-    const runs: string[] = []
-    const cronService = new CronService({
-        store: crons,
-        openSession: async (input: { name?: string }) => {
-            runs.push(input.name ?? '')
-            return { sessionId: 'opened-1', terminalStarted: true, promptSent: true }
-        },
-        loops: () => ({ projects: [], sessions: [] }), typeIntoLoop: async () => 'submitted', apiOn: () => true, hasTerminal: () => false,
-        attachedPty: () => 'pty', loopRefusal: async () => null, ensureMainWindow: async () => undefined, notify: () => undefined, focusSession: () => true
-    } as never)
-    const quiet = new Proxy({}, { get: () => () => false })
-    const service = new ControlApiService({
-        store, terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }), mirror: quiet, broadcast: () => undefined,
-        hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists, remoteHosts: () => []
-    } as unknown as ControlApiDeps)
-    const server = new ControlApiServer({ service, crons: cronService, store, appVersion: 't881', homeDir: path.join(box.home, '.climanager') })
-    const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
-    expect(state.running, state.error).toBe(true)
-    return { crons, checklists, runs, stop: () => server.stop() }
-}
 
 const HOST = { target: 'mini', hostId: 'h-mini', name: 'Mini' }
 

@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import clsx from 'clsx'
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
-import { formatNoticeTime, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
+import { formatNoticeTime, noticeMacLabel, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
 
 const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     read: 'text-emerald-300',
@@ -12,6 +12,8 @@ const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     skipped: 'text-gray-500'
 }
 
+const placeOf = (row: NoticeSessionView): string => (row.mac ? `${row.mac} · ${row.workspaceName}` : row.workspaceName)
+
 /** A longer list starts folded: the header already counts who got it and who read it. */
 const OPEN_SESSIONS_MAX = 5
 
@@ -19,11 +21,12 @@ interface NoticeCardProps {
     notice: NoticeView
     onShowSession: (sessionId: string) => void
     onRelease: (sessionIds: string[], text: string) => Promise<string | null>
+    onStopHere: () => Promise<string | null>
     onRemove: () => Promise<string | null>
 }
 
 /** One notice: what it says, how long, and every target session's state — and its Release and Delete. */
-export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: NoticeCardProps): React.ReactElement {
+export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRemove }: NoticeCardProps): React.ReactElement {
     const [releasing, setReleasing] = useState(false)
     const [releaseTo, setReleaseTo] = useState<Set<string>>(new Set())
     const [releaseText, setReleaseText] = useState('')
@@ -72,8 +75,13 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                     </div>
                     <p data-notice-body className="mt-1.5 text-sm text-gray-100 whitespace-pre-wrap break-words">{notice.text}</p>
                     <p className="mt-1 text-[10px] text-gray-500">
-                        Posted {formatNoticeTime(notice.createdAt)} {notice.createdByName ? `by ${notice.createdByName}` : notice.client === 'app' ? 'here' : `through ${notice.client}`}
+                        Posted {formatNoticeTime(notice.createdAt)} {notice.from ? `on ${notice.from}` : notice.createdByName ? `by ${notice.createdByName}` : notice.client === 'app' ? 'here' : `through ${notice.client}`}
                     </p>
+                    {notice.macs.length > 0 && (
+                        <p data-notice-mac-states className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-gray-400">
+                            {notice.macs.map((mac) => <span key={mac.name} data-notice-mac-state={mac.state}>{noticeMacLabel(mac)}</span>)}
+                        </p>
+                    )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                     {active && (
@@ -104,7 +112,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
             {active && releasing && (
                 <div data-notice-release className="mx-3 mt-2 rounded border border-white/10 bg-black/20 p-2 space-y-2">
                     <p className="text-xs text-gray-300">
-                        Releasing ends it now. Pick the sessions that should be told — none is fine; then nothing is typed anywhere.
+                        Releasing ends it now{notice.from ? ` on every Mac — ${notice.from}, where it was made, is asked to` : ''}. Pick the sessions that should be told — none is fine; then nothing is typed anywhere.
                     </p>
                     <div className="max-h-40 overflow-y-auto">
                         {targets.length === 0 && <p className="text-xs text-gray-500">No agent session to tell.</p>}
@@ -112,7 +120,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                             <label key={row.sessionId} data-notice-release-choice={row.sessionId} className="flex items-center gap-2 px-1 py-0.5 text-xs text-gray-200 cursor-pointer hover:bg-white/5">
                                 <input type="checkbox" checked={releaseTo.has(row.sessionId)} onChange={() => toggle(row.sessionId)} />
                                 <span className="truncate">{row.name}</span>
-                                <span className="ml-auto text-[10px] text-gray-500 truncate">{row.workspaceName}</span>
+                                <span className="ml-auto text-[10px] text-gray-500 truncate">{placeOf(row)}</span>
                             </label>
                         ))}
                     </div>
@@ -124,6 +132,17 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                         className="w-full rounded bg-black/30 border border-white/10 px-2 py-1 text-xs text-gray-100 placeholder:text-gray-500 outline-none focus:border-blue-400/60"
                     />
                     <div className="flex justify-end gap-2">
+                        {notice.from && (
+                            <button
+                                type="button"
+                                data-notice-stop-here
+                                onClick={() => void onStopHere().then(setError)}
+                                title={`No session of this Mac gets it any more. The other Macs keep it — for when ${notice.from} can't be reached.`}
+                                className="mr-auto h-7 px-3 rounded text-xs border border-white/10 text-gray-300 hover:bg-white/10"
+                            >
+                                Stop on this Mac only
+                            </button>
+                        )}
                         <button type="button" onClick={() => setReleasing(false)} className="h-7 px-3 rounded text-xs text-gray-300 hover:bg-white/10">Cancel</button>
                         <button type="button" data-notice-release-confirm onClick={() => void release()} className="h-7 px-3 rounded text-xs bg-blue-500/80 text-white hover:bg-blue-500">
                             {releaseTo.size > 0 ? `Release and tell ${releaseTo.size}` : 'Release'}
@@ -161,7 +180,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                                     {row.name}
                                 </button>
                             </td>
-                            <td className="px-2 py-1.5 text-gray-500 truncate" title={row.workspaceName}>{row.workspaceName}</td>
+                            <td data-notice-session-mac={row.mac} className="px-2 py-1.5 text-gray-500 truncate" title={placeOf(row)}>{placeOf(row)}</td>
                             <td data-notice-session-state className={clsx('px-2 py-1.5', STATE_COLOURS[row.state])}>
                                 {sessionStateLabel(row, active)}
                                 {row.release && <span className="block text-[10px] text-gray-400">{releaseStateLabel(row.release)}</span>}

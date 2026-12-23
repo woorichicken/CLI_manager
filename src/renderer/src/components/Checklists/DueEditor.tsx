@@ -22,13 +22,17 @@ interface DueEditorProps {
     /** Every item is checked: the deadline no longer matters, so it is shown grey. */
     complete: boolean
     onSave: (due: string | null) => void
+    /** An edit begins. */
+    onStart?: () => void
+    /** It cannot be begun yet. */
+    disabled?: boolean
 }
 
 /**
  * The checklist's deadline: a chip ("Tue", "2d overdue") that turns into a date field on
  * click, or "Set due" when there is none. An empty field clears it.
  */
-export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
+export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled = false }: DueEditorProps) {
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState(due ?? '')
     const inputRef = useRef<HTMLInputElement>(null)
@@ -38,6 +42,8 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
     // The delayed save compares with the deadline main sent last, not the one this render saw.
     const savedRef = useRef(due ?? '')
     savedRef.current = due ?? ''
+    // sent and not back yet (another Mac takes a second): the blur after a picked day must not send it twice
+    const sentRef = useRef<string | null>(null)
 
     useEffect(() => () => {
         if (timerRef.current) clearTimeout(timerRef.current)
@@ -55,7 +61,9 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
     }, [editing])
 
     const save = (value: string): void => {
-        if (value !== savedRef.current) onSave(value || null)
+        if (value === (sentRef.current ?? savedRef.current)) return
+        sentRef.current = value
+        onSave(value || null)
     }
 
     const change = (value: string): void => {
@@ -87,6 +95,8 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
 
     const start = (): void => {
         setDraft(due ?? '')
+        sentRef.current = null
+        onStart?.()
         setEditing(true)
     }
 
@@ -107,7 +117,7 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
 
     if (!due) {
         return (
-            <button data-testid="checklist-set-due" onClick={start} className="flex items-center gap-1 text-gray-500 hover:text-gray-300" title="Set a deadline">
+            <button data-testid="checklist-set-due" disabled={disabled} onClick={start} className="flex items-center gap-1 text-gray-500 hover:text-gray-300" title="Set a deadline">
                 <CalendarDays size={11} />
                 Set due
             </button>
@@ -119,6 +129,7 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
         <button
             data-testid="checklist-due"
             data-due-tone={described.tone}
+            disabled={disabled}
             onClick={start}
             className={`px-1.5 rounded border text-[10px] leading-4 tabular-nums ${complete ? 'text-gray-500 border-white/10' : DUE_TONE_CLASSES[described.tone]}`}
             title={`Due ${due} — click to change`}

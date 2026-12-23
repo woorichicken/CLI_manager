@@ -18,10 +18,12 @@ interface ItemWorkChipsProps {
     doneMeansOpen: boolean
     onToggleDoneMeans: () => void
     onShowSession?: (sessionId: string) => void
+    /** The name another Mac gives its session, which is not open here. */
+    assigneeName?: string | null
 }
 
 /** The work line under an item: who does it, its state, and the "Done means" toggle. Nothing for a plain item. */
-export function ItemWorkChips({ item, sessionNames, doneMeansOpen, onToggleDoneMeans, onShowSession }: ItemWorkChipsProps) {
+export function ItemWorkChips({ item, sessionNames, doneMeansOpen, onToggleDoneMeans, onShowSession, assigneeName }: ItemWorkChipsProps) {
     const state = itemState(item)
     const pill = STATE_PILLS[state]
     const assignee = item.assignee
@@ -45,10 +47,10 @@ export function ItemWorkChips({ item, sessionNames, doneMeansOpen, onToggleDoneM
                     disabled={sessionName === undefined || !onShowSession}
                     onClick={() => onShowSession?.(assignee.id)}
                     className={clsx(chip, 'bg-white/10 text-gray-300 enabled:hover:bg-white/15 enabled:hover:text-gray-100')}
-                    title={sessionName === undefined ? 'The session was closed' : `Go to ${sessionName}`}
+                    title={sessionName === undefined ? assigneeName ? 'A session of the Mac this checklist is on' : 'The session was closed' : `Go to ${sessionName}`}
                 >
                     <TerminalSquare size={10} className="shrink-0" />
-                    <span className="truncate">{sessionName ?? 'closed'}</span>
+                    <span className="truncate">{sessionName ?? assigneeName ?? 'closed'}</span>
                 </button>
             )}
             {pill && (

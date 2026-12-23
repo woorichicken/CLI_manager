@@ -50,6 +50,21 @@ declare global {
             onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../shared/remoteSession').RemoteConversation | null }) => void) => () => void
             getRemoteSessionStates: () => Promise<Record<string, import('../shared/remoteSession').RemoteConnectionInfo>>
             remoteRetryNow: (sessionId: string) => Promise<boolean>
+/** Other Macs' jobs, checklists, loops or requests as last received, and how each Mac stands (decision 0034). */
+            getSharedWork: <K extends import('../shared/sharedWork').SharedKind>(kind: K) => Promise<import('../shared/sharedCrons').SharedWorkState<K>>
+            onSharedWork: (callback: () => void) => () => void
+            actOnOwnerLoop: (macId: string, loopId: string, action: import('../shared/sharedLoops').OwnerLoopAction, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
+            createOwnerLoop: (macId: string, loop: import('../shared/sharedLoops').NewLoop) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
+            /** A checklist of another Mac, whole: a copy's texts are cut. */
+            getOwnerChecklist: (macId: string, id: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedChecklists').WholeChecklist>>
+            editOwnerChecklist: (macId: string, id: string, edit: import('../shared/sharedChecklists').ChecklistEdit, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedChecklists').ChecklistSaved | null>>
+            getOwnerCron: (macId: string, cronId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
+            actOnOwnerCron: (macId: string, cronId: string, action: import('../shared/sharedCrons').OwnerCronAction, rev: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
+            /** `cronId` null: a new job on that Mac. */
+            saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
+            getOwnerCronChoices: (macId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronChoices>>
+            /** Opens a run's session there and waits for it here; the answer is the session to show. */
+            openOwnerCronRun: (macId: string, cronId: string, runId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<string>>
             getHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
             retryHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
             onHostCatalog: (callback: (state: import('../shared/hostCatalog').HostCatalogState) => void) => () => void
@@ -335,20 +350,27 @@ declare global {
             setSessionTabs: (state: import('../shared/sessionTabs').SessionTabsState) => Promise<void>
             /** The ids in the order the sidebar draws sessions (sessionsInSidebarOrder) — the phone's list starts from it. */
             reportSidebarSessionOrder: (sessionIds: string[]) => void
-            getInbox: () => Promise<InboxRequest[]>
-            onInbox: (callback: (requests: InboxRequest[]) => void) => () => void
+            /** Every Mac's requests, newest first. */
+            getInbox: () => Promise<import('../shared/sharedInbox').InboxRow[]>
+            /** Waits for a session of another Mac to show here; the answer is its id. */
+            openInboxElsewhere: (macId: string, sessionId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<string>>
+            onInbox: (callback: (requests: import('../shared/sharedInbox').InboxRow[]) => void) => () => void
             markInboxRead: (id: string) => Promise<void>
             markInboxAllRead: () => Promise<void>
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
             clearInboxRead: () => Promise<number>
             /** Session notices (decision 0025) with every target session's state. */
             getNotices: () => Promise<NoticeView[]>
+            /** The other Macs a notice can go to (decision 0034). */
+            getNoticeMacs: () => Promise<Array<{ id: string; name: string }>>
             /** A notice changed (or a session's state in one): read getNotices again. */
             onNoticesChanged: (callback: () => void) => () => void
             createNotice: (draft: NoticeDraft) => Promise<NoticeCallResult>
             updateNotice: (id: string, draft: Partial<NoticeDraft>) => Promise<NoticeCallResult>
             /** Ends it now; `sessionIds` get the release line (`text`, or the notice's own text). */
             releaseNotice: (id: string, sessionIds: string[], text?: string) => Promise<NoticeCallResult>
+            /** Ends a notice made on another Mac on this one alone. */
+            stopNoticeHere: (id: string) => Promise<NoticeCallResult>
             removeNotice: (id: string) => Promise<NoticeCallResult>
             getChecklists: () => Promise<Checklist[]>
             onChecklists: (callback: (checklists: Checklist[]) => void) => () => void
