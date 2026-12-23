@@ -461,6 +461,8 @@ export interface SendInputInput {
     requireForeground?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    /** Internal (answers): no text and no Enter into a question that came up after the first look. */
+    refuseNewQuestion?: true
     checkCronTarget?: () => void
     /** Internal (first message or input with a wait): the control generation on receipt. */
     generation?: number
@@ -1677,6 +1679,12 @@ export class ControlApiService {
             if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
             if (input.requireForeground) await checkBot()
         }
+        const refuseNewQuestion = async (text: string): Promise<void> => {
+            if (!input.refuseNewQuestion) return
+            await this.deps.mirror.flush(sessionId)
+            // words of the text itself, seen in the input box, are no question
+            if (asks(sessionId) && !(written && this.promptBox(sessionId, agent)?.typed.includes(text.slice(0, SUBMIT_HEAD_CHARS)))) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
+        }
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1694,6 +1702,7 @@ export class ControlApiService {
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
                     await refreshBeforeWrite()
+                    await refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
                     write(this.encodeText(sessionId, text, !!input.checkCronTarget))
@@ -1702,6 +1711,7 @@ export class ControlApiService {
                 const pressEnter = async (): Promise<void> => {
                     if (text.length === 0) await refreshBeforeWrite()
                     else if (input.requireForeground) await checkBot()
+                    await refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     write('\r')
@@ -2376,17 +2386,14 @@ export class ControlApiService {
         const itemId = this.requireItem(target, itemRef)
         const index = target.items.findIndex((i) => i.id === itemId)
         const item = target.items[index]
-        if (!item?.answer) return { wake: null, done: Promise.resolve(null) }
-        const pending: ChecklistAnswerWake = answerGoesTo(item)
-            ? { status: 'pending', at: Date.now() }
-            : { status: 'failed', note: 'Nobody to send it to: assign the item first.', resend: true, at: Date.now() }
-        this.deps.checklists.noteAnswerWake(target.id, itemId, pending, { id: item.answer.id, at: item.answer.at })
-        if (pending.status === 'failed') return { wake: this.describeWake(pending), done: Promise.resolve(this.describeWake(pending)) }
+        if (!item?.answer?.wake) return { wake: null, done: Promise.resolve(null) }
+        const wake = this.describeWake(item.answer.wake)
+        if (wake.status !== 'pending') return { wake, done: Promise.resolve(wake) }
         const done = this.finishWakeAfterAnswer(target.id, itemId, item, index + 1, client, caller).catch((error) => {
             console.warn('[bots] wake after answer:', error)
             return null
         })
-        return { wake: this.describeWake(pending), done }
+        return { wake, done }
     }
 
     /** startWakeAfterAnswer, waited for (tests and callers that want the outcome). */
@@ -2426,7 +2433,7 @@ export class ControlApiService {
         let wake: ChecklistAnswerWake
         try {
             if (assignee.kind === 'bot') {
-                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
+                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted, refuseNewQuestion: true })
                 wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
                 if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
             } else {
@@ -2434,7 +2441,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, refuseNewQuestion: true })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }

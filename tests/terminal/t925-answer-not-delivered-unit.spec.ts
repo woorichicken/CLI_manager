@@ -2,16 +2,18 @@ import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'node:events'
 import { ChecklistStore, CHECKLISTS_KEY } from '../../src/main/ChecklistStore'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { TerminalMirror } from '../../src/main/TerminalMirror'
 import type { Checklist } from '../../src/shared/types'
 
 /**
  * T925 — an answer whose session did not get it says so (`wake.resend`: nothing was typed), and the same answer sent
  * again goes once. One that arrived, is on its way, or may have arrived is refused.
+ * An answer is saved together with «on its way», and no Enter goes into a question that came up while it was typed.
  */
 const WORKER = 's-worker'
 const OTHER = 's-other'
 
-function setup(assignee: string | null = `session:${WORKER}`, asker: string | undefined = WORKER) {
+function setup(assignee: string | null = `session:${WORKER}`, asker: string | undefined = WORKER, title = 'Pick') {
     const data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'W', path: '/tmp/w', sessions: [{ id: WORKER, name: 'Worker' }, { id: OTHER, name: 'Other' }] }] }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
     const quiet = new Proxy({}, { get: () => () => false })
@@ -26,7 +28,7 @@ function setup(assignee: string | null = `session:${WORKER}`, asker: string | un
         typed.push(`${sessionId} ${input.text}`)
         return submitted
     }
-    api.createChecklist({ title: 'Trip', items: [{ text: 'Pick', ...(assignee ? { assignee } : {}) }], client: 't925' })
+    api.createChecklist({ title: 'Trip', items: [{ text: title, ...(assignee ? { assignee } : {}) }], client: 't925' })
     api.updateChecklistItem('Trip', 1, { ask: { text: 'Colour?' } }, asker)
     const answer = (text = 'blue', askId?: string, anyway?: true) => {
         api.answerChecklistItem('Trip', 1, text, 'app', { askId, anyway })
@@ -145,4 +147,112 @@ test('T925 an answer still on its way when the app quit is not confirmed after t
     const settled = JSON.stringify(it.data[CHECKLISTS_KEY])
     new ChecklistStore(store).settleInterruptedAnswers()
     expect(JSON.stringify(it.data[CHECKLISTS_KEY])).toBe(settled)
+})
+
+test('T925 the answer and «on its way» are one save: an app that quits right after it does not show an answer as arrived', async () => {
+    const quitAfterAnswering = (it: ReturnType<typeof setup>, anyway?: true) => {
+        const saves: string[] = []
+        const store = it.api['deps'].store as unknown as { set: (key: string, value: unknown) => void }
+        const { set } = store
+        store.set = (key, value) => {
+            set(key, value)
+            if (key === CHECKLISTS_KEY) saves.push(JSON.stringify(value))
+        }
+        it.api.answerChecklistItem('Trip', 1, 'blue', 'app', { anyway })
+        store.set = set
+        expect(saves).toHaveLength(1)
+        it.data[CHECKLISTS_KEY] = JSON.parse(saves[0])
+        new ChecklistStore({ get: (key: string) => it.data[key], set } as never).settleInterruptedAnswers()
+    }
+    const it = setup()
+    const unconfirmed = { status: 'failed', note: 'CLI Manager quit while sending it.' }
+    quitAfterAnswering(it)
+    expect(it.item()).toMatchObject({ status: 'working', answer: { text: 'blue', wake: unconfirmed } })
+    quitAfterAnswering(it, true)
+    expect(it.item().answer!.wake, 'sent anyway, and quit again').toMatchObject(unconfirmed)
+    expect(it.typed).toEqual([])
+    expect(await it.answer('blue', undefined, true)).toMatchObject({ status: 'typed' })
+    expect(it.typed).toHaveLength(1)
+
+    const nobody = setup(null, '')
+    quitAfterAnswering(nobody)
+    expect(nobody.item().answer!.wake).toMatchObject({ status: 'failed', resend: true, note: expect.stringContaining('Nobody to send it to') })
+})
+
+const RULE = '─'.repeat(98)
+const inputBox = (words = '') => ['⏺ Ready', '', RULE, `❯ ${words}`, RULE, '  ⏵⏵ accept edits on']
+const MENU = ['⏺ Bash(rm -rf build)', '', RULE, ' Bash command', '   rm -rf build', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend']
+
+/** The typing lane itself over a real screen: what is typed shows in Claude's input box, Enter empties it. */
+async function withScreen(it: ReturnType<typeof setup>) {
+    const events = new EventEmitter()
+    const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
+    events.emit('created', WORKER, 100, 30)
+    const paint = (lines: string[]) => void events.emit('output', WORKER, `\x1b[2J\x1b[H${lines.join('\r\n')}`)
+    paint(inputBox())
+    await mirror.flush(WORKER)
+    const writes: string[] = []
+    const menuAfter = { text: false }
+    Object.assign(it.api['deps'], {
+        mirror, noteApiInput: () => {}, pendingAgent: () => 'claude',
+        terminals: {
+            events, hasTerminal: () => true, hasChildProcess: () => true, attachedPty: () => null,
+            writeInput: (_id: string, data: string) => {
+                writes.push(data)
+                paint(data === '\r' ? inputBox() : menuAfter.text ? MENU : inputBox(data.replace(/\x1b\[20[01]~/g, '')))
+            }
+        }
+    })
+    delete (it.api as unknown as Record<string, unknown>).typeAndSubmit
+    return { mirror, paint, writes, menuAfter }
+}
+
+test('T925 a question that comes up after the words are typed gets no Enter, and the answer is not confirmed', async () => {
+    const it = setup()
+    const screen = await withScreen(it)
+    screen.menuAfter.text = true
+    const wake = await it.answer()
+    expect(screen.writes).toHaveLength(1)
+    expect(screen.writes[0]).toContain('[Item #1 «Pick» answered] blue')
+    expect(wake).toMatchObject({ status: 'failed', note: expect.stringContaining('awaiting_input') })
+    expect(wake).not.toHaveProperty('resend')
+    expect(it.refused()).toBe('not_needs_you')
+})
+
+test('T925 a question that comes up just before the words are typed: nothing goes in, and it may be sent again', async () => {
+    const it = setup()
+    const { mirror, paint, writes } = await withScreen(it)
+    const { showsAwaitingInput } = mirror
+    let looks = 0
+    mirror.showsAwaitingInput = (id, purpose) => {
+        const asks = showsAwaitingInput.call(mirror, id, purpose)
+        if (++looks === 1) paint(MENU)
+        return asks
+    }
+    expect(await it.answer()).toMatchObject({ status: 'failed', resend: true, note: expect.stringContaining('awaiting_input') })
+    expect(writes).toEqual([])
+})
+
+test('T925 an item whose own words read like a question is typed and sent', async () => {
+    const it = setup(undefined, undefined, 'Do you want to run the build?')
+    const { writes } = await withScreen(it)
+    expect(await it.answer()).toMatchObject({ status: 'typed' })
+    expect(writes).toHaveLength(2)
+    expect(writes[1]).toBe('\r')
+})
+
+test('T925 a bot session: the same rule goes with its wake', async () => {
+    const it = setup('bot:ops')
+    const { writes, menuAfter } = await withScreen(it)
+    menuAfter.text = true
+    it.api['botService'] = () => ({
+        wake: async (_bot: string, text: string, _why: string, origin: { client: string }, guard: object) => {
+            await it.api.sendInput(WORKER, { text, submit: true, client: origin.client, refuseDraft: true, ...guard })
+            return { status: 'typed', sessionId: WORKER, promptSent: true }
+        }
+    }) as never
+    const wake = await it.answer()
+    expect(wake).toMatchObject({ status: 'failed', note: expect.stringContaining('awaiting_input') })
+    expect(wake).not.toHaveProperty('resend')
+    expect(writes).toHaveLength(1)
 })

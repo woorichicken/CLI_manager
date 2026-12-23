@@ -5310,8 +5310,8 @@ app.whenReady().then(async () => {
             controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
         )
     })
-    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown) => {
-        const expect = { itemId: String(itemId), anyway: true as const, ...(typeof askId === 'string' && askId ? { askId } : {}) }
+    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown, anyway: unknown) => {
+        const expect = { itemId: String(itemId), ...(anyway === true ? { anyway: true as const } : {}), ...(typeof askId === 'string' && askId ? { askId } : {}) }
         const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app', expect))
         // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
         if (answered.ok) {

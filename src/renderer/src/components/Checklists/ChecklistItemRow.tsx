@@ -133,7 +133,7 @@ export function ChecklistItemRow({ checklistId, item, sessionNames, onShowSessio
                         Answered: {item.answer.text}
                     </p>
                 )}
-                <AnswerDelivery item={item} onSendAgain={() => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id)} />
+                <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />
                 {state === 'needs_you' && item.ask && (
                     <ItemAskBox checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                 )}

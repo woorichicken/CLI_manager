@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
-import type { ChecklistAssignee, ChecklistItem } from '../shared/types'
-import { ITEM_STATES, ITEM_WORK_LIMITS, isItemClosed, itemState, parseAssignee, parseItemState, type ItemState, canSendAnswerAgain } from '../shared/bots'
+import type { ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
+import { answerGoesTo, ITEM_STATES, ITEM_WORK_LIMITS, isItemClosed, itemState, parseAssignee, parseItemState, type ItemState, canSendAnswerAgain } from '../shared/bots'
 
 /**
  * The work side of a checklist item — who does it, its state, what done means, what it waits
@@ -158,8 +158,15 @@ export function applyAnswer(item: ChecklistItem, text: string, client: string, n
     if (expectedAskId !== undefined && item.ask?.id !== expectedAskId) {
         return { ok: false, code: 'ask_changed', message: 'The question changed since you read it — read the new one and answer again.' }
     }
-    if (again) return { ok: true }
-    item.answer = { id: randomUUID(), text, at: now, client }
+    // saved with the answer: one the app quit on before it was sent must not look like one that arrived
+    const wake: ChecklistAnswerWake = answerGoesTo(item)
+        ? { status: 'pending', at: now }
+        : { status: 'failed', note: 'Nobody to send it to: assign the item first.', resend: true, at: now }
+    if (again) {
+        item.answer = { ...item.answer!, wake }
+        return { ok: true }
+    }
+    item.answer = { id: randomUUID(), text, at: now, client, wake }
     item.status = 'working'
     item.updatedAt = now
     return { ok: true }

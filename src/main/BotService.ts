@@ -29,6 +29,7 @@ export interface BotSessionInfo {
 export interface BotTypeGuard {
     requireForeground?: boolean
     stillWanted?: () => boolean
+    refuseNewQuestion?: true
 }
 
 export interface BotOpenInput {
