@@ -214,6 +214,22 @@ Any session may append to `## Open` without running a curation skill.
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
 - 트리거: 사람이 폰에서 작업 줄이 길어 못 읽겠다고 할 때.
 
+### 시험 — T149 탭 단축키(분할)가 가끔 실패
+- Discovered: 2026-12-23 fb-round-1223 features2 — `t149-session-tabs.spec.ts:647`, 분할에서 ⌘⇧W 뒤 남아야 할 칸이 아니라 닫혀야 할 칸이 남는다(기대 s-2 · 받음 s-1).
+- Evidence: june 에서 `--repeat-each=15` 두 번, 제품 코드가 서로 안 겹치는 두 브랜치에서 똑같이 2/15. main 만으로는 안 돌려 봤다. 시험 경쟁인지 분할의 활성 칸이 늦게 바뀌는 결함인지 모른다.
+- Why deferred: 이번 두 기능과 무관.
+- Trigger: 분할·탭 단축키를 고칠 때, 또는 CI 가 이 시험으로 빨개질 때.
+- Fix direction: 키를 누르기 직전 시험이 읽은 포커스 칸(`focused`)과 App 의 `activeSplitIndex` 를 같이 찍어 어느 쪽이 늦는지 가른다.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — 「Send to agent…」가 폰에 없음 (Mac 짝: 6b9dff6e)
+- Discovered: 2026-12-23 fb-round-1223 — Mac 세션 메뉴에 받을 세션·글·빠른 답을 골라 보내는 창이 생겼다.
+- Evidence: 폰 줄 메뉴(`phone/SessionRowMenu.tsx`)에는 「Copy for agent」도 「Send to agent…」도 없다.
+- Why deferred: 제보는 Mac 우클릭이었다. 폰은 작은 화면이라 창 모양을 따로 정해야 한다.
+- Trigger: 폰에서 세션을 다른 에이전트에게 넘기고 싶다는 요청.
+- Fix direction: `/api/phone/chat/<id>/mentions` 가 이미 같은 목록을 준다. 정보 줄은 main 이 만들고 가린 뒤 보낸다. 보내기는 폰 Chat 보내기 길, drive 기기만.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 다른 맥의 봇이 폰 Bots 묶음에 없음 (Mac 짝: 결정 0027 「Bots on another Mac」)
 - Discovered: 2026-12-20 #415(폰 봇)를 main 에 합치며 — main 의 remote-bots-1219 가 Mac Bots 구역에 다른 맥 봇 줄(호스트 표지·누르면 그 맥에서 열어 3b 세션 Chat)을 더했다.
 - Evidence: 폰 Bots 묶음(`phone/PhoneBotsGroup.tsx`)은 이 맥 `BotService` 봇만 그린다 — `RemoteBots` 목록을 안 읽고, 3b 세션의 봇 표지(`useRemoteBotOf` 짝)도 폰 목록에 없다.

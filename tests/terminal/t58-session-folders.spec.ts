@@ -2,7 +2,7 @@ import { test, expect, Page, Locator } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, SeedWorkspace, toggleSidebarView, chooseSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, SeedWorkspace, toggleSidebarView, chooseSidebarView, pickProject } from './helpers'
 
 /**
  * T58 — session folders in the sidebar's All sessions view (report 078ee766).
@@ -200,7 +200,7 @@ test.describe('T58 session folders', () => {
 
         await header.click({ button: 'right' })
         await page.getByTestId('folder-menu-new-session').click()
-        await form.locator('[data-related-new-workspace]').selectOption('ws-two')
+        await pickProject(form, 'ws-two')
         await form.locator('[data-related-new-name]').fill('T58 new filed')
         await shot('new-session-dialog-folder')
         await form.locator('[data-related-new-create]').click()

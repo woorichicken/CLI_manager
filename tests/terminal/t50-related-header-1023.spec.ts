@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, termText, openMapAround } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, termText, openMapAround, pickProject } from './helpers'
 import type { SessionRelation, Workspace } from '../../src/shared/types'
 
 /**
@@ -207,8 +207,8 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await dialog(page).locator('[data-related-new]').click()
         const form = page.locator('[data-related-new-form]')
         await expect(form).toBeVisible()
-        await expect(form.locator('[data-related-new-workspace]')).toHaveValue('ws-t50')
-        await form.locator('[data-related-new-workspace]').selectOption('ws-t50-other')
+        await expect(form.locator('[data-related-new-workspace]')).toHaveAttribute('data-related-new-workspace', 'ws-t50')
+        await pickProject(form, 'ws-t50-other')
         await form.locator('[data-related-new-template]').selectOption(TEMPLATE.id)
         await form.locator('[data-related-new-name]').fill('T50 created')
         if (shots) await page.screenshot({ path: path.join(shots, 'related-new-session-1280.png') })
