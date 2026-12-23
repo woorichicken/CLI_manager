@@ -1708,6 +1708,8 @@ export interface ChecklistAnswerWake {
     sessionId?: string
     note?: string
     at: number
+    /** Failed before anything was typed: the same answer may be sent again. */
+    resend?: true
 }
 
 export interface ChecklistItemAsk {
