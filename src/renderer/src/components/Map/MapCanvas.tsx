@@ -15,8 +15,8 @@ export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; op
     aside: { stroke: '#5a5a66', dash: '2 4' }
 }
 const HOT_EDGE = '#93c5fd'
-/** Between two bots: fainter than any line that joins sessions. */
-const BOT_RULE = '#2a2a33'
+/** Between two bots: brighter than the lines that join sessions, so it does not read as one of them. */
+const BOT_RULE = '#505060'
 /** How far a curve leans out of a pill before it bends. */
 const BEND = 44
 /** A line drawn across the layers (a pair set aside) bulges out to the right of both pills. */
