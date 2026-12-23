@@ -1147,6 +1147,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             onSend={sendText}
                             onInterrupt={interrupt}
                             onOpenTerminal={() => onOpenTerminal()}
+                            onShowSession={onSessionLink ? (id) => onSessionLink(`climanager://session/${id}`) : undefined}
                             queuedCount={snapshot?.queued.length ?? 0}
                             onSendQueuedNow={sendQueuedNow}
                             onEmptyChange={setBoxEmpty}

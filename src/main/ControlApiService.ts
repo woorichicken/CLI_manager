@@ -21,11 +21,11 @@ import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { parentsInForest, sessionForestFor, unlistedSessionIds, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
-import { agentOfCommand } from '../shared/gettingStarted'
+import { agentOfCommand, type AgentCli } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
-import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
+import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
@@ -458,6 +458,8 @@ export interface OpenSessionInput {
     aiMark?: boolean
     /** Internal: the person opens it: a folder registered for it is theirs, at the top level, not the API's to clean up. */
     byPerson?: true
+    /** Internal: the session whose chat the person opened it from: drawn under it, but not that session's to close. */
+    openedFrom?: string
     /** Internal: another Mac opened it (decision 0024). */
     fromOtherMac?: TerminalSession['fromOtherMac']
     /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
@@ -479,6 +481,8 @@ export interface OpenSessionResult {
     promptSent: boolean
     /** Not in yet, and it goes in by itself (a startup question is answered first): the caller must not send it again. */
     promptPending?: true
+    /** Typed, but not seen to go in: sending it again could say it twice. */
+    promptTyped?: true
     note?: string
     /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release, a terminal that did not take it or an agent started again (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
@@ -1418,6 +1422,7 @@ export class ControlApiService {
             this.recordOpened(caller, session.id, input.client)
             this.deps.relations.recordOpened(caller, session.id)
         }
+        if (input.openedFrom && this.hasSession(input.openedFrom)) this.deps.relations.recordOpened(input.openedFrom, session.id)
 
         const terminalStarted = await this.waitForPty(session.id, PTY_START_TIMEOUT_MS)
         const result: OpenSessionResult = {
@@ -1455,7 +1460,8 @@ export class ControlApiService {
         }
 
         if (!terminalStarted) {
-            addNote('The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
+            const why = this.deps.terminals.startFailure?.(session.id)
+            addNote(why ? `The session was added but its terminal did not start: ${why}.` : 'The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
             return result
         }
 
@@ -1485,9 +1491,10 @@ export class ControlApiService {
                     if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
-                if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
+                if (submitted && !input.byPerson) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
+                    result.promptTyped = true
                     addNote('The prompt was typed but submission could not be confirmed. Read the screen before pressing Enter again.')
                 }
             }
@@ -1820,7 +1827,7 @@ export class ControlApiService {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
-            const look = () => this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+            const look = () => this.inFront(sessionId, command, expectedAgent)
             let current = await look()
             if (input.requireForeground === 'not-shell') {
                 while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
@@ -2076,9 +2083,15 @@ export class ControlApiService {
         return (await this.deps.terminals.foregroundProgram(sessionId)) === null
     }
 
+    /** On another machine's session this Mac's processes are only the connection (a /bin/sh that keeps ssh up): «cannot tell». */
+    private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
+        if (this.workspaces().some((workspace) => workspace.sessions.some((session) => session.id === sessionId && session.remote))) return null
+        return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+    }
+
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
     private async shellLeft(sessionId: string, command: string | undefined): Promise<boolean> {
-        return typeof ((await this.deps.terminals.foregroundBotProcess(sessionId, command)) ?? '') === 'object'
+        return typeof ((await this.inFront(sessionId, command)) ?? '') === 'object'
     }
 
     /** The agent ended and left its shell. An agent stopped with Ctrl+Z is still the shell's child, and «cannot tell» is not a yes. */
@@ -4150,6 +4163,11 @@ export class ControlApiService {
                 cleanup()
                 resolve(true)
             }
+            const onFailed = (id: string): void => {
+                if (id !== sessionId) return
+                cleanup()
+                resolve(false)
+            }
             const timer = setTimeout(() => {
                 cleanup()
                 resolve(this.deps.terminals.hasTerminal(sessionId))
@@ -4157,8 +4175,10 @@ export class ControlApiService {
             const cleanup = (): void => {
                 clearTimeout(timer)
                 this.deps.terminals.events.off('created', onCreated)
+                this.deps.terminals.events.off('startFailed', onFailed)
             }
             this.deps.terminals.events.on('created', onCreated)
+            this.deps.terminals.events.on('startFailed', onFailed)
         })
     }
 
@@ -4281,18 +4301,20 @@ export interface ApiRemoteHost {
     addedBy: 'api' | 'user'
     /** New sessions there live in its CLI Manager's terminal host (decision 0024), not its tmux */
     runsCliManager: boolean
+    /** What a chat's `&<name> …` starts there; null = the person's main agent */
+    agent: AgentCli | null
 }
 
 function remoteHostInputFrom(body: unknown): RemoteHostInput {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }.')
+        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager?, agent? }.')
     }
     const raw = body as Record<string, unknown>
     const input: RemoteHostInput = {}
     if ('runsCliManager' in raw && typeof raw.runsCliManager !== 'boolean') {
         throw new ControlApiError(400, 'bad_request', 'runsCliManager is true or false.')
     }
-    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount', 'runsCliManager'] as const) {
+    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount', 'runsCliManager', 'agent'] as const) {
         if (key in raw) input[key] = raw[key]
     }
     return input
@@ -4314,7 +4336,8 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         enabled: host.enabled,
         claudeAccount: host.claudeAccount ?? { mode: 'none' },
         addedBy: host.addedBy === 'api' ? 'api' : 'user',
-        runsCliManager: host.runsCliManager === true
+        runsCliManager: host.runsCliManager === true,
+        agent: host.agent ?? null
     }
 }
 

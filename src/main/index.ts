@@ -60,6 +60,9 @@ import { ScrollbackStore } from './ScrollbackStore'
 import { TerminalEventLog } from './TerminalEventLog'
 import { buildFeedbackTerminalContext } from './feedbackTerminalContext'
 import { buildShellPeek } from './shellPeek'
+import { chatMacs, openOnMac } from './chatMacs'
+import { interruptShellProgram, readShellFront, sendShellLine, type ShellLineDeps } from './shellLine'
+import type { ShellLineRequest } from '../shared/shellLine'
 import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
@@ -3198,6 +3201,19 @@ app.whenReady().then(async () => {
     ipcMain.handle('remote-hosts-list', () => remoteHostStore.list())
     const hostResult = (result: ReturnType<RemoteHostStore['add']>) =>
         result.ok ? result : { ok: false as const, error: result.error, message: result.error === 'not_found' ? 'That host is no longer in the list.' : REMOTE_HOST_ERROR_TEXT[result.error] }
+    ipcMain.handle('chat-macs', () => chatMacs(remoteHostStore.list(), onboardingStore.get()?.mainAgent))
+    ipcMain.handle('chat-open-on-mac', (_e, sessionId: unknown, macId: unknown, task: unknown) => {
+        if (typeof sessionId !== 'string' || typeof macId !== 'string' || typeof task !== 'string') return { status: 'rejected', message: 'Nothing to send.' }
+        return openOnMac(sessionId, macId, task, {
+            hosts: () => remoteHostStore.list(),
+            mainAgent: () => onboardingStore.get()?.mainAgent,
+            workspaceOf: (id) => storedWorkspaces().find((workspace) => workspace.sessions?.some((session) => session.id === id))?.id,
+            open: (input) => controlApiService.openSession(input),
+            startFailure: (id) => terminalManager.startFailure(id),
+            refusal: (id) => remoteRefusal(id),
+            close: (id) => void controlApiService.closeSession(id)
+        })
+    })
     ipcMain.handle('remote-hosts-add', (_e, input: unknown) => hostResult(remoteHostStore.add((input ?? {}) as RemoteHostInput)))
     ipcMain.handle('remote-hosts-update', (_e, id: unknown, input: unknown) =>
         typeof id === 'string' ? hostResult(remoteHostStore.update(id, (input ?? {}) as RemoteHostInput)) : { ok: false, error: 'not_found', message: 'That host is no longer in the list.' })
@@ -4053,10 +4069,23 @@ app.whenReady().then(async () => {
     // What a feedback report carries about the terminal it is about (see feedbackTerminalContext)
     ipcMain.handle('feedback-terminal-context', (_, sessionId: unknown) => feedbackTerminalContext(sessionId))
     // A shell beside the Board or the Map: its last lines with colours, read from the mirror — never a view on its pty
-    ipcMain.handle('shell-peek', (_, sessionId: unknown) => buildShellPeek(sessionId, {
+    const shellMask = { homeDir: os.homedir(), username: currentUsername() }
+    const shellLineDeps: ShellLineDeps = {
+        terminals: terminalManager,
         mirror: terminalMirror,
-        mask: { homeDir: os.homedir(), username: currentUsername() }
-    }))
+        refusal: (id) => remoteRefusal(id),
+        inLane: (id, work) => controlApiService.inTypingLane(id, work),
+        mask: shellMask
+    }
+    ipcMain.handle('shell-peek', async (_, sessionId: unknown) => {
+        const peek = await buildShellPeek(sessionId, { mirror: terminalMirror, mask: shellMask })
+        return typeof sessionId === 'string' && sessionById(sessionId) ? { ...peek, front: await readShellFront(sessionId, shellLineDeps) } : peek
+    })
+    ipcMain.handle('shell-send-line', (_, sessionId: unknown, request: ShellLineRequest) => {
+        if (typeof sessionId !== 'string' || !sessionById(sessionId) || !request?.front) return { status: 'rejected', reason: 'closed', message: 'This session is no longer there.' }
+        return sendShellLine(sessionId, request, shellLineDeps)
+    })
+    ipcMain.handle('shell-interrupt', (_, sessionId: unknown) => typeof sessionId === 'string' && Boolean(sessionById(sessionId)) && interruptShellProgram(sessionId, shellLineDeps))
     // Whether this Mac shows the widget — the renderer knows (build values, password unlock); the
     // phone page asks main through /api/phone/me (see feedbackMode.ts)
     ipcMain.on('feedback-mode', (_, on: unknown) => feedbackMode.report(on))

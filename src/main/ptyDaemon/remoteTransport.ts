@@ -11,6 +11,8 @@ import { maskSecretLines } from '../maskSecrets'
 
 /** How much of the child's stderr is kept: its last lines say why ssh gave up. */
 const STDERR_TAIL_BYTES = 4_096
+/** How long the child's last words are waited for once its output ended: an ssh kept for reuse (ControlPersist) holds stderr open. */
+const LAST_WORDS_MS = 250
 
 /** The last non-empty line of a child's stderr, one line, printable — the reason a pipe ended. */
 export function lastStderrLine(text: string): string {
@@ -28,19 +30,37 @@ export function commandTransport(file: string, args: string[], describe: string,
         describe,
         open(): Duplex {
             const child = spawn(file, args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
-            const pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })
+            // Not Duplex.from: it closes when stdout ends, often before the child's last stderr line was read.
+            const pipe = new Duplex({
+                read: () => void child.stdout.resume(),
+                write: (chunk, _encoding, done) => void child.stdin.write(chunk, () => done()),
+                final: (done) => void child.stdin.end(() => done())
+            })
+            child.stdout.on('data', (chunk: Buffer) => {
+                if (!pipe.push(chunk)) child.stdout.pause()
+            })
+            // a write to a child that is gone; its end is told by `close`
+            child.stdin.on('error', () => undefined)
             let stderr = ''
             child.stderr.setEncoding('utf8')
             child.stderr.on('data', (chunk: string) => {
                 stderr = (stderr + chunk).slice(-STDERR_TAIL_BYTES)
             })
             child.once('error', (e) => pipe.destroy(e))
-            child.once('close', (code) => {
-                if (pipe.destroyed) return
+            const finish = (): void => {
+                clearTimeout(lastWords)
+                if (pipe.destroyed || pipe.readableEnded) return
                 const why = lastStderrLine(stderr)
-                pipe.destroy(code !== 0 && why ? new Error(`ssh: ${why}`) : undefined)
-            })
+                if (child.exitCode !== 0 && why) pipe.destroy(new Error(`ssh: ${why}`))
+                else pipe.push(null)
+            }
+            let lastWords: NodeJS.Timeout | undefined
+            child.stdout.once('end', () => { lastWords = setTimeout(finish, LAST_WORDS_MS) })
+            child.once('close', finish)
+            // everything printed was read: closed, whatever is still to be written to a child that is gone
+            pipe.once('end', () => pipe.destroy())
             pipe.once('close', () => {
+                clearTimeout(lastWords)
                 if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
             })
             return pipe
@@ -112,10 +132,10 @@ export function hostRefusalOf(text: string | null): HostRefusal | null {
 const withoutLastStop = (words: string): string => words.replace(/\.$/, '')
 
 /** Why a remote daemon session did not start — the bridge's refusals, in the words the person can act on. */
-export function remoteDaemonRefusalLine(error: unknown, target: string): string {
+export function remoteDaemonRefusal(error: unknown, target: string): string {
     const text = String((error as Error)?.message ?? error)
     const oldDaemon = oldDaemonWords(target)
-    const why = text.startsWith('ssh: ')
+    return text.startsWith('ssh: ')
         ? `could not reach ${target}${sshReason(text)}`
         : /no-app/.test(text)
           ? `CLI Manager is not installed on ${target}`
@@ -124,5 +144,8 @@ export function remoteDaemonRefusalLine(error: unknown, target: string): string 
             : /daemon-too-old|protocol/.test(text)
               ? withoutLastStop(`${oldDaemon.why} ${oldDaemon.fix}`)
               : `could not reach ${target}`
-    return `\r\n\x1b[2m[Not started — ${why}. Press Enter to try again.]\x1b[0m\r\n`
+}
+
+export function remoteDaemonRefusalLine(error: unknown, target: string): string {
+    return `\r\n\x1b[2m[Not started — ${remoteDaemonRefusal(error, target)}. Press Enter to try again.]\x1b[0m\r\n`
 }

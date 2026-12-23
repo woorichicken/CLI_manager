@@ -22,6 +22,8 @@ import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow,
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
+import type { ShellLineRequest, ShellLineResult } from '../shared/shellLine'
+import type { ChatMac, OpenOnMacResult } from '../shared/macMention'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
@@ -103,6 +105,8 @@ const api = {
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),
+    listChatMacs: (): Promise<ChatMac[]> => ipcRenderer.invoke('chat-macs'),
+    openChatOnMac: (sessionId: string, macId: string, task: string): Promise<OpenOnMacResult> => ipcRenderer.invoke('chat-open-on-mac', sessionId, macId, task),
     checkRemoteHost: (id: string): Promise<RemoteHostCheckResult> => ipcRenderer.invoke('remote-hosts-check', id),
     onRemoteHostsChanged: (callback: (hosts: RemoteHost[]) => void): (() => void) => {
         const handler = (_: unknown, hosts: RemoteHost[]): void => callback(hosts)
@@ -208,6 +212,8 @@ const api = {
     feedbackRelay: (request: FeedbackRelayRequest): Promise<FeedbackRelayResponse> => ipcRenderer.invoke('feedback-relay', request),
     feedbackTerminalContext: (sessionId: string | null): Promise<FeedbackTerminalContext> => ipcRenderer.invoke('feedback-terminal-context', sessionId),
     shellPeek: (sessionId: string): Promise<ShellPeek> => ipcRenderer.invoke('shell-peek', sessionId),
+    sendShellLine: (sessionId: string, request: ShellLineRequest): Promise<ShellLineResult> => ipcRenderer.invoke('shell-send-line', sessionId, request),
+    interruptShell: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('shell-interrupt', sessionId),
     reportFeedbackMode: (on: boolean): void => ipcRenderer.send('feedback-mode', on),
     setHeaderCompact: (compact: boolean): void => ipcRenderer.send('window-header-compact', compact),
 

@@ -15,6 +15,7 @@
  */
 
 import type { PluginMentionGroup } from './plugins'
+import type { ChatMac, MacMentionSetting, OpenOnMacResult } from './macMention'
 
 import type { ChatDictation } from './dictation'
 import type { StarMiss, StarredMessage, StarResult, StarTurnRef } from './stars'
@@ -577,6 +578,8 @@ export interface ChatPreferences {
     foldWork?: boolean
     /** Settings › Chat «Show progress reports» (`UserSettings.showProgressReports`): the agent's words between steps stand outside the work blocks. */
     progressReports?: boolean
+    /** Settings › Chat «Send to a Mac» (`UserSettings.macMention`) */
+    macMention?: MacMentionSetting
     /**
      * Messages the Control API typed — another session, Autocron, an AI outside the app — and the agent's answers to
      * them (efa3932b r2): `'dim'` shows them faded under «From <session>», `'hide'` leaves them out of the chat. «Mine»
@@ -586,8 +589,8 @@ export interface ChatPreferences {
 }
 
 /** What the Chat follows of the app's settings; a setting of its own beside `chat` joins it here. */
-export function chatPreferencesOf(settings: { chat?: ChatPreferences; showProgressReports?: boolean }): ChatPreferences {
-    return { ...settings.chat, progressReports: settings.showProgressReports === true }
+export function chatPreferencesOf(settings: { chat?: ChatPreferences; showProgressReports?: boolean; macMention?: MacMentionSetting }): ChatPreferences {
+    return { ...settings.chat, progressReports: settings.showProgressReports === true, macMention: settings.macMention }
 }
 
 export const DEFAULT_QUICK_REPLIES = ['continue', 'yes', 'no', 'retry']
@@ -776,6 +779,13 @@ export interface ChatTransport {
     /** Threads anchored to this session's answers. Absent on transports without thread chips. */
     getThreads?(sessionId: string): Promise<ChatThread[]>
     subscribeThreads?(sessionId: string, onChange: () => void): () => void
+    /**
+     * `&Mini …` (63b0b7c9): the remote hosts, a call when they change, and a session on one with the task as its first
+     * message. Absent on a phone: it opens no sessions (decision 0009).
+     */
+    listMacs?(): Promise<ChatMac[]>
+    onMacsChanged?(callback: () => void): () => void
+    openOnMac?(sessionId: string, macId: string, task: string): Promise<OpenOnMacResult>
     /** Speech to text into the message box (the Mac app). Absent: no mic button — a phone has its keyboard's. */
     dictation?: ChatDictation
 }

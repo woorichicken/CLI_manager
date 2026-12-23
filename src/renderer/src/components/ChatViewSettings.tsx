@@ -1,6 +1,7 @@
 import { Info } from 'lucide-react'
 import { DEFAULT_NEW_SESSION_VIEW, type UserSettings } from '../../../shared/types'
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
+import { MAC_MENTION_TRIGGERS, macMentionTrigger, DEFAULT_MAC_MENTION_TRIGGER, type MacMentionSetting } from '../../../shared/macMention'
 import { QuickReplyEditor } from './QuickReplyEditor'
 import { DictationLogSettings, type DescribeSetting } from './DictationLogSettings'
 
@@ -18,6 +19,10 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const openInApp = chat.openFilesInApp !== false
     const foldWork = chat.foldWork !== false
     const progressReports = settings.showProgressReports === true
+    const macMention = settings.macMention
+    const macOn = macMention?.enabled !== false
+    const macSymbol = macMentionTrigger({ ...macMention, enabled: true }) ?? DEFAULT_MAC_MENTION_TRIGGER
+    const updateMac = (patch: MacMentionSetting): void => setSettings((prev) => ({ ...prev, macMention: { ...prev.macMention, ...patch } }))
     const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
     const newSessionView = settings.newSessionView ?? DEFAULT_NEW_SESSION_VIEW
@@ -93,6 +98,28 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         {about('Show progress reports', 'What the agent says between steps stands in the chat.', 'Between the folded work — Codex reports its progress this way. Off: it stays inside the work, under the line you open. A phone follows this.')}
                     </div>
                     {toggle(progressReports, () => setSettings((prev) => ({ ...prev, showProgressReports: !progressReports })), 'chat-setting-progress-reports', 'Show progress reports')}
+                </div>
+                <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-mac-mention">
+                    <div>
+                        <p className="text-sm text-white">Send to a Mac</p>
+                        <p className="text-xs text-gray-400 mt-0.5">
+                            Open a message with {macSymbol} and a host&apos;s name — «{macSymbol}Mini fix the build» — and it starts a session on that Mac instead of going to this chat.
+                            The folder, agent and account are the host&apos;s in Remote hosts. A plugin that uses the same symbol shares the menu.
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <select
+                            aria-label="Symbol for a Mac"
+                            value={macSymbol}
+                            disabled={!macOn}
+                            onChange={(event) => updateMac({ trigger: event.target.value })}
+                            className="bg-white/5 border border-white/15 rounded px-2 py-1 text-sm font-mono text-white outline-none focus:border-blue-500/50 disabled:opacity-40"
+                            data-testid="chat-setting-mac-symbol"
+                        >
+                            {MAC_MENTION_TRIGGERS.map((symbol) => <option key={symbol} value={symbol} className="bg-gray-900">{symbol}</option>)}
+                        </select>
+                        {toggle(macOn, () => updateMac({ enabled: !macOn }), 'chat-setting-mac-on', 'Send to a Mac')}
+                    </div>
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
                     <div>

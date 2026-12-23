@@ -133,7 +133,29 @@ Reverting removes the Settings tab and `/v1/hosts`; the dialog would read ssh co
 An older app drops a stored `remote.claudeAccount` when it reads the session: tmux sessions already running keep their
 token, a host restart or a new launch starts without one. The token files on hosts stay where the person put them.
 
+## A chat message can open a session on a host (2026-12-23, report 63b0b7c9)
+
+`&Mini fix the login test` in a chat's message box starts a session on the host named Mini with the rest as its first
+message. Nothing goes to the chat it was written in.
+
+- Only a message that **opens** with the symbol and the name of a host that is on. Names may hold spaces; the longest
+  name that fits wins. Anything else is an ordinary message, and the box says so when a name looks meant.
+- The box says what will open before it is sent: agent, host, folder, account. «Send here instead» sends it as written.
+- Folder and account are the entry's. The entry gets one more field, `agent` (unset: the person's main agent), in
+  Settings, `/v1/hosts` and MCP. It is read by this only; the New session dialog still asks.
+- It is the person's own act: no AI mark, no «From …» label. The new session is drawn under the chat's session
+  (decision 0020) but is not that session's to close (`openedBy` stays empty).
+- Not opened: the words come back to the box. Opened, but the agent there asked something first: they wait in the new
+  session's box. Typed but not seen to go in: they are not offered again, so nothing is said twice.
+- A plugin may open its own menu with the same symbol (decision 0016). Both then share one menu, «Macs» first. Settings ›
+  Chat «Send to a Mac» changes the symbol — one of those a plugin may take, free in every agent — or turns it off.
+- Not on the phone: it opens no sessions (decision 0009).
+
 ## Verification
+
+- `tests/terminal/t980-decided3-unit.spec.ts` · `t983-send-to-mac.spec.ts` — reading the message, the menu, the host's
+  agent, what is kept when a message does not go in; in the app with a fake host: menu, preview, sent, unknown and
+  turned-off names, «Send here instead», a host that asks first, and the setting.
 
 - `tests/terminal/t276-remote-hosts-unit.spec.ts` — target parsing (forms, each part's guard, ports), the store
   (add, rename, unique names, off, delete, 50), lookups, the Check script against a fake host (versions, login,

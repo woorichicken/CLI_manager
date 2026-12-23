@@ -336,7 +336,7 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHos
             onMouseLeave={() => onHover(null)}
             onFocus={() => onHover(node.id)}
             onBlur={() => onHover(null)}
-            className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
+            className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
                 center ? 'bg-[#1d2433] font-semibold text-[12.5px]' : 'bg-[#17171d] hover:bg-[#1f1f27] text-[12px]'
             } text-gray-200`}
             style={{
