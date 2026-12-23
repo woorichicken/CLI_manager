@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import clsx from 'clsx'
 import { Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
-import { formatNoticeTime, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
+import { formatNoticeTime, noticeMacLabel, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
 
 const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     read: 'text-emerald-300',
@@ -11,6 +11,8 @@ const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     pending: 'text-gray-400',
     skipped: 'text-gray-500'
 }
+
+const placeOf = (row: NoticeSessionView): string => (row.mac ? `${row.mac} · ${row.workspaceName}` : row.workspaceName)
 
 interface NoticeCardProps {
     notice: NoticeView
@@ -66,8 +68,13 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                     </div>
                     <p data-notice-body className="mt-1.5 text-sm text-gray-100 whitespace-pre-wrap break-words">{notice.text}</p>
                     <p className="mt-1 text-[10px] text-gray-500">
-                        Posted {formatNoticeTime(notice.createdAt)} {notice.createdByName ? `by ${notice.createdByName}` : notice.client === 'app' ? 'here' : `through ${notice.client}`}
+                        Posted {formatNoticeTime(notice.createdAt)} {notice.from ? `on ${notice.from}` : notice.createdByName ? `by ${notice.createdByName}` : notice.client === 'app' ? 'here' : `through ${notice.client}`}
                     </p>
+                    {notice.macs.length > 0 && (
+                        <p data-notice-mac-states className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-gray-400">
+                            {notice.macs.map((mac) => <span key={mac.name} data-notice-mac-state={mac.state}>{noticeMacLabel(mac)}</span>)}
+                        </p>
+                    )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                     {active && (
@@ -106,7 +113,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                             <label key={row.sessionId} data-notice-release-choice={row.sessionId} className="flex items-center gap-2 px-1 py-0.5 text-xs text-gray-200 cursor-pointer hover:bg-white/5">
                                 <input type="checkbox" checked={releaseTo.has(row.sessionId)} onChange={() => toggle(row.sessionId)} />
                                 <span className="truncate">{row.name}</span>
-                                <span className="ml-auto text-[10px] text-gray-500 truncate">{row.workspaceName}</span>
+                                <span className="ml-auto text-[10px] text-gray-500 truncate">{placeOf(row)}</span>
                             </label>
                         ))}
                     </div>
@@ -144,7 +151,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                                     {row.name}
                                 </button>
                             </td>
-                            <td className="px-2 py-1.5 text-gray-500 truncate" title={row.workspaceName}>{row.workspaceName}</td>
+                            <td data-notice-session-mac={row.mac} className="px-2 py-1.5 text-gray-500 truncate" title={placeOf(row)}>{placeOf(row)}</td>
                             <td data-notice-session-state className={clsx('px-2 py-1.5', STATE_COLOURS[row.state])}>
                                 {sessionStateLabel(row, active)}
                                 {row.release && <span className="block text-[10px] text-gray-400">{releaseStateLabel(row.release)}</span>}

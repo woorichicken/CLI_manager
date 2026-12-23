@@ -1,6 +1,9 @@
 import { randomUUID } from 'crypto'
 import type {
     Notice,
+    NoticeDelivered,
+    NoticeMacs,
+    NoticeMacView,
     NoticePush,
     NoticeSessionRecord,
     NoticeSessionView,
@@ -103,6 +106,42 @@ export interface NoticeSessionInfo {
     role?: SessionWorkRole
     /** An agent session (Claude, Codex, Antigravity, OpenCode). A shell is a target but never typed into. */
     agent: boolean
+    /** Another Mac's own session shown here: the ssh destination it runs on. */
+    runsOn?: string
+    /** Opened on this Mac by another one: that Mac's name. */
+    openedFrom?: string
+}
+
+/** How another Mac takes notices: itself, not at all (an app from before decision 0034), or it has not answered yet. */
+export type TakesNotices = 'yes' | 'older' | 'unknown'
+
+export interface NoticeMac {
+    /** Null: an app too old to say who it is. */
+    id: string | null
+    name: string
+    targets: string[]
+    takes: TakesNotices
+}
+
+export function noticeMacWanted(notice: Pick<Notice, 'macs'>, mac: Pick<NoticeMac, 'id'>): boolean {
+    return notice.macs === 'all' || (Array.isArray(notice.macs) && mac.id !== null && notice.macs.includes(mac.id))
+}
+
+/**
+ * Whether this Mac types the notice into the session — one Mac does (decision 0034): a session another Mac owns is that
+ * Mac's, unless its app cannot take notices; a session another Mac opened here is the opener's, when the notice goes there.
+ */
+export function typedFromHere(notice: Pick<Notice, 'macs' | 'origin' | 'recipients' | 'delivered'>, session: NoticeSessionInfo, macs: readonly NoticeMac[]): boolean {
+    if (notice.macs === undefined && !notice.origin) return true
+    if (session.runsOn) {
+        const mac = macs.find((entry) => entry.targets.includes(session.runsOn!))
+        return !notice.origin && !!mac && mac.takes === 'older' && noticeMacWanted(notice, mac) && !(mac.id !== null && notice.delivered?.[mac.id])
+    }
+    if (session.openedFrom) {
+        const names = notice.origin ? [notice.origin.name, ...(notice.recipients ?? [])] : macs.filter((mac) => mac.takes !== 'older' && noticeMacWanted(notice, mac)).map((mac) => mac.name)
+        return !names.includes(session.openedFrom)
+    }
+    return true
 }
 
 export function targetMatches(target: NoticeTarget, session: NoticeSessionInfo): boolean {
@@ -249,12 +288,14 @@ export function viewNotice(
     notice: Notice,
     sessions: NoticeSessionInfo[],
     names: { folder(id: string): string | undefined; session(id: string): string | undefined },
-    now = new Date()
+    now = new Date(),
+    macs: readonly NoticeMac[] = []
 ): NoticeView {
     const status = noticeStatus(notice, now)
     const rows: NoticeSessionView[] = []
     for (const session of sessions) {
         const record = notice.sessions[session.id]
+        if (!typedLine(record) && !typedFromHere(notice, session, macs)) continue
         if (!record && (status !== 'active' || !targetMatches(notice.target, session))) continue
         const row: NoticeSessionView = { sessionId: session.id, name: session.name, workspaceName: session.workspaceName, state: 'pending' }
         const push = pushState(record)
@@ -280,6 +321,9 @@ export function viewNotice(
         if (release) row.release = release
         rows.push(row)
     }
+    for (const mac of Object.values(notice.delivered ?? {})) {
+        for (const row of mac.rows) if (!rows.some((kept) => kept.sessionId === row.sessionId)) rows.push({ ...row, mac: mac.name })
+    }
     return {
         id: notice.id,
         text: notice.text,
@@ -295,9 +339,48 @@ export function viewNotice(
         createdByName: notice.createdBy ? names.session(notice.createdBy) ?? null : null,
         releasedAt: notice.releasedAt ?? null,
         releaseText: notice.releaseText ?? null,
-        sessions: rows
+        sessions: rows,
+        from: notice.origin?.name ?? null,
+        macs: notice.origin ? [] : macViews(notice, macs, status === 'active')
     }
 }
+
+/** The line went in, or was left in the input box, from this Mac. */
+export const typedLine = (record: NoticeSessionRecord | undefined): boolean => record?.sentAt !== undefined || record?.leftAt !== undefined
+
+function macViews(notice: Notice, macs: readonly NoticeMac[], active: boolean): NoticeMacView[] {
+    const views = Object.values(notice.delivered ?? {}).map((mac): NoticeMacView => ({ name: mac.name, state: mac.version === notice.updatedAt ? 'sent' : 'waiting' }))
+    if (!active) return views
+    for (const mac of macs) {
+        if (!noticeMacWanted(notice, mac) || (mac.id !== null && notice.delivered?.[mac.id])) continue
+        views.push({ name: mac.name, state: mac.takes === 'older' ? 'older' : 'waiting' })
+    }
+    return views
+}
+
+/** A notice as the Mac it was made on sends it to another; `reached`: sessions of the receiver that Mac already typed it into. */
+export interface NoticeFromMac {
+    id: string
+    origin: { id: string; name: string }
+    recipients: string[]
+    text: string
+    target: NoticeTarget
+    until: string | null
+    createdAt: number
+    updatedAt: number
+    releasedAt?: number
+    releaseText?: string
+    releaseTo?: string[]
+    reached: string[]
+}
+
+/** A removed notice other Macs still hold a copy of. */
+export interface NoticeRemoval {
+    id: string
+    macs: string[]
+    at: number
+}
+export const NOTICE_REMOVALS_KEY = 'noticeRemovals'
 
 export interface NoticePatch {
     text?: string
@@ -326,7 +409,7 @@ export class NoticeStore {
     }
 
     /** Null when the list is full (NOTICES_MAX). */
-    create(input: { text: string; target: NoticeTarget; until: string | null; client: string; createdBy?: string }, now = Date.now()): Notice | null {
+    create(input: { text: string; target: NoticeTarget; until: string | null; client: string; createdBy?: string; macs?: NoticeMacs }, now = Date.now()): Notice | null {
         const all = this.all()
         if (all.length >= NOTICES_MAX) return null
         const notice: Notice = {
@@ -338,6 +421,7 @@ export class NoticeStore {
             updatedAt: now,
             client: input.client,
             ...(input.createdBy ? { createdBy: input.createdBy } : {}),
+            ...(input.macs ? { macs: input.macs } : {}),
             sessions: {}
         }
         this.save([notice, ...all])
@@ -353,7 +437,7 @@ export class NoticeStore {
             if (patch.text !== undefined) notice.text = patch.text
             if (patch.target !== undefined) notice.target = patch.target
             if (patch.until !== undefined) notice.until = patch.until
-            notice.updatedAt = now
+            notice.updatedAt = Math.max(now, notice.updatedAt + 1)
             return true
         })
     }
@@ -365,7 +449,7 @@ export class NoticeStore {
         if (notice.releasedAt !== undefined) return 'already'
         return this.change(id, (n) => {
             n.releasedAt = now
-            n.updatedAt = now
+            n.updatedAt = Math.max(now, n.updatedAt + 1)
             if (input.text?.trim()) n.releaseText = input.text.trim()
             if (input.to.length) n.releaseTo = input.to
             for (const sessionId of input.to) n.sessions[sessionId] = { ...(n.sessions[sessionId] ?? {}), release: {} }
@@ -373,12 +457,70 @@ export class NoticeStore {
         })
     }
 
-    remove(id: string): boolean {
+    remove(id: string, now = Date.now()): boolean {
         const all = this.all()
-        const next = all.filter((n) => n.id !== id)
-        if (next.length === all.length) return false
-        this.save(next)
+        const removed = all.find((n) => n.id === id)
+        if (!removed) return false
+        const macs = Object.keys(removed.delivered ?? {})
+        if (macs.length) this.store.set(NOTICE_REMOVALS_KEY, [...this.removals(), { id, macs, at: now }])
+        this.save(all.filter((n) => n.id !== id))
         return true
+    }
+
+    /** Removed notices some Mac still has to be told about. */
+    removals(): NoticeRemoval[] {
+        const kept = this.store.get(NOTICE_REMOVALS_KEY)
+        return Array.isArray(kept) ? (kept as NoticeRemoval[]).filter((entry) => typeof entry?.id === 'string' && Array.isArray(entry.macs)) : []
+    }
+
+    /** That Mac removed its copy; a removal nobody could be told of is dropped with the retention. */
+    noteRemovalTold(id: string, macId: string, now = Date.now()): void {
+        this.store.set(NOTICE_REMOVALS_KEY, this.removals()
+            .map((entry) => (entry.id === id ? { ...entry, macs: entry.macs.filter((mac) => mac !== macId) } : entry))
+            .filter((entry) => entry.macs.length > 0 && now - entry.at < NOTICE_ENDED_RETENTION_MS))
+    }
+
+    /** Another Mac took this version, and says how its sessions stand. */
+    noteDelivered(id: string, macId: string, delivered: NoticeDelivered): void {
+        this.change(id, (notice) => {
+            if (JSON.stringify(notice.delivered?.[macId]) === JSON.stringify(delivered)) return false
+            notice.delivered = { ...notice.delivered, [macId]: delivered }
+            return true
+        })
+    }
+
+    /** That Mac's app has no route for notices: nothing of it was taken there. */
+    forgetDelivered(id: string, macId: string): void {
+        this.change(id, (notice) => {
+            if (!notice.delivered?.[macId]) return false
+            delete notice.delivered[macId]
+            return true
+        })
+    }
+
+    /**
+     * Takes a notice made on another Mac, or a newer version of it. Sent again it changes nothing, so a lost answer costs
+     * nothing. A session the other Mac already typed it into counts as reached here.
+     */
+    receive(sent: NoticeFromMac, ownSessions: ReadonlySet<string>, now = Date.now()): 'taken' | 'full' | 'not_yours' {
+        const all = this.all()
+        const kept = all.find((n) => n.id === sent.id)
+        if (kept && kept.origin?.id !== sent.origin.id) return 'not_yours'
+        if (kept && kept.updatedAt >= sent.updatedAt) return 'taken'
+        if (!kept && all.length >= NOTICES_MAX) return 'full'
+        const { reached, releaseTo, ...content } = sent
+        const sessions = { ...(kept?.sessions ?? {}) }
+        for (const id of reached) if (ownSessions.has(id) && !typedLine(sessions[id])) sessions[id] = { ...sessions[id], sentAt: now }
+        const toTell = (releaseTo ?? []).filter((id) => ownSessions.has(id))
+        for (const id of toTell) sessions[id] = { ...sessions[id], release: sessions[id]?.release ?? {} }
+        const notice: Notice = { ...content, client: sent.origin.name, sessions, ...(toTell.length ? { releaseTo: toTell } : {}) }
+        this.save([notice, ...all.filter((n) => n.id !== sent.id)])
+        return 'taken'
+    }
+
+    /** The Mac it was made on removed it. */
+    dropCopy(id: string, originId: string): void {
+        if (this.get(id)?.origin?.id === originId) this.remove(id)
     }
 
     noteSent(id: string, sessionId: string, now = Date.now()): void {

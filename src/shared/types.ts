@@ -1517,6 +1517,30 @@ export interface Notice {
     releaseTo?: string[]
     /** Per target session: pushed, waiting, read. A closed session's record goes with it. */
     sessions: Record<string, NoticeSessionRecord>
+    /** Which Macs it is for (decision 0034): every one listed, this one, or these by id. Absent: made before that. */
+    macs?: NoticeMacs
+    /** Made on another Mac, which holds the original and is asked for every change. */
+    origin?: { id: string; name: string }
+    /** On a copy: the names of the Macs the notice goes to. */
+    recipients?: string[]
+    /** On the original, by Mac id: which version that Mac took, and its sessions as it last said. */
+    delivered?: Record<string, NoticeDelivered>
+}
+
+export type NoticeMacs = 'all' | 'this' | string[]
+
+export interface NoticeDelivered {
+    name: string
+    /** The notice's `updatedAt` that Mac has. */
+    version: number
+    rows: NoticeSessionView[]
+}
+
+/** Another Mac a notice goes to, as its list shows it. */
+export interface NoticeMacView {
+    name: string
+    /** sent: it has the notice · waiting: it gets it when it answers · older: its app cannot take one, this Mac types there. */
+    state: 'sent' | 'waiting' | 'older'
 }
 
 /** What a notice's list shows for one session. */
@@ -1534,6 +1558,8 @@ export interface NoticeSessionView {
     /** pending: why; skipped: why it is not typed there (a shell) */
     reason?: NoticeWaitReason | 'shell'
     release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+    /** The other Mac it runs on, which typed it there. */
+    mac?: string
 }
 
 /** A notice as the Notices tab and the Control API read it: its status and every target session's state. */
@@ -1555,6 +1581,9 @@ export interface NoticeView {
     releasedAt: number | null
     releaseText: string | null
     sessions: NoticeSessionView[]
+    /** The Mac it was made on, when that is another one. */
+    from: string | null
+    macs: NoticeMacView[]
 }
 
 /** What a Notices tab edit answers: done, or the same message the Control API would refuse with. */
@@ -1564,6 +1593,7 @@ export type NoticeCallResult = { ok: true } | { ok: false; message: string }
 export interface NoticeDraft {
     text: string
     target: NoticeTarget
+    macs?: NoticeMacs
     until: string | null
 }
 

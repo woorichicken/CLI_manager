@@ -541,6 +541,7 @@ const api = {
         ipcRenderer.on('notices', listener)
         return () => ipcRenderer.removeListener('notices', listener)
     },
+    getNoticeMacs: (): Promise<Array<{ id: string; name: string }>> => ipcRenderer.invoke('get-notice-macs'),
     createNotice: (draft: NoticeDraft): Promise<NoticeCallResult> => ipcRenderer.invoke('create-notice', draft),
     updateNotice: (id: string, draft: Partial<NoticeDraft>): Promise<NoticeCallResult> => ipcRenderer.invoke('update-notice', id, draft),
     releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),

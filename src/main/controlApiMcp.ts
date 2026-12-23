@@ -560,10 +560,11 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'add_notice',
         description:
-            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles.",
+            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles. It goes to every Mac listed in Settings › Remote hosts, each typing into its own sessions, unless macs says otherwise.",
         inputSchema: {
             type: 'object',
             properties: {
+                macs: { type: 'array', items: { type: 'string' }, description: 'Names of the Macs it is for; ["this"] for this Mac only. Default: all. A notice for a session folder is for this Mac.' },
                 text: { type: 'string', description: 'What the sessions should know. Up to 2000 characters.' },
                 all: { type: 'boolean', description: 'Every session.' },
                 sessions: { type: 'array', items: { type: 'string' }, description: 'Session ids (or an 8-character id prefix).' },
@@ -1021,6 +1022,8 @@ function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<st
     if (args.until !== undefined) body.until = str(args, 'until')
     if (args.days !== undefined) body.days = args.days
     if (bool(args, 'until_released')) body.untilReleased = true
+    const macs = creating ? strList(args, 'macs') : undefined
+    if (macs) body.macs = macs.length === 1 && (macs[0] === 'this' || macs[0] === 'all') ? macs[0] : macs
     return body
 }
 
@@ -1330,11 +1333,11 @@ async function callTool(
         case 'add_notice':
             return JSON.stringify(service.createNotice(noticeArgs(args, true), client, caller), null, 1)
         case 'update_notice':
-            return JSON.stringify(service.updateNotice(str(args, 'notice_id', true)!, noticeArgs(args, false)), null, 1)
+            return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'update', noticeArgs(args, false)), null, 1)
         case 'release_notice':
-            return JSON.stringify(service.releaseNotice(str(args, 'notice_id', true)!, { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
+            return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'release', { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
         case 'remove_notice':
-            return JSON.stringify(service.removeNotice(str(args, 'notice_id', true)!), null, 1)
+            return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'remove'), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {

@@ -7,6 +7,9 @@ import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { NoticeForm, type NoticePickSession } from './NoticeForm'
 import { NoticeCard } from './NoticeCard'
 
+/** How the other Macs' sessions stand is asked again this often while the page is in front. */
+const OTHER_MACS_REFRESH_MS = 10_000
+
 interface NoticesPageProps {
     /** In front of the sessions; behind, the page reads nothing. */
     active: boolean
@@ -41,6 +44,7 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
     const [notices, setNotices] = useState<NoticeView[] | null>(null)
     const [folders, setFolders] = useState<SessionFolder[]>([])
     const [composing, setComposing] = useState(false)
+    const [macs, setMacs] = useState<Array<{ id: string; name: string }>>([])
 
     const load = useCallback(() => {
         window.api.getNotices().then(setNotices).catch((error) => console.error('[notices] read failed', error))
@@ -50,6 +54,15 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
         const off = window.api.onNoticesChanged(load)
         return off
     }, [load])
+    useEffect(() => {
+        window.api.getNoticeMacs().then(setMacs).catch(() => undefined)
+    }, [composing])
+    const elsewhere = (notices ?? []).some((notice) => notice.macs.length > 0)
+    useEffect(() => {
+        if (!elsewhere) return undefined
+        const timer = setInterval(load, OTHER_MACS_REFRESH_MS)
+        return () => clearInterval(timer)
+    }, [elsewhere, load])
     // a session opened, closed or renamed changes who a notice reaches
     useEffect(load, [workspaces, load])
     useEffect(() => {
@@ -111,6 +124,7 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
                         <NoticeForm
                             sessions={sessions}
                             folders={folders}
+                            macs={macs}
                             onCancel={() => setComposing(false)}
                             onPost={async (draft) => {
                                 const result = await window.api.createNotice(draft)

@@ -1,4 +1,4 @@
-import type { NoticeSessionView, NoticeView, NoticeWaitReason } from '../../../../shared/types'
+import type { NoticeMacView, NoticeSessionView, NoticeView, NoticeWaitReason } from '../../../../shared/types'
 
 /** Why a notice is not in a session yet, in the words the list shows. */
 export const NOTICE_WAIT_LABELS: Record<NoticeWaitReason, string> = {
@@ -41,6 +41,12 @@ export function noticeStatusLabel(notice: Pick<NoticeView, 'status' | 'until' | 
     if (notice.status === 'released') return notice.releasedAt ? `Released ${formatNoticeTime(notice.releasedAt)}` : 'Released'
     if (notice.status === 'expired') return `Ended ${notice.until?.slice(5) ?? ''}`.trim()
     return notice.until === null ? 'Until released' : notice.until === todayKey() ? 'Today only' : `Until ${notice.until.slice(5)}`
+}
+
+export function noticeMacLabel(mac: NoticeMacView): string {
+    if (mac.state === 'sent') return `${mac.name} has it`
+    if (mac.state === 'older') return `${mac.name} runs an older app · typed from here`
+    return `${mac.name} gets it when it answers`
 }
 
 /** One session's cell: what happened, and when or why. */
