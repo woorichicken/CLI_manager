@@ -336,6 +336,8 @@ export interface UserSettings {
      * dragging it, renaming it or right-click › Keep Open keeps it. Off: every session shown keeps a tab.
      */
     previewSessionTabs?: boolean
+    /** Ending a session waits 15 seconds with an Undo at the bottom of the window (default: false, decision 0036). */
+    undoSessionEnd?: boolean
     /**
      * Status dots on sidebar session rows, read from each screen in main
      * (default: false). Off stops the reader entirely — no timer, no IPC.

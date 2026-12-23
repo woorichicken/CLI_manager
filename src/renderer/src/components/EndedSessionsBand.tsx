@@ -1,0 +1,70 @@
+import { useEffect, useState } from 'react'
+import { Undo2 } from 'lucide-react'
+import { UNDO_END_MS, type EndedSessionRow } from '../../../shared/endedSessions'
+
+/** Over the pages and the split panes, under menus and dialogs. */
+const BAND_Z_INDEX = 70
+
+function useEndedSessions(): EndedSessionRow[] {
+    const [rows, setRows] = useState<EndedSessionRow[]>([])
+    useEffect(() => {
+        let heard = false
+        const stop = window.api.onEndedSessionsChanged((next) => {
+            heard = true
+            setRows(next)
+        })
+        void window.api.getEndedSessions().then((first) => {
+            if (!heard) setRows(first)
+        }).catch(() => {})
+        return stop
+    }, [])
+    return rows
+}
+
+/** The time left, as a ring that empties. */
+function TimeLeft({ endsAt }: { endsAt: number }) {
+    const [startedAt] = useState(() => Date.now())
+    const left = Math.max(0, endsAt - startedAt)
+    return (
+        <svg viewBox="0 0 20 20" className="w-4 h-4 shrink-0 -rotate-90 text-blue-300" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />
+            <circle
+                cx="10" cy="10" r="8" fill="none" stroke="currentColor" strokeWidth="2.5" pathLength={100} strokeDasharray="100"
+                style={{ animation: `ended-session-ring ${UNDO_END_MS}ms linear ${left - UNDO_END_MS}ms forwards` }}
+            />
+        </svg>
+    )
+}
+
+/** Settings › Sidebar «Undo After Ending a Session» (decision 0036): a row per ended session for as long as it can come back. */
+export function EndedSessionsBand() {
+    const rows = useEndedSessions()
+    if (rows.length === 0) return null
+    return (
+        <div
+            role="status"
+            data-testid="ended-sessions"
+            className="fixed left-1/2 -translate-x-1/2 bottom-10 w-max max-w-[min(440px,calc(100vw-32px))] max-h-[40vh] overflow-y-auto rounded-lg border border-white/15 bg-[#1e1e20] shadow-2xl divide-y divide-white/10 no-drag"
+            style={{ zIndex: BAND_Z_INDEX }}
+        >
+            {rows.map((row) => (
+                <div key={row.sessionId} data-ended-session={row.sessionId} className="flex items-center gap-2.5 pl-3 pr-1.5 py-1.5 text-xs text-gray-300">
+                    <TimeLeft endsAt={row.endsAt} />
+                    <span className="min-w-0 truncate" title={row.runsOn ? `${row.name} — it keeps running on its own Mac` : row.name}>
+                        {row.runsOn ? 'Closed here' : 'Ended'} <span className="text-white">{row.name}</span>
+                    </span>
+                    <button
+                        type="button"
+                        data-testid="undo-session-end"
+                        aria-label={`Undo ending ${row.name}`}
+                        onClick={() => void window.api.undoSessionEnd(row.sessionId)}
+                        className="ml-auto shrink-0 flex items-center gap-1 px-2 py-1 rounded text-blue-300 hover:text-blue-200 hover:bg-white/10 transition-colors"
+                    >
+                        <Undo2 size={12} />
+                        Undo
+                    </button>
+                </div>
+            ))}
+        </div>
+    )
+}

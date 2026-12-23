@@ -45,7 +45,9 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
   saved here first: while the host does not answer it waits, the memo says so, and it goes at the next poll that answers.
   When both Macs wrote, pages changed on one side take that change, and a page changed on both keeps the host's words with
   this Mac's as a page after them. A host too old to share memos leaves this Mac's own memo in place, and the memo says so;
-  after its update the two are joined the same way. `HostMemos` holds these rules.
+  after its update the two are joined the same way. Words typed as the session is ended here stay with this Mac's copy as not
+  sent, also while the end waits (0036): Undo sends them, and else they go when the session shows here again. `HostMemos`
+  holds these rules.
 - Only the app on another Mac may call that route. The person put memo writing by an AI on hold (2026-10-27), so a direct
   call, another client name, and a memo route passed through `/v1/hosts/:host/api` or `host_api` are all refused with
   `403 memo_not_writable`. The client name is self-reported: this keeps the promise to callers that say who they are, and

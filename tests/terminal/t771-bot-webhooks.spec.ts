@@ -53,6 +53,7 @@ async function checkDelivery(useAlias: boolean) {
         const transcript = path.join(root, 'transcript.jsonl')
         const fake = fakeAgentShell(root)
         const agent = path.join(root, 'claude')
+        fs.cpSync(path.dirname(MOCK), root, { recursive: true }) // the mock requires files beside it
         fs.copyFileSync(MOCK, agent + '.js')
         fs.writeFileSync(agent, `#!/bin/sh\nexec node "${agent}.js" --transcript "${transcript}" --work-ms 300 "$@"\n`, { mode: 0o755 })
         if (useAlias) fs.appendFileSync(path.join(fake.env.ZDOTDIR, '.zshrc'), `alias cldy='${agent}'\n`)

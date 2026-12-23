@@ -654,6 +654,9 @@ export interface ControlApiDeps {
     noticeSessions?: () => NoticeSessionInfo[]
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
+    /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
+    holdsWorkspace?: (workspaceId: string) => boolean
+    onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
     closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
@@ -2211,6 +2214,15 @@ export class ControlApiService {
         return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen })
     }
 
+    /** The same for a session whose end waits (decision 0036): its record is not in the store. */
+    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[]): void {
+        this.memos.writeInto(session, pages, seen)
+    }
+
+    sendWaitingMemo(sessionId: string): void {
+        this.memos.sendWaiting(sessionId)
+    }
+
     /** `POST /v1/sessions/:id/memo` — the app on another Mac saves the memo of a session it shows from here. */
     writeMemoFromAnotherMac(sessionId: string, body: Record<string, unknown>, client: string, forwarded: boolean): { ok: true } {
         if (!forwarded || !client.startsWith('host-sessions@')) throw memoNotWritable()
@@ -3415,7 +3427,7 @@ export class ControlApiService {
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
-        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0) return false
+        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0 || this.deps.holdsWorkspace?.(workspaceId)) return false
         if (this.workspaces().some((w) => w.parentWorkspaceId === workspaceId)) return false
         this.removeWorkspace(workspaceId)
         return true
@@ -3462,6 +3474,7 @@ export class ControlApiService {
     }
 
     private removeWorkspace(workspaceId: string): void {
+        this.deps.onWorkspaceRemoving?.(workspaceId)
         this.deps.store.set('workspaces', this.workspaces().filter((w) => w.id !== workspaceId))
         this.deps.checklists.forgetWorkspace(workspaceId)
         this.emit({ type: 'workspaceRemoved', workspaceId })

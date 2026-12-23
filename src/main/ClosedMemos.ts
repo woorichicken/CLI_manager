@@ -1,5 +1,5 @@
 import type { ClosedMemo } from '../shared/closedMemos'
-import { isMemoPages, memoPagesIn, type HostMemo } from '../shared/hostMemo'
+import { isMemoPages, memoPagesIn, sameMemo, type HostMemo } from '../shared/hostMemo'
 
 export const CLOSED_MEMOS_KEY = 'closedMemos'
 export const CLOSED_MEMOS_MAX = 500
@@ -54,7 +54,7 @@ export class ClosedMemos {
         const pages = memoPagesIn(session)
         const shared = session.hostMemo && 'base' in session.hostMemo ? session.hostMemo : null
         // nothing unsent: whatever is kept here is what that Mac had, so its memo wins when the session shows again
-        const base = shared ? (shared.unsent ? shared.base : written(pages)) : []
+        const base = shared ? (shared.unsent || !sameMemo(pages, shared.base) ? shared.base : written(pages)) : []
         const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}) }
         this.latelyClosed.delete(session.id)
         this.latelyClosed.set(session.id, about)

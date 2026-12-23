@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { ClosedMemos } from '../../src/main/ClosedMemos'
+import { EndedSessions } from '../../src/main/EndedSessions'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { HostMemos } from '../../src/main/HostMemos'
 import { followPage, lostEmptyPage, mergeMemos, sameMemo } from '../../src/shared/hostMemo'
@@ -254,6 +255,73 @@ test('T973 a memo longer than the host reads is not sent at all: the host would 
     service.saveWindowMemo('s1', 'short', [], [long])
     await expect.poll(() => workspaces[0].sessions[0].hostMemo).toEqual({ base: ['short'] })
     expect(sizes).toHaveLength(1)
+})
+
+test.describe('T973 words typed as the session is ended, while its end waits (decision 0036)', () => {
+    /** This Mac with the undo switched on, showing `s1` of the Mini. The Mini's memo is `host.memo`. */
+    function waiting(memo: string[]) {
+        const data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'W', sessions: [{ id: 's1', name: 'x', memo: memo[0], hostMemo: { base: memo }, remote: REMOTE }] }] }
+        const store = { get: (key: string) => structuredClone(data[key]), set: (key: string, value: unknown) => { data[key] = structuredClone(value) } }
+        const host = { memo }
+        const listed = (): Workspace[] => data.workspaces as Workspace[]
+        const memos = new HostMemos({
+            workspaces: () => store.get('workspaces') as Workspace[], save: (next) => store.set('workspaces', next), changed: () => undefined, sending: () => undefined,
+            send: async (_t, _id, sent) => {
+                const crossed = !sameMemo(host.memo, sent.base) && !sameMemo(host.memo, sent.pages)
+                if (!crossed) host.memo = sent.pages
+                return { status: crossed ? 409 : 200, body: Buffer.from(JSON.stringify(crossed ? { error: { code: 'memo_changed', pages: host.memo } } : {})) }
+            }
+        })
+        const closed = new ClosedMemos({ store })
+        const ended = new EndedSessions({
+            store, enabled: () => true, waitMs: 60_000, setRelationsAside: () => undefined, bringRelationsBack: () => undefined, changed: () => undefined,
+            writeMemo: (session, pages, seen) => memos.writeInto(session, pages, seen),
+            restored: ({ session }) => memos.sendWaiting(session.id),
+            close: (id) => {
+                closed.keep(listed()[0].sessions.find((s) => s.id === id), 'W')
+                store.set('workspaces', [{ ...listed()[0], sessions: [] }])
+            }
+        })
+        /** As openSession does when the Mini's session shows here again. */
+        const showAgain = async (): Promise<void> => {
+            const kept = closed.of('s1')!
+            const session = { id: 's1', name: 'x', remote: REMOTE, memo: kept.pages[0], memoPages: kept.pages.slice(1), ...(kept.base ? { hostMemo: { base: kept.base, ...(sameMemo(kept.base, kept.pages) ? {} : { unsent: true }) } } : {}) }
+            store.set('workspaces', [{ ...listed()[0], sessions: [session] }])
+            memos.take('mini', new Map([['s1', host.memo]]))
+            await memos.settled('s1')
+        }
+        return { host, memos, closed, ended, showAgain, here: () => listed()[0].sessions[0] }
+    }
+
+    test('Undo: they go to the other Mac at once', async () => {
+        const w = waiting(['before'])
+        w.ended.end('w', 's1')
+        expect(w.ended.saveMemo('s1', 'typed last', [], ['before'])).toBe(true)
+        w.ended.undo('s1')
+        await w.memos.settled('s1')
+        expect(w.host.memo).toEqual(['typed last'])
+        expect(w.here()).toMatchObject({ memo: 'typed last', hostMemo: { base: ['typed last'] } })
+    })
+
+    test('no Undo: they are kept as not sent, and win over the older memo there when the session shows again', async () => {
+        const w = waiting(['before'])
+        w.ended.end('w', 's1')
+        w.ended.saveMemo('s1', 'typed last', [], ['before'])
+        w.ended.finish('s1')
+        expect(w.closed.of('s1')).toMatchObject({ pages: ['typed last'], base: ['before'] })
+        await w.showAgain()
+        expect(w.host.memo).toEqual(['typed last'])
+        expect(w.here().memo).toBe('typed last')
+    })
+
+    test('the other Mac\'s words the pad had not seen yet are kept beside them', async () => {
+        const w = waiting(['the Mini wrote'])
+        w.ended.end('w', 's1')
+        w.ended.saveMemo('s1', 'typed last', [], ['before'])
+        w.ended.undo('s1')
+        await w.memos.settled('s1')
+        expect(w.host.memo).toEqual(['the Mini wrote', 'typed last'])
+    })
 })
 
 test('T973 the API still writes no memo for an AI: only another Mac\'s app may, and nothing passes one on for a caller', async () => {

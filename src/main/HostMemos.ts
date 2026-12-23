@@ -51,18 +51,26 @@ export class HostMemos {
      * from the other Mac meanwhile are kept beside theirs. `tell`: the window did not write this itself.
      */
     write(sessionId: string, pages: string[], { seen, tell = false }: { seen?: string[]; tell?: boolean } = {}): boolean {
-        let target: string | null = null
         const done = this.update(sessionId, (session) => {
-            const stored = memoPagesIn(session)
-            target = isOld(session) ? null : hostOf(session)
-            const crossed = seen !== undefined && !sameMemo(stored, seen) && (target !== null || this.writtenFromAfar.has(sessionId))
-            const next = crossed ? mergeMemos(seen, pages, stored) : pages
-            putMemoPages(session, next)
-            if (target !== null) session.hostMemo = { base: baseOf(session), unsent: true }
-            return tell || !sameMemo(next, pages) ? 'words' : target !== null ? 'mark' : 'quiet'
+            this.writeInto(session, pages, seen)
+            return tell || !sameMemo(memoPagesIn(session), pages) ? 'words' : isUnsent(session) ? 'mark' : 'quiet'
         })
-        if (done && target !== null) this.sendSoon(sessionId)
+        if (done) this.sendWaiting(sessionId)
         return done
+    }
+
+    /** `write` on a record that is not in the store now (a session whose end waits, decision 0036): `sendWaiting` once it is. */
+    writeInto(session: TerminalSession, pages: string[], seen?: string[]): void {
+        const stored = memoPagesIn(session)
+        const target = isOld(session) ? null : hostOf(session)
+        const crossed = seen !== undefined && !sameMemo(stored, seen) && (target !== null || this.writtenFromAfar.has(session.id))
+        putMemoPages(session, crossed ? mergeMemos(seen, pages, stored) : pages)
+        if (target !== null) session.hostMemo = { base: baseOf(session), unsent: true }
+    }
+
+    sendWaiting(sessionId: string): void {
+        const session = this.deps.workspaces().flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+        if (session && hostOf(session) && isUnsent(session)) this.sendSoon(sessionId)
     }
 
     /** What a host said of its sessions' memos; `undefined` from an app that does not share them. */

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Terminal, GitBranch, Settings as SettingsIcon, Edit2, Trash2, GitMerge, Download, HardDrive, Copy, RefreshCw, FolderOpen, SquareX, Eraser, Pin, Folder, FolderMinus, ChevronRight, Repeat, Type, Hash, Link2, Plus, Bot, LocateFixed } from 'lucide-react'
+import { Terminal, GitBranch, Settings as SettingsIcon, Edit2, Trash2, GitMerge, Download, HardDrive, Copy, RefreshCw, FolderOpen, SquareX, Eraser, Pin, Folder, FolderMinus, ChevronRight, Repeat, Type, Hash, Link2, Plus, Bot, LocateFixed, Send } from 'lucide-react'
 import { Workspace, TerminalTemplate, TerminalSession, type ShortcutAction } from '../../../../shared/types'
 import { TemplateIcon } from '../TemplateIcon'
 import { AgentTemplateRows } from './AgentTemplateRows'
@@ -10,6 +10,7 @@ import type { SessionWorkRole } from '../../../../shared/sessionLabels'
 import { SessionLabelMenuItems, SUBMENU_ATTRIBUTE } from './SessionLabelMenuItems'
 import { SessionBotMenuItem } from './SessionBotMenuItem'
 import { HideInMapMenuItems, type HideInMapOptions } from './HideInMapMenuItems'
+import { requestSendToAgent } from '../SendToAgentDialog'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 
 /**
@@ -829,6 +830,18 @@ export function SessionContextMenu({
                     <span className="truncate">Copy for agent</span>
                 </button>
             )}
+            <button
+                data-testid="session-menu-send-to-agent"
+                className="w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2"
+                onClick={() => {
+                    requestSendToAgent(sessionId)
+                    onClose()
+                }}
+                title="Send this session's link, folder and state to another session's agent, with a message"
+            >
+                <Send size={12} className="text-gray-400 shrink-0" />
+                <span className="truncate">Send to agent…</span>
+            </button>
             {onConnectConversation && (
                 <button
                     data-testid="connect-agent-conversation"

@@ -389,6 +389,7 @@ User Action (Renderer)
 - `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행 — 그 경로가 줄 이름과 다른 브랜치면 폴더·브랜치를 남기고 `{ notice }` 를 돌려준다)
 - `add-session`: 터미널 세션 추가
 - `remove-session`: 터미널 세션 삭제
+- `end-session-with-undo(workspaceId, sessionId)` → `true` 면 15초 기다림(0036), `false` 면 렌더러가 평소대로 끝냄 · `undo-session-end(sessionId)` · `get-ended-sessions` · `ended-sessions-changed`·`session-restored`(main → renderer). 저장 키 `endedSessions`
 - `toggle-folder-expanded`: 사이드바 폴더 하나 펼침/접힘 전환(저장됨)
 - `set-folders-expanded`: 여러 폴더의 펼침 상태를 한 번에 저장 — 전체 접기/복원용
 - `update-session-memo`: 세션 메모 저장(닫힌 세션이면 `closedMemos` 의 그 메모)

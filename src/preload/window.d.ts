@@ -58,6 +58,12 @@ declare global {
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
             removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean | { notice: string }>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
+            /** Ends it after the Undo wait (decision 0036); false when nothing waits here — end it with killTerminal + removeSession. */
+            endSessionWithUndo: (workspaceId: string, sessionId: string) => Promise<boolean>
+            undoSessionEnd: (sessionId: string) => Promise<boolean>
+            getEndedSessions: () => Promise<import('../shared/endedSessions').EndedSessionRow[]>
+            onEndedSessionsChanged: (callback: (rows: import('../shared/endedSessions').EndedSessionRow[]) => void) => () => void
+            onSessionRestored: (callback: (restored: import('../shared/endedSessions').RestoredSession) => void) => () => void
             renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<true | { error: string }>
             reorderSessions: (workspaceId: string, sessionIds: string[]) => Promise<boolean>
             updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]) => Promise<boolean>

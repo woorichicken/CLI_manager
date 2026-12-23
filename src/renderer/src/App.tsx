@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
+import { SendToAgentHost } from './components/SendToAgentDialog'
 import type { SessionWorkRole } from '../../shared/sessionLabels'
 import { Sidebar } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
@@ -35,6 +36,7 @@ import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { startHostCatalog } from './hooks/useHostCatalog'
 import { applyOpenInChat, watchOpenInChatStart, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
+import { EndedSessionsBand } from './components/EndedSessionsBand'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
@@ -91,6 +93,7 @@ import { chatPreferencesOf } from '../../shared/conversation'
 import { openInBrowserTab } from './utils/openInBrowserTab'
 import { appendDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
+import { placeInList, type PlaceInList } from '../../shared/endedSessions'
 import { BoardPage } from './components/Board/BoardPage'
 import { MemosPage } from './components/Memos/MemosPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
@@ -137,6 +140,13 @@ const TERMINAL_FOCUS_TRIES = 20
 const MAIN_HEADER_LIGHTS_SPACER = Math.max(0, TRAFFIC_LIGHTS_CLEAR_X - 16 - 8)
 /** The left group's floor with the sidebar closed in a narrow window: the lights' spot plus the Open Sidebar button (390 wide). */
 const CLOSED_HEADER_MIN_WIDTH = 32 + (MAIN_HEADER_LIGHTS_SPACER > 0 ? MAIN_HEADER_LIGHTS_SPACER + 8 : 0)
+
+/** Where an ended session was in this window, for Undo to put it back. */
+interface EndedPlace {
+    tab: (PlaceInList & { preview: boolean }) | null
+    split: { layout: SplitTerminalLayout; activeIndex: number } | null
+    onScreen: boolean
+}
 
 /**
  * Put the keys in a session's terminal input — after a switch to its terminal, the picker's arrows and
@@ -476,6 +486,8 @@ function App() {
     }, [])
     /** Sessions whose end is being asked about or carried out (handleRemoveSession) — a second press waits it out. */
     const endingSessions = useRef(new Set<string>())
+    const endedPlaces = useRef(new Map<string, EndedPlace>())
+    const [restoredSessionId, setRestoredSessionId] = useState<string | null>(null)
     // A plugin's split panes closing because the plugin went off (report 6e3257ff) change what is on screen too, but the
     // person is at the switch — in the Plugins tab or Settings — and that page stays in front. Set by the effect that
     // closes them, read by the next render's screen-key effect, and cleared after every render (declared after it).
@@ -689,6 +701,16 @@ function App() {
             }
         })
     }, [])
+
+    useEffect(() => window.api.onSessionRestored(({ workspaceId, session, order }) => {
+        setWorkspaces(prev => prev.map(w => {
+            if (w.id !== workspaceId || w.sessions.some(s => s.id === session.id)) return w
+            const place = new Map(order.map((id, i) => [id, i]))
+            return { ...w, sessions: [...w.sessions, session].sort((a, b) => (place.get(a.id) ?? order.length) - (place.get(b.id) ?? order.length)) }
+        }))
+        setSessionOrders(prev => new Map(prev).set(workspaceId, order))
+        setRestoredSessionId(session.id)
+    }), [])
 
     // 터미널 폰트 크기 조정 상수
     const MIN_FONT_SIZE = 8
@@ -2077,12 +2099,25 @@ function App() {
             removeFromSplit(ids)
         }
 
-        try {
-            // Kill the terminal process
-            await window.api.killTerminal(sessionId)
+        const goneTabs = [...endedPlaces.current].flatMap(([id, ended]): Array<[string, PlaceInList]> => ended.tab ? [[id, ended.tab]] : [])
+        const place: EndedPlace = {
+            tab: sessionTabs.ids.includes(sessionId) ? { ...placeInList(sessionTabs.ids, sessionId, goneTabs), preview: sessionTabs.previewIds.includes(sessionId) } : null,
+            split: splitLayout?.sessionIds.includes(sessionId) ? { layout: splitLayout, activeIndex: activeSplitIndex } : null,
+            onScreen: activeSession?.id === sessionId
+        }
 
-            // Remove from store
-            await window.api.removeSession(workspaceId, sessionId)
+        try {
+            // several at once (End All) end now: only a single ending waits for Undo (decision 0036)
+            const waits = ids.length === 1 && await window.api.endSessionWithUndo(workspaceId, sessionId)
+            if (waits) {
+                endedPlaces.current.set(sessionId, place)
+            } else {
+                // Kill the terminal process
+                await window.api.killTerminal(sessionId)
+
+                // Remove from store
+                await window.api.removeSession(workspaceId, sessionId)
+            }
         } catch (error) {
             // the session stays in the list, so nothing would ever let the page go back again (#260 review 2, N1)
             keepPageForEnded.current = null
@@ -2149,6 +2184,32 @@ function App() {
             })
         }
     }
+
+    // Undo put a session back (decision 0036): its row is in the list by now; its tab, and the screen it was on, are this window's.
+    useEffect(() => {
+        if (!restoredSessionId) return
+        const owner = sessionOwnerById.get(restoredSessionId)
+        if (!owner) return
+        setRestoredSessionId(null)
+        const place = endedPlaces.current.get(restoredSessionId)
+        endedPlaces.current.delete(restoredSessionId)
+        if (!place) return
+        // a page (Board, Map) in front stays in front
+        const shows = !pluginTabs.activeId && (place.split !== null || place.onScreen)
+        // a preview tab lives only while its session is on screen
+        if (place.tab && (shows || !place.tab.preview)) sessionTabs.restoreTab(restoredSessionId, place.tab.before, place.tab.preview)
+        if (!shows) return
+        const panesNow = splitLayout ? splitLayout.sessionIds : activeSession ? [activeSession.id] : []
+        const panesLeft = place.split?.layout.sessionIds.filter(id => id !== restoredSessionId)
+        if (place.split && panesLeft?.join() === panesNow.join()) {
+            noteScreenChoice()
+            setSplitLayout(place.split.layout)
+            setActiveSplitIndex(place.split.activeIndex)
+            setActiveSession(null)
+            return
+        }
+        handleSelect(owner.workspace, owner.session)
+    }, [restoredSessionId, sessionOwnerById])
 
     const handleCreatePlayground = async () => {
         const newWorkspace = await window.api.createPlayground()
@@ -2377,6 +2438,7 @@ function App() {
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={saveSessionLabels} />
             <StarWindow />
+            <SendToAgentHost workspaces={workspaces} relations={sessionRelations} chat={settings.chat} onOpenSession={(id) => showSessions([id])} />
             {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
             <PageSessionMenuHost
                 workspaces={workspaces}
@@ -3360,6 +3422,7 @@ function App() {
             />
             {/* What the Terminal ↔ Chat switch could not carry (4b9cb0c2) */}
             <HandoffNoticeToast />
+            {isMainAppWindow && <EndedSessionsBand />}
 
             {/* Feedback widget — dev builds, or a machine unlocked in Settings > Feedback */}
             <FeedbackGate />
