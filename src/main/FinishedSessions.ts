@@ -140,14 +140,19 @@ export class FinishedSessions {
             if (state === 'busy') this.restored.delete(child)
             if (this.restored.has(child) && now - this.startedAt < (this.deps.restoreGraceMs ?? FINISHED_RESTORE_GRACE_MS)) continue
             const quietMs = this.deps.quietMs ?? FINISHED_QUIET_MS
-            if (state !== 'exited' && (state !== 'resting' || now - changedAt < quietMs)) continue
+            if (state !== 'exited' && (state !== 'resting' || now - changedAt < quietMs || !this.runsAgent(child))) continue
             const settled = this.requests.filter((request) => request.child === child && now - request.at >= quietMs)
             this.drop((request) => settled.includes(request) && !this.deps.related(request.parent, child))
-            const waitsBelow = this.requests.some((request) => request.parent === child && this.deps.related(child, request.child))
+            const waitsBelow = this.requests.some((request) => request.parent === child && this.runsAgent(request.child) && this.deps.related(child, request.child))
             if (state !== 'exited' && waitsBelow) continue
             finished.push(...settled.filter((request) => this.requests.includes(request)))
         }
         return finished
+    }
+
+    /** A plain terminal is never «at rest»: a command that prints nothing looks the same as a prompt. */
+    private runsAgent(id: string): boolean {
+        return this.deps.session(id)?.agent === true
     }
 
     private async tell(parent: string, requests: FinishedRequest[]): Promise<boolean> {
@@ -222,7 +227,7 @@ export class FinishedSessions {
 }
 
 export function finishedLine(sessions: { id: string; name: string; words: string }[]): string {
-    const tail = '(Sent by CLI Manager, not the person: you gave this work, and the session is at rest now.)'
+    const tail = '(Sent by CLI Manager, not the person: you gave this work, and the session is at rest now. No reply needed.)'
     const label = (session: { id: string; name: string }): string => `${clip(oneLine(session.name), MAX_NAME)} · climanager://session/${session.id.slice(0, 8)}`
     if (sessions.length === 1) {
         const [only] = sessions

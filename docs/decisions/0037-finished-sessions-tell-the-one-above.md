@@ -24,6 +24,7 @@ answer: the app tells the session above by itself. Built that day, it waited in 
 | Work is out | The session above typed into the session under it through the Control API, or opened it with a first prompt. A second message before it rests is the same record |
 | Who | Only up the Tree ([0020](0020-reaching-a-session-is-not-a-relation.md)): a shown pair from the typing session to the other when it ends. Not a reply thread. Both on this Mac — a pair with a remote or host-owned session is skipped. The one above must run an agent; the line would be a command in a shell |
 | Finished | Its screen shows no turn, no question, no background shell or agent, and no change for 5 s (Claude's seasonal snow is not a change); and it has no work out of its own. A first prompt given with the start command ([0033](0033-first-prompt-goes-in-with-the-start-command.md)) must have gone in. A program that ended counts and says so. A question keeps it out: it is the person's, and the dots show it |
+| A plain terminal | Never at rest: a build that prints nothing looks like a prompt. Only its end is told, and it does not hold up the session above it |
 | Already told | Dropped without a line when the finished session typed into the one above since, or the one above read its screen at rest — which is what a returned `wait` does |
 | The line | `[Session finished · <name> · climanager://session/<id8>] <first line of its last answer> (Sent by CLI Manager, …)`, at most 200 characters of answer, secrets masked. Several finished at once are one line, up to five |
 | How | The notice path ([0025](0025-session-notices.md)): `ConversationService.deliverNotice` — only while the one above rests with an empty input box and no question. Otherwise it stays out and is tried again every 3 s |
@@ -32,7 +33,7 @@ answer: the app tells the session above by itself. Built that day, it waited in 
 | Switch | Settings › Agents «Tell the session above when one finishes», Preview ([0022](0022-preview-features-are-marked-and-switchable.md)), on by default; `tellParentWhenDone` through the settings API. Off drops what is out |
 
 It cannot loop: the line goes through the notice path, which records no work, and the app never types into the session
-that finished.
+that finished. The line says no reply is needed; a lead that sends new work each time gets a line each time.
 
 ## Consequences
 
