@@ -232,6 +232,7 @@ export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentP
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
+    private processes = { at: 0, rows: Promise.resolve<AgentProcess[] | null>(null) }
     // Output buffer for terminal preview (stores last N lines per terminal)
     private outputBuffers: Map<string, string[]> = new Map()
     private readonly PREVIEW_BUFFER_LINES = 10
@@ -1712,6 +1713,13 @@ export class TerminalManager {
             return null
         }
         return `${front.pid}:${front.startedAt}`
+    }
+
+    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. */
+    async shellsLeft(maxAgeMs: number): Promise<Set<string>> {
+        if (Date.now() - this.processes.at > maxAgeMs) this.processes = { at: Date.now(), rows: readAgentProcesses() }
+        const rows = await this.processes.rows ?? [], parents = new Set(rows.map(({ ppid }) => ppid))
+        return new Set([...this.terminals].flatMap(([id, { pid }]) => !this.remotePtys.has(id) && !parents.has(pid) && rows.some((row) => row.pid === pid && row.tpgid === pid && isShellInput(row, pid, rows)) ? [id] : []))
     }
 
     /**
