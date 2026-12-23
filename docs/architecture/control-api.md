@@ -714,7 +714,9 @@ Folders and relation edits remain local. See [0029](../decisions/0029-host-sessi
 
 The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists only sessions the
 host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
-`aiControlled`, `controlledBy` and `connectedAt`. It has no search or label filters.
+`aiControlled`, `controlledBy`, `connectedAt` and `hidden` (an Autocron session working in the background
+there: the viewer leaves it out of its lists too, until its own Mac shows it; absent from an older host).
+It has no search or label filters.
 
 ### Another Mac's session list (catalog)
 

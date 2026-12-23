@@ -12,7 +12,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
-import { applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
+import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
@@ -1943,7 +1943,8 @@ export class ControlApiService {
             if (!row) return false
             if (row.aiControlled) this.hostAiSeen.set(session.id, now)
             else this.hostAiSeen.delete(session.id)
-            return applyHostMetadata(session, row)
+            const changed = applyHostMetadata(session, row)
+            return applyHostHidden(session, row) || changed
         })
     }
 
@@ -3477,7 +3478,7 @@ export class ControlApiService {
     }
 
     listHostMetadata(): HostMetadata[] {
-        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote && !s.fromOtherMac).map(s => ({ ...this.metadata(s), remote: null })))
+        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote && !s.fromOtherMac).map(s => ({ ...this.metadata(s), remote: null, hidden: s.hidden === true })))
     }
 
     private metadata(session: TerminalSession): Omit<HostMetadata, 'remote'> {

@@ -1619,7 +1619,7 @@ function App() {
     // a pick from the Browser goes to an agent session's Chat input box (decision 0026)
     const browserSessions = useMemo<BrowserSessionChoice[]>(
         () => sortedWorkspaces.flatMap((workspace) => (workspace.sessions ?? [])
-            .filter((session) => !session.hidden)
+            .filter((session) => !session.hidden && !session.hostHidden)
             .map((session) => ({ id: session.id, name: session.name, chat: chatAgentOf(session.cliToolName) !== null }))),
         [sortedWorkspaces]
     )
