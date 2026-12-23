@@ -179,6 +179,16 @@ test.describe('T617 bots', () => {
         expect(long).toMatch(/^\[Item #1 «x{79}…» answered\] ok$/)
     })
 
+    test('wake: typed but not seen to be submitted — the note does not claim it is still in the box (the bot may have it)', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 's-live', bot: 'ops' })
+        h.bots['deps'].send = async () => false
+        expect(await h.bots.wake('ops', 'check the queue', 'api', { client: 't617' })).toEqual({
+            status: 'typed', sessionId: 's-live', promptSent: false, note: 'The prompt was typed, but it was not seen to be submitted. Look at the input box there.'
+        })
+    })
+
     test('wake: a bot with a session is typed into; a question on screen refuses as send_input does', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
@@ -702,7 +712,12 @@ test.describe('T617 bots', () => {
         createBotHome(h.root, { name: 'ops' })
         const open = h.bots['deps'].open
         h.bots['deps'].open = async (input) => ({ ...(await open(input)), promptSent: false, promptRefused: { status: 409, code: 'input_busy', message: 'The input box already has text.' } })
-        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'input_busy', message: expect.stringContaining('its first message was not sent') })
+        // text already reached the terminal: not «not sent»
+        h.sessions.splice(0)
+        h.bots['deps'].open = async (input) => ({ ...(await open(input)), promptSent: false, promptRefused: { status: 409, code: 'awaiting_input', message: 'A question came up.', written: true } })
+        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't617' })).rejects.toMatchObject({ message: expect.stringMatching(/may already be in it(?!.*was not sent)/) })
+        h.bots['deps'].open = async (input) => ({ ...(await open(input)), promptSent: false, promptRefused: { status: 409, code: 'input_busy', message: 'The input box already has text.' } })
         // through the Control API (the route's code and the MCP tool's error)
         const data: Record<string, unknown> = { workspaces: [] }
         const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }

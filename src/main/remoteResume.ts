@@ -112,8 +112,8 @@ export interface RemoteStart {
     command: string | undefined
     conversation: string | undefined
     at: number
-    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. `typed`: the command once it went in, '' while that is being decided. */
-    shell?: { mark: string | null; since: number; agent: boolean; typed?: string }
+    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. `typed`: the command once it went in, '' while that is being decided. `inTmux`: the host runs the command itself and nobody asks what is in front there, so the agent's own screen ends the wait. */
+    shell?: { mark: string | null; since: number; agent: boolean; typed?: string; inTmux?: true }
 }
 
 /** One of the command lines in front is the command this app typed into that shell: its agent is there. Any other may be a helper. */
@@ -128,8 +128,8 @@ export function startsAgent(remote: RemoteTarget, resolveAlias?: AliasResolver):
 }
 
 /** The new shell still waits for its agent: what is meant for the agent would be run as a command. */
-export function awaitsAgent(shell: RemoteStart['shell'], mark: string | null): boolean {
-    return shell !== undefined && shell.agent && mark !== null && shell.mark === mark && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS
+export function awaitsAgent(shell: RemoteStart['shell'], mark: () => string | null): boolean {
+    return shell !== undefined && shell.agent && shell.mark !== null && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS && shell.mark === mark()
 }
 
 /** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. `type`: false when the terminal did not take it. */
@@ -146,7 +146,7 @@ export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: 
     shell.typed = command
     const taken = type(command)
     if (shell.mark !== null) shell.mark = taken ? watch.mark() : null
-    while (awaitsAgent(shell, watch.mark())) {
+    while (awaitsAgent(shell, () => watch.mark())) {
         if (await shellTakesCommand(watch, shell.mark)) shell.mark = null
     }
 }

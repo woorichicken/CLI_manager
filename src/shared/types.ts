@@ -1403,7 +1403,7 @@ export interface SessionRelation {
 /** Main -> renderer: what the Related sessions dialog shows about a session, read from main's screen copy. */
 export interface SessionPeek {
     sessionId: string
-    /** 'busy': output or a turn in progress. 'starting': no terminal yet. 'exited': the shell ended. */
+    /** 'busy': output or a turn in progress. 'starting': no terminal yet, or a session on another machine that is not connected or still waits for its agent. 'exited': the shell ended. */
     state: 'busy' | 'idle' | 'starting' | 'exited'
     /** A question or permission prompt is waiting for someone. */
     awaitingInput: boolean

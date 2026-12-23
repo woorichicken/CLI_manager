@@ -271,7 +271,7 @@ export class TerminalManager {
     private localClaudeAccount: ((id: string) => string | null) | null = null
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). `newShell`: this app just started it. */
     onRemoteConnection?: (id: string, connected: boolean, newShell?: boolean) => void
-    private readonly typed = new WeakMap<object, number>()
+    private readonly typed = new Map<string, number>()
     /** Enter started a new shell on the other Mac in a session whose shell that Mac's terminal host took down. */
     onRemoteRestarted?: (id: string) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
@@ -950,7 +950,7 @@ export class TerminalManager {
         }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
-        if (!TERMINAL_ANSWER.test(data)) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
+        if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
 
         if (this.cliTracker) {
             if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
@@ -1025,6 +1025,7 @@ export class TerminalManager {
     /** The session is over: what attaches under its id later is the first terminal of another session. */
     forgetSession(id: string): void {
         this.attachedPtys.delete(id)
+        this.typed.delete(id)
     }
 
     hasTerminal(id: string): boolean {
@@ -1116,7 +1117,7 @@ export class TerminalManager {
     /** Changes when this terminal gets another pty or something is typed into it; null without a pty. */
     inputMark(id: string): string | null {
         const pty = this.terminals.get(id) as (DaemonPty & { pid: number }) | undefined
-        return pty ? `${pty.gen ?? pty.pid} ${this.typed.get(pty) ?? 0}` : null
+        return pty ? `${pty.gen ?? pty.pid} ${this.typed.get(id) ?? 0}` : null
     }
 
     /** The shell's pid on the host, for a session in another Mac's daemon (remote Chat reads under it there). */
@@ -1779,6 +1780,8 @@ export class TerminalManager {
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
             // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).
             ;(ptyProcess as DaemonPty).onReattached = async (attach) => {
+                // Before anything is awaited: a marker that comes later is newer than this answer.
+                if (attach.remote) this.events.emit('adopted', id, attach.remote)
                 this.keysRefusedTold.delete(id)
                 try {
                     await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
@@ -1868,6 +1871,7 @@ export class TerminalManager {
     private noteAttached(id: string, pty: unknown): void {
         const last = this.attachedPtys.get(id)
         this.attachedPtys.set(id, pty)
+        if (last !== pty) this.typed.delete(id)
         if (last !== undefined && last !== pty) this.events.emit('replaced', id)
     }
 

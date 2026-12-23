@@ -163,7 +163,7 @@ in Settings.
   (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
   response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
   file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
-  carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+  carry it too (2026-12-13). `remote.connection` is how the session's connection stands (see Session state). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
 
 ### Another Mac's API (`/v1/hosts/:host/api/…`)
 
@@ -665,8 +665,8 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 
 | `state` | Meaning |
 |---|---|
-| `starting` | Session exists, the renderer has not spawned its pty yet |
-| `busy` | Output within the last 1.5s, **or** "esc to interrupt" on screen, **or** a hook reports a running turn |
+| `starting` | Session exists, the renderer has not spawned its pty yet — or a session on another machine cannot take input now, by the same check that refuses it: its connection is not up (409 `remote_disconnected` — connecting, dropped or failing, for as long as that lasts), or its new shell or tmux session still waits for its agent (409 `agent_starting`, 20s at most). `/wait` does not end on it: it goes on, or times out with `state: starting`, and `remote.connection` is how its pipe stands — `connecting`, `waiting` (dropped, reconnecting), `failing` (never reached), `connected` (the agent is starting, or the app holds that Mac for unreachable, decision 0030), null before the terminal has begun to connect and after it ended. Attaching to a tmux session that already runs waits for nothing: an agent that is not up there yet reads `idle` |
+| `busy` | Output, or a session on another machine connecting, within the last 1.5s, **or** "esc to interrupt" on screen, **or** a hook reports a running turn |
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 
@@ -932,7 +932,7 @@ a Loop's prompt and Autocron's get 409 `agent_starting` with `written`: send aga
 agent is seen there, the command is not typed or ended, the person types, or after 20 seconds. `POST /v1/crons/:cron/run`
 answers the same 409 (the run is in its history as `failed`). An agent with no conversation yet
 (Codex and OpenCode get one with their first message) counts as seen when the command in front is the one that was typed.
-A session without a command, or whose command does not run an agent's program as far as this Mac knows, is never refused. A Chat message waiting its turn stays queued and goes once the agent is there.
+A session without a command, or whose command does not run an agent's program as far as this Mac knows, is never refused. Over ssh + tmux the same holds when the host starts the command anew (not when it reattaches to a tmux session that still runs): there it ends once the agent has drawn its input or a question. A Chat message waiting its turn stays queued and goes once the agent is there.
 
 Text already typed stays in the input box, unsubmitted; the app neither presses Enter nor clears it. An input received
 **after** the release is a new request and is typed, so without `controlledOnly` it lands behind that leftover text and
