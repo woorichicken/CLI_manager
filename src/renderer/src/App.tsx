@@ -396,7 +396,7 @@ function App() {
         }
     })
     const memoPaper = settings.memoPaper ?? DEFAULT_MEMO_PAPER
-    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports }), [settings.chat, settings.showProgressReports])
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports, macMention: settings.macMention }), [settings.chat, settings.showProgressReports, settings.macMention])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,

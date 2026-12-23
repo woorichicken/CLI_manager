@@ -1,8 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageSquareText, SquareTerminal } from 'lucide-react'
 import type { ChatPreferences } from '../../../shared/conversation'
 import type { SessionScreenState, TerminalSession } from '../../../shared/types'
 import type { StyledLine, StyledRun } from '../../../shared/terminalStyle'
+import { sameFront, type ShellFront } from '../../../shared/shellLine'
+import { ShellLineInput } from './ShellLineInput'
 import { ChatView } from './ChatView'
 import { ThreadPanel } from './ChatView/ThreadPanel'
 import { electronChatTransport } from '../utils/electronChatTransport'
@@ -15,13 +17,17 @@ import { RemoteHostMark } from './RemoteHostMark'
 /**
  * A session beside the Board or the Map (fb-1203 cd60f1da · b943c54c): clicking a card or a pill opens it here instead
  * of leaving the page. The same card as Chat's reply-thread panel — resize, ✕, Esc — with «Go to session» for the old
- * move. An agent session shows its Chat, which can send too; a shell shows a read-only copy of its last lines, colours
- * kept, drawn as text: a terminal view here would resize the session's pty while its own view is hidden (Terminal
- * Rendering Invariant 2).
+ * move. An agent session shows its Chat, which can send too; a shell shows a copy of its last lines, colours kept,
+ * drawn as text, over a box that types one line (855de93e): a terminal view here would resize the session's pty while
+ * its own view is hidden (Terminal Rendering Invariant 2).
  */
 
 /** How often a shell's last lines are read again while the panel shows them. */
 const SHELL_TAIL_REFRESH_MS = 3000
+/** After a line is sent its output is read soon, then often for a while. */
+const SHELL_ECHO_MS = 120
+const SHELL_BUSY_REFRESH_MS = 500
+const SHELL_BUSY_FOR_MS = 10_000
 /** How near the bottom still counts as reading the newest line. */
 const STICK_TO_BOTTOM_PX = 24
 /** Faint text (SGR 2), as xterm.js draws it. */
@@ -85,7 +91,7 @@ export function SessionPeekPanel({ session, state, exited = false, forkedAt, las
                     }}
                 />
             ) : (
-                <ShellTail key={session.id} sessionId={session.id} />
+                <ShellPanel key={session.id} sessionId={session.id} />
             )}
         </ThreadPanel>
     )
@@ -117,25 +123,67 @@ function LastActivity({ sessionId, lastOutputAt }: { sessionId: string; lastOutp
  * (the page unmounts it behind), so the reading stops with it. Kept at the bottom, where the newest line is, unless
  * the person scrolled up to read.
  */
-function ShellTail({ sessionId }: { sessionId: string }): React.ReactElement {
+function ShellPanel({ sessionId }: { sessionId: string }): React.ReactElement {
     const [lines, setLines] = useState<StyledLine[] | null>(null)
-    const box = useRef<HTMLDivElement>(null)
+    const [front, setFront] = useState<ShellFront | null>(null)
     const atBottom = useRef(true)
+    const busyUntil = useRef(0)
+    const readSoon = useRef<() => void>(() => undefined)
     useEffect(() => {
         let gone = false
+        let timer = 0
+        // one read at a time: the next is timed from this one's answer, so a slow read never lands over a newer one
+        let reading = false
+        let again = false
+        const plan = (ms: number): void => {
+            window.clearTimeout(timer)
+            timer = window.setTimeout(read, ms)
+        }
         const read = (): void => {
+            if (reading) {
+                again = true
+                return
+            }
+            reading = true
             void window.api.shellPeek(sessionId).then(
-                (peek) => { if (!gone) setLines(shellTailLines(peek.lines)) },
+                (peek) => {
+                    if (gone) return
+                    setLines(shellTailLines(peek.lines))
+                    setFront((old) => (peek.front && old && sameFront(old, peek.front) ? old : peek.front ?? null))
+                },
                 () => { if (!gone) setLines([]) }
-            )
+            ).finally(() => {
+                reading = false
+                if (gone) return
+                plan(again ? 0 : Date.now() < busyUntil.current ? SHELL_BUSY_REFRESH_MS : SHELL_TAIL_REFRESH_MS)
+                again = false
+            })
+        }
+        readSoon.current = () => {
+            busyUntil.current = Date.now() + SHELL_BUSY_FOR_MS
+            plan(SHELL_ECHO_MS)
         }
         read()
-        const timer = window.setInterval(read, SHELL_TAIL_REFRESH_MS)
         return () => {
             gone = true
-            window.clearInterval(timer)
+            window.clearTimeout(timer)
         }
     }, [sessionId])
+    const typed = useCallback((): void => {
+        // the answer to a line is at the bottom, whatever was being read above
+        atBottom.current = true
+        readSoon.current()
+    }, [])
+    return (
+        <div className="session-peek-shell">
+            <ShellTail sessionId={sessionId} lines={lines} atBottom={atBottom} />
+            <ShellLineInput sessionId={sessionId} front={front} onTyped={typed} />
+        </div>
+    )
+}
+
+function ShellTail({ sessionId, lines, atBottom }: { sessionId: string; lines: StyledLine[] | null; atBottom: React.MutableRefObject<boolean> }): React.ReactElement {
+    const box = useRef<HTMLDivElement>(null)
     useLayoutEffect(() => {
         const element = box.current
         if (element && atBottom.current) element.scrollTop = element.scrollHeight
@@ -150,7 +198,7 @@ function ShellTail({ sessionId }: { sessionId: string }): React.ReactElement {
             className="session-peek-tail"
             data-session-peek-tail={sessionId}
             role="log"
-            aria-label="Terminal output, read only — Go to session to type in it"
+            aria-label="Terminal output"
             onScroll={onScroll}
         >
             {lines === null

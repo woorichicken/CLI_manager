@@ -1,16 +1,18 @@
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Bot, FileText, Loader2, Plus, Puzzle, Square, SquareTerminal, X } from 'lucide-react'
+import { AlertTriangle, ArrowUp, Bot, FileText, Loader2, Plus, Puzzle, Server, Square, SquareTerminal, X } from 'lucide-react'
 import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, ChatTransport, SessionMention } from '../../../../shared/conversation'
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
 import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, sendsQueuedNow, skillTriggerFor } from './chatLib'
 import { QuickReplyRow } from './QuickReplyRow'
-import { appendDraft, onDraftReplaced, readDraft, saveDraft } from './draftStore'
+import { appendDraft, onDraftReplaced, readDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
 import { useDictation } from './useDictation'
 import { mentionNameFor, sessionMentionText } from '../../utils/sessionMentions'
-import { isPluginChoice, menuGroupOf, pluginChoices, type MenuChoice } from './pluginChoices'
+import { macMentionTrigger, macMenuQuery, readMacMention } from '../../../../shared/macMention'
+import { MacMentionNote, useChatMacs } from './MacMentionNote'
+import { isMacChoice, isPluginChoice, macChoices, menuGroupOf, pluginChoices, type MenuChoice } from './pluginChoices'
 import type { PluginMentionGroup } from '../../../../shared/plugins'
 
 export { appendDraft } from './draftStore'
@@ -87,11 +89,12 @@ function isSessionMention(choice: MenuChoice): choice is SessionMention {
     return typeof choice !== 'string' && 'workspace' in choice
 }
 function isCommandChoice(choice: MenuChoice): choice is ChatCommand {
-    return typeof choice !== 'string' && !isSessionMention(choice) && !isPluginChoice(choice)
+    return typeof choice !== 'string' && !isSessionMention(choice) && !isPluginChoice(choice) && !isMacChoice(choice)
 }
 
 function menuChoiceKey(choice: MenuChoice): string {
     if (isSessionMention(choice)) return `session:${choice.id}`
+    if (isMacChoice(choice)) return `mac:${choice.mac.id}`
     if (isPluginChoice(choice)) return `plugin:${choice.plugin}:${choice.item.id}`
     if (isCommandChoice(choice)) return `${choice.trigger ?? '/'}${choice.name}`
     return choice as string
@@ -142,6 +145,8 @@ export interface ComposerProps {
     onInterrupt(): Promise<string | null>
     /** a refusal that the terminal explains (no_input_line) offers it */
     onOpenTerminal?: () => void
+    /** «Show» after a message opened a session on a Mac */
+    onShowSession?: (sessionId: string) => void
     /** the row under the box (model, context, plan) */
     status?: ReactNode
     /** Claude's dim next-prompt suggestion (ConversationSnapshot.suggestion): shown while the box is empty */
@@ -164,7 +169,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => readDraft(sessionId))
@@ -181,7 +186,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true } | null>(null)
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true; showSession?: string } | null>(null)
     const queueSeen = useRef(false)
     useEffect(() => {
         if (!notice?.queued) return
@@ -209,6 +214,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const picker = useRef<HTMLInputElement>(null)
     const attachmentsRef = useRef<Attachment[]>([])
     attachmentsRef.current = attachments
+    const shownSession = useRef(sessionId)
+    shownSession.current = sessionId
     const textRef = useRef(text)
     textRef.current = text
 
@@ -394,7 +401,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             stop?.()
         }
     }, [transport])
-    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex, builtinsAtStartOnly, pluginChars)
+    // `&Mini …` (63b0b7c9): opening the message only — after other words the symbol is a plugin's, or just a character
+    const macSymbol = transport.openOnMac ? macMentionTrigger(preferences.macMention) : null
+    const readMacs = useChatMacs(transport, macSymbol !== null && text.trimStart().startsWith(macSymbol))
+    const macs = readMacs ?? []
+    const macMention = readMacMention(text, macSymbol, macs)
+    const [sendHere, setSendHere] = useState(false)
+    const mentionsMac = macMention?.kind === 'mac'
+    useEffect(() => { if (!mentionsMac) setSendHere(false) }, [mentionsMac, sessionId])
+    const macTarget = macMention?.kind === 'mac' && !sendHere ? macMention : null
+    const macMenu = menuDismissed ? null : macMenuQuery(text, caret, macSymbol)
+    const trigger = menuDismissed
+        ? null
+        : activeTrigger(text, caret, codex, builtinsAtStartOnly, pluginChars) ??
+          (macMenu && macs.length > 0 ? { kind: 'plugin' as const, char: macSymbol!, query: macMenu.query, start: macMenu.start } : null)
     // the menu needs the list, and so does telling which words in the draft are commands
     // once each: a list saved with the same phrase twice draws one chip (the chip is keyed by its text)
     const quickReplies = [...new Set((preferences.quickReplies ?? DEFAULT_QUICK_REPLIES).filter((reply) => reply.trim()))]
@@ -477,11 +497,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const commandChoices = trigger?.kind === 'slash' && commands ? rankCommands(commands, trigger, usage) : []
     const shownSessions = trigger?.kind === 'file' && sessionMentions.query === trigger.query ? sessionMentions.rows : []
     const shownPlugins = pluginChar !== null && pluginMentions.char === pluginChar && pluginMentions.query === pluginQuery ? pluginChoices(pluginMentions.groups) : []
+    const shownMacs = macMenu && trigger?.kind === 'plugin' && trigger.char === macSymbol ? macChoices(macs, macMenu.query, macSymbol) : []
     const choices: MenuChoice[] =
-        trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : trigger?.kind === 'plugin' ? shownPlugins : []
+        trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : trigger?.kind === 'plugin' ? [...shownMacs, ...shownPlugins] : []
     // Only the command reads light blue, wherever it stands (85259f8e · 1fcd9008 · e833d0b9), and a session picked
     // with `@` (a9ed0f1c). A textarea has one colour, so its words go transparent and a copy underneath paints them.
-    const picked = pluginPicks.get(sessionId) ?? NO_PICKS
+    const pluginPicked = pluginPicks.get(sessionId) ?? NO_PICKS
+    const macTyped = macTarget?.typed
+    const picked = useMemo(() => (macTyped ? [...pluginPicked, macTyped] : pluginPicked), [pluginPicked, macTyped])
     const pieces = useMemo(
         () => composerPieces(text, { commands: commands && wantsCommands ? commands : null, codex, builtinsAtStartOnly, sessionName: mentionNameFor, picked }),
         [text, commands, wantsCommands, codex, builtinsAtStartOnly, picked]
@@ -518,6 +541,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 ? `${fileMention(choice)} `
                 : isSessionMention(choice)
                   ? `${sessionMentionText(choice)} `
+                  : isMacChoice(choice)
+                    ? `${choice.trigger}${choice.mac.name} `
                   : isPluginChoice(choice)
                     ? `${choice.item.text} `
                     : `${choice.trigger ?? '/'}${choice.name} `
@@ -600,6 +625,47 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             queueSeen.current = false
             setNotice({ tone: 'info', text: result.notice ?? `${agentName} is working — it gets this when the turn ends.`, queued: true })
         }
+    }
+
+    /** `&Mini …`: the task leaves for a new session there; the box is free for the next words at once. */
+    const sendToMac = async (target: NonNullable<typeof macTarget>): Promise<void> => {
+        if (attachments.length > 0) {
+            setNotice({ tone: 'error', text: `Attached files stay on this Mac — take them off to send to ${target.mac.name}.` })
+            return
+        }
+        if (!target.task) {
+            setNotice({ tone: 'error', text: `Say what to do after ${target.typed}.` })
+            return
+        }
+        const written = text
+        lastBoxSendAt.current = Date.now()
+        const dictated = dictation.takeForSend()
+        setDraft('')
+        setNotice({ tone: 'info', text: `Opening ${target.mac.agent} on ${target.mac.name}…` })
+        const result = await transport.openOnMac!(sessionId, target.mac.id, target.task).catch((error: unknown) => ({ status: 'rejected' as const, message: error instanceof Error ? error.message : String(error) }))
+        if (result.status === 'rejected') {
+            // through the saved draft: this box may show another session by now
+            returnToDraft(sessionId, written)
+            if (shownSession.current === sessionId) {
+                dictation.restore(dictated)
+                setNotice({ tone: 'error', text: `Nothing opened on ${target.mac.name}: ${result.message}` })
+            }
+            return
+        }
+        // the words wait in the new session's own box, not in this one, where Enter would open a second session
+        if (result.message === 'held') returnToDraft(result.sessionId, target.task)
+        if (shownSession.current !== sessionId) return
+        dictation.sent(dictated, target.task)
+        setNotice({
+            tone: result.message === 'sent' ? 'info' : 'error',
+            showSession: result.sessionId,
+            text:
+                result.message === 'sent'
+                    ? `Opened «${result.name}» on ${target.mac.name}; the message went in.`
+                    : result.message === 'held'
+                      ? `Opened «${result.name}» on ${target.mac.name}, but the message did not go in. ${result.why ?? `${target.mac.agent} may ask something first.`} Your words wait in that session's Chat box.`
+                      : `Opened «${result.name}» on ${target.mac.name}, but the message was not seen to go in — look there before sending it again.`
+        })
     }
 
     /** one quick reply at a time: taps on any chip wait until the Mac has answered the first */
@@ -721,6 +787,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
      * the line, so the button is the only way to pick by number.
      */
     const submit = (): void => {
+        if (readMacs === null) {
+            // a pasted or restored `&Mini …` sent before the list is here would go to this chat unsaid
+            setNotice({ tone: 'error', text: 'Reading your Macs… press Enter again.' })
+            return
+        }
+        if (macTarget) {
+            void sendToMac(macTarget)
+            return
+        }
         if (pendingPick && text.trim() === '') {
             onConfirmPick()
             return
@@ -850,10 +925,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                             </button>
                         </>
                     )}
+                    {notice.showSession && onShowSession && (
+                        <>
+                            {' '}
+                            <button type="button" className="chat-link-button" data-testid="chat-composer-show-session" onClick={() => onShowSession(notice.showSession!)}>
+                                Show
+                            </button>
+                        </>
+                    )}
                 </p>
             )}
+            {macMention && macSymbol && !menuOpen && (macMention.kind !== 'unknown' || /\s/.test(text.trimStart())) && (
+                <MacMentionNote mention={macMention} trigger={macSymbol} attached={attachments.length > 0} here={sendHere} onHere={(here) => { setSendHere(here); box.current?.focus() }} />
+            )}
             {menuOpen && trigger && (
-                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : trigger.kind === 'plugin' ? 'Plugins' : 'Sessions, plugins and files'} data-testid="chat-complete">
+                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : trigger.kind === 'plugin' ? (shownMacs.length > 0 ? 'Macs and plugins' : 'Plugins') : 'Sessions, plugins and files'} data-testid="chat-complete">
                     {trigger.kind === 'slash' && commandNotice && (
                         <div className="chat-complete-group" role="note" data-testid="chat-complete-notice">
                             {commandNotice}
@@ -885,7 +971,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                     aria-selected={index === selected}
                                     className={`chat-complete-row${index === selected ? ' is-selected' : ''}`}
                                     data-testid="chat-complete-row"
-                                    data-kind={isSession ? 'session' : plugin ? 'plugin' : isCommand ? 'command' : 'file'}
+                                    data-kind={isSession ? 'session' : isMacChoice(choice) ? 'mac' : plugin ? 'plugin' : isCommand ? 'command' : 'file'}
                                     {...(isSessionMention(choice) ? { 'data-session-mention': choice.id } : {})}
                                     {...(plugin ? { 'data-plugin-mention': plugin.plugin } : {})}
                                     onMouseDown={(event) => event.preventDefault()}
@@ -903,6 +989,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                                     {RELATION_LABEL[choice.relation]}
                                                 </span>
                                             )}
+                                        </>
+                                    ) : isMacChoice(choice) ? (
+                                        <>
+                                            <Server size={12} aria-hidden="true" />
+                                            <span className="chat-complete-name">{choice.mac.name}</span>
+                                            <span className="chat-complete-description">{choice.mac.agent} · {choice.mac.folder}{choice.mac.account ? ` · ${choice.mac.account}` : ''}</span>
                                         </>
                                     ) : plugin ? (
                                         <>

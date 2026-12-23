@@ -117,6 +117,15 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
+### 옆 칸 한 줄 입력 · `&Mac` — 머지 전 검토에서 남긴 것 넷 (2026-12-24 decided3 검토, 코드로만 읽음)
+
+- 관찰
+  - 방향키만 누르거나 `less` 를 `q` 로 닫은 뒤에도 「Something was typed…」로 한 번 거절한다(`TerminalManager.ts` `ENDS_THE_LINE`) — 다시 누르면 되고 잘못 실행되지는 않는다.
+  - 커서를 줄 가운데 둔 채 「Clear it and run mine」을 누르면 bash·zsh vi 모드의 ⌃U 가 커서 앞만 지울 수 있다(`shellLine.ts` `CLEAR_LINE`, 실행해 보지 않음).
+  - `&Mac` 으로 보낸 뒤 그 맥이 뜨기 전(최대 1분쯤)에 앱을 끄거나 새로 고치면 글이 사라지고, 이 길에는 `MAX_CHAT_TEXT_LENGTH` 검사가 없다(`Composer.tsx` `sendToMac`).
+  - 다른 맥 tmux 안의 vim·less 를 「전체 화면」으로 못 알아봐 옆 칸 입력이 살아 있다(원격은 `frontProgram` 이 늘 `unknown`, tmux 가 대체 화면을 끔).
+- 트리거 — 이 중 하나의 제보가 오거나 `shellLine.ts` 를 다시 만질 때. 둘째·셋째부터.
+
 ### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
 
 - 관찰 — 이 맥 Loop 탭의 × 는 목록에서만 빼고 터미널(과 그 안의 Claude)은 남긴다: 어디서도 안 보인 채 앱이 꺼질 때까지 돈다. Restart 는 Ctrl-C 한 번 뒤 곧바로 `claude --resume …` 을 친다 — Claude 가 살아 있으면 그 줄이 말로 들어갈 수 있다. API·다른 맥에서 부르는 길(결정 0034 조각 5)은 끝난 것을 보고 치고, 지우면 끝낸다.

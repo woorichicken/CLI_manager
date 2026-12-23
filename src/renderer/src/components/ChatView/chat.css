@@ -89,7 +89,21 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
    the left. The container query below lays the card over the content when the row is narrow, as in a chat. */
 .session-peek-row { position: relative; display: flex; flex-direction: row; gap: 10px; container-type: inline-size; container-name: chat-layout; color: var(--chat-fg); }
 .session-peek-row > .chat-thread-panel { z-index: 5; }
-.session-peek-tail { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.35; color: #e0e0e0; background: rgba(0, 0, 0, 0.28); white-space: pre; }
+.session-peek-shell { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.session-peek-tail { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.35; color: #e0e0e0; background: rgba(0, 0, 0, 0.28); white-space: pre; }
+.shell-line { flex-shrink: 0; padding: 8px 10px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); background: rgba(0, 0, 0, 0.28); font-size: 0.8em; }
+.shell-line-row { display: flex; align-items: center; gap: 6px; }
+.shell-line-mark { flex-shrink: 0; color: var(--chat-faint); font-family: var(--font-mono, ui-monospace, monospace); }
+.shell-line-row input { flex: 1; min-width: 0; height: 30px; padding: 0 9px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); color: #e8e8ec; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.95em; outline: none; }
+.shell-line-row input:focus { border-color: rgba(96, 165, 250, 0.7); }
+.shell-line-row input:disabled { opacity: 0.55; }
+.shell-line-row button { flex-shrink: 0; height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14); color: #d4d4dc; }
+.shell-line-row button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.shell-line-row button:disabled { opacity: 0.4; }
+.shell-line-note { margin: 0 0 6px; color: #a1a1aa; line-height: 1.4; }
+.shell-line-note.is-error { color: #fca5a5; }
+.shell-line-note code { display: block; margin: 3px 0; padding: 3px 6px; border-radius: 5px; background: rgba(0, 0, 0, 0.35); color: #e4e4e7; white-space: pre; overflow-x: auto; }
+.shell-line-note button { color: #93c5fd; text-decoration: underline; }
 .session-peek-tail-line { width: max-content; min-width: 100%; }
 .session-peek-tail-note { font-family: inherit; color: var(--chat-faint); }
 @container chat-layout (max-width: 759px) {
@@ -682,6 +696,12 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .chat-fork-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .chat-fork-actions button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--chat-line); }
 .chat-fork-actions .chat-fork-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.chat-mac-note { display: flex; align-items: flex-start; gap: 8px; margin: 0 4px 6px; padding: 7px 10px; border-radius: 9px; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(96, 165, 250, 0.3); color: var(--chat-fg); font-size: 0.85em; line-height: 1.4; }
+.chat-mac-note svg { flex-shrink: 0; margin-top: 3px; color: #93c5fd; }
+.chat-mac-note > span { flex: 1; min-width: 0; }
+.chat-mac-note small { display: block; opacity: 0.75; font-size: 0.95em; }
+.chat-mac-note code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.95em; }
+.chat-mac-note button { flex-shrink: 0; }
 .chat-fork-notice { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 31; display: flex; align-items: flex-start; gap: 8px; width: max-content; max-width: min(520px, calc(100% - 32px)); padding: 9px 12px; border-radius: 10px; background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); font-size: 13px; line-height: 1.4; }
 .chat-fork-notice svg { flex-shrink: 0; margin-top: 2px; color: #93c5fd; }
 .chat-fork-notice[data-state="rejected"] svg { color: #fca5a5; }

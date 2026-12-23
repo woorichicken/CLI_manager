@@ -471,7 +471,8 @@ const TOOLS: ToolDefinition[] = [
                 default_cwd: { type: 'string', description: 'Folder on the host new sessions start in (default: home). It must exist there.' },
                 enabled: { type: 'boolean', description: 'Default true.' },
                 claude_account: { type: 'string', description: '"none", "aswap", or a token name (letters, digits, _ and -).' },
-                runs_cli_manager: { type: 'boolean', description: 'The host runs CLI Manager with «Sessions from other Macs» on: new sessions there live in its terminal host (it keeps them when this Mac is off) instead of tmux. Default false.' }
+                runs_cli_manager: { type: 'boolean', description: 'The host runs CLI Manager with «Sessions from other Macs» on: new sessions there live in its terminal host (it keeps them when this Mac is off) instead of tmux. Default false.' },
+                agent: { type: 'string', enum: ['claude', 'codex', 'agy', 'opencode'], description: "What «&<name> …» in a chat of the app starts there. Left out: the person's main agent." }
             },
             required: ['name', 'target']
         }
@@ -489,7 +490,8 @@ const TOOLS: ToolDefinition[] = [
                 default_cwd: { type: 'string' },
                 enabled: { type: 'boolean' },
                 claude_account: { type: 'string', description: '"none", "aswap", or a token name.' },
-                runs_cli_manager: { type: 'boolean', description: 'New sessions there live in its CLI Manager (true) or its tmux (false). Sessions already open keep how they started.' }
+                runs_cli_manager: { type: 'boolean', description: 'New sessions there live in its CLI Manager (true) or its tmux (false). Sessions already open keep how they started.' },
+                agent: { type: 'string', enum: ['claude', 'codex', 'agy', 'opencode', ''], description: 'What «&<name> …» in a chat of the app starts there; "" goes back to the main agent.' }
             },
             required: ['host']
         }
@@ -1060,6 +1062,7 @@ function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     if ('target' in args) body.target = args.target
     if ('default_cwd' in args) body.defaultCwd = args.default_cwd
     if ('enabled' in args) body.enabled = args.enabled
+    if ('agent' in args) body.agent = args.agent
     if ('runs_cli_manager' in args) body.runsCliManager = args.runs_cli_manager
     if ('claude_account' in args) {
         const account = args.claude_account
