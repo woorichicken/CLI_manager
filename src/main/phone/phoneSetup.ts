@@ -21,11 +21,15 @@ import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThre
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
-import { sessionForestFor, unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { mergedForest } from '../../renderer/src/utils/otherMacs'
+import type { HostReachView } from '../../shared/hostCatalog'
+import { phoneOtherMacs } from './phoneOtherMacs'
 import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, sidebarBots } from '../../renderer/src/utils/bots'
-import type { BotView } from '../../shared/bots'
+import { botSessionTitle, type BotProfile, type BotView } from '../../shared/bots'
 import { botItemSections, botItemsOf } from '../../shared/botItems'
 import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
+import type { BotPictureBytes } from '../botProfile'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
@@ -88,6 +92,8 @@ export interface PhoneSetupDeps {
     recentSessions(): string[]
     /** A session another Mac runs here that is one of its bots, by the last list read. */
     isRemoteBot?(session: TerminalSession): boolean
+    /** That bot, and the name it is shown by. */
+    remoteBotOf?(session: TerminalSession): Pick<BotView, 'name' | 'displayName'> | undefined
     /** the Related sessions pairs (SessionRelations) — the phone's Tree is the sidebar's (7c4165af) */
     sessionRelations?(): SessionRelation[]
     /**
@@ -103,13 +109,17 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
+    /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
+    otherMacs?(): HostReachView[]
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
     feedback?: PhoneFeedbackDeps
 }
 
 export interface PhoneBotsDeps {
     /** the bots and their homes (BotService.homes — no memory read: the list polls) */
-    homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>>
+    homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths' | keyof BotProfile>>
+    /** a bot's picture, when it has one that can be drawn */
+    picture?(name: string): BotPictureBytes | null
     /** every checklist, as the header keeps them */
     checklists(): Checklist[]
     /** the Mac row's press: BotService.open — the bot's own session, opened in its home when it has none */
@@ -125,6 +135,8 @@ export interface PhoneSetup {
     server: PhoneServer
     /** apply the saved setting at startup */
     start(): Promise<void>
+    /** Where a phone opens this Mac's page, '' while Phone is off or Tailscale is not known. */
+    ownUrl(): string
     /** a session was deleted */
     forgetSession(sessionId: string): void
 }
@@ -184,8 +196,11 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         return [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
     }
 
-    const shownBots = (settings = deps.store.get('settings') as UserSettings | undefined) =>
-        deps.bots && botsShown(settings) ? sidebarBots(deps.bots.homes(), hiddenBotNames(settings)) : []
+    const shownBots = (settings = deps.store.get('settings') as UserSettings | undefined, homes = deps.bots?.homes() ?? []) =>
+        botsShown(settings) ? sidebarBots(homes, hiddenBotNames(settings)) : []
+    /** The bot a session is, this Mac's or another's, as the rows name it. */
+    const botOfSession = (homes: ReturnType<PhoneBotsDeps['homes']>) => (session: TerminalSession) =>
+        (session.bot ? homes.find((bot) => bot.name === session.bot) : undefined) ?? deps.remoteBotOf?.(session)
     const shownBotNames = (): string[] => shownBots().map((bot) => bot.name)
 
     const listSessions = (): PhoneSessionsResponse => {
@@ -214,6 +229,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             })
         )
         const templateLogos: Record<string, string> = {}
+        const homes = deps.bots?.homes() ?? []
+        const botOf = botOfSession(homes)
         const sessions = ordered.map(({ workspace, session }): PhoneSession => {
             const dot = dots.get(session.id)
             const state: PhoneSessionState = phoneSessionState(deps.terminals.hasTerminal(session.id), deps.mirror.hasExited(session.id), dot)
@@ -228,9 +245,12 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 icon = 'logo'
                 templateLogos[session.templateId] = logo
             } else if (visibleAiControl(session)) icon = 'ai'
+            const bot = botOf(session)
+            const picture = session.bot ? homes.find((home) => home.name === session.bot)?.picture : undefined
             return {
                 id: session.id,
-                name: session.name,
+                name: botSessionTitle(session.name, bot),
+                ...(bot ? { bot: { name: bot.name, ...(picture ? { picture } : {}) } } : {}),
                 workspaceId: workspace.id,
                 workspaceName: workspace.name,
                 agent,
@@ -245,24 +265,27 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(icon ? { icon } : {}),
                 ...(icon === 'logo' ? { templateId: session.templateId } : {}),
                 ...(icon === 'role' && session.role ? { workRole: session.role } : {}),
-                ...(threads.has(session.id) ? { thread: true as const } : {})
+                ...(threads.has(session.id) ? { thread: true as const } : {}),
+                ...(session.putAway ? { putAway: true as const } : {})
             }
         })
         // The sidebar's Tree (Sidebar/index.tsx sessionForest): the same function over the same entries —
         // the sidebar's order with pinned first and no recently viewed order, so a look never moves a row.
-        const forest = settings?.showSessionTree === false
-            ? null
-            : sessionForestFor(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []))
+        const showsTree = settings?.showSessionTree !== false
+        const hosts = deps.otherMacs?.() ?? []
+        const forest = mergedForest(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []), hosts)
+        const otherMacs = phoneOtherMacs({ hosts, forest, macs: resolvePhoneMacOrder((settings?.phone ?? DEFAULT_PHONE).macOrder, { self: tailscale.peek()?.selfMac ?? null, peers: tailscale.peek()?.peers ?? [] }), maskLine })
         let bots: PhoneBot[] | undefined
         if (deps.bots && botsShown(settings)) {
             const items = botItems(deps.bots.checklists())
-            bots = shownBots(settings).map((bot): PhoneBot => {
+            bots = shownBots(settings, homes).map((bot): PhoneBot => {
+                const shown = { name: bot.name, ...(bot.displayName ? { displayName: bot.displayName } : {}), ...(bot.picture ? { picture: bot.picture } : {}) }
                 const own = botOwnSession(bot, all)
                 const needsYou = needsYouCount(items, bot.name)
                 const todo = openItemCount(items, bot.name) - needsYou
-                if (!own) return { name: bot.name, sessionId: null, needsYou, todo }
+                if (!own) return { ...shown, sessionId: null, needsYou, todo }
                 const state = phoneSessionState(deps.terminals.hasTerminal(own.session.id), deps.mirror.hasExited(own.session.id), dots.get(own.session.id))
-                return { name: bot.name, sessionId: own.session.id, state, needsYou, todo }
+                return { ...shown, sessionId: own.session.id, state, needsYou, todo }
             })
         }
         return {
@@ -274,14 +297,15 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 .map(({ folder }) => ({ id: folder.id, name: folder.name })),
             // every folder, empty ones too: where «Move to Folder» may send a row (decision 0009 amendment 2026-12-03)
             ...(deps.moveSessionToFolder ? { allSessionFolders: sessionFolders.map((folder) => ({ id: folder.id, name: folder.name })) } : {}),
-            ...(forest
+            ...(showsTree
                 ? {
                       tree: {
-                          rows: forest.rows.map((row) => ({ id: row.session.id, depth: row.depth })),
-                          unlinked: forest.unlinked.map((entry) => entry.session.id)
+                          rows: forest.rows.map(({ id, depth }) => ({ id, depth })),
+                          unlinked: forest.unlinked.map(({ id }) => id)
                       }
                   }
-                : {})
+                : {}),
+            ...(otherMacs.length > 0 ? { otherMacs } : {})
         }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
@@ -299,6 +323,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const session = own ? botOwnSession(own, workspaces()) : null
         return { ...answered, bot: assignee.name, n: index + 1, sessionId: session?.session.id ?? null }
     }
+    const botPicture = (name: string): BotPictureBytes | null => (shownBotNames().includes(name) ? deps.bots?.picture?.(name) ?? null : null)
+
     const botQuestions = (name: string): PhoneBotQuestion[] | null => {
         if (!deps.bots || !shownBotNames().includes(name)) return null
         const checklists = deps.bots.checklists()
@@ -344,7 +370,14 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const relations = deps.sessionRelations?.() ?? []
         const unlisted = unlistedSessionIds(relations, all)
         const listed = drawnSessions(all, settings, folders).filter((entry) => !unlisted.has(entry.session.id))
-        return relatedForPhone(relations, listed, all, id)
+        const botOf = botOfSession(deps.bots?.homes() ?? [])
+        const titled = (session: TerminalSession): TerminalSession => ({ ...session, name: botSessionTitle(session.name, botOf(session)) })
+        return relatedForPhone(
+            relations,
+            listed.map((entry) => ({ ...entry, session: titled(entry.session) })),
+            all.map((workspace) => ({ ...workspace, sessions: (workspace.sessions ?? []).map(titled) })),
+            id
+        )
     }
     // the Chat box's `@` menu (phoneMentions.ts): the Mac's «Sessions» group from the stored values, and file names
     // under the session's folder — the folder ConversationService gives the session (its cwd, else its workspace's)
@@ -404,7 +437,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
-        ...(deps.bots ? { botQuestions, botUpNext, openBot, answerBotItem } : {}),
+        ...(deps.bots ? { botQuestions, botUpNext, openBot, answerBotItem, botPicture } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
@@ -522,6 +555,11 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         async start() {
             const state = await server.apply(settings())
             if (state.error) console.error('[phone]', state.error)
+        },
+        ownUrl() {
+            if (!server.state().running) return ''
+            const test = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_PHONE_URL : undefined
+            return test ?? tailscale.peek()?.selfMac?.url ?? ''
         },
         forgetSession(sessionId) {
             push.forgetSession(sessionId)

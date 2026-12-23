@@ -6,7 +6,7 @@ import path from 'path'
 import { Readable } from 'stream'
 import { fileExtension } from '../shared/fileKinds'
 import type { DocPreviewOpenResult, DocPreviewRefusal } from '../shared/docPreview'
-import { DOC_PREVIEW_MAX_BYTES, DOC_PREVIEW_MESSAGE, DOC_PREVIEW_ORIGIN, DOC_PREVIEW_SANDBOX } from '../shared/docPreview'
+import { DOC_PREVIEW_CHAT_FRAME, DOC_PREVIEW_MAX_BYTES, DOC_PREVIEW_MESSAGE, DOC_PREVIEW_ORIGIN, DOC_PREVIEW_SANDBOX } from '../shared/docPreview'
 import { bridgeOffset, documentCharset } from './phone/phoneDoc'
 
 /**
@@ -19,7 +19,8 @@ import { bridgeOffset, documentCharset } from './phone/phoneDoc'
  * No Electron here, so the unit test (T146) runs it on Node.
  */
 
-const TOKENS_KEPT = 32
+/** Enough that the cards of a long chat never push out the token of a page still open beside it. */
+const TOKENS_KEPT = 128
 const HEAD_BYTES = 64 * 1024
 /** Pictures and fonts beside a document: the phone's picture limit. */
 const SIDE_FILE_MAX_BYTES = 10_000_000
@@ -72,7 +73,14 @@ export interface DocPreviewToken {
 export class DocPreviewTokens {
     private readonly tokens = new Map<string, DocPreviewToken>()
 
+    /** The document's token — the one it has, moved to the newest place, or a new one. */
     mint(entry: Omit<DocPreviewToken, 'token'>): DocPreviewToken {
+        for (const kept of this.tokens.values()) {
+            if (kept.root !== entry.root || kept.document !== entry.document || kept.sideFiles !== entry.sideFiles) continue
+            this.tokens.delete(kept.token)
+            this.tokens.set(kept.token, kept)
+            return kept
+        }
         while (this.tokens.size >= TOKENS_KEPT) {
             const oldest = this.tokens.keys().next().value
             if (oldest === undefined) break
@@ -147,6 +155,22 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
     // fields while it loads, or keeping a draft in the storage above, is not a person writing. The words never leave the page.
     var touched = []
     var dirty = false
+    // Drawn folded in a chat: a page that focuses its own field must not take the keyboard from the message box. The
+    // window's inert does not reach a page in another process (measured 2026-12-23, T987).
+    if (window.name === '${DOC_PREVIEW_CHAT_FRAME}') {
+        var folded = true
+        var guard = function (owner) {
+            var focus = owner && owner.focus
+            if (focus) owner.focus = function () { if (!folded) return focus.apply(this, arguments) }
+        }
+        guard(window)
+        guard(window.HTMLElement && window.HTMLElement.prototype)
+        guard(window.SVGElement && window.SVGElement.prototype)
+        window.addEventListener('message', function (event) {
+            var data = event.data
+            if (event.source === parent && data && data.type === '${DOC_PREVIEW_MESSAGE}' && typeof data.folded === 'boolean') folded = data.folded
+        })
+    }
     var editable = function (el) {
         if (!el || el.nodeType !== 1) return false
         var tag = String(el.tagName || '').toUpperCase()

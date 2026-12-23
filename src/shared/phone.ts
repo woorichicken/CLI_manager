@@ -91,6 +91,11 @@ export interface PhoneSession {
     host?: string
     hostState?: RemoteConnectionState
     pinned?: boolean
+    /**
+     * It is a bot's session: the bot's real name (`name` above is then the shown one, unless the person renamed the
+     * session) and its picture's version — GET bots/<name>/picture?v=<version>.
+     */
+    bot?: { name: string; picture?: string }
     /** how many memo pages hold something; absent when the memo is empty (84188aa0) */
     memoPages?: number
     /**
@@ -108,9 +113,11 @@ export interface PhoneSession {
     /**
      * A reply's thread (a fork opened with «Reply in thread», 1b965ad1). The Mac sidebar does not list
      * it, so the phone's List and Tree skip it too; the phone's search still finds it. Autocron's background
-     * sessions (TerminalSession.hidden) carry it too, for the same reason, until a person opens one.
+     * sessions (TerminalSession.hidden) carry it too, for the same reason, until a person opens one — and sessions the person hid (putAway).
      */
     thread?: true
+    /** Hidden on the Mac by the person: with no row here, the List tab's badge does not count it. Its question still alerts. */
+    putAway?: true
 }
 
 /** main → renderer: a phone ended a session (f683eafe r2) — the sidebar says so at its bottom */
@@ -127,7 +134,11 @@ export interface PhoneEndedSession {
  * the ones taken off the sidebar left out. A row is the bot's own session (`botOwnSession`), or none while it sleeps.
  */
 export interface PhoneBot {
+    /** the real name, which the routes take */
     name: string
+    displayName?: string
+    /** the picture's version: GET bots/<name>/picture?v=<version> */
+    picture?: string
     /** its own session in its home; null: asleep — a tap opens it (POST bots/<name>/open, drive devices) */
     sessionId: string | null
     /** that session's state as the list's rows have it (absent while asleep) */
@@ -287,6 +298,11 @@ export interface PhoneSessionsResponse {
      */
     tree?: { rows: Array<{ id: string; depth: number }>; unlinked: string[] }
     /**
+     * The other Macs' sessions this Mac has only list rows for (decision 0030), read only on the phone too. `tree` holds
+     * such a row's id where it hangs under a session of this Mac. Absent: no other Mac has any.
+     */
+    otherMacs?: PhoneOtherMac[]
+    /**
      * Template id → logo (a 32×32 PNG data URL), once per template a listed session uses — not
      * once per row: the list is polled and a logo is a few KB. Absent when no row draws one.
      */
@@ -298,6 +314,31 @@ export interface PhoneSessionsResponse {
     bots?: PhoneBot[]
     /** `PhoneMe.chatSettingsRev` as it is now: another value here means the page's copy of Settings › Chat is old. Absent: an older Mac. */
     chatSettingsRev?: string
+}
+
+export interface PhoneOtherMac {
+    id: string
+    name: string
+    /** It answers neither on its daemon nor on its API: its rows are its last answer's. */
+    unreachable: boolean
+    /** One line under its name: when it last answered, else what a tap does or why it does nothing. */
+    note: string
+    /** Where its own phone page answers, when the Mac order has it switched on: a tap goes there. */
+    url: string | null
+    sessions: PhoneOtherSession[]
+    /** Tree: its trees, sessions of this Mac that hang in them included. */
+    tree: Array<{ id: string; depth: number }>
+    /** List: the same without this Mac's sessions, which the list already has. */
+    list: Array<{ id: string; depth: number }>
+}
+
+export interface PhoneOtherSession {
+    id: string
+    name: string
+    state: 'waiting' | 'working' | 'exited' | 'starting' | 'idle'
+    /** masked on its own Mac and again here */
+    line: string
+    workRole?: SessionWorkRole
 }
 
 /** One document in the Artifact Dock, as the extension's side panel lists it. */

@@ -80,3 +80,32 @@ export function releaseStateLabel(release: NonNullable<NoticeSessionView['releas
     if (release.state === 'left') return `Release left in its input box · ${formatNoticeTime(release.at)}`
     return `Release waiting · ${release.reason ? NOTICE_WAIT_LABELS[release.reason] : ''}`
 }
+
+/** «Copy for agent»: what the notice says, who it is for and until when, and how an agent changes or ends it. */
+export function noticeForAgent(notice: NoticeView): string {
+    const chosen = (notice.target.sessionIds ?? []).map((id) => `- ${notice.sessions.find((row) => row.sessionId === id)?.name ?? 'closed session'} (climanager://session/${id.slice(0, 8)})`)
+    const until = notice.status === 'released' ? 'released' : notice.until === null ? 'until released' : notice.status === 'expired' ? `ended ${notice.until}` : `${notice.until}, that day included`
+    return [
+        `Session notice in CLI Manager${notice.from ? `, made on ${notice.from}` : ''}:`,
+        '',
+        notice.text,
+        '',
+        `For: ${notice.targetLabel}`,
+        ...chosen,
+        `Until: ${until}`,
+        `Notice id: ${notice.id}`,
+        ...(notice.status === 'active'
+            ? [
+                  '',
+                  `Change it over the Control API (address and token in ~/.climanager/control-api.json): PATCH /v1/notices/${notice.id} with any of text, to, until, days, untilReleased. A session that already has it is not told again.`,
+                  `End it: clim notice release ${notice.id}`
+              ]
+            : [])
+    ].join('\n')
+}
+
+/** How many days from today (1 = today) a notice ending on `until` still runs. */
+export function daysLeft(until: string, now = new Date()): number {
+    const [year, month, day] = until.split('-').map(Number)
+    return Math.round((new Date(year, month - 1, day).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000) + 1
+}

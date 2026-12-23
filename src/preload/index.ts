@@ -22,8 +22,10 @@ import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow,
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
+import type { ShellLineRequest, ShellLineResult } from '../shared/shellLine'
+import type { ChatMac, OpenOnMacResult } from '../shared/macMention'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
+import type { BotDetails, BotProfileChange, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
@@ -103,6 +105,8 @@ const api = {
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),
+    listChatMacs: (): Promise<ChatMac[]> => ipcRenderer.invoke('chat-macs'),
+    openChatOnMac: (sessionId: string, macId: string, task: string): Promise<OpenOnMacResult> => ipcRenderer.invoke('chat-open-on-mac', sessionId, macId, task),
     checkRemoteHost: (id: string): Promise<RemoteHostCheckResult> => ipcRenderer.invoke('remote-hosts-check', id),
     onRemoteHostsChanged: (callback: (hosts: RemoteHost[]) => void): (() => void) => {
         const handler = (_: unknown, hosts: RemoteHost[]): void => callback(hosts)
@@ -168,6 +172,7 @@ const api = {
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),
+    setSessionsPutAway: (sessionIds: string[], group: string | null): Promise<string[]> => ipcRenderer.invoke('set-sessions-put-away', sessionIds, group),
     /** Sets a session's role and/or tags (decision 0015). Omitted keys stay; `role: null` clears. Returns the reason when refused. */
     setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }): Promise<{ role: string | null; tags: string[] } | { error: string }> =>
         ipcRenderer.invoke('set-session-labels', sessionId, change),
@@ -207,6 +212,8 @@ const api = {
     feedbackRelay: (request: FeedbackRelayRequest): Promise<FeedbackRelayResponse> => ipcRenderer.invoke('feedback-relay', request),
     feedbackTerminalContext: (sessionId: string | null): Promise<FeedbackTerminalContext> => ipcRenderer.invoke('feedback-terminal-context', sessionId),
     shellPeek: (sessionId: string): Promise<ShellPeek> => ipcRenderer.invoke('shell-peek', sessionId),
+    sendShellLine: (sessionId: string, request: ShellLineRequest): Promise<ShellLineResult> => ipcRenderer.invoke('shell-send-line', sessionId, request),
+    interruptShell: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('shell-interrupt', sessionId),
     reportFeedbackMode: (on: boolean): void => ipcRenderer.send('feedback-mode', on),
     setHeaderCompact: (compact: boolean): void => ipcRenderer.send('window-header-compact', compact),
 
@@ -621,6 +628,10 @@ const api = {
         ipcRenderer.invoke('save-remote-bot-text', hostId, name, file, text, revision),
     saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string): Promise<BotSaveResult> =>
         ipcRenderer.invoke('save-remote-bot-command', hostId, name, command, revision),
+    saveBotProfile: (name: string, change: BotProfileChange): Promise<BotSaveResult> => ipcRenderer.invoke('save-bot-profile', name, change),
+    saveRemoteBotProfile: (hostId: string, name: string, change: BotProfileChange): Promise<BotSaveResult> => ipcRenderer.invoke('save-remote-bot-profile', hostId, name, change),
+    /** A bot's picture as a PNG data URL — `hostId` null for this Mac's. */
+    botPicture: (hostId: string | null, name: string): Promise<string | null> => ipcRenderer.invoke('bot-picture', hostId, name),
     botDetails: (name: string): Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }> => ipcRenderer.invoke('bot-details', name),
     openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
     listRemoteBotItems: (hostId: string, name: string): Promise<RemoteBotItems> => ipcRenderer.invoke('list-remote-bot-items', hostId, name),
@@ -661,7 +672,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
-    fetchRemoteChatFile: (sessionId: string, path: string): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path),
+    fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes),
     uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array): Promise<AttachResult> =>
         ipcRenderer.invoke('chat-upload-remote-attachment', sessionId, name, bytes),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),

@@ -92,7 +92,9 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
         tokens.push({ name: match[1], loggedIn: match[2] === 'true' ? true : match[2] === 'false' ? false : null })
         if (tokens.length >= CHECK_MAX_TOKENS) break
     }
-    const sessions = values.get('cliManagerSessions')
+    const probed = values.get('cliManagerSessions')
+    // the app there speaks a newer protocol than the daemon it left running
+    const sessions = probed === 'protocol' ? 'daemon-too-old' : probed
     const login = values.get('claudeLogin')
     const auth = values.get('claudeAuth')
     return {

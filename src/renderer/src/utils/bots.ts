@@ -97,7 +97,7 @@ function sameMemory(a: BotView['memory'] | undefined, b: BotView['memory'] | und
 export function sameBots(a: readonly BotView[], b: readonly BotView[]): boolean {
     return (
         a.length === b.length &&
-        a.every((bot, i) => bot.name === b[i].name && bot.home === b[i].home && bot.sessionId === b[i].sessionId && sameMemory(bot.memory, b[i].memory))
+        a.every((bot, i) => bot.name === b[i].name && bot.displayName === b[i].displayName && bot.picture === b[i].picture && bot.home === b[i].home && bot.sessionId === b[i].sessionId && sameMemory(bot.memory, b[i].memory))
     )
 }
 

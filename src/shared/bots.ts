@@ -1,5 +1,6 @@
 import type { BotMemoryView } from './botMemoryTidy'
 import type { ChecklistAssignee, ChecklistItem } from './types'
+import { gifShape } from './gif'
 
 /**
  * Bot names and the work state of a checklist item ("bot item"). A bot's name becomes the name
@@ -187,6 +188,93 @@ export interface BotDetails {
     commandFixed?: BotCommandFixed
     soul: BotTextFile | null
     memory: BotTextFile | null
+}
+
+/**
+ * How a bot is shown (decision 0027 «A bot's shown name and picture»): bot.json's `displayName` and `avatar.png` or
+ * `avatar.gif`, both in the home. Its name — the folder, `bot:<name>`, every route — never changes with them.
+ */
+export interface BotProfile {
+    displayName?: string
+    /** The picture's version; the picture itself is read once per version. Absent: no picture. */
+    picture?: string
+}
+
+/** A still picture, or one that moves. A home has one of them. */
+export const BOT_PICTURE_FILES = { png: 'avatar.png', gif: 'avatar.gif' } as const
+export type BotPictureKind = keyof typeof BOT_PICTURE_FILES
+export const BOT_DISPLAY_NAME_MAX = 40
+/** The side the app saves a picture at: twice the largest it is drawn. */
+export const BOT_PICTURE_SIZE = 96
+export const BOT_PICTURE_MAX_BYTES = 64 * 1024
+/** A picture put in the home by hand may be this wide; a larger one is not drawn. */
+export const BOT_PICTURE_MAX_SIDE = 1024
+/** A GIF is kept as it came, so its own size is limited; one past a limit is refused, never made still (cost: T986). */
+export const BOT_GIF_MAX_SIDE = 512
+export const BOT_GIF_MAX_BYTES = 2 * 1024 * 1024
+export const BOT_GIF_MAX_FRAMES = 300
+/** The largest file a picture is made from. */
+export const BOT_PICTURE_SOURCE_MAX_BYTES = 10 * 1024 * 1024
+const BOT_PICTURE_REVISION = /^[a-z0-9-]{1,40}$/
+
+/** Control characters and the marks that reorder text: a shown name is one plain line. */
+const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g
+
+/** A shown name as kept: one line, spaces single, NFC. '' for none. */
+export function cleanBotDisplayName(value: unknown): string {
+    return typeof value === 'string' ? value.replace(UNSHOWN, ' ').normalize('NFC').replace(/\s+/g, ' ').trim() : ''
+}
+
+/** A profile as another file or Mac wrote it: only what can be shown. */
+export function readableBotProfile(value: { displayName?: unknown; picture?: unknown }): BotProfile {
+    const displayName = Array.from(cleanBotDisplayName(value.displayName)).slice(0, BOT_DISPLAY_NAME_MAX).join('').trim()
+    return {
+        ...(displayName ? { displayName } : {}),
+        ...(typeof value.picture === 'string' && BOT_PICTURE_REVISION.test(value.picture) ? { picture: value.picture } : {})
+    }
+}
+
+export function botTitle(bot: { name: string; displayName?: string }): string {
+    return bot.displayName ?? bot.name
+}
+
+/** A bot session still under its bot's name shows the bot's shown name; one the person renamed keeps theirs. */
+export function botSessionTitle(sessionName: string, bot: { name: string; displayName?: string } | undefined): string {
+    return bot && sessionName === bot.name ? botTitle(bot) : sessionName
+}
+
+/** Why a GIF cannot be a bot's picture, naming every limit it is past; null when it can. */
+export function botGifProblem(bytes: Uint8Array): string | null {
+    const shape = gifShape(bytes)
+    if (!shape) return 'This GIF is damaged or cut off — it could not be read.'
+    const past = [
+        ...(shape.width > BOT_GIF_MAX_SIDE || shape.height > BOT_GIF_MAX_SIDE ? [`${shape.width}×${shape.height}px`] : []),
+        ...(bytes.length > BOT_GIF_MAX_BYTES ? [`${(Math.ceil((bytes.length / 1024 / 1024) * 10) / 10).toFixed(1)} MB`] : []),
+        ...(shape.frames > BOT_GIF_MAX_FRAMES ? [`${shape.frames} frames`] : [])
+    ]
+    if (past.length === 0) return null
+    return `This GIF is too much to keep moving: ${past.join(', ')}. Use one up to ${BOT_GIF_MAX_SIDE}×${BOT_GIF_MAX_SIDE}px, ${BOT_GIF_MAX_BYTES / 1024 / 1024} MB and ${BOT_GIF_MAX_FRAMES} frames. Nothing was changed.`
+}
+
+export const isGifUrl = (dataUrl: string): boolean => dataUrl.startsWith('data:image/gif;')
+
+/** A bot's picture as it is read: what it is, and where it is kept on the bot's Mac. */
+export interface BotPictureView {
+    revision: string
+    type: BotPictureKind
+    width: number
+    height: number
+    /** 1 for a still one */
+    frames: number
+    bytes: number
+    file: string
+}
+
+/** A change of a profile: an absent key stays, null (or an empty name) takes it out. */
+export interface BotProfileChange {
+    displayName?: string | null
+    /** A PNG or a GIF as a data URL. */
+    picture?: string | null
 }
 export const BOT_COMMAND_MAX = 200
 export const BOT_COMMAND_RULE = `command must be one program and plain arguments (letters, digits, _ . / ~ @ % + = : , -), at most ${BOT_COMMAND_MAX} characters — no ; && || | $( ) backticks > < quotes or a leading NAME=value.`
@@ -391,7 +479,7 @@ export interface BotSessionRecord {
 }
 
 /** A bot as the Control API and the window list it. */
-export interface BotView {
+export interface BotView extends BotProfile {
     name: string
     home: string
     /**

@@ -4,6 +4,8 @@ import { MAP_CLICK_DELAY_MS, MAP_PADDING, type BotGround, type MapEdge, type Map
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
+import type { BotFaceInfo } from '../../hooks/useBotFaces'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
 
@@ -60,6 +62,10 @@ interface MapCanvasProps {
     names: ReadonlyMap<string, string>
     /** Where a remote session runs: its pill carries the sidebar's host mark (fb-1205 2081d033). */
     remotes?: ReadonlyMap<string, Pick<RemoteTarget, 'host' | 'cwd'>>
+    /** Another Mac's sessions this Mac cannot open (decision 0030), with that Mac's name: dimmed, and a press only shows the card. */
+    others?: ReadonlyMap<string, string>
+    /** Bots with a picture: it stands before the pill's name. */
+    bots?: ReadonlyMap<string, BotFaceInfo>
     stateOf: (id: string) => SessionScreenState
     notes?: MapCanvasNotes
     hoverId: string | null
@@ -122,7 +128,7 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * first half of a double-click does not open the session's panel. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes, others, bots, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
     const finding = Boolean(found && found.size > 0)
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
@@ -139,9 +145,10 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
     })
 
     // The pills are memoised: their handlers stay the same functions and read the latest callbacks from here.
-    const latest = useRef({ onGo, onPeek, onBeside, onCenter, onHover })
-    latest.current = { onGo, onPeek, onBeside, onCenter, onHover }
+    const latest = useRef({ onGo, onPeek, onBeside, onCenter, onHover, others })
+    latest.current = { onGo, onPeek, onBeside, onCenter, onHover, others }
     const press = useCallback((event: React.MouseEvent, id: string): void => {
+        if (latest.current.others?.has(id)) return latest.current.onHover(id)
         if (event.altKey) {
             cancelPending()
             // the second press of a quick ⌥ double-click: the first already opened it beside (④)
@@ -164,6 +171,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
     }, [])
     const doublePress = useCallback((event: React.MouseEvent, id: string): void => {
         cancelPending()
+        if (latest.current.others?.has(id)) return
         // ⌥ or ⌘ held: a quick modified click twice, not a request to re-centre
         if (event.altKey || hasPrimaryModifier(event)) return
         latest.current.onCenter(id)
@@ -250,8 +258,10 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
                     nodeHeight={nodeHeight}
                     state={stateOf(node.id)}
                     name={names.get(node.id) ?? node.id}
+                    bot={bots?.get(node.id)}
                     remoteHost={remotes?.get(node.id)?.host}
                     remoteCwd={remotes?.get(node.id)?.cwd}
+                    otherMac={others?.get(node.id)}
                     center={node.id === centerId}
                     hovered={node.id === hoverId}
                     match={!finding ? 'none' : node.id === currentFound ? 'current' : found!.has(node.id) ? 'match' : 'other'}
@@ -292,9 +302,11 @@ interface MapPillProps {
     nodeHeight: number
     state: SessionScreenState
     name: string
+    bot?: BotFaceInfo
     /** a remote session's host and folder there: plain values, so the memo still holds */
     remoteHost?: string
     remoteCwd?: string
+    otherMac?: string
     center: boolean
     hovered: boolean
     /** Find in the Map: no query (none), a match, the current match, or a pill the query passed over (other, dimmed) */
@@ -313,23 +325,25 @@ const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
 }
 
 /** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
-const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHost, remoteCwd, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+const MapPill = memo(function MapPill({ node, nodeHeight, state, name, bot, remoteHost, remoteCwd, otherMac, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
     const colour = BOARD_STATE_COLOURS[state]
     return (
         <button
             type="button"
             data-map-node={node.id}
+            title={bot && botFaceTitle(bot)}
             data-map-state={state}
+            data-map-other-mac={otherMac}
             data-map-center={center ? 'true' : undefined}
             data-map-found={match === 'none' ? undefined : match}
-            aria-label={`${name}${remoteHost ? ` (on ${remoteHostLabel(remoteHost)})` : ''} — ${BOARD_STATE_LABELS[state]}`}
+            aria-label={`${name}${remoteHost ? ` (on ${remoteHostLabel(remoteHost)})` : otherMac ? ` (on ${otherMac}, read only here)` : ''} — ${BOARD_STATE_LABELS[state]}`}
             onClick={event => onPress(event, node.id)}
             onDoubleClick={event => onDoublePress(event, node.id)}
             onMouseEnter={() => onHover(node.id)}
             onMouseLeave={() => onHover(null)}
             onFocus={() => onHover(node.id)}
             onBlur={() => onHover(null)}
-            className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
+            className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
                 center ? 'bg-[#1d2433] font-semibold text-[12.5px]' : 'bg-[#17171d] hover:bg-[#1f1f27] text-[12px]'
             } text-gray-200`}
             style={{
@@ -337,13 +351,14 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHos
                 top: node.y - nodeHeight / 2,
                 width: node.width,
                 height: nodeHeight,
-                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`,
+                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px ${otherMac ? 'dashed' : 'solid'} ${state === 'idle' ? (otherMac ? '#5a5a66' : '#2e2e36') : colour}`,
                 boxShadow: FOUND_RING[match],
-                opacity: match === 'other' ? 0.35 : undefined,
+                opacity: match === 'other' ? 0.35 : otherMac ? 0.65 : undefined,
                 zIndex: match === 'current' ? 1 : undefined
             }}
         >
             <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
+            {bot && <BotFace bot={bot} size={16} fallback={null} />}
             <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
             {/* icon-only as on session tabs (fb-1206 01accd6f): keeps the pill's width for the session name */}
             {remoteHost && <RemoteHostMark host={remoteHost} sessionId={node.id} cwd={remoteCwd} iconOnly />}

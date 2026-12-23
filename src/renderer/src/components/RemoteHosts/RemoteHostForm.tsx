@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { BUILTIN_AGENT_TEMPLATES } from '../../../../shared/gettingStarted'
+import { useMainAgent } from '../../hooks/useMainAgent'
 import { remoteHostDestination, type RemoteHost, type RemoteHostInput, type RemoteHostSaveResult } from '../../../../shared/remoteHosts'
 
 interface RemoteHostFormProps {
@@ -22,6 +24,8 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
     const [cwd, setCwd] = useState(host?.defaultCwd ?? '')
     const [accountMode, setAccountMode] = useState<'none' | 'aswap' | 'fixed'>(host?.claudeAccount?.mode ?? 'none')
     const [accountName, setAccountName] = useState(host?.claudeAccount?.mode === 'fixed' ? host.claudeAccount.name : '')
+    const [agent, setAgent] = useState<string>(host?.agent ?? '')
+    const mainAgent = useMainAgent()
     const [runsCliManager, setRunsCliManager] = useState(host?.runsCliManager === true)
     const [error, setError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
@@ -33,7 +37,7 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
         setError(null)
         try {
             const claudeAccount = accountMode === 'fixed' ? { mode: 'fixed', name: accountName.trim() } : { mode: accountMode }
-            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount, runsCliManager })
+            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount, runsCliManager, agent })
             if (result.ok) onDone()
             else setError(result.message)
         } catch {
@@ -67,6 +71,21 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                 <input id="remote-host-target" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="macmini · user@host · user@host:2222" className={`${fieldClass} font-mono`} data-testid="remote-host-target" spellCheck={false} />
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-cwd">Default folder</label>
                 <input id="remote-host-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~" className={`${fieldClass} font-mono`} data-testid="remote-host-cwd" spellCheck={false} />
+                <label className="text-[11px] text-gray-500" htmlFor="remote-host-agent">Agent</label>
+                <div className="flex items-center gap-2 min-w-0">
+                    <select
+                        id="remote-host-agent"
+                        value={agent}
+                        onChange={(e) => setAgent(e.target.value)}
+                        title="What a chat message that opens with & and this host's name starts here. New session asks each time."
+                        className={`${fieldClass} shrink-0`}
+                        data-testid="remote-host-agent"
+                    >
+                        <option value="">Main agent ({(BUILTIN_AGENT_TEMPLATES.find((row) => row.agent === mainAgent) ?? BUILTIN_AGENT_TEMPLATES[0]).name})</option>
+                        {BUILTIN_AGENT_TEMPLATES.map((row) => <option key={row.agent} value={row.agent}>{row.name}</option>)}
+                    </select>
+                    <span className="min-w-0 truncate text-[11px] text-gray-500" data-testid="remote-host-agent-hint">for a chat message to {name.trim() || 'this host'}</span>
+                </div>
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-account">Claude account</label>
                 <div className="flex items-center gap-2 min-w-0">
                     <select
