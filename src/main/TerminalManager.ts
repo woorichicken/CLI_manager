@@ -4,7 +4,7 @@ import os from 'os'
 import { execFile, execSync } from 'child_process'
 import { existsSync } from 'fs'
 import { CLISessionTracker } from './CLISessionTracker'
-import { readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
+import { type AgentProcess, readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
 import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
 import { readFile } from 'fs/promises'
 import { basename, join } from 'path'
@@ -209,6 +209,11 @@ interface PendingOutput {
 const TERMINAL_ANSWER = /^\x1b(?:\[[IO]|\[[?>=]?[\d;]*(?:[cnRt]|\$y)|[\]P])/
 /** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
 const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
+
+/** A shell reading commands: the terminal's own, or another one with no script or -c to run. */
+export function isShellInput(front: AgentProcess, shellPid: number): boolean {
+    return SHELL_NAMES.test(basename(front.command).replace(/^-/, '')) && (front.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(front.argv))
+}
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
@@ -1497,8 +1502,9 @@ export class TerminalManager {
     }
 
     /** A webhook may only type into the bot program. A shell or another interactive job
-     * can take over a live session. Bind Enter (including retries) to the same process. */
-    async foregroundBotProcess(id: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | null> {
+     * can take over a live session. Bind Enter (including retries) to the same process.
+     * `shellSince`: the bot's program ended and a shell reads what is typed. Null: not the bot, or cannot tell. */
+    async foregroundBotProcess(id: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
         const pty = this.terminals.get(id)
         if (!pty || this.remotePtys.has(id)) return null
         const rows = await readAgentProcesses()
@@ -1506,8 +1512,8 @@ export class TerminalManager {
         const front = selectForegroundAgentProcess(rows, pty.pid)
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
-        if (SHELL_NAMES.test(name)) return null
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
+        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid) && !SHELL_NAMES.test(expected) ? { shellSince: front.startedAt } : null
         const agent = classifyAgentProcess(front)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null

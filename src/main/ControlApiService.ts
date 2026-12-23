@@ -94,6 +94,8 @@ const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
 
 const WAIT_POLL_MS = 200
+/** A shell this new may still be starting its agent. */
+const AGENT_START_MS = 20_000
 const MAX_WAIT_MS = 10 * 60 * 1000
 
 const SLEPT_WHEN_POLL_LATE_BY_MS = 5_000
@@ -450,7 +452,8 @@ export interface SendInputInput {
     caller?: string
     /** Refuse text with 409 input_busy while the input box holds a draft, unless forced. */
     refuseDraft?: boolean
-    requireForeground?: boolean
+    /** true: only into the bot's own program (webhooks, conditional runs). 'not-shell': into anything but a shell its program left behind. */
+    requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
     checkCronTarget?: () => void
@@ -1528,11 +1531,7 @@ export class ControlApiService {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
         this.refuseRemote(sessionId, written)
-
-        if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
-        if (input.text !== undefined && !input.force) {
-            await this.deps.mirror.flush(sessionId)
-            stillAllowed()
+        const refuseQuestion = (): void => {
             if (asks(sessionId)) {
                 throw new ControlApiError(
                     409,
@@ -1541,6 +1540,13 @@ export class ControlApiService {
                         'Read the screen and answer with keys, or pass force: true to type text anyway.'
                 )
             }
+        }
+
+        if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
+        if (input.text !== undefined && !input.force) {
+            await this.deps.mirror.flush(sessionId)
+            stillAllowed()
+            refuseQuestion()
             this.refuseUnwanted(sessionId, input, agent)
         }
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
@@ -1559,12 +1565,24 @@ export class ControlApiService {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
-            const current = await this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand, expectedAgent)
-            if (!current || (target && target !== current)) {
+            const look = () => this.deps.terminals.foregroundBotProcess(sessionId, session.initialCommand, expectedAgent)
+            let current = await look()
+            if (input.requireForeground === 'not-shell') {
+                while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
+                    await sleep(SUBMIT_CONFIRM_POLL_MS)
+                    current = await look()
+                    if (current && typeof current === 'object') continue
+                    await this.waitForStartup(sessionId, true)
+                    refuseQuestion()
+                    current = await look()
+                }
+                if (current && typeof current === 'object') {
+                    throw inputStopped('no_foreground', `The bot's agent has ended: only a shell is in front in its session.${written ? '' : ' Nothing was typed.'} End that session, or start the agent in it, then send it again.`, written)
+                }
+            } else if (!current || typeof current === 'object' || (target && target !== current)) {
                 if (input.checkCronTarget) throw new CronChangedError()
                 throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
-            }
-            target = current
+            } else target = current
             stillAllowed()
             this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
         }

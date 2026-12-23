@@ -27,7 +27,7 @@ export interface BotSessionInfo {
 
 /** What a wake's typing goes by: the input box must be empty, and (stillWanted) the request still current. */
 export interface BotTypeGuard {
-    requireForeground?: boolean
+    requireForeground?: boolean | 'not-shell'
     stillWanted?: () => boolean
 }
 
@@ -456,7 +456,7 @@ export class BotService {
             if (guard.stillWanted && !guard.stillWanted()) {
                 throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before its turn came.')
             }
-            return this.wakeNow(bot, prompt.trim(), why, origin, why === 'webhook' ? { ...guard, requireForeground: true } : guard, WAKE_RECHECKS)
+            return this.wakeNow(bot, prompt.trim(), why, origin, { ...guard, requireForeground: why === 'webhook' || 'not-shell' }, WAKE_RECHECKS)
         })
     }
 
