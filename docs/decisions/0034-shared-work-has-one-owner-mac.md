@@ -8,7 +8,7 @@ last-reviewed: 2026-12-23
 
 # 0034. Notices, Autocron, checklists, loops and the inbox are seen on every Mac, and each has one owner Mac
 
-**Status: proposed — plan approved by the person on 2026-12-23; nothing built yet.** Builds on
+**Status: proposed — plan approved by the person on 2026-12-23; slice 1 built on `feat/shared-work-base-1223` (nothing shows in a window yet), not released, not tried on real Macs.** Builds on
 [0030](0030-every-mac-shows-every-macs-sessions.md) slice 5 (the exchange) and
 [0005](0005-ai-control-api-local-http.md) (calls passed on to a listed host).
 
@@ -33,10 +33,13 @@ checklist a lead made on one Mac is not in another's header.
    to show, marked with the owner's name.
 2. **Only the owner runs a job.** Folders, logins and tools differ between Macs. No Mac runs another's job because that
    Mac is off, and a copy is never a job: the scheduler reads its own store only.
-3. **Copies travel in 0030's exchange**, versioned and passed on like session rows, as rows of another kind (`cron`,
-   `checklist`, `checklist-item`, `loop`, `inbox`) in a field of their own. A Mac says which kinds it reads; an older
-   app gets session rows only, and would ignore the field anyway (1.59 reads any row with an id and a name as a
-   session). A kind a Mac learns later is asked for whole once.
+3. **Copies travel in 0030's exchange**, versioned by their owner, as items of five kinds (`cron`, `checklist`,
+   `checklist-item`, `loop`, `inbox`) in a field of their own. A Mac says which kinds it reads; an older app gets
+   session rows only, and would ignore the field anyway (1.59 reads any row with an id and a name as a session). A kind
+   a Mac learns later is asked for whole once. **Unlike session rows, items are not passed on by everyone to everyone:**
+   a Mac reads an owner it reaches from that owner alone, and asks the others only for owners it does not reach, naming
+   the version it holds each up to (`src/main/sharedItemStore.ts`). The first build passed them on like session rows;
+   measured at ten Macs that was 70 MB at the start and 1.6 MB a busy round.
 4. **Copies are for showing.** Every text is cut and masked by the owner and again by the receiver. Run history, a
    job's whole prompt and an item's long texts are not in a copy: the detail reads them from the owner when opened, and
    so does a form before it edits a text — a masked text must never be written back over the original.
@@ -94,7 +97,19 @@ Not in this: running a job for a Mac that is off, moving a job between Macs, a s
 | A 10 s round in which each Mac changes 1 KB | 2 KB | 20 KB | 90 KB |
 | More requests or ssh | 0 | 0 | 0 — the same exchange |
 
-Slice 1 measures these and puts the numbers beside them.
+Measured after slice 1 (T883: Macs in one process that all list each other, with the counts above in turn; items only):
+
+| Macs | 2 | 5 | 10 |
+|---|---|---|---|
+| Once, at the start | 0.2 MB | 2.1 MB | 12 MB |
+| A 10 s round in which each Mac changes about 1 KB | 3 KB | 24 KB | 101 KB |
+| A 10 s round in which nothing changes | 0 | 0 | 0 |
+| More requests or ssh | 0 | 0 | 0 |
+| Main process a round, busy (with 20 sessions a Mac; without items 0.1 · 0.6 · 2.2 ms) | 1.9 ms | 3.8 ms | 7.6 ms |
+
+The rounds are as worked out. The start is two to three times the estimate: in the first two rounds each Mac is also
+pushed what it has just read itself. It happens once per pair of Macs and is left so. The first Mac mini's own copies
+are 89 KB (15 jobs, 176 items, 15 inbox requests), made in 9 ms after a change, at most once a minute without one.
 
 ## Consequences
 

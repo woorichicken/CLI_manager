@@ -104,6 +104,12 @@ Any session may append to `## Open` without running a curation skill.
 - 근거 — 독립 리뷰 6번(12-22). `src/main/hostCatalogStore.ts` `merge` · `src/main/ControlApiServer.ts` `HOST_CATALOG_ROUTE`.
 - 트리거 — 다른 사람의 맥이 이 교환에 들어올 때, 또는 에이전트 세션에 토큰을 넘기는 범위가 넓어질 때. 방향: 주인 맥이 자기 줄에 서명(맥마다 키 한 쌍, 공개키는 Remote hosts 항목·첫 교환에)하고 받는 쪽은 서명이 맞는 줄만 넘긴다. 가리기 시간은 T802 에 10만 줄 경우를 더해 먼저 잰다.
 
+### 다른 맥 세션 줄 — 서로 다 등록한 맥이 늘면 같은 줄이 여러 번 간다 (2026-12-23 결정 0034 조각 1 작업 중 발견)
+
+- 관찰 — 0030 조각 5 의 교환은 받은 세션 줄을 모두에게 다시 넘긴다. 서로 다 등록한 맥이면 주인에게서 직접 받는데도 나머지 맥에게서 또 온다. 맥마다 세션 20개일 때 처음 한 번 2대 40KB · 5대 1.2MB · **10대 12MB**, 아무것도 안 바뀐 바퀴도 10대면 169KB(펄스가 든 맥 항목). 지금 세 대에서는 작다.
+- 근거 — `SHARED_WORK_PERF=1 npx playwright test tests/terminal/t883` 의 `shared: false` 줄. `src/main/hostCatalogStore.ts` `delta`.
+- 트리거 — 서로 등록한 맥이 다섯 대가 넘거나 교환이 느려질 때. 방향: 0034 의 `sharedItemStore.ts` 방식(직접 읽는 맥의 줄은 그 맥에게서만, 못 닿는 맥만 `holds` 로 청함)을 세션 줄에도. 같은 시험에서 줄 쪽이 처음 70MB → 12MB, 바뀐 바퀴 1.6MB → 0.1MB 가 됐다.
+
 ### 다른 맥 목록 사본 — 호스트마다 10초에 ssh 두 번 (2026-12-22 결정 0030 작업 중 발견)
 
 - 관찰 — `feat/host-catalog-1222` 의 `HostCatalog` 가 `GET /v1/sessions?scope=all&view=catalog` 를, 0029 의 `ControlApiService.refreshHostMetadata` 가 `…&view=host-metadata` 를 각각 10초마다 같은 호스트에 `ssh -W` 로 보낸다. catalog 줄은 host-metadata 필드(이름·역할·태그)를 거의 다 담는다(AI 표시 셋만 없음). catalog 는 창이 보일 때만 묻지만, 이 맥 Control API 가 꺼져 있어도 묻는다(RemoteBots 는 안 묻는다).

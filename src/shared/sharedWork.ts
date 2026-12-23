@@ -1,0 +1,262 @@
+/**
+ * What one Mac's Autocron jobs, checklists, loops and inbox requests look like on another (decision 0034): copies for
+ * showing. The Mac that owns an item makes them, the exchange of decision 0030 carries them, and every field is read
+ * again on arrival.
+ */
+
+export const SHARED_KINDS = ['cron', 'checklist', 'checklist-item', 'loop', 'inbox'] as const
+export type SharedKind = (typeof SHARED_KINDS)[number]
+
+/** One Mac shares at most this many items, so ten Macs fit one exchange (16 MB). */
+export const SHARED_ITEMS_MAX = 2_000
+export const SHARED_NAME_MAX = 200
+export const SHARED_TEXT_MAX = 300
+const SHARED_URL_MAX = 2_000
+const SHORT_MAX = 64
+const REPLIES_MAX = 5
+const REPLY_MAX = 80
+
+interface SharedBase {
+    id: string
+    /** Digest of the editable part, sent back with an edit: the owner refuses one made from an older view. */
+    rev: string
+    /** A text here is cut or masked: the whole one is read from the owner. */
+    cut?: true
+}
+
+export interface SharedCronRun {
+    at: number
+    status: string
+    trigger: string
+    note: string | null
+    sessionId: string | null
+}
+
+export interface SharedCron extends SharedBase {
+    kind: 'cron'
+    name: string
+    enabled: boolean
+    schedule: string
+    mode: string
+    /** What it starts: the agent's command or template, the bot, or the loop's id. */
+    runs: string
+    /** The folder's own name, not its path. */
+    folder: string | null
+    tidy: boolean
+    prompt: string
+    createdBy: string
+    nextRunAt: number | null
+    lastRun: SharedCronRun | null
+    problem: string | null
+}
+
+export interface SharedChecklist extends SharedBase {
+    kind: 'checklist'
+    title: string
+    project: string | null
+    due: string | null
+    createdAt: number
+    createdBy: string
+}
+
+export interface SharedChecklistItem extends SharedBase {
+    kind: 'checklist-item'
+    checklistId: string
+    /** Its place in the checklist, from 1. */
+    n: number
+    text: string
+    status: string
+    doneAt: number | null
+    assignee: { kind: 'bot' | 'session'; id: string; name: string | null } | null
+    wait: string | null
+    ask: { id: string | null; text: string; replies: string[]; at: number } | null
+    answer: string | null
+}
+
+export interface SharedLoop extends SharedBase {
+    kind: 'loop'
+    name: string
+    folder: string | null
+    running: boolean
+    status: string | null
+    loopCount: number
+    lastLoopAt: number | null
+}
+
+export interface SharedInbox extends SharedBase {
+    kind: 'inbox'
+    sessionId: string
+    sessionName: string | null
+    wants: string
+    text: string
+    /** Null also when the link holds something that reads as a secret (`cut` says so). */
+    url: string | null
+    at: number
+    readAt: number | null
+}
+
+export type SharedItem = SharedCron | SharedChecklist | SharedChecklistItem | SharedLoop | SharedInbox
+
+/** An item as Macs pass it on: keyed by (owner, kind, id), versioned by its owner — or a «gone» mark. */
+export type SharedRecord =
+    | (SharedItem & { owner: string; version: number })
+    | { owner: string; kind: SharedKind; id: string; version: number; deleted: true; at: number }
+
+/** Masks one text (several lines allowed). */
+export type MaskText = (text: string) => string
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/
+const REV = /^[a-f0-9]{16}$/
+const DUE = /^\d{4}-\d{2}-\d{2}$/
+
+export function isSharedKind(value: unknown): value is SharedKind {
+    return typeof value === 'string' && (SHARED_KINDS as readonly string[]).includes(value)
+}
+
+/** The kinds another Mac says it reads. An app from before 0034 says nothing: it gets sessions only. */
+export function readSharedKinds(value: unknown): SharedKind[] {
+    return Array.isArray(value) ? SHARED_KINDS.filter((kind) => value.includes(kind)) : []
+}
+
+/** Reads the fields of one item, noting when a text was cut or masked. */
+class Fields {
+    cut: boolean
+
+    constructor(private readonly raw: Record<string, unknown>, private readonly mask: MaskText) {
+        this.cut = raw.cut === true
+    }
+
+    text(key: string, max: number = SHARED_TEXT_MAX): string | null {
+        return this.clean(this.raw[key], max)
+    }
+
+    clean(value: unknown, max: number): string | null {
+        if (typeof value !== 'string') return null
+        const masked = this.mask(value)
+        const flat = masked.replace(/[\u0000-\u0020\u007f]+/g, ' ').trim()
+        if (masked !== value || flat.length > max) this.cut = true
+        return flat ? flat.slice(0, max) : null
+    }
+
+    id(key: string): string | null {
+        const value = this.raw[key]
+        return typeof value === 'string' && ID.test(value) ? value : null
+    }
+
+    count(key: string): number {
+        const value = this.raw[key]
+        return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0
+    }
+
+    time(key: string): number | null {
+        return this.count(key) || null
+    }
+
+    on(key: string): boolean {
+        return this.raw[key] === true
+    }
+
+    part(key: string): Record<string, unknown> | null {
+        const value = this.raw[key]
+        return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+    }
+
+    url(key: string): string | null {
+        const value = this.raw[key]
+        if (typeof value !== 'string') return null
+        if (value.length <= SHARED_URL_MAX && !/[\s\u0000-\u001f]/.test(value) && this.mask(value) === value) return value
+        this.cut = true
+        return null
+    }
+}
+
+type Body<K extends SharedKind> = Omit<Extract<SharedItem, { kind: K }>, 'kind' | 'id' | 'rev' | 'cut'>
+
+const READERS: { [K in SharedKind]: (f: Fields, mask: MaskText) => Body<K> | null } = {
+    cron: (f, mask) => {
+        const name = f.text('name', SHARED_NAME_MAX)
+        const schedule = f.text('schedule', SHARED_NAME_MAX)
+        if (!name || !schedule) return null
+        const last = f.part('lastRun')
+        const run = last ? new Fields(last, mask) : null
+        const at = run?.time('at') ?? null
+        const lastRun = run && at !== null
+            ? { at, status: run.text('status', SHORT_MAX) ?? '', trigger: run.text('trigger', SHORT_MAX) ?? '', note: run.text('note'), sessionId: run.id('sessionId') }
+            : null
+        return {
+            name,
+            enabled: f.on('enabled'),
+            schedule,
+            mode: f.text('mode', SHORT_MAX) ?? 'new',
+            runs: f.text('runs', SHARED_NAME_MAX) ?? '',
+            folder: f.text('folder', SHARED_NAME_MAX),
+            tidy: f.on('tidy'),
+            prompt: f.text('prompt') ?? '',
+            createdBy: f.text('createdBy', SHORT_MAX) ?? '',
+            nextRunAt: f.time('nextRunAt'),
+            lastRun,
+            problem: f.text('problem')
+        }
+    },
+    checklist: (f) => {
+        const title = f.text('title', SHARED_NAME_MAX)
+        if (!title) return null
+        const due = f.text('due', SHORT_MAX)
+        return {
+            title,
+            project: f.text('project', SHARED_NAME_MAX),
+            due: due && DUE.test(due) ? due : null,
+            createdAt: f.count('createdAt'),
+            createdBy: f.text('createdBy', SHORT_MAX) ?? ''
+        }
+    },
+    'checklist-item': (f, mask) => {
+        const checklistId = f.id('checklistId')
+        const text = f.text('text', SHARED_NAME_MAX)
+        if (!checklistId || !text || !f.count('n')) return null
+        const rawAssignee = f.part('assignee')
+        const who = rawAssignee ? new Fields(rawAssignee, mask) : null
+        const whoId = who?.id('id') ?? null
+        const rawAsk = f.part('ask')
+        const asked = rawAsk ? new Fields(rawAsk, mask) : null
+        const question = asked?.text('text') ?? null
+        const replies = Array.isArray(rawAsk?.replies) ? rawAsk.replies.slice(0, REPLIES_MAX) : []
+        const item: Body<'checklist-item'> = {
+            checklistId,
+            n: f.count('n'),
+            text,
+            status: f.text('status', SHORT_MAX) ?? 'planned',
+            doneAt: f.time('doneAt'),
+            assignee: rawAssignee && who && whoId ? { kind: rawAssignee.kind === 'bot' ? 'bot' : 'session', id: whoId, name: who.text('name', SHARED_NAME_MAX) } : null,
+            wait: f.text('wait'),
+            ask: asked && question
+                ? { id: asked.id('id'), text: question, replies: replies.map((reply) => asked.clean(reply, REPLY_MAX)).filter((reply): reply is string => !!reply), at: asked.count('at') }
+                : null,
+            answer: f.text('answer')
+        }
+        if (asked?.cut) f.cut = true
+        return item
+    },
+    loop: (f) => {
+        const name = f.text('name', SHARED_NAME_MAX)
+        if (!name) return null
+        return { name, folder: f.text('folder', SHARED_NAME_MAX), running: f.on('running'), status: f.text('status', SHORT_MAX), loopCount: f.count('loopCount'), lastLoopAt: f.time('lastLoopAt') }
+    },
+    inbox: (f) => {
+        const sessionId = f.id('sessionId')
+        const text = f.text('text', SHARED_NAME_MAX)
+        const at = f.time('at')
+        if (!sessionId || !text || at === null) return null
+        return { sessionId, sessionName: f.text('sessionName', SHARED_NAME_MAX), wants: f.text('wants', SHORT_MAX) ?? 'other', text, url: f.url('url'), at, readAt: f.time('readAt') }
+    }
+}
+
+/** One item, read field by field — or null when it does not read (it is left out, not guessed). */
+export function readSharedItem(value: unknown, mask: MaskText = (text) => text): SharedItem | null {
+    if (!value || typeof value !== 'object') return null
+    const raw = value as Record<string, unknown>
+    if (!isSharedKind(raw.kind) || typeof raw.id !== 'string' || !ID.test(raw.id) || typeof raw.rev !== 'string' || !REV.test(raw.rev)) return null
+    const fields = new Fields(raw, mask)
+    const body = READERS[raw.kind](fields, mask)
+    return body ? ({ kind: raw.kind, id: raw.id, rev: raw.rev, ...body, ...(fields.cut ? { cut: true } : {}) } as SharedItem) : null
+}

@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { readHostCatalogRows, type HostCatalogRow, type HostCatalogState } from '../../../src/shared/hostCatalog'
 import { HostCatalog, type HostCatalogRequest } from '../../../src/main/HostCatalog'
+import { readSharedItem, type SharedItem } from '../../../src/shared/sharedWork'
 import type { HostSessionsHost } from '../../../src/main/HostSessions'
 
 /**
@@ -31,10 +32,39 @@ export function sessionRows(mac: string, count: number, stamp = 0): HostCatalogR
     })))
 }
 
+const REV = '0123456789abcdef'
+
+/** Jobs, a checklist and its items as another Mac keeps them, of about the size the real Macs' are (decision 0034). */
+export function sharedItems(mac: string, counts: { crons: number; items: number }, stamp = 0): SharedItem[] {
+    const jobs = Array.from({ length: counts.crons }, (_, i) => ({
+        kind: 'cron', id: `${mac}-job-${i}`, rev: REV, name: `${mac} job ${i} of the morning round`, enabled: true, schedule: '0 8 * * 1-5', mode: 'new',
+        runs: 'claude', folder: 'project-folder', prompt: `run ${stamp} `.padEnd(280, 'read the list and write what changed since yesterday '), createdBy: 'clim',
+        nextRunAt: BASE_TIME + 3_600_000, lastRun: { at: BASE_TIME, status: 'started', trigger: 'scheduled', sessionId: `${mac}-s0001`, note: null }
+    }))
+    const list = counts.items ? [{ kind: 'checklist', id: `${mac}-list`, rev: REV, title: `${mac} plan`, project: 'proj', createdAt: BASE_TIME, createdBy: 'clim' }] : []
+    const lines = Array.from({ length: counts.items }, (_, i) => ({
+        kind: 'checklist-item', id: `${mac}-item-${i}`, rev: REV, checklistId: `${mac}-list`, n: i + 1, status: i % 2 ? 'done' : 'planned', doneAt: i % 2 ? BASE_TIME : undefined,
+        text: `item ${i} — a line of usual length that says what is to be done and where it is seen`
+    }))
+    return [...jobs, ...list, ...lines].map((raw) => readSharedItem(raw)).filter((item): item is SharedItem => !!item)
+}
+
+/** The fields an app from before decision 0034 neither sends nor reads. */
+const withoutItems = (message: Record<string, unknown>): Record<string, unknown> => {
+    const { shared: _s, ...rest } = message
+    return rest
+}
+
 export interface SimMac {
     name: string
     catalog: OldOrNew
     rows: HostCatalogRow[]
+    /** Its jobs, checklists, loops and requests. */
+    items: SharedItem[]
+    /** It runs an app from before decision 0034. */
+    before34: boolean
+    /** The app it runs instead of this one: `HostCatalog` bundled from another checkout. */
+    source?: typeof HostCatalog
     hosts: HostSessionsHost[]
     down: boolean
     /** This Mac's clock minus the net's (a Mac whose clock is wrong). */
@@ -72,10 +102,10 @@ export class CatalogNet {
 
     constructor(private readonly kind: 'new' | 'old' = 'new', private readonly oldModule?: { HostCatalog: new (deps: unknown) => OldOrNew }) {}
 
-    add(name: string, options: { rows?: HostCatalogRow[]; clockOffset?: number; visible?: boolean } = {}): SimMac {
+    add(name: string, options: { rows?: HostCatalogRow[]; items?: SharedItem[]; before34?: boolean; source?: typeof HostCatalog; clockOffset?: number; visible?: boolean } = {}): SimMac {
         const dir = path.join(this.root, name)
         const mac: SimMac = {
-            name, catalog: null as unknown as OldOrNew, rows: options.rows ?? [], hosts: [], down: false,
+            name, catalog: null as unknown as OldOrNew, rows: options.rows ?? [], items: options.items ?? [], before34: options.before34 ?? false, source: options.source, hosts: [], down: false,
             clockOffset: options.clockOffset ?? 0, sent: [], dir, visible: options.visible ?? true, generation: 0
         }
         this.macs.set(name, mac)
@@ -101,10 +131,11 @@ export class CatalogNet {
                 call: async (host: HostSessionsHost) => this.callOld(host)
             })
         } else {
-            mac.catalog = new HostCatalog({
+            mac.catalog = new (mac.source ?? HostCatalog)({
                 ...common,
-                call: async (host, request) => this.call(host, request),
+                call: async (host, request) => this.call(mac, host, request),
                 ownRows: () => mac.rows,
+                ownItems: () => (mac.before34 ? [] : mac.items),
                 macName: () => name,
                 newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`
             })
@@ -142,9 +173,11 @@ export class CatalogNet {
         return mac
     }
 
-    private async call(host: HostSessionsHost, request: HostCatalogRequest): Promise<{ status: number; body: Buffer }> {
+    /** What the last exchanges carried, newest last. */
+    readonly wire: Array<{ from: string; to: string; asked: Record<string, any>; answered: Record<string, any> }> = []
+
+    private async call(from: SimMac, host: HostSessionsHost, request: HostCatalogRequest): Promise<{ status: number; body: Buffer }> {
         this.stats.requests += 1
-        this.stats.bytesUp += request.body?.length ?? 0
         const mac = this.target(host)
         if (request.method === 'GET') {
             // slice 1's path: the whole list
@@ -153,7 +186,13 @@ export class CatalogNet {
             return { status: 200, body }
         }
         if (!mac.catalog.answer) return { status: 404, body: Buffer.from('{}') }
-        const body = Buffer.from(JSON.stringify(mac.catalog.answer(JSON.parse(request.body!.toString('utf8')))))
+        let asked = JSON.parse(request.body!.toString('utf8')) as Record<string, unknown>
+        if (from.before34) asked = withoutItems(asked)
+        this.stats.bytesUp += from.before34 ? Buffer.byteLength(JSON.stringify(asked)) : request.body!.length
+        let answered = JSON.parse(JSON.stringify(mac.catalog.answer(mac.before34 ? withoutItems(asked) : asked))) as Record<string, unknown>
+        if (mac.before34) answered = withoutItems(answered)
+        this.wire.push({ from: from.name, to: mac.name, asked, answered })
+        const body = Buffer.from(JSON.stringify(answered))
         this.stats.bytesDown += body.length
         return { status: 200, body }
     }
@@ -182,6 +221,7 @@ export class CatalogNet {
 
     resetStats(): void {
         this.stats = { requests: 0, bytesUp: 0, bytesDown: 0 }
+        this.wire.length = 0
         for (const mac of this.macs.values()) mac.sent.length = 0
     }
 

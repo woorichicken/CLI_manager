@@ -23,6 +23,8 @@ const REMOTE_PORT_PATTERN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/
 const REMOTE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
 /** ssh's words when the host has no listener on the forwarded port (`-W` implies ExitOnForwardFailure). */
 const FORWARD_REFUSED = /open failed|stdio forwarding failed/i
+/** ssh's words when it never got a session on the host (OpenSSH 9/10): nothing was sent. Any other end may have come after. */
+const NEVER_CONNECTED = /connect to host .* port|could not resolve hostname|permission denied|host key verification failed|banner exchange|kex_exchange_identification|no route to host/i
 const CLIENT_NAME_MAX = 40
 const CLIENT_MAC_MAX = 24
 /** How long ssh's process group has after SIGTERM before SIGKILL. */
@@ -61,10 +63,26 @@ export interface RemoteApiResponse {
     body: Buffer
 }
 
-/** A forwarding failure on this side, with the Control API status and code it answers with. */
+/**
+ * A forwarding failure on this side, with the Control API status and code it answers with. `mayHaveReached`: the request
+ * could have been carried out on the host although no answer came back.
+ */
 export class RemoteApiError extends Error {
-    constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
+    constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>, readonly mayHaveReached = false) {
         super(message)
+    }
+}
+
+/** What a host's API said in an answer that is not a success. */
+export function remoteAnswerError(body: Buffer, status: number): { code: string; message: string; details?: Record<string, unknown> } {
+    try {
+        const parsed = JSON.parse(body.toString('utf-8')) as { error?: { code?: unknown; message?: unknown } }
+        const { code: rawCode, message: rawMessage, ...details } = parsed.error ?? {}
+        const code = typeof rawCode === 'string' ? rawCode : ''
+        const message = typeof rawMessage === 'string' ? rawMessage.slice(0, 300) : `HTTP ${status}`
+        return { code, message, details }
+    } catch {
+        return { code: '', message: `HTTP ${status}` }
     }
 }
 
@@ -159,7 +177,7 @@ function isRedirect(status: number): boolean {
 }
 
 function redirectRefused(status: number, label: string): RemoteApiError {
-    return new RemoteApiError(502, 'remote_redirect', `${label} answered with a redirect (${status}); it is not passed on.`, { remoteStatus: status })
+    return new RemoteApiError(502, 'remote_redirect', `${label} answered with a redirect (${status}); it is not passed on.`, { remoteStatus: status }, true)
 }
 
 /** The host's API never redirects; a 3xx from it is not passed on, so no client follows it here (`remote_redirect`). */
@@ -311,10 +329,10 @@ export class RemoteControlApi {
         })
     }
 
-    private sshFailure(label: string, stderr: string, code: number | null): RemoteApiError {
+    private sshFailure(label: string, stderr: string, code: number | null, sending = false): RemoteApiError {
         const last = lastStderrLine(stderr)
         const why = last ? maskSshLine(last) : code === 255 ? 'ssh could not connect.' : `ssh ended (exit ${code ?? 'signal'}).`
-        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`)
+        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && !NEVER_CONNECTED.test(stderr))
     }
 
     private send(destination: string, label: string, credentials: Credentials, request: RemoteApiRequest, deadline: number): Promise<SendOutcome> {
@@ -348,7 +366,7 @@ export class RemoteControlApi {
                 run()
             }
             const onAbort = (): void => finish(() => reject(aborted()))
-            const timer = setTimeout(() => finish(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`))), Math.max(0, deadline - Date.now()))
+            const timer = setTimeout(() => finish(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`, undefined, true))), Math.max(0, deadline - Date.now()))
             child.once('error', (error) => finish(() => reject(new RemoteApiError(502, 'ssh_failed', `Could not run ssh: ${lastStderrLine(error.message)}`))))
             if (!child.stdout || !child.stdin || !child.stderr) return
             pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })
@@ -389,7 +407,7 @@ export class RemoteControlApi {
                 res.on('data', (chunk: Buffer) => {
                     size += chunk.length
                     if (size > (this.options.maxResponseBytes ?? REMOTE_API_MAX_RESPONSE_BYTES)) {
-                        finish(() => reject(new RemoteApiError(502, 'remote_too_large', `The answer from ${label} is larger than this API passes on.`)))
+                        finish(() => reject(new RemoteApiError(502, 'remote_too_large', `The answer from ${label} is larger than this API passes on.`, undefined, true)))
                         return
                     }
                     chunks.push(chunk)
@@ -406,7 +424,7 @@ export class RemoteControlApi {
                 // the HTTP side broke before an answer: what ssh said decides why
                 void Promise.race([closed, new Promise((done) => setTimeout(done, SSH_EXIT_GRACE_MS))]).then(() => {
                     if (FORWARD_REFUSED.test(stderr)) finish(() => resolve({ kind: 'refused' }))
-                    else finish(() => reject(this.sshFailure(label, stderr, child.exitCode)))
+                    else finish(() => reject(this.sshFailure(label, stderr, child.exitCode, true)))
                 })
             })
             req.end(request.body)

@@ -1,0 +1,134 @@
+import { createHash } from 'crypto'
+import path from 'path'
+import type { CronView } from '../shared/autocron'
+import { itemState } from '../shared/bots'
+import { readSharedItem, SHARED_ITEMS_MAX, type MaskText, type SharedItem, type SharedKind } from '../shared/sharedWork'
+import type { Checklist, ChecklistItem, InboxRequest, LoopState } from '../shared/types'
+import type { CronJob } from '../shared/autocron'
+import { isComplete } from './ChecklistStore'
+
+/** Rows are made again when their source says it changed, and at least this often (names, a job's problem, its next run). */
+export const SHARED_ROWS_REFRESH_MS = 60_000
+
+/** Digest of what an edit would change. What the app notes itself (a run, a wake) stays out: it must not refuse an edit. */
+function revOf(editable: unknown[]): string {
+    return createHash('sha256').update(JSON.stringify(editable.map((value) => value ?? null))).digest('hex').slice(0, 16)
+}
+
+export function cronRev(job: CronJob): string {
+    return revOf([job.name, job.enabled, job.schedule, job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task, job.prompt, job.missed.policy, job.missed.withinMinutes])
+}
+
+export function checklistRev(checklist: Checklist): string {
+    return revOf([checklist.title, checklist.due, checklist.workspaceId])
+}
+
+export function checklistItemRev(item: ChecklistItem): string {
+    const assignee = item.assignee ? [item.assignee.kind, item.assignee.kind === 'bot' ? item.assignee.name : item.assignee.id] : null
+    return revOf([item.text, itemState(item), assignee, item.doneMeans, item.wait, item.ask?.id ?? item.ask?.at, item.ask?.text, item.answer?.id ?? item.answer?.at, item.answer?.text])
+}
+
+export interface SharedWorkSources {
+    crons(): CronView[]
+    checklists(): Checklist[]
+    loops(): LoopState
+    loopRunning(terminalId: string): boolean
+    inbox(): InboxRequest[]
+    /** Names of this Mac's workspaces and sessions, read once for one making of the rows. */
+    names(): { workspaces: ReadonlyMap<string, string>; sessions: ReadonlyMap<string, string> }
+    mask: MaskText
+}
+
+type Names = ReturnType<SharedWorkSources['names']>
+type SourceKind = Exclude<SharedKind, 'checklist-item'>
+const SOURCE_KINDS: readonly SourceKind[] = ['cron', 'loop', 'inbox', 'checklist']
+
+const folderName = (dir: string | undefined): string | null => (dir ? path.basename(dir) || null : null)
+
+function cronRow(job: CronView): Record<string, unknown> {
+    return {
+        kind: 'cron', id: job.id, rev: cronRev(job), name: job.name, enabled: job.enabled, schedule: job.schedule, mode: job.mode,
+        runs: job.template ?? job.agent ?? job.bot ?? job.loopProjectId ?? '', folder: folderName(job.cwd), tidy: job.task === 'tidy',
+        prompt: job.prompt, createdBy: job.createdBy, nextRunAt: job.nextRunAt, problem: job.problem,
+        lastRun: job.lastRun
+    }
+}
+
+function checklistRows(checklist: Checklist, names: Names): Record<string, unknown>[] {
+    return [
+        {
+            kind: 'checklist', id: checklist.id, rev: checklistRev(checklist), title: checklist.title,
+            project: checklist.workspaceId ? names.workspaces.get(checklist.workspaceId) : undefined,
+            due: checklist.due, createdAt: checklist.createdAt,
+            createdBy: (checklist.createdBy && names.sessions.get(checklist.createdBy)) || checklist.client
+        },
+        ...checklist.items.map((item, index) => ({
+            kind: 'checklist-item', id: item.id, rev: checklistItemRev(item), checklistId: checklist.id, n: index + 1, text: item.text,
+            status: itemState(item), doneAt: item.doneAt, wait: item.wait, ask: item.ask, answer: item.answer?.text,
+            assignee: item.assignee?.kind === 'bot'
+                ? { kind: 'bot', id: item.assignee.name, name: item.assignee.name }
+                : item.assignee && { kind: 'session', id: item.assignee.id, name: names.sessions.get(item.assignee.id) }
+        }))
+    ]
+}
+
+function loopRows(state: LoopState, running: SharedWorkSources['loopRunning']): Record<string, unknown>[] {
+    return state.projects.map((project) => {
+        const session = state.sessions.find((entry) => entry.loopProjectId === project.id)
+        return {
+            kind: 'loop', id: project.id, rev: revOf([project.name, project.path]), name: project.name, folder: folderName(project.path),
+            running: !!session && running(session.terminalId), status: session?.status, loopCount: session?.loopCount, lastLoopAt: session?.lastLoopAt
+        }
+    })
+}
+
+function inboxRow(request: InboxRequest, names: Names): Record<string, unknown> {
+    return {
+        kind: 'inbox', id: request.id, rev: revOf([request.text, request.url]), sessionId: request.sessionId,
+        sessionName: names.sessions.get(request.sessionId), wants: request.kind, text: request.text, url: request.url, at: request.at, readAt: request.readAt
+    }
+}
+
+/**
+ * This Mac's own jobs, checklists, loops and inbox requests as the other Macs keep them (decision 0034). Each read of a
+ * source reads all of config.json, and the exchange asks every few seconds: a kind is made again only after its source
+ * changed, or once a minute.
+ */
+export class SharedWorkRows {
+    private readonly made = new Map<SourceKind, { at: number; items: SharedItem[] }>()
+
+    constructor(private readonly sources: SharedWorkSources) {}
+
+    changed(kind: SourceKind): void {
+        this.made.delete(kind)
+    }
+
+    /** Jobs, loops and requests first, open checklists before finished ones: what goes past the limit is the least live. */
+    rows(now: number): SharedItem[] {
+        const stale = SOURCE_KINDS.filter((kind) => {
+            const made = this.made.get(kind)
+            return !made || now - made.at >= SHARED_ROWS_REFRESH_MS || now < made.at
+        })
+        if (stale.length) {
+            const names = this.sources.names()
+            for (const kind of stale) this.made.set(kind, { at: now, items: this.make(kind, names) })
+        }
+        return SOURCE_KINDS.flatMap((kind) => this.made.get(kind)!.items).slice(0, SHARED_ITEMS_MAX)
+    }
+
+    private make(kind: SourceKind, names: Names): SharedItem[] {
+        return this.raw(kind, names).map((row) => readSharedItem(row, this.sources.mask)).filter((item): item is SharedItem => !!item)
+    }
+
+    private raw(kind: SourceKind, names: Names): Record<string, unknown>[] {
+        switch (kind) {
+            case 'cron': return this.sources.crons().map(cronRow)
+            case 'loop': return loopRows(this.sources.loops(), this.sources.loopRunning)
+            case 'inbox': return this.sources.inbox().map((request) => inboxRow(request, names))
+            case 'checklist': {
+                const all = this.sources.checklists()
+                return [...all.filter((c) => !isComplete(c)), ...all.filter(isComplete)].flatMap((c) => checklistRows(c, names))
+            }
+        }
+    }
+}

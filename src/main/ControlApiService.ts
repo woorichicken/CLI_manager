@@ -72,6 +72,7 @@ import {
 import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
+import { checklistItemRev, checklistRev } from './sharedWorkRows'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -2900,6 +2901,17 @@ export class ControlApiService {
         const result = this.deps.checklists.addItems(target.id, items.items)
         if (!result) throw this.tooMany()
         return { checklist: this.describeChecklist(result.checklist), added: result.added }
+    }
+
+    /** Digests of what an edit would change, for `?rev=` (decision 0034). */
+    checklistRev(ref: string): string {
+        return checklistRev(this.requireChecklist(ref))
+    }
+
+    checklistItemRev(ref: string, itemRef: unknown): string {
+        const target = this.requireChecklist(ref)
+        const itemId = this.requireItem(target, itemRef)
+        return checklistItemRev(target.items.find((item) => item.id === itemId)!)
     }
 
     /**
