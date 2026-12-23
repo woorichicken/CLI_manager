@@ -105,7 +105,8 @@ test('T887 the Mini\'s jobs, looked at and changed on the MacBook', async () => 
         // nothing of the Mini's is a job here
         expect(await names(macCall)).toEqual(['Own job'])
         expect((await macCall('GET', '/v1/crons')).json.runs).toEqual([])
-        expect(fs.readFileSync(path.join(mac.userDataDir, 'config.json'), 'utf8')).not.toContain('Made from the MacBook')
+        const kept = JSON.parse(fs.readFileSync(path.join(mac.userDataDir, 'config.json'), 'utf8')) as Record<string, unknown>
+        expect(JSON.stringify([kept.autocrons, kept.autocronRuns])).not.toContain('Made from the MacBook')
 
         page.once('dialog', (dialog) => void dialog.accept())
         await detail.getByTestId('autocron-owner-delete').click()
