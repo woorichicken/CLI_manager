@@ -4,6 +4,8 @@ import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { MAC_MENTION_TRIGGERS, macMentionTrigger, DEFAULT_MAC_MENTION_TRIGGER, type MacMentionSetting } from '../../../shared/macMention'
 import { QuickReplyEditor } from './QuickReplyEditor'
 import { DictationLogSettings, type DescribeSetting } from './DictationLogSettings'
+import { PreviewMark } from './PreviewMark'
+import { PREVIEW_SETTINGS } from '../../../shared/preview'
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item, index) => item === b[index])
 
@@ -23,6 +25,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const macOn = macMention?.enabled !== false
     const macSymbol = macMentionTrigger({ ...macMention, enabled: true }) ?? DEFAULT_MAC_MENTION_TRIGGER
     const updateMac = (patch: MacMentionSetting): void => setSettings((prev) => ({ ...prev, macMention: { ...prev.macMention, ...patch } }))
+    const documentsInChat = settings.showDocumentsInChat === true
     const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
     const newSessionView = settings.newSessionView ?? DEFAULT_NEW_SESSION_VIEW
@@ -101,11 +104,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-mac-mention">
                     <div>
-                        <p className="text-sm text-white">Send to a Mac</p>
-                        <p className="text-xs text-gray-400 mt-0.5">
-                            Open a message with {macSymbol} and a host&apos;s name — «{macSymbol}Mini fix the build» — and it starts a session on that Mac instead of going to this chat.
-                            The folder, agent and account are the host&apos;s in Remote hosts. A plugin that uses the same symbol shares the menu.
-                        </p>
+                        {about('Send to a Mac', `«${macSymbol}Mini fix the build» starts a session on that Mac.`, `Open a message with ${macSymbol} and a host's name; it does not go to this chat. The folder, agent and account are the host's in Remote hosts. A plugin that uses the same symbol shares the menu.`)}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                         <select
@@ -120,6 +119,12 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         </select>
                         {toggle(macOn, () => updateMac({ enabled: !macOn }), 'chat-setting-mac-on', 'Send to a Mac')}
                     </div>
+                </div>
+                <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
+                    <div>
+                        {about(PREVIEW_SETTINGS.has('showDocumentsInChat') ? <PreviewMark>Show documents in the chat</PreviewMark> : 'Show documents in the chat', 'An HTML document an answer names is drawn under it.', 'By its full path, folded: unfold it to scroll and click in it, or open it large. It runs without network access. A session on another Mac copies the file from there first. The phone keeps the link.')}
+                    </div>
+                    {toggle(documentsInChat, () => setSettings((prev) => ({ ...prev, showDocumentsInChat: !documentsInChat })), 'chat-setting-documents', 'Show documents in the chat')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
                     <div>

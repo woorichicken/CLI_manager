@@ -12,6 +12,7 @@ import { drivesChat } from '../../../shared/conversation'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
 import { PhoneBotsGroup } from './PhoneBotsGroup'
+import { botTitle } from '../../../shared/bots'
 import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
 import type { ListLayout } from './phoneListLayout'
 import type { BotItemsPart } from '../../../shared/botItems'
@@ -412,7 +413,7 @@ export function SessionList({
                 />
             )}
             {botItems && (
-                <PhoneBotQuestionsSheet bot={botItems.bot} openedAt={botItems.part} canAnswer={canRename} onClose={closeQuestions} onAnswered={() => onChanged?.()} />
+                <PhoneBotQuestionsSheet bot={botItems.bot} title={botTitle(data?.bots?.find((bot) => bot.name === botItems.bot) ?? { name: botItems.bot })} openedAt={botItems.part} canAnswer={canRename} onClose={closeQuestions} onAnswered={() => onChanged?.()} />
             )}
             {endSession && (
                 <PhoneEndSheet

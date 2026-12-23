@@ -1,6 +1,9 @@
 import { Hash, StickyNote, X } from 'lucide-react'
 import { SessionPeek, SessionRelationKind, TerminalSession, Workspace } from '../../../../shared/types'
 import { isTalkSession } from '../../utils/relatedSessions'
+import { botSessionTitle } from '../../../../shared/bots'
+import { useBotFaceOf } from '../../hooks/useBotFaces'
+import { BotFace } from '../BotFace'
 
 type PeekState = SessionPeek['state'] | 'awaiting'
 
@@ -57,6 +60,7 @@ const BASE_PADDING_PX = 16
 export function RelatedSessionRow({ entry, peek, selected, selectionFull, onToggle, onShow, onRemove, onCopyId, indent = 0 }: RelatedSessionRowProps) {
     const { session, workspace, kind } = entry
     const state = peekState(peek)
+    const botFace = useBotFaceOf(session)
     // The first line written on any memo page (page 1 may be empty while a later one is not).
     const memo = [session.memo ?? '', ...(session.memoPages ?? [])].join('\n').split('\n').find(line => line.trim())?.trim()
 
@@ -86,7 +90,8 @@ export function RelatedSessionRow({ entry, peek, selected, selectionFull, onTogg
                     <span
                         className={`w-2 h-2 rounded-full shrink-0 ${state ? STATE_DOTS[state] : 'bg-gray-700'}`}
                     />
-                    <span className="text-sm text-gray-200 truncate">{session.name}</span>
+                    {botFace && <BotFace bot={botFace} size={16} fallback={null} />}
+                    <span className="text-sm text-gray-200 truncate">{botSessionTitle(session.name, botFace)}</span>
                     {isTalkSession(session) && (
                         <span
                             className="shrink-0 px-1.5 py-px rounded-full bg-violet-500/15 border border-violet-500/30 text-[10px] text-violet-300"

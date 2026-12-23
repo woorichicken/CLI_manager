@@ -52,7 +52,9 @@ export function tidyHostPath(path: string): string {
 export class RemoteFiles {
     constructor(private readonly deps: RemoteFilesDeps) {}
 
-    async fetch(sessionId: string, raw: string): Promise<RemoteFileResult> {
+    /** `maxBytes`: a smaller limit than the app's own — the host says the size before anything is copied. */
+    async fetch(sessionId: string, raw: string, maxBytes = REMOTE_FILE_MAX_BYTES): Promise<RemoteFileResult> {
+        const limit = Math.min(maxBytes, REMOTE_FILE_MAX_BYTES)
         const session = this.deps.session(sessionId)
         if (!session) return refuse('not_remote', 'This is not a session on another machine.')
         if (!raw || raw.length > MAX_PATH || /[\u0000-\u001f\u007f]/.test(raw)) return refuse('bad_path', 'That is not a path the app can ask for.')
@@ -74,7 +76,7 @@ export class RemoteFiles {
         if (isProtectedPath(real, homes) || isProtectedPath(path.replace(/^~(?=\/)/, home || '~'), homes)) {
             return refuse('protected', `${raw} is on the protected list (keys, credentials, the shell's secrets) and stays on ${session.host}.`)
         }
-        if (!Number.isFinite(size) || size > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
+        if (!Number.isFinite(size) || size > limit) return refuse('too_large', `${raw} is larger than ${Math.round(limit / 1024 / 1024)} MB.`)
 
         const copy = await this.ssh(session.host, copyScript(path, real, sentinel), REMOTE_FILE_MAX_BYTES + 64 * 1024, COPY_TIMEOUT_MS)
         const bytes = copy && afterSentinel(copy, sentinel)

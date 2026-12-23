@@ -31,6 +31,7 @@ import { useMapHidden } from './mapHiddenStore'
 import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
+import { useBotFaces, type BotFaceInfo } from '../../hooks/useBotFaces'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { hasPrimaryModifier } from '../../utils/platform'
 import type { ChatPreferences } from '../../../../shared/conversation'
@@ -133,6 +134,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         for (const workspace of workspaces) for (const session of workspace.sessions ?? []) map.set(session.id, { session, workspace })
         return map
     }, [workspaces])
+    const botFaces = useBotFaces()
     // Another Mac's sessions this Mac cannot open hang in the whole map where the sidebar's Tree puts them (decision 0030);
     // Around is one session of this Mac and its own relations.
     const otherHosts = useHostCatalogHosts()
@@ -148,9 +150,17 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     }, [merged])
     const otherMacNames = useMemo(() => new Map([...others].map(([id, { host }]) => [id, host.name])), [others])
     const names = useMemo(
-        () => new Map([...[...index].map(([id, { session }]) => [id, session.name] as const), ...[...others].map(([id, { row }]) => [id, row.name] as const)]),
-        [index, others]
+        () => new Map([...[...index].map(([id, { session }]) => [id, botFaces.titleOf(session)] as const), ...[...others].map(([id, { row }]) => [id, row.name] as const)]),
+        [index, others, botFaces]
     )
+    const botFacesById = useMemo(() => {
+        const map = new Map<string, BotFaceInfo>()
+        for (const [id, { session }] of index) {
+            const face = botFaces.faceOf(session)
+            if (face?.picture) map.set(id, face)
+        }
+        return map
+    }, [index, botFaces])
     // remote sessions' host marks on the pills (fb-1205 2081d033)
     const remotes = useMemo(() => {
         const map = new Map<string, { host: string; cwd?: string }>()
@@ -513,6 +523,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         names,
         remotes,
         others: otherMacNames,
+        bots: botFacesById,
         stateOf,
         hoverId,
         onHover: setHoverId,

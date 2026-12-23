@@ -25,7 +25,7 @@ import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellLineRequest, ShellLineResult } from '../shared/shellLine'
 import type { ChatMac, OpenOnMacResult } from '../shared/macMention'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
+import type { BotDetails, BotProfileChange, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
@@ -628,6 +628,10 @@ const api = {
         ipcRenderer.invoke('save-remote-bot-text', hostId, name, file, text, revision),
     saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string): Promise<BotSaveResult> =>
         ipcRenderer.invoke('save-remote-bot-command', hostId, name, command, revision),
+    saveBotProfile: (name: string, change: BotProfileChange): Promise<BotSaveResult> => ipcRenderer.invoke('save-bot-profile', name, change),
+    saveRemoteBotProfile: (hostId: string, name: string, change: BotProfileChange): Promise<BotSaveResult> => ipcRenderer.invoke('save-remote-bot-profile', hostId, name, change),
+    /** A bot's picture as a PNG data URL — `hostId` null for this Mac's. */
+    botPicture: (hostId: string | null, name: string): Promise<string | null> => ipcRenderer.invoke('bot-picture', hostId, name),
     botDetails: (name: string): Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }> => ipcRenderer.invoke('bot-details', name),
     openRemoteBot: (hostId: string, name: string): Promise<RemoteBotOpenResult> => ipcRenderer.invoke('open-remote-bot', hostId, name),
     listRemoteBotItems: (hostId: string, name: string): Promise<RemoteBotItems> => ipcRenderer.invoke('list-remote-bot-items', hostId, name),
@@ -668,7 +672,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
-    fetchRemoteChatFile: (sessionId: string, path: string): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path),
+    fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes),
     uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array): Promise<AttachResult> =>
         ipcRenderer.invoke('chat-upload-remote-attachment', sessionId, name, bytes),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),

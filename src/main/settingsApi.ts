@@ -198,6 +198,7 @@ const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' |
     foldWork: CHAT_LOCKED,
     progressReports: 'Not kept here — the setting is showProgressReports.',
     macMention: 'Not kept here — the setting is macMention.',
+    inlineDocuments: 'Not kept here — the setting is showDocumentsInChat.',
     otherSessionMessages: CHAT_LOCKED,
     dictationLog: DICTATION_LOCKED,
     dictationLogAudio: DICTATION_LOCKED
@@ -267,6 +268,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
     memoPaper: { access: 'open', check: oneOf(MEMO_PAPERS) },
     showProgressReports: { access: 'open', check: boolean },
+    showDocumentsInChat: { access: 'locked', reason: 'It draws pages an answer names, scripts and all, without a click (decision 0013) — only the person turns it on or off.' },
     statusCommand: { access: 'open', check: text() },
     statusActionCommand: { access: 'open', check: text() },
     portFilter: {
