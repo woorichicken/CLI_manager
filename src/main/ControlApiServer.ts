@@ -456,7 +456,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', 'input-require-agent', ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -571,6 +571,7 @@ export class ControlApiServer {
                     force: optionalBoolean(body, 'force'),
                     controlledOnly: body.controlledOnly,
                     refuseDraft: optionalBoolean(body, 'refuseDraft'),
+                    ...(optionalBoolean(body, 'requireAgent') ? { requireForeground: 'not-shell' as const } : {}),
                     client,
                     caller
                 })

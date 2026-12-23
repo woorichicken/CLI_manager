@@ -42,7 +42,7 @@ function app(screen: Screen) {
     const store = { get: (key: string) => structuredClone(data[key]), set: (key: string, value: unknown) => { data[key] = structuredClone(value) } }
     const terminals = {
         events, hasTerminal: (id: string) => running.has(id), getSize: () => ({ cols: COLS, rows: ROWS }),
-        hasChildProcess: async () => screen.child !== false, foregroundProgram: async () => 'claude', attachedPty: (id: string) => id,
+        hasChildProcess: async () => screen.child !== false, foregroundProgram: async () => 'claude', foregroundBotProcess: async () => null, attachedPty: (id: string) => id,
         killTerminal: (id: string) => stop(id), forgetSession: () => {}, personTypedSince: () => false,
         writeInput: (id: string, input: string) => {
             writes.push({ id, data: input })

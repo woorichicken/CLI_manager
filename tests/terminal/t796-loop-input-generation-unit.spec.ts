@@ -22,7 +22,7 @@ function schedule(stop: Stop, phase: Phase) {
     let live = true
     let typed = ''
     const terminals = {
-        events, hasTerminal: () => live, attachedPty: () => pty, foregroundProgram: async () => '42',
+        events, hasTerminal: () => live, attachedPty: () => pty, foregroundProgram: async () => '42', foregroundBotProcess: async () => null,
         // Restart interrupts the agent and launches it again in the same terminal.
         writeToTerminal() { typed = '' },
         writeInput(_id: string, data: string) {
