@@ -214,8 +214,23 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_loops',
-        description: "List the Loop tab's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
+        description: "List the Loop tab's projects (id, name, cwd, running). The id is what an attach cron's loop project takes.",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'create_loop',
+        description: 'Add a workspace to the Loop tab and start Claude Code in it, with no window needed. prompt is typed once Claude is up (for example "/loop 10m look at the queue"). A workspace that is already a loop is started again if it does not run.',
+        inputSchema: { type: 'object', properties: { project: { type: 'string', description: 'Workspace id, name or path (list_workspaces)' }, prompt: { type: 'string' } }, required: ['project'] }
+    },
+    {
+        name: 'start_loop',
+        description: 'Start a loop that does not run, going on with its conversation. restart: true ends what runs in it first.',
+        inputSchema: { type: 'object', properties: { loop: { type: 'string', description: 'Loop id or name (list_loops)' }, prompt: { type: 'string' }, restart: { type: 'boolean' } }, required: ['loop'] }
+    },
+    {
+        name: 'remove_loop',
+        description: 'Take a loop off the Loop tab and end its terminal. The folder and the conversation file stay. Only when the user asked for it.',
+        inputSchema: { type: 'object', properties: { loop: { type: 'string', description: 'Loop id or name (list_loops)' } }, required: ['loop'] }
     },
     {
         name: 'get_usage',
@@ -1194,6 +1209,13 @@ async function callTool(
             return JSON.stringify(await service.readTurns(str(args, 'session_id', true)!, { limit: num(args, 'limit'), client, caller }), null, 1)
         case 'list_loops':
             return JSON.stringify(service.listLoops(), null, 1)
+        case 'create_loop':
+            return JSON.stringify(await service.createLoop({ project: args.project, prompt: args.prompt }), null, 1)
+        case 'start_loop':
+            return JSON.stringify(await service.startLoop(str(args, 'loop', true)!, { prompt: args.prompt, restart: bool(args, 'restart') }), null, 1)
+        case 'remove_loop':
+            service.removeLoop(str(args, 'loop', true)!)
+            return 'Removed.'
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
         case 'browser_tabs':

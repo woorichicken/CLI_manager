@@ -127,7 +127,7 @@ test.describe('T213 Control API gap routes', () => {
             expect(res.json).toEqual({
                 projects: [
                     { id: 'lp-live', name: 'Live loop', cwd: '/work/live', running: true, status: 'ready', loopCount: 7, lastLoopAt: '2026-11-29T01:02:03.000Z' },
-                    { id: 'lp-idle', name: 'Idle loop', cwd: '/work/idle', running: false, status: null, loopCount: 0, lastLoopAt: null }
+                    { id: 'lp-idle', name: 'Idle loop', cwd: '/work/idle', running: false, status: null, loopCount: 0, lastLoopAt: null, problem: null }
                 ]
             })
             // a loop session whose terminal is gone is not running (an attach cron would fail on it)
@@ -150,11 +150,11 @@ test.describe('T213 Control API gap routes', () => {
             expect(res.status).toBe(200)
             expect(res.json).toEqual({
                 claude: {
-                    fiveHour: { usedPercent: 23.5, resetsAt: new Date(1_800_000_000_000).toISOString() },
-                    sevenDay: { usedPercent: 41.2, resetsAt: new Date(1_800_100_000_000).toISOString() },
+                    fiveHour: { usedPercent: 23.5, resetsAt: new Date(1_800_000_000_000).toISOString(), problem: null },
+                    sevenDay: { usedPercent: 41.2, resetsAt: new Date(1_800_100_000_000).toISOString(), problem: null },
                     updatedAt: new Date(T_CLAUDE).toISOString()
                 },
-                codex: { weekly: { usedPercent: 45, resetsAt: new Date(1_800_200_000_000).toISOString() }, updatedAt: new Date(T_CODEX).toISOString() },
+                codex: { weekly: { usedPercent: 45, resetsAt: new Date(1_800_200_000_000).toISOString(), problem: null }, updatedAt: new Date(T_CODEX).toISOString(), problem: null },
                 updatedAt: new Date(T_CLAUDE).toISOString()
             })
             expect(res.json).not.toHaveProperty('agentSwap')

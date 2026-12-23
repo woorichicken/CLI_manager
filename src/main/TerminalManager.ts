@@ -1126,8 +1126,14 @@ export class TerminalManager {
      * running session. Typing the start command again into one sends it to
      * whatever runs there (a live agent takes it as a prompt).
      */
-    private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
+    /** Starts a terminal no window shows. A view that comes later draws what it printed, and types nothing into it. */
+    async startUnseen(id: string, cwd: string, shell?: string): Promise<void> {
         if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
+        await this.ensurePty(id, cwd, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS, shell)
+    }
+
+    /** True when the terminal was already there: running, being started, or kept by the daemon. */
+    private async ensurePty(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
         let existed = true
         let spawn = this.spawning.get(id)
         if (!spawn && !this.terminals.has(id)) {
@@ -1141,6 +1147,12 @@ export class TerminalManager {
             existed = await opening
         }
         if (spawn) await spawn
+        return existed
+    }
+
+    private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
+        if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
+        const existed = await this.ensurePty(id, cwd, cols, rows, shell)
 
         // One attach at a time per terminal: output held for an earlier view
         // is in this view's snapshot too, and releasing it later would repeat it here.

@@ -3,7 +3,7 @@ import path from 'path'
 import type { CronView } from '../shared/autocron'
 import { itemState } from '../shared/bots'
 import { readSharedItem, SHARED_ITEMS_MAX, type MaskText, type SharedItem, type SharedKind } from '../shared/sharedWork'
-import type { Checklist, ChecklistItem, InboxRequest, LoopState } from '../shared/types'
+import type { Checklist, ChecklistItem, InboxRequest, LoopProject, LoopState } from '../shared/types'
 import type { CronJob } from '../shared/autocron'
 import { isComplete } from './ChecklistStore'
 
@@ -39,6 +39,8 @@ export interface SharedWorkSources {
     checklists(): Checklist[]
     loops(): LoopState
     loopRunning(terminalId: string): boolean
+    /** Why the last start of a loop did not go all the way. */
+    loopProblem?(projectId: string): string | null
     inbox(): InboxRequest[]
     /** Names of this Mac's workspaces and sessions, read once for one making of the rows. */
     names(): { workspaces: ReadonlyMap<string, string>; sessions: ReadonlyMap<string, string> }
@@ -80,12 +82,17 @@ function checklistRows(checklist: Checklist, names: Names): Record<string, unkno
     ]
 }
 
-function loopRows(state: LoopState, running: SharedWorkSources['loopRunning'], homeDir: string): Record<string, unknown>[] {
+export function loopRev(project: Pick<LoopProject, 'name' | 'path'>): string {
+    return revOf([project.name, project.path])
+}
+
+function loopRows(state: LoopState, { loopRunning: running, loopProblem, homeDir }: SharedWorkSources): Record<string, unknown>[] {
     return state.projects.map((project) => {
         const session = state.sessions.find((entry) => entry.loopProjectId === project.id)
         return {
-            kind: 'loop', id: project.id, rev: revOf([project.name, project.path]), name: project.name, folder: folderName(project.path, homeDir),
-            running: !!session && running(session.terminalId), status: session?.status, loopCount: session?.loopCount, lastLoopAt: session?.lastLoopAt
+            kind: 'loop', id: project.id, rev: loopRev(project), name: project.name, folder: folderName(project.path, homeDir),
+            running: !!session && running(session.terminalId), status: session?.status, loopCount: session?.loopCount, lastLoopAt: session?.lastLoopAt,
+            problem: loopProblem?.(project.id)
         }
     })
 }
@@ -131,7 +138,7 @@ export class SharedWorkRows {
     private raw(kind: SourceKind, names: Names): Record<string, unknown>[] {
         switch (kind) {
             case 'cron': return this.sources.crons().map((job) => cronRow(job, this.sources.homeDir))
-            case 'loop': return loopRows(this.sources.loops(), this.sources.loopRunning, this.sources.homeDir)
+            case 'loop': return loopRows(this.sources.loops(), this.sources)
             case 'inbox': return this.sources.inbox().map((request) => inboxRow(request, names))
             case 'checklist': {
                 const all = this.sources.checklists()

@@ -441,6 +441,7 @@ export class ControlApiServer {
 
     private buildRoutes(): Route[] {
         const service = this.options.service
+        const loopNow = ({ loop }: Record<string, string>): string => service.loopRev(loop)
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
         // a checklist of another Mac: the same call there, once
         const orOwner = (handler: JsonHandler): JsonHandler => async (ctx) => {
@@ -519,6 +520,14 @@ export class ControlApiServer {
                 service.readTurns(params.id, { controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
+            route('POST', '/v1/loops', async ({ body }) => created({ loop: await service.createLoop({ project: body.project, prompt: body.prompt }) })),
+            route('GET', '/v1/loops/:loop', ({ params }) => ({ loop: service.getLoop(params.loop) })),
+            route('POST', '/v1/loops/:loop/start', onRev(loopNow, async ({ params, body }) => ({ loop: await service.startLoop(params.loop, { prompt: body.prompt }) }))),
+            route('POST', '/v1/loops/:loop/restart', onRev(loopNow, async ({ params, body }) => ({ loop: await service.startLoop(params.loop, { prompt: body.prompt, restart: true }) }))),
+            route('DELETE', '/v1/loops/:loop', onRev(loopNow, ({ params }) => {
+                service.removeLoop(params.loop)
+                return { ok: true }
+            })),
             route('GET', '/v1/usage', () => service.getUsage()),
             route('GET', '/v1/plugins', () => service.listPlugins()),
             // the in-app Browser (decision 0026): any session uses any tab, one at a time

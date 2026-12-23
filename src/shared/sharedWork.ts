@@ -81,6 +81,7 @@ export interface SharedLoop extends SharedBase {
     status: string | null
     loopCount: number
     lastLoopAt: number | null
+    problem: string | null
 }
 
 export interface SharedInbox extends SharedBase {
@@ -251,7 +252,7 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
     loop: (f) => {
         const name = f.text('name', SHARED_NAME_MAX)
         if (!name) return null
-        return { name, folder: f.text('folder', SHARED_NAME_MAX), running: f.on('running'), status: f.text('status', SHORT_MAX), loopCount: f.count('loopCount'), lastLoopAt: f.time('lastLoopAt') }
+        return { name, folder: f.text('folder', SHARED_NAME_MAX), running: f.on('running'), status: f.text('status', SHORT_MAX), loopCount: f.count('loopCount'), lastLoopAt: f.time('lastLoopAt'), problem: f.text('problem') }
     },
     inbox: (f) => {
         const sessionId = f.id('sessionId')

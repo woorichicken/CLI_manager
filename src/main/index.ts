@@ -28,6 +28,8 @@ import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
+import { SharedLoops } from './SharedLoops'
+import { LoopLauncher } from './LoopLauncher'
 import { isSharedKind } from '../shared/sharedWork'
 import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
@@ -999,6 +1001,18 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
+// Decision 0034 slice 5: a loop begins, on this Mac or asked for by another, with no Loop page open.
+const loopLauncher = new LoopLauncher({
+    loops: loopManager,
+    hasTerminal: (id) => terminalManager.hasTerminal(id),
+    startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
+    foreground: (id) => terminalManager.foregroundProgram(id),
+    lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
+    write: (id, data) => terminalManager.writeToTerminal(id, data),
+    end: (id) => terminalManager.killTerminal(id),
+    typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
+    changed: () => sharedWorkChanged('loop')
+})
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
@@ -1023,6 +1037,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     checklistElsewhere: (ref) => sharedChecklists.find(ref),
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
+    loopLauncher: () => loopLauncher,
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
     bots: () => botService,
@@ -1181,6 +1196,7 @@ const sharedWorkRows = new SharedWorkRows({
     checklists: () => checklists.list(),
     loops: () => loopManager.getState(),
     loopRunning: (terminalId) => terminalManager.hasTerminal(terminalId),
+    loopProblem: (projectId) => loopLauncher.problem(projectId),
     inbox: () => inbox.list(),
     names: () => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -1238,6 +1254,7 @@ const ownerCalls = new OwnerCalls({
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
 })
+const sharedLoops = new SharedLoops({ ask: (macId, request) => ownerCalls.ask(macId, request) })
 const sharedChecklists = new SharedChecklists({
     ask: (macId, request) => ownerCalls.ask(macId, request),
     read: (macId, path) => ownerCalls.read(macId, path),
@@ -2957,6 +2974,8 @@ app.whenReady().then(async () => {
         macs: hostCatalog.otherMacs(),
         items: isSharedKind(kind) ? hostCatalog.items(kind).filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) : []
     }))
+    ipcMain.handle('shared-loop-act', (_e, macId: unknown, id: unknown, action: unknown, rev: unknown) => sharedLoops.act(macId, id, action, rev))
+    ipcMain.handle('shared-loop-create', (_e, macId: unknown, input: unknown) => sharedLoops.create(macId, input))
     ipcMain.handle('shared-checklist-whole', (_e, macId: unknown, id: unknown) => sharedChecklists.whole(macId, id))
     ipcMain.handle('shared-checklist-edit', (_e, macId: unknown, id: unknown, edit: unknown, rev: unknown) => sharedChecklists.edit(macId, id, edit, rev))
     ipcMain.handle('shared-cron-detail', (_e, macId: unknown, cronId: unknown) => sharedCrons.detail(macId, cronId))
