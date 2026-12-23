@@ -114,7 +114,8 @@ export function ProjectPicker({ id, workspaces, value, onChange, onSubmit, class
                             className={`px-2 py-1 cursor-pointer ${i === current ? 'bg-blue-500/25' : ''}`}
                         >
                             <div className={`truncate text-xs ${workspace.id === value ? 'text-blue-200' : 'text-gray-100'}`}>{workspace.name}</div>
-                            <div className="truncate text-[10px] text-gray-500">{workspace.path}</div>
+                            {/* cut at its start: the end of a path is what tells two apart */}
+                            <div className="truncate text-left text-[10px] text-gray-500 [direction:rtl]"><bdi dir="ltr">{workspace.path}</bdi></div>
                         </li>
                     ))}
                     {found.length === 0 && <li className="px-2 py-1 text-xs text-gray-500" data-project-none>No project matches</li>}
