@@ -92,6 +92,15 @@ export function sameAssignee(a: ChecklistAssignee | undefined, b: ChecklistAssig
     return a !== undefined && assigneeKey(a) === assigneeKey(b)
 }
 
+/** Who hears the answer to an item's question: its assignee, else the session that asked. */
+export function answerGoesTo(item: Pick<ChecklistItem, 'assignee' | 'ask'>): ChecklistAssignee | null {
+    return item.assignee ?? (item.ask?.by ? { kind: 'session', id: item.ask.by } : null)
+}
+
+export function canSendAnswerAgain(item: ChecklistItem): boolean {
+    return !isItemClosed(item) && item.answer?.wake?.resend === true
+}
+
 /**
  * What a checklist's progress shows: done of the items still meant to be done — a canceled item
  * drops out of both counts. Complete when every item is done or canceled.
