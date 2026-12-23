@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useRef } from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
-import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
+import { MAP_CLICK_DELAY_MS, MAP_PADDING, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
@@ -15,6 +15,8 @@ export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; op
     aside: { stroke: '#5a5a66', dash: '2 4' }
 }
 const HOT_EDGE = '#93c5fd'
+/** Between two bots: brighter than the lines that join sessions, so it does not read as one of them. */
+const BOT_RULE = '#505060'
 /** How far a curve leans out of a pill before it bends. */
 const BEND = 44
 /** A line drawn across the layers (a pair set aside) bulges out to the right of both pills. */
@@ -42,6 +44,8 @@ export interface MapCanvasNotes {
     looseTop?: number | null
     /** Top of the «Bots» band (whole forest). */
     botsTop?: number | null
+    /** Rules between the bots of that band. */
+    botRules?: readonly number[]
 }
 
 interface MapCanvasProps {
@@ -203,6 +207,9 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
             style={{ width: layout.width, height, transform: zoom === 1 ? undefined : `scale(${zoom})`, transformOrigin: '0 0' }}
         >
             <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={height} aria-hidden>
+                {notes?.botRules?.map(y => (
+                    <line key={y} x1={MAP_PADDING} x2={layout.width - MAP_PADDING} y1={y} y2={y} stroke={BOT_RULE} strokeWidth={1} data-map-bot-rule />
+                ))}
                 {layout.edges.map(drawEdge)}
             </svg>
             {notes?.looseTop != null && (

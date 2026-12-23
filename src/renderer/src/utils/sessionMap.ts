@@ -20,6 +20,8 @@ export const FOREST_ROW_STEP = 25
 export const FOREST_FAMILY_GAP = 6
 /** Extra room above the sessions in no tree. */
 export const FOREST_LOOSE_GAP = 30
+/** Extra room between two bots of the band, for the rule drawn there. */
+export const FOREST_BOT_GAP = 10
 export const MAP_PADDING = 20
 
 /** Around one session (mock graphFocus): bigger pills, the session in the middle. */
@@ -69,6 +71,8 @@ export interface ForestMapLayout extends MapLayout {
     looseTop: number | null
     /** Top of the bots' band (for its label), or null when no bot session is drawn. */
     botsTop: number | null
+    /** Where a rule goes between one bot, with all it opened, and the next. */
+    botRules: number[]
 }
 
 /** The whole forest's pairs with nothing above a bot's session: it stands in the Bots band, what it opened follows it. */
@@ -140,10 +144,19 @@ export function forestMapLayout(
     for (const root of roots) if (!banded.has(root)) place(root)
 
     let botsTop: number | null = null
+    const botRules: number[] = []
     if (banded.size > 0) {
         if (nodes.length > 0) cursor += FOREST_LOOSE_GAP
         botsTop = cursor - FOREST_NODE_HEIGHT / 2
-        for (const id of banded) place(id)
+        for (const id of banded) {
+            const first = nodes.length
+            place(id)
+            const lowest = Math.max(...nodes.slice(first).map(node => node.y))
+            cursor += FOREST_BOT_GAP
+            botRules.push((lowest + cursor) / 2)
+        }
+        botRules.pop()
+        cursor -= FOREST_BOT_GAP
     }
 
     const loose = unlinked.filter(id => !banded.has(id))
@@ -179,7 +192,8 @@ export function forestMapLayout(
         width: MAP_PADDING * 2 + maxDepth * FOREST_COLUMN_STEP + FOREST_NODE_WIDTH,
         height: nodes.length === 0 ? 0 : cursor - FOREST_ROW_STEP + FOREST_NODE_HEIGHT / 2 + MAP_PADDING,
         looseTop,
-        botsTop
+        botsTop,
+        botRules
     }
 }
 

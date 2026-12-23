@@ -8,6 +8,7 @@ import { requestSettingsTab } from '../utils/openSettings'
 import { builtinTemplatesFor, type AgentCli } from '../../../shared/gettingStarted'
 import { useAgentCliStatus } from '../hooks/useAgentCliStatus'
 import { useMainAgent } from '../hooks/useMainAgent'
+import { ProjectPicker } from './ProjectPicker'
 
 /** What the sidebar's "New Terminal" menu calls a shell with nothing started in it. */
 const PLAIN_TERMINAL: TerminalTemplate = {
@@ -150,17 +151,14 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
             <div className="text-sm text-white">New session</div>
             <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
                 <label className="text-[11px] text-gray-500" htmlFor="related-new-workspace">Project</label>
-                <select
+                <ProjectPicker
                     id="related-new-workspace"
+                    workspaces={workspaces}
                     value={workspaceId}
-                    onChange={e => setWorkspaceId(e.target.value)}
+                    onChange={setWorkspaceId}
+                    onSubmit={() => void create()}
                     className={selectClass}
-                    data-related-new-workspace
-                >
-                    {workspaces.map(workspace => (
-                        <option key={workspace.id} value={workspace.id} className="bg-gray-900">{workspace.name}</option>
-                    ))}
-                </select>
+                />
                 {allowRemote && hosts.length > 0 && (
                     <>
                         <label className="text-[11px] text-gray-500" htmlFor="new-session-host">Where</label>
