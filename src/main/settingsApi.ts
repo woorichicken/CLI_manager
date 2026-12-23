@@ -233,6 +233,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     showSessionTree: { access: 'open', check: boolean },
     showSessionTabs: { access: 'open', check: boolean },
     previewSessionTabs: { access: 'open', check: boolean },
+    undoSessionEnd: { access: 'open', check: boolean },
     showSessionStatus: { access: 'open', check: boolean },
     markUnseenDone: { access: 'open', check: boolean },
     statusSummary: { access: 'open', check: boolean },

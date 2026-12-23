@@ -638,6 +638,9 @@ export interface ControlApiDeps {
     noticeSessions?: () => NoticeSessionInfo[]
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
+    /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
+    holdsWorkspace?: (workspaceId: string) => boolean
+    onWorkspaceRemoving?: (workspaceId: string) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
@@ -3362,7 +3365,7 @@ export class ControlApiService {
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
-        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0) return false
+        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0 || this.deps.holdsWorkspace?.(workspaceId)) return false
         if (this.workspaces().some((w) => w.parentWorkspaceId === workspaceId)) return false
         this.removeWorkspace(workspaceId)
         return true
@@ -3409,6 +3412,7 @@ export class ControlApiService {
     }
 
     private removeWorkspace(workspaceId: string): void {
+        this.deps.onWorkspaceRemoving?.(workspaceId)
         this.deps.store.set('workspaces', this.workspaces().filter((w) => w.id !== workspaceId))
         this.deps.checklists.forgetWorkspace(workspaceId)
         this.emit({ type: 'workspaceRemoved', workspaceId })

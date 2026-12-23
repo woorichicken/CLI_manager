@@ -61,6 +61,7 @@ know X".
 | [0033](0033-first-prompt-goes-in-with-the-start-command.md) | A new session's first prompt goes in with the start command, from a private file; it is stored nowhere else and never typed again by the app | proposed |
 | [0034](0034-shared-work-has-one-owner-mac.md) | Notices, Autocron jobs, checklists, loops and the inbox are seen on every Mac; one owner Mac holds and runs each, edits are asked of it once; notices go to each Mac directly | proposed |
 | [0035](0035-macs-in-one-group.md) | The person's Macs are one group: confirmed once on one Mac, told to each directly, a key of its own per Mac; what 0034 shares stays within it | proposed |
+| [0036](0036-ending-a-session-can-wait.md) | Ending a session can wait 15 seconds: gone from every list at once, its terminal alive until then, Undo puts it back as it was | proposed |
 
 ## Template
 

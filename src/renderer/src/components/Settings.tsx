@@ -913,6 +913,37 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </button>
                                             </div>
 
+                                            {/* Undo after ending a session (decision 0036) */}
+                                            <div className="flex items-center justify-between">
+                                                <div>
+                                                    <p className="text-sm text-gray-300">Undo After Ending a Session</p>
+                                                    <p className="text-xs text-gray-500 mt-1">
+                                                        A session you end leaves the list, and for 15 seconds an Undo at the bottom of the window
+                                                        brings it back as it was — what runs in it keeps running until then.
+                                                        End All ends at once.
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    data-testid="settings-undo-session-end"
+                                                    aria-pressed={settings.undoSessionEnd ?? false}
+                                                    onClick={() => setSettings(prev => ({
+                                                        ...prev,
+                                                        undoSessionEnd: !(prev.undoSessionEnd ?? false)
+                                                    }))}
+                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
+                                                        (settings.undoSessionEnd ?? false)
+                                                            ? 'bg-emerald-600'
+                                                            : 'bg-white/20'
+                                                    }`}
+                                                >
+                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
+                                                        (settings.undoSessionEnd ?? false)
+                                                            ? 'translate-x-6'
+                                                            : 'translate-x-1'
+                                                    }`} />
+                                                </button>
+                                            </div>
+
                                             {/* All sessions tree toggle */}
                                             <div className="flex items-center justify-between">
                                                 <div>

@@ -8,6 +8,8 @@
  * both read the stored value the same way and the rules are tested without Electron.
  */
 
+import { indexAfter } from './endedSessions'
+
 export const SESSION_TABS_KEY = 'sessionTabs'
 
 export interface SessionTabsState {
@@ -98,6 +100,15 @@ export function showSessionTabs(state: SessionTabsState, onScreen: string[], vie
     const same = ids === state.ids && activeId === state.activeId
         && previewInOrder.length === state.previewIds.length && previewInOrder.every((id, i) => id === state.previewIds[i])
     return same ? state : { ids, activeId, previewIds: previewInOrder }
+}
+
+/** Puts the tab of a session that came back (Undo) where it was: `before` are the tabs that were left of it. */
+export function restoreSessionTab(state: SessionTabsState, id: string, before: string[], preview: boolean): SessionTabsState {
+    if (state.ids.includes(id)) return state
+    const index = indexAfter(state.ids, before)
+    const ids = [...state.ids.slice(0, index), id, ...state.ids.slice(index)]
+    const marked = new Set(preview ? [...state.previewIds, id] : state.previewIds)
+    return { ...state, ids, previewIds: ids.filter((tab) => marked.has(tab)) }
 }
 
 /** Keeps a preview tab (it stays when another session takes the screen). Returns `state` when it was not a preview. */

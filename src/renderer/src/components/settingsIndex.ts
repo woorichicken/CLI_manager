@@ -53,6 +53,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'sidebar', title: 'Show Playground', keywords: 'playground' },
     { category: 'sidebar', title: 'Show Session Tabs', keywords: 'tabs tab row' },
     { category: 'sidebar', title: 'Open Sessions as Preview Tabs', keywords: 'preview italic tab' },
+    { category: 'sidebar', title: 'Undo After Ending a Session', keywords: 'undo restore end close delete session back' },
     { category: 'sidebar', title: 'Show Session Tree', keywords: 'tree layout parent child' },
     { category: 'sidebar', title: 'Header buttons', keywords: 'header toolbar icons related map checklist checklists loop monitor search diff source control git terminal chat hide plugin plugins' },
     { category: 'sidebar', title: 'Show Session Status', keywords: 'status dot working waiting' },
