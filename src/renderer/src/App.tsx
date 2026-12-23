@@ -16,6 +16,8 @@ import { ConfirmationModal } from './components/Sidebar/Modals'
 import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
+import { SidebarRail } from './components/Sidebar/SidebarRail'
+import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
@@ -124,7 +126,7 @@ const TERMINAL_FOCUS_RETRY_MS = 50
 const TERMINAL_FOCUS_TRIES = 20
 /** Main header, sidebar closed: the panel starts at x 0, the row has px-4 and gap-2 before the next item. */
 const MAIN_HEADER_LIGHTS_SPACER = Math.max(0, TRAFFIC_LIGHTS_CLEAR_X - 16 - 8)
-/** The left group's floor with the sidebar closed: the lights' spot plus the Open Sidebar button (390 wide). */
+/** The left group's floor with the sidebar closed in a narrow window: the lights' spot plus the Open Sidebar button (390 wide). */
 const CLOSED_HEADER_MIN_WIDTH = 32 + (MAIN_HEADER_LIGHTS_SPACER > 0 ? MAIN_HEADER_LIGHTS_SPACER + 8 : 0)
 
 /**
@@ -394,6 +396,10 @@ function App() {
     // Sidebar state
     const [sidebarWidth, setSidebarWidth] = useState(256)
     const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+    // closed, the sidebar leaves its rail (479b53c7); too narrow for it, two buttons in the main header
+    const roomForRail = useMediaQuery('(min-width: 640px)')
+    const showRail = !isSidebarOpen && roomForRail
+    const closedInHeader = !isSidebarOpen && !roomForRail
     // A sidebar view asked for from outside the sidebar (What's new «Show me» on the Bots section) opens it first — the
     // sidebar is not mounted while closed and takes the request when it mounts.
     useEffect(() => {
@@ -1823,6 +1829,13 @@ function App() {
     // ⌘[ ] and ⌘⇧[ ] walk the sessions the sidebar lists: reply threads (1b965ad1) and Autocron's background
     // sessions are not among them, except one on screen (the active session or a split pane), which keeps its place.
     const sidebarThreadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
+    /** The sessions the sidebar would list, for its rail's count while it is closed. */
+    const listedSessionIds = useMemo(
+        () => showRail
+            ? sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)).map(({ session }) => session.id)
+            : [],
+        [showRail, sortedWorkspaces, sidebarThreadIds, folders, settings.showWorktrees, settings.showPlayground]
+    )
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
     const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
@@ -2437,18 +2450,37 @@ function App() {
                     }
                 />
             )}
+            {showRail && (
+                <SidebarRail
+                    onOpen={() => setIsSidebarOpen(true)}
+                    onSearch={() => {
+                        setIsSidebarOpen(true)
+                        requestSidebarSearch()
+                    }}
+                    inboxSlot={
+                        <InboxButton placement="rail" workspaces={workspaces} linkSchemes={settings.terminalLinkSchemes} onShowSession={id => showSessions([id])} />
+                    }
+                    activePageId={pluginTabs.activeId}
+                    sessionIds={listedSessionIds}
+                    showBots={showBots}
+                    bots={shownBots}
+                    hiddenBots={hiddenBots}
+                    onOpenPhoneSettings={() => handleOpenSettings('phone')}
+                    compact={Boolean(splitLayout)}
+                />
+            )}
             <div className="flex-1 glass-panel m-2 ml-0 rounded-lg overflow-hidden flex flex-col">
                 {/* Header - minimized in split view */}
                 <div className={`${splitLayout ? 'h-6' : 'h-10'} border-b border-white/10 flex items-center px-4 draggable justify-between relative z-10 transition-all`}>
                     {/* min-w-0 flex-1: the path may only take what the buttons on the right leave, or its fold never triggers.
                         overflow-hidden: when the right row needs the whole width (390 wide), this side is cut rather than
                         drawn under it; the sidebar button keeps its room (found-defects 「390 헤더 겹침」) */}
-                    <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden" style={!isSidebarOpen ? { minWidth: CLOSED_HEADER_MIN_WIDTH } : undefined}>
-                        {/* macOS, sidebar closed: the traffic lights sit over this end of the header — keep their spot (91fce7bf r2) */}
-                        {!isSidebarOpen && MAIN_HEADER_LIGHTS_SPACER > 0 && (
+                    <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden" style={closedInHeader ? { minWidth: CLOSED_HEADER_MIN_WIDTH } : undefined}>
+                        {/* macOS, sidebar closed in a narrow window: the traffic lights sit over this end of the header — keep their spot (91fce7bf r2) */}
+                        {closedInHeader && MAIN_HEADER_LIGHTS_SPACER > 0 && (
                             <div aria-hidden data-traffic-lights-spacer className="shrink-0 self-stretch" style={{ width: MAIN_HEADER_LIGHTS_SPACER }} />
                         )}
-                        {!isSidebarOpen && (
+                        {closedInHeader && (
                             <button
                                 onClick={() => setIsSidebarOpen(true)}
                                 className={`${splitLayout ? 'p-0.5' : 'p-1.5'} hover:bg-white/10 rounded transition-colors no-drag text-gray-400`}
@@ -2458,7 +2490,7 @@ function App() {
                             </button>
                         )}
                         {/* The inbox must not vanish with the sidebar */}
-                        {!isSidebarOpen && (
+                        {closedInHeader && (
                             <InboxButton
                                 placement="header"
                                 workspaces={workspaces}
