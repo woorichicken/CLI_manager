@@ -1,5 +1,5 @@
 import os from 'os'
-import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
+import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
@@ -635,7 +635,7 @@ export interface ControlApiDeps {
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
-    remoteState?: (sessionId: string) => RemoteConnectionState | undefined
+    remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
@@ -3413,7 +3413,9 @@ export class ControlApiService {
         if (!this.deps.terminals.hasTerminal(sessionId) || (remote && this.deps.remoteInputRefusal?.(sessionId, remote))) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
         const lastActivity = this.deps.mirror.lastScreenChangeAt(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)
-        const recentOutput = Date.now() - lastActivity < quietMs
+        // Just connected: what the host shows has not come yet.
+        const connectedAt = remote ? this.deps.remoteConnection?.(sessionId)?.since ?? 0 : 0
+        const recentOutput = Date.now() - Math.max(lastActivity, connectedAt) < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
         if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
@@ -3484,7 +3486,7 @@ export class ControlApiService {
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
-                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux', connection: this.deps.remoteState?.(session.id) ?? null }
+                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux', connection: this.deps.remoteConnection?.(session.id)?.state ?? null }
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             bot: session.bot ?? null

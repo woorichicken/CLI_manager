@@ -885,7 +885,8 @@ export class TerminalMirror {
     }
 
     showsComposer(id: string): boolean {
-        return (this.inputBox(id) ?? this.codexInput(id) ?? this.opencodeInput(id)) !== null
+        const box = this.inputBox(id)
+        return (box !== null && !box.clipped) || (this.codexInput(id) ?? this.opencodeInput(id)) !== null
     }
 
     /**

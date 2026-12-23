@@ -70,7 +70,7 @@ const wiring = ts.transpile([
     lines('const remoteStarts =', 'const allSessionIds ='),
     lines('const remoteRefusal =', 'const sessionById ='),
     lines('terminalManager.onRemoteConnection =', "// This Mac's own daemon"),
-    lines("terminalManager.events.on('output', (id: string, data: string) =>", '// A remote terminal the daemon kept'),
+    lines("terminalManager.events.on('output', (id: string, data: string) =>", 'const remoteTranscripts = new RemoteTranscripts('),
     lines("ipcMain.handle('get-remote-launch-command'", '    ipcMain.handle('),
     'return { remoteTranscripts, remoteRefusal, remoteStarts }'
 ].join('\n'), { target: ts.ScriptTarget.ES2022 })
@@ -94,6 +94,8 @@ class OtherMac {
     looks = 0
     unheard = false
     daemon = 'daemon-1'
+    /** The launcher's last marker, as this Mac's terminal daemon keeps it for whoever attaches. */
+    remote: { state: string; retryIn?: number; everConnected: boolean; at: number } | null = null
     private made = 0
 
     client(): any {
@@ -114,7 +116,7 @@ class OtherMac {
                 return { ok: true, pid: this.ptys.get(m.id)!.pid }
             }
             const held = this.ptys.get(m.id)
-            return held ? { ok: true, attach: { id: m.id, ...held, cols: 80, rows: 24, snapshot: '' } } : { ok: false, error: 'unknown_terminal' }
+            return held ? { ok: true, attach: { id: m.id, ...held, cols: 80, rows: 24, snapshot: '', ...(this.remote ? { remote: this.remote } : {}) } } : { ok: false, error: 'unknown_terminal' }
         }
         client.send = (m: any) => {
             if (m.t === 'input' && this.ptys.get(m.id)?.gen === m.gen) {
@@ -201,7 +203,7 @@ function app(kind: Kind, own?: string) {
         ...remoteResume,
         terminalManager: tm, terminalMirror: mirror, remoteSessions, store, sessionById, statSync: () => ({ size: 1 }), path, os, process,
         RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't844-none') },
-        broadcast: () => {}, cliSessionTracker, hostCatalog: { inputRefusal: () => null },
+        broadcast: () => {}, ptyPidOf: () => 1, cliSessionTracker, hostCatalog: { inputRefusal: () => null },
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
     }
@@ -211,7 +213,8 @@ function app(kind: Kind, own?: string) {
         remoteStarts: Map<string, remoteResume.RemoteStart>
     }
     const service = new ControlApiService({
-        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, broadcast() {}, remoteInputRefusal: remoteRefusal
+        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, broadcast() {}, remoteInputRefusal: remoteRefusal,
+        remoteConnection: (id: string) => remoteSessions.infos()[id]
     } as unknown as ControlApiDeps)
     let now = Date.now()
     const cronStore = new CronStore(store as never)
@@ -819,3 +822,68 @@ for (const [what, kind, markers] of [
         expect(a.lookupsIn(() => a.state())).toBe(0)
     })
 }
+
+/** This Mac's terminal daemon goes on without the app: what the launcher printed meanwhile is in its answer only. */
+const reattached: Record<string, (a: App) => Promise<void>> = {
+    'its connection dropped': (a) => a.reconnect(),
+    'output was left out': async (a) => { a.client.dispatch({ t: 'gap', id: SESSION, gen: a.tm.terminals.get(SESSION).gen, dropped: 1 }) }
+}
+for (const [how, reattach] of Object.entries(reattached)) {
+    test(`T865 tmux: the connection as the terminal daemon knows it counts after ${how}`, async () => {
+        for (const [seen, held, state, sent] of [
+            [['connected', 'waiting:1'], 'connected', 'idle', 'sent'],
+            [[], 'connected', 'idle', 'sent'],
+            [['connected'], 'waiting', 'starting', { code: 'remote_disconnected' }]
+        ] as const) {
+            const a = await tmux('tmuxServer', ...seen)
+            a.mac.remote = { state: held, everConnected: true, at: Date.now(), ...(held === 'waiting' ? { retryIn: 1 } : {}) }
+            await reattach(a)
+            await past(() => expect.poll(() => a.state(), { intervals: [5], timeout: 1000 }).toBe(state))
+            const answer = await a.api(text('hello'))
+            if (sent === 'sent') expect(answer).toBe('sent')
+            else expect(answer).toMatchObject(sent)
+        }
+    })
+}
+
+test('T865 tmux: a marker that comes while the screen is laid down again is newer than the answer', async () => {
+    const a = await tmux('tmuxServer', 'connected')
+    a.mac.remote = { state: 'connected', everConnected: true, at: Date.now() }
+    let laidDown = false
+    a.tm.setHistoryProvider({ prepare: async () => {}, snapshot: async () => null, clear() {}, adopt: async () => {
+        await a.prints(marker('waiting:1'))
+        laidDown = true
+    } })
+    await a.reconnect()
+    await expect.poll(() => laidDown).toBe(true)
+    await wait(LOOK_MS)
+    await past(() => expect(a.state()).toBe('starting'))
+})
+
+test('T865 tmux: just connected again, before the host has drawn its screen, is not at rest', async () => {
+    const a = await tmux('tmuxServer', 'connected', 'waiting:1')
+    const real = Date.now
+    const at = (ms: number) => { Date.now = () => real() + ms }
+    try {
+        at(19_000)
+        await a.prints(marker('connected'))
+        expect(a.state()).toBe('busy')
+        at(21_000)
+        expect(a.state()).toBe('idle')
+    } finally { Date.now = real }
+})
+
+test('T865 tmux: a rule in a login banner is not the agent\'s input box', async () => {
+    const a = await tmux('tmux', 'fresh', 'connected')
+    await a.prints(`Welcome\r\n${'─'.repeat(30)}\r\n`)
+    await past(() => expect(a.state()).toBe('starting'))
+    expect(await a.api(text('hello'))).toMatchObject(refused)
+})
+
+test('T865 the state of a session that waits for its agent reads nothing more from the settings', async () => {
+    const here = await tmux('tmux', 'fresh', 'connected')
+    const there = app('codex')
+    await there.open()
+    await there.viewStarts()
+    for (const a of [here, there]) expect(a.lookupsIn(() => expect(a.state()).toBe('starting'))).toBe(0)
+})

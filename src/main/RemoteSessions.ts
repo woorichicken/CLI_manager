@@ -158,19 +158,22 @@ export class RemoteSessions {
      * the state is read from what runs: ssh — by the pid the launcher
      * wrote for it (`$0.ssh`, removed before each try) — still under the launcher means connected (or, for a moment,
      * connecting: its next marker corrects it); none means the launcher waits between tries. From then on its live
-     * output reports changes as for a terminal started in this run (QA-07).
+     * output reports changes as for a terminal started in this run (QA-07). Attached again within one run, `held` is newer
+     * than what was read here: the markers in between went by unseen.
      */
     adopt(sessionId: string, launcherPid: number | undefined, held?: PtyDaemonRemoteState | null, processes?: () => string): void {
-        if (this.live.has(sessionId) || !isValidRemoteSessionId(sessionId)) return
+        const before = this.live.get(sessionId)
+        if ((before && !held) || !isValidRemoteSessionId(sessionId)) return
         if (held) {
             // The daemon kept the launcher's last marker (QA-07, Orca daemon-create-or-attach-result.ts).
-            const state = nextRemoteState(undefined, held.state, held.everConnected)
+            const state = nextRemoteState(before?.state, held.state, held.everConnected)
             const retryAt = held.state === 'waiting' && held.retryIn !== undefined ? held.at + held.retryIn * 1000 : undefined
             this.setState(sessionId, {
+                ...(before?.restartedAt !== undefined ? { restartedAt: before.restartedAt } : {}),
                 state,
                 everConnected: held.everConnected,
                 scanner: new RemoteStateScanner(),
-                since: held.at,
+                since: before?.state === state ? before.since : held.at,
                 markerAt: held.at,
                 ...(retryAt !== undefined ? { retryAt } : {}),
                 ...(held.state === 'waiting' ? { sleeping: (held.retryIn ?? 0) > 0 } : {})

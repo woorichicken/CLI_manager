@@ -19,6 +19,7 @@ import {
     type HostCatalogState,
     type HostReachView
 } from '../shared/hostCatalog'
+import type { RemoteTarget } from '../shared/remoteSession'
 import { CatalogStore, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
 
@@ -126,6 +127,7 @@ export class HostCatalog {
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking: Promise<void> | null = null
     private lastSent = ''
+    private sent: HostCatalogState = { hosts: [] }
     private ownAt = 0
     private dirty = false
     private rowsDirty = false
@@ -516,11 +518,12 @@ export class HostCatalog {
         return hostUnreachable(fresh(entry.daemon, entry.daemonAt), fresh(entry.catalog, entry.catalogAt))
     }
 
-    /** Why typing into a session on this host must wait (decision 0030), or null while it answers. */
-    inputRefusal(target: string, sessionId: string): string | null {
-        if (!target || ![...this.entries.values()].some((entry) => this.unreachable(entry))) return null
-        const host = this.state().hosts.find((h) => h.target === target)
-        if (!host?.unreachable || !host.sessionIds.includes(sessionId)) return null
+    /** Why typing into this session in its host's daemon must wait (decision 0030), or null while that host answers. Reads no settings. */
+    inputRefusal(remote: RemoteTarget | undefined): string | null {
+        if (remote?.via !== 'daemon') return null
+        const host = this.sent.hosts.find((h) => h.target === remote.host)
+        const entry = host && this.entries.get(host.hostId)
+        if (!entry || !this.unreachable(entry)) return null
         return `${cannotReachWords(host.name, host.asOf)}. The session runs there; this Mac shows its last screen, read only — try again once ${host.name} answers.`
     }
 
@@ -530,6 +533,7 @@ export class HostCatalog {
         const text = JSON.stringify(state)
         if (text === this.lastSent) return
         this.lastSent = text
+        this.sent = state
         this.shownUnreachable = new Set(state.hosts.filter((host) => host.unreachable).map((host) =>
             host.hostId.startsWith('mac:') ? host.hostId.slice(4) : this.entries.get(host.hostId)?.macId ?? host.hostId))
         this.deps.onChange(state)
