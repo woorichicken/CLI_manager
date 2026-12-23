@@ -293,6 +293,7 @@ export class TerminalManager {
     private cancelledStarts = new Map<string, unknown>()
     /** performance.now() of the last input to each session that the Control API did not write. */
     private personTypedAt = new Map<string, number>()
+    private loneEscapes = new Set<string>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
@@ -949,6 +950,8 @@ export class TerminalManager {
             return false
         }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
+        if (source === 'direct' && data === '\x1b') this.loneEscapes.add(id)
+        else if (source === 'direct' && /^[[\]P]./.test(data)) this.loneEscapes.delete(id)
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
 
@@ -970,6 +973,10 @@ export class TerminalManager {
 
     personTypedSince(id: string, at: number): boolean {
         return (this.personTypedAt.get(id) ?? -Infinity) >= at
+    }
+
+    pressedEscape(id: string): boolean {
+        return this.loneEscapes.has(id)
     }
 
     killTerminal(id: string): void {
@@ -1006,6 +1013,7 @@ export class TerminalManager {
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.personTypedAt.delete(id)
+        this.loneEscapes.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
         this.clearBuffer(id)

@@ -2294,7 +2294,7 @@ export class ControlApiService {
             !current || current.openedBy !== caller || !target?.session.aiControl ||
             current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
             current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
-            this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
+            this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened || this.deps.terminals.pressedEscape(sessionId) ||
             this.deps.hasOtherApiInput?.(sessionId, caller) ||
             this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
         ) {
