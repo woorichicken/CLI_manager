@@ -1347,6 +1347,7 @@ const cronService: CronService = new CronService({
                 .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
             const agent = found?.cliToolName
             if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
+            if (controlApiService.hasDraft(sessionId, agent)) return null
             const conversation: CronRunConversation = {
                 agent, id: found.cliSessionId, cwd: found.cwd, name: found.name,
                 ...(found.cliCommand ? { command: found.cliCommand } : {})

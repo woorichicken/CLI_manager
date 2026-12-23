@@ -27,6 +27,7 @@ import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatVi
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
+import { showsTailOf } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
@@ -221,7 +222,7 @@ export interface ConversationMirror {
     showsAwaitingInput(id: string): boolean
     /** TerminalMirror.asksQuestion — the Chat's own, stricter test; showsAwaitingInput without it */
     asksQuestion?(id: string): boolean
-    inputBox(id: string): { typed: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
+    inputBox(id: string): { typed: string; suggestion?: string; clipped?: boolean; hiddenAbove?: boolean; typedRows?: number } | null
     /** TerminalMirror.codexInput — Codex's `›` line; Codex has no box for inputBox to read. */
     codexInput(id: string): { typed: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
     /** TerminalMirror.opencodeInput — OpenCode's `┃` composer; without it an OpenCode session reads no draft. */
@@ -967,7 +968,7 @@ export class ConversationService {
         if (!row.box) return false
         const box = this.deps.mirror.inputBox(sessionId)
         if (!box) return false
-        if (box.typed.includes(row.box.head)) return false
+        if (box.typed.includes(row.box.head) || showsTailOf(box, row.text)) return false
         return row.box.placeholders === 0 || (box.typed.match(PASTE_PLACEHOLDERS)?.length ?? 0) < row.box.placeholders
     }
 

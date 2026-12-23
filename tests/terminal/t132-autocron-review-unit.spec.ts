@@ -121,7 +121,7 @@ test.describe('T132 autocron review fixes', () => {
         answer = 'busy'
         expect(await cron.runNow(made.cron.id)).toMatchObject({ status: 'failed', sessionId: 'term1', note: expect.stringContaining('already has text') })
         answer = 'stuck'
-        expect(await cron.runNow(made.cron.id)).toMatchObject({ status: 'failed', sessionId: 'term1', note: expect.stringContaining('still in the input box') })
+        expect(await cron.runNow(made.cron.id)).toMatchObject({ status: 'failed', sessionId: 'term1', note: 'the prompt is still in the input box of the loop — send it in the Loop tab' })
         answer = 'gone'
         expect(await cron.runNow(made.cron.id)).toMatchObject({ status: 'failed', note: 'the loop terminal is gone' })
     })

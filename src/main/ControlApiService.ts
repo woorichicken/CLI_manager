@@ -54,7 +54,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { MIN_QUIET_MS, TerminalMirror } from './TerminalMirror'
+import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -1306,10 +1306,7 @@ export class ControlApiService {
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
-                    addNote(
-                        'The prompt was typed but is still in the input box after pressing Enter three times. ' +
-                        'Read the screen and press enter with send_input keys.'
-                    )
+                    addNote('The prompt was typed but submission could not be confirmed. Read the screen before pressing Enter again.')
                 }
             }
             result.session = this.getSession(session.id)
@@ -1631,17 +1628,27 @@ export class ControlApiService {
         return submitted
     }
 
+    private agentOf(sessionId: string): string | undefined {
+        const session = this.findSession(sessionId)?.session
+        return session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
+            ?? session?.remote?.conversation?.agent
+            ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
+    }
+
+    /** Text in the input box on the current mirror. Callers near a write must flush it first. */
+    private boxHoldsText(sessionId: string, agent: string | undefined): boolean {
+        const box = this.promptBox(sessionId, agent)
+        return !!box?.typed.trim() || (box?.clipped === true && agent !== 'codex' && agent !== 'opencode')
+    }
+
+    /** Text a close would lose. A session with no agent, or whose terminal exited, has none. Same mirror rule. */
+    hasDraft(sessionId: string, agent: string | undefined): boolean {
+        return !!agent && !this.deps.mirror.hasExited(sessionId) && this.boxHoldsText(sessionId, agent)
+    }
+
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
     private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
-        if (input.refuseDraft) {
-            const session = this.findSession(sessionId)?.session
-            const tool = agent ?? session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
-                ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
-            const box = this.promptBox(sessionId, tool)
-            if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
-                throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
-            }
-        }
+        if (input.refuseDraft && this.boxHoldsText(sessionId, agent ?? this.agentOf(sessionId))) throw inputBusy(DRAFT_WOULD_MIX)
         if (input.stillWanted && !input.stillWanted()) {
             throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
         }
@@ -1694,6 +1701,7 @@ export class ControlApiService {
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
+        let sawTail = false
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             const box = await input()
             // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
@@ -1708,7 +1716,9 @@ export class ControlApiService {
                 }
                 return 'unread'
             }
-            return holds(box) ? 'in' : 'gone'
+            const tail = showsTailOf(box, text)
+            sawTail ||= tail
+            return tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
             if ((await readBox()) !== 'gone') return false
@@ -1723,7 +1733,7 @@ export class ControlApiService {
             }
             if (attempt === SUBMIT_RETRIES) break
             // read again: the screen may have gone unread or asked since the last look
-            if ((await readBox()) !== 'in') continue
+            if (sawTail || (await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             if ((await pressEnter()) === false) return false
         }
@@ -1777,6 +1787,13 @@ export class ControlApiService {
     private async frontIsShell(sessionId: string): Promise<boolean | null> {
         if (typeof this.deps.terminals.foregroundProgram !== 'function') return null
         return (await this.deps.terminals.foregroundProgram(sessionId)) === null
+    }
+
+    /** The agent ended and left its shell. An agent stopped with Ctrl+Z is still the shell's child, and «cannot tell» is not a yes. */
+    private async onlyShellLeft(sessionId: string): Promise<boolean> {
+        const { terminals } = this.deps
+        return terminals.hasTerminal(sessionId) && !(await terminals.hasChildProcess(sessionId, true))
+            && (await this.frontIsShell(sessionId)) === true
     }
 
     private screenMovedOn(sessionId: string): boolean {
@@ -2316,6 +2333,15 @@ export class ControlApiService {
         }
         this.closeSession(sessionId)
         return { ok: true }
+    }
+
+    async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number }> {
+        this.requireSession(sessionId)
+        const closeSince = performance.now()
+        await this.deps.mirror.flush(sessionId)
+        const draft = this.hasDraft(sessionId, this.agentOf(sessionId)) && !(await this.onlyShellLeft(sessionId))
+        if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
+        return this.closeSession(sessionId, handTo)
     }
 
     closeSession(sessionId: string, handTo?: string): { handedOver: number } {
@@ -3568,6 +3594,14 @@ export class ControlApiService {
     private emit(event: ControlApiSessionEvent): void {
         this.deps.broadcast(CONTROL_API_SESSION_CHANNEL, event)
     }
+}
+
+const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'
+const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
+    + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
+
+function inputBusy(message: string): ControlApiError {
+    return new ControlApiError(409, 'input_busy', message)
 }
 
 function clampLines(lines?: number): number {

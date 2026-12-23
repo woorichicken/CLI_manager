@@ -589,9 +589,12 @@ export class ControlApiServer {
                 return { ok: true }
             }),
             route('POST', '/v1/sessions/:id/close-owned-work', ({ params, caller }) => service.closeOwnedWork(params.id, caller)),
-            route('DELETE', '/v1/sessions/:id', ({ params, query }) => {
+            route('DELETE', '/v1/sessions/:id', async ({ params, query }) => {
                 const handTo = query.get('handTo') ?? undefined
-                return { ok: true, ...service.closeSession(params.id, handTo) }
+                const result = query.get('refuseDraft') === '1'
+                    ? await service.closeSessionUnlessDraft(params.id, handTo)
+                    : service.closeSession(params.id, handTo)
+                return { ok: true, ...result }
             }),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
             route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
