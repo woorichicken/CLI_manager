@@ -22,7 +22,7 @@ export function OtherMacRow({ session, mac, underOwnHeading, badge }: { session:
     const Icon = session.workRole ? SESSION_ROLE_ICONS[session.workRole] : Server
     const open = async (): Promise<void> => {
         if (said) return setSaid(null)
-        if (!mac.url) return setSaid([mac.unreachable ? mac.note : null, mac.noUrl].filter(Boolean).join('. '))
+        if (!mac.url) return setSaid(mac.note)
         setAsking(true)
         const answers = await probeMacImage(mac.url)
         setAsking(false)

@@ -6,7 +6,7 @@ import { asOfWords, cannotReachWords, catalogRowState, refusalLabel, whyNotOpene
 import { isSessionWorkRole } from '../../../../shared/sessionLabels'
 import { mergedForest, openableRows, type MergedRow, type OtherMacGroup, type OtherMacSession } from '../../utils/otherMacs'
 import type { ForestEntry, TreeGuide } from '../../utils/relatedSessions'
-import { TreeGuideLines, TREE_INDENT_PX, TREE_ROW_PAD_PX, type TreeBranch } from './SessionItem'
+import { TreeGuideLines, treeLineX, TREE_INDENT_PX, TREE_ROW_PAD_PX, type TreeBranch } from './SessionItem'
 import { SessionRoleIcon } from './SessionRoleIcon'
 import { TreeBranchCount } from './TreeBranchCount'
 import { foldRows, useTreeFolds } from './treeFolds'
@@ -73,6 +73,8 @@ export function OtherMacRow({ session: { row, host }, depth = 0, branch, guide, 
     const { state, words } = catalogRowState(row)
     const dot = STATE_DOT[state]
     const reason = whyNotOpened(row, host)
+    // the tree's lines run on beside the opened note
+    const linesPast = guide ? [...guide.through, ...(guide.continues ? [depth] : []), ...(guide.opensDown ? [depth + 1] : [])] : []
     const said = row.lastOutputAt > 0 ? ` · last output ${asOfWords(row.lastOutputAt)}` : ''
     return (
         <div data-host-catalog-row={row.id} data-tree-depth={depth > 0 ? depth : undefined} data-host-unreachable={host.unreachable ? 'true' : undefined}>
@@ -101,26 +103,29 @@ export function OtherMacRow({ session: { row, host }, depth = 0, branch, guide, 
                     className="flex flex-1 items-center gap-2 min-w-0 rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
                 >
                     <span className={clsx('flex flex-1 items-center gap-2 min-w-0', host.unreachable ? 'opacity-50' : 'opacity-60')}>
-                    {isSessionWorkRole(row.role) ? <SessionRoleIcon role={row.role} /> : <Server size={14} className="shrink-0 text-gray-500" aria-hidden />}
-                    <span className="truncate min-w-0" style={{ fontSize: `${fontSize}px` }}>{row.name}</span>
-                    {host.hostId !== inHost && (
-                        <span data-host-catalog-mac className="shrink-0 max-w-[80px] truncate rounded border border-dashed border-gray-500/50 px-1 text-[10px] leading-4 text-gray-400">{host.name}</span>
-                    )}
-                    {branch?.collapsed && <TreeBranchCount sessionId={row.id} hiddenIds={branch.hiddenIds ?? []} />}
-                    <span data-host-catalog-line className="min-w-0 shrink-[1000] flex-1 truncate text-[10px] text-gray-500">{row.lastLine}</span>
+                        {isSessionWorkRole(row.role) ? <SessionRoleIcon role={row.role} /> : <Server size={14} className="shrink-0 text-gray-500" aria-hidden />}
+                        <span className="truncate min-w-0" style={{ fontSize: `${fontSize}px` }}>{row.name}</span>
+                        {host.hostId !== inHost && (
+                            <span data-host-catalog-mac className="shrink-0 max-w-[80px] truncate rounded border border-dashed border-gray-500/50 px-1 text-[10px] leading-4 text-gray-400">{host.name}</span>
+                        )}
+                        {branch?.collapsed && <TreeBranchCount sessionId={row.id} hiddenIds={branch.hiddenIds ?? []} />}
+                        <span data-host-catalog-line className="min-w-0 shrink-[1000] flex-1 truncate text-[10px] text-gray-500">{row.lastLine}</span>
                     </span>
                     {dot && <span data-host-catalog-state={state} title={words} className={`w-2 h-2 rounded-full shrink-0 ${dot}`} />}
                 </button>
             </div>
             {open && (
-                <div
-                    data-host-catalog-note
-                    className="mb-1 mr-1 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] leading-4 text-gray-300"
-                    style={{ marginLeft: TREE_ROW_PAD_PX + depth * TREE_INDENT_PX + 14 }}
-                >
-                    <div className="text-gray-400">{words} on {host.name}{said}</div>
-                    {row.lastLine && <div className="break-words font-mono text-[10px] text-gray-400">{row.lastLine}</div>}
-                    <Why fix={reason.fix}>{reason.why}</Why>
+                <div className="relative">
+                    {linesPast.map((level) => <span key={level} aria-hidden className="pointer-events-none absolute w-px bg-gray-600" style={{ left: treeLineX(level), top: 0, bottom: -2 }} />)}
+                    <div
+                        data-host-catalog-note
+                        className="mb-1 mr-1 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] leading-4 text-gray-300"
+                        style={{ marginLeft: TREE_ROW_PAD_PX + depth * TREE_INDENT_PX + 14 }}
+                    >
+                        <div className="text-gray-400">{words} on {host.name}{said}</div>
+                        {row.lastLine && <div className="break-words font-mono text-[10px] text-gray-400">{row.lastLine}</div>}
+                        <Why fix={reason.fix}>{reason.why}</Why>
+                    </div>
                 </div>
             )}
         </div>

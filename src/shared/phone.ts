@@ -308,12 +308,10 @@ export interface PhoneOtherMac {
     name: string
     /** It answers neither on its daemon nor on its API: its rows are its last answer's. */
     unreachable: boolean
-    /** One line under its name: when it last answered, or why its sessions do not open from this Mac. */
-    note: string | null
+    /** One line under its name: when it last answered, else what a tap does or why it does nothing. */
+    note: string
     /** Where its own phone page answers, when the Mac order has it switched on: a tap goes there. */
     url: string | null
-    /** Why a tap goes nowhere (`url` null). */
-    noUrl?: string
     sessions: PhoneOtherSession[]
     /** Tree: its trees, sessions of this Mac that hang in them included. */
     tree: Array<{ id: string; depth: number }>

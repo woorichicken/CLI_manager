@@ -207,6 +207,9 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
     )
 }
 
+/** Where a level's line runs, from the row's left edge. */
+export const treeLineX = (level: number): number => TREE_ROW_PAD_PX + (level - 1) * TREE_INDENT_PX + TREE_SLOT_PX / 2
+
 /**
  * The ├ │ └ of a Tree row, drawn over its left padding. A level's line sits under the fold button
  * of the row it hangs from, so a parent, its children and their siblings read as one connected
@@ -214,7 +217,7 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
  * piece of it starts at its top.
  */
 export function TreeGuideLines({ depth, guide, leaf }: { depth: number; guide: TreeGuide; leaf: boolean }) {
-    const lineX = (level: number): number => TREE_ROW_PAD_PX + (level - 1) * TREE_INDENT_PX + TREE_SLOT_PX / 2
+    const lineX = treeLineX
     const slotStart = TREE_ROW_PAD_PX + depth * TREE_INDENT_PX
     // A leaf's arm crosses its empty slot toward the icon; a parent's stops at its fold button.
     const armEnd = leaf ? slotStart + TREE_SLOT_PX - 2 : slotStart + 2

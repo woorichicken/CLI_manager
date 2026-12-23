@@ -1,6 +1,6 @@
 import type { PhoneOtherMac } from '../../shared/phone'
 import type { PhoneMacItem } from '../../shared/types'
-import { catalogRowState, cannotReachWords, refusalLabel, type HostReachView } from '../../shared/hostCatalog'
+import { catalogRowState, cannotReachWords, type HostReachView } from '../../shared/hostCatalog'
 import { isSessionWorkRole } from '../../shared/sessionLabels'
 import { mergedForest, type MergedForest } from '../../renderer/src/utils/otherMacs'
 import type { ForestEntry } from '../../renderer/src/utils/relatedSessions'
@@ -33,9 +33,8 @@ export function phoneOtherMacs<E extends ForestEntry>(input: {
                 id: host.hostId,
                 name: host.name,
                 unreachable: host.unreachable,
-                note: host.unreachable ? cannotReachWords(host.name, host.asOf) : refusalLabel(host),
+                note: host.unreachable ? cannotReachWords(host.name, host.asOf) : address.url === null ? address.why : `A tap opens it on ${host.name}.`,
                 url: address.url,
-                ...(address.url === null ? { noUrl: address.why } : {}),
                 sessions: host.rows.map((row) => ({
                     id: row.id,
                     name: row.name,

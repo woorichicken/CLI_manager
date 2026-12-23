@@ -234,7 +234,8 @@ test.describe('T960 the phone', () => {
     test('Tree is the Mac’s: rows in their places, the other Mac’s own trees under its name', () => {
         const data = response()
         expect(said(treeLines(data)!)).toEqual(['mine', '-there*', '[MacBook]', 'lead*', '-w*', '--guest'])
-        expect(data.otherMacs![0]).toMatchObject({ url: URL, note: expect.stringContaining('old daemon') })
+        expect(data.otherMacs![0]).toMatchObject({ url: URL, note: 'A tap opens it on MacBook.' })
+        expect(data.otherMacs![1]).toMatchObject({ url: null, note: expect.stringContaining('Update CLI Manager on Mini') })
         expect(data.otherMacs![0].sessions[1]).toMatchObject({ state: 'waiting', line: '[masked]' })
         expect(said(foldTreeLines(treeLines(data)!, new Set(['lead'])))).toEqual(['mine', '-there*', '[MacBook]', 'lead*'])
         expect(said(treeLines(data, null, new Set([macPart('h-MacBook')]))!)).toEqual(['mine', '-there*', '[MacBook]', 'guest'])

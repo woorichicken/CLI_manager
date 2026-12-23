@@ -548,7 +548,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             <MapToolbar
                 aroundId={around}
                 aroundName={around ? names.get(around) ?? '' : ''}
-                total={entries.length}
+                total={entries.length + others.size}
                 view={scope.view}
                 onView={view => onScope({ ...scope, view })}
                 filter={filter}

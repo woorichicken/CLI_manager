@@ -330,7 +330,7 @@ export function SessionList({
                                 <Server size={12} />
                                 <span>{line.mac.name}</span>
                             </button>
-                            {line.mac.note && <div className="phone-other-note" data-testid="phone-other-note">{line.mac.note}</div>}
+                            <div className="phone-other-note" data-testid="phone-other-note">{line.mac.note}</div>
                         </div>
                     )
                 }
