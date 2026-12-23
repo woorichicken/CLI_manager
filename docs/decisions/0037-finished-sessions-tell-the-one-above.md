@@ -31,7 +31,7 @@ answer: the app tells the session above by itself. Built that day, it waited in 
 | What it may hold | The name and the answer are another session's words, and an agent can end between the look and the key press: the characters a shell acts on (`$`, backtick, `;`, quotes, …) go in as their full-width or curly twins (`inertInShell`), so a shell that gets the line finds nothing in it to run |
 | Chat | Recorded in `ApiInputLog` as from the finished session, so Chat says «From <name>» and «Mine» hides it. It is not another's input for `close-owned-work`: a worker the app told of its own worker can still be closed by the session that opened it |
 | Restart | Records are in config.json (`finishedRequests`). For a minute after a start the sessions are still coming back, so nothing is judged; a session not seen working since says «Idle since CLI Manager restarted» instead of «finished» |
-| Switch | Settings › Agents «Tell the session above when one finishes», Preview ([0022](0022-preview-features-are-marked-and-switchable.md)), on by default; `tellParentWhenDone` through the settings API. Off drops what is out |
+| Switch | Settings › Agents «Tell the session above when one finishes», Preview ([0022](0022-preview-features-are-marked-and-switchable.md)), off by default until two cases are settled (2026-12-24): a worker the person stopped with Esc is told as finished, with an earlier answer, and a stopped lead gets a new turn from the line; `tellParentWhenDone` through the settings API. Off drops what is out |
 
 It cannot loop: the line goes through the notice path, which records no work, and the app never types into the session
 that finished. The line says no reply is needed; a lead that sends new work each time gets a line each time.
