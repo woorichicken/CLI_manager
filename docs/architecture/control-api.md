@@ -665,7 +665,7 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 
 | `state` | Meaning |
 |---|---|
-| `starting` | Session exists, the renderer has not spawned its pty yet — or a new shell on another Mac still waits for its agent (the same time input gets 409 `agent_starting`; `/wait` does not end on it) |
+| `starting` | Session exists, the renderer has not spawned its pty yet — or a new shell on another Mac still waits for its agent (the same time input gets 409 `agent_starting`; `/wait` does not end on it), 20s at most once that shell runs |
 | `busy` | Output within the last 1.5s, **or** "esc to interrupt" on screen, **or** a hook reports a running turn |
 | `idle` | None of the above |
 | `exited` | The pty is gone |

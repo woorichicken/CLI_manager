@@ -891,6 +891,11 @@ function remoteStartMark(sessionId: string): string | null {
     return pty && `${pty} ${savedRemoteConversation(sessionId)}`
 }
 
+function awaitsRemoteAgent(sessionId: string): boolean {
+    const shell = remoteStarts.get(sessionId)?.shell
+    return awaitsAgent(shell, () => (shell?.mark?.startsWith(`${terminalManager.inputMark(sessionId)} `) ? remoteStartMark(sessionId) : null))
+}
+
 function endAgentWait(sessionId: string): void {
     const shell = remoteStarts.get(sessionId)?.shell
     if (shell) shell.mark = null
@@ -952,7 +957,7 @@ const allSessionIds = (): Set<string> =>
 const remoteRefusal = (sessionId: string): string | null => {
     const remote = sessionById(sessionId)?.remote
     return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
-        ?? (awaitsAgent(remoteStarts.get(sessionId)?.shell, remoteStartMark(sessionId)) ? REMOTE_AGENT_STARTING : null)
+        ?? (awaitsRemoteAgent(sessionId) ? REMOTE_AGENT_STARTING : null)
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
@@ -989,7 +994,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
-    awaitsRemoteAgent: (sessionId) => { const shell = remoteStarts.get(sessionId)?.shell; return !!shell?.mark && awaitsAgent(shell, remoteStartMark(sessionId)) },
+    awaitsRemoteAgent: (sessionId) => awaitsRemoteAgent(sessionId),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),

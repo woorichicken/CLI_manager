@@ -4,7 +4,7 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { awaitsAgent, REMOTE_RESUME_GRACE_MS, type RemoteStart } from '../../src/main/remoteResume'
 import type { Workspace } from '../../src/shared/types'
 
-/** T859 — a new remote shell that still waits for its agent is quiet, but not at rest: it reads `starting` and /wait goes on. */
+/** T865 — a new remote shell that still waits for its agent is quiet, but not at rest: it reads `starting` and /wait goes on. */
 const SHELL_MARK = 'pty-1'
 
 function fixture(shell: Partial<NonNullable<RemoteStart['shell']>> = {}) {
@@ -23,7 +23,7 @@ function fixture(shell: Partial<NonNullable<RemoteStart['shell']>> = {}) {
         },
         relations: { forget() {}, recordOpened() {} },
         hookStatus: () => null,
-        awaitsRemoteAgent: () => awaitsAgent(start, SHELL_MARK),
+        awaitsRemoteAgent: () => awaitsAgent(start, () => SHELL_MARK),
         broadcast() {}
     } as unknown as ControlApiDeps)
     const wait = (timeoutMs: number) => service.waitForIdle('s', { timeoutMs, quietMs: 200 })
