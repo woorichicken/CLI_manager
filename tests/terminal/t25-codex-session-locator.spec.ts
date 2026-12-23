@@ -67,10 +67,13 @@ test.describe('T25 Codex session locator', () => {
                 return { stdout: `p${pid}\nfcwd\nn${f.folder}\n${held.map((name) => `f9\nn${name}\n`).join('')}` }
             }
             const moved: string[][] = []
-            const follow = (id: string, pinnedAt?: number) => f.locator.follow([{ terminalId: TERMINAL, shellPid: 100, cwd: f.folder, id, pinnedAt }], (...args) => moved.push(args), run)
-            return { calls, moved, follow }
+            const follow = (id: string, pinnedAt?: number) => f.locator.follow(() => [{ terminalId: TERMINAL, shellPid: 100, cwd: f.folder, id, pinnedAt }], (...args) => moved.push(args), run)
+            return { calls, moved, follow, run }
         }
-        const written = (file: string, at: number): string => { fs.utimesSync(file, at / 1000, at / 1000); return file }
+        const record = (at: number, payload: object, type = 'response_item'): string => JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
+        const spoken = (at: number): string => record(at, { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] })
+        /** The records say `at`; the file's own time says nothing (every file here was touched just now). */
+        const written = (file: string, at: number): string => { fs.appendFileSync(file, spoken(at)); return file }
 
         test('/new, /fork and /resume move the link to the conversation written last', async () => {
             const f = fixture()
@@ -80,11 +83,11 @@ test.describe('T25 Codex session locator', () => {
                 const older = written(writeRollout(f.home, IDS[2], f.folder, f.started - 86_400_000), f.started + 30_000)
                 const fresh = linked(f, [first, next])
                 await fresh.follow(IDS[0])
-                expect(fresh.moved).toEqual([[TERMINAL, IDS[1], IDS[0]]])
+                expect(fresh.moved).toEqual([[TERMINAL, IDS[1]]])
                 expect(fresh.calls).toEqual(['/bin/ps', '/usr/sbin/lsof'])
                 const resumed = linked(f, [first, next, older])
                 await resumed.follow(IDS[1])
-                expect(resumed.moved).toEqual([[TERMINAL, IDS[2], IDS[1]]])
+                expect(resumed.moved).toEqual([[TERMINAL, IDS[2]]])
                 await resumed.follow(IDS[2])
                 expect(resumed.moved).toHaveLength(1)
             } finally { f.cleanup() }
@@ -130,9 +133,61 @@ test.describe('T25 Codex session locator', () => {
                 const later = written(writeRollout(f.home, IDS[2], f.folder, f.started + 40_000), f.started + 61_000)
                 const next = linked(f, [running, later])
                 await next.follow(IDS[0], f.started + 30_000)
-                expect(next.moved).toEqual([[TERMINAL, IDS[2], IDS[0]]])
+                expect(next.moved).toEqual([[TERMINAL, IDS[2]]])
                 await t.follow(IDS[0], f.started - 30_000)
-                expect(t.moved).toEqual([[TERMINAL, IDS[1], IDS[0]]])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        test('f309 a file touched without a new message, or given only settings, does not take the link back', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                fs.utimesSync(now, f.started / 1000, f.started / 1000)
+                fs.utimesSync(old, f.started / 1000 + 600, f.started / 1000 + 600)
+                const t = linked(f, [old, now])
+                await t.follow(IDS[1])
+                fs.appendFileSync(old, record(f.started + 90_000, { type: 'thread_settings_applied' }, 'event_msg') + record(f.started + 91_000, { type: 'message', role: 'developer', content: [] }))
+                await t.follow(IDS[1])
+                expect(t.moved).toEqual([])
+            } finally { f.cleanup() }
+        })
+
+        test('f309 a half-written last record is skipped; a file whose end tells nothing changes nothing', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                fs.appendFileSync(now, spoken(f.started + 30_000).slice(0, 60))
+                const t = linked(f, [old, now])
+                await t.follow(IDS[0])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+                fs.appendFileSync(now, '\n' + 'x'.repeat(400_000))
+                await t.follow(IDS[1])
+                await t.follow(IDS[0])
+                expect(t.moved).toHaveLength(1)
+            } finally { f.cleanup() }
+        })
+
+        test('f309 what the person did while lsof ran wins over the lookup', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const next = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                const { run, moved } = linked(f, [old, next])
+                const before = { terminalId: TERMINAL, shellPid: 100, cwd: f.folder, id: IDS[0] }
+                for (const after of [[{ ...before, pinnedAt: f.started + 25_000 }], [{ ...before, id: IDS[4] }], [{ ...before, shellPid: 101 }], []]) {
+                    let links = [before]
+                    await f.locator.follow(() => links, (...args) => moved.push(args), async (file, args, options) => {
+                        const result = await run(file, args, options)
+                        if (file.endsWith('lsof')) links = after
+                        return result
+                    })
+                }
+                expect(moved).toEqual([])
+                await f.locator.follow(() => [before], (...args) => moved.push(args), run)
+                expect(moved).toEqual([[TERMINAL, IDS[1]]])
             } finally { f.cleanup() }
         })
 
@@ -145,14 +200,14 @@ test.describe('T25 Codex session locator', () => {
                 const calls: string[][] = []
                 const at = new Date(f.started).toString().slice(0, 24)
                 const links = Array.from({ length: 20 }, (_, n) => ({ terminalId: `t${n}`, shellPid: 1000 + n, cwd: f.folder, id: IDS[0] }))
-                await f.locator.follow(links, () => undefined, async (file, args) => {
+                await f.locator.follow(() => links, () => undefined, async (file, args) => {
                     calls.push([file, ...args])
                     return { stdout: file.endsWith('ps') ? links.map((l, n) => `${l.shellPid} 1 ${l.shellPid} ${2000 + n} ${at} -zsh\n${2000 + n} ${l.shellPid} ${2000 + n} ${2000 + n} ${at} codex\n`).join('') : '' }
                 })
                 expect(calls).toHaveLength(2)
                 expect(calls[1]).toContain(links.map((_, n) => 2000 + n).join(','))
                 calls.length = 0
-                await f.locator.follow([], () => undefined, async (file) => { calls.push([file]); return { stdout: '' } })
+                await f.locator.follow(() => [], () => undefined, async (file) => { calls.push([file]); return { stdout: '' } })
                 expect(calls).toEqual([])
             } finally { f.cleanup() }
         })

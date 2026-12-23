@@ -29,7 +29,7 @@ import { SystemMonitor } from './SystemMonitor'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
 import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
-import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
+import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
@@ -2969,12 +2969,13 @@ app.whenReady().then(async () => {
     agySessionSync.start()
     opencodeSessionSync.start()
     setInterval(() => {
-        const linked = () => storedWorkspaces().flatMap((w) => w.sessions.map((s) => ({ ...s, cwd: s.cwd || w.path }))).filter((s) => s.cliToolName === 'codex' && s.cliSessionId && !s.remote && !codexCaptureStops.has(s.id))
-        const shells = new Map([...terminalManager.listPtyPids()].map(([pid, id]) => [id, pid]))
-        const links = linked().flatMap((s) => shells.has(s.id) ? [{ terminalId: s.id, shellPid: shells.get(s.id)!, cwd: s.cwd, id: s.cliSessionId!, pinnedAt: s.cliSessionPinnedAt }] : [])
-        void codexSessionLocator.follow(links, (terminalId, cliSessionId, from) => {
-            const session = linked().find((s) => s.id === terminalId && s.cliSessionId === from)
-            if (session) persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand: session.cliCommand ?? 'codex' })
+        const linked = (): CodexLink[] => {
+            const shells = new Map([...terminalManager.listPtyPids()].map(([pid, id]) => [id, pid]))
+            return storedWorkspaces().flatMap((w) => w.sessions.flatMap((s) => s.cliToolName === 'codex' && s.cliSessionId && !s.remote && !codexCaptureStops.has(s.id) && shells.has(s.id)
+                ? [{ terminalId: s.id, shellPid: shells.get(s.id)!, cwd: s.cwd || w.path, id: s.cliSessionId, pinnedAt: s.cliSessionPinnedAt }] : []))
+        }
+        void codexSessionLocator.follow(linked, (terminalId, cliSessionId) => {
+            persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand: storedLinks().get(terminalId)?.cliCommand ?? 'codex' })
         }).catch((error) => console.warn('[codex-session] follow failed:', error))
     }, CODEX_FOLLOW_MS).unref()
 

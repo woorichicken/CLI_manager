@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'fs'
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from 'fs'
 import { homedir } from 'os'
 import { join, basename } from 'path'
 import { execFile } from 'child_process'
@@ -238,6 +238,22 @@ function readMeta(file: string): RolloutMeta | null | undefined {
     } catch { return null } finally { if (fd !== undefined) closeSync(fd) }
 }
 
+/** When someone last spoke in a rollout, by its records (the file's own time moves without a word); null when its last 256 KB do not tell. */
+function lastSpokenAt(file: string): number | null {
+    const fd = openSync(file, 'r')
+    try {
+        const tail = Buffer.alloc(Math.min(fstatSync(fd).size, 256 * 1024))
+        readSync(fd, tail, 0, tail.length, fstatSync(fd).size - tail.length)
+        for (const line of tail.toString('utf-8').split('\n').reverse()) {
+            try {
+                const { type, timestamp, payload } = JSON.parse(line)
+                if (type === 'response_item' && payload.role !== 'developer') return Date.parse(timestamp) || null
+            } catch { /* half written, or cut by the tail */ }
+        }
+        return null
+    } finally { closeSync(fd) }
+}
+
 function canonical(dir: string): string {
     try { return realpathSync(dir) } catch { return dir }
 }
@@ -337,9 +353,10 @@ export class CodexSessionLocator {
 
     /**
      * `/new`, `/resume` and `/fork` change the conversation inside one Codex: the link moves to the one that process
-     * wrote last. Only files it holds itself count — a Codex on the shared app-server holds none and keeps its link.
+     * last spoke in. Only files it holds itself count — a Codex on the shared app-server holds none and keeps its link.
      */
-    async follow(links: CodexLink[], onMoved: (terminalId: string, id: string, from: string) => void, run: AgentCommandRunner = runAgentCommand): Promise<void> {
+    async follow(current: () => CodexLink[], onMoved: (terminalId: string, id: string) => void, run: AgentCommandRunner = runAgentCommand): Promise<void> {
+        const links = current()
         const rows = links.length ? await readAgentProcesses(run) : null
         const running = links.flatMap((link) => {
             const front = rows && selectForegroundAgentProcess(rows, link.shellPid)
@@ -349,12 +366,14 @@ export class CodexSessionLocator {
         const { stdout } = await run('/usr/sbin/lsof', ['-nP', '-p', running.map(({ front }) => front.pid).join(','), '-Fn'], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024 })
         const held = new Map(stdout.split(/^p(?=\d+$)/m).map((part) => [parseInt(part, 10), parseHeldCodexRollouts(part)]))
         for (const { link, front } of running) {
-            const written = (held.get(front.pid) ?? []).flatMap((file) => { const meta = readMeta(file); return meta ? [{ ...meta, at: statSync(file).mtimeMs }] : [] })
-            const last = written.filter((meta) => meta.at >= front.startedAt).sort((a, b) => b.at - a.at)[0]
-            if (!last || last.id === link.id || last.cwd !== canonical(link.cwd) || this.deps.isClaimed(last.id)) continue
+            const written = (held.get(front.pid) ?? []).flatMap((file) => { const meta = readMeta(file); return meta ? [{ ...meta, at: lastSpokenAt(file) }] : [] })
+            const last = written.sort((a, b) => b.at! - a.at! || (a.id === link.id ? -1 : 1))[0]
+            if (!last || written.some((meta) => meta.at === null) || last.at! < front.startedAt || last.id === link.id || last.cwd !== canonical(link.cwd) || this.deps.isClaimed(last.id)) continue
             if (link.pinnedAt && link.pinnedAt > Math.max(front.startedAt, last.startedAt)) continue
+            // The person can link or restart that terminal while ps and lsof run.
+            if (!current().some((now) => now.terminalId === link.terminalId && now.id === link.id && now.pinnedAt === link.pinnedAt && now.shellPid === link.shellPid)) continue
             this.claimed.add(link.id)
-            onMoved(link.terminalId, last.id, link.id)
+            onMoved(link.terminalId, last.id)
         }
     }
 
