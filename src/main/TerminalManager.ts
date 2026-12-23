@@ -1822,6 +1822,8 @@ export class TerminalManager {
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
             // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).
             ;(ptyProcess as DaemonPty).onReattached = async (attach) => {
+                // Before anything is awaited: a marker that comes later is newer than this answer.
+                if (attach.remote) this.events.emit('adopted', id, attach.remote)
                 this.keysRefusedTold.delete(id)
                 try {
                     await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })

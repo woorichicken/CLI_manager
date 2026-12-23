@@ -112,8 +112,8 @@ export interface RemoteStart {
     command: string | undefined
     conversation: string | undefined
     at: number
-    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. `typed`: the command once it went in, '' while that is being decided. */
-    shell?: { mark: string | null; since: number; agent: boolean; typed?: string }
+    /** The new shell the command is for. `mark`: as `ShellWatch.mark`, null once the wait for its agent is over. `typed`: the command once it went in, '' while that is being decided. `inTmux`: the host runs the command itself and nobody asks what is in front there, so the agent's own screen ends the wait. */
+    shell?: { mark: string | null; since: number; agent: boolean; typed?: string; inTmux?: true }
 }
 
 /** One of the command lines in front is the command this app typed into that shell: its agent is there. Any other may be a helper. */
