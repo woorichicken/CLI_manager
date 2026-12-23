@@ -14,7 +14,10 @@ export interface HostCatalogRow {
     sessionFolder: string | null
     role: string | null
     tags: string[]
-    /** The session that opened it on the host, when the host knows. */
+    /**
+     * The session it sits under in its own Mac's Tree (a host before 2026-12-23: the one that opened it, while that app
+     * remembers). It may run on yet another Mac.
+     */
     openedBy: string | null
     /** Another Mac opened it there (0024 slice 3a) — that Mac's name. */
     from: string | null
@@ -57,6 +60,8 @@ export interface CatalogMac {
     resting?: boolean
     /** Ids this Mac used before (a lost or restored store): the others forget them. */
     formerIds?: string[]
+    /** Where its phone page answers; '' while Phone is off there. Unset by an app from before 2026-12-23. */
+    phoneUrl?: string
 }
 
 /** A session row as Macs pass it on: keyed by (owner, id), versioned by its owner — or a «gone» mark. */
@@ -68,6 +73,15 @@ export interface HostCatalogCopy {
     /** When the host last answered with this list (ms since epoch). */
     readAt: number
     sessions: HostCatalogRow[]
+}
+
+/** Why a host that answers still gives this Mac none of its own sessions to open (its bridge's refusal). */
+export type HostRefusal = 'daemon-too-old' | 'no-daemon' | 'no-app' | 'refused'
+
+/** A session here that hangs under one of its own Mac's sessions this Mac has only a list row for, or the other way. */
+export interface PlacedSession {
+    id: string
+    under: string
 }
 
 /** How one host stands for this Mac, as the windows show it. */
@@ -87,6 +101,12 @@ export interface HostReachView {
     rows: HostCatalogRow[]
     /** Sessions here that run in that host's daemon (0024): the ones its being unreachable greys out. */
     sessionIds: string[]
+    /** It answers, and refuses to give its sessions: why. Null while it gives them, or is not known to refuse. */
+    refusal: HostRefusal | null
+    /** Its sessions that are sessions here, with what they sit under on that Mac. */
+    placed: PlacedSession[]
+    /** Where its phone page answers; '' while Phone is off there; unset when its app does not say. */
+    phoneUrl?: string
 }
 
 export interface HostCatalogState {
@@ -168,6 +188,45 @@ export function catalogOnlyRows(copy: HostCatalogCopy | null, hereIds: ReadonlyS
 }
 
 /**
+ * What a host's copy adds to this Mac's lists: its list rows, each under the nearest session above it that is shown
+ * here, and the same for its sessions that are sessions here. A bot is left out unless a shown session hangs under it —
+ * without its row those would lose their place. A parent in no copy of this host's (it runs on another Mac) is kept as it is.
+ */
+export function hostListRows(sessions: readonly HostCatalogRow[], hereIds: ReadonlySet<string>, dismissed: readonly string[] = []): { rows: HostCatalogRow[]; placed: PlacedSession[] } {
+    const byId = new Map(sessions.map((row) => [row.id, row]))
+    const shown = new Set(catalogOnlyRows({ readAt: 0, sessions: [...sessions] }, hereIds, dismissed).map((row) => row.id))
+    const closed = new Set(dismissed)
+    const above = (row: HostCatalogRow): string | null => {
+        const seen = new Set([row.id])
+        let id = row.openedBy
+        while (id !== null && !seen.has(id)) {
+            const parent = byId.get(id)
+            if (!parent || shown.has(id) || hereIds.has(id)) return id
+            if (parent.bot && !closed.has(id)) {
+                shown.add(id)
+                return id
+            }
+            seen.add(id)
+            id = parent.openedBy
+        }
+        return null
+    }
+    const under = new Map<string, string | null>()
+    // a bot's row added on the way needs its own place too: walked until no row is new
+    for (let known = -1; known !== shown.size; ) {
+        known = shown.size
+        for (const row of sessions) if (!under.has(row.id) && (shown.has(row.id) || hereIds.has(row.id))) under.set(row.id, above(row))
+    }
+    return {
+        rows: sessions.filter((row) => shown.has(row.id)).map((row) => ({ ...row, openedBy: under.get(row.id) ?? null })),
+        placed: sessions.flatMap((row) => {
+            const parent = hereIds.has(row.id) ? under.get(row.id) : null
+            return parent ? [{ id: row.id, under: parent }] : []
+        })
+    }
+}
+
+/**
  * Whether a host counts as unreachable after a look: neither its daemon nor its Control API answered. A daemon that is
  * off (the host's switch) or too old is not «unreachable» while the API answers, and an API that was not asked (no
  * window showing) leaves the call to the daemon.
@@ -204,4 +263,46 @@ export function asOfWords(at: number, now: number = Date.now(), locale?: string)
 /** «Can't reach MacBook · as of 9:04 PM» — one wording for rows, bands and tooltips. */
 export function cannotReachWords(hostName: string, asOf: number | null, now: number = Date.now(), locale?: string): string {
     return asOf === null ? `Can't reach ${hostName}` : `Can't reach ${hostName} · as of ${asOfWords(asOf, now, locale)}`
+}
+
+/** One wording for the host's row, its sessions' notes, the Check and a session that did not start. */
+export function oldDaemonWords(hostName: string): { why: string; fix: string } {
+    return {
+        why: `CLI Manager on ${hostName} was updated, but the part that holds its terminals (its daemon) is still the older version, so other Macs can't open its sessions.`,
+        fix: `When its sessions can end: quit CLI Manager on ${hostName} with «Terminate All & Quit», then open it again.`
+    }
+}
+
+/** Why a list row cannot be opened from this Mac, and what would change that (one line, null when nothing here would). */
+export function whyNotOpened(row: Pick<HostCatalogRow, 'from'> | null, host: Pick<HostReachView, 'name' | 'passedOn' | 'unreachable' | 'asOf' | 'refusal'>, now?: number): { why: string; fix: string | null } {
+    const name = host.name
+    if (host.unreachable) return { why: `${cannotReachWords(name, host.asOf, now)}. This is its last answer.`, fix: null }
+    if (host.passedOn) return { why: `This Mac knows ${name} only through another Mac.`, fix: `Add ${name} in Settings › Remote hosts to open its sessions here.` }
+    if (host.refusal === 'daemon-too-old') return oldDaemonWords(name)
+    if (host.refusal === 'no-daemon') {
+        return {
+            why: `CLI Manager on ${name} holds its terminals itself, so other Macs can't open them.`,
+            fix: `Turn on «Keep Sessions Across Restarts» in Settings › Terminal on ${name}: sessions opened after that open here too.`
+        }
+    }
+    if (host.refusal) return { why: `${name} did not let this Mac open its sessions.`, fix: `Settings › Remote hosts › Check says more.` }
+    if (row?.from) return { why: `${row.from} opened this one on ${name}.`, fix: `Open it on ${row.from}, or in CLI Manager on ${name}.` }
+    return { why: `CLI Manager on ${name} holds this one itself, outside the part other Macs can reach.`, fix: `Open it on ${name}.` }
+}
+
+/** The host's line under its name, short; null when its sessions open here as they should. */
+export function refusalLabel(host: Pick<HostReachView, 'refusal' | 'passedOn' | 'unreachable'>): string | null {
+    if (host.unreachable) return null
+    if (host.passedOn) return 'Seen through another Mac'
+    if (host.refusal === 'daemon-too-old') return "Can't open here: old daemon"
+    if (host.refusal === 'no-daemon') return "Can't open here: held by app"
+    return host.refusal ? "Can't open here" : null
+}
+
+export function catalogRowState(row: Pick<HostCatalogRow, 'state' | 'awaitingInput'>): { state: 'waiting' | 'working' | 'exited' | 'starting' | 'idle'; words: string } {
+    if (row.awaitingInput) return { state: 'waiting', words: 'Waiting for you' }
+    if (row.state === 'busy') return { state: 'working', words: 'Working' }
+    if (row.state === 'exited') return { state: 'exited', words: 'Exited' }
+    if (row.state === 'starting') return { state: 'starting', words: 'Starting' }
+    return { state: 'idle', words: 'Idle' }
 }

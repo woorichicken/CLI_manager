@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react'
-import { Bot } from 'lucide-react'
+import { botTitle } from '../../../../shared/bots'
 import type { RemoteBotHost, RemoteBotView } from '../../../../shared/remoteBots'
 import { remoteBotKey } from '../../../../shared/remoteBots'
 import type { BotItemsPart } from '../../../../shared/botItems'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { BotItemsCount, BotSettingsButton, BotState } from './SidebarBotRow'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
@@ -44,11 +45,13 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
     const connection = useRemoteBotConnection(host, sessionId)
     const elsewhere = !sessionId && bot.sessionId !== null
     const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : 'asleep'
+    const named = botFaceTitle(bot)
+    const shown = botFaceTitle({ ...bot, hostName: host.hostName })
     const title = sessionId
-        ? `${bot.name} on ${host.hostName}`
+        ? shown
         : elsewhere
-            ? `${bot.name} is awake on ${host.hostName} — click to talk`
-            : `${bot.name} is asleep on ${host.hostName} — click to talk`
+            ? `${named} is awake on ${host.hostName} — click to talk`
+            : `${named} is asleep on ${host.hostName} — click to talk`
     return (
         <div data-sidebar-remote-bot={remoteBotKey(host.hostId, bot.name)} data-sidebar-bot-host={host.host} data-state={state}>
             <div
@@ -77,8 +80,8 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                     active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
                 } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
-                <Bot size={16} className={`mr-0.5 shrink-0 ${sessionId || elsewhere ? 'text-sky-300' : 'text-gray-500'}`} />
-                <span className="font-medium truncate min-w-0 flex-auto" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
+                <span className="mr-0.5 shrink-0 flex"><BotFace bot={{ ...bot, hostId: host.hostId }} size={16} moves awake={Boolean(sessionId) || elsewhere} /></span>
+                <span className="font-medium truncate min-w-0 flex-auto" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{botTitle(bot)}</span>
                 <RemoteHostMark host={host.host} label={host.hostName} connection={connection} yields />
                 {elsewhere
                     ? <span data-sidebar-bot-elsewhere className={`w-2 h-2 rounded-full shrink-0 bg-sky-300/60 ${opening ? 'animate-pulse' : ''}`} title={opening ? 'Opening…' : `Awake on ${host.hostName}`} />

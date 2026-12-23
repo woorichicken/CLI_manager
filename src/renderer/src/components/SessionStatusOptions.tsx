@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { UserSettings } from '../../../shared/types'
+import { sessionStatusShown, type UserSettings } from '../../../shared/types'
 
 type StatusOptionKey = 'markUnseenDone' | 'statusSummary' | 'summarizeCollapsedBranches'
 
@@ -28,7 +28,7 @@ export function SessionStatusOptions({ settings, onChange, ready = true }: {
      */
     ready?: boolean
 }) {
-    const dotsOn = settings.showSessionStatus ?? false
+    const dotsOn = sessionStatusShown(settings)
     // animate only from the render after the saved values came in
     const settled = useRef(false)
     const animate = settled.current

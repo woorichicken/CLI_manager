@@ -15,6 +15,7 @@ import {
 import { HostCatalog, HOST_CATALOG_EXCHANGE_PATH, type HostCatalogRequest } from '../../src/main/HostCatalog'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { SESSION_FOLDERS_KEY, SessionFolders } from '../../src/main/SessionFolders'
+import { SessionRelations } from '../../src/main/SessionRelations'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { HostSessions, type HostSessionsHost } from '../../src/main/HostSessions'
 import type { PtyDaemonTerminalInfo } from '../../src/main/ptyDaemon/protocol'
@@ -377,7 +378,7 @@ test.describe('T803 the catalog says what the session list says', () => {
             set: (key: string, value: unknown) => { data[key] = value }
         }
         const service = new ControlApiService({
-            store, sessionFolders: new SessionFolders(store), terminals, mirror, hookStatus: () => hook, relations: { recordOpened() {}, forget() {} }, broadcast() {}
+            store, sessionFolders: new SessionFolders(store), terminals, mirror, hookStatus: () => hook, relations: new SessionRelations(store), broadcast() {}
         } as unknown as ControlApiDeps)
         const both = (id: string) => ({
             listed: service.listSessions({ scope: 'all' }).find((session) => session.id === id)!,

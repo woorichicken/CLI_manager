@@ -117,6 +117,9 @@ const FOUND_LIGHT_MS = 1_600
 /** A star's message is shown with what was said before it: mid-screen, or with this much above a long one. */
 const STAR_ROOM_ABOVE_PX = 12
 
+/** `~` of a remote session's host, as main writes it (RemoteFiles REMOTE_CHAT_HOME). */
+const REMOTE_HOME = '/~'
+
 /** Within this many pixels of the end, new turns keep the view pinned to the bottom. */
 const STICK_PX = 80
 /** "Show earlier" asks for this many more turns. */
@@ -450,12 +453,17 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const onScroll = (): void => {
         const element = scroller.current
         if (!element) return
-        const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_PX
+        // an unfolded document fills the view: only the very end counts, or the next read would push its head off the screen
+        const stick = element.querySelector('.chat-doc[data-state="expanded"]') ? 2 : STICK_PX
+        const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < stick
         pinned.current = atBottom
         setShowJump(!atBottom)
         measureLastSaid()
         scrollMemory.set(scrollKey, { top: element.scrollTop, pinned: atBottom, limit: limitRef.current })
     }
+
+    const onScrollRef = useRef(onScroll)
+    onScrollRef.current = onScroll
 
     const jumpToEnd = (): void => {
         const element = scroller.current
@@ -556,6 +564,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
 
     const cwd = snapshot?.cwd
     const home = snapshot?.home
+    const drawsDocuments = preferences.inlineDocuments === true && canOpenFiles && Boolean(transport.openDocument)
     const actions = useMemo<ChatActions>(
         () => ({
             sessionId,
@@ -583,9 +592,17 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             // a remote session's paths are the host's: copied from there when the app can (fetchRemoteFile), else words
             canOpenPaths: canOpenFiles && (!remoteHost || Boolean(transport.fetchRemoteFile)),
             openSessionLink: onSessionLink,
+            documents: drawsDocuments
+                ? {
+                      home: remoteHost ? REMOTE_HOME : home,
+                      remote: Boolean(remoteHost),
+                      open: (path, request) => transport.openDocument!(sessionId, path, request, Boolean(remoteHost)),
+                      onResized: () => onScrollRef.current()
+                  }
+                : null,
             openGallery: (images, index) => setGallery({ images, index })
         }),
-        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch]
+        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments]
     )
 
     const sendText = useCallback(
@@ -1147,6 +1164,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             onSend={sendText}
                             onInterrupt={interrupt}
                             onOpenTerminal={() => onOpenTerminal()}
+                            onShowSession={onSessionLink ? (id) => onSessionLink(`climanager://session/${id}`) : undefined}
                             queuedCount={snapshot?.queued.length ?? 0}
                             onSendQueuedNow={sendQueuedNow}
                             onEmptyChange={setBoxEmpty}

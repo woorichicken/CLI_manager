@@ -8,6 +8,8 @@ import { aroundLayout, fitMapZoom, forestLayout, MAP_ZOOM_STEPS, nextMapZoom, ty
 import { listedSessions } from './sessionListLines'
 import './phone-dock.css'
 import './phone-map.css'
+import { ownTree } from './sessionListLines'
+import { PhoneBotFace } from './PhoneBotFace'
 
 export type MapMode = 'around' | 'all'
 
@@ -61,6 +63,7 @@ function Pill({ node, width, session, onOpen, onCentre }: { node: MapNode; width
             }}
         >
             <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" />
+            <PhoneBotFace bot={session.bot} />
             <span className="phone-map-pill-text">
                 <span className="phone-map-pill-name">{session.name}</span>
                 {session.state === 'waiting' && session.question ? (
@@ -121,7 +124,7 @@ export function PhoneMapPanel({
         }
     }, [mode, centreId])
 
-    const tree = data?.tree ?? null
+    const tree = useMemo(() => (data ? ownTree(data) : null), [data])
     const layout: MapLayout | null = useMemo(() => {
         if (mode === 'around') return centreId && related?.id === centreId ? aroundLayout(centreId, related.body, width) : null
         if (!tree) return null

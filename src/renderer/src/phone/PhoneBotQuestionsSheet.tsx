@@ -29,12 +29,16 @@ function Part({ name, label, count, folded, onToggle, children }: { name: BotIte
 /** What a bot asks and what it has to do — the Mac's list without its done items, folded the same way (d1831b21). */
 export function PhoneBotQuestionsSheet({
     bot,
+    title,
     openedAt,
     canAnswer,
     onClose,
     onAnswered
 }: {
+    /** the real name, which the routes take */
     bot: string
+    /** the name it is shown by */
+    title: string
     /** the part whose count was tapped */
     openedAt: BotItemsPart
     canAnswer: boolean
@@ -126,7 +130,7 @@ export function PhoneBotQuestionsSheet({
                     <div className="phone-sheet-handle" aria-hidden="true" />
                     <div className="phone-bot-sheet-title-row">
                         <h2 id="phone-bot-sheet-title" className="phone-end-title">
-                            <strong>{bot}</strong>
+                            <strong>{title}</strong>
                         </h2>
                         <button ref={closeButton} type="button" className="phone-bot-sheet-close" aria-label="Close" data-testid="phone-bot-questions-close" onClick={dismiss}>
                             <X size={18} />

@@ -3,7 +3,7 @@ description: When changing which other Macs' sessions this Mac lists, what it ke
 authority: Rationale for each Mac keeping a copy of the other Macs' session lists — no server — and for showing a Mac it cannot reach as of its last answer, read only
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-23
 ---
 
 # 0030. Every Mac shows every Mac's sessions; a Mac it cannot reach is shown as of its last answer
@@ -145,6 +145,42 @@ Remote hosts. The person's answer — «what about an upsert?» — is built as 
 - The load is measured before and after with the same harness (`HOST_CATALOG_PERF=1`): ssh calls, requests and bytes a
   round for 2, 3, 5 and 10 Macs; main time a round for 20, 100 and 500 sessions a Mac; sidebar renders and IPC; how long
   until a stopped Mac is shown and cleared.
+
+## In their places, dark — slice 6 (proposed 2026-12-23)
+
+The person: «When a lead like HQ is on the MacBook, every session under it is missing. Rather than that, show them dark,
+as if off — hiding all of them is not good.» Read that evening: the MacBook showed its lead with its workers; June's copy
+held the MacBook's 48 sessions, **one** of them with an opener; the phone on June had none; and the MacBook's daemon,
+15 days old, refused every other Mac (`daemon-too-old`) while its app was already on a newer version.
+
+1. **A row says what it sits under.** `openedBy` is now the session above it in its own Mac's Tree, from the stored
+   relations (a pair taken apart is not one), and the rows come in that Tree's order. Before, it was the opener the app
+   remembered since it last started. The field keeps its name: an app in between passes on only the fields it knows, and
+   an older app's rows still read. Reply threads are left out, as in every list on their own Mac.
+2. **Mixed into the Tree, not in a section of its own.** The table above already said «mixed in»; slice 3 drew them in a
+   box of their own because they were a flat list. Now All sessions › Tree puts a row under the session above it,
+   whichever Mac runs that one — a session here that the MacBook's lead opened hangs under that lead and still opens. A
+   tree that starts on another Mac is drawn under that Mac's name, after this Mac's own. The views that are not a tree
+   (List, Folders) and the search have the same groups at the end of the list. The relations are drawn, never stored: a
+   parent here wins, and two sessions here are related by this Mac's relations only.
+3. **Dark, with the reason.** A row that does not open is dimmed; a press says its state, its last line, when that was,
+   and why — one reason, the one that stands in the way first. Folding a Mac never folds away a session that opens here.
+4. **Map as the Tree, Board not.** The Map is the same picture of who opened whom, so it has the rows as dimmed, dashed
+   pills. The Board asks what needs a hand here; a card nobody can act on from this Mac only makes its columns longer.
+   A status filter leaves the rows out for the same reason.
+5. **The phone has the same trees — built, not switched on.** A phone paired with one Mac would read the names and last
+   lines of the others' sessions, and the person has not approved that screen yet: `index.ts` hands the phone no
+   `otherMacs`, so its list is this Mac's only (2026-12-24). As built: `GET /api/phone/sessions` carries `otherMacs`. A tap opens the session on that Mac's
+   own phone page (0024's Mac order): each Mac tells the others its page's address with its catalog entry (`phoneUrl`),
+   and the phone is given it only when the person's own Mac order has that address switched on. Otherwise the row says
+   why. While a phone looks at the list, this Mac asks its hosts as if a window showed.
+6. **An old daemon is named for what it is.** The bridge that refuses is the host's app on disk, so `daemon-too-old`
+   means «the app was updated, the part that holds its terminals was not». The row, the Mac's heading, a session that did
+   not start and Settings › Remote hosts › Check say that, with the Mac's name and the one thing to do: quit with
+   «Terminate All & Quit» once its sessions can end. Nothing restarts a daemon by itself — every session in it would end.
+
+Left out: a session of the MacBook's that runs on this Mac and was moved by hand on the MacBook keeps the place its
+opener gives it here (the catalog lists only what runs on its own Mac).
 
 ## Reversal
 
