@@ -316,6 +316,7 @@ test.describe('T1003 signing in to a new Mac', () => {
         const [book, studio] = boxes = [await sshBox('Book'), await sshBox('Studio')]
         ownLogin(book, studio, { alias: 'studio', known: false })
         const signedKeys = path.join(book.groupDir, 'known_hosts.signin')
+        const way = fs.readFileSync(studio.keysFile)
         let hostKey = keygen(path.join(book.root, 'another'))
         let macs = [{ id: 'mac-Book', name: 'Book', off: false }]
         let signedIn: (ok: boolean) => void = () => undefined
@@ -327,6 +328,8 @@ test.describe('T1003 signing in to a new Mac', () => {
             isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, leftOut: () => ['Air'], confirm: async () => ({ ok: true }), onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
             // the person's «yes», then ssh as it is
             spawnPty: (file, args) => {
+                // what the person types at the prompt: the way in is there for this one sign-in
+                fs.writeFileSync(studio.keysFile, way, { mode: 0o600 })
                 fs.writeFileSync(signedKeys, `[127.0.0.1]:${studio.port} ${studio.hostKey()}\n`)
                 const child = spawn(file, args, { stdio: ['pipe', 'pipe', 'ignore'] })
                 return { onData: (listener) => child.stdout!.on('data', (data) => listener(String(data))), onExit: (listener) => child.on('exit', (code) => listener({ exitCode: code ?? 1 })), write: () => undefined, resize: () => undefined, kill: () => child.kill() }
@@ -358,6 +361,7 @@ test.describe('T1003 signing in to a new Mac', () => {
         await expect.poll(check).not.toBe(0)
         // the same Mac, a member by now that has not answered under its own login: it is taken for that, and the connection stays
         waits = true
+        fs.rmSync(studio.keysFile)
         macs = [...macs, { id: 'mac-Studio', name: 'Studio', off: true }]
         expect(await later.start('studio')).toEqual({ step: 'signin' })
         expect(await signIn(later)).toBe(true)

@@ -300,7 +300,7 @@ export class MacGroup {
     }
 
     /** Written before the others hear of the change (`mark`), so what they read is never older than what they heard. */
-    private keepSaid(): void {
+    keepSaid(): void {
         const text = JSON.stringify(this.info())
         if (text === this.said) return
         this.deps.say?.(text)

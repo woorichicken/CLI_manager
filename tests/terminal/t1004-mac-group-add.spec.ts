@@ -51,6 +51,9 @@ test('T1004 a new Mac is signed in to once, and registered on all', async () => 
         await expect(row(page, 'Office mini').locator('[data-group-mac-chip]')).toHaveText('Registered both ways', { timeout: 60_000 })
         expect(all.map(keysOf)).toEqual(before)
 
+        // nobody has opened Settings on the new Mac: what it says of itself is there all the same
+        const said = path.join(Studio.box.groupDir, 'info.json')
+        await expect.poll(() => (fs.existsSync(said) ? JSON.parse(fs.readFileSync(said, 'utf8')).mac.reach?.hosts : null), { timeout: 20_000 }).toEqual(['127.0.0.1'])
         // the new Mac shows its address and the fingerprint ssh will ask about
         await open(Studio.ctx.page)
         const address = Studio.ctx.page.getByTestId('this-mac-address')
