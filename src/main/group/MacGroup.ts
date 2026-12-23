@@ -6,7 +6,6 @@ import {
 import type { HostSessionsHost } from '../HostSessions'
 
 export const MAC_GROUP_KEY = 'macGroup'
-export const GROUP_INFO_PATH = '/v1/group'
 /** A Mac that was told and has not taken it is told again this often: its app may be closed, and reads it at its start. */
 export const TELL_AGAIN_MS = 60_000
 
@@ -39,8 +38,10 @@ export interface MacGroupDeps {
     apiOn?(): boolean
     /** Something of this machine that a copied disk does not take along. */
     machine?(): string
-    /** Asks a Mac what it knows (`GET /v1/group`), over its own ssh. */
+    /** Asks a Mac what it says of itself and the group, over its own ssh. */
     ask(host: HostSessionsHost): Promise<unknown>
+    /** Keeps what this Mac says, where the others read it over ssh. */
+    say?(text: string): void
     tell(host: HostSessionsHost, told: GroupTold): Promise<void>
     /** Who is in the group changed: what is shared with whom does too. */
     onRange(): void
@@ -100,11 +101,12 @@ export class MacGroup {
     private kept: Kept
     private looking: Promise<void> | null = null
     private again = false
+    private said = ''
     private readonly told = new Map<string, { mark: string; group: string; at: number }>()
 
     constructor(private readonly deps: MacGroupDeps) {
         this.kept = readKept(deps.store.get(MAC_GROUP_KEY))
-        const machine = deps.machine?.() ?? null
+        const machine = deps.machine?.() || null
         // a disk copied to another Mac (Migration Assistant) brings the group along: that one is new, and nobody confirmed it
         if (this.kept.group && machine && this.kept.machine && machine !== this.kept.machine) this.kept = { ...readKept(null), machine }
         else this.kept.machine = machine ?? this.kept.machine
@@ -146,8 +148,17 @@ export class MacGroup {
         return { mac: { ...me, ...(was ? { was } : {}) }, group: this.kept.group, reaches: this.deps.reached() }
     }
 
+    /** Written before the others hear of the change (`mark`), so what they read is never older than what they heard. */
+    private keepSaid(): void {
+        const text = JSON.stringify(this.info())
+        if (text === this.said) return
+        this.deps.say?.(text)
+        this.said = text
+    }
+
     mark(): string {
         const { mac, group, reaches } = this.info()
+        this.keepSaid()
         return createHash('sha256').update(JSON.stringify([mac.id, mac.was ?? '', group, reaches])).digest('base64url').slice(0, 12)
     }
 
@@ -167,6 +178,9 @@ export class MacGroup {
         if (members.size + adding.length + (members.size ? 0 : 1) > GROUP_MACS_MAX) return no(`A group holds at most ${GROUP_MACS_MAX} Macs. Nothing was changed.`)
         await Promise.all(adding.map((id) => this.hear(direct.get(id)!, true)))
         for (const id of adding) {
+            const mac = direct.get(id)!
+            // an app that is up and will not say who it is, is not taken for the one it was
+            if (mac.reachable && mac.mark && this.kept.seen[id]?.mark !== mac.mark) return no(`${mac.name} did not answer when it was asked. Try again — nothing was changed.`)
             const others = this.elsewhere(id)
             if (others) return no(`${direct.get(id)!.name} is in a group with ${macNames(others) || 'other Macs'}. Take it out there first — nothing was changed.`)
         }
@@ -239,6 +253,7 @@ export class MacGroup {
 
     private async round(): Promise<void> {
         this.followOwnId()
+        this.keepSaid()
         const macs = this.deps.macs()
         await Promise.all(macs.map((mac) => this.hear(mac)))
         this.endUntaken(macs)

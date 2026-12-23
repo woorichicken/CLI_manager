@@ -1,17 +1,19 @@
 import { spawn } from 'child_process'
-import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { isValidRemoteHost, shQuote } from '../../shared/remoteSession'
 import { GROUP_MAC_ID, type GroupTold } from '../../shared/macGroup'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
+import { privateFolder } from './groupFiles'
 
-const TELL_TIMEOUT_MS = 30_000
+const TIMEOUT_MS = 30_000
 const CONNECT_TIMEOUT_SECONDS = 10
 const CONTROL_PERSIST_SECONDS = 120
 const KILL_GRACE_MS = 2_000
+const INFO_MAX_BYTES = 256 * 1024
 export const TOLD_SENTINEL = '__CLIM_GROUP_TOLD__'
+const ASK_SENTINEL = '__CLIM_GROUP_SAYS__'
 
-export interface TellOptions {
+export interface OverSshOptions {
     sshBinary?: string
     /** ssh's ControlPath folder, shared with the Control API's calls. */
     controlDir: string
@@ -39,11 +41,40 @@ export function tellCommand(from: string, bytes: number): string {
     return `exec /bin/sh -c ${shQuote(script)}`
 }
 
+/** What that Mac's app says of the group, from the file only its own user can write. */
+export const askCommand = (): string => `exec /bin/sh -c ${shQuote([
+    'f="${CLIMANAGER_HOME:-$HOME/.climanager}/group/info.json"',
+    `echo ${ASK_SENTINEL}`,
+    `[ -f "$f" ] && head -c ${INFO_MAX_BYTES} "$f"`,
+    'echo'
+].join('\n'))}`
+
 /** Tells one Mac of the group, over this Mac's own ssh. Doing it twice changes nothing there. */
-export function tellOverSsh(destination: string, told: GroupTold, options: TellOptions): Promise<void> {
-    if (!isValidRemoteHost(destination)) return Promise.reject(new Error('The entry does not hold a valid ssh destination.'))
+export async function tellOverSsh(destination: string, told: GroupTold, options: OverSshOptions): Promise<void> {
     const body = Buffer.from(JSON.stringify(told))
-    mkdirSync(options.controlDir, { recursive: true, mode: 0o700 })
+    const out = await runOverSsh(destination, tellCommand(told.from, body.length), body, options)
+    if (!out.split('\n').some((line) => line.trim() === TOLD_SENTINEL)) throw new Error('It did not say that it has it.')
+}
+
+/**
+ * Asks one Mac what it knows. Never its Control API: any program there can answer on that port while the app is closed,
+ * and what is said here decides who is in the group.
+ */
+export async function askOverSsh(destination: string, options: OverSshOptions): Promise<unknown> {
+    const out = await runOverSsh(destination, askCommand(), Buffer.alloc(0), options)
+    const lines = out.split('\n')
+    const said = lines.slice(lines.findIndex((line) => line.trim() === ASK_SENTINEL) + 1).join('\n').trim()
+    if (!said) throw new Error('Its CLI Manager has written nothing about groups yet.')
+    return JSON.parse(said)
+}
+
+function runOverSsh(destination: string, command: string, input: Buffer, options: OverSshOptions): Promise<string> {
+    if (!isValidRemoteHost(destination)) return Promise.reject(new Error('The entry does not hold a valid ssh destination.'))
+    try {
+        privateFolder(options.controlDir)
+    } catch (error) {
+        return Promise.reject(error)
+    }
     return new Promise((resolve, reject) => {
         const child = spawn(options.sshBinary ?? 'ssh', [
             '-o', 'BatchMode=yes',
@@ -52,7 +83,7 @@ export function tellOverSsh(destination: string, told: GroupTold, options: TellO
             '-o', `ControlPath=${join(options.controlDir, '%C')}`,
             '-o', `ControlPersist=${CONTROL_PERSIST_SECONDS}`,
             destination,
-            tellCommand(told.from, body.length)
+            command
         ], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
         let out = ''
         let err = ''
@@ -64,27 +95,26 @@ export function tellOverSsh(destination: string, told: GroupTold, options: TellO
                 // gone already
             }
         }
-        const settle = (error?: Error): void => {
+        const settle = (done: () => void): void => {
             if (settled) return
             settled = true
             clearTimeout(timer)
-            if (error) reject(error)
-            else resolve()
+            done()
         }
         const timer = setTimeout(() => {
             end('SIGTERM')
             setTimeout(() => end('SIGKILL'), KILL_GRACE_MS).unref()
-            settle(new Error('No answer in time.'))
-        }, options.timeoutMs ?? TELL_TIMEOUT_MS)
-        child.once('error', (error) => settle(error))
+            settle(() => reject(new Error('No answer in time.')))
+        }, options.timeoutMs ?? TIMEOUT_MS)
+        child.once('error', (error) => settle(() => reject(error)))
         child.stdin.on('error', () => undefined)
-        child.stdout.setEncoding('utf8').on('data', (chunk: string) => { out = (out + chunk).slice(-4_096) })
+        child.stdout.setEncoding('utf8').on('data', (chunk: string) => { if (out.length < 2 * INFO_MAX_BYTES) out += chunk })
         child.stderr.setEncoding('utf8').on('data', (chunk: string) => { err = (err + chunk).slice(-4_096) })
         child.once('close', (code) => {
-            if (code === 0 && out.split('\n').some((line) => line.trim() === TOLD_SENTINEL)) return settle()
+            if (code === 0) return settle(() => resolve(out))
             const last = lastStderrLine(err)
-            settle(new Error(last ? maskSshLine(last) : `ssh ended (exit ${code ?? 'signal'}).`))
+            settle(() => reject(new Error(last ? maskSshLine(last) : `ssh ended (exit ${code ?? 'signal'}).`)))
         })
-        child.stdin.end(body)
+        child.stdin.end(input)
     })
 }

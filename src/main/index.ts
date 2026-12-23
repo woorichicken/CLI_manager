@@ -25,8 +25,9 @@ import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
-import { GROUP_INFO_PATH, MacGroup } from './group/MacGroup'
-import { tellOverSsh } from './group/tellOverSsh'
+import { groupDir, writePrivate } from './group/groupFiles'
+import { askOverSsh, tellOverSsh } from './group/groupOverSsh'
+import { MacGroup } from './group/MacGroup'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
@@ -146,7 +147,7 @@ import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
-import { remoteAnswerError, RemoteApiError, RemoteControlApi } from './RemoteControlApi'
+import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -1373,11 +1374,9 @@ const macGroup: MacGroup = new MacGroup({
             }
         })
     },
-    ask: async (host) => {
-        const answer = await remoteControlApi.forward(host.target, host.name, { method: 'GET', path: GROUP_INFO_PATH, client: OWNER_CALLS_CLIENT })
-        if (answer.status !== 200) throw new Error(remoteAnswerError(answer.body, answer.status).message)
-        return JSON.parse(answer.body.toString('utf-8'))
-    },
+    ask: (host) => askOverSsh(host.target, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    // a test writes only into a home of its own
+    say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
     tell: (host, told) => tellOverSsh(host.target, told, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
     onRange: () => {
         hostCatalog.rangeChanged()
@@ -1389,7 +1388,7 @@ const macGroup: MacGroup = new MacGroup({
 })
 /** Where another Mac of the person's says who is in the group: written over ssh, never sent to the Control API. */
 const toldFolder = new ToldFolder(
-    path.join(process.env.CLIMANAGER_HOME ?? path.join(os.homedir(), '.climanager'), 'group', 'told'),
+    path.join(groupDir(), 'told'),
     (told) => macGroup.take(told),
     process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 )

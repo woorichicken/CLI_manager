@@ -5,7 +5,8 @@ import os from 'os'
 import path from 'path'
 import { GROUP_MACS_MAX, groupMacWords, mergeRows, newerRow, readGroupData, readGroupTold, type GroupMacView, type GroupRow, type GroupTold } from '../../src/shared/macGroup'
 import { TELL_AGAIN_MS } from '../../src/main/group/MacGroup'
-import { tellCommand, tellOverSsh } from '../../src/main/group/tellOverSsh'
+import { askOverSsh, tellCommand, tellOverSsh } from '../../src/main/group/groupOverSsh'
+import { privateFolder } from '../../src/main/group/groupFiles'
 import { ToldFolder } from '../../src/main/group/toldFolder'
 import { NoticeShare } from '../../src/main/NoticeShare'
 import { NoticeStore, type NoticeFromMac, type NoticeOrigin } from '../../src/main/NoticeStore'
@@ -423,6 +424,17 @@ test.describe('T1001 what one Mac writes on another', () => {
             fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini\n')
             await expect(tellOverSsh('mini', told, options)).rejects.toThrow()
             await expect(tellOverSsh('-oProxyCommand=x', told, options)).rejects.toThrow('valid ssh destination')
+            fs.rmSync(path.join(box.root, 'fail-hosts'))
+            // asked, a Mac answers from the file of its own user, whatever its shell prints first
+            await expect(askOverSsh('mini', options)).rejects.toThrow('nothing about groups')
+            fs.writeFileSync(path.join(path.dirname(dir), 'info.json'), JSON.stringify({ mac: { id: 'mac-Mini', name: '미니' } }))
+            expect(await askOverSsh('mini', options)).toEqual({ mac: { id: 'mac-Mini', name: '미니' } })
+            // the folder of the kept connections is this user's, or nothing goes through it
+            fs.symlinkSync(box.home, path.join(box.root, 'planted'))
+            await expect(askOverSsh('mini', { ...options, controlDir: path.join(box.root, 'planted') })).rejects.toThrow('own folder')
+            fs.mkdirSync(path.join(box.root, 'loose'), { mode: 0o777 })
+            fs.chmodSync(path.join(box.root, 'loose'), 0o777)
+            expect(fs.statSync(privateFolder(path.join(box.root, 'loose'))).mode & 0o777).toBe(0o700)
             expect(() => tellCommand('a; rm -rf ~', 1)).toThrow()
         } finally {
             fs.rmSync(box.root, { recursive: true, force: true })
