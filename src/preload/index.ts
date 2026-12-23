@@ -1,3 +1,4 @@
+import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
@@ -295,9 +296,10 @@ const api = {
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },
-    onTerminalHostSize: (id: string, callback: (size: { cols: number; rows: number }) => void): () => void => {
+    fitTerminalHere: (id: string, cols: number, rows: number, reason: FitHereReason): Promise<FitHereResult> => ipcRenderer.invoke('terminal-fit-here', id, cols, rows, reason),
+    onTerminalHostSize: (id: string, callback: (size: HostSize | null) => void): () => void => {
         const channel = `terminal-host-size-${id}`
-        const listener = (_: unknown, size: { cols: number; rows: number }) => callback(size)
+        const listener = (_: unknown, size: HostSize | null) => callback(size)
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },

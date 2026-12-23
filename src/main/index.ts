@@ -80,6 +80,7 @@ import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
 import { personAtDesk } from './atDesk'
+import { SizeHandover } from './sizeHandover'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -1010,6 +1011,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
     remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
+    sizes: () => sizeHandover,
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -1795,6 +1797,20 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
+const sizeHandover = new SizeHandover({
+    terminals: terminalManager,
+    personHere: () => (process.env.CLIMANGER_TEST_USERDATA ? (globalThis as { __atDesk?: boolean }).__atDesk ?? true : personAtDesk()),
+    askHost: (sessionId, size) => {
+        const remote = sessionById(sessionId)?.remote
+        const host = remote?.hostOwned && hostSessionsHosts(remoteHostStore.list()).find((entry) => entry.target === remote.host)
+        if (!host) return null
+        return remoteControlApi.forward(host.target, host.name, {
+            method: 'POST', path: `/v1/sessions/${encodeURIComponent(sessionId)}/size`, body: Buffer.from(JSON.stringify(size)),
+            contentType: 'application/json', client: 'host-size'
+        }).then((answer) => ({ status: answer.status, body: answer.body.toString() }))
+    }
+})
+sizeHandover.registerIpc()
 // "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac (main/atDesk.ts, the same
 // idle rule as the phone's alerts), and the session is on its screen. Test windows are never shown, so they can never
 // be focused: tests set both by hand (main only, test builds) — `__mainWindowFocused`, and `__atDesk` (default true)
