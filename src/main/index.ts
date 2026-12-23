@@ -1255,7 +1255,7 @@ const hostSessions = new HostSessions({
     list: (target) => terminalManager.listRemoteDaemon(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
-    noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look),
+    noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look, look === 'unsupported' ? terminalManager.remoteDaemonRefusal(host.target) : null),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, host) => {
         if (endedSessions.holds(info.id)) return
@@ -1327,6 +1327,7 @@ const hostCatalog = new HostCatalog({
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
     dismissed: (target) => [...(hostSessions.settings().dismissed[target] ?? []), ...endedSessions.ids()],
+    phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
@@ -6099,6 +6100,10 @@ app.whenReady().then(async () => {
         store,
         remoteState: (id) => remoteSessions.state(id),
         toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
+        otherMacs: () => {
+            hostCatalog.looked()
+            return hostCatalog.state().hosts
+        },
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,

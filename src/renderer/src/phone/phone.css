@@ -412,6 +412,34 @@ body.phone-body #root {
 .phone-row-name-line > .phone-row-name {
     min-width: 0;
 }
+/* another Mac's session (decision 0030): dimmed, read only on this one */
+.phone-other-row {
+    -webkit-tap-highlight-color: transparent;
+}
+.phone-other-row > .phone-row-icon,
+.phone-other-row > .phone-dot {
+    opacity: 0.65;
+}
+.phone-other-row .phone-row-name {
+    color: var(--text-secondary);
+}
+.phone-host-tag.phone-other-tag {
+    border: 1px dashed var(--border-color);
+    background: none;
+    color: var(--text-tertiary);
+}
+.phone-other-said {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+.phone-other-note {
+    padding: 0 12px 6px 31px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
 .phone-tree-count {
     flex-shrink: 0;
     padding: 0 6px;

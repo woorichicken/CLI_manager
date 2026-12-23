@@ -1,4 +1,4 @@
-import type { PhoneSession, PhoneSessionState, PhoneSessionsResponse } from '../../../shared/phone'
+import type { PhoneOtherMac, PhoneOtherSession, PhoneSession, PhoneSessionState, PhoneSessionsResponse } from '../../../shared/phone'
 import { sessionIdQuery } from '../utils/sessionLink'
 
 /**
@@ -31,6 +31,10 @@ export type ListLine =
           depth?: number
           branch?: TreeBranch | null
       }
+    /** another Mac's name over its sessions (decision 0030) */
+    | { kind: 'mac'; key: string; mac: PhoneOtherMac; part: string; collapsed: boolean }
+    /** a session of another Mac: dimmed, read only */
+    | { kind: 'other'; key: string; session: PhoneOtherSession; mac: PhoneOtherMac; depth: number; branch?: TreeBranch | null; underOwnHeading: boolean }
 
 export interface TreeBranch {
     collapsed: boolean
@@ -124,7 +128,37 @@ export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<st
         }
         lines.push({ kind: 'row', key: session.id, session })
     }
+    // a status filter asks what needs a look on this Mac, as its counts do
+    if (!filter) for (const mac of data.otherMacs ?? []) lines.push(...macLines(data, mac, mac.list, collapsed))
     return lines
+}
+
+/** What another Mac's heading is called in the saved list of folded parts. */
+export const macPart = (id: string): string => `mac:${id}`
+
+/** Another Mac's heading and its trees. Folded, this Mac's sessions among them stay. */
+function macLines(data: PhoneSessionsResponse, mac: PhoneOtherMac, places: ReadonlyArray<{ id: string; depth: number }>, collapsed: ReadonlySet<string>): ListLine[] {
+    if (places.length === 0 && !mac.unreachable) return []
+    const part = macPart(mac.id)
+    const shut = collapsed.has(part)
+    const own = new Map(data.sessions.map((session) => [session.id, session]))
+    const others = otherSessions(data)
+    const lines: ListLine[] = [{ kind: 'mac', key: part, mac, part, collapsed: shut }]
+    const open: Array<{ depth: number; kept: boolean }> = []
+    for (const { id, depth } of places) {
+        while (open.length > 0 && open[open.length - 1].depth >= depth) open.pop()
+        const at = open.filter((level) => level.kept).length
+        const session = own.get(id)
+        const other = others.get(id)
+        if (session) lines.push({ kind: 'row', key: id, session, depth: at })
+        else if (other && !shut) lines.push({ kind: 'other', key: id, ...other, depth: at, underOwnHeading: other.mac.id === mac.id })
+        open.push({ depth, kept: !!session || (!!other && !shut) })
+    }
+    return lines
+}
+
+function otherSessions(data: PhoneSessionsResponse): Map<string, { session: PhoneOtherSession; mac: PhoneOtherMac }> {
+    return new Map((data.otherMacs ?? []).flatMap((mac) => mac.sessions.map((session) => [session.id, { session, mac }] as const)))
 }
 
 /**
@@ -133,9 +167,10 @@ export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<st
  * «Not in a tree» and the rest, as the sidebar's SidebarSessionTree. A session gone since is skipped.
  * No tree in the response (the Mac's «Show Session Tree» off): null.
  */
-export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null = null): ListLine[] | null {
+export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null = null, collapsed: ReadonlySet<string> = new Set()): ListLine[] | null {
     if (!data.tree) return null
     const byId = new Map(data.sessions.map((session) => [session.id, session]))
+    const others = otherSessions(data)
     const lines: ListLine[] = []
     // The rows come depth-first, so a row's ancestors are the open levels above it. Filtering, the Mac rebuilds its
     // forest from the sessions left; the phone has only main's rows, so a kept row sits as deep as its kept
@@ -146,39 +181,65 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
         const session = byId.get(id)
         const kept = !!session && !session.thread && passes(session, filter)
         if (kept) lines.push({ kind: 'row', key: id, session: session!, depth: filter ? open.filter((level) => level.kept).length : depth })
+        const other = filter ? undefined : others.get(id)
+        if (!session && other) lines.push({ kind: 'other', key: id, ...other, depth, underOwnHeading: false })
         open.push({ depth, kept })
     }
     const unlinked = data.tree.unlinked.flatMap((id) => (byId.has(id) && !byId.get(id)!.thread && passes(byId.get(id)!, filter) ? [byId.get(id)!] : []))
     if (unlinked.length > 0 && lines.length > 0) lines.push({ kind: 'folder', key: 'tree-unlinked', title: 'Not in a tree', folderId: null })
     for (const session of unlinked) lines.push({ kind: 'row', key: session.id, session, depth: 0 })
+    if (!filter) for (const mac of data.otherMacs ?? []) lines.push(...macLines(data, mac, mac.tree, collapsed))
     return lines
 }
 
+/** This Mac's sessions as the merged trees place them, another Mac's rows left out and what hung under those moved up. */
+export function ownTree(data: PhoneSessionsResponse): { rows: Array<{ id: string; depth: number }>; unlinked: string[] } | null {
+    const lines = treeLines(data, null, new Set((data.otherMacs ?? []).map((mac) => macPart(mac.id))))
+    if (!lines) return null
+    const rows: Array<{ id: string; depth: number }> = []
+    const open: Array<{ depth: number; kept: boolean }> = []
+    for (const line of lines) {
+        if (line.kind === 'mac' || line.kind === 'folder') open.length = 0
+        if (!isTreeRow(line)) continue
+        const depth = line.depth ?? 0
+        while (open.length > 0 && open[open.length - 1].depth >= depth) open.pop()
+        if (line.kind === 'row') rows.push({ id: line.session.id, depth: open.filter((level) => level.kept).length })
+        open.push({ depth, kept: line.kind === 'row' })
+    }
+    const unlinked = new Set(data.tree?.unlinked)
+    return { rows: rows.filter((row) => !unlinked.has(row.id)), unlinked: rows.filter((row) => unlinked.has(row.id)).map((row) => row.id) }
+}
+
+type TreeRow = Extract<ListLine, { kind: 'row' | 'other' }>
+const isTreeRow = (line: ListLine): line is TreeRow => line.kind === 'row' || line.kind === 'other'
+
+/** Folds what is under a folded row; a tree ends at the next heading. */
 export function foldTreeLines(lines: ListLine[], collapsed: ReadonlySet<string>, activeId: string | null = null): ListLine[] {
-    const treeEnd = lines.findIndex((line) => line.kind !== 'row')
-    const tree = treeEnd === -1 ? lines : lines.slice(0, treeEnd)
     const shown: ListLine[] = []
     let i = 0
-    while (i < tree.length) {
-        const line = tree[i]
-        if (line.kind !== 'row') {
+    while (i < lines.length) {
+        const line = lines[i]
+        if (!isTreeRow(line)) {
             shown.push(line)
             i++
             continue
         }
         const depth = line.depth ?? 0
-        let end = i + 1
-        while (end < tree.length && ((tree[end] as { depth?: number }).depth ?? 0) > depth) end++
-        const under = tree.slice(i + 1, end).flatMap((below) => (below.kind === 'row' ? [below.session] : []))
+        const under: TreeRow[] = []
+        for (let next = i + 1; next < lines.length; next++) {
+            const below = lines[next]
+            if (!isTreeRow(below) || (below.depth ?? 0) <= depth) break
+            under.push(below)
+        }
         const folded = under.length > 0 && collapsed.has(line.session.id)
-        const count = (state: PhoneSessionState): number => (folded ? under.filter((session) => session.state === state).length : 0)
+        const count = (state: PhoneSessionState): number => (folded ? under.filter((row) => row.session.state === state).length : 0)
         shown.push({
             ...line,
             branch:
                 under.length > 0
                     ? {
                           collapsed: folded,
-                          holdsActive: folded && under.some((below) => below.id === activeId),
+                          holdsActive: folded && under.some((below) => below.session.id === activeId),
                           count: under.length,
                           waiting: count('waiting'),
                           error: count('error'),
@@ -186,10 +247,9 @@ export function foldTreeLines(lines: ListLine[], collapsed: ReadonlySet<string>,
                       }
                     : null
         })
-        i = folded ? end : i + 1
+        i += 1 + (folded ? under.length : 0)
     }
-    const unlinked = treeEnd === -1 ? [] : lines.slice(treeEnd).map((line): ListLine => (line.kind === 'row' ? { ...line, branch: null } : line))
-    return [...shown, ...unlinked]
+    return shown
 }
 
 /**
@@ -203,12 +263,18 @@ export function searchLines(data: PhoneSessionsResponse, query: string): ListLin
     const folderName = new Map(data.sessionFolders.map((folder) => [folder.id, folder.name]))
     // The start of a session id, or a pasted session link, finds that session too (a74575ea — the sidebar's rule).
     const idPrefix = sessionIdQuery(query)
-    return data.sessions
+    const own = data.sessions
         .filter((session) => {
             const haystack = [session.name, session.workspaceName, session.sessionFolderId ? folderName.get(session.sessionFolderId) ?? '' : '']
                 .join('\n')
                 .toLowerCase()
             return words.every((word) => haystack.includes(word)) || (idPrefix !== null && session.id.toLowerCase().startsWith(idPrefix))
         })
-        .map((session) => ({ kind: 'row', key: session.id, session }))
+        .map((session): ListLine => ({ kind: 'row', key: session.id, session }))
+    const others = (data.otherMacs ?? []).flatMap((mac) =>
+        mac.sessions
+            .filter((session) => words.every((word) => `${session.name}\n${mac.name}`.toLowerCase().includes(word)) || (idPrefix !== null && session.id.toLowerCase().startsWith(idPrefix)))
+            .map((session): ListLine => ({ kind: 'other', key: session.id, session, mac, depth: 0, underOwnHeading: false }))
+    )
+    return [...own, ...others]
 }

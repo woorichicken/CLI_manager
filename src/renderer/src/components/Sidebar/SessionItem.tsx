@@ -142,9 +142,9 @@ export interface TreeBranch {
 }
 
 // Indent per tree level in the All sessions tree (px). Small: a deep row still needs room for its name.
-const TREE_INDENT_PX = 10
+export const TREE_INDENT_PX = 10
 // A row's own left padding (px-1.5) and the fold button's width (w-3) — where a tree row's guide lines go.
-const TREE_ROW_PAD_PX = 6
+export const TREE_ROW_PAD_PX = 6
 const TREE_SLOT_PX = 12
 // The space between Tree rows (`space-y-0.5` in SidebarSessionTree): a line that runs on crosses it.
 const TREE_ROW_GAP_PX = 2
@@ -207,14 +207,17 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
     )
 }
 
+/** Where a level's line runs, from the row's left edge. */
+export const treeLineX = (level: number): number => TREE_ROW_PAD_PX + (level - 1) * TREE_INDENT_PX + TREE_SLOT_PX / 2
+
 /**
  * The ├ │ └ of a Tree row, drawn over its left padding. A level's line sits under the fold button
  * of the row it hangs from, so a parent, its children and their siblings read as one connected
  * list. A line that runs on reaches through the gap into the next row, where that row's own
  * piece of it starts at its top.
  */
-function TreeGuideLines({ depth, guide, leaf }: { depth: number; guide: TreeGuide; leaf: boolean }) {
-    const lineX = (level: number): number => TREE_ROW_PAD_PX + (level - 1) * TREE_INDENT_PX + TREE_SLOT_PX / 2
+export function TreeGuideLines({ depth, guide, leaf }: { depth: number; guide: TreeGuide; leaf: boolean }) {
+    const lineX = treeLineX
     const slotStart = TREE_ROW_PAD_PX + depth * TREE_INDENT_PX
     // A leaf's arm crosses its empty slot toward the icon; a parent's stops at its fold button.
     const armEnd = leaf ? slotStart + TREE_SLOT_PX - 2 : slotStart + 2

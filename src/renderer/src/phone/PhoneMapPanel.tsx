@@ -8,6 +8,7 @@ import { aroundLayout, fitMapZoom, forestLayout, MAP_ZOOM_STEPS, nextMapZoom, ty
 import { listedSessions } from './sessionListLines'
 import './phone-dock.css'
 import './phone-map.css'
+import { ownTree } from './sessionListLines'
 
 export type MapMode = 'around' | 'all'
 
@@ -121,7 +122,7 @@ export function PhoneMapPanel({
         }
     }, [mode, centreId])
 
-    const tree = data?.tree ?? null
+    const tree = useMemo(() => (data ? ownTree(data) : null), [data])
     const layout: MapLayout | null = useMemo(() => {
         if (mode === 'around') return centreId && related?.id === centreId ? aroundLayout(centreId, related.body, width) : null
         if (!tree) return null
