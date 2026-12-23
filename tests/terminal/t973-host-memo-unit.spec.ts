@@ -1,0 +1,175 @@
+import { test, expect } from '@playwright/test'
+import { ClosedMemos } from '../../src/main/ClosedMemos'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { HostMemos } from '../../src/main/HostMemos'
+import { mergeMemos, sameMemo } from '../../src/shared/hostMemo'
+import type { TerminalSession, Workspace } from '../../src/shared/types'
+
+/** T973 — the memo of a session on another Mac is that Mac's (report c4dcf724, decision 0029): the rules, without Electron. */
+
+const REMOTE = { host: 'mini', via: 'daemon', hostOwned: true }
+type Answer = { status: number; error?: Record<string, unknown> } | 'off'
+
+/** A Mac showing `mini`'s sessions, and the memo the Mini has (null: an app without the route). */
+function viewer(session: Partial<TerminalSession>, host: { memo: string[] | null; answers?: Answer[] }) {
+    let workspaces = [{ id: 'w', sessions: [{ id: 's1', name: 'x', remote: REMOTE, ...session }] }] as unknown as Workspace[]
+    const told: boolean[] = []
+    const sent: Array<{ pages: string[]; base: string[] }> = []
+    const mini = new HostMemos({
+        workspaces: () => [{ id: 'm', sessions: [{ id: 's1', memo: host.memo?.[0], memoPages: host.memo?.slice(1) }] }] as unknown as Workspace[],
+        save: ([w]) => { host.memo = [w.sessions[0].memo ?? '', ...(w.sessions[0].memoPages ?? [])] },
+        changed: () => undefined, send: async () => { throw new Error('no') }, sending: () => undefined
+    })
+    const memos = new HostMemos({
+        workspaces: () => structuredClone(workspaces),
+        save: (next) => { workspaces = structuredClone(next) },
+        changed: (_w, _s, written) => { told.push(written) },
+        sending: () => undefined,
+        send: async (_target, id, memo) => {
+            sent.push(memo)
+            const planned = host.answers?.shift()
+            if (planned === 'off') throw new Error('ssh failed')
+            const reply = (status: number, error?: unknown) => ({ status, body: Buffer.from(JSON.stringify(error ? { error } : { ok: true })) })
+            if (planned) return reply(planned.status, planned.error)
+            if (!host.memo) return reply(404, { code: 'no_route' })
+            const answer = mini.writeFromAfar(id, memo.pages, memo.base)
+            return typeof answer === 'object' ? reply(409, { code: 'memo_changed', pages: answer.conflict }) : reply(200)
+        }
+    })
+    const now = (): TerminalSession => workspaces[0].sessions[0]
+    const pages = (): string[] => [now().memo ?? '', ...(now().memoPages ?? [])]
+    const look = async (): Promise<void> => { memos.take('mini', new Map([['s1', host.memo ?? undefined]])); await memos.settled('s1') }
+    return { memos, host, now, pages, look, sent, told }
+}
+
+test('T973 merging keeps what each side wrote', () => {
+    expect(mergeMemos(['a'], ['a'], ['b'])).toEqual(['b'])
+    expect(mergeMemos(['a'], ['c'], ['a'])).toEqual(['c'])
+    expect(mergeMemos(['a', 'b'], ['a1', 'b'], ['a', 'b2']), 'different pages').toEqual(['a1', 'b2'])
+    expect(mergeMemos(['a'], ['mine'], ['theirs']), 'the same page').toEqual(['theirs', 'mine'])
+    expect(mergeMemos(['a'], ['a and more'], ['a and']), 'one holds the other').toEqual(['a and more'])
+    expect(mergeMemos(['abc'], ['abc'], ['ab']), 'their deletion stands').toEqual(['ab'])
+    expect(mergeMemos(['a'], ['a', 'new'], ['a2'])).toEqual(['a2', 'new'])
+    expect(mergeMemos([''], ['old one here'], ['old one there'])).toEqual(['old one there', 'old one here'])
+    expect(sameMemo(['a', '', ''], ['a'])).toBe(true)
+})
+
+test('T973 on: the host\'s memo is shown, an edit goes there, and both edits survive a crossing', async () => {
+    const v = viewer({}, { memo: ['from the Mini', 'two'] })
+    await v.look()
+    expect(v.pages()).toEqual(['from the Mini', 'two'])
+    expect(v.now().hostMemo).toEqual({ base: ['from the Mini', 'two'] })
+    expect(v.told).toEqual([true])
+    await v.look()
+    expect(v.told, 'nothing new, nothing told').toHaveLength(1)
+
+    expect(v.memos.write('s1', ['from the MacBook', 'two'], { seen: ['from the Mini', 'two'] })).toBe(true)
+    await v.memos.settled('s1')
+    expect(v.host.memo).toEqual(['from the MacBook', 'two'])
+    expect(v.now().hostMemo).toEqual({ base: ['from the MacBook', 'two'] })
+
+    v.host.memo = ['from the MacBook', 'Mini wrote']
+    v.memos.write('s1', ['MacBook again', 'two'], { seen: ['from the MacBook', 'two'] })
+    await v.memos.settled('s1')
+    expect(v.host.memo).toEqual(['MacBook again', 'Mini wrote'])
+    expect(v.pages()).toEqual(v.host.memo)
+
+    // the host's words came in while the pad had typing of its own: its save names what it saw
+    v.host.memo = ['MacBook again', 'Mini later']
+    await v.look()
+    v.memos.write('s1', ['typed meanwhile', 'Mini wrote'], { seen: ['MacBook again', 'Mini wrote'] })
+    await v.memos.settled('s1')
+    expect(v.host.memo).toEqual(['typed meanwhile', 'Mini later'])
+})
+
+test('T973 off: the last memo stays, an edit waits and goes when the host answers', async () => {
+    const v = viewer({}, { memo: ['seen'], answers: [] })
+    await v.look()
+    v.host.answers = ['off', 'off']
+    v.memos.write('s1', ['written while off'], { seen: ['seen'] })
+    await v.memos.settled('s1')
+    expect(v.pages()).toEqual(['written while off'])
+    expect(v.now().hostMemo).toEqual({ base: ['seen'], unsent: true })
+    v.memos.write('s1', ['written while off, twice'], { seen: ['written while off'] })
+    await v.memos.settled('s1')
+    v.host.memo = ['the Mini wrote too']
+    await v.look()
+    expect(v.host.memo).toEqual(['the Mini wrote too', 'written while off, twice'])
+    expect(v.pages()).toEqual(v.host.memo)
+    expect(v.now().hostMemo).toEqual({ base: v.host.memo })
+})
+
+test('T973 too old: the memo here stays this Mac\'s own; after its update both memos are kept', async () => {
+    const v = viewer({ memo: 'mine' }, { memo: null })
+    await v.look()
+    expect(v.now().hostMemo).toEqual({ old: true })
+    v.memos.write('s1', ['mine, edited'])
+    expect(v.sent).toHaveLength(0)
+    expect(v.pages()).toEqual(['mine, edited'])
+    v.host.memo = ['the Mini\'s']
+    await v.look()
+    expect(v.host.memo).toEqual(['the Mini\'s', 'mine, edited'])
+
+    const never = viewer({}, { memo: null })
+    never.memos.write('s1', ['first words'])
+    await never.memos.settled('s1')
+    expect(never.now().hostMemo, 'found out by the save').toEqual({ old: true })
+    expect(never.pages()).toEqual(['first words'])
+})
+
+test('T973 a session opened from here that the other Mac does not list keeps its memo here; ssh sessions are never sent', async () => {
+    const v = viewer({ remote: { host: 'mini', via: 'daemon' } as TerminalSession['remote'] }, { memo: [''], answers: [{ status: 404, error: { code: 'not_found' } }] })
+    v.memos.write('s1', ['note'])
+    await v.memos.settled('s1')
+    expect(v.now().hostMemo).toBeUndefined()
+    expect(v.pages()).toEqual(['note'])
+    const ssh = viewer({ remote: { host: 'mini' } as TerminalSession['remote'] }, { memo: ['x'] })
+    ssh.memos.write('s1', ['note'])
+    await ssh.look()
+    expect(ssh.sent).toHaveLength(0)
+    expect(ssh.pages()).toEqual(['note'])
+})
+
+test('T973 on the Mac that has it: a pad open since before does not save over what came from afar', () => {
+    let workspaces = [{ id: 'w', sessions: [{ id: 's1', memo: 'a', memoPages: ['b'] }] }] as unknown as Workspace[]
+    const memos = new HostMemos({ workspaces: () => structuredClone(workspaces), save: (next) => { workspaces = next }, changed: () => undefined, send: async () => { throw new Error('no') }, sending: () => undefined })
+    expect(memos.writeFromAfar('s1', ['a', 'afar'], ['stale'])).toEqual({ conflict: ['a', 'b'] })
+    expect(memos.writeFromAfar('s1', ['a', 'afar'], ['a', 'b'])).toBe('saved')
+    memos.write('s1', ['typed here', 'b'], { seen: ['a', 'b'] })
+    expect(workspaces[0].sessions[0]).toMatchObject({ memo: 'typed here', memoPages: ['afar'] })
+    expect(memos.writeFromAfar('gone', ['x'], [''])).toBe('gone')
+})
+
+test('T973 closed here and shown again: the host\'s newer memo wins, and what had not been sent still goes', () => {
+    const data: Record<string, unknown> = {}
+    const closed = new ClosedMemos({ store: { get: (k) => data[k], set: (k, v) => { data[k] = v } } })
+    closed.keep({ id: 'a', name: 'a', memo: 'one', memoPages: ['', 'two'], hostMemo: { base: ['one', '', 'two'] } }, 'F')
+    expect(closed.of('a')).toMatchObject({ pages: ['one', 'two'], base: ['one', 'two'] })
+    closed.keep({ id: 'b', name: 'b', memo: 'edited', hostMemo: { base: ['seen'], unsent: true } }, 'F')
+    expect(closed.of('b')).toMatchObject({ pages: ['edited'], base: ['seen'] })
+    closed.keep({ id: 'c', name: 'c', memo: 'own', hostMemo: { old: true } }, 'F')
+    expect(closed.of('c')).not.toHaveProperty('base')
+})
+
+test('T973 the API still writes no memo for an AI: only another Mac\'s app may, and nothing passes one on for a caller', async () => {
+    let workspaces = [{ id: 'w', sessions: [{ id: 's1', name: 'x', memo: 'the person\'s' }] }] as unknown as Workspace[]
+    const calls: string[] = []
+    const service = new ControlApiService({
+        store: { get: (key: string) => (key === 'workspaces' ? structuredClone(workspaces) : undefined), set: (_k: string, next: Workspace[]) => { workspaces = next } },
+        terminals: { events: { on: () => undefined }, hasTerminal: () => false }, mirror: new Proxy({}, { get: () => () => false }), hookStatus: () => null, broadcast: () => undefined,
+        remoteHosts: () => [{ id: 'h', name: 'Mini', target: 'mini', enabled: true, runsCliManager: true, createdAt: 1 }],
+        remoteApi: async (_d: string, _n: string, request: { path: string }) => { calls.push(request.path); return { status: 200, headers: {}, body: Buffer.from('{}') } }
+    } as unknown as ControlApiDeps)
+    const body = { pages: ['an AI\'s'], base: ['the person\'s'] }
+    for (const [client, forwarded] of [['claude', false], ['host-sessions@Mac', false], ['claude@Mac', true]] as const) {
+        expect(() => service.writeMemoFromAnotherMac('s1', body, client, forwarded), `${client} ${forwarded}`).toThrow(expect.objectContaining({ status: 403, code: 'memo_not_writable' }))
+    }
+    for (const path of ['/v1/sessions/s1/memo', '/v1/sessions/s1/%6demo?x=1', '/v1/sessions/s1/memo/']) {
+        await expect(service.forwardToHost('Mini', { method: 'POST', path, client: 'host-sessions' })).rejects.toMatchObject({ code: 'memo_not_writable' })
+    }
+    expect(calls).toEqual([])
+    expect(workspaces[0].sessions[0].memo).toBe('the person\'s')
+    expect(service.writeMemoFromAnotherMac('s1', body, 'host-sessions@Mac', true)).toEqual({ ok: true })
+    expect(() => service.writeMemoFromAnotherMac('s1', { pages: 'x', base: [''] }, 'host-sessions@Mac', true)).toThrow(expect.objectContaining({ code: 'bad_memo' }))
+    expect(service.listHostMetadata()[0]).toMatchObject({ id: 's1', sharedMemo: ['an AI\'s'] })
+})

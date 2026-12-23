@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, LayoutGrid, StickyNote, Trash2, X } from 'lucide-react'
-import type { MemoPaper, MemoShortcutAction } from '../../../shared/types'
+import type { MemoPaper, MemoShortcutAction, TerminalSession } from '../../../shared/types'
 import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
 import { memoWriteOf, noteMemoWrite, subscribeMemoWrites } from '../utils/memoWrites'
@@ -10,6 +10,8 @@ import { pageTabInFront } from '../hooks/usePageTabFocus'
 import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
 import { commandPieces } from './ChatView/chatLib'
 import type { ChatCommand } from '../../../shared/conversation'
+import type { HostMemo } from '../../../shared/hostMemo'
+import { HostMemoNote } from './Memos/HostMemoNote'
 import './Memos/memoPaper.css'
 
 interface SessionMemoProps {
@@ -21,6 +23,8 @@ interface SessionMemoProps {
     initialMemoPages?: string[]
     visible: boolean
     paper: MemoPaper
+    remote?: TerminalSession['remote']
+    hostMemo?: HostMemo
 }
 
 export interface SessionMemoHandle {
@@ -152,7 +156,7 @@ function focusTerminal(sessionId: string): void {
 }
 
 export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
-    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper }, ref) {
+    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper, remote, hostMemo }, ref) {
         const [isOpen, setIsOpen] = useState(false)
         const hint = useShortcutHint()
         // fb-1204 7d23416f: with a thread card open, the parent's memo is drawn in its chat left of the card ('main',
@@ -168,6 +172,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         isOpenRef.current = isOpen
         // Pages instead of one sheet split by "-----" lines (report 533a22ba). Page 1 is what older builds show.
         const [pages, setPages] = useState<string[]>(() => memoPagesOf(initialMemo, initialMemoPages))
+        // The memo as it was before what is typed now: main keeps words another Mac wrote since beside these.
+        const seenPages = useRef(pages)
         const [pageIndex, setPageIndex] = useState(0)
         const [confirmingDelete, setConfirmingDelete] = useState(false)
         const confirmTimerRef = useRef<NodeJS.Timeout | null>(null)
@@ -199,6 +205,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         useEffect(() => {
             if (saveTimerRef.current) return
             const stored = JSON.parse(storedPagesKey) as string[]
+            seenPages.current = stored
             setPages(stored)
             setPageIndex(index => Math.min(index, stored.length - 1))
             setConfirmingDelete(false)
@@ -212,6 +219,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             if (!write || write.seq <= seenWriteSeqRef.current) return
             seenWriteSeqRef.current = write.seq
             if (write.by === 'pad' || saveTimerRef.current) return
+            seenPages.current = write.pages
             setPages(write.pages)
             setPageIndex(index => Math.min(index, write.pages.length - 1))
             setConfirmingDelete(false)
@@ -227,7 +235,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             const save = (): void => {
                 saveTimerRef.current = null
                 pendingSaveRef.current = null
-                window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1))
+                window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1), seenPages.current)
+                seenPages.current = next
                 noteMemoWrite(sessionId, next, 'pad')
             }
             pendingSaveRef.current = save
@@ -604,6 +613,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 ))}
                             </div>
                         )}
+                        <HostMemoNote sessionId={sessionId} remote={remote} hostMemo={hostMemo} className="px-3 pb-2" />
                     </div>
                     <MemoCommandMenu sessionId={sessionId} menu={commandMenu} />
                     </div>

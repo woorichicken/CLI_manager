@@ -1657,7 +1657,7 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 쓰기는 AI 가 사용자가 적은 메모를 바꾸게 되는 일이라 허용 여부가 사람 결정이다.
 - Trigger: AI 가 작업 인계 노트·진행 상황을 메모에 남기게 하고 싶을 때
 - Evidence: 2026-10-26 fb-1026b(PR #62)로 메모가 여러 쪽이 됐다 — 1쪽 `memo`, 2쪽부터 `memoPages`. **읽기는 2026-10-27 day-1027(PR #67)에 넣었다** — API 세션 응답 `memoPages` 는 1쪽부터 모든 쪽(저장소 배열과 뜻이 다르다, `docs/architecture/control-api.md`). 남은 것은 쓰기뿐이다.
-- 2026-10-27 사람 답: 「쓰기는 보류하고 싶어. 읽기 관련해서는 좋아.」 — 쓰기는 다시 물을 때까지 그대로 둔다.
+- 2026-10-27 사람 답: 「쓰기는 보류하고 싶어. 읽기 관련해서는 좋아.」 — 쓰기는 다시 물을 때까지 그대로 둔다. 2026-12-23 에 생긴 `POST /v1/sessions/:id/memo` 는 다른 맥의 앱만 쓰고 AI 호출은 403 이다(결정 0029).
 - Evidence: 읽기는 `describe()` 가 `session.memo` 를 돌려준다. 쓰기 경로는 renderer IPC `update-session-memo`
   (`src/main/index.ts` 1385행 부근)뿐이다. 열 때 고를 것: 덮어쓰기 vs 덧붙이기, 사용자가 메모를 편집 중일 때의 충돌,
   `aiControl` 세션만 허용(기존 경계 유지).

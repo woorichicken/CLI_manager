@@ -1,9 +1,9 @@
 ---
-description: When renaming a host-owned session from another Mac, changing its role or tags, or deciding which Mac supplies its AI mark, folder and parent
+description: When renaming a host-owned session from another Mac, changing its role, tags or memo, or deciding which Mac supplies its AI mark, folder and parent
 authority: Ownership and synchronization of session metadata for the host's own terminals shown on another Mac
 status: active
 owner: maintainer
-last-reviewed: 2026-12-21
+last-reviewed: 2026-12-23
 ---
 
 # 0029. The host app owns the name, role and tags of its own sessions
@@ -39,6 +39,17 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
 - Who sent a message is the owning app's record too (2026-12-23): its API typed it. A viewer asks for that session's
   senders while its Chat is being read (`GET /v1/sessions/:id/api-inputs`) and joins them with its own. Hashes, times and
   sender names cross; the words do not.
+- The memo is the owning app's too (2026-12-23, report c4dcf724), for every session that runs in a host's daemon, those
+  opened from here included. The poll's rows carry it (`sharedMemo`); an edit goes at once to the host's
+  `POST /v1/sessions/:id/memo` with the pages it was written from. A memo is words nobody may lose, so unlike a name it is
+  saved here first: while the host does not answer it waits, the memo says so, and it goes at the next poll that answers.
+  When both Macs wrote, pages changed on one side take that change, and a page changed on both keeps the host's words with
+  this Mac's as a page after them. A host too old to share memos leaves this Mac's own memo in place, and the memo says so;
+  after its update the two are joined the same way. `HostMemos` holds these rules.
+- Only the app on another Mac may call that route. The person put memo writing by an AI on hold (2026-10-27), so a direct
+  call, another client name, and a memo route passed through `/v1/hosts/:host/api` or `host_api` are all refused with
+  `403 memo_not_writable`. The client name is self-reported: this keeps the promise to callers that say who they are, and
+  the API token remains the boundary.
 - [0006](0006-control-api-reaches-every-session.md) makes the AI mark visible to the person.
   Show a mark from either Mac. Keep the host's mark separate so a host release cannot cancel a
   local wait and a local release cannot hide an AI still connected on the host. Keep the time of
@@ -61,12 +72,12 @@ The viewer's own listener only serves incoming calls. With that listener off, th
 read and edit through SSH, but it reads the host credentials afresh for each request.
 
 Each host with live sessions costs one `ssh -W` request every ten seconds even when the window
-is in the background or the Bots section is hidden. Each edit costs two requests over SSH.
-The compact list omits memos and paths.
+is in the background or the Bots section is hidden. Each edit costs two requests over SSH,
+a memo's save one. The compact list has the memos since 2026-12-23, and still no path.
 Older hosts ignore the view parameter and return full session records. The viewer uses only the
 listed fields. No daemon restart or protocol change is needed.
 
-T481 exercises two Electron apps, SSH failures and each API switch. T590 covers stale reads,
+T481 exercises two Electron apps, SSH failures, each API switch and the memo both ways; T973 has the memo's rules. T590 covers stale reads,
 sequential edits, unfamiliar roles and host mark expiry. T691 counts bot list requests separately.
 
 ## Reversal

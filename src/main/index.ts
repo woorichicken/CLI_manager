@@ -3483,24 +3483,14 @@ app.whenReady().then(async () => {
     })
 
     // Save session memo. `morePages` (pages 2..n) is left as stored when the caller does not send it.
-    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown) => {
+    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
         const session = workspace?.sessions.find(s => s.id === sessionId)
         if (!workspace || !session) return closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
 
-        session.memo = memo
-        if (Array.isArray(morePages)) {
-            const pages = morePages.filter((page): page is string => typeof page === 'string')
-            if (pages.length > 0) session.memoPages = pages
-            else delete session.memoPages
-        }
-
-        store.set('workspaces', workspaces.map(w =>
-            w.id === workspaceId ? workspace : w
-        ))
-
-        return true
+        const texts = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((page): page is string => typeof page === 'string') : undefined
+        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen))
     })
 
     // 세션 순서 변경 핸들러

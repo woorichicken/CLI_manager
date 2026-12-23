@@ -60,7 +60,7 @@ declare global {
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
             renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<true | { error: string }>
             reorderSessions: (workspaceId: string, sessionIds: string[]) => Promise<boolean>
-            updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[]) => Promise<boolean>
+            updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]) => Promise<boolean>
             reorderWorkspaces: (workspaceIds: string[]) => Promise<boolean>
             togglePinWorkspace: (workspaceId: string) => Promise<boolean>
             togglePinSession: (workspaceId: string, sessionId: string) => Promise<boolean>

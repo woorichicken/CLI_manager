@@ -1,0 +1,187 @@
+import type { TerminalSession, Workspace } from '../shared/types'
+import { isBlankMemo, isMemoPages, memoPagesIn, mergeMemos, putMemoPages, sameMemo } from '../shared/hostMemo'
+
+export const MEMO_PAGES_MAX = 500
+/** Sends for one session before the rest waits for the next look at its host. */
+const SENDS_IN_A_ROW = 5
+
+export interface HostMemosDeps {
+    workspaces(): Workspace[]
+    save(workspaces: Workspace[]): void
+    changed(workspaceId: string, session: TerminalSession, memoWritten: boolean): void
+    /** Rejects when the host does not answer. */
+    send(target: string, sessionId: string, memo: { pages: string[]; base: string[] }): Promise<{ status: number; body: Buffer }>
+    /** A send began: an answer to a list asked for before it says nothing about this session. */
+    sending(target: string, sessionId: string): void
+}
+
+/** A session this Mac shows from another Mac's terminal daemon — that Mac's own, or one opened from here to run there. */
+const hostOf = (session: TerminalSession): string | null => (session.remote?.via === 'daemon' ? session.remote.host : null)
+const isOld = (session: TerminalSession): boolean => session.hostMemo !== undefined && 'old' in session.hostMemo
+const baseOf = (session: TerminalSession): string[] => (session.hostMemo && 'base' in session.hostMemo ? session.hostMemo.base : [''])
+const isUnsent = (session: TerminalSession): boolean => session.hostMemo !== undefined && 'unsent' in session.hostMemo
+
+/**
+ * Every write of a memo on this Mac, and the memos of sessions that run on another one: that Mac has the memo, this one
+ * shows it and passes edits on. What cannot be passed on now is kept and goes when the host answers; when both sides
+ * wrote, `mergeMemos` keeps both.
+ */
+export class HostMemos {
+    private readonly sends = new Map<string, Promise<void>>()
+    /** Sessions here whose memo another Mac wrote this run: a pad open since before must not save over it. */
+    private readonly writtenFromAfar = new Set<string>()
+
+    constructor(private readonly deps: HostMemosDeps) {}
+
+    isSending(sessionId: string): boolean {
+        return this.sends.has(sessionId)
+    }
+
+    sendingIds(): Iterable<string> {
+        return this.sends.keys()
+    }
+
+    /**
+     * Saves what a person wrote here. `seen`: the pages they had before them when they began — with it, words that came
+     * from the other Mac meanwhile are kept beside theirs. `tell`: the window did not write this itself.
+     */
+    write(sessionId: string, pages: string[], { seen, tell = false }: { seen?: string[]; tell?: boolean } = {}): boolean {
+        let target: string | null = null
+        const done = this.update(sessionId, (session) => {
+            const stored = memoPagesIn(session)
+            target = isOld(session) ? null : hostOf(session)
+            const crossed = seen !== undefined && !sameMemo(stored, seen) && (target !== null || this.writtenFromAfar.has(sessionId))
+            const next = crossed ? mergeMemos(seen, pages, stored) : pages
+            putMemoPages(session, next)
+            if (target !== null) session.hostMemo = { base: baseOf(session), unsent: true }
+            return tell || !sameMemo(next, pages) ? 'words' : target !== null ? 'mark' : 'quiet'
+        })
+        if (done && target !== null) this.sendSoon(sessionId)
+        return done
+    }
+
+    /** What a host said of its sessions' memos; `undefined` from an app that does not share them. */
+    take(target: string, memos: ReadonlyMap<string, string[] | undefined>): void {
+        const toSend: string[] = []
+        const workspaces = this.deps.workspaces()
+        const told: Array<[string, TerminalSession, boolean]> = []
+        for (const workspace of workspaces) {
+            for (const session of workspace.sessions ?? []) {
+                if (hostOf(session) !== target || !memos.has(session.id) || this.sends.has(session.id)) continue
+                const theirs = memos.get(session.id)
+                const mine = memoPagesIn(session)
+                if (theirs === undefined) {
+                    if (isOld(session)) continue
+                    session.hostMemo = { old: true }
+                    told.push([workspace.id, session, false])
+                } else if (isUnsent(session)) {
+                    toSend.push(session.id)
+                } else if ((session.hostMemo === undefined || isOld(session)) && !isBlankMemo(mine) && !sameMemo(mine, theirs)) {
+                    // written here before memos were shared
+                    session.hostMemo = { base: [''], unsent: true }
+                    told.push([workspace.id, session, false])
+                    toSend.push(session.id)
+                } else if (session.hostMemo === undefined || isOld(session) || !sameMemo(mine, theirs)) {
+                    const words = !sameMemo(mine, theirs)
+                    if (words) putMemoPages(session, theirs)
+                    session.hostMemo = { base: theirs }
+                    told.push([workspace.id, session, words])
+                }
+            }
+        }
+        if (told.length) {
+            this.deps.save(workspaces)
+            for (const [workspaceId, session, words] of told) this.deps.changed(workspaceId, { ...session }, words)
+        }
+        for (const id of toSend) this.sendSoon(id)
+    }
+
+    /** Another Mac's app saves the memo of a session that runs here. The pages now, when they are not the ones it wrote from. */
+    writeFromAfar(sessionId: string, pages: string[], base: string[]): { conflict: string[] } | 'saved' | 'gone' {
+        let conflict: string[] | null = null
+        const done = this.update(sessionId, (session) => {
+            const stored = memoPagesIn(session)
+            if (!sameMemo(stored, base) && !sameMemo(stored, pages)) {
+                conflict = stored
+                return null
+            }
+            putMemoPages(session, pages)
+            this.writtenFromAfar.add(sessionId)
+            return 'words'
+        })
+        return !done ? 'gone' : conflict ? { conflict } : 'saved'
+    }
+
+    /** Settles once nothing is on its way for the session (tests). */
+    async settled(sessionId: string): Promise<void> {
+        while (this.sends.has(sessionId)) await this.sends.get(sessionId)
+    }
+
+    private update(sessionId: string, change: (session: TerminalSession) => 'words' | 'mark' | 'quiet' | null): boolean {
+        const workspaces = this.deps.workspaces()
+        for (const workspace of workspaces) {
+            const session = (workspace.sessions ?? []).find((s) => s.id === sessionId)
+            if (!session) continue
+            const what = change(session)
+            if (what) this.deps.save(workspaces)
+            if (what && what !== 'quiet') this.deps.changed(workspace.id, { ...session }, what === 'words')
+            return true
+        }
+        return false
+    }
+
+    private sendSoon(sessionId: string): void {
+        if (this.sends.has(sessionId)) return
+        const run = this.send(sessionId).catch(() => undefined).finally(() => this.sends.delete(sessionId))
+        this.sends.set(sessionId, run)
+    }
+
+    private async send(sessionId: string): Promise<void> {
+        for (let i = 0; i < SENDS_IN_A_ROW; i++) {
+            const session = this.deps.workspaces().flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+            const target = session && hostOf(session)
+            if (!session || !target || !isUnsent(session)) return
+            const pages = memoPagesIn(session)
+            const base = baseOf(session)
+            this.deps.sending(target, sessionId)
+            const answer = await this.deps.send(target, sessionId, { pages, base })
+            const error = answer.status === 200 ? null : errorIn(answer.body)
+            if (answer.status === 200) {
+                this.update(sessionId, (now) => {
+                    now.hostMemo = sameMemo(memoPagesIn(now), pages) ? { base: pages } : { base: pages, unsent: true }
+                    return 'mark'
+                })
+            } else if (error?.code === 'memo_changed' && isMemoPages(error.pages)) {
+                const theirs = error.pages
+                this.update(sessionId, (now) => {
+                    putMemoPages(now, mergeMemos(base, memoPagesIn(now), theirs))
+                    now.hostMemo = sameMemo(memoPagesIn(now), theirs) ? { base: theirs } : { base: theirs, unsent: true }
+                    return 'words'
+                })
+            } else if (error?.code === 'no_route') {
+                this.update(sessionId, (now) => {
+                    now.hostMemo = { old: true }
+                    return 'mark'
+                })
+                return
+            } else {
+                // opened from here, and that Mac does not list sessions of others: there is no memo of it there
+                if (error?.code === 'not_found' && !session.remote?.hostOwned) {
+                    this.update(sessionId, (now) => {
+                        delete now.hostMemo
+                        return 'mark'
+                    })
+                }
+                return
+            }
+        }
+    }
+}
+
+function errorIn(body: Buffer): { code?: unknown; pages?: unknown } | null {
+    try {
+        return (JSON.parse(body.toString()) as { error?: { code?: unknown; pages?: unknown } } | null)?.error ?? null
+    } catch {
+        return null
+    }
+}

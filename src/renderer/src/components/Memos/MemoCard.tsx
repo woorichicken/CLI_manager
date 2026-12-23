@@ -5,6 +5,7 @@ import { noteMemoWrite } from '../../utils/memoWrites'
 import { markFound, matchingPage, type MemoCardItem } from '../../utils/memoCards'
 import { BoardStatusIcon, type StatusIconColours } from '../Board/BoardCard'
 import { RemoteHostMark } from '../RemoteHostMark'
+import { HostMemoNote } from './HostMemoNote'
 import { deleteMemoPage, shortenUrl, splitMemoLinks, turnMemoPage } from '../SessionMemo'
 
 const SAVE_DELAY_MS = 500
@@ -54,20 +55,20 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
 
     // Typed and not saved yet: it wins over what is stored, and over a write from elsewhere.
     const [draft, setDraft] = useState<string[] | null>(null)
-    const unsaved = useRef<{ pages: string[]; timer: ReturnType<typeof setTimeout> } | null>(null)
+    const unsaved = useRef<{ pages: string[]; seen: string[]; timer: ReturnType<typeof setTimeout> } | null>(null)
     const pages = draft ?? item.pages
     const saveNow = useCallback(() => {
         const waiting = unsaved.current
         if (!waiting) return
         clearTimeout(waiting.timer)
         unsaved.current = null
-        void window.api.updateSessionMemo(workspaceId, sessionId, waiting.pages[0] ?? '', waiting.pages.slice(1))
+        void window.api.updateSessionMemo(workspaceId, sessionId, waiting.pages[0] ?? '', waiting.pages.slice(1), waiting.seen)
         noteMemoWrite(sessionId, waiting.pages, 'page')
         setDraft(null)
     }, [workspaceId, sessionId])
     const write = (next: string[]): void => {
         if (unsaved.current) clearTimeout(unsaved.current.timer)
-        unsaved.current = { pages: next, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
+        unsaved.current = { pages: next, seen: unsaved.current?.seen ?? item.pages, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
         setDraft(next)
     }
     useEffect(() => saveNow, [saveNow])
@@ -216,6 +217,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
                     {expanded ? 'Show less' : 'Show all'}
                 </button>
             )}
+            <HostMemoNote sessionId={sessionId} remote={item.remote} hostMemo={item.hostMemo} className="mt-1" />
             {editing && (
                 <div className="mt-[7px] pt-1.5 border-t border-[var(--memo-line)] flex items-center gap-[9px] text-[11px]" data-memo-tools>
                     {pager}
