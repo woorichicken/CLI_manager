@@ -953,11 +953,12 @@ export class TerminalManager {
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(ptyProcess, (this.typed.get(ptyProcess) ?? 0) + 1)
 
         if (this.cliTracker) {
+            if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
             const intercepted = this.cliTracker.processInput(
                 id,
                 data,
                 (d) => ptyProcess.write(d),
-                source === 'direct' ? () => this.events.emit('directInput', id) : undefined
+                source === 'direct' && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
             )
             if (intercepted) return true
         } else if (source === 'direct' && data) {

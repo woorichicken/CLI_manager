@@ -9,7 +9,7 @@ import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, 
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
-import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
 import { exec } from 'child_process'
 import { promisify } from 'util'
 import os from 'os'
@@ -2028,7 +2028,7 @@ function ensureHomeWorkspace(): Workspace | null {
 
 interface ParsedWorktree {
     path: string
-    branchName: string
+    branchName?: string
 }
 
 interface WorktreeSyncSummary {
@@ -2058,8 +2058,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
             }
         }
 
-        // Only import branch-backed worktrees to keep existing merge/delete assumptions.
-        if (worktreePath && branchName) {
+        if (worktreePath && (branchName || lines.includes('detached'))) {
             parsed.push({
                 path: path.resolve(worktreePath),
                 branchName
@@ -2077,7 +2076,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
     const parentWorkspaces = workspaces.filter(w => !w.parentWorkspaceId && !w.isPlayground && !w.isHome)
 
     // parentWorkspaceId -> (resolvedPath -> branchName)
-    const discoveredByParent = new Map<string, Map<string, string>>()
+    const discoveredByParent = new Map<string, Map<string, string | undefined>>()
 
     for (const parent of parentWorkspaces) {
         try {
@@ -2089,7 +2088,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
             const parsed = parseWorktreeListPorcelain(worktreeOutput)
             const parentResolvedPath = path.resolve(parent.path)
 
-            const discovered = new Map<string, string>()
+            const discovered = new Map<string, string | undefined>()
             for (const item of parsed) {
                 if (item.path === parentResolvedPath) continue
                 discovered.set(item.path, item.branchName)
@@ -2105,7 +2104,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
     let changed = false
     const nextWorkspaces: Workspace[] = []
 
-    for (const workspace of workspaces) {
+    for (const workspace of storedWorkspaces()) { // Sessions may have changed while Git was running.
         if (!workspace.parentWorkspaceId) {
             nextWorkspaces.push(workspace)
             continue
@@ -2119,7 +2118,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
         const workspaceResolvedPath = path.resolve(workspace.path)
         const discoveredBranchName = discovered.get(workspaceResolvedPath)
-        if (!discoveredBranchName) {
+        if (!discovered.has(workspaceResolvedPath) && !(workspace.sessions ?? []).length) {
             summary.removed += 1
             changed = true
             continue
@@ -2127,7 +2126,7 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
         discovered.delete(workspaceResolvedPath)
 
-        if (workspace.branchName !== discoveredBranchName) {
+        if (discoveredBranchName && workspace.branchName !== discoveredBranchName) {
             summary.updated += 1
             changed = true
             nextWorkspaces.push({
@@ -2142,9 +2141,10 @@ async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
 
     for (const parent of parentWorkspaces) {
         const discovered = discoveredByParent.get(parent.id)
-        if (!discovered || discovered.size === 0) continue
+        if (!discovered || discovered.size === 0 || !nextWorkspaces.some(w => w.id === parent.id)) continue
 
         for (const [worktreePath, branchName] of discovered.entries()) {
+            if (!branchName) continue // Keep known detached trees, but only import branches.
             const alreadyTracked = nextWorkspaces.some(workspace => path.resolve(workspace.path) === worktreePath)
             if (alreadyTracked) continue
 
@@ -3027,8 +3027,6 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('add-workspace', async (): Promise<IPCResult<Workspace> | null> => {
-        const workspaces = store.get('workspaces') as Workspace[]
-
         const result = await dialog.showOpenDialog({
             properties: ['openDirectory']
         })
@@ -3055,7 +3053,7 @@ app.whenReady().then(async () => {
             createdAt: Date.now()
         }
 
-        store.set('workspaces', [...workspaces, newWorkspace])
+        store.set('workspaces', [...storedWorkspaces(), newWorkspace])
         return { success: true, data: newWorkspace }
     })
 
@@ -3227,7 +3225,10 @@ app.whenReady().then(async () => {
                 baseBranch: branches.current || 'main'  // The branch we branched from
             }
 
-            store.set('workspaces', [...workspaces, newWorktreeWorkspace])
+            if (!storedWorkspaces().some((w) => w.id === parentWorkspaceId)) {
+                return { success: false, error: 'Parent workspace not found', errorType: 'UNKNOWN_ERROR' }
+            }
+            store.set('workspaces', [...storedWorkspaces(), newWorktreeWorkspace])
             return { success: true, data: newWorktreeWorkspace }
         } catch (e: any) {
             console.error('Failed to create worktree:', e)
@@ -3240,6 +3241,7 @@ app.whenReady().then(async () => {
         const workspace = workspaces.find((w: Workspace) => w.id === id)
 
         if (!workspace) return false
+        let kept: { notice: string } | undefined
 
         // Prevent deletion of home workspace
         if (workspace.isHome) {
@@ -3254,17 +3256,27 @@ app.whenReady().then(async () => {
             if (parentWorkspace) {
                 const git = simpleGit(parentWorkspace.path)
 
+                const folderExists = existsSync(workspace.path)
+                const treePath = folderExists ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
+                const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
+                const listed = trees.find((tree) => tree.path.normalize() === treePath.normalize())
+                const branch = listed?.branchName
+                // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
+                const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
+                if (listed ? !!branch && !onSavedBranch : folderExists) kept = { notice: `Only the row was removed: the worktree at ${workspace.path} could not be confirmed as this row's.` }
                 try {
                     // 1. git worktree remove <path>
-                    await git.raw(['worktree', 'remove', workspace.path, '--force'])
-                    console.log(`Removed worktree: ${workspace.path}`)
+                    if (!kept) {
+                        await git.raw(['worktree', 'remove', listed?.path ?? workspace.path, '--force'])
+                        console.log(`Removed worktree: ${workspace.path}`)
+                    }
                 } catch (e) {
                     console.error('Failed to remove worktree:', e)
                     // Continue even if failed (may already be deleted)
                 }
 
-                // 2. Delete local branch (if deleteBranch is true)
-                if (deleteBranch) {
+                // 2. Delete local branch (if deleteBranch is true and this worktree was still on it)
+                if (deleteBranch && onSavedBranch) {
                     try {
                         // -D flag for force delete (including unmerged branches)
                         await git.branch(['-D', workspace.branchName])
@@ -3279,10 +3291,10 @@ app.whenReady().then(async () => {
 
         // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
         // target from the store, and after the filter below it is gone — its tmux session would keep running.
-        for (const session of workspace.sessions ?? []) controlApiService.forgetSession(session.id)
-        store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
+        for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
+        store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
         checklists.forgetWorkspace(id)
-        return true
+        return kept ?? true
     })
 
     ipcMain.handle('remove-session', (_, workspaceId: string, sessionId: string) => {

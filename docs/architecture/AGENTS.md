@@ -381,7 +381,7 @@ User Action (Renderer)
 - `get-workspaces`: 모든 워크스페이스 조회
 - `add-workspace`: 폴더 선택 다이얼로그로 워크스페이스 추가
 - `add-worktree-workspace`: Worktree workspace 생성 (NEW)
-- `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행)
+- `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행 — 그 경로가 줄 이름과 다른 브랜치면 폴더·브랜치를 남기고 `{ notice }` 를 돌려준다)
 - `add-session`: 터미널 세션 추가
 - `remove-session`: 터미널 세션 삭제
 - `toggle-folder-expanded`: 사이드바 폴더 하나 펼침/접힘 전환(저장됨)
