@@ -216,7 +216,7 @@ test.describe('T617 bots', () => {
         expect(first).toEqual({ status: 'opened', sessionId: 's-open-1', promptSent: true })
         expect(second).toEqual({ status: 'typed', sessionId: 's-open-1', promptSent: true })
         expect(h.opened).toEqual([{
-            path: path.join(h.root, 'ops'), command: 'codex', name: 'ops', prompt: 'morning round', bot: 'ops', preamble: true, client: 'autocron', guard: {}
+            path: path.join(h.root, 'ops'), command: 'codex', name: 'ops', prompt: 'morning round', bot: 'ops', preamble: true, client: 'autocron', guard: { requireForeground: 'not-shell' }
         }])
         expect(h.sent).toEqual([{ sessionId: 's-open-1', text: 'and this' }])
 
