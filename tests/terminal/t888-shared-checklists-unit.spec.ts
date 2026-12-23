@@ -133,7 +133,7 @@ test.describe('T888 another Mac\'s checklists', () => {
         expect(mcp.json.result.content[0].text, 'the same words as for a checklist here').toBe('Release: 2/2 checked — all done.')
         const tool = async (name: string, args: Record<string, unknown>): Promise<any> => (await http('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { checklist: 'Release', ...args } } }, { 'X-Client-Name': 'claude' })).json.result.content[0].text
         expect(JSON.parse(await tool('checklist_ask', { item: 1, text: 'Go?' }))).toMatchObject({ title: 'Release', items: [{ status: 'needs_you' }, {}] })
-        expect(JSON.parse(await tool('checklist_answer', { item: 1, text: 'Go' }))).toMatchObject({ checklist: { items: [{ answer: { text: 'Go', client: expect.stringContaining('claude') } }, {}] }, wake: null })
+        expect(JSON.parse(await tool('checklist_answer', { item: 1, text: 'Go' }))).toMatchObject({ checklist: { items: [{ answer: { text: 'Go', client: expect.stringContaining('claude') } }, {}] }, wake: { status: 'failed', note: expect.stringContaining('Nobody to send it to') } })
         expect(now().items[1].doneAt).toBeTruthy()
 
         // the same title here: this Mac's
