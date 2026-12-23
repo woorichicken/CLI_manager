@@ -154,7 +154,7 @@ test.describe('T25 Codex session locator', () => {
             } finally { f.cleanup() }
         })
 
-        test('f309 a half-written last record is skipped; a file whose end tells nothing changes nothing', async () => {
+        test('f309 a half-written last record is skipped', async () => {
             const f = fixture()
             try {
                 const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
@@ -163,10 +163,54 @@ test.describe('T25 Codex session locator', () => {
                 const t = linked(f, [old, now])
                 await t.follow(IDS[0])
                 expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
-                fs.appendFileSync(now, '\n' + 'x'.repeat(400_000))
-                await t.follow(IDS[1])
+            } finally { f.cleanup() }
+        })
+
+        // The shapes Codex 0.178 left at the end of a conversation before /new (r315): each is longer than the first 256 KB read.
+        const LONG = 'x'.repeat(300_000)
+        for (const [ending, tail] of [
+            ['a tool result, then Esc', (at: number) => record(at, { type: 'custom_tool_call_output', output: LONG }) + record(at + 1, { type: 'message', role: 'developer', content: [] })],
+            ['a compaction', (at: number) => record(at, { message: LONG }, 'compacted')],
+            ['a long answer', (at: number) => record(at, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: LONG }] }) + record(at + 1, { type: 'task_complete', last_agent_message: LONG }, 'event_msg')]
+        ] as const) test(`f319 a conversation that ends in ${ending} does not hold the link`, async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                fs.appendFileSync(old, tail(f.started + 6_000))
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                const t = linked(f, [old, now])
                 await t.follow(IDS[0])
-                expect(t.moved).toHaveLength(1)
+                await t.follow(IDS[1])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        test('f319 a tool result that arrives late in the old conversation does not take the link back', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                fs.appendFileSync(old, record(f.started + 90_000, { type: 'function_call_output', output: 'done' }))
+                const t = linked(f, [old, now])
+                await t.follow(IDS[1])
+                expect(t.moved).toEqual([])
+            } finally { f.cleanup() }
+        })
+
+        test('f319 a file with no words within reach counts as the oldest; when none has any, nothing moves', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 90_000)
+                fs.truncateSync(old, 80 * 1024 * 1024)
+                const now = writeRollout(f.home, IDS[1], f.folder, f.started + 20_000)
+                const t = linked(f, [old, now])
+                const timed = async (id: string) => { const from = performance.now(); await t.follow(id); return performance.now() - from }
+                const first = await timed(IDS[0])
+                expect(await timed(IDS[1]), 'a file that did not grow is not read again').toBeLessThan(first / 2)
+                expect(t.moved).toEqual([])
+                written(now, f.started + 21_000)
+                await t.follow(IDS[0])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
             } finally { f.cleanup() }
         })
 

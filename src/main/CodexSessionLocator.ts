@@ -238,19 +238,31 @@ function readMeta(file: string): RolloutMeta | null | undefined {
     } catch { return null } finally { if (fd !== undefined) closeSync(fd) }
 }
 
-/** When someone last spoke in a rollout, by its records (the file's own time moves without a word); null when its last 256 KB do not tell. */
-function lastSpokenAt(file: string): number | null {
+const spoken = new Map<string, { size: number; at: number }>() // a rollout that did not grow is not read again
+
+/**
+ * When a person or the model last spoke in a rollout, by its records (the file's own time moves without a word).
+ * One record can outgrow 256 KB (a tool result, a compaction, a long answer), so it reads further back; 0 when 64 MB hold no word.
+ */
+function lastSpokenAt(file: string): number {
     const fd = openSync(file, 'r')
     try {
-        const tail = Buffer.alloc(Math.min(fstatSync(fd).size, 256 * 1024))
-        readSync(fd, tail, 0, tail.length, fstatSync(fd).size - tail.length)
-        for (const line of tail.toString('utf-8').split('\n').reverse()) {
-            try {
-                const { type, timestamp, payload } = JSON.parse(line)
-                if (type === 'response_item' && payload.role !== 'developer') return Date.parse(timestamp) || null
-            } catch { /* half written, or cut by the tail */ }
+        const { size } = fstatSync(fd)
+        if (spoken.get(file)?.size === size) return spoken.get(file)!.at
+        let at = 0
+        for (let read = 0; !at && read < Math.min(size, 64 * 1024 * 1024);) {
+            const tail = Buffer.alloc(read = Math.min(size, read * 4 || 256 * 1024))
+            readSync(fd, tail, 0, read, size - read)
+            for (const line of tail.toString('utf-8').split('\n').reverse()) {
+                if (at || !line.includes('"message"')) continue
+                try {
+                    const { type, timestamp, payload } = JSON.parse(line)
+                    if (type === 'response_item' && payload.type === 'message' && payload.role !== 'developer') at = Date.parse(timestamp) || 0
+                } catch { /* half written, or cut by the tail */ }
+            }
         }
-        return null
+        spoken.set(file, { size, at })
+        return at
     } finally { closeSync(fd) }
 }
 
@@ -367,8 +379,8 @@ export class CodexSessionLocator {
         const held = new Map(stdout.split(/^p(?=\d+$)/m).map((part) => [parseInt(part, 10), parseHeldCodexRollouts(part)]))
         for (const { link, front } of running) {
             const written = (held.get(front.pid) ?? []).flatMap((file) => { const meta = readMeta(file); return meta ? [{ ...meta, at: lastSpokenAt(file) }] : [] })
-            const last = written.sort((a, b) => b.at! - a.at! || (a.id === link.id ? -1 : 1))[0]
-            if (!last || written.some((meta) => meta.at === null) || last.at! < front.startedAt || last.id === link.id || last.cwd !== canonical(link.cwd) || this.deps.isClaimed(last.id)) continue
+            const last = written.sort((a, b) => b.at - a.at || (a.id === link.id ? -1 : 1))[0]
+            if (!last || last.at < front.startedAt || last.id === link.id || last.cwd !== canonical(link.cwd) || this.deps.isClaimed(last.id)) continue
             if (link.pinnedAt && link.pinnedAt > Math.max(front.startedAt, last.startedAt)) continue
             // The person can link or restart that terminal while ps and lsof run.
             if (!current().some((now) => now.terminalId === link.terminalId && now.id === link.id && now.pinnedAt === link.pinnedAt && now.shellPid === link.shellPid)) continue
