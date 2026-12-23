@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Settings2 } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { remoteBotKey, type RemoteBotHost } from '../../../../shared/remoteBots'
 import { reloadRemoteBots } from '../../hooks/useRemoteBots'
@@ -12,6 +12,8 @@ import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { botItems, botOwnSession, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
 import { sendChatCommand } from '../ChatView/chatContext'
+import { BOTS_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
+import { requestBotsPage } from '../../utils/botsPageRequest'
 import { noteScreenChoice, screenChoiceCount } from '../../utils/screenChoice'
 import { NewBotForm } from '../Bots/NewBotForm'
 import { PreviewMark } from '../PreviewMark'
@@ -277,8 +279,20 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
             />
             <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-4 pt-3 pb-3 flex flex-col">
-                <div className="text-xs font-semibold text-gray-500 mb-2" data-sidebar-bots-heading>
-                    {PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>BOTS</PreviewMark> : 'BOTS'}
+                <div className="flex items-end justify-between mb-2 pr-1">
+                    <div className="text-xs font-semibold text-gray-500" data-sidebar-bots-heading>
+                        {PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>BOTS</PreviewMark> : 'BOTS'}
+                    </div>
+                    <button
+                        type="button"
+                        data-sidebar-bots-settings
+                        title="Bot settings"
+                        aria-label="Bot settings"
+                        onClick={() => requestAppPageTab(BOTS_TAB_ID, 'Bots')}
+                        className="p-[3px] -my-[3px] rounded text-gray-500 hover:text-gray-200 hover:bg-white/10"
+                    >
+                        <Settings2 size={13} aria-hidden="true" />
+                    </button>
                 </div>
                 <div className="space-y-0.5 mb-1">
                     {shown.map((bot) => {
@@ -297,6 +311,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 openItems={openItemCount(items, bot.name)}
                                 itemsOpen={itemsFor?.key === bot.name}
                                 onItems={(anchor, pressedAt) => toggleItems({ key: bot.name, anchor, name: bot.name }, pressedAt)}
+                                onSettings={() => requestBotsPage({ name: bot.name })}
                                 onContextMenu={(event) => {
                                     event.preventDefault()
                                     event.stopPropagation()
@@ -324,6 +339,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 onOpen={() => openRemoteBot(host, bot.name, here)}
                                 itemsOpen={itemsFor?.key === key}
                                 onItems={(anchor, pressedAt) => toggleItems({ key, anchor, name: bot.name, host }, pressedAt)}
+                                onSettings={() => requestBotsPage({ name: bot.name, hostId: host.hostId })}
                                 problem={problem?.name === key ? problem.text : null}
                                 fontSize={fontSize}
                                 onContextMenu={(event) => {

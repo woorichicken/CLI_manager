@@ -2,6 +2,7 @@ import type { AttachResult, ChatOpenMode, ChatTransport, ConversationSnapshot } 
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { requestSettingsTab } from './openSettings'
 import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
+import { isKnownRemoteBot } from '../hooks/useRemoteBots'
 import { chatStars } from './starred'
 
 /**
@@ -122,7 +123,7 @@ export const electronChatTransport: ChatTransport = {
     async listSessionMentions(sessionId, query) {
         const { workspaces, relations } = getSessionCatalog()
         const viewedIds = await window.api.getRecentSessions().catch(() => [] as string[])
-        return sessionMentionsFor({ relations, sessionId, workspaces, viewedIds, query })
+        return sessionMentionsFor({ relations, sessionId, workspaces, viewedIds, query, isRemoteBot: isKnownRemoteBot })
     },
     listPluginMentions: (sessionId, query, trigger) => window.api.pluginMentions(query, sessionId, trigger),
     listPluginTriggers: () => window.api.pluginMentionTriggers(),

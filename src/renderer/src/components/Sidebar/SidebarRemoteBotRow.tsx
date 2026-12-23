@@ -4,7 +4,7 @@ import type { RemoteBotHost, RemoteBotView } from '../../../../shared/remoteBots
 import { remoteBotKey } from '../../../../shared/remoteBots'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { RemoteHostMark } from '../RemoteHostMark'
-import { BotItemsCount, BotState } from './SidebarBotRow'
+import { BotItemsCount, BotSettingsButton, BotState } from './SidebarBotRow'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
 
 interface SidebarRemoteBotRowProps {
@@ -20,6 +20,8 @@ interface SidebarRemoteBotRowProps {
     /** Its items list (that Mac's checklists) is open: the count is drawn pressed. */
     itemsOpen: boolean
     onItems: (anchor: DOMRect, pressedAt: number | null) => void
+    /** The bot's own screen (the menu's «Bot settings…»). */
+    onSettings: () => void
     fontSize: number
     problem?: string | null
     /** Right-click: the bot menu, through that Mac's Control API (SidebarRemoteBotMenu). */
@@ -35,7 +37,7 @@ interface SidebarRemoteBotRowProps {
  * are that Mac's, reached through its Control API (2026-12-22: the row had no menu); its count opens the bot's items
  * list, read from that Mac and answered there.
  */
-export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
+export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, onSettings, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [message, setMessage] = useState<string | null>(null)
     const connection = useRemoteBotConnection(host, sessionId)
@@ -75,11 +77,14 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                 } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
                 <Bot size={16} className={sessionId || elsewhere ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
-                <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
-                <RemoteHostMark host={host.host} label={host.hostName} connection={connection} />
+                <span className="font-medium truncate min-w-0 flex-auto" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
+                <span className="flex min-w-[18px] shrink-0 overflow-hidden rounded group-hover:shrink-[1000] group-focus-within:shrink-[1000]">
+                    <RemoteHostMark host={host.host} label={host.hostName} connection={connection} />
+                </span>
                 {elsewhere
                     ? <span data-sidebar-bot-elsewhere className={`w-2 h-2 rounded-full shrink-0 bg-sky-300/60 ${opening ? 'animate-pulse' : ''}`} title={opening ? 'Opening…' : `Awake on ${host.hostName}`} />
                     : <BotState sessionId={sessionId} opening={opening} />}
+                <BotSettingsButton onPress={onSettings} />
                 <BotItemsCount rowRef={rowRef} needsYou={bot.needsYou} openItems={bot.openItems} pressed={itemsOpen} onPress={onItems} where={`on ${host.hostName}`} />
             </div>
             {waking && (

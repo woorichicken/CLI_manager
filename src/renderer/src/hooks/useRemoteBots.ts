@@ -112,6 +112,11 @@ export function useRemoteBotSessionIds(): ReadonlyMap<string, RemoteBotMark> {
     return useSyncExternalStore(subscribe, () => known.marks)
 }
 
+/** By the last list read — asks no Mac anything. */
+export function isKnownRemoteBot(session: Pick<TerminalSession, 'id' | 'remote'>): boolean {
+    return remoteBotOfSession(known.marks, session) !== undefined
+}
+
 /** The other Mac's bot this session is, for its row's bot mark. */
 export function useRemoteBotOf(session: Pick<TerminalSession, 'id' | 'remote'>): RemoteBotMark | undefined {
     const mark = useSyncExternalStore(subscribe, () => known.marks.get(session.id))

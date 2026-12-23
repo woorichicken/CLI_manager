@@ -435,6 +435,8 @@ button.chat-composer-send { background: #2563eb; }
 .chat-complete-session { font-family: inherit; }
 .chat-complete-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; color: var(--chat-fg); overflow: hidden; text-overflow: ellipsis; }
 .chat-complete-description { flex: 1; color: var(--chat-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chat-complete-bot-icon { color: #7dd3fc; flex-shrink: 0; }
+.chat-complete-bot { padding: 0 5px; border-radius: 4px; background: rgba(56, 189, 248, 0.14); color: #7dd3fc; font-size: 0.8em; white-space: nowrap; }
 .chat-complete-source { color: var(--chat-faint); font-size: 0.85em; white-space: nowrap; }
 
 /* Queued and sent messages */

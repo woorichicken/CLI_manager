@@ -537,6 +537,8 @@ export interface SessionMention {
     workspace: string
     /** absent for a session with no relation to this one */
     relation?: SessionMentionRelation
+    /** the session is a bot's (this Mac's, or another Mac's shown here) */
+    bot?: true
 }
 
 /** The chat's own preferences (Settings › Chat), handed to the view as a prop. */
