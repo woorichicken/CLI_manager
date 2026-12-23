@@ -113,7 +113,9 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
     const primary = 'px-3 py-1.5 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50'
     return (
         <div
-            className="fixed inset-0 z-[400] flex items-center justify-center bg-black/60"
+            // a click on its plain words keeps the keyboard here, and with it Esc: Settings is behind it
+            tabIndex={-1}
+            className="fixed inset-0 z-[400] flex items-center justify-center bg-black/60 outline-none"
             data-testid="add-mac-dialog"
             data-step={step?.step ?? 'address'}
             onKeyDown={(event) => {
