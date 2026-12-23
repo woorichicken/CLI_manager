@@ -51,14 +51,14 @@ function load(): void {
 
 /**
  * The bots last read from the bots folder — without reading it. App orders ⌘[ ] by the sidebar's Bots section with
- * this while the sidebar (which reads) is closed; null until the section has read once.
+ * this; null until the section, or the closed sidebar's rail, has read once.
  */
 export function useKnownBots(): BotView[] | null {
     return useSyncExternalStore(subscribe, () => known.bots)
 }
 
 /**
- * The bots folder, listed while `active` (the sidebar's Bots section on screen) — again every few seconds and when the
+ * The bots folder, listed while `active` (the sidebar's Bots section or the rail's count on screen) — again every few seconds and when the
  * window comes back to the front, since a bot made over the Control API or by hand tells no window. Otherwise nothing
  * is read; the last answer is kept. An answer with the same bots keeps the same array, so nothing renders for it.
  */
