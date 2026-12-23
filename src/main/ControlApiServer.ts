@@ -815,6 +815,13 @@ export class ControlApiServer {
                     throw error
                 }
             })),
+            // another Mac shows a run's session: opened again when Autocron closed it, and no window comes forward here
+            route('POST', '/v1/crons/:cron/open', async ({ params, body }) => {
+                if (typeof body.sessionId !== 'string') throw new ControlApiError(400, 'bad_request', 'sessionId is required.')
+                const sessionId = await crons().openForOtherMac(job(params.cron).id, body.sessionId)
+                if (!sessionId) throw new ControlApiError(409, 'session_closed', 'That run\'s session is closed, and no conversation was kept to open again.')
+                return { sessionId }
+            }),
             route('POST', '/v1/crons/:cron/pause', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron }))),
             route('POST', '/v1/crons/:cron/resume', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron })))
         ]

@@ -46,7 +46,7 @@ export interface BotScreenActions {
     onWake: (prompt: string) => Promise<{ ok: boolean; message: string }>
     onUndo: () => Promise<string>
     onCronAction: (cron: BotCronView, action: BotCronAction) => Promise<string | null>
-    onEditCron?: (cron: BotCronView) => void
+    onEditCron?: (cron: BotCronView) => void | Promise<string | null>
     onNewCron?: (task: 'prompt' | 'tidy') => void
     /** This Mac's bots: its home in Finder and a file of it in the default app. */
     onRevealHome?: () => void
@@ -236,7 +236,7 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
                 onAction={actions.onCronAction}
                 onEdit={actions.onEditCron}
                 onNew={actions.onNewCron}
-                editWhy={bot.host ? `Jobs on ${bot.host.hostName} are made and edited there — here they run now, pause and resume.` : undefined}
+                editWhy={bot.host ? `${bot.host.hostName} can't be asked to change its jobs now — it does not answer, or runs an older CLI Manager.` : undefined}
             />
 
             <section data-bot-section="memory" className="space-y-2">

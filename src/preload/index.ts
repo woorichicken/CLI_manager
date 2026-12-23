@@ -1,3 +1,5 @@
+import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
+import type { SharedKind } from '../shared/sharedWork'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
@@ -105,6 +107,17 @@ const api = {
         ipcRenderer.invoke('list-remote-tmux-sessions', host),
     getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionInfo>> => ipcRenderer.invoke('get-remote-session-states'),
     remoteRetryNow: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('remote-retry-now', sessionId),
+    getSharedWork: <K extends SharedKind>(kind: K): Promise<SharedWorkState<K>> => ipcRenderer.invoke('shared-work-get', kind),
+    onSharedWork: (callback: () => void) => {
+        const handler = () => callback()
+        ipcRenderer.on('shared-work-changed', handler)
+        return () => ipcRenderer.removeListener('shared-work-changed', handler)
+    },
+    getOwnerCron: (macId: string, cronId: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-detail', macId, cronId),
+    actOnOwnerCron: (macId: string, cronId: string, action: OwnerCronAction, rev: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-cron-act', macId, cronId, action, rev),
+    saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string): Promise<OwnerAnswer<CronView>> => ipcRenderer.invoke('shared-cron-save', macId, cronId, input, rev),
+    getOwnerCronChoices: (macId: string): Promise<OwnerAnswer<OwnerCronChoices>> => ipcRenderer.invoke('shared-cron-choices', macId),
+    openOwnerCronRun: (macId: string, cronId: string, sessionId: string): Promise<OwnerAnswer<string>> => ipcRenderer.invoke('shared-cron-open-run', macId, cronId, sessionId),
     getHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-get'),
     retryHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-retry'),
     onHostCatalog: (callback: (state: HostCatalogState) => void): (() => void) => {

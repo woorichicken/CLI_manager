@@ -13,11 +13,11 @@ interface BotCronSectionProps {
     /** Why the jobs could not be read (another Mac's API), else null. */
     problem: string | null
     onAction: (cron: BotCronView, action: BotCronAction) => Promise<string | null>
-    /** This Mac's jobs only: edit opens the Autocron form here. Absent with `editWhy` saying why. */
-    onEdit?: (cron: BotCronView) => void
-    /** «New job that wakes it» (a prompt job) and «New tidy-up job» — this Mac's bots only. */
+    /** Opens the Autocron form; answers why it could not. Absent with `editWhy` saying why. */
+    onEdit?: (cron: BotCronView) => void | Promise<string | null>
+    /** «New job that wakes it» (a prompt job) and «New tidy-up job». */
     onNew?: (task: 'prompt' | 'tidy') => void
-    /** Why Edit and New are off (another Mac's jobs are edited there). */
+    /** Why Edit and New are off (its Mac cannot be asked). */
     editWhy?: string
 }
 
@@ -61,6 +61,10 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
             else delete next[cron.id]
             return next
         })
+    }
+    const edit = async (cron: BotCronView): Promise<void> => {
+        const failed = await onEdit?.(cron)
+        if (failed) setMessages((current) => ({ ...current, [cron.id]: failed }))
     }
     return (
         <section data-bot-section="crons" className="space-y-2">
@@ -110,7 +114,7 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
                                         {cron.enabled ? <><Pause size={11} /> Pause</> : <><Play size={11} /> Resume</>}
                                     </button>
                                     <span title={onEdit ? undefined : editWhy}>
-                                        <button type="button" className={BUTTON} disabled={!onEdit} onClick={() => onEdit?.(cron)} data-bot-cron-edit>
+                                        <button type="button" className={BUTTON} disabled={!onEdit} onClick={() => void edit(cron)} data-bot-cron-edit>
                                             <Pencil size={11} /> Edit
                                         </button>
                                     </span>

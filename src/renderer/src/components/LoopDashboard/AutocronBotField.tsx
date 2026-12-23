@@ -2,18 +2,25 @@ import { useEffect, useState } from 'react'
 import type { BotView } from '../../../../shared/bots'
 
 /** The «Bot» field of an Autocron job that wakes a bot: the bots in the bots folder, or how to make one. */
-export function AutocronBotField({ value, onChange, task, onTask, label, field }: {
+export function AutocronBotField({ value, onChange, task, onTask, label, field, elsewhere }: {
     value: string
     onChange: (name: string) => void
     task: 'prompt' | 'tidy'
     onTask: (task: 'prompt' | 'tidy') => void
     label: string
     field: string
+    /** Another Mac's bots by name (null while they are read): the job is made there. */
+    elsewhere?: string[] | null
 }) {
-    const [bots, setBots] = useState<BotView[] | null>(null)
+    const [own, setBots] = useState<BotView[] | null>(null)
+    const bots: Array<Pick<BotView, 'name'> & { sessionId?: string | null }> | null = elsewhere === undefined ? own : elsewhere?.map((name) => ({ name })) ?? null
     const [root, setRoot] = useState('')
 
     useEffect(() => {
+        if (elsewhere !== undefined) {
+            if (elsewhere?.length && !elsewhere.includes(value)) onChange(elsewhere[0])
+            return undefined
+        }
         let alive = true
         void window.api.listBots().then((result) => {
             if (!alive) return
@@ -25,7 +32,7 @@ export function AutocronBotField({ value, onChange, task, onTask, label, field }
             alive = false
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
+    }, [elsewhere])
 
     return (
         <div>

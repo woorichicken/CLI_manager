@@ -1,0 +1,122 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import path from 'path'
+import { OwnerCalls } from '../../src/main/OwnerCalls'
+import { RemoteControlApi } from '../../src/main/RemoteControlApi'
+import { readOwnerCron, SharedCrons } from '../../src/main/SharedCrons'
+import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+import { owner, type Owner } from './fixtures/owner-mac'
+
+/**
+ * T886 — decision 0034 slice 3: another Mac's Autocron job read, changed, made and its run opened from here. The owner is
+ * a real API over a real job store, reached through the fake ssh; nothing of a job is kept on this side.
+ */
+
+test.describe('T886 another Mac\'s jobs', () => {
+    let box: Sandbox
+    let mini: Owner
+    let shared: SharedCrons
+    let shown: string[]
+    let live: Set<string>
+    let resumed: number
+    let reachable: boolean
+
+    test.beforeEach(async () => {
+        box = sandbox({ tmux: false, apiForward: true })
+        shown = []
+        live = new Set(['opened-1'])
+        resumed = 0
+        reachable = true
+        mini = await owner(box, {}, {
+            background: {
+                hiddenSessionIds: () => [], state: (id: string) => (live.has(id) ? { kind: 'idle', since: 1 } : { kind: 'gone' }), reveal: () => undefined, close: () => null, askPerson: () => undefined,
+                resume: async (_conversation: unknown, quiet: boolean) => {
+                    expect(quiet, 'no window comes forward on the owner').toBe(true)
+                    resumed += 1
+                    live.add('resumed-1')
+                    return 'resumed-1'
+                }
+            }
+        })
+        const api = new RemoteControlApi({ sshBinary: path.join(box.bin, 'ssh'), controlDir: path.join(box.root, 'control'), thisMac: 'Book', timeoutMs: 8_000 })
+        const calls = new OwnerCalls({
+            hostOf: () => ({ host: { target: 'mini', hostId: 'h-mini', name: 'Mini' }, reachable, older: false }), nameOf: () => 'Mini', apiOn: () => true, readAgain: async () => true,
+            call: (host, request) => api.forward(host.target, host.name, { ...request, contentType: 'application/json', client: 'shared' })
+        })
+        shared = new SharedCrons({
+            ask: (mac, request) => calls.ask(mac, request), read: (mac, route) => calls.read(mac, route), nameOf: () => 'Mini',
+            show: async (_mac, id) => {
+                shown.push(id)
+                return live.has(id)
+            }
+        })
+    })
+    test.afterEach(async () => {
+        await mini.stop()
+        fs.rmSync(box.root, { recursive: true, force: true })
+    })
+
+    const made = async (): Promise<string> => {
+        const answer = await shared.save('m', null, { name: 'Morning', schedule: '0 8 * * *', agent: 'claude', cwd: box.home, prompt: 'go\nthen stop' }, undefined)
+        if (!answer.ok) throw new Error(answer.message)
+        return answer.value.id
+    }
+
+    test('made there, read whole, changed there; a view that is no longer true is refused', async () => {
+        const id = await made()
+        expect(mini.crons.list().map((job) => [job.id, job.name, job.createdBy])).toEqual([[id, 'Morning', 'shared@Book']])
+        const read = await shared.detail('m', id)
+        if (!read.ok) throw new Error(read.message)
+        expect(read.value).toMatchObject({ cron: { prompt: 'go\nthen stop', cwd: box.home, enabled: true }, runs: [] })
+
+        expect(await shared.save('m', id, { ...read.value.cron, name: 'Evening', schedule: '0 20 * * *' }, read.value.rev)).toMatchObject({ ok: true, value: { name: 'Evening' } })
+        expect(mini.crons.list()[0]).toMatchObject({ name: 'Evening', schedule: '0 20 * * *', prompt: 'go\nthen stop' })
+        for (const action of ['run', 'pause', 'remove']) {
+            expect(await shared.act('m', id, action, read.value.rev), action).toMatchObject({ ok: false, message: expect.stringContaining('changed on Mini meanwhile') })
+        }
+        expect(mini.runs).toEqual([])
+        const now = await shared.detail('m', id)
+        if (!now.ok) throw new Error(now.message)
+        expect(await shared.act('m', id, 'pause', now.value.rev)).toEqual({ ok: true, value: null })
+        expect(mini.crons.list()[0].enabled).toBe(false)
+        expect(await shared.save('m', id, { schedule: 'never' }, undefined)).toMatchObject({ ok: false, message: expect.stringMatching(/^Mini: schedule/) })
+        expect(await shared.act('m', id, 'remove', undefined)).toEqual({ ok: true, value: null })
+        expect(mini.crons.list()).toEqual([])
+    })
+
+    test('run there once; its session is shown here, and one closed when done is opened again there, once', async () => {
+        const id = await made()
+        expect(await shared.act('m', id, 'run', undefined)).toEqual({ ok: true, value: null })
+        expect(mini.runs).toEqual(['Morning'])
+        const read = await shared.detail('m', id)
+        if (!read.ok) throw new Error(read.message)
+        expect(read.value.runs).toMatchObject([{ status: 'started', trigger: 'manual', sessionId: 'opened-1' }])
+        expect(await shared.openRun('m', id, 'opened-1')).toEqual({ ok: true, value: 'opened-1' })
+        expect(await shared.openRun('m', id, 'someone-elses')).toMatchObject({ ok: false })
+
+        live.delete('opened-1')
+        expect(await shared.openRun('m', id, 'opened-1')).toMatchObject({ ok: false, message: expect.stringContaining('no conversation was kept') })
+        mini.crons.updateRun(read.value.runs[0].id, { closedAt: 5, conversation: { agent: 'claude', id: '00000000-0000-4000-8000-000000000001', cwd: box.home, name: 'Morning' } })
+        expect(await Promise.all([shared.openRun('m', id, 'opened-1'), shared.openRun('m', id, 'opened-1')])).toEqual([{ ok: true, value: 'resumed-1' }, { ok: true, value: 'resumed-1' }])
+        expect(resumed).toBe(1)
+        expect(shown).toEqual(['opened-1', 'resumed-1', 'resumed-1'])
+    })
+
+    test('off: nothing is sent; ids and actions are checked before a path is made of them', async () => {
+        const id = await made()
+        reachable = false
+        expect(await shared.act('m', id, 'pause', undefined)).toMatchObject({ ok: false, message: expect.stringMatching(/nothing was changed/) })
+        expect(await shared.detail('m', id)).toMatchObject({ ok: false, message: 'Mini can\'t be reached.' })
+        reachable = true
+        for (const [mac, cron, action] of [['m', '../bots', 'run'], ['m', id, 'constructor'], ['m', id, 'open'], [5, id, 'run'], ['m', null, 'run']]) {
+            expect(await shared.act(mac, cron, action, undefined)).toEqual({ ok: false, message: 'Not a job.' })
+        }
+        expect(mini.crons.list()[0].enabled).toBe(true)
+    })
+
+    test('an answer that is not a job is not shown as one', () => {
+        const good = { id: 'a', name: 'n', schedule: '* * * * *', enabled: true, mode: 'new', prompt: 'p', missed: { policy: 'once', withinMinutes: 5 } }
+        expect(readOwnerCron(good)).toMatchObject({ id: 'a', lastRun: null, nextRunAt: null, createdBy: '' })
+        for (const bad of [null, 'x', {}, { ...good, id: '../a' }, { ...good, mode: 'shell' }, { ...good, missed: null }, { ...good, enabled: 'yes' }]) expect(readOwnerCron(bad), JSON.stringify(bad)).toBeNull()
+    })
+})

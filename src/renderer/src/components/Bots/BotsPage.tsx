@@ -10,6 +10,9 @@ import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
 import { RemoteHostMark } from '../RemoteHostMark'
+import type { CronView } from '../../../../shared/autocron'
+import type { OwnerMac } from '../../../../shared/sharedCrons'
+import { useSharedCrons } from '../../hooks/useSharedCrons'
 import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
 import { BotDetail, type BotScreenActions } from './BotDetail'
 import type { BotCronAction } from './BotCronSection'
@@ -84,11 +87,12 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const { bots, root, reload } = useBots(active)
     const hosts = useRemoteBots(active)
     const allCrons = useLocalCrons(active)
+    const { macs: otherMacs } = useSharedCrons(active)
     // a row's request that opened the tab is taken as the page is first drawn — before «the first bot» is picked
     const [first] = useState(() => takeBotsPageRequest())
     const [target, setTarget] = useState<BotsPageTarget | null>(first?.target ?? null)
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
-    const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults } | null>(null)
+    const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults; there?: { mac: OwnerMac; cron?: CronView; rev?: string } } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
     const { bot, refresh } = useBotScreen(target, active, bots, hosts, reload)
 
@@ -132,6 +136,10 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const actions = useMemo<BotScreenActions | null>(() => {
         if (!target) return null
         const remote = target.hostId
+        const newCronFor = (task: 'prompt' | 'tidy'): CronFormDefaults => task === 'tidy'
+            ? { name: `Tidy ${target.name}'s memory`, mode: 'bot', bot: target.name, task: 'tidy' }
+            : { name: `Wake ${target.name}`, mode: 'bot', bot: target.name, task: 'prompt', prompt: wakeJobPrompt(target.name) }
+        const mac = remote ? otherMacs.find((entry) => entry.hostId === remote && entry.reachable) : undefined
         const cronAction = async (cron: BotCronView, action: BotCronAction): Promise<string | null> => {
             if (remote) {
                 const result = await window.api.remoteBotCron(remote, cron.id, action)
@@ -168,14 +176,20 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             onCronAction: cronAction,
             ...(remote ? {} : {
                 onEditCron: (cron: BotCronView) => setEditing({ cronId: cron.id }),
-                onNewCron: (task: 'prompt' | 'tidy') => setEditing({
-                    defaults: task === 'tidy'
-                        ? { name: `Tidy ${target.name}'s memory`, mode: 'bot', bot: target.name, task: 'tidy' }
-                        : { name: `Wake ${target.name}`, mode: 'bot', bot: target.name, task: 'prompt', prompt: wakeJobPrompt(target.name) }
-                }),
+                onNewCron: (task: 'prompt' | 'tidy') => setEditing({ defaults: newCronFor(task) }),
                 onRevealHome: () => { if (bot?.details?.home) void window.api.revealInFinder(bot.details.home) },
                 onOpenFile: (file: string) => { if (bot?.details?.home) void window.api.openChatPath(`${bot.details.home}/${file}`) }
             }),
+            ...(mac ? {
+                // the job is read whole from its Mac first: what is shown here is cut
+                onEditCron: async (cron: BotCronView) => {
+                    const answer = await window.api.getOwnerCron(mac.id, cron.id)
+                    if (!answer.ok) return answer.message
+                    setEditing({ cronId: cron.id, there: { mac, cron: answer.value.cron, rev: answer.value.rev } })
+                    return null
+                },
+                onNewCron: (task: 'prompt' | 'tidy') => setEditing({ defaults: newCronFor(task), there: { mac } })
+            } : {}),
             onSaveText: (file, text, revision) => remote
                 ? window.api.saveRemoteBotText(remote, target.name, file, text, revision)
                 : window.api.saveBotText(target.name, file, text, revision),
@@ -184,7 +198,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 : window.api.saveBotCommand(target.name, command, revision),
             onRefresh: refresh
         }
-    }, [target, refresh, talkTo, bot?.details?.home])
+    }, [target, refresh, talkTo, bot?.details?.home, otherMacs])
 
     const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
     const selectedKey = target ? botsPageKey(target) : null
@@ -235,17 +249,23 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 </div>
             </div>
             <div className="flex-1 min-w-0 flex flex-col">
-                {editing && target && !target.hostId ? (
+                {editing && target && (!target.hostId || editing.there) ? (
                     <CronForm
                         key={editing.cronId ?? 'new'}
-                        initial={editingCron}
+                        initial={editing.there ? editing.there.cron : editingCron}
+                        owner={editing.there}
                         defaults={editing.defaults}
                         loopProjects={[]}
                         onCancel={() => setEditing(null)}
                         onSaved={(cron, runNow) => {
                             setEditing(null)
-                            reloadLocalCrons()
-                            if (runNow) void window.api.runCron(cron.id).then(reloadLocalCrons)
+                            if (editing.there) {
+                                const ran = runNow ? window.api.actOnOwnerCron(editing.there.mac.id, cron.id, 'run', '') : Promise.resolve()
+                                void ran.then(() => refresh())
+                            } else {
+                                reloadLocalCrons()
+                                if (runNow) void window.api.runCron(cron.id).then(reloadLocalCrons)
+                            }
                             setSection({ name: 'crons', at: Date.now() })
                         }}
                     />

@@ -20,6 +20,7 @@ import {
     type HostReachView
 } from '../shared/hostCatalog'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
+import type { OwnerMac } from '../shared/sharedCrons'
 import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
 import { readHeldUpTo, readSharedBatch, readSharedItemsData, SharedItemStore, type HeldUpTo, type SharedBatch, type SharedItemsData } from './sharedItemStore'
@@ -90,6 +91,8 @@ export interface HostCatalogDeps {
     macName(): string
     dismissed(target: string): string[]
     onChange(state: HostCatalogState): void
+    /** A job, checklist, loop or request of some Mac changed here. */
+    onItemsChange?(): void
     pollMs?: number
     now?: () => number
     newMacId?: () => string
@@ -384,12 +387,27 @@ export class HostCatalog {
         return holds
     }
 
+    private noteItems(): void {
+        this.itemsDirty = this.dirty = true
+        this.deps.onItemsChange?.()
+    }
+
+    /** The other Macs whose items may be here, and how each stands: a listed one, or one known through another. */
+    otherMacs(): OwnerMac[] {
+        const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
+        return this.store.macIds().filter((id) => id !== this.store.me.id).map((id) => {
+            const direct = this.hostOf(id)
+            const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
+            return { id, name: this.store.mac(id)?.name ?? '', direct: !!direct, ...(direct ? { hostId: direct.host.hostId } : {}), reachable: !!view && !view.unreachable, asOf: view?.asOf ?? null }
+        })
+    }
+
     /** Kept on disk before anyone is told: a kill in between would leave the others a copy this Mac knows nothing of. */
     private refreshOwnItems(now: number): void {
         try {
             const items = this.deps.ownItems?.()
             if (!items || !this.shared.setOwn(items, now)) return
-            this.itemsDirty = this.dirty = true
+            this.noteItems()
             this.saveItems()
         } catch (error) {
             console.warn('[host-catalog] could not list or keep this Mac\'s jobs and checklists:', error)
@@ -397,12 +415,12 @@ export class HostCatalog {
     }
 
     private takeItems(part: SharedPart, from: string, readItself: boolean): void {
-        if (readItself && !part.kinds.length && this.shared.forget(from)) this.itemsDirty = this.dirty = true
-        if (this.shared.take(part, new Set(this.store.macIds()))) this.itemsDirty = this.dirty = true
+        if (readItself && !part.kinds.length && this.shared.forget(from)) this.noteItems()
+        if (this.shared.take(part, new Set(this.store.macIds()))) this.noteItems()
     }
 
     private dropUnknownOwners(): void {
-        if (this.shared.retain(new Set(this.store.macIds()))) this.itemsDirty = this.dirty = true
+        if (this.shared.retain(new Set(this.store.macIds()))) this.noteItems()
     }
 
     private refreshOwn(now: number, force = false): void {
