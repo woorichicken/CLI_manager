@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { simpleGit } from 'simple-git'
 import ts from 'typescript'
 import type { Workspace } from '../../src/shared/types'
 
@@ -22,7 +25,7 @@ collectHandlers(source)
 const script = ts.transpileModule([body, ...handlers].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
 const parent: Workspace = { id: 'repo', path: '/repo', name: 'repo', createdAt: 1, sessions: [] }
-const child: Workspace = { ...parent, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', branchName: 'topic', sessions: [] }
+const child: Workspace = { ...parent, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', name: 'topic', branchName: 'topic', sessions: [] }
 const session = { id: 'task', name: 'task', cwd: child.path, type: 'regular' as const }
 
 function fixture(initial: Workspace[], scan: () => Promise<string> = async () => '') {
@@ -207,14 +210,12 @@ test('the branch is deleted only while Git has its worktree on it', async () => 
     expect(gone.deletedBranches).toEqual([])
 })
 
-for (const [now, line] of [['detached', 'detached'], ['on another branch', 'branch refs/heads/unrelated']]) {
-    test(`a worktree now ${now} is removed without deleting the branch saved for it`, async () => {
-        const { state, call, deletedBranches } = editFixture([parent, child], () => undefined, false, `worktree /tree\nHEAD abc\n${line}\n\n`)
-        expect(await call('remove-workspace', child.id)).toBe(true)
-        expect(state.workspaces).toEqual([parent])
-        expect(deletedBranches).toEqual([])
-    })
-}
+test('a worktree now detached is removed without deleting the branch saved for it', async () => {
+    const { state, call, deletedBranches } = editFixture([parent, child], () => undefined, false, 'worktree /tree\nHEAD abc\ndetached\n\n')
+    expect(await call('remove-workspace', child.id)).toBe(true)
+    expect(state.workspaces).toEqual([parent])
+    expect(deletedBranches).toEqual([])
+})
 
 test('a worktree reached through a symlink still takes its branch with it', async () => {
     const { call, deletedBranches } = editFixture([parent, { ...child, path: '/link/tree' }], () => undefined)
@@ -225,7 +226,7 @@ test('a worktree reached through a symlink still takes its branch with it', asyn
 // macOS can hand over Korean names decomposed (NFD); Git lists them composed (NFC).
 for (const [what, saved, listed] of [
     ['folder', { path: '/한글/tree'.normalize('NFD') }, 'worktree /한글/tree\nbranch refs/heads/topic\n\n'],
-    ['branch', { branchName: '기능'.normalize('NFD') }, 'worktree /tree\nbranch refs/heads/기능\n\n']
+    ['branch', { name: '기능'.normalize('NFD'), branchName: '기능'.normalize('NFD') }, 'worktree /tree\nbranch refs/heads/기능\n\n']
 ] as const) {
     test(`a worktree whose ${what} name was saved decomposed still takes its branch with it`, async () => {
         const row = { ...child, ...saved }
@@ -235,3 +236,90 @@ for (const [what, saved, listed] of [
         expect(deletedBranches).toEqual([row.branchName])
     })
 }
+
+/** A real repository with `topic` checked out at the saved row's path, and the handlers on real Git. */
+async function realTree(root: string, change: (at: { git: (cwd: string, ...args: string[]) => string; repo: string; tree: string }) => void, folder = 'work', sessions: Workspace['sessions'] = []) {
+    const repo = path.join(root, folder, 'repo')
+    const tree = path.join(root, folder, 'tree')
+    mkdirSync(repo, { recursive: true })
+    const git = (cwd: string, ...args: string[]): string =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'first')
+    git(repo, 'worktree', 'add', '-q', '-b', 'topic', tree)
+    change({ git, repo, tree })
+    const state: { workspaces: Workspace[]; settings: object } = {
+        workspaces: [{ ...parent, path: repo }, { ...child, path: tree, sessions }], settings: {}
+    }
+    const calls: Record<string, (event: unknown, ...args: unknown[]) => Promise<unknown>> = {}
+    const forgotten: string[] = []
+    const { sync } = runInNewContext(script + '\n;({ sync: syncWorktreeWorkspaces })', {
+        store: {
+            get: (key: 'workspaces') => structuredClone(state[key]),
+            set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
+        },
+        simpleGit, existsSync, realpathSync, mkdirSync, path, uuidv4: () => 'imported',
+        ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
+        controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
+        checklists: { forgetWorkspace: () => undefined },
+        console: { log: () => undefined, error: () => undefined }
+    })
+    return {
+        state, tree, forgotten, sync: sync as () => Promise<unknown>,
+        remove: () => calls['remove-workspace']({}, child.id),
+        branches: () => git(repo, 'branch', '--format=%(refname:short)').split('\n').sort()
+    }
+}
+
+test.describe('deleting a worktree row, on real Git', () => {
+    let root: string
+    test.beforeEach(() => { root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 't755-tree-'))) })
+    test.afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+    const replaced: Parameters<typeof realTree>[1] = ({ git, repo, tree }) => {
+        git(repo, 'worktree', 'remove', tree)
+        git(repo, 'worktree', 'add', '-q', '-b', 'unrelated', tree)
+        writeFileSync(path.join(tree, 'draft.txt'), 'not committed')
+    }
+    for (const [what, synced, change] of [
+        ['made again at the same path on another branch', false, replaced],
+        ['made again at the same path on another branch, after a sync', true, replaced],
+        ['switched to another branch', false, ({ git, tree }) => {
+            git(tree, 'switch', '-q', '-c', 'unrelated')
+            writeFileSync(path.join(tree, 'draft.txt'), 'not committed')
+        }]
+    ] as [string, boolean, Parameters<typeof realTree>[1]][]) {
+        test(`a worktree ${what} is kept with its uncommitted file: only the row goes`, async () => {
+            const at = await realTree(root, change, 'work', [session])
+            if (synced) await at.sync()
+            const result = await at.remove()
+            expect(existsSync(at.tree) && readFileSync(path.join(at.tree, 'draft.txt'), 'utf8')).toBe('not committed')
+            expect(at.branches()).toEqual(['main', 'topic', 'unrelated'])
+            expect(at.state.workspaces.map((row) => row.id)).toEqual([parent.id])
+            expect(at.forgotten).toEqual([session.id])
+            expect(result).toEqual({ notice: `Kept the worktree at ${at.tree}: it is on unrelated, not topic. Only the row was removed.` })
+
+            // the next sync lists it under its own branch, and that row deletes it
+            await at.sync()
+            expect(at.state.workspaces[1]).toMatchObject({ name: 'unrelated', branchName: 'unrelated', path: at.tree })
+        })
+    }
+
+    for (const [what, change, folder, left] of [
+        ['on its own branch', () => undefined, 'work', ['main']],
+        ['under a Korean folder saved decomposed', () => undefined, '한글'.normalize('NFD'), ['main']],
+        ['on no branch', ({ git, tree }) => { git(tree, 'switch', '-q', '--detach') }, 'work', ['main', 'topic']],
+        ['whose folder is gone', ({ tree }) => { renameSync(tree, tree + '-moved') }, 'work', ['main']],
+        ['Git no longer lists', ({ git, repo, tree }) => { git(repo, 'worktree', 'remove', tree) }, 'work', ['main', 'topic']]
+    ] as [string, Parameters<typeof realTree>[1], string, string[]][]) {
+        test(`a worktree ${what} is deleted as before`, async () => {
+            const remote = { ...session, remote: { host: 'mini', tmux: 'clim-task' } } as unknown as Workspace['sessions'][number]
+            const at = await realTree(root, change, folder, [remote])
+            expect(await at.remove()).toBe(true)
+            expect(existsSync(at.tree)).toBe(false)
+            expect(at.branches()).toEqual(left)
+            expect(at.state.workspaces.map((row) => row.id)).toEqual([parent.id])
+            expect(at.forgotten).toEqual([session.id])
+        })
+    }
+})

@@ -3210,6 +3210,7 @@ app.whenReady().then(async () => {
         const workspace = workspaces.find((w: Workspace) => w.id === id)
 
         if (!workspace) return false
+        let kept: { notice: string } | undefined
 
         // Prevent deletion of home workspace
         if (workspace.isHome) {
@@ -3226,11 +3227,16 @@ app.whenReady().then(async () => {
 
                 const treePath = existsSync(workspace.path) ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
                 const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
-                const onSavedBranch = trees.some((tree) => tree.path.normalize() === treePath.normalize() && tree.branchName?.normalize() === workspace.branchName?.normalize())
+                const branch = trees.find((tree) => tree.path.normalize() === treePath.normalize())?.branchName
+                // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
+                const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
+                if (branch && !onSavedBranch) kept = { notice: `Kept the worktree at ${workspace.path}: it is on ${branch}, not ${workspace.name}. Only the row was removed.` }
                 try {
                     // 1. git worktree remove <path>
-                    await git.raw(['worktree', 'remove', workspace.path, '--force'])
-                    console.log(`Removed worktree: ${workspace.path}`)
+                    if (!kept) {
+                        await git.raw(['worktree', 'remove', workspace.path, '--force'])
+                        console.log(`Removed worktree: ${workspace.path}`)
+                    }
                 } catch (e) {
                     console.error('Failed to remove worktree:', e)
                     // Continue even if failed (may already be deleted)
@@ -3255,7 +3261,7 @@ app.whenReady().then(async () => {
         for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
         store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
         checklists.forgetWorkspace(id)
-        return true
+        return kept ?? true
     })
 
     ipcMain.handle('remove-session', (_, workspaceId: string, sessionId: string) => {
