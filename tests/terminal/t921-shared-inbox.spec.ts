@@ -5,19 +5,19 @@ import { withTwoMacs } from './fixtures/two-macs'
 import { resizeMainWindow } from './helpers'
 
 /**
- * T901 — decision 0034 slice 6 in two real apps: what a session of the Mini asks for is in the MacBook's bell, marked with
+ * T921 — decision 0034 slice 6 in two real apps: what a session of the Mini asks for is in the MacBook's bell, marked with
  * its Mac; it is opened, answered and read from there, and a Mini that is off hears of it when it is back.
- * T901_SHOTS · T901_LABEL save captures; T901_BEFORE=1 only those.
+ * T921_SHOTS · T921_LABEL save captures; T921_BEFORE=1 only those.
  */
 
 async function shot(page: Page, name: string): Promise<void> {
-    if (!process.env.T901_SHOTS) return
-    fs.mkdirSync(process.env.T901_SHOTS, { recursive: true })
+    if (!process.env.T921_SHOTS) return
+    fs.mkdirSync(process.env.T921_SHOTS, { recursive: true })
     await page.waitForTimeout(400)
-    await page.screenshot({ path: path.join(process.env.T901_SHOTS, `${name}-${process.env.T901_LABEL ?? 'run'}.png`) })
+    await page.screenshot({ path: path.join(process.env.T921_SHOTS, `${name}-${process.env.T921_LABEL ?? 'run'}.png`) })
 }
 
-test('T901 the Mini\'s requests in the MacBook\'s bell', async () => {
+test('T921 the Mini\'s requests in the MacBook\'s bell', async () => {
     test.setTimeout(240_000)
     await withTwoMacs(undefined, async ({ mac, mini, miniCall, macCall, miniSession, macSession, root }) => {
         const { page } = mac
@@ -27,7 +27,7 @@ test('T901 the Mini\'s requests in the MacBook\'s bell', async () => {
         await macCall('POST', '/v1/inbox', { sessionId: macSession, kind: 'review', text: 'Look at the draft' })
         const bell = page.getByTestId('inbox-button').first()
         const popover = page.getByTestId('inbox-popover')
-        if (process.env.T901_BEFORE === '1') {
+        if (process.env.T921_BEFORE === '1') {
             await page.waitForTimeout(5000)
             await bell.click()
             return shot(page, '1-bell')
