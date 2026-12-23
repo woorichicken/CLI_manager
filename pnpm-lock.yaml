@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   node-pty@1.0.0:
-    hash: e4c4b76d64da7ca7e82eb7fe8c05bc992635b7f8bbde60cc409f489e1d6cd8e7
+    hash: 872b302805957d934e6b571a85c49170eddcabee165a10ea375dc5524435139c
     path: patches/node-pty@1.0.0.patch
 
 importers:
@@ -57,7 +57,7 @@ importers:
         version: 0.554.0(react@19.2.0)
       node-pty:
         specifier: ^1.0.0
-        version: 1.0.0(patch_hash=e4c4b76d64da7ca7e82eb7fe8c05bc992635b7f8bbde60cc409f489e1d6cd8e7)
+        version: 1.0.0(patch_hash=872b302805957d934e6b571a85c49170eddcabee165a10ea375dc5524435139c)
       react-syntax-highlighter:
         specifier: ^16.1.0
         version: 16.1.0(react@19.2.0)
@@ -4677,7 +4677,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  node-pty@1.0.0(patch_hash=e4c4b76d64da7ca7e82eb7fe8c05bc992635b7f8bbde60cc409f489e1d6cd8e7):
+  node-pty@1.0.0(patch_hash=872b302805957d934e6b571a85c49170eddcabee165a10ea375dc5524435139c):
     dependencies:
       nan: 2.23.1
 
