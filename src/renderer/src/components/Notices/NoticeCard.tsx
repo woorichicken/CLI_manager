@@ -18,11 +18,12 @@ interface NoticeCardProps {
     notice: NoticeView
     onShowSession: (sessionId: string) => void
     onRelease: (sessionIds: string[], text: string) => Promise<string | null>
+    onStopHere: () => Promise<string | null>
     onRemove: () => Promise<string | null>
 }
 
 /** One notice: what it says, how long, and every target session's state — and its Release and Delete. */
-export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: NoticeCardProps): React.ReactElement {
+export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRemove }: NoticeCardProps): React.ReactElement {
     const [releasing, setReleasing] = useState(false)
     const [releaseTo, setReleaseTo] = useState<Set<string>>(new Set())
     const [releaseText, setReleaseText] = useState('')
@@ -105,7 +106,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
             {active && releasing && (
                 <div data-notice-release className="mx-3 mt-2 rounded border border-white/10 bg-black/20 p-2 space-y-2">
                     <p className="text-xs text-gray-300">
-                        Releasing ends it now. Pick the sessions that should be told — none is fine; then nothing is typed anywhere.
+                        Releasing ends it now{notice.from ? ` on every Mac — ${notice.from}, where it was made, is asked to` : ''}. Pick the sessions that should be told — none is fine; then nothing is typed anywhere.
                     </p>
                     <div className="max-h-40 overflow-y-auto">
                         {targets.length === 0 && <p className="text-xs text-gray-500">No agent session to tell.</p>}
@@ -125,6 +126,17 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                         className="w-full rounded bg-black/30 border border-white/10 px-2 py-1 text-xs text-gray-100 placeholder:text-gray-500 outline-none focus:border-blue-400/60"
                     />
                     <div className="flex justify-end gap-2">
+                        {notice.from && (
+                            <button
+                                type="button"
+                                data-notice-stop-here
+                                onClick={() => void onStopHere().then(setError)}
+                                title={`No session of this Mac gets it any more. The other Macs keep it — for when ${notice.from} can't be reached.`}
+                                className="mr-auto h-7 px-3 rounded text-xs border border-white/10 text-gray-300 hover:bg-white/10"
+                            >
+                                Stop on this Mac only
+                            </button>
+                        )}
                         <button type="button" onClick={() => setReleasing(false)} className="h-7 px-3 rounded text-xs text-gray-300 hover:bg-white/10">Cancel</button>
                         <button type="button" data-notice-release-confirm onClick={() => void release()} className="h-7 px-3 rounded text-xs bg-blue-500/80 text-white hover:bg-blue-500">
                             {releaseTo.size > 0 ? `Release and tell ${releaseTo.size}` : 'Release'}

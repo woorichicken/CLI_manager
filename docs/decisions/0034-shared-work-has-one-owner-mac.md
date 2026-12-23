@@ -71,6 +71,8 @@ checklist a lead made on one Mac is not in another's header.
    - A Mac that is off gets the notice when it answers, while the notice lasts. Editing, releasing and removing go the
      same way.
    - Session folders differ between Macs, so a notice for a folder is for this Mac only.
+   - A copy whose own Mac cannot be asked can be ended on this Mac alone; a newer version of it does not start it again
+     here.
 
 ## Slices
 

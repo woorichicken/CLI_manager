@@ -2782,7 +2782,12 @@ export class ControlApiService {
      * (decision 0034) — that Mac brings it back to this one.
      */
     async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}): Promise<{ notice: ApiNotice } | { removed: true }> {
-        const { origin } = this.noticeStore().get(this.requireNotice(id))!
+        id = this.requireNotice(id)
+        const { origin } = this.noticeStore().get(id)!
+        if (origin && change === 'release' && body.here === true) {
+            this.noticeStore().stopHere(id)
+            return { notice: this.describeNotice(id)! }
+        }
         if (!origin) return change === 'update' ? this.updateNotice(id, body) : change === 'release' ? this.releaseNotice(id, body) : this.removeNotice(id)
         if (!this.deps.askOwner) throw new ControlApiError(409, 'made_elsewhere', `This notice was made on ${origin.name}; change it there.`)
         const path = `/v1/notices/${encodeURIComponent(id)}`

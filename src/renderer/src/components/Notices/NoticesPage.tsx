@@ -96,6 +96,10 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
                 const result = await window.api.releaseNotice(notice.id, ids, text.trim() || undefined)
                 return result.ok ? null : result.message
             }}
+            onStopHere={async () => {
+                const result = await window.api.stopNoticeHere(notice.id)
+                return result.ok ? null : result.message
+            }}
             onRemove={async () => {
                 const result = await window.api.removeNotice(notice.id)
                 return result.ok ? null : result.message

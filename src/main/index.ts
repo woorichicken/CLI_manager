@@ -1226,8 +1226,8 @@ const ownerCalls = new OwnerCalls({
 noticeShare = new NoticeShare({
     store: notices,
     me: () => hostCatalog.me,
-    // the host's token is read only while this Mac's own API is on (decision 0005)
-    macs: () => (controlApiServer.state().running ? hostCatalog.listedMacs() : []),
+    macs: () => hostCatalog.listedMacs(),
+    apiOn: () => controlApiServer.state().running,
     call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
     tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
@@ -5197,6 +5197,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) => changeNotice(String(id), 'update', noticeBody(draft)))
     ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
         changeNotice(String(id), 'release', { sessions, text }))
+    ipcMain.handle('stop-notice-here', (_e, id: unknown) => changeNotice(String(id), 'release', { here: true }))
     ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.

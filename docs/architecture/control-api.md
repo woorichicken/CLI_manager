@@ -333,7 +333,7 @@ What the person wants sessions to know for a while — 「today Claude runs on t
 target agent session while it rests ([decision 0025](../decisions/0025-session-notices.md)). Code: `src/main/NoticeStore.ts`
 (store, checks, the line) · `src/main/NoticeDelivery.ts` (the timer) · `ConversationService.deliverNotice` (one try) ·
 `ControlApiService.listNotices/createNotice/…` · renderer `components/Notices/` (the Notices tab). Tests:
-`t544-session-notices-unit.spec.ts`, `t545-session-notices.spec.ts`, `t541-notice-starting-agent-unit.spec.ts`, `t542-notice-starting-agent.spec.ts`, `t543-notice-ended-rows-unit.spec.ts`.
+`t544-session-notices-unit.spec.ts`, `t545-session-notices.spec.ts`, `t541-notice-starting-agent-unit.spec.ts`, `t542-notice-starting-agent.spec.ts`, `t543-notice-ended-rows-unit.spec.ts`; on several Macs `t884-shared-notices-unit.spec.ts`, `t885-shared-notices.spec.ts`.
 
 | Piece | Contract |
 |---|---|
@@ -346,9 +346,10 @@ target agent session while it rests ([decision 0025](../decisions/0025-session-n
 | Edit | `PATCH` (or `POST`) `/v1/notices/:id` with any of `text`, `to`, `until`/`days`/`untilReleased`. A session already reached is not typed into again. A released notice → `409 released` |
 | Release | `POST /v1/notices/:id/release { sessions?, text? }` ends it now. `sessions` get one `[Notice released] <text>` line (default `This notice no longer applies: <text>`), typed the same careful way; none → nothing typed. Twice → `409 released` |
 | Delete | `DELETE /v1/notices/:id` → `{ removed: true }`. Lines already typed stay in the sessions |
+| On other Macs | A new notice is for every Mac in Settings › Remote hosts that runs CLI Manager ([decision 0034](../decisions/0034-shared-work-has-one-owner-mac.md)): `macs` on create is `"all"` (default), `"this"`, or a list of their names or ids. A notice for session folders is for this Mac only; one for chosen sessions goes to the Macs they run on. The making Mac sends it to each directly (`src/main/NoticeShare.ts`, every 10 s until that Mac has the version; at once after a change) and each types into its own sessions, so a session two Macs show gets it once. A Mac that is off gets it when it answers, while it lasts; one whose app is too old is typed into from here. In the answer `macs[]` says how each stands (`sent` · `waiting` · `older`), `from` names the Mac a copy was made on, and a row's `mac` the Mac the session runs on. Editing, releasing or deleting a copy asks the Mac it was made on, once: `502 owner_unreachable` when it can't be reached (nothing was changed), `502 owner_unknown` when the answer was lost. `POST …/release { here: true }` ends a copy on this Mac alone |
 | Rows | `sessions[]`: `sessionId · name · workspaceName · state` (`read` · `sent` · `left` · `pending` · `skipped`) `· at · sentAt · readAt · reason · release` (`{ state, at, reason? }` or null). A session the notice reached stays listed after the target changes; a closed session's record goes |
 | Kept | electron-store `notices`, owned by main. Ended ones (expired or released) are dropped at startup **7 days** later |
-| MCP | `list_notices { mine?, session_id? }` · `add_notice { text, all?, sessions?, folders?, tags?, roles?, until? \| days? \| until_released? }` · `update_notice` · `release_notice { notice_id, sessions?, text? }` · `remove_notice` |
+| MCP | `list_notices { mine?, session_id? }` · `add_notice { text, macs?, all?, sessions?, folders?, tags?, roles?, until? \| days? \| until_released? }` · `update_notice` · `release_notice { notice_id, sessions?, text? }` · `remove_notice` |
 | Shown | Header megaphone (Settings › Sidebar › Header buttons «Notices») opens the Notices tab (`app:notices`): New notice (text · To: All / Sessions / Session folder / Tag / Role · For: Today / Days / Until released, with the prefix it will carry), and per notice its status, target, and a row per session — Sent · time / Waiting · why / Read · time / Skipped · shell / Left in its input box — with Release… (pick sessions to tell, optional text) and Delete (two clicks). In Chat the line shows as «Session notice», faded with its answer |
 
 ## Checklists
@@ -868,11 +869,12 @@ in place, and no links are copied to an heir.
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
 | GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
-| POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` |
+| POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` | `macs`: see [Notices](#notices)
 | GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |
 | PATCH | `/v1/notices/:id` | any of `text`, `to`, `until` · `days` · `untilReleased` (`POST` works too) | `{ notice }`. `409 released` |
 | POST | `/v1/notices/:id/release` | `sessions?`, `text?` | `{ notice }` — ended; the release line goes to `sessions`. `409 released` |
 | DELETE | `/v1/notices/:id` | | `{ removed: true }` |
+| POST | `/v1/notices/:id/from-mac` | — | Between Macs only: a notice made on another Mac, a newer version of it, or `{ origin, removed: true }`. Answers this Mac's rows. Taking one twice changes nothing; one made on a third Mac under the same id → `409 not_yours` |
 | GET | `/v1/checklists` | `?status=open\|done\|all` (default `open`) · `?project=` | `{ checklists[] }` in header order — see [Checklists](#checklists). A checklist carries `id`, `title`, `workspaceId`, `workspaceName`, `due`, `overdue`, `done`, `total`, `complete`, `items[]` (`id`, `n`, `text`, `done`, `doneAt`), `client`, `createdBy`, `createdByName`, `createdAt`, `updatedAt` (ISO; absent values are `null`) |
 | POST | `/v1/checklists` | `title`, `items?` (string or list), `due?`, `project?` | `201 { checklist, created: true }`; an open checklist of that title → `200 { checklist, created: false }`. `400`, `404 workspace_not_found`, `409 ambiguous_project`, `409 too_many` |
 | GET | `/v1/checklists/:checklist` | id or title | `{ checklist }`. `404 checklist_not_found`, `409 ambiguous_checklist` |

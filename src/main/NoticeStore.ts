@@ -64,13 +64,13 @@ export function untilForDays(days: number, now = new Date()): string {
 }
 
 /** Whether the notice is still pushed: not released, and today is not past its last day. */
-export function noticeActive(notice: Pick<Notice, 'until' | 'releasedAt'>, now = new Date()): boolean {
-    if (notice.releasedAt !== undefined) return false
+export function noticeActive(notice: Pick<Notice, 'until' | 'releasedAt' | 'stoppedHere'>, now = new Date()): boolean {
+    if (notice.releasedAt !== undefined || notice.stoppedHere !== undefined) return false
     return notice.until === null || notice.until >= dayKey(now)
 }
 
-export function noticeStatus(notice: Pick<Notice, 'until' | 'releasedAt'>, now = new Date()): NoticeView['status'] {
-    if (notice.releasedAt !== undefined) return 'released'
+export function noticeStatus(notice: Pick<Notice, 'until' | 'releasedAt' | 'stoppedHere'>, now = new Date()): NoticeView['status'] {
+    if (notice.releasedAt !== undefined || notice.stoppedHere !== undefined) return 'released'
     return noticeActive(notice, now) ? 'active' : 'expired'
 }
 
@@ -127,6 +127,11 @@ export function noticeMacWanted(notice: Pick<Notice, 'macs'>, mac: Pick<NoticeMa
     return notice.macs === 'all' || (Array.isArray(notice.macs) && mac.id !== null && notice.macs.includes(mac.id))
 }
 
+/** That Mac types the notice into its own sessions: it has it, or gets it. */
+export function noticeMacTakesPart(notice: Pick<Notice, 'macs' | 'delivered'>, mac: NoticeMac): boolean {
+    return (mac.id !== null && !!notice.delivered?.[mac.id]) || (mac.takes !== 'older' && noticeMacWanted(notice, mac))
+}
+
 /**
  * Whether this Mac types the notice into the session — one Mac does (decision 0034): a session another Mac owns is that
  * Mac's, unless its app cannot take notices; a session another Mac opened here is the opener's, when the notice goes there.
@@ -138,7 +143,7 @@ export function typedFromHere(notice: Pick<Notice, 'macs' | 'origin' | 'recipien
         return !notice.origin && !!mac && mac.takes === 'older' && noticeMacWanted(notice, mac) && !(mac.id !== null && notice.delivered?.[mac.id])
     }
     if (session.openedFrom) {
-        const names = notice.origin ? [notice.origin.name, ...(notice.recipients ?? [])] : macs.filter((mac) => mac.takes !== 'older' && noticeMacWanted(notice, mac)).map((mac) => mac.name)
+        const names = notice.origin ? [notice.origin.name, ...(notice.recipients ?? [])] : macs.filter((mac) => noticeMacTakesPart(notice, mac)).map((mac) => mac.name)
         return !names.includes(session.openedFrom)
     }
     return true
@@ -337,7 +342,7 @@ export function viewNotice(
         client: notice.client,
         createdBy: notice.createdBy ?? null,
         createdByName: notice.createdBy ? names.session(notice.createdBy) ?? null : null,
-        releasedAt: notice.releasedAt ?? null,
+        releasedAt: notice.releasedAt ?? notice.stoppedHere ?? null,
         releaseText: notice.releaseText ?? null,
         sessions: rows,
         from: notice.origin?.name ?? null,
@@ -380,6 +385,7 @@ export interface NoticeRemoval {
     macs: string[]
     at: number
 }
+const NOTICE_STOPPED_KEPT_MS = 60 * 24 * 60 * 60_000
 export const NOTICE_REMOVALS_KEY = 'noticeRemovals'
 
 export interface NoticePatch {
@@ -513,9 +519,18 @@ export class NoticeStore {
         for (const id of reached) if (ownSessions.has(id) && !typedLine(sessions[id])) sessions[id] = { ...sessions[id], sentAt: now }
         const toTell = (releaseTo ?? []).filter((id) => ownSessions.has(id))
         for (const id of toTell) sessions[id] = { ...sessions[id], release: sessions[id]?.release ?? {} }
-        const notice: Notice = { ...content, client: sent.origin.name, sessions, ...(toTell.length ? { releaseTo: toTell } : {}) }
+        const notice: Notice = { ...content, client: sent.origin.name, sessions, ...(kept?.stoppedHere ? { stoppedHere: kept.stoppedHere } : {}), ...(toTell.length ? { releaseTo: toTell } : {}) }
         this.save([notice, ...all.filter((n) => n.id !== sent.id)])
         return 'taken'
+    }
+
+    /** Ends a copy on this Mac alone; the other Macs, and the one it was made on, go on. */
+    stopHere(id: string, now = Date.now()): void {
+        this.change(id, (notice) => {
+            if (!notice.origin || notice.stoppedHere !== undefined) return false
+            notice.stoppedHere = now
+            return true
+        })
     }
 
     /** The Mac it was made on removed it. */
@@ -592,7 +607,9 @@ export class NoticeStore {
         const all = this.all()
         let changed = false
         const kept = all.filter((notice) => {
-            const endedAt = notice.releasedAt ?? (notice.until !== null && !noticeActive(notice, now) ? endOfDay(notice.until) : undefined)
+            // one stopped here alone is kept longer: gone, the next version from its Mac would start it again
+            const endedAt = notice.releasedAt ?? (notice.until !== null && !noticeActive({ until: notice.until }, now) ? endOfDay(notice.until) : undefined)
+                ?? (notice.stoppedHere !== undefined ? notice.stoppedHere + NOTICE_STOPPED_KEPT_MS : undefined)
             if (endedAt !== undefined && now.getTime() - endedAt > NOTICE_ENDED_RETENTION_MS) {
                 changed = true
                 return false

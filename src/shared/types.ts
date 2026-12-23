@@ -1521,6 +1521,8 @@ export interface Notice {
     macs?: NoticeMacs
     /** Made on another Mac, which holds the original and is asked for every change. */
     origin?: { id: string; name: string }
+    /** On a copy: ended on this Mac alone, when the Mac it was made on cannot be asked. */
+    stoppedHere?: number
     /** On a copy: the names of the Macs the notice goes to. */
     recipients?: string[]
     /** On the original, by Mac id: which version that Mac took, and its sessions as it last said. */

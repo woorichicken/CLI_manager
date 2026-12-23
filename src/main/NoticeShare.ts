@@ -1,7 +1,7 @@
 import type { Notice, NoticeSessionView } from '../shared/types'
 import type { HostSessionsHost } from './HostSessions'
 import { remoteAnswerError } from './RemoteControlApi'
-import { noticeActive, noticeMacWanted, typedLine, type NoticeFromMac, type NoticeMac, type NoticeStore } from './NoticeStore'
+import { noticeActive, noticeMacTakesPart, noticeMacWanted, typedLine, type NoticeFromMac, type NoticeMac, type NoticeRemoval, type NoticeStore } from './NoticeStore'
 
 export const NOTICE_SHARE_TICK_MS = 10_000
 /** An app that has no route for notices is asked again after this: it may have been updated. */
@@ -24,6 +24,8 @@ export interface NoticeShareDeps {
     store: NoticeStore
     me(): { id: string; name: string }
     macs(): NoticeShareMac[]
+    /** A host's token is read only while this Mac's own Control API is on (decision 0005). */
+    apiOn?(): boolean
     call(host: HostSessionsHost, path: string, body: unknown): Promise<{ status: number; body: Buffer }>
     tickMs?: number
     now?: () => number
@@ -77,11 +79,16 @@ export class NoticeShare {
     }
 
     async tick(rows = false): Promise<void> {
+        if (this.deps.apiOn?.() === false) return
+        // read once a tick, whatever the number of Macs: each read is the whole config file
+        const notices = this.deps.store.list().filter((notice) => !notice.origin)
+        const removals = this.deps.store.removals()
+        if (!notices.length && !removals.length) return
         await Promise.all(this.deps.macs().map((mac) => {
             if (mac.id === null || !mac.reachable || this.takes(mac) !== 'yes') return undefined
             const running = this.busy.get(mac.id)
             if (running) return running
-            const bring = this.bring(mac, mac.id, rows).catch((error) => console.warn(`[notices] could not bring notices to ${mac.name}:`, error instanceof Error ? error.message : error))
+            const bring = this.bring(mac, mac.id, notices, removals, rows).catch((error) => console.warn(`[notices] could not bring notices to ${mac.name}:`, error instanceof Error ? error.message : error))
                 .finally(() => this.busy.delete(mac.id!))
             this.busy.set(mac.id, bring)
             return bring
@@ -95,21 +102,20 @@ export class NoticeShare {
         void this.tick(true)
     }
 
-    private async bring(mac: NoticeShareMac, macId: string, rows: boolean): Promise<void> {
+    private async bring(mac: NoticeShareMac, macId: string, notices: Notice[], removals: NoticeRemoval[], rows: boolean): Promise<void> {
         const { store } = this.deps
-        for (const removal of store.removals()) {
+        for (const removal of removals) {
             if (!removal.macs.includes(macId)) continue
             const answer = await this.send(mac, macId, removal.id, { origin: this.deps.me(), removed: true })
             if (answer) store.noteRemovalTold(removal.id, macId, this.now())
         }
-        const due = store.list().filter((notice) => {
-            if (notice.origin) return false
+        const due = notices.filter((notice) => {
             const has = notice.delivered?.[macId]
             if (!has) return noticeMacWanted(notice, mac) && noticeActive(notice, new Date(this.now()))
             return has.version !== notice.updatedAt || rows
         })
         for (const notice of due) {
-            const recipients = this.macs().filter((entry) => entry.takes !== 'older' && noticeMacWanted(notice, entry)).map((entry) => entry.name)
+            const recipients = this.macs().filter((entry) => noticeMacTakesPart(notice, entry)).map((entry) => entry.name)
             // noted before it is sent: when the answer is lost, a removal still reaches that Mac
             if (!notice.delivered?.[macId]) store.noteDelivered(notice.id, macId, { name: mac.name, version: 0, rows: [] })
             const answer = await this.send(mac, macId, notice.id, forMac(notice, this.deps.me(), recipients))

@@ -339,6 +339,8 @@ declare global {
             updateNotice: (id: string, draft: Partial<NoticeDraft>) => Promise<NoticeCallResult>
             /** Ends it now; `sessionIds` get the release line (`text`, or the notice's own text). */
             releaseNotice: (id: string, sessionIds: string[], text?: string) => Promise<NoticeCallResult>
+            /** Ends a notice made on another Mac on this one alone. */
+            stopNoticeHere: (id: string) => Promise<NoticeCallResult>
             removeNotice: (id: string) => Promise<NoticeCallResult>
             getChecklists: () => Promise<Checklist[]>
             onChecklists: (callback: (checklists: Checklist[]) => void) => () => void

@@ -213,7 +213,24 @@ test.describe('T884 a notice on every Mac', () => {
         june.off = true
         await expect(book.service.changeNotice(id, 'release', {})).rejects.toThrow(/june can't be reached — nothing was changed/)
         expect(book.store.get(id)!.releasedAt).toBeUndefined()
-        june.off = false
+        // …and ended on this Mac alone, also when a newer version comes
+        const other = post(mini)
+        await net.round(2)
+        mini.off = true
+        await book.service.changeNotice(other, 'release', { here: true })
+        book.sessions.push({ id: 'b3', name: 'b3', workspaceName: 'x', agent: true })
+        mini.off = june.off = false
+        mini.service.updateNotice(other, { text: 'newer' })
+        await net.round(3)
+        expect(book.store.get(other)).toMatchObject({ text: 'newer', stoppedHere: expect.any(Number) })
+        expect((net.typed.get('b3') ?? []).filter((line) => line.includes('newer'))).toEqual([])
+        await expect(june.service.changeNotice(id, 'release', { here: true }), 'made here: released for all').resolves.toBeTruthy()
+        expect(june.store.get(id)!.releasedAt).toBeTruthy()
+    })
+
+    test('from another Mac: a release tells the chosen session, a removal removes it everywhere', async () => {
+        const id = post(june)
+        await net.round(2)
         await book.service.changeNotice(id, 'release', { sessions: ['m1'] })
         await net.round(2)
         for (const mac of [june, book, mini]) expect(mac.store.get(id)!.releasedAt, mac.name).toBeTruthy()
