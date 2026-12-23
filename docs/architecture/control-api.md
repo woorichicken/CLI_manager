@@ -294,7 +294,8 @@ error until it has a row, and T488 counts the rows against the interface.
 - Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
   (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
   move itself; `aiFolderName` is open), `keyboard` and `chat` (not opened yet; `chat` holds the dictation log, 0012).
-  `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open.
+  `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open, and
+  `showProgressReports` (Settings › Chat «Show progress reports»; null: off).
   The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
   `hiddenBots` (bots taken off the Bots section with Remove from Sidebar — a bot name, or `<host id>/<name>` for a bot
   on another Mac (2026-12-22, `isHiddenBotEntry`), at most 64, a bad one `400 bad_setting`) are open. With `showBots` off a bot's home is drawn nowhere in the Folders view (like the
@@ -714,7 +715,9 @@ Folders and relation edits remain local. See [0029](../decisions/0029-host-sessi
 
 The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists only sessions the
 host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
-`aiControlled`, `controlledBy` and `connectedAt`. It has no search or label filters.
+`aiControlled`, `controlledBy`, `connectedAt` and `hidden` (an Autocron session working in the background
+there: the viewer leaves it out of its lists too, until its own Mac shows it; absent from an older host).
+It has no search or label filters.
 
 ### Another Mac's session list (catalog)
 
@@ -840,6 +843,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
 | POST | `/v1/sessions/:id/labels` | `role` (string, or `null` to clear), `tags` (array — replaces the list, `[]` clears); omitted keys stay, one is required | session. `400 bad_role`, `400 bad_request` (neither given, or `tags` not an array), `404 not_found`; a label change — no AI mark, no relation |
+| POST | `/v1/sessions/:id/size` | `cols`, `rows` | `{ cols, rows, changed }` — another Mac's CLI Manager, showing this session, asks for its window's size (decision 0024). Only a call another Mac forwarded: `403 not_another_mac` otherwise · `409 not_running` · no AI mark, no relation, not in MCP |
 | POST | `/v1/sessions/:id/session-folder` | `folder`: id or name, or `null` to take it out | session. `404 folder_not_found`, `409 ambiguous_folder`; a label change — no AI mark, no relation |
 | GET | `/v1/sessions/:id/api-inputs` | | `{ sessionId, entries: [{ h, at, from?, fromName?, client? }] }` — who typed into this session through the API, newest last, at most 200: a hash of the words, when, and the sending session. Never the words. Another Mac that shows this session reads it to tell those messages from the person's. |
 | GET | `/v1/sessions/:id/relations` | | `{ sessionId, relations: [{ sessionId, name, workspaceName, kind: opened\|connected\|manual, direction: outgoing\|incoming, at }] }` — `outgoing` = this session is the `from` of the pair. Pairs the user removed are left out. Not a field of the session so the list (100+ sessions) stays small |

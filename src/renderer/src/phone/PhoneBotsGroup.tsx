@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Bot, Moon } from 'lucide-react'
+import { Bot, ListTodo, MessageCircleQuestionMark, Moon } from 'lucide-react'
+import type { BotItemsPart } from '../../../shared/botItems'
 import { PHONE_API, type PhoneBot, type PhoneBotOpenResponse } from '../../../shared/phone'
 import './phone-bots.css'
 import { PhoneApiError, postJson } from './api'
@@ -19,7 +20,7 @@ export function PhoneBotsGroup({
     activeId,
     canDrive,
     onOpened,
-    onQuestions
+    onItems
 }: {
     bots: PhoneBot[]
     /** the session on screen: its bot's row is drawn as selected */
@@ -27,7 +28,8 @@ export function PhoneBotsGroup({
     canDrive: boolean
     /** the bot's session to show in Chat — already there, or just opened by the Mac */
     onOpened: (sessionId: string) => void
-    onQuestions: (bot: string) => void
+    /** a count's tap: the bot's sheet, at that part */
+    onItems: (bot: string, part: BotItemsPart) => void
 }) {
     const [opening, setOpening] = useState<string | null>(null)
     const [problem, setProblem] = useState<{ bot: string; text: string } | null>(null)
@@ -96,9 +98,21 @@ export function PhoneBotsGroup({
                                 data-testid="phone-bot-needs"
                                 data-count={bot.needsYou}
                                 aria-label={`${bot.needsYou} waiting for you — ${canDrive ? 'answer' : 'read'}`}
-                                onClick={() => onQuestions(bot.name)}
+                                onClick={() => onItems(bot.name, 'needs-you')}
                             >
-                                {bot.needsYou}
+                                <span className="phone-bot-count"><MessageCircleQuestionMark size={12} aria-hidden="true" />{bot.needsYou}</span>
+                            </button>
+                        )}
+                        {(bot.needsYou > 0 || bot.todo > 0) && (
+                            <button
+                                type="button"
+                                className="phone-bot-needs phone-bot-todo"
+                                data-testid="phone-bot-todo"
+                                data-count={bot.todo}
+                                aria-label={`${bot.todo} to do — show`}
+                                onClick={() => onItems(bot.name, 'up-next')}
+                            >
+                                <span className="phone-bot-count"><ListTodo size={12} aria-hidden="true" />{bot.todo}</span>
                             </button>
                         )}
                         {problem?.bot === bot.name && (

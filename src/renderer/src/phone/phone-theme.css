@@ -203,7 +203,7 @@ html[data-phone-theme='light'] .chat-view {
     --hl-inserted: #15803d;
     --hl-deleted: #b91c1c;
 }
-html[data-phone-theme='light'] .chat-view :is(.chat-link-button, .chat-file-link, .chat-file-link.is-code code, .chat-md a, .chat-md-code-more, .chat-pinned-last-go, .chat-composer-token, .chat-tool-open:hover, .chat-fork-notice .chat-fork-show, .chat-suggestion-use kbd) {
+html[data-phone-theme='light'] .chat-view :is(.chat-link-button, .chat-file-link, .chat-file-link.is-code code, .chat-md a, .chat-md-code-more, .chat-pinned-last-go, .chat-composer-token, .chat-complete-bot, .chat-complete-bot-icon, .chat-tool-open:hover, .chat-fork-notice .chat-fork-show, .chat-suggestion-use kbd) {
     color: #0064d4;
 }
 html[data-phone-theme='light'] .chat-view :is(.chat-notice.is-error, .chat-notice.is-error .chat-notice-source, .chat-work-failed, .chat-tool-pre.is-error, .chat-prompt-error, .chat-composer-note.is-error, .chat-unsent-reason, .chat-confirm-title.is-error, .chat-bg-ended-failed, .chat-dictation.is-listening, .chat-composer-hint.is-over) {

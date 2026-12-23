@@ -2,7 +2,7 @@ import type { Dirent } from 'fs'
 import { lstat, readdir, realpath, stat } from 'fs/promises'
 import path from 'path'
 import type { SessionMention } from '../../shared/conversation'
-import type { SessionRelation, Workspace } from '../../shared/types'
+import type { SessionRelation, TerminalSession, Workspace } from '../../shared/types'
 // The Mac's `@` menu builds its «Sessions» group with this pure function (electronChatTransport): the phone's
 // group is the same because it is the same code over the same stored values, not a copy of it.
 import { sessionMentionsFor } from '../../renderer/src/utils/sessionMentions'
@@ -26,13 +26,15 @@ export function phoneSessionMentions(input: {
     recentSessions: string[]
     sessionId: string
     query: string
+    isRemoteBot?: (session: TerminalSession) => boolean
 }): SessionMention[] {
     return sessionMentionsFor({
         relations: input.relations,
         sessionId: input.sessionId,
         workspaces: workspacesInLoadOrder([...input.workspaces]),
         viewedIds: input.recentSessions,
-        query: input.query
+        query: input.query,
+        isRemoteBot: input.isRemoteBot
     })
 }
 

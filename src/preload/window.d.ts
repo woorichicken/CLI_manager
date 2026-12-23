@@ -1,4 +1,5 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
+import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
@@ -77,6 +78,7 @@ declare global {
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
             onSettingsChanged: (callback: (event: import('../shared/types').SettingsChangedEvent) => void) => () => void
+            ptyDaemonRunning: () => Promise<import('../shared/types').PtyDaemonRunning | null>
             ptyDaemonKeptCount: () => Promise<number | null>
             onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
             startFreshTerminal: (id: string) => Promise<void>
@@ -160,7 +162,8 @@ declare global {
             writeTerminal: (id: string, data: string, source?: 'startup') => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
             onTerminalRedraw: (id: string, callback: () => void) => () => void
-            onTerminalHostSize: (id: string, callback: (size: { cols: number; rows: number }) => void) => () => void
+            fitTerminalHere: (id: string, cols: number, rows: number, reason: FitHereReason) => Promise<FitHereResult>
+            onTerminalHostSize: (id: string, callback: (size: HostSize | null) => void) => () => void
 
             // CLI Session Tracking
             onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId: string; cliToolName: string; cliCommand?: string }) => void) => () => void
@@ -406,6 +409,7 @@ declare global {
             listStars: () => Promise<StarredMessage[]>
             starMessage: (sessionId: string, turn: StarTurnRef) => Promise<StarResult>
             unstarMessage: (id: string) => Promise<StarResult>
+            noteStar: (id: string, note: string) => Promise<StarResult>
             restoreStar: (id: string) => Promise<StarResult>
             getStarText: (id: string) => Promise<string | null>
             getStarReach: (id: string) => Promise<StarReach | null>

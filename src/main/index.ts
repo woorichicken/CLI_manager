@@ -80,6 +80,7 @@ import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
 import { personAtDesk } from './atDesk'
+import { SizeHandover } from './sizeHandover'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -555,7 +556,8 @@ terminalManager.setHistoryProvider({
 
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
-    entry: path.join(__dirname, 'ptyDaemon.js')
+    entry: path.join(__dirname, 'ptyDaemon.js'),
+    appVersion: app.getVersion()
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
@@ -1020,6 +1022,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
     remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
+    sizes: () => sizeHandover,
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -1805,6 +1808,20 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
+const sizeHandover = new SizeHandover({
+    terminals: terminalManager,
+    personHere: () => (process.env.CLIMANGER_TEST_USERDATA ? (globalThis as { __atDesk?: boolean }).__atDesk ?? true : personAtDesk()),
+    askHost: (sessionId, size) => {
+        const remote = sessionById(sessionId)?.remote
+        const host = remote?.hostOwned && hostSessionsHosts(remoteHostStore.list()).find((entry) => entry.target === remote.host)
+        if (!host) return null
+        return remoteControlApi.forward(host.target, host.name, {
+            method: 'POST', path: `/v1/sessions/${encodeURIComponent(sessionId)}/size`, body: Buffer.from(JSON.stringify(size)),
+            contentType: 'application/json', client: 'host-size'
+        }).then((answer) => ({ status: answer.status, body: answer.body.toString() }))
+    }
+})
+sizeHandover.registerIpc()
 // "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac (main/atDesk.ts, the same
 // idle rule as the phone's alerts), and the session is on its screen. Test windows are never shown, so they can never
 // be focused: tests set both by hand (main only, test builds) — `__mainWindowFocused`, and `__atDesk` (default true)
@@ -5372,6 +5389,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
+    ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
     ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))
@@ -5766,6 +5784,7 @@ app.whenReady().then(async () => {
         userDataDir: app.getPath('userData'),
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
+        isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
@@ -6099,6 +6118,7 @@ ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
 })
 
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('pty-daemon-running', () => ptyDaemon.running())
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {
     await terminalManager.endDaemonTerminals()
