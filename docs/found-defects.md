@@ -23,6 +23,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 메인 머리 — 폭 390 에서 사이드바를 닫으면 인박스 종이 잘려 안 보인다
+- Date: 2026-12-23
+- Where: `src/renderer/src/App.tsx` 메인 머리 왼쪽 묶음(`overflow-hidden`, `CLOSED_HEADER_MIN_WIDTH` 은 버튼 하나 몫만).
+- What: 오른쪽 버튼이 많으면 왼쪽 묶음이 버튼 하나 폭까지 줄어 Open Sidebar 만 남고 종은 잘린다. 보이는지만 보는 시험(`toBeVisible`)은 통과한다.
+- Surfaced by: 479b53c7 전후 캡처(T905 390) — 고치기 전에도 같다.
+
 ### 🐛 사이드바 Threads — 긴 인용이 두 줄에서 안 잘린다
 - Date: 2026-12-22
 - Where: `src/renderer/src/components/Sidebar/SidebarThreads.tsx` `sidebar-thread-quote` 의 `block … line-clamp-2`.
