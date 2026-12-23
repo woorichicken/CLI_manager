@@ -31,7 +31,7 @@ import { SystemMonitor } from './SystemMonitor'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
 import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
-import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
+import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
@@ -293,6 +293,8 @@ const codexSessionLocator = new CodexSessionLocator(undefined, {
     isClaimed: (id) => ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => w.sessions.some((s) => s.cliSessionId === id))
 })
 const codexCaptureStops = new Map<string, () => void>()
+/** One ps and one lsof a pass, however many sessions — still rarer than the 10s syncs that only read files. */
+const CODEX_FOLLOW_MS = 30_000
 /**
  * Sessions running a Codex that has written no rollout yet — Codex writes it with the first message,
  * and the app finds the conversation by that file. Until then the Chat shows «no conversation yet» and
@@ -1723,7 +1725,7 @@ const agentConversations = new AgentConversations({
     },
     update: (id, info) => {
         stopCodexCapture(id)
-        persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand })
+        persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand, pinnedAt: Date.now() })
     },
     write: (id, data) => terminalManager.writeInput(id, data),
     forget: (id) => forgetClaudeSession(id),
@@ -1731,7 +1733,7 @@ const agentConversations = new AgentConversations({
     claudeConfigDir
 })
 
-function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string }): void {
+function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string; pinnedAt?: number }): void {
     const workspaces = store.get('workspaces') as Workspace[]
     for (const ws of workspaces) {
         const session = ws.sessions.find((s) => s.id === info.terminalId)
@@ -1739,6 +1741,7 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
         // `claude` typed into a remote session runs on the host: its conversation is found there (remote.conversation)
         if (session.remote) return
         session.cliSessionId = info.cliSessionId
+        session.cliSessionPinnedAt = info.pinnedAt
         session.cliToolName = info.cliToolName
         if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
             // AgySessionSync / OpencodeSessionSync hand over the command without its session flags (resumableCommand)
@@ -2928,6 +2931,7 @@ app.whenReady().then(async () => {
                         // A prepared fallback command must not replace the original stored options.
                         if (session?.cliToolName === 'codex' && session.cliSessionId?.toLowerCase() === cliSessionId.toLowerCase()) return
                         await agentConversations.connect(terminalId, { agent: 'codex', id: cliSessionId, force: true }, { baseCommand })
+                        persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand }) // seen running: not a link made by hand
                         return
                     }
                 }
@@ -3101,6 +3105,16 @@ app.whenReady().then(async () => {
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()
+    setInterval(() => {
+        const linked = (): CodexLink[] => {
+            const shells = new Map([...terminalManager.listPtyPids()].map(([pid, id]) => [id, pid]))
+            return storedWorkspaces().flatMap((w) => w.sessions.flatMap((s) => s.cliToolName === 'codex' && s.cliSessionId && !s.remote && !codexCaptureStops.has(s.id) && shells.has(s.id)
+                ? [{ terminalId: s.id, shellPid: shells.get(s.id)!, cwd: s.cwd || w.path, id: s.cliSessionId, pinnedAt: s.cliSessionPinnedAt }] : []))
+        }
+        void codexSessionLocator.follow(linked, (terminalId, cliSessionId) => {
+            persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand: storedLinks().get(terminalId)?.cliCommand ?? 'codex' })
+        }).catch((error) => console.warn('[codex-session] follow failed:', error))
+    }, CODEX_FOLLOW_MS).unref()
 
     // Update CLI session info on a session (from renderer, e.g., template rewrite)
     ipcMain.handle('update-session-cli-info', (_, workspaceId: string, sessionId: string, cliSessionId: string, cliToolName: string, cliCommand?: string): boolean => {
