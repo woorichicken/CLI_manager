@@ -559,6 +559,14 @@ export class NoticeStore {
         return copies.filter((notice) => keep.has(notice.id))
     }
 
+    /** Copies of the Macs this one shares nothing with any more go (decision 0035); one that comes back sends its own again. */
+    dropCopiesFrom(gone: (macId: string) => boolean, now = Date.now()): void {
+        const going = this.list().filter((notice) => notice.origin && gone(notice.origin.id))
+        if (!going.length) return
+        for (const notice of going) notice.droppedAt = now
+        this.save(this.all())
+    }
+
     /**
      * Takes a notice made on another Mac, or a newer version of it. Sent again it changes nothing, so a lost answer costs
      * nothing. A session the line went into already, from whichever Mac, counts as reached here.

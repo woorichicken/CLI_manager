@@ -10,6 +10,7 @@ import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
+import type { MacGroupView } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
@@ -103,6 +104,14 @@ const api = {
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),
+    getMacGroup: (): Promise<MacGroupView> => ipcRenderer.invoke('mac-group-get'),
+    confirmMacGroup: (macIds: string[]): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-confirm', macIds),
+    macGroupNotNow: (): Promise<void> => ipcRenderer.invoke('mac-group-not-now'),
+    onMacGroupChanged: (callback: () => void): (() => void) => {
+        const handler = (): void => callback()
+        ipcRenderer.on('mac-group-changed', handler)
+        return () => ipcRenderer.removeListener('mac-group-changed', handler)
+    },
     checkRemoteHost: (id: string): Promise<RemoteHostCheckResult> => ipcRenderer.invoke('remote-hosts-check', id),
     onRemoteHostsChanged: (callback: (hosts: RemoteHost[]) => void): (() => void) => {
         const handler = (_: unknown, hosts: RemoteHost[]): void => callback(hosts)

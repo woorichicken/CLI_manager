@@ -28,12 +28,14 @@ interface NoticeFormProps {
     folders: SessionFolder[]
     /** The other Macs a notice can go to; none: the choice is not shown. */
     macs: Array<{ id: string; name: string }>
+    /** They are the person's group (decision 0035). */
+    grouped: boolean
     onPost: (draft: NoticeDraft) => Promise<string | null>
     onCancel: () => void
 }
 
 /** A new notice: the words, who gets them, and how long they last. Posting hands it to main; nothing is typed here. */
-export function NoticeForm({ sessions, folders, macs, onPost, onCancel }: NoticeFormProps): React.ReactElement {
+export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel }: NoticeFormProps): React.ReactElement {
     const [text, setText] = useState('')
     const [who, setWho] = useState<Who>('all')
     const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -164,7 +166,7 @@ export function NoticeForm({ sessions, folders, macs, onPost, onCancel }: Notice
             {asksMacs && (
                 <div data-notice-macs className="flex flex-wrap items-center gap-1.5" role="group" aria-label="On which Macs">
                     <span className="text-[11px] uppercase tracking-wider text-gray-500 mr-1">On</span>
-                    {([['all', 'All Macs'], ['this', 'This Mac']] as const).map(([option, label]) => (
+                    {([['all', grouped ? 'Whole group' : 'All Macs'], ['this', 'This Mac']] as const).map(([option, label]) => (
                         <button key={option} type="button" aria-pressed={onMacs === option} data-notice-mac={option} onClick={() => setOnMacs(option)} className={choiceClass(onMacs === option)}>{label}</button>
                     ))}
                     {macs.map((mac) => (

@@ -12,6 +12,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
+import type { GroupInfo } from '../shared/macGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
@@ -705,6 +706,8 @@ export interface ControlApiDeps {
         update(id: string, input: RemoteHostInput): RemoteHostResult
         remove(id: string): boolean
     }
+    /** The person's group of Macs (decision 0035): read here, changed only in Settings. */
+    macGroup?: { info(): GroupInfo; holds(hostId: string): boolean; takesFrom(macId: string): boolean }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** CLI Manager's Control API on another Mac, over ssh to its destination; `label` is the entry's name. */
     remoteApi?: (destination: string, label: string, request: RemoteApiRequest) => Promise<RemoteApiResponse>
@@ -2890,7 +2893,10 @@ export class ControlApiService {
     updateRemoteHost(ref: string, body: unknown): { host: ApiRemoteHost } {
         const store = this.hostStore()
         const entry = this.knownHost(ref)
-        const result = store.update(entry.id, remoteHostInputFrom(body))
+        const input = remoteHostInputFrom(body)
+        const lets = input.enabled === false || (input.runsCliManager === false && entry.runsCliManager) || (input.target !== undefined && input.target !== entry.target)
+        if (lets && this.deps.macGroup?.holds(entry.id)) throw inGroup(entry.name)
+        const result = store.update(entry.id, input)
         if (!result.ok) throw remoteHostError(result.error)
         return { host: toApiRemoteHost(result.host) }
     }
@@ -2898,7 +2904,14 @@ export class ControlApiService {
     removeRemoteHost(ref: string): { removed: boolean; host: ApiRemoteHost } {
         const store = this.hostStore()
         const entry = this.knownHost(ref)
+        if (this.deps.macGroup?.holds(entry.id)) throw inGroup(entry.name)
         return { removed: store.remove(entry.id), host: toApiRemoteHost(entry) }
+    }
+
+    /** `GET /v1/group`: read only. The person changes it, in Settings › Remote hosts › My Macs. */
+    macGroup(): GroupInfo {
+        if (!this.deps.macGroup) throw new ControlApiError(503, 'unavailable', 'This build has no group of Macs.')
+        return this.deps.macGroup.info()
     }
 
     sessionsFromOtherMacs(): { enabled: boolean } {
@@ -3194,6 +3207,7 @@ export class ControlApiService {
     /** `POST /v1/notice-copies`: the notices made on another Mac that this one should have; the rest of its copies go. */
     keepNoticeCopies(body: Record<string, unknown>): { copies: Array<{ id: string; version: number; sessions: NoticeSessionView[] }> } {
         const origin = noticeOrigin(body.origin)
+        this.checkNoticeSender(origin.id)
         const keep = body.keep
         if (!Array.isArray(keep) || keep.length > NOTICE_LIST_MAX || keep.some((id) => typeof id !== 'string')) throw badNotice('keep must be a list of ids')
         const kept = this.noticeStore().keepCopies(origin, new Set(keep as string[]))
@@ -3205,6 +3219,7 @@ export class ControlApiService {
     receiveNotice(id: string, body: Record<string, unknown>): { sessions: NoticeSessionView[] } {
         const store = this.noticeStore()
         const origin = noticeOrigin(body.origin)
+        this.checkNoticeSender(origin.id)
         const sent = (body.notice && typeof body.notice === 'object' ? body.notice : {}) as Record<string, unknown>
         if (!NOTICE_ID.test(id)) throw badNotice('id is not a notice id')
         const text = checkNoticeText(sent.text)
@@ -3235,6 +3250,10 @@ export class ControlApiService {
         if (taken === 'full') throw new ControlApiError(409, 'too_many', 'Too many notices here. Remove ended ones first.')
         if (taken === 'not_yours') throw new ControlApiError(409, 'not_yours', 'A notice with this id was made on another Mac.')
         return { sessions: this.ownRows(store.get(id)!, sessions) }
+    }
+
+    private checkNoticeSender(macId: string): void {
+        if (this.deps.macGroup?.takesFrom(macId) === false) throw new ControlApiError(409, 'not_in_group', 'This Mac takes notices only from the Macs of its group (Settings › Remote hosts › My Macs).')
     }
 
     private ownRows(notice: Notice, sessions: NoticeSessionInfo[]): NoticeSessionView[] {
@@ -4286,6 +4305,8 @@ function remoteHostError(error: RemoteHostInputError | 'not_found'): ControlApiE
     const status = error === 'name_taken' || error === 'too_many' ? 409 : 400
     return new ControlApiError(status, error, REMOTE_HOST_ERROR_TEXT[error])
 }
+
+const inGroup = (name: string): ControlApiError => new ControlApiError(409, 'in_group', `"${name}" is one of the person's own Macs (Settings › Remote hosts › My Macs). Only the person takes it out, there.`)
 
 function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
     return {

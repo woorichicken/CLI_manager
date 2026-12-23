@@ -1,0 +1,199 @@
+import { useEffect, useState } from 'react'
+import { Loader2, Monitor } from 'lucide-react'
+import { asOfWords } from '../../../../shared/hostCatalog'
+import { groupMacWords, macNames, type GroupCandidate, type GroupChip, type GroupMacView, type MacGroupView } from '../../../../shared/macGroup'
+import type { RemoteHost } from '../../../../shared/remoteHosts'
+import { RemoteHostForm } from './RemoteHostForm'
+import { CheckResult, useHostCheck } from './RemoteHostRow'
+
+/** The group as main has it, kept current while it is shown. */
+export function useMacGroup(): MacGroupView | null {
+    const [view, setView] = useState<MacGroupView | null>(null)
+    useEffect(() => {
+        let cancelled = false
+        const read = (): void => void window.api.getMacGroup().then((next) => { if (!cancelled) setView(next) }).catch(() => undefined)
+        read()
+        const stop = window.api.onMacGroupChanged(read)
+        return () => {
+            cancelled = true
+            stop()
+        }
+    }, [])
+    return view
+}
+
+const CHIP: Record<GroupChip['tone'], string> = {
+    ok: 'text-emerald-300 bg-emerald-500/10',
+    wait: 'text-amber-300 bg-amber-500/10',
+    warn: 'text-amber-300 bg-amber-500/10',
+    off: 'text-gray-400 bg-white/5'
+}
+const button = 'px-2 py-1 text-[11px] rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-50'
+
+function accountOf(host: RemoteHost): string | null {
+    if (!host.claudeAccount) return null
+    return host.claudeAccount.mode === 'aswap' ? 'Claude: follows aswap' : `Claude: ${host.claudeAccount.name}`
+}
+
+/** One Mac of the group, once however many names it has here. */
+function MacRow({ mac, hosts }: { mac: GroupMacView; hosts: RemoteHost[] }) {
+    const entries = hosts.filter((host) => mac.hostIds.includes(host.id))
+    const [editing, setEditing] = useState<string | null>(null)
+    const { checking, result, run } = useHostCheck(entries[0])
+    const { chip, notes, warnings } = groupMacWords(mac, asOfWords)
+    const edited = entries.find((host) => host.id === editing)
+    if (edited) {
+        return (
+            <li data-group-mac={mac.id}>
+                <RemoteHostForm host={edited} member onSave={(input) => window.api.updateRemoteHost(edited.id, input)} onDone={() => setEditing(null)} />
+            </li>
+        )
+    }
+    return (
+        <li className="rounded border border-white/10 bg-black/20 p-3" data-group-mac={mac.id} data-tone={chip.tone}>
+            <div className="flex items-start gap-3">
+                <Monitor size={15} className={`mt-0.5 shrink-0 ${mac.off ? 'text-gray-600' : 'text-teal-300'}`} />
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-sm text-white truncate" data-group-mac-name>{mac.name}</span>
+                        <span className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${CHIP[chip.tone]}`} data-group-mac-chip>{chip.text}</span>
+                    </div>
+                    {entries.length > 1 && (
+                        <p className="text-[11px] text-gray-500" data-group-mac-names>
+                            Two names here:{' '}
+                            {entries.map((host, index) => (
+                                <span key={host.id}>
+                                    {index > 0 && <span className="mx-1.5 text-gray-600">|</span>}
+                                    <span className="text-gray-200">{host.name}</span>{accountOf(host) ? ` · ${accountOf(host)}` : ''}
+                                </span>
+                            ))}
+                        </p>
+                    )}
+                    {entries.length === 1 && accountOf(entries[0]) && <p className="text-[11px] text-gray-500">{accountOf(entries[0])}</p>}
+                    {notes.map((note) => <p key={note} className="text-[11px] text-gray-500" data-group-mac-note>{note}</p>)}
+                    {warnings.map((warning) => <p key={warning} className="text-[11px] text-amber-300" data-group-mac-warning>{warning}</p>)}
+                </div>
+            </div>
+            {entries.length > 0 && (
+                <div className="mt-2 flex items-center gap-2 flex-wrap">
+                    <button type="button" onClick={run} disabled={checking} className={`${button} flex items-center gap-1`} data-testid="group-mac-check">
+                        {checking && <Loader2 size={11} className="animate-spin" />}
+                        {checking ? 'Checking…' : 'Check'}
+                    </button>
+                    {entries.map((host) => (
+                        <button key={host.id} type="button" onClick={() => setEditing(host.id)} className={button} data-testid="group-mac-edit" data-host={host.id}>
+                            {entries.length > 1 ? `Edit «${host.name}»` : 'Edit'}
+                        </button>
+                    ))}
+                </div>
+            )}
+            {result && <CheckResult result={result} />}
+        </li>
+    )
+}
+
+/** What a Mac is waiting for, before it is confirmed. */
+function candidateLines(macs: GroupCandidate[], me: string): string[] {
+    const named = (pick: (mac: GroupCandidate) => boolean): string[] => macs.filter(pick).map((mac) => mac.name)
+    const off = named((mac) => mac.off)
+    const update = named((mac) => mac.update)
+    const oneWay = named((mac) => !mac.off && !mac.update && mac.reachesBack === false)
+    const twice = named((mac) => mac.otherNames.length > 0)
+    return [
+        ...(twice.length ? [`${macNames(twice)} ${twice.length > 1 ? 'are' : 'is'} listed here under two names. ${twice.length > 1 ? 'Each' : 'It'} counts as one Mac; both names and their Claude accounts stay.`] : []),
+        ...(off.length ? [`${macNames(off)} ${off.length > 1 ? 'are' : 'is'} off and hears of it when it is on.`] : []),
+        ...(update.length ? [`${macNames(update)}: its CLI Manager is too old for groups. It takes part after its update.`] : []),
+        ...(oneWay.length ? [`${macNames(oneWay)} does not have ${me} in its own Remote hosts.`] : [])
+    ]
+}
+
+/** Nothing is changed before the button is pressed: who is asked, what will be shared, and what is not touched. */
+function Offer({ view, macs }: { view: MacGroupView; macs: GroupCandidate[] }) {
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const elsewhere = macs.filter((mac) => mac.otherGroup)
+    const free = macs.filter((mac) => !mac.otherGroup)
+    const making = view.macs === null
+    const everyone = making ? [view.me.name, ...free.map((mac) => mac.name)] : free.map((mac) => mac.name)
+    const mutual = free.every((mac) => mac.reachesBack && !mac.update)
+    const confirm = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+            const answer = await window.api.confirmMacGroup(free.map((mac) => mac.id))
+            if (!answer.ok) setError(answer.message)
+        } catch {
+            setError('Could not change the group.')
+        } finally {
+            setBusy(false)
+        }
+    }
+    return (
+        <div className="rounded border border-blue-500/30 bg-blue-500/10 p-3 space-y-2" data-testid="mac-group-offer">
+            {free.length > 0 && (
+                <>
+                    <p className="text-sm font-medium text-white">{making ? 'Make these Macs a group?' : `Add ${macNames(everyone)} to your Macs?`}</p>
+                    <p className="text-xs text-gray-200">
+                        {making
+                            ? `${macNames(everyone)} ${mutual ? 'already reach each other' : 'run CLI Manager'}. As a group they share notices, jobs, checklists, loops and the inbox — and only with each other.`
+                            : `${macNames(everyone)} ${everyone.length > 1 ? 'are' : 'is'} registered here and not in your group. Added, ${everyone.length > 1 ? 'they share' : 'it shares'} notices, jobs, checklists, loops and the inbox with the others.`}
+                    </p>
+                    <p className="text-xs text-gray-400" data-mac-group-lines>{[...candidateLines(free, view.me.name), 'No key or ssh file is changed.'].join(' ')}</p>
+                </>
+            )}
+            {elsewhere.map((mac) => (
+                <p key={mac.id} className="text-xs text-amber-300" data-mac-group-elsewhere>
+                    {mac.name} is in a group with {macNames(mac.otherGroup!) || 'other Macs'}. {making ? `Add ${view.me.name} there from one of them, or take it out there first.` : 'Take it out there first.'}
+                </p>
+            ))}
+            {error && <p className="text-xs text-red-400" role="alert" data-mac-group-error>{error}</p>}
+            {free.length > 0 && (
+                <div className="flex items-center gap-2 pt-1">
+                    <button type="button" disabled={busy} onClick={() => void confirm()} className="px-2.5 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60" data-testid="mac-group-confirm">
+                        {making ? `Make a group of ${everyone.length} Macs` : 'Add to my Macs'}
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void window.api.macGroupNotNow()} className="px-2 py-1 rounded text-[11px] bg-white/10 hover:bg-white/15 text-gray-200" data-testid="mac-group-not-now">
+                        Not now
+                    </button>
+                </div>
+            )}
+        </div>
+    )
+}
+
+/** Settings › Remote hosts › My Macs (decision 0035): the person's Macs that are one group. */
+export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[] }) {
+    const [asked, setAsked] = useState(false)
+    useEffect(() => { if (view.dismissed) setAsked(false) }, [view.dismissed])
+    const offered = view.candidates.length > 0 && (!view.dismissed || asked)
+    return (
+        <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="my-macs" data-group={view.macs ? 'true' : 'false'}>
+            <h3 className="text-sm font-semibold text-white">My Macs</h3>
+            <p className="text-xs text-gray-400">
+                Your Macs that run CLI Manager. Each is registered on the others, and notices, Autocron jobs, checklists, loops and the inbox are shared
+                between them.
+            </p>
+            {view.macs && (
+                <ul className="space-y-2" data-testid="my-macs-list">
+                    <li className="rounded border border-white/10 bg-black/20 p-3 flex items-center gap-3" data-group-mac={view.me.id}>
+                        <Monitor size={15} className="shrink-0 text-teal-300" />
+                        <span className="text-sm text-white truncate" data-group-mac-name>{view.me.name}</span>
+                        <span className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-gray-400 bg-white/5">This Mac</span>
+                    </li>
+                    {view.macs.map((mac) => <MacRow key={mac.id} mac={mac} hosts={hosts} />)}
+                </ul>
+            )}
+            {offered && <Offer view={view} macs={view.candidates} />}
+            {!offered && view.candidates.length > 0 && (
+                <button type="button" onClick={() => setAsked(true)} className={button} data-testid="mac-group-ask">
+                    {view.macs ? `Add ${macNames(view.candidates.map((mac) => mac.name))}…` : 'Make a group…'}
+                </button>
+            )}
+            {!view.macs && view.candidates.length === 0 && (
+                <p className="text-xs text-gray-500" data-testid="my-macs-empty">
+                    No other Mac yet. Add one below with «Open new sessions in CLI Manager on this host» on; once it answers, it can join here.
+                </p>
+            )}
+        </div>
+    )
+}

@@ -105,7 +105,10 @@ export class NoticeShare {
 
     async tick(rows = false): Promise<void> {
         if (this.deps.apiOn?.() === false) return
-        await Promise.all(this.deps.macs().map((mac) => {
+        const macs = this.deps.macs()
+        // one that left the group and comes back is told from the start: it dropped what it had
+        for (const id of this.told.keys()) if (!macs.some((mac) => mac.id === id)) this.told.delete(id)
+        await Promise.all(macs.map((mac) => {
             const { id } = mac
             if (id === null) return undefined
             if (!mac.reachable) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { RemoteHost } from '../../../../shared/remoteHosts'
+import { MyMacs, useMacGroup } from './MyMacs'
 import { RemoteHostForm } from './RemoteHostForm'
 import { RemoteHostRow } from './RemoteHostRow'
 import { SessionsFromOtherMacsSetting } from './SessionsFromOtherMacsSetting'
@@ -26,6 +27,9 @@ export function useRemoteHosts(): RemoteHost[] | null {
  */
 export function RemoteHostsSettings() {
     const hosts = useRemoteHosts()
+    const group = useMacGroup()
+    const mine = new Set(group?.macs?.flatMap((mac) => mac.hostIds))
+    const others = (hosts ?? []).filter((host) => !mine.has(host.id))
     const [adding, setAdding] = useState<{ target?: string } | null>(null)
     const [aliases, setAliases] = useState<string[]>([])
 
@@ -41,16 +45,15 @@ export function RemoteHostsSettings() {
             <div className="mb-6 pb-6 border-b border-white/10">
                 <h3 className="text-sm font-semibold text-white mb-1">Remote hosts</h3>
                 <p className="text-xs text-gray-400">
-                    Machines a new session can run on over ssh (New session › Where). The session runs inside tmux there — or in CLI Manager
-                    there, when its entry says so — so it survives a dropped connection. Turning a host off or deleting it only stops new
-                    sessions — sessions already open on it keep running.
-                    Changes here are saved at once.
+                    Machines a new session can run on over ssh (New session › Where). Changes here are saved at once.
                 </p>
             </div>
 
+            {group && hosts && <MyMacs view={group} hosts={hosts} />}
+
             <div className="mb-6 pb-6 border-b border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-white">Hosts</h3>
+                    <h3 className="text-sm font-semibold text-white">Other servers</h3>
                     {!adding && (
                         <button
                             type="button"
@@ -58,10 +61,15 @@ export function RemoteHostsSettings() {
                             className="px-2.5 py-1 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1"
                             data-testid="remote-host-add"
                         >
-                            <Plus size={12} /> Add host
+                            <Plus size={12} /> Add server
                         </button>
                     )}
                 </div>
+                <p className="text-xs text-gray-400">
+                    Machines you registered one by one. New sessions can run there{group?.macs ? '; nothing else is shared with them' : ''}. A session runs
+                    inside tmux there — or in CLI Manager, when its entry says so — so it survives a dropped connection. Turning one off or
+                    deleting it only stops new sessions.
+                </p>
                 {adding && (
                     <RemoteHostForm
                         key={adding.target ?? ''}
@@ -70,13 +78,13 @@ export function RemoteHostsSettings() {
                         onDone={() => setAdding(null)}
                     />
                 )}
-                {hosts !== null && hosts.length === 0 && !adding && (
+                {hosts !== null && others.length === 0 && !adding && (
                     <p className="text-xs text-gray-500" data-testid="remote-hosts-empty">
-                        No hosts yet. Add one, or import an alias from your ssh config below.
+                        None yet. Add one, or import an alias from your ssh config below.
                     </p>
                 )}
                 <ul className="space-y-2" data-testid="remote-hosts-list">
-                    {(hosts ?? []).map((host) => <RemoteHostRow key={host.id} host={host} />)}
+                    {others.map((host) => <RemoteHostRow key={host.id} host={host} />)}
                 </ul>
             </div>
 

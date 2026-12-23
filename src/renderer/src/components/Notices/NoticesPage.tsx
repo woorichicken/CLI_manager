@@ -45,6 +45,7 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
     const [folders, setFolders] = useState<SessionFolder[]>([])
     const [composing, setComposing] = useState(false)
     const [macs, setMacs] = useState<Array<{ id: string; name: string }>>([])
+    const [grouped, setGrouped] = useState(false)
 
     const load = useCallback(() => {
         window.api.getNotices().then(setNotices).catch((error) => console.error('[notices] read failed', error))
@@ -56,6 +57,7 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
     }, [load])
     useEffect(() => {
         window.api.getNoticeMacs().then(setMacs).catch(() => undefined)
+        window.api.getMacGroup().then((group) => setGrouped(group.macs !== null)).catch(() => undefined)
     }, [composing])
     const elsewhere = (notices ?? []).some((notice) => notice.macs.length > 0)
     useEffect(() => {
@@ -129,6 +131,7 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
                             sessions={sessions}
                             folders={folders}
                             macs={macs}
+                            grouped={grouped}
                             onCancel={() => setComposing(false)}
                             onPost={async (draft) => {
                                 const result = await window.api.createNotice(draft)
