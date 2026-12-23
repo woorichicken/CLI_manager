@@ -77,6 +77,29 @@ const test = base.extend<{ api: ReturnType<typeof setup> }>({
     }
 })
 
+test('T757 Codex update menu blocks default input before typing or pressing Enter', async ({ api }) => {
+    api.show('codex', screen('codex-178/update-menu.txt'))
+    await api.mirror.flush('codex')
+    expect.soft(await api.request('/codex')).toMatchObject({ status: 200, body: { awaitingInput: true } })
+    const result = await api.request('/codex/input', { text: 'hello' })
+    expect.soft(api.writes).toEqual([])
+    expect(result).toMatchObject({ status: 409, body: { error: { code: 'awaiting_input' } } })
+})
+
+test('T757 Codex update banner after Skip allows default input', async ({ api }) => {
+    api.show('codex', screen('codex-178/after-skip.txt').replace(hint, dimHint))
+    await api.mirror.flush('codex')
+    expect(await api.request('/codex')).toMatchObject({ status: 200, body: { awaitingInput: false } })
+    expect((await api.request('/codex/input', { text: 'hello' })).status).toBe(200)
+    expect(api.writes).toEqual(['hello', '\r'])
+})
+
+test('T757 Codex update footer quoted above the input box is not a question', async ({ api }) => {
+    api.show('codex', ['• The menu ends with', '  enter continue · esc skip', '', '› ' + dimHint].join('\r\n'))
+    await api.mirror.flush('codex')
+    expect(await api.request('/codex')).toMatchObject({ status: 200, body: { awaitingInput: false } })
+})
+
 const guarded = { text: 'api message', refuseDraft: true }
 const busy = { status: 409, body: { error: { code: 'input_busy' } } }
 

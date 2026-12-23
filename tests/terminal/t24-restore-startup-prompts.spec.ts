@@ -66,26 +66,12 @@ test.describe('T24 restore startup prompts', () => {
     })
 
     test('Codex 0.178 skips the update menu and leaves the banner alone', () => {
-        const menu = [
-            '  Update available · 0.178.0 → 0.179.0',
-            '  Release notes: https://github.com/openai/codex/releases/latest',
-            '› 1. Update now (runs `brew upgrade --cask codex`)',
-            '  2. Skip',
-            '  3. Skip until next version',
-            '  enter continue · esc skip'
-        ]
+        const screen = (name: string) =>
+            fs.readFileSync(path.join(__dirname, 'fixtures/codex-178', name), 'utf8').trimEnd().split(/\r?\n/)
+        const menu = screen('update-menu.txt')
         expect(startupPromptAnswer(menu)).toEqual(['2'])
         expect(startupPromptAnswer(menu.slice(0, 3))).toBeNull()
-        expect(startupPromptAnswer([
-            '╭─────────────────────────────────────────────────╮',
-            '│ ✨_\u200aUpdate available! 0.178.0 -> 0.179.0         │',
-            '│ Run brew upgrade --cask codex to update.        │',
-            '│                                                 │',
-            '│ See full release notes:                         │',
-            '│ https://github.com/openai/codex/releases/latest │',
-            '╰─────────────────────────────────────────────────╯',
-            '› Ask Codex to do anything'
-        ])).toBeNull()
+        expect(startupPromptAnswer(screen('after-skip.txt'))).toBeNull()
     })
 
     test('Codex 0.178 confirms folder trust but leaves hooks for review', () => {
