@@ -390,8 +390,7 @@ Any session may append to `## Open` without running a curation skill.
   - `hooks`(Session Monitoring 화면 추측) — 사람이 훅과 같이 백로그로 둠(12-16). 파일은 안 고친다 — 여는 비용은 객체 검사 하나.
   - `phone` — 밖으로 듣는 서버를 켠다(0009). 사람: 「일단 백로그」. 열려면 0009 를 먼저 고친다.
   - `controlApi.enabled`·`controlApi.port` — API 가 자기를 끄거나 옮긴다. 열 계획 없음(`aiFolderName` 은 열림).
-  - `keyboard` — 단축키 바인딩 검사(`KeyBinding` 모양·겹침·`effectiveShortcuts` 규칙)를 아직 안 썼다.
-  - `chat` — 받아쓰기 기록(`dictationLog`·`dictationLogAudio` — 마이크 글·소리를 남김, 0012)이 들어 있어 사람이 정할 것. 나머지 하위 키는 검사만 쓰면 된다.
+  - `chat` 의 나머지(보내기 키·마지막 말 고정·앱에서 파일 열기·작업 접기·다른 세션 말·받아쓰기 기록 둘) — 빠른 답 셋과 `keyboard` 는 2026-12-23 에 열었다(T990·T991). 받아쓰기 기록은 사람이 정할 것(0012), 나머지는 검사만 쓰면 된다.
 - 읽기만(사람이 Settings 에서 고르는 값이 아님): `github`(git config 확인 결과) · `theme`(Dark 뿐) · `fontFamily` · `notifications` · `portActionLogs` · `hasCompletedOnboarding`.
 - Trigger: 위 키를 API 로 바꿔야 하는 일이 생길 때(맥미니를 화면 없이 설정할 때 등), 또는 사람이 막음 목록을 바꿀 때.
 

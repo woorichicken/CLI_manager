@@ -22,7 +22,8 @@ sound — their voice. The recognizer itself runs on the device (`requiresOnDevi
 - **Off by default.** Settings › Chat › «Keep dictation log». «Also keep audio» is a second switch, off, usable
   only with the log on; turning the log off turns it off too.
 - **This Mac only.** `userData/dictation-log/YYYY-MM-DD.jsonl` and `audio/<id>.wav`, folders 0700, files 0600. Nothing reads it
-  back into the app: not the feedback widget's report, not the phone server, not the Control API.
+  back into the app: not the feedback widget's report, not the phone server, not the Control API. The two switches are
+  read-only there: `chat` opened for quick replies on 2026-12-23, and a patch that changes either switch is refused whole.
 - **Masked before it is written** with the same rules as feedback reports (`maskSecrets.ts`; the home folder becomes `~`).
   Sound cannot be masked — one more reason it is a separate, off switch.
 - **Short-lived.** Text 30 days, sound 7 days, removed at start and once a day — also while the log is off, so turning it off

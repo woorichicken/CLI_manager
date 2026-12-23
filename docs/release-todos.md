@@ -62,3 +62,8 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Do**: on the first launch of that build (the real Keychain, not `--use-mock-keychain`), note whether macOS asks about «CLI Manager Safe Storage»; if it asks, say so in the release notes.
   - **Do**: update from the previous release with a signed-in Browser tab and other app cookies in place, and check they still read after the update (an unencrypted cookie stays readable; only going back to an older build loses them).
   - **Not before**: an unpackaged or unsigned build has no fuse, so none of these show anything there.
+
+- **`clim` commands for quick replies and shortcuts** (skill `climanager-session`, `scripts/clim.mjs`)
+  - **Waits for**: the release with `GET /v1/quick-replies` — an app without it answers `404`.
+  - **Do**: `clim quick-replies [list | add "<text>" [--color c] [--at n] | edit <id|text> [--text t] [--color c|none] [--at n] | rm <id|text>]`, `clim shortcuts [list | set <action> <mod+shift+u> | reset <action>]`, both with `--on <host>`, and `clim quick-replies copy --to <host>` · `clim shortcuts copy --to <host>` (one `PATCH /v1/settings` on the other Mac).
+  - **Not before**: every Mac named in `--on` or `--to` needs the release too.
