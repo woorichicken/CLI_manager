@@ -1077,12 +1077,12 @@ async function callTool(
             const scope = str(args, 'scope')
             if (scope !== undefined && scope !== 'ai' && scope !== 'all') throw new InvalidParams('scope must be "ai" or "all"')
             const role = str(args, 'role')
-            return JSON.stringify(service.listSessions({
+            return JSON.stringify(await service.withStateNow(service.listSessions({
                 scope,
                 query: str(args, 'query'),
                 role: role ? service.checkRole(role) ?? undefined : undefined,
                 tag: str(args, 'tag') || undefined
-            }), null, 1)
+            })), null, 1)
         }
         case 'open_session': {
             const result = await service.openSession({

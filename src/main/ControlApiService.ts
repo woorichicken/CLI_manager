@@ -757,7 +757,7 @@ export class ControlApiService {
 
     private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
     private readonly openedBy = new Map<string, { caller: string; intervened: boolean }>()
-    private readonly quietFronts = new Map<string, { since: number; shell: boolean }>()
+    private readonly shellLeftIdle = new Set<string>()
     private sweepTimer: NodeJS.Timeout | null = null
 
     async listAgentConversations(sessionId: string): Promise<AgentConversationList> {
@@ -831,6 +831,7 @@ export class ControlApiService {
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
         const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
+        const state = await this.stateNow(sessionId, this.stateOf(initial.session, DEFAULT_QUIET_MS))
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
@@ -840,7 +841,7 @@ export class ControlApiService {
             : this.deps.mirror.screen(sessionId).slice(-lines)
         const box = this.deps.mirror.inputBox(sessionId)
         return {
-            session: this.describe(workspace, session),
+            session: { ...this.describe(workspace, session), state },
             mode,
             cols: size?.cols ?? null,
             rows: size?.rows ?? null,
@@ -1897,9 +1898,8 @@ export class ControlApiService {
 
     /** The agent ended and left its shell. An agent stopped with Ctrl+Z is still the shell's child, and «cannot tell» is not a yes. */
     private async onlyShellLeft(sessionId: string): Promise<boolean> {
-        const { terminals } = this.deps
-        return terminals.hasTerminal(sessionId) && !(await terminals.hasChildProcess(sessionId, true))
-            && (await this.frontIsShell(sessionId)) === true
+        return this.deps.terminals.hasTerminal(sessionId) && (await this.frontIsShell(sessionId)) === true
+            && !(await this.deps.terminals.hasChildProcess(sessionId, true)) && (await this.frontIsShell(sessionId)) === true
     }
 
     private screenMovedOn(sessionId: string): boolean {
@@ -1935,7 +1935,7 @@ export class ControlApiService {
         let timedOut = false
         for (;;) {
             await this.deps.mirror.flush(sessionId)
-            const state = this.stateOf(checkWait(), quietMs)
+            const state = await this.stateNow(sessionId, this.stateOf(checkWait(), quietMs), quietMs)
             const settled = (state === 'idle' && elapsed() >= quietMs) || state === 'exited'
             if (settled) break
             if (input.signal?.aborted) break
@@ -2481,6 +2481,8 @@ export class ControlApiService {
         this.requireSession(sessionId)
         const closeSince = performance.now()
         await this.deps.mirror.flush(sessionId)
+        const restarted = this.shellLeftIdle.has(sessionId) && this.getSession(sessionId).state === 'busy' && !(await this.onlyShellLeft(sessionId))
+        if (restarted) throw new ControlApiError(409, 'busy', 'The session works again, so it was not closed.')
         const draft = this.hasDraft(sessionId, this.agentOf(sessionId)) && !(await this.onlyShellLeft(sessionId))
         if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
         return this.closeSession(sessionId, handTo)
@@ -3300,7 +3302,7 @@ export class ControlApiService {
             const summary = this.deps.mirror.summary(sessionId)
             peeks.push({
                 sessionId,
-                state: this.stateOf(session, DEFAULT_QUIET_MS),
+                state: await this.stateNow(sessionId, this.stateOf(session, DEFAULT_QUIET_MS)),
                 awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId, 'status') || hook?.awaitingInput === true,
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
@@ -3338,6 +3340,7 @@ export class ControlApiService {
     }
 
     private forgetOrchestration(sessionId: string): void {
+        this.shellLeftIdle.delete(sessionId)
         const wasMaster = this.orchestrators.delete(sessionId)
         const wasOpened = this.openedBy.delete(sessionId)
         if (!wasMaster && !wasOpened) return
@@ -3583,15 +3586,22 @@ export class ControlApiService {
         const connectedAt = remote ? this.deps.remoteConnection?.(sessionId)?.since ?? 0 : 0
         const recentOutput = Date.now() - Math.max(lastActivity, connectedAt) < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
-        if (recentOutput) return 'busy'
-        if (!this.deps.mirror.showsBusy(sessionId) && !hookRunning) return 'idle'
-        // A killed agent leaves its busy row on the screen. Looked up once per quiet spell; until that answers, still busy.
-        let quiet = this.quietFronts.get(sessionId)
-        if (quiet?.since !== lastActivity) {
-            this.quietFronts.set(sessionId, (quiet = { since: lastActivity, shell: false }))
-            void this.onlyShellLeft(sessionId).then((shell) => this.quietFronts.set(sessionId, { since: lastActivity, shell }))
+        if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
+            return 'busy'
         }
-        return quiet.shell ? 'idle' : 'busy'
+        return 'idle'
+    }
+
+    /** A killed agent leaves its busy row on the screen; with only the shell left it is idle. Looked at for each answer, never kept. */
+    private async stateNow(sessionId: string, state: SessionState, quietMs = DEFAULT_QUIET_MS): Promise<SessionState> {
+        const quietFor = Date.now() - (this.deps.mirror.lastScreenChangeAt(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId))
+        if (state !== 'busy' || quietFor < quietMs || !(await this.onlyShellLeft(sessionId)) || !this.findSession(sessionId)) return state
+        this.shellLeftIdle.add(sessionId)
+        return 'idle'
+    }
+
+    withStateNow(rows: ApiSession[]): Promise<ApiSession[]> {
+        return Promise.all(rows.map(async (row) => ({ ...row, state: await this.stateNow(row.id, row.state) })))
     }
 
     /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
