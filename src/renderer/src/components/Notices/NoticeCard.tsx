@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import clsx from 'clsx'
-import { Trash2 } from 'lucide-react'
+import { Pencil, Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
 import { formatNoticeTime, noticeMacLabel, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
 
@@ -16,6 +16,8 @@ const placeOf = (row: NoticeSessionView): string => (row.mac ? `${row.mac} · ${
 
 interface NoticeCardProps {
     notice: NoticeView
+    /** The form that changes it, drawn in the card's place. */
+    editForm: (close: () => void) => React.ReactElement
     onShowSession: (sessionId: string) => void
     onRelease: (sessionIds: string[], text: string) => Promise<string | null>
     onStopHere: () => Promise<string | null>
@@ -23,12 +25,13 @@ interface NoticeCardProps {
 }
 
 /** One notice: what it says, how long, and every target session's state — and its Release and Delete. */
-export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRemove }: NoticeCardProps): React.ReactElement {
+export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopHere, onRemove }: NoticeCardProps): React.ReactElement {
     const [releasing, setReleasing] = useState(false)
     const [releaseTo, setReleaseTo] = useState<Set<string>>(new Set())
     const [releaseText, setReleaseText] = useState('')
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [editing, setEditing] = useState(false)
     const active = notice.status === 'active'
     const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read' || s.state === 'left').length
     const readCount = notice.sessions.filter((s) => s.state === 'read').length
@@ -52,6 +55,8 @@ export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRem
         if (!confirmDelete) return setConfirmDelete(true)
         setError(await onRemove())
     }
+
+    if (editing) return <div data-notice-editing={notice.id}>{editForm(() => setEditing(false))}</div>
 
     return (
         <article data-notice={notice.id} data-notice-status={notice.status} className="rounded-lg border border-white/10 bg-white/[0.03]">
@@ -78,6 +83,17 @@ export function NoticeCard({ notice, onShowSession, onRelease, onStopHere, onRem
                     )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                    {active && (
+                        <button
+                            type="button"
+                            data-notice-edit
+                            onClick={() => setEditing(true)}
+                            title="Change its words, who gets it or how long it lasts"
+                            className="h-7 px-2 rounded text-xs flex items-center gap-1 text-gray-400 hover:bg-white/10 hover:text-gray-200"
+                        >
+                            <Pencil size={12} /> Edit
+                        </button>
+                    )}
                     {active && (
                         <button
                             type="button"

@@ -91,6 +91,23 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
         <NoticeCard
             key={notice.id}
             notice={notice}
+            editForm={(close) => (
+                <NoticeForm
+                    editing={notice}
+                    sessions={sessions}
+                    folders={folders}
+                    macs={macs}
+                    onCancel={close}
+                    onPost={async () => null}
+                    onSave={async (changes) => {
+                        const result = await window.api.updateNotice(notice.id, changes)
+                        if (!result.ok) return result.message
+                        close()
+                        load()
+                        return null
+                    }}
+                />
+            )}
             onShowSession={onShowSession}
             onRelease={async (ids, text) => {
                 const result = await window.api.releaseNotice(notice.id, ids, text.trim() || undefined)

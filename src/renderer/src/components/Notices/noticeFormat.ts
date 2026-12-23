@@ -80,3 +80,9 @@ export function releaseStateLabel(release: NonNullable<NoticeSessionView['releas
     if (release.state === 'left') return `Release left in its input box · ${formatNoticeTime(release.at)}`
     return `Release waiting · ${release.reason ? NOTICE_WAIT_LABELS[release.reason] : ''}`
 }
+
+/** How many days from today (1 = today) a notice ending on `until` still runs. */
+export function daysLeft(until: string, now = new Date()): number {
+    const [year, month, day] = until.split('-').map(Number)
+    return Math.round((new Date(year, month - 1, day).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000) + 1
+}
