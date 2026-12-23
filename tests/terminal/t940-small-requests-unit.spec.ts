@@ -1,44 +1,53 @@
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'child_process'
 import type { SessionRelation } from '../../src/shared/types'
-import { FOREST_NODE_HEIGHT, forestMapLayout } from '../../src/renderer/src/utils/sessionMap'
+import { FOREST_BOT_GAP, FOREST_BOT_PAD, FOREST_NODE_HEIGHT, forestMapLayout } from '../../src/renderer/src/utils/sessionMap'
 import { findProjects } from '../../src/renderer/src/utils/findProjects'
 import { newBotForAgent } from '../../src/renderer/src/utils/botForAgent'
 
 /**
- * T940 — the pure parts of the 12-23 small requests: the rules between bots on the Map (e1c3df5c), finding a project by
+ * T940 — the pure parts of the 12-23 small requests: the ground under each bot on the Map (e1c3df5c), finding a project by
  * name or folder (d7290d18), and what «New bot › Copy for agent» says (b3d49b1b).
  */
 
 const opened = (from: string, to: string): SessionRelation => ({ from, to, kind: 'opened', at: 1 })
 
-test.describe('T940 the rules between bots', () => {
+test.describe('T940 the ground under each bot', () => {
     const rows = [
         { id: 'lead', depth: 0 }, { id: 'work', depth: 1 },
-        { id: 'a', depth: 0 }, { id: 'a1', depth: 1 }, { id: 'a2', depth: 1 }, { id: 'a3', depth: 1 },
+        { id: 'a', depth: 0 }, { id: 'a1', depth: 1 }, { id: 'a2', depth: 1 }, { id: 'a3', depth: 1 }, { id: 'a3x', depth: 2 },
         { id: 'b', depth: 0 },
         { id: 'c', depth: 0 }, { id: 'c1', depth: 1 }
     ]
-    const relations = [opened('lead', 'work'), opened('a', 'a1'), opened('a', 'a2'), opened('a', 'a3'), opened('c', 'c1')]
+    const relations = [opened('lead', 'work'), opened('a', 'a1'), opened('a', 'a2'), opened('a', 'a3'), opened('a3', 'a3x'), opened('c', 'c1')]
+    const family: Record<string, string[]> = { a: ['a', 'a1', 'a2', 'a3', 'a3x'], b: ['b'], c: ['c', 'c1'] }
 
-    test('one between two bots, clear of every pill, under all the bot above it opened', () => {
+    test('holds the bot and all it opened, and nothing else; the grounds do not touch', () => {
         const layout = forestMapLayout(rows, ['loose'], relations, ['a', 'b', 'c'])
-        const y = (id: string): number => layout.nodes.find((node) => node.id === id)!.y
-        expect(layout.botRules).toHaveLength(2)
-        const [first, second] = layout.botRules
-        for (const id of ['a', 'a1', 'a2', 'a3']) expect(y(id)).toBeLessThan(first)
-        expect(y('b')).toBeGreaterThan(first)
-        expect(y('b')).toBeLessThan(second)
-        for (const id of ['c', 'c1', 'loose']) expect(y(id)).toBeGreaterThan(second)
-        for (const rule of layout.botRules) {
-            for (const node of layout.nodes) expect(Math.abs(node.y - rule)).toBeGreaterThan(FOREST_NODE_HEIGHT / 2 + 3)
+        expect(layout.botGrounds.map((ground) => ground.id)).toEqual(['a', 'b', 'c'])
+        for (const { id, top, bottom } of layout.botGrounds) {
+            for (const node of layout.nodes) {
+                const [upper, lower] = [node.y - FOREST_NODE_HEIGHT / 2, node.y + FOREST_NODE_HEIGHT / 2]
+                if (family[id].includes(node.id)) {
+                    expect(upper - top, `${node.id} on ${id}`).toBeGreaterThanOrEqual(FOREST_BOT_PAD)
+                    expect(bottom - lower, `${node.id} on ${id}`).toBeGreaterThanOrEqual(FOREST_BOT_PAD)
+                } else {
+                    expect(lower < top || upper > bottom, `${node.id} off ${id}`).toBe(true)
+                }
+            }
         }
-        expect(Math.max(...layout.nodes.map((node) => node.y))).toBeLessThan(layout.height)
+        const [a, b, c] = layout.botGrounds
+        expect(b.top - a.bottom).toBe(FOREST_BOT_GAP)
+        expect(c.top - b.bottom).toBe(FOREST_BOT_GAP)
+        expect(layout.looseTop!).toBeGreaterThan(c.bottom)
     })
 
-    test('one bot or none: no rule', () => {
-        expect(forestMapLayout(rows, [], relations, ['a']).botRules).toEqual([])
-        expect(forestMapLayout(rows, [], relations).botRules).toEqual([])
+    test('a bot that opened nothing has one too; no bot, no ground; the last one stays inside the map', () => {
+        const alone = forestMapLayout([], ['b'], [], ['b'])
+        expect(alone.botGrounds).toHaveLength(1)
+        expect(alone.botGrounds[0].bottom - alone.botGrounds[0].top).toBe(FOREST_NODE_HEIGHT + FOREST_BOT_PAD * 2)
+        expect(alone.botGrounds[0].bottom).toBeLessThan(alone.height)
+        expect(forestMapLayout(rows, [], relations).botGrounds).toEqual([])
     })
 })
 
