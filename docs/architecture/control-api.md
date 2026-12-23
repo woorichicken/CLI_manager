@@ -320,7 +320,7 @@ checks it off. The popover's Reply sends an answer to the asking session through
 | Which session | `sessionId` in the body, else `X-Caller-Session`. Neither → `400 session_required`; an id that names no open session → `404 not_found`. A request without a session has nowhere to lead |
 | AI mark | Sending does **not** set `aiControl` — the sender is the session itself |
 | Repeats | The same session + kind + text while still unread is not added again: it moves to the top with the new time (and the new link, if one was sent). `created: false` says so |
-| Read | (1) The user checks the request off (✓ on its row). (2) **Mark all read**. (3) `POST /v1/inbox/:id/read` — the sender solved it itself. Showing the session, clicking the request (it shows the session) or its link does **not** read it — since 1.22.0 (report b165acc4: reading on sight hid what was still to do) |
+| Read | (1) The user checks the request off (✓ on its row). (2) **Mark all read**. (3) `POST /v1/inbox/:id/read` — the sender solved it itself. Showing the session, clicking the request (it shows the session) or its link does **not** read it — since 1.22. The bell lists every Mac's requests (0034): read on one Mac is read on all. `GET /v1/inbox` lists this Mac's own.0 (report b165acc4: reading on sight hid what was still to do) |
 | Kept | electron-store `inbox`, owned by main (survives restarts; every window sees the same list). At most **200** — the oldest read ones go first. Read ones older than **7 days** are dropped at startup. A session closed (API or sidebar) takes its requests with it |
 | Shown | Bell at the front of the sidebar header with the unread count in red; the main header carries the same bell while the sidebar is closed. Orange dot on the session's row (tree, All sessions, search). macOS Dock badge = unread count |
 
@@ -882,6 +882,8 @@ in place, and no links are copied to an heir.
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
+| POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked. One asked again after `seenAt` stays unread. How another Mac says what was read there (0034) |
+| POST | `/v1/inbox/clear-read` | | `{ cleared }` — drops the read requests |
 | GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
 | POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` | `macs`: see [Notices](#notices)
 | GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |
