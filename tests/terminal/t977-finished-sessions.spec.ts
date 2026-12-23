@@ -56,9 +56,10 @@ async function launch(options: { leadLeavesShell?: boolean } = {}): Promise<{ ca
     const lead = agent('lead', 'Release lead', '--work-ms 300') as { cliCommand: string }
     const leadPidFile = path.join(home, 'lead.pid')
     if (options.leadLeavesShell) {
-        const wrapper = path.join(home, 'lead.sh')
-        fs.writeFileSync(wrapper, `/bin/sh -c 'echo $$ > ${leadPidFile}; exec ${lead.cliCommand}'\n/bin/zsh -f -i\n`)
-        lead.cliCommand = `/bin/zsh -f ${wrapper}`
+        const wrapper = path.join(home, 'wrapped', 'claude')
+        fs.mkdirSync(path.dirname(wrapper))
+        fs.writeFileSync(wrapper, `#!/bin/sh\n/bin/sh -c 'echo $$ > ${leadPidFile}; exec ${lead.cliCommand}'\n/bin/zsh -f -i\n`, { mode: 0o755 })
+        lead.cliCommand = wrapper
     }
     result = await launchAppWithWorkspaces(
         [{ id: 'w977', name: 'T977 project', path: project, sessions: [lead, agent('worker', 'Login fix', '--work-ms 4000')] }] as never,
