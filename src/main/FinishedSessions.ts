@@ -1,0 +1,257 @@
+import type { NoticeAttempt } from './ConversationService'
+
+export const FINISHED_REQUESTS_KEY = 'finishedRequests'
+/** Who typed the line, in ApiInputLog and the Chat's mark */
+export const FINISHED_CLIENT = 'finished'
+export const FINISHED_TICK_MS = 3000
+export const FINISHED_QUIET_MS = 5000
+export const FINISHED_RESTORE_GRACE_MS = 60_000
+const READ_QUIET_MS = 1000
+const PARENT_QUIET_MS = 2000
+const REQUEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_REQUESTS = 500
+const MAX_NAME = 60
+const MAX_WORDS_ALONE = 200
+const MAX_WORDS_TOGETHER = 100
+const MAX_TOGETHER = 5
+
+export interface FinishedRequest {
+    parent: string
+    child: string
+    at: number
+}
+
+export type FinishedActivity = 'busy' | 'asking' | 'resting' | 'exited' | 'starting'
+
+export interface FinishedSessionInfo {
+    name: string
+    agent: boolean
+    local: boolean
+}
+
+export interface FinishedSessionsDeps {
+    store: { get(key: string): unknown; set(key: string, value: unknown): void }
+    enabled(): boolean
+    session(id: string): FinishedSessionInfo | undefined
+    related(parent: string, child: string): boolean
+    settle(id: string): Promise<void>
+    activity(id: string): { state: FinishedActivity; changedAt: number }
+    lastWords(id: string): Promise<{ text: string; error?: boolean }>
+    attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
+    onTyped(parent: string, text: string, children: string[], at: number): void
+    tickMs?: number
+    quietMs?: number
+    restoreGraceMs?: number
+    now?: () => number
+}
+
+interface Finished {
+    request: FinishedRequest
+    name: string
+    words: string
+}
+
+export class FinishedSessions {
+    private requests: FinishedRequest[]
+    private readonly restored: Set<string>
+    private readonly startedAt: number
+    private timer: NodeJS.Timeout | null = null
+    private readonly answers = new Map<string, { changedAt: number; text: string; error?: boolean }>()
+    private running = false
+    private stopped = false
+
+    constructor(private readonly deps: FinishedSessionsDeps) {
+        this.requests = readRequests(deps.store.get(FINISHED_REQUESTS_KEY))
+        this.restored = new Set(this.requests.map((request) => request.child))
+        this.startedAt = this.now()
+    }
+
+    list(): readonly FinishedRequest[] {
+        return this.requests
+    }
+
+    noteInput(target: string, caller: string | undefined, at: number): void {
+        if (!caller || caller === target) return
+        this.drop((request) => request.parent === target && request.child === caller)
+        if (!this.deps.enabled() || this.deps.related(target, caller)) return
+        const parent = this.deps.session(caller)
+        const child = this.deps.session(target)
+        if (!parent?.agent || !parent.local || !child?.local) return
+        this.restored.delete(target)
+        const others = this.requests.filter((request) => request.parent !== caller || request.child !== target)
+        this.save([...others, { parent: caller, child: target, at }].slice(-MAX_REQUESTS))
+        this.poke()
+    }
+
+    noteRead(target: string, caller: string | undefined): void {
+        if (!caller || !this.requests.some((request) => request.parent === caller && request.child === target)) return
+        const { state, changedAt } = this.deps.activity(target)
+        const now = this.now()
+        if (state !== 'exited' && (state !== 'resting' || now - changedAt < READ_QUIET_MS)) return
+        this.drop((request) => request.parent === caller && request.child === target && now - request.at >= READ_QUIET_MS)
+    }
+
+    forget(sessionId: string): void {
+        this.drop((request) => request.parent === sessionId || request.child === sessionId)
+    }
+
+    prune(liveIds: Iterable<string>): void {
+        const live = new Set(liveIds)
+        this.drop((request) => !live.has(request.parent) || !live.has(request.child))
+    }
+
+    poke(): void {
+        if (this.stopped) return
+        if (!this.deps.enabled()) this.drop(() => true)
+        if (this.requests.length > 0 && !this.timer) this.schedule()
+    }
+
+    stop(): void {
+        this.stopped = true
+        if (this.timer) clearTimeout(this.timer)
+        this.timer = null
+    }
+
+    async tick(): Promise<number> {
+        if (this.running) return 0
+        this.running = true
+        try {
+            if (!this.deps.enabled()) this.drop(() => true)
+            const now = this.now()
+            this.drop((request) => now - request.at > REQUEST_MAX_AGE_MS)
+            const byParent = new Map<string, FinishedRequest[]>()
+            for (const request of await this.finishedRequests()) {
+                byParent.set(request.parent, [...(byParent.get(request.parent) ?? []), request])
+            }
+            let typed = 0
+            for (const [parent, requests] of byParent) if (await this.tell(parent, requests)) typed++
+            return typed
+        } finally {
+            this.running = false
+        }
+    }
+
+    private async finishedRequests(): Promise<FinishedRequest[]> {
+        const finished: FinishedRequest[] = []
+        for (const child of new Set(this.requests.map((request) => request.child))) {
+            await this.deps.settle(child)
+            const now = this.now()
+            const { state, changedAt } = this.deps.activity(child)
+            if (state === 'busy') this.restored.delete(child)
+            if (this.restored.has(child) && now - this.startedAt < (this.deps.restoreGraceMs ?? FINISHED_RESTORE_GRACE_MS)) continue
+            const quietMs = this.deps.quietMs ?? FINISHED_QUIET_MS
+            if (state !== 'exited' && (state !== 'resting' || now - changedAt < quietMs)) continue
+            const settled = this.requests.filter((request) => request.child === child && now - request.at >= quietMs)
+            this.drop((request) => settled.includes(request) && !this.deps.related(request.parent, child))
+            const waitsBelow = this.requests.some((request) => request.parent === child && this.deps.related(child, request.child))
+            if (state !== 'exited' && waitsBelow) continue
+            finished.push(...settled.filter((request) => this.requests.includes(request)))
+        }
+        return finished
+    }
+
+    private async tell(parent: string, requests: FinishedRequest[]): Promise<boolean> {
+        const told = requests.slice(0, MAX_TOGETHER)
+        const finished: Finished[] = []
+        for (const request of told) {
+            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words: await this.wordsOf(request.child) })
+        }
+        const still = finished.filter(({ request }) => this.requests.includes(request))
+        if (still.length === 0) return false
+        const line = finishedLine(still.map(({ request, name, words }) => ({ id: request.child, name, words })))
+        let result: NoticeAttempt
+        try {
+            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS))
+        } catch (error) {
+            console.warn('[finished-sessions] could not tell', parent, error)
+            return false
+        }
+        if (result.status === 'waiting') return false
+        this.drop((request) => still.some((one) => one.request === request))
+        if (result.status === 'gone') return false
+        this.deps.onTyped(parent, line, still.map(({ request }) => request.child), this.now())
+        return true
+    }
+
+    private async wordsOf(child: string): Promise<string> {
+        const { state, changedAt } = this.deps.activity(child)
+        let last = this.answers.get(child)
+        if (last?.changedAt !== changedAt) {
+            last = { changedAt, text: '' }
+            try {
+                last = { changedAt, ...(await this.deps.lastWords(child)) }
+            } catch (error) {
+                console.warn('[finished-sessions] could not read the last answer of', child, error)
+            }
+            this.answers.set(child, last)
+        }
+        const said = oneLine(last?.text ?? '')
+        if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
+        if (last?.error) return `Its last turn failed: ${said}`
+        if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'
+        return said
+    }
+
+    private drop(matches: (request: FinishedRequest) => boolean): void {
+        const kept = this.requests.filter((request) => !matches(request))
+        if (kept.length !== this.requests.length) this.save(kept)
+    }
+
+    private save(requests: FinishedRequest[]): void {
+        this.requests = requests
+        for (const child of [...this.answers.keys()]) if (!requests.some((request) => request.child === child)) this.answers.delete(child)
+        this.deps.store.set(FINISHED_REQUESTS_KEY, requests)
+    }
+
+    private schedule(): void {
+        this.timer = setTimeout(async () => {
+            try {
+                await this.tick()
+            } catch (error) {
+                console.error('[finished-sessions] tick failed', error)
+            }
+            this.timer = null
+            this.poke()
+        }, this.deps.tickMs ?? FINISHED_TICK_MS)
+        this.timer.unref?.()
+    }
+
+    private now(): number {
+        return this.deps.now?.() ?? Date.now()
+    }
+}
+
+export function finishedLine(sessions: { id: string; name: string; words: string }[]): string {
+    const tail = '(Sent by CLI Manager, not the person: you gave this work, and the session is at rest now.)'
+    const label = (session: { id: string; name: string }): string => `${clip(oneLine(session.name), MAX_NAME)} · climanager://session/${session.id.slice(0, 8)}`
+    if (sessions.length === 1) {
+        const [only] = sessions
+        return [`[Session finished · ${label(only)}]`, clip(only.words, MAX_WORDS_ALONE), tail].filter(Boolean).join(' ')
+    }
+    const each = sessions.map((session) => [`[${label(session)}]`, clip(session.words, MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
+    return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
+}
+
+export function firstAnswerLine(text: string): string {
+    const lines = text.replace(/```[\s\S]*?(?:```|$)/g, '').split('\n')
+        .map((line) => line.replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').trim())
+        .filter((line) => /[\p{L}\p{N}]/u.test(line) && !line.startsWith('|'))
+    return lines[0] ?? ''
+}
+
+function readRequests(value: unknown): FinishedRequest[] {
+    if (!Array.isArray(value)) return []
+    return value
+        .filter((entry) => typeof entry?.parent === 'string' && typeof entry?.child === 'string' && Number.isFinite(entry?.at))
+        .map(({ parent, child, at }: FinishedRequest) => ({ parent, child, at }))
+        .slice(-MAX_REQUESTS)
+}
+
+function oneLine(text: string): string {
+    return text.replace(/\s+/g, ' ').trim()
+}
+
+function clip(text: string, max: number): string {
+    const characters = [...text]
+    return characters.length > max ? `${characters.slice(0, max - 1).join('')}…` : text
+}
