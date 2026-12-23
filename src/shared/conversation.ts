@@ -212,6 +212,8 @@ export interface PromptMenu {
      * choice): the card then only offers "Answer in Terminal".
      */
     answerable: boolean
+    /** This dialog whichever option is highlighted — a hash, like `signature`: the words may carry a key. */
+    dialog: string
     signature: string
 }
 

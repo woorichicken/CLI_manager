@@ -51,7 +51,7 @@ import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
-import { ControlApiError, ControlApiService } from './ControlApiService'
+import { CONTROL_API_SESSION_CHANNEL, ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
 import { AgentStarts, FirstPromptFiles, isProcessAlive, readClaudeRegistry } from './firstPrompt'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
@@ -80,6 +80,7 @@ import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from 
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
+import { ApprovalAlerts, type ApprovalAlert, type ShownAlert } from './ApprovalAlerts'
 import { personAtDesk } from './atDesk'
 import { SizeHandover } from './sizeHandover'
 import { ApiErrorTails } from './transcript/apiError'
@@ -95,7 +96,7 @@ import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
+import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -1070,6 +1071,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        approvalAlerts.forget(sessionId)
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
         botService.noteSession(sessionById(sessionId))
         browserService?.forgetSession(sessionId)
@@ -1869,6 +1871,65 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
         : undefined
 })
 
+/** Test windows never put an alert on the person's screen: tests read these instead. */
+interface TestApprovalAlert extends ApprovalAlert { sessionId: string; closed: boolean; click(): void }
+const testApprovalAlerts: TestApprovalAlert[] = []
+if (isTestHeadless) (globalThis as { __approvalAlerts?: TestApprovalAlert[] }).__approvalAlerts = testApprovalAlerts
+
+function showApprovalAlert(sessionId: string, alert: ApprovalAlert): ShownAlert {
+    const click = (): void => showSessionForPerson(sessionId)
+    if (isTestHeadless) {
+        const entry: TestApprovalAlert = { ...alert, sessionId, closed: false, click }
+        testApprovalAlerts.push(entry)
+        return { close: () => { entry.closed = true } }
+    }
+    if (!Notification.isSupported()) return { close: () => undefined }
+    const notification = new Notification({ ...alert, icon: logoIcon })
+    notification.on('click', click)
+    notification.show()
+    return notification
+}
+
+/** The person pressed an alert: their session comes to the front. No AI mark — no AI asked for it. */
+function showSessionForPerson(sessionId: string): void {
+    const workspace = storedWorkspaces().find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
+    if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
+        showLoopPage(sessionId)
+    } else if (workspace) {
+        controlApiService.revealSession(sessionId)
+        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId } satisfies ControlApiSessionEvent)
+    }
+    if (isBackgroundMode) showFromBackground()
+    else bringMainWindowForward()
+}
+
+/**
+ * Another Mac may show this session as well: it runs on one, came from one, or lives in this Mac's daemon, which other
+ * Macs read. All of them show the banner; only a Mac someone touched in the last two minutes makes the sound.
+ */
+function mayShowOnAnotherMac(sessionId: string): boolean {
+    const session = sessionById(sessionId)
+    return session?.remote?.via === 'daemon' || Boolean(session?.fromOtherMac) || terminalManager.ptyOwner(sessionId) === 'daemon'
+}
+
+const approvalAlertsWanted = (settings: UserSettings | undefined): boolean => settings?.notifications?.enabled !== false
+// kept in memory: a store read parses config.json, too much for every second
+let approvalAlertsOn = approvalAlertsWanted(store.get('settings') as UserSettings | undefined)
+store.onDidChange('settings', () => {
+    approvalAlertsOn = approvalAlertsWanted(store.get('settings') as UserSettings | undefined)
+})
+
+const approvalAlerts = new ApprovalAlerts({
+    mirror: terminalMirror,
+    sessionName: (id) => sessionNameOf(id) ?? null,
+    hookWaits: (id) => shownHookStatus(id)?.awaitingInput === true,
+    isSeen: (id) => unseenDone.isSeen(id),
+    isSilentHere: (id) => mayShowOnAnotherMac(id) && !personAtDesk(),
+    enabled: () => approvalAlertsOn,
+    show: showApprovalAlert,
+    phone: (id, alert) => phone?.server.approvalWaits(id, alert)
+})
+
 // The poller runs for any of its reasons: the sidebar's dots or a Board / Map tab open in the main window
 // (agent visualisation ③ ④ — main/statusPollerReasons.ts).
 const statusPollerReasons = new StatusPollerReasons()
@@ -1906,24 +1967,9 @@ agentHookBridge.on('claude-statusline', (payload) => {
 
 agentStatusResolver.on('status', (update: AgentStatusUpdate) => {
     broadcast('agent-status-update', update)
-
-    // A permission prompt is the one state where the agent cannot make progress
-    // without the user, so it is worth an OS notification even when the app is
-    // in the background.
-    if (update.awaitingInput && Notification.isSupported()) {
-        const settings = store.get('settings') as UserSettings | undefined
-        if (settings?.notifications?.enabled === false) return
-
-        const session = listTerminals().find((t) => t.terminalId === update.terminalId)
-        new Notification({
-            title: 'Agent needs you',
-            body: update.detail
-                ? `Waiting for approval: ${update.detail}`
-                : `An agent is waiting for your input${session ? ` in ${path.basename(session.cwd)}` : ''}`,
-            icon: logoIcon
-        }).show()
-    }
 })
+
+agentStatusResolver.on('ask', ({ terminalId, detail }) => approvalAlerts.hookAsked(terminalId, detail))
 
 usageTracker.on('update', (snapshot: UsageSnapshot) => {
     broadcast('usage-update', snapshot)
@@ -5708,6 +5754,7 @@ app.whenReady().then(async () => {
     updateInboxBadge(inbox.unreadCount())
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
+    approvalAlerts.start()
 
     // apply() never throws; a port conflict shows up in Settings instead of blocking boot.
     void controlApiServer.apply(getControlApiSettings()).then((state) => {
@@ -5720,6 +5767,7 @@ app.whenReady().then(async () => {
     phone = setupPhone({
         store,
         remoteState: (id) => remoteSessions.state(id),
+        toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,
@@ -5873,6 +5921,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    approvalAlerts.stop()
     noticeDelivery?.stop()
     foreignSessions.stop()
     hostSessions.stop()
