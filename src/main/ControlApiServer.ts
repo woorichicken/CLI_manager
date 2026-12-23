@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'f
 import { homedir } from 'os'
 import { join } from 'path'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
+import { FIRST_PROMPT_FEATURES } from './firstPrompt'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
 import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
@@ -438,7 +439,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect']
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -579,6 +580,7 @@ export class ControlApiServer {
                 }
                 return service.setSessionLabels(params.id, { role: body.role, tags: body.tags }, forwarded)
             }),
+            route('POST', '/v1/sessions/:id/size', ({ params, body, client, forwarded }) => service.sizeForAnotherMac(params.id, body, client, forwarded)),
             route('POST', '/v1/sessions/:id/bot', ({ params, body }) => {
                 if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')
                 return service.setSessionBot(params.id, body.bot)

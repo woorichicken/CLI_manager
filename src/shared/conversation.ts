@@ -492,6 +492,7 @@ export type ChatForkResult =
           name: string
           /** the first message went in (false: there was none, or it could not be typed — `note` says why) */
           messageSent: boolean
+          messagePending?: true
           note?: string
       }
     | {
@@ -537,6 +538,8 @@ export interface SessionMention {
     workspace: string
     /** absent for a session with no relation to this one */
     relation?: SessionMentionRelation
+    /** the session is a bot's (this Mac's, or another Mac's shown here) */
+    bot?: true
 }
 
 /** The chat's own preferences (Settings › Chat), handed to the view as a prop. */
@@ -570,12 +573,19 @@ export interface ChatPreferences {
      * (fb 4c6ea086). Off: the running block opens, as in ovis by default. Default on.
      */
     foldWork?: boolean
+    /** Settings › Chat «Show progress reports» (`UserSettings.showProgressReports`): the agent's words between steps stand outside the work blocks. */
+    progressReports?: boolean
     /**
      * Messages the Control API typed — another session, Autocron, an AI outside the app — and the agent's answers to
      * them (efa3932b r2): `'dim'` shows them faded under «From <session>», `'hide'` leaves them out of the chat. «Mine»
      * leaves them out either way. Default dim.
      */
     otherSessionMessages?: 'dim' | 'hide'
+}
+
+/** What the Chat follows of the app's settings; a setting of its own beside `chat` joins it here. */
+export function chatPreferencesOf(settings: { chat?: ChatPreferences; showProgressReports?: boolean }): ChatPreferences {
+    return { ...settings.chat, progressReports: settings.showProgressReports === true }
 }
 
 export const DEFAULT_QUICK_REPLIES = ['continue', 'yes', 'no', 'retry']
@@ -639,6 +649,8 @@ export interface ChatStars {
     subscribe(onChange: () => void): () => void
     star(sessionId: string, turn: StarTurnRef): Promise<StarResult>
     unstar(starId: string): Promise<StarResult>
+    /** the person's own line on a star; empty takes it off */
+    note(starId: string, text: string): Promise<StarResult>
     /** the star this session's Chat was asked to show, until it is taken */
     wanted(sessionId: string): StarredMessage | null
     subscribeWanted(sessionId: string, onChange: () => void): () => void
@@ -715,6 +727,8 @@ export interface ChatTransport {
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>
     /** Opens a web address outside the app. */
     openLink(url: string): void
+    /** Opens a web address in the app's Browser tab (653bead0). Absent (a phone): no such item. */
+    openLinkInApp?(sessionId: string, url: string): void
     /**
      * The chat's right-click menu on a picked path (62653864) — the terminal's «Reveal in Finder» and «Open in
      * Editor». `path` as the person picked it (relative to the session's folder, `~/`, `:12` after it). Absent

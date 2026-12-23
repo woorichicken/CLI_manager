@@ -1,5 +1,5 @@
 import type { SessionMention } from '../../../shared/conversation'
-import type { SessionRelation, Workspace } from '../../../shared/types'
+import type { SessionRelation, TerminalSession, Workspace } from '../../../shared/types'
 import { sessionTreeFor, unlistedSessionIds, type RelatedEntry } from './relatedSessions'
 import { truncateGraphemes } from './middleTruncate'
 
@@ -33,8 +33,10 @@ export function sessionMentionsFor(input: {
     viewedIds?: string[]
     query?: string
     limit?: number
+    /** Another Mac's bot carries no `bot` on its session here: who knows those bots says so. */
+    isRemoteBot?: (session: TerminalSession) => boolean
 }): SessionMention[] {
-    const { relations, sessionId, workspaces, viewedIds = [], query = '', limit = MAX_SESSION_MENTIONS } = input
+    const { relations, sessionId, workspaces, viewedIds = [], query = '', limit = MAX_SESSION_MENTIONS, isRemoteBot } = input
     const unlisted = unlistedSessionIds(relations, workspaces)
     const tree = sessionTreeFor(relations, sessionId, workspaces)
     const rows: SessionMention[] = []
@@ -43,7 +45,7 @@ export function sessionMentionsFor(input: {
         for (const entry of entries) {
             if (placed.has(entry.session.id)) continue
             placed.add(entry.session.id)
-            rows.push({ id: entry.session.id, name: entry.session.name, workspace: entry.workspace.name, ...(relation ? { relation } : {}) })
+            rows.push({ id: entry.session.id, name: entry.session.name, workspace: entry.workspace.name, ...(relation ? { relation } : {}), ...(entry.session.bot || isRemoteBot?.(entry.session) ? { bot: true as const } : {}) })
         }
     }
     add(tree.descendants, 'below')

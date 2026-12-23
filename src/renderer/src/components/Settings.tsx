@@ -26,6 +26,8 @@ import { SessionStatusOptions } from './SessionStatusOptions'
 import { HeaderButtonsSetting } from './HeaderButtonsSetting'
 import { GuideSettings } from './GuideSettings'
 import { requestAppPageTab } from '../hooks/usePluginTabs'
+import type { PtyDaemonRunning } from '../../../shared/types'
+import { DaemonVersion } from './DaemonVersion'
 import { requestSidebarBots } from '../utils/sidebarViewRequest'
 import { SidebarBotsSetting } from './SidebarBotsSetting'
 import { SettingsCategoryList, revealSetting } from './SettingsCategoryList'
@@ -113,6 +115,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         return () => window.clearTimeout(timer)
     }, [revealTitle, activeCategory])
     const [appVersion, setAppVersion] = useState<string>('')
+    const [daemon, setDaemon] = useState<PtyDaemonRunning | null>(null)
     const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' })
     const [showUpdateHelp, setShowUpdateHelp] = useState(false)
     // Shell configuration states
@@ -190,6 +193,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
             // Get app version
             window.api.getAppVersion().then(setAppVersion)
+            window.api.ptyDaemonRunning().then(setDaemon).catch(() => setDaemon(null))
 
             // Listen for update status
             const unsubscribe = window.api.onUpdateStatus((data) => {
@@ -470,6 +474,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 <HelpCircle size={10} />
                                             </button>
                                         </div>
+                                        {daemon && <DaemonVersion daemon={daemon} appVersion={appVersion} />}
                                         <a
                                             href={CHANGELOG_URL}
                                             target="_blank"

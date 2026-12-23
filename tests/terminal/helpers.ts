@@ -99,6 +99,8 @@ export async function launchAppWithSessions(sessions: SeedSession[]): Promise<La
 }
 
 export interface LaunchOptions {
+    /** Runs once the app's data folder is made, before the app starts. */
+    beforeLaunch?: (userDataDir: string) => Promise<void>
     /** Merged over the default seeded settings. */
     settings?: Record<string, unknown>
     customTemplates?: Array<{ id: string; name: string; icon: string; description: string; command: string }>
@@ -222,6 +224,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
         fs.mkdirSync(path.dirname(path.join(userDataDir, file)), { recursive: true, mode: 0o700 })
         fs.writeFileSync(path.join(userDataDir, file), text, { mode: 0o600 })
     }
+    await options.beforeLaunch?.(userDataDir)
 
     const app = await electron.launch({
         args: [...(options.electronArgs ?? []), path.join(options.appRoot ?? APP_ROOT, 'out/main/index.js')],

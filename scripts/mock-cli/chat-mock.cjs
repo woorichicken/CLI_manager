@@ -99,6 +99,7 @@
 const fs = require('fs')
 const crypto = require('crypto')
 const path = require('path')
+const given = require('./given-prompt.cjs')
 
 const arg = (name, fallback) => {
     const index = process.argv.indexOf(name)
@@ -999,16 +1000,17 @@ function feed(chunk) {
 const startDelayAt = process.argv.indexOf('--start-delay-ms')
 const START_DELAY_MS = startDelayAt >= 0 ? Number(process.argv[startDelayAt + 1]) : 0
 function start() {
-    process.stdin.setRawMode?.(true)
-    process.stdin.setEncoding('utf8')
+    given.input.setRawMode?.(true)
+    given.input.setEncoding('utf8')
     // Bracketed paste, as Claude Code and Codex ask for it.
     out('\x1b[?2004h')
     say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
     if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
     say('')
     draw()
-    process.stdin.on('data', feed)
+    given.input.on('data', feed)
     process.stdout.on('resize', draw)
+    if (given.prompt) submit(given.prompt)
 }
 if (START_DELAY_MS > 0) {
     // T507 needs the agent to own the terminal, before it has drawn even one row.

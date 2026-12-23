@@ -22,6 +22,7 @@ import type { BotTidyResult } from './botMemory'
 export const CRON_TICK_MS = 30_000
 /** Who made a job in the Loop tab. Any other `createdBy` is a Control API client. */
 export const CRON_MADE_IN_WINDOW = 'app'
+const DISCARDED_NOTE = 'Nothing had happened in the session, so it was closed.'
 const API_OFF_NOTE = 'the Control API is off — this job was made over the API, so it runs only while the API is on (Settings)'
 
 /**
@@ -73,6 +74,8 @@ export interface CronBackgroundDeps {
      * closing would lose the scrollback, or the draft, for good.
      */
     close(sessionId: string): CronRunConversation | null
+    /** Closes a session its prompt never reached, only when nothing at all happened in it. False: kept. */
+    discard(sessionId: string): Promise<boolean>
     /** Opens a new session that resumes the conversation, shown in the main window. Its id. */
     resume(conversation: CronRunConversation): Promise<string>
     /** The session stopped on a question: the person is asked once, in the app's inbox. */
@@ -491,7 +494,10 @@ export class CronService {
             return { status: 'failed', sessionId: opened.sessionId, note: opened.note ?? 'the terminal did not start' }
         }
         if (!opened.promptSent) {
-            return { status: 'failed', sessionId: opened.sessionId, note: opened.note ?? 'the prompt was not sent' }
+            const note = opened.note ?? 'the prompt was not sent'
+            // one more empty session a run otherwise: a job that cannot start fails the same way every time
+            if (await this.deps.background?.discard(opened.sessionId)) return { status: 'failed', note: `${note} ${DISCARDED_NOTE}` }
+            return { status: 'failed', sessionId: opened.sessionId, note }
         }
         return { status: 'started', sessionId: opened.sessionId, ...(opened.note ? { note: opened.note } : {}) }
     }
