@@ -23,6 +23,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 보호된 닫기 — Esc 하나만 누른 것은 「사람이 입력함」으로 안 센다
+- Date: 2026-12-23
+- Where: `src/main/CLISessionTracker.ts` `filterProtocolInput` — 혼자 온 `\x1b` 를 응답의 첫 글자로 보고 붙든다.
+- What: `directInput` 이 안 나가, 팀장이 연 세션에서 사람이 Esc 만 눌러 턴을 끊은 뒤에도 `close-owned-work` 가 닫을 수 있다. `personTypedSince` 는 센다. 뒤이어 글자를 치면 그때 센다.
+- Surfaced by: T854 를 만들며(고치기 전부터 있던 동작).
+
 ### 🐛 사이드바 Threads — 긴 인용이 두 줄에서 안 잘린다
 - Date: 2026-12-22
 - Where: `src/renderer/src/components/Sidebar/SidebarThreads.tsx` `sidebar-thread-quote` 의 `block … line-clamp-2`.

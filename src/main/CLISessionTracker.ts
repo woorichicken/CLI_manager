@@ -159,7 +159,7 @@ export class CLISessionTracker {
             if (state.mode === 'csi') {
                 state.sequence += char
                 if (char >= '@' && char <= '~') {
-                    if (!/^\x1b\[(?:[IO]|\??\d+;\d+R|[?>]?\d+(?:;\d+)*c|\??\d+n)$/.test(state.sequence)) clean += state.sequence
+                    if (!/^\x1b\[(?:[IO]|\??\d+;\d+R|[?>]?\d+(?:;\d+)*c|\??\d+n|\??\d+;[0-4]\$y)$/.test(state.sequence)) clean += state.sequence
                     state = undefined
                 } else if (state.count > 256) { clean += state.sequence; state = undefined }
                 continue
