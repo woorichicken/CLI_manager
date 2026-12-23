@@ -142,12 +142,9 @@ export function parseAgentProcesses(stdout: string): AgentProcess[] | null {
     return rows.length ? rows : null
 }
 
-/** A Codex started with its first prompt shows all of it here: up to 100,000 characters a session (decision 0033). */
-const PROCESS_LIST_MAX_BYTES = 32 * 1024 * 1024
-
 export async function readAgentProcesses(run: AgentCommandRunner = runAgentCommand): Promise<AgentProcess[] | null> {
     try {
-        const { stdout } = await run('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,tpgid=,lstart=,args='], { timeout: 2_000, maxBuffer: PROCESS_LIST_MAX_BYTES, env: { ...process.env, LC_ALL: 'C' } })
+        const { stdout } = await run('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,tpgid=,lstart=,args='], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })
         return parseAgentProcesses(stdout)
     } catch { return null }
 }

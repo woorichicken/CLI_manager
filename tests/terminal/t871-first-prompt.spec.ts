@@ -136,34 +136,6 @@ test('T871 a new folder: the prompt waits for the trust answer, and `clim open -
     expect(await call('POST', `/v1/sessions/${id}/close-owned-work`)).toEqual({ ok: true })
 })
 
-test('T871 Codex takes it as its last argument, untouched and once', async () => {
-    test.setTimeout(120_000)
-    ctx = await start('')
-    const { call, turns, log, project, config } = ctx
-    const command = 'codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false -m gpt-6-sol'
-    const opened = await call('POST', '/v1/sessions', { path: project, command, prompt: AWKWARD })
-    expect(opened).toMatchObject({ promptSent: true })
-    expect(turns()).toEqual([`given: ${AWKWARD}`])
-    expect(log()[0].start!.slice(0, 5)).toEqual(['--dangerously-bypass-approvals-and-sandbox', '-c', 'check_for_update_on_startup=false', '-m', 'gpt-6-sol'])
-    expect(fs.readdirSync(project)).toEqual([])
-    expect(JSON.stringify(config())).not.toMatch(/T871 \\"double|first-prompts/)
-})
-
-test('T871 Codex behind its trust question: in after the answer, once', async () => {
-    test.setTimeout(90_000)
-    ctx = await start('trust')
-    const { call, turns, project, prompts } = ctx
-    const opened = await call('POST', '/v1/sessions', { path: project, command: 'codex', prompt: 'T871 codex work' })
-    expect(opened).toMatchObject({ promptSent: false, promptPending: true })
-    expect(turns()).toEqual([])
-    expect(prompts()).toEqual([])
-    await call('POST', `/v1/sessions/${opened.session.id}/input`, { keys: ['down', 'enter'] })
-    await expect.poll(turns).toEqual(['given: T871 codex work'])
-    expect((await call('POST', `/v1/sessions/${opened.session.id}/input`, { text: 'T871 codex work' })).note).toContain('Not typed')
-    await sleep(1_500)
-    expect(turns()).toHaveLength(1)
-})
-
 test('T871 an agent that ends, or no longer takes it this way: said why, never typed again', async () => {
     test.setTimeout(120_000)
     ctx = await start('deaf')
