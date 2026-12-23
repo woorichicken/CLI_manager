@@ -537,6 +537,70 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'list_quick_replies',
+        description:
+            "The quick replies of Settings › Chat on this Mac — the one-tap chips over an empty message box, in Chat and on its phones: each one's id, text and colour in order, whether this Mac's Chat shows them (shownInChat), and whether its phones do (shownOnPhones: only once a list is saved here; the app's default ones are not). For another Mac's, host_api with /v1/quick-replies.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'add_quick_reply',
+        description:
+            'Add one quick reply (Settings › Chat), at the end or at index. At most 8 (quick_replies_full); a text already on the list is quick_reply_exists. Windows and phones follow.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                text: { type: 'string', description: 'What one tap sends. One line.' },
+                color: { type: 'string', description: 'blue, green, amber, red, purple, pink, teal, or none (default).' },
+                index: { type: 'number', description: 'Its place, 0 = first. Default: last.' }
+            },
+            required: ['text']
+        }
+    },
+    {
+        name: 'update_quick_reply',
+        description: "Change one quick reply's text, colour or place; the others stay as they are. A new text gives it a new id.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                reply: { type: 'string', description: 'Its id, or its text.' },
+                text: { type: 'string' },
+                color: { type: 'string', description: 'blue, green, amber, red, purple, pink, teal, or none.' },
+                index: { type: 'number', description: 'Its new place, 0 = first.' }
+            },
+            required: ['reply']
+        }
+    },
+    {
+        name: 'remove_quick_reply',
+        description: 'Remove one quick reply (Settings › Chat); the others stay.',
+        inputSchema: { type: 'object', properties: { reply: { type: 'string', description: 'Its id, or its text.' } }, required: ['reply'] }
+    },
+    {
+        name: 'list_keyboard_shortcuts',
+        description:
+            "Every shortcut of Settings › Keyboard on this Mac: the action, its label, the keys in effect (binding, null: none), its default, and whether it was changed. For another Mac's, host_api with /v1/keyboard-shortcuts.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'set_keyboard_shortcut',
+        description:
+            'Give an action of Settings › Keyboard other keys. Refused as the screen refuses it: no modifier or an unknown key (bad_shortcut), keys another action has (shortcut_in_use, with usedBy). To swap two, send both in one update_settings: { "keyboard": { "shortcuts": { "<action>": {…}, "<action>": {…} } } }.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', description: 'The action from list_keyboard_shortcuts, e.g. toggleSidebar.' },
+                modifiers: { type: 'array', items: { type: 'string', enum: ['mod', 'shift', 'alt'] }, description: 'At least one. mod is ⌘ on a Mac, Ctrl elsewhere.' },
+                code: { type: 'string', description: 'The key: one character ("b", "]", "1") or ArrowLeft, PageUp, Enter, F5, ….' }
+            },
+            required: ['action', 'modifiers', 'code']
+        }
+    },
+    {
+        name: 'reset_keyboard_shortcut',
+        description: 'Put one action of Settings › Keyboard back to its default keys. Refused (shortcut_in_use) while another action has them.',
+        inputSchema: { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] }
+    },
+    {
         name: 'claude_account_on_this_mac',
         description:
             "The Claude account new local sessions on this Mac start with (Settings › Agents «Claude account on this Mac») — for a Mac whose keychain has no Claude login. The shell of each new session reads ~/.config/climanager-tokens/token-<name> (a setup token from `claude setup-token`); the app keeps only the name. Without account it only reads the choice; account \"none\" sets none (this Mac's own login), any other value sets that name. Open sessions keep what they started with.",
@@ -1024,6 +1088,12 @@ function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<st
     return body
 }
 
+/** add_quick_reply / update_quick_reply arguments as the REST body: colour «none» is null there. */
+function quickReplyArgs(args: Record<string, unknown>): Record<string, unknown> {
+    const color = str(args, 'color')
+    return { text: str(args, 'text'), color: color === 'none' ? null : color, index: num(args, 'index') }
+}
+
 function bool(args: Record<string, unknown>, key: string): boolean | undefined {
     const value = args[key]
     if (value === undefined || value === null) return undefined
@@ -1317,6 +1387,20 @@ async function callTool(
             if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
             return JSON.stringify(service.updateSettings(settings), null, 1)
         }
+        case 'list_quick_replies':
+            return JSON.stringify(service.quickReplies(), null, 1)
+        case 'add_quick_reply':
+            return JSON.stringify(service.addQuickReply(quickReplyArgs(args)), null, 1)
+        case 'update_quick_reply':
+            return JSON.stringify(service.updateQuickReply(str(args, 'reply', true) ?? '', quickReplyArgs(args)), null, 1)
+        case 'remove_quick_reply':
+            return JSON.stringify(service.removeQuickReply(str(args, 'reply', true) ?? ''), null, 1)
+        case 'list_keyboard_shortcuts':
+            return JSON.stringify(service.keyboardShortcuts(), null, 1)
+        case 'set_keyboard_shortcut':
+            return JSON.stringify(service.setKeyboardShortcut(str(args, 'action', true) ?? '', { modifiers: args.modifiers, code: args.code }), null, 1)
+        case 'reset_keyboard_shortcut':
+            return JSON.stringify(service.setKeyboardShortcut(str(args, 'action', true) ?? '', null), null, 1)
         case 'claude_account_on_this_mac': {
             const account = str(args, 'account')
             if (account === undefined) return JSON.stringify(service.localClaudeAccount(), null, 1)

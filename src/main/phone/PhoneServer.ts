@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import http from 'http'
 import type { AddressInfo, Socket } from 'net'
 import { existsSync, readFileSync } from 'fs'
@@ -417,6 +418,7 @@ export class PhoneServer {
             }
             await handlePhoneApi(req, res, url, {
                 ...this.deps,
+                listSessions: () => ({ ...this.deps.listSessions(), chatSettingsRev: this.chatSettingsRev() }),
                 access,
                 owner: who.owner!,
                 stillAllowed: () => this.stillAllowed(access),
@@ -464,9 +466,17 @@ export class PhoneServer {
             // only Hide travels, the same way: a missing key is the default (dim)
             ...(this.deps.progressReports?.() ? { progressReports: true as const } : {}),
             ...(this.deps.hideOtherSessions?.() ? { otherSessionMessages: 'hide' as const } : {}),
+            chatSettingsRev: this.chatSettingsRev(),
             // no Dock on this Mac: the page has no line for it at all
             ...(this.deps.dock?.installed() ? { dock: true as const } : {})
         }
+    }
+
+    /** Changes when what a phone takes from Settings › Chat does. */
+    private chatSettingsRev(): string {
+        const { quickReplies, quickRepliesSet, pinLastMessage, foldWorkOff, progressReports, hideOtherSessions } = this.deps
+        const followed = [quickReplies?.(), this.quickReplyColors(), quickRepliesSet?.(), pinLastMessage?.(), foldWorkOff?.(), progressReports?.(), hideOtherSessions?.()]
+        return createHash('sha256').update(JSON.stringify(followed)).digest('hex').slice(0, 12)
     }
 
     /** The key a page subscribes with; none when the key file is malformed (Settings › Phone says why). */

@@ -86,6 +86,8 @@ import { hookSaysRunning } from './hookRunning'
 import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
+import { addQuickReply, quickRepliesView, removeQuickReply, updateQuickReply, type ApiQuickReplies, type ApiQuickReply, type QuickReplyChange } from './quickReplyApi'
+import { changeShortcuts, isShortcutAction, shortcutsView, shortcutView, type ApiShortcut, type ApiShortcuts } from './shortcutApi'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
 
 const DEFAULT_QUIET_MS = 1500
@@ -2702,6 +2704,56 @@ export class ControlApiService {
         if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
         if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
         return { ...this.getSettings(), changed: result.changed }
+    }
+
+    /** `GET /v1/quick-replies`: Settings › Chat «Quick replies», with whether this Mac's Chat and its phones show them. */
+    quickReplies(): ApiQuickReplies {
+        return quickRepliesView(this.settingsStore().get()?.chat)
+    }
+
+    /** `POST /v1/quick-replies`: one more reply, at the end or at `index`. */
+    addQuickReply(body: unknown): ApiQuickReplies & { quickReply: ApiQuickReply } {
+        return this.saveQuickReplies(addQuickReply(this.settingsStore().get()?.chat, body))
+    }
+
+    /** `PATCH /v1/quick-replies/:reply`: that reply's text, colour or place; the others stay. */
+    updateQuickReply(ref: string, body: unknown): ApiQuickReplies & { quickReply: ApiQuickReply } {
+        return this.saveQuickReplies(updateQuickReply(this.settingsStore().get()?.chat, ref, body))
+    }
+
+    /** `DELETE /v1/quick-replies/:reply`. */
+    removeQuickReply(ref: string): ApiQuickReplies {
+        const change = removeQuickReply(this.settingsStore().get()?.chat, ref)
+        if (!change.ok) throw new ControlApiError(change.status, change.code, change.message)
+        this.updateSettings({ chat: change.patch })
+        return this.quickReplies()
+    }
+
+    private saveQuickReplies(change: QuickReplyChange): ApiQuickReplies & { quickReply: ApiQuickReply } {
+        if (!change.ok) throw new ControlApiError(change.status, change.code, change.message)
+        this.updateSettings({ chat: change.patch })
+        const view = this.quickReplies()
+        return { quickReply: view.quickReplies.find((reply) => reply.id === change.id)!, ...view }
+    }
+
+    /** `GET /v1/keyboard-shortcuts`: every action of Settings › Keyboard with the keys in effect and its default. */
+    keyboardShortcuts(): ApiShortcuts {
+        return shortcutsView(this.settingsStore().get()?.keyboard)
+    }
+
+    /** `GET /v1/keyboard-shortcuts/:action`. */
+    keyboardShortcut(action: string): { shortcut: ApiShortcut } {
+        if (!isShortcutAction(action)) throw new ControlApiError(404, 'unknown_shortcut', `There is no shortcut "${action}". GET /v1/keyboard-shortcuts lists them.`)
+        return { shortcut: shortcutView(this.settingsStore().get()?.keyboard, action) }
+    }
+
+    /** `PATCH` and `DELETE /v1/keyboard-shortcuts/:action`: that action's keys; `null` puts its default back. */
+    setKeyboardShortcut(action: string, binding: unknown): { shortcut: ApiShortcut } {
+        const saved = this.settingsStore().get()?.keyboard?.shortcuts as Record<string, unknown> | undefined
+        const change = changeShortcuts(saved, { [action]: binding })
+        if (!change.ok) throw new ControlApiError(change.status, change.code, change.message, { action, ...(change.usedBy ? { usedBy: change.usedBy } : {}) })
+        if (binding !== null || saved?.[action] !== undefined) this.updateSettings({ keyboard: { shortcuts: { [action]: binding } } })
+        return this.keyboardShortcut(action)
     }
 
     private settingsStore(): NonNullable<ControlApiDeps['settings']> {

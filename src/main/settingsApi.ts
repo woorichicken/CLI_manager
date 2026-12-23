@@ -8,7 +8,10 @@ import {
     type UserSettings
 } from '../shared/types'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
+import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatPreferences, type QuickReplyColor } from '../shared/conversation'
 import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotsFolder, isHiddenBotEntry } from '../shared/bots'
+import { checkQuickReplyColor, checkQuickReplyText, tooManyQuickReplies } from './quickReplyApi'
+import { changeShortcuts, type SavedShortcuts } from './shortcutApi'
 
 export type SettingAccess = 'open' | 'locked' | 'read-only'
 
@@ -184,7 +187,64 @@ const email: Check = (value) => {
     return /^[^\s@]+@[^\s@]+$/.test(checked.value as string) ? checked : bad('must be an email address')
 }
 
-const NOT_YET = 'Not opened to the API yet — no check written for its values (see docs/backlog.md).'
+const CHAT_LOCKED = 'Only the quick replies of Settings › Chat are open to the API.'
+const DICTATION_LOCKED = 'The dictation log keeps microphone text and sound (decision 0012) — only the person turns it on or off.'
+const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' | 'quickReplyColors' | 'showQuickReplies'>, string> = {
+    enterSends: CHAT_LOCKED,
+    returnSendsOnTouch: CHAT_LOCKED,
+    pinLastMessage: CHAT_LOCKED,
+    openFilesInApp: CHAT_LOCKED,
+    foldWork: CHAT_LOCKED,
+    progressReports: 'Not kept here — the setting is showProgressReports.',
+    otherSessionMessages: CHAT_LOCKED,
+    dictationLog: DICTATION_LOCKED,
+    dictationLogAudio: DICTATION_LOCKED
+}
+
+const quickReplies: Check = (value) => {
+    const checked = list(checkQuickReplyText)(value, undefined)
+    if (!checked.ok) return checked
+    const problem = tooManyQuickReplies((checked.value as string[]).length)
+    return problem ? bad(problem) : checked
+}
+
+const quickReplyColors: Check = (value) => {
+    if (!isRecord(value)) return bad('must be an object of { "<reply>": "<colour>" }')
+    const out: [string, unknown][] = []
+    for (const [reply, color] of Object.entries(value)) {
+        const checked = checkQuickReplyColor(color)
+        if (!checked.ok) return bad(`"${reply}": ${checked.message}`)
+        if (checked.value !== null) out.push([reply.trim(), checked.value])
+    }
+    return good(Object.fromEntries(out))
+}
+
+const chatFields = object({
+    quickReplies,
+    quickReplyColors,
+    showQuickReplies: boolean,
+    ...Object.fromEntries(Object.keys(CHAT_LOCKED_FIELDS).map((field) => [field, good]))
+})
+
+/** Colours are kept by reply: one sent for a reply that is not on the list is refused, one left from a removed reply goes. */
+const chat: Check = (value, current) => {
+    const checked = chatFields(value, current)
+    if (!checked.ok) return checked
+    const { quickReplyColors: colors, ...rest } = checked.value as ChatPreferences
+    const replies = cleanQuickReplies(rest.quickReplies ?? DEFAULT_QUICK_REPLIES)
+    const sent = isRecord(value) && isRecord(value.quickReplyColors) ? Object.keys(value.quickReplyColors).map((reply) => reply.trim()) : []
+    const stray = sent.find((reply) => !replies.includes(reply))
+    if (stray !== undefined) return bad(`quickReplyColors names "${stray}", which is not one of the quick replies`)
+    const kept: Record<string, QuickReplyColor> | undefined = keepQuickReplyColors(colors, replies)
+    return good(kept ? { ...rest, quickReplyColors: kept } : rest)
+}
+
+/** Merged action by action, unlike other object settings: two callers that set different actions both keep theirs. */
+const shortcuts: Check = (value, current) => {
+    if (!isRecord(value)) return bad('must be an object of { "<action>": { modifiers, code } }')
+    const changed = changeShortcuts(current as SavedShortcuts | undefined, value)
+    return changed.ok ? good(changed.shortcuts) : bad(`"${changed.action}": ${changed.message}`)
+}
 
 /**
  * Every top-level key of UserSettings, and what the Control API may do with it (rule 2026-12-16: what a person can
@@ -245,7 +305,10 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     },
     showHomeWorkspace: { access: 'open', check: boolean },
     homeWorkspacePath: { access: 'open', check: text(1000) },
-    keyboard: { access: 'locked', reason: NOT_YET },
+    keyboard: {
+        access: 'open',
+        check: object({ scrollShortcuts: boolean, showScrollButtons: boolean, shortcuts }, { scrollShortcuts: true, showScrollButtons: true })
+    },
     showSessionCount: { access: 'open', check: boolean },
     terminalPreview: {
         access: 'open',
@@ -287,10 +350,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
             port: 'The API would move itself to another port — Settings › Agents does that.'
         }
     },
-    chat: {
-        access: 'locked',
-        reason: `${NOT_YET} Its dictation log keeps microphone text and sound (decision 0012) — opening that is the person's call.`
-    },
+    chat: { access: 'open', check: chat, lockedFields: CHAT_LOCKED_FIELDS },
     phone: { access: 'locked', reason: 'Turns on a server that listens beyond this Mac — decision 0009.' }
 }
 

@@ -592,6 +592,34 @@ export function chatPreferencesOf(settings: { chat?: ChatPreferences; showProgre
 
 export const DEFAULT_QUICK_REPLIES = ['continue', 'yes', 'no', 'retry']
 
+/** The chat shows this many quick replies at most. */
+export const MAX_QUICK_REPLIES = 8
+
+/** The list as Settings › Chat saves it: trimmed, without blanks or repeats, cut at the most the chat shows. */
+export function cleanQuickReplies(replies: readonly string[]): string[] {
+    return [...new Set(replies.map((reply) => reply.trim()).filter(Boolean))].slice(0, MAX_QUICK_REPLIES)
+}
+
+/**
+ * A list edited here and changed elsewhere since `before`: what either side added or removed counts. The order is the
+ * one that moved — `edited`'s, unless the other side reordered the entries it kept.
+ */
+export function mergeEditedList(edited: readonly string[], saved: readonly string[], before: readonly string[]): string[] {
+    const without = (list: readonly string[], other: readonly string[]): string[] => list.filter((entry) => !other.includes(entry))
+    const inBoth = (list: readonly string[], other: readonly string[]): string => JSON.stringify(list.filter((entry) => other.includes(entry)))
+    const carry = (onto: readonly string[], to: readonly string[]): string[] => {
+        const removed = without(before, to)
+        const out = onto.filter((entry) => !removed.includes(entry))
+        for (const entry of without(to, before)) {
+            if (out.includes(entry)) continue
+            const above = to.slice(0, to.indexOf(entry)).reverse().find((candidate) => out.includes(candidate))
+            out.splice(above === undefined ? 0 : out.indexOf(above) + 1, 0, entry)
+        }
+        return out
+    }
+    return inBoth(before, saved) === inBoth(saved, before) ? carry(edited, saved) : carry(saved, edited)
+}
+
 /** The fixed colours a quick reply chip can take — chat.css holds each one's text, border and fill per theme. */
 export const QUICK_REPLY_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'pink', 'teal'] as const
 export type QuickReplyColor = (typeof QUICK_REPLY_COLORS)[number]
