@@ -492,6 +492,7 @@ export type ChatForkResult =
           name: string
           /** the first message went in (false: there was none, or it could not be typed — `note` says why) */
           messageSent: boolean
+          messagePending?: true
           note?: string
       }
     | {

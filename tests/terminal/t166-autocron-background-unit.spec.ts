@@ -45,6 +45,7 @@ function harness(over: Partial<CronServiceDeps> = {}) {
             }
             return conversation
         },
+        discard: async () => false,
         resume: async (conversation) => {
             log.push(`resume ${conversation.id}`)
             return 'resumed-1'

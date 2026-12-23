@@ -340,6 +340,7 @@ const api = {
     getSessionResumeCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-session-resume-command', sessionId),
     watchCodexSession: (sessionId: string, command: string): Promise<boolean> =>
         ipcRenderer.invoke('watch-codex-session', sessionId, command),
+    takeFirstPrompt: (sessionId: string): Promise<string> => ipcRenderer.invoke('take-first-prompt', sessionId),
     rewriteCliCommand: (command: string): Promise<{ command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null> =>
         ipcRenderer.invoke('rewrite-cli-command', command),
 

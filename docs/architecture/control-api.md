@@ -494,7 +494,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | Bookmark | Per job, the end of the last tick (`autocronCheckedAt`). It moves **before** the run starts, so a crash never replays a run. Switching a job on, or changing its schedule, restarts it at now — no catch-up of the old schedule or of time it was off |
 | Window | A new job's form has **Save & run now** (saves, then runs once — the schedule and bookmark do not move; editing has Save only). The detail has `Details · Chat`: Chat shows a run's session in the same Chat view as the main window (no terminal — a terminal view attaches to one window). «Talk here» on a run picks it; the default is the newest run with a session. An attach job links to its loop in the Loops tab instead |
 | Runs | `started` (session opened and prompt sent / typed into the loop) · `failed` (`note` why; also a notification; `sessionId` when its session is open) · `missed`. `trigger`: `scheduled`, `caught-up`, `manual`. `sessionId` → «Open session» (focuses it in the main window; an attach run shows the main window's Loop tab on that loop; a closed background session is resumed — see Background). `closedAt` · `conversation`: the background session was closed when done. A run still starting when the next comes → that one fails ("previous run was still starting") |
-| Background | A `new` run's session opens **hidden** (`TerminalSession.hidden`, 2026-11-24 request 「기본은 안 보이고, 루프 화면에서 열면 추가」): the sidebar's lists, ⌘[ ] and the phone list leave it out the way they leave out reply threads (`unlistedSessionIds`); search, the Loop tab's Autocron Chat and the API still reach it. It joins the lists for good when a person opens it — «Open session», `focus_session`, or viewing it in the main window any other way (search, an inbox request, a session link — main's `push-recent-session`). Each tick (`sweepBackground`): idle **10 min** (`CRON_IDLE_CLOSE_MS` — no output, not working, no background shell/agent counted on screen, no question) → closed, its conversation (`agent`, `id`, start command, `cwd`, name) copied to the run (`closedAt`, `conversation`), and the run's button reads **Resume**: a new, listed session runs `<the session's own command> --resume <id>` (Codex `resume <id>`, the restart's `agentResumeCommand`) and the run names it. Only a Claude/Codex session with a conversation id and no unsent draft is closed — anything else is shown instead (closing would lose its scrollback or the draft) and never closed by Autocron again. A question on screen → one inbox request (`question`) per question, never closed. A failed start is shown at once; a hidden session no live run owns (job deleted, record cut at 500) is shown on the next tick. Why hiding is not headless (`types.ts` «claude -p»): the session is a real terminal the person can open at any time, and the run row links to it |
+| Background | A `new` run's session opens **hidden** (`TerminalSession.hidden`, 2026-11-24 request 「기본은 안 보이고, 루프 화면에서 열면 추가」): the sidebar's lists, ⌘[ ] and the phone list leave it out the way they leave out reply threads (`unlistedSessionIds`); search, the Loop tab's Autocron Chat and the API still reach it. It joins the lists for good when a person opens it — «Open session», `focus_session`, or viewing it in the main window any other way (search, an inbox request, a session link — main's `push-recent-session`). Each tick (`sweepBackground`): idle **10 min** (`CRON_IDLE_CLOSE_MS` — no output, not working, no background shell/agent counted on screen, no question) → closed, its conversation (`agent`, `id`, start command, `cwd`, name) copied to the run (`closedAt`, `conversation`), and the run's button reads **Resume**: a new, listed session runs `<the session's own command> --resume <id>` (Codex `resume <id>`, the restart's `agentResumeCommand`) and the run names it. Only a Claude/Codex session with a conversation id and no unsent draft is closed — anything else is shown instead (closing would lose its scrollback or the draft) and never closed by Autocron again. A question on screen → one inbox request (`question`) per question, never closed. A failed start is shown at once — unless its prompt never went and nothing at all happened in it (`closeIfUntouched`: still hidden, Claude's empty input box, no sent prompt, memo, question or conversation words): then it is closed, and the run keeps why, so a job that cannot start leaves no session a run (2026-12-23); a hidden session no live run owns (job deleted, record cut at 500) is shown on the next tick. Why hiding is not headless (`types.ts` «claude -p»): the session is a real terminal the person can open at any time, and the run row links to it |
 | Kept | electron-store `autocrons` (max **100**), `autocronRuns` (newest **500**, all jobs), `autocronCheckedAt`. Deleting a job deletes its runs |
 | AI mark | Sessions opened by a job are marked `aiControl.client = "autocron"` |
 
@@ -807,12 +807,12 @@ in place, and no links are copied to an heir.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect"] }` |
+| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect", "first-prompt-in-command:claude"] }` |
 | GET | `/v1/workspaces` | `?query=` substring | workspaces with `kind`, session counts, `folder` (`{ id, name }` or `null`), `registeredBy` (`ai`\|`user`), `registeredByClient`, `ephemeral` |
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
-| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptRefused?, note? }` |
+| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `refuseDraft`, `force`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, promptPending?, promptRefused?, note? }` |
 | GET | `/v1/sessions/:id` | | session |
 | GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled, claudeAccount, addedBy, runsCliManager }] }` — Settings › Remote hosts, no ssh run. `addedBy`: `api` or `user`. `runsCliManager`: new sessions there live in its CLI Manager (decision 0024), not its tmux |
 | POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |
@@ -954,9 +954,23 @@ when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
 
 ### Opening with a prompt
 
-`prompt` is sent only when the start command is running (the shell has a child process), the
-screen has then been quiet for 2s, and no question is showing. Otherwise `promptSent: false` and
-`note` says why — typically Claude Code asking whether to trust a new folder.
+Claude Code takes `prompt` **with its start command**, from a file (decision
+[0033](../decisions/0033-first-prompt-goes-in-with-the-start-command.md)); nothing is typed into its screen. `/v1/health`
+`features` names each agent that does: `first-prompt-in-command:<agent>`.
+
+- `promptSent: true` — the agent took it.
+- `promptSent: false`, **`promptPending: true`** — it is not in yet and goes in by itself, usually after a startup question
+  (`session.awaitingInput`) is answered with `keys`. **Do not send it again.** If the same caller does, `/input` answers
+  `submitted: true` with a `note` and types nothing — once, until two minutes after it went in.
+- `promptSent: false` with only `note` — it certainly did not go in: the agent or its terminal ended. The app does not type it again.
+- A release cannot take back a prompt already given: it stops only one still to be typed.
+- When it went in: the first turn of `GET /v1/sessions/:id/turns` has the time in `ts` and the opener in `via`.
+
+Otherwise — another agent, a command the app cannot read to its end, a prompt starting with `/` or `!`, a remote session, a
+bot — `prompt` is typed. It is sent only when the start command is running (the shell has a child process), Claude says it
+is ready (its SessionStart hook, or `idle` in its registry) or the screen has then been quiet for 2s, and no question is showing. With Claude's idle input box on screen «quiet»
+is the screen not changing, its seasonal snow left out (`rowsWithoutSnow`); anything else must print nothing. Otherwise
+`promptSent: false` and `note` says why — typically Claude Code asking whether to trust a new folder.
 
 A release after the session opened, while the program starts or while the prompt is typed, stops the prompt too. The call
 still answers with the open session, so do not open it again: `promptSent: false`, and `promptRefused`

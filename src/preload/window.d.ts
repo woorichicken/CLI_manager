@@ -176,6 +176,8 @@ declare global {
             onSessionRestoreBlocked: (callback: (data: { sessionId: string; message: string }) => void) => () => void
             getSessionResumeCommand: (sessionId: string) => Promise<string | undefined>
             watchCodexSession: (sessionId: string, command: string) => Promise<boolean>
+            /** What to add to a new session's start command so its first prompt goes in with it; '' for none. Given once. */
+            takeFirstPrompt: (sessionId: string) => Promise<string>
             rewriteCliCommand: (command: string) => Promise<{ command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null>
 
             // System Monitor

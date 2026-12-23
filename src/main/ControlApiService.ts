@@ -24,6 +24,7 @@ import { AgentConversations, AgentConversationError } from './agentConversations
 import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
+import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
 import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
@@ -95,6 +96,9 @@ const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
 
 const WAIT_POLL_MS = 200
+const READY_ASK_MS = 500
+/** How long after a pending first prompt went in its opener's own second send of it is still taken for the same one. */
+const SAME_PROMPT_MS = 2 * 60_000
 const MAX_WAIT_MS = 10 * 60 * 1000
 
 const SLEPT_WHEN_POLL_LATE_BY_MS = 5_000
@@ -436,6 +440,8 @@ export interface OpenSessionResult {
     createdFolder: boolean
     terminalStarted: boolean
     promptSent: boolean
+    /** Not in yet, and it goes in by itself (a startup question is answered first): the caller must not send it again. */
+    promptPending?: true
     note?: string
     /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release, a terminal that did not take it or an agent started again (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
@@ -667,6 +673,8 @@ export interface ControlApiDeps {
     botConversationStarted?: (sessionId: string) => boolean
     /** An agent the session runs before its conversation is stored: a Codex awaiting its first message (index.ts). */
     pendingAgent?: (sessionId: string) => string | undefined
+    /** An agent's start as it tells it itself, and the first prompt given with the start command (decision 0033). */
+    starts?: AgentStarts
 }
 
 export interface ForkSessionInput {
@@ -682,6 +690,8 @@ export interface ForkSessionResult {
     session: ApiSession
     scope: 'whole' | 'excerpt'
     messageSent: boolean
+    /** Not in yet, and it goes in by itself: do not send it again. */
+    messagePending?: true
     note?: string
 }
 
@@ -714,6 +724,8 @@ export class ControlApiService {
     private readonly controlGenerations = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
     private readonly preambleClaims = new Set<string>()
+    /** First prompts answered `promptPending`, with who opened the session: that caller's same text is not typed, once. */
+    private readonly pendingPrompts = new Map<string, { text: string; caller?: string; client?: string; until: number }>()
 
     controlGeneration(sessionId: string): number {
         return this.controlGenerations.get(sessionId) ?? 0
@@ -1223,6 +1235,9 @@ export class ControlApiService {
         applySessionLabels(session, { role, tags: input.tags })
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
+        const generation = this.controlGeneration(session.id)
+        const hasPrompt = Boolean(input.prompt?.trim())
+        if (hasPrompt && !remote && !input.bot) this.offerFirstPrompt(session.id, command, input.prompt!, () => this.controlGeneration(session.id) === generation)
 
         this.deps.mirror.attach(session.id)
 
@@ -1236,7 +1251,6 @@ export class ControlApiService {
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
 
-        const generation = this.controlGeneration(session.id)
         this.emit({
             type: 'opened',
             workspaceId: workspace.id,
@@ -1269,7 +1283,15 @@ export class ControlApiService {
             addNote(`The prompt was not sent — ${code}: ${message}`)
         }
 
-        const hasPrompt = Boolean(input.prompt?.trim())
+        const given = hasPrompt ? await this.firstPromptGiven(session.id, terminalStarted) : null
+        if (given) {
+            const { sent, pending, note } = this.settleFirstPrompt(session.id, given, input.prompt!, { caller: input.caller, client: input.client })
+            result.promptSent = sent
+            if (pending) result.promptPending = true
+            if (note) addNote(note)
+            result.session = this.getSession(session.id)
+            return result
+        }
         const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, command !== undefined, remote !== undefined)
         const released = hasPrompt ? this.releasedSince(session.id, generation) : null
         if (released) {
@@ -1336,12 +1358,15 @@ export class ControlApiService {
             ...(parent.templateId ? { templateId: parent.templateId } : {}),
             ...(this.opensInChat(input.command, parent.templateId ? this.findTemplate(parent.templateId)?.openIn : undefined, false) ? { openInChat: true } : {})
         }
+        const generation = this.controlGeneration(session.id)
+        const hasPrompt = Boolean(input.prompt.trim())
+        // judged by the parent's own command: the fork's is that one with the fork's words added by this app
+        if (hasPrompt) this.offerFirstPrompt(session.id, input.cliCommand, input.prompt, () => this.controlGeneration(session.id) === generation && (input.allowed?.() ?? true))
         this.deps.mirror.attach(session.id)
         const workspaces = this.workspaces()
         const target = workspaces.find((w) => w.id === workspace.id)!
         target.sessions = [...(target.sessions ?? []), session]
         this.deps.store.set('workspaces', workspaces)
-        const generation = this.controlGeneration(session.id)
         this.emit({ type: 'opened', workspaceId: workspace.id, sessionId: session.id, session, focus: false })
         this.deps.relations.recordOpened(input.parentId, session.id, Date.now(), input.anchor)
         input.onOpened?.(session.id)
@@ -1349,7 +1374,14 @@ export class ControlApiService {
         const result: ForkOpenResult = { sessionId: session.id, name: session.name, messageSent: false }
         const terminalStarted = await this.waitForPty(session.id, PTY_START_TIMEOUT_MS)
         if (terminalStarted && input.watchCodex) this.deps.watchCodexStart?.(session.id, input.cliCommand)
-        const hasPrompt = Boolean(input.prompt.trim())
+        const given = hasPrompt ? await this.firstPromptGiven(session.id, terminalStarted) : null
+        if (given) {
+            const { sent, pending, note } = this.settleFirstPrompt(session.id, given, input.prompt, input.aiClient ? { client: input.aiClient } : null)
+            result.messageSent = sent
+            if (pending) result.messagePending = true
+            if (note) result.note = note
+            return result
+        }
         const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, true)
         const released = hasPrompt ? this.releasedSince(session.id, generation) : null
         if (released) {
@@ -1398,12 +1430,71 @@ export class ControlApiService {
             input.client || 'api'
         )
         if (result.status === 'rejected') throw new ControlApiError(FORK_REFUSALS[result.reason] ?? 500, result.reason, result.message)
-        return { session: this.getSession(result.sessionId), scope, messageSent: result.messageSent, ...(result.note ? { note: result.note } : {}) }
+        return { session: this.getSession(result.sessionId), scope, messageSent: result.messageSent, ...(result.messagePending ? { messagePending: true as const } : {}), ...(result.note ? { note: result.note } : {}) }
     }
 
-    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
+    /** Before the session is announced: the window types its start command soon after. */
+    private offerFirstPrompt(sessionId: string, command: string | undefined, prompt: string, wanted: () => boolean): void {
+        const agent = this.deps.starts ? firstPromptAgent(command, prompt, this.deps.resolveAlias) : null
+        if (agent && prompt.length <= MAX_TEXT_LENGTH) this.deps.starts!.offer(sessionId, agent, prompt, wanted)
+    }
+
+    /** What came of a prompt given with the start command; null when it was not, so it is typed. */
+    private async firstPromptGiven(sessionId: string, terminalStarted: boolean): Promise<{ outcome: Exclude<FirstPromptOutcome, 'declined'>; at: number } | null> {
+        const { starts } = this.deps
+        if (!starts) return null
+        if (!terminalStarted) {
+            starts.forget(sessionId)
+            return null
+        }
+        const outcome = await starts.outcome(sessionId)
+        return outcome.kind === 'declined' ? null : { outcome: outcome.kind, at: outcome.handedAt }
+    }
+
+    private settleFirstPrompt(
+        sessionId: string, given: { outcome: Exclude<FirstPromptOutcome, 'declined'>; at: number }, prompt: string, origin: { caller?: string; client?: string } | null
+    ): { sent: boolean; pending: boolean; note?: string } {
+        const { outcome, at } = given
+        const sent = outcome === 'taken'
+        const pending = !sent && outcome !== 'ended'
+        const note = (): void => { if (origin) this.deps.noteApiInput?.(sessionId, prompt, origin, at) }
+        // on record before it goes in, so a late landing is never the person's; an ignored one may be for nothing
+        if (sent || (pending && outcome !== 'ignored')) note()
+        if (pending) {
+            const guard = { text: sameWords(prompt), caller: origin?.caller, client: origin?.client, until: Infinity }
+            if (origin) this.pendingPrompts.set(sessionId, guard)
+            void this.deps.starts!.landed(sessionId).then((landed) => {
+                if (landed) {
+                    guard.until = Date.now() + SAME_PROMPT_MS
+                    if (outcome === 'ignored') note()
+                } else if (this.pendingPrompts.get(sessionId) === guard) this.pendingPrompts.delete(sessionId)
+            })
+        }
+        const lastLine = outcome === 'ended' || outcome === 'ignored' ? this.deps.mirror.summary(sessionId).text : ''
+        const why = FIRST_PROMPT_NOTES[outcome]
+        return { sent, pending, ...(why ? { note: lastLine ? `${why} Last line on its screen: ${maskWords(lastLine)}` : why } : {}) }
+    }
+
+    /** The opener sending a first prompt again that goes in by itself (`clim open --template` answers the trust question, then does). */
+    private swallowsPendingPrompt(sessionId: string, input: SendInputInput): boolean {
+        const pending = this.pendingPrompts.get(sessionId)
+        if (!pending || input.text === undefined || input.submit === false || input.keys?.length) return false
+        if (Date.now() > pending.until) {
+            this.pendingPrompts.delete(sessionId)
+            return false
+        }
+        if (input.caller !== pending.caller || input.client !== pending.client || sameWords(input.text) !== pending.text) return false
+        this.pendingPrompts.delete(sessionId)
+        return true
+    }
+
+    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; note?: string }> {
         if (input.controlledOnly) this.controlled(sessionId, { written: false })
         else this.markAiControlled(sessionId, input.client)
+        if (this.swallowsPendingPrompt(sessionId, input)) {
+            const { workspace, session } = this.requireSession(sessionId)
+            return { ...this.describe(workspace, session), submitted: true, note: PROMPT_ALREADY_GIVEN }
+        }
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
@@ -1413,7 +1504,7 @@ export class ControlApiService {
 
     async sendInputAndWait(
         sessionId: string, input: SendInputInput, timeoutMs: number, signal: AbortSignal
-    ): Promise<{ output: ApiWaitResult; submitted?: false }> {
+    ): Promise<{ output: ApiWaitResult; submitted?: boolean }> {
         const generation = this.controlGeneration(sessionId)
         const { submitted } = await this.sendInput(sessionId, { ...input, generation })
         const output = await this.waitForIdle(sessionId, {
@@ -1882,6 +1973,20 @@ export class ControlApiService {
 
     hiddenSessionIds(): string[] {
         return this.workspaces().flatMap((w) => (w.sessions ?? []).filter((s) => s.hidden).map((s) => s.id))
+    }
+
+    /** Closes a background session that shows an unused input box and carries nothing of anyone's; false: kept. */
+    async closeIfUntouched(sessionId: string): Promise<boolean> {
+        await this.deps.mirror.flush(sessionId)
+        const session = this.findSession(sessionId)?.session
+        if (
+            !session?.hidden || [session.memo, ...(session.memoPages ?? [])].some((page) => page?.trim()) ||
+            this.typingLanes.has(sessionId) || this.deps.hasOtherApiInput?.(sessionId, '') ||
+            this.deps.mirror.hasExited(sessionId) || this.deps.mirror.showsAwaitingInput(sessionId) ||
+            !this.deps.mirror.showsUnusedInputBox(sessionId)
+        ) return false
+        this.closeSession(sessionId)
+        return true
     }
 
     private readonly metadataReads = new Map<string, Set<string>>()
@@ -3582,10 +3687,18 @@ export class ControlApiService {
         })
     }
 
+    /** Snow never stops printing: with Claude's idle input box on screen only a change of the screen counts, else any output. */
+    private startupChangeAt(sessionId: string): number {
+        const { mirror } = this.deps
+        return (mirror.showsIdleInputBox(sessionId) ? mirror.lastScreenChangeAt(sessionId) : null) ?? mirror.lastOutputAt(sessionId)
+    }
+
     private async waitForStartup(sessionId: string, expectCommand: boolean, remote = false): Promise<boolean> {
+        const openedAt = Date.now()
         await sleep(STARTUP_MIN_MS)
         const started = Date.now()
         let programSeenAt = 0
+        let askedAt = 0
         while (Date.now() - started < STARTUP_TIMEOUT_MS) {
             if (remote) {
                 if (this.deps.remoteInputRefusal?.(sessionId)) {
@@ -3594,7 +3707,7 @@ export class ControlApiService {
                 }
                 await this.deps.mirror.flush(sessionId)
                 if (this.deps.mirror.showsAwaitingInput(sessionId)) return true
-                if (this.deps.mirror.showsComposer(sessionId) && Date.now() - this.deps.mirror.lastOutputAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
+                if (this.deps.mirror.showsComposer(sessionId) && Date.now() - this.startupChangeAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
                 await sleep(WAIT_POLL_MS)
                 continue
             }
@@ -3606,8 +3719,15 @@ export class ControlApiService {
                 }
                 programSeenAt ||= Date.now()
             }
+            if (expectCommand && this.deps.starts && Date.now() - askedAt >= READY_ASK_MS) {
+                askedAt = Date.now()
+                const ready = await this.deps.starts.ready(sessionId, openedAt)
+                await this.deps.mirror.flush(sessionId)
+                // without bracketed paste a line break in the prompt would press Enter
+                if (ready && this.deps.mirror.bracketedPaste(sessionId)) return true
+            }
             await this.deps.mirror.flush(sessionId)
-            const quietSince = Math.max(this.deps.mirror.lastOutputAt(sessionId), programSeenAt)
+            const quietSince = Math.max(this.startupChangeAt(sessionId), programSeenAt)
             if (Date.now() - quietSince >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
             await sleep(WAIT_POLL_MS)
         }
@@ -3626,6 +3746,23 @@ const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the s
 function inputBusy(message: string): ControlApiError {
     return new ControlApiError(409, 'input_busy', message)
 }
+
+const PROMPT_ALREADY_GIVEN = 'Not typed: this is the first prompt the session was opened with, and it goes in by itself. If the screen shows it never did, send it once more.'
+
+const FIRST_PROMPT_NOTES: Partial<Record<FirstPromptOutcome, string>> = {
+    question:
+        'The program is asking a question (for example whether to trust this folder). The prompt goes in by itself once it is answered: ' +
+        'read the screen, answer with send_input keys (e.g. ["down","enter"]), and do not send the prompt again.',
+    late:
+        'The prompt was given with the start command, but the agent was not seen taking it within a minute. It may still go in: ' +
+        'read the screen before sending it again.',
+    ended: 'The prompt was given with the start command, but the agent ended before taking it. It was not typed again.',
+    ignored:
+        'The agent sits ready without taking the prompt given with its start command (this version may no longer accept it that way). ' +
+        'It was not typed again. Read the screen: when it is still empty, send the prompt with send_input.'
+}
+
+const sameWords = (text: string): string => text.replace(/\r\n?/g, '\n').trim()
 
 function clampLines(lines?: number): number {
     if (!lines || !Number.isFinite(lines)) return DEFAULT_OUTPUT_LINES
