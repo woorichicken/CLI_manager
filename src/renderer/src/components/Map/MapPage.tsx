@@ -566,7 +566,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                                 {...canvasHandlers}
                             />
                         ) : forest && forest.nodes.length > 0 ? (
-                            <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop, botsTop: forest.botsTop }} {...canvasHandlers} />
+                            <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop, botsTop: forest.botsTop, botGrounds: forest.botGrounds }} {...canvasHandlers} />
                         ) : (
                             <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                         )}

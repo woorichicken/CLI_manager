@@ -7,6 +7,7 @@ import {
     previewSessionTab,
     moveSessionTab,
     pruneSessionTabs,
+    restoreSessionTab,
     showSessionTabs,
     withTabIds,
 } from '../../../shared/sessionTabs'
@@ -45,6 +46,8 @@ export interface SessionTabsApi {
     keepTab: (id: string) => void
     /** Makes a kept tab a preview again (right-click › Unpin) — only one on screen. */
     makePreview: (id: string) => void
+    /** A session that came back (Undo) gets its tab where it was. */
+    restoreTab: (id: string, before: string[], preview: boolean) => void
     /** The tab on screen when the app last saved, once — App shows it after a restart. */
     takeRestoreId: () => string | null
 }
@@ -137,6 +140,10 @@ export function useSessionTabs({ active, enabled, preview, ready, viewedSessionI
         setState((prev) => keepSessionTab(prev, id))
     }, [])
 
+    const restoreTab = useCallback((id: string, before: string[], preview: boolean) => {
+        setState((prev) => restoreSessionTab(prev, id, before, preview))
+    }, [])
+
     const onScreenRef = useRef(onScreenIds)
     onScreenRef.current = onScreenIds
     const makePreview = useCallback((id: string) => {
@@ -149,5 +156,5 @@ export function useSessionTabs({ active, enabled, preview, ready, viewedSessionI
         return restoreIdRef.current
     }, [])
 
-    return { ids: enabled ? state.ids : [], previewIds: enabled ? state.previewIds : [], loaded, closeTab, closeTabs, moveTab, keepTab, makePreview, takeRestoreId }
+    return { ids: enabled ? state.ids : [], previewIds: enabled ? state.previewIds : [], loaded, closeTab, closeTabs, moveTab, keepTab, makePreview, restoreTab, takeRestoreId }
 }

@@ -134,8 +134,23 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         // the host's login profile opens a program of its own: nothing is typed into it, and the conversation is still the
         // one to go on with when the host is gone again before any agent was seen
         await mac.page.getByTestId('view-toggle-terminal').click()
+        // with the Memos tab open all along: a memo deleted while its session was away is not back with the session
+        await mac.page.keyboard.press('Meta+6')
+        const memoCard = mac.page.locator('[data-memo-card="mini-lead"]')
+        await expect(memoCard).toHaveCount(1)
         await restartHost()
+        await expect.poll(() => session('mini-lead') ?? null, { timeout: 20_000 }).toBeNull()
+        const closedToggle = mac.page.locator('[data-memos-closed-toggle]')
+        if (await closedToggle.getAttribute('aria-expanded') !== 'true') await closedToggle.click()
+        await memoCard.hover()
+        await memoCard.locator('[data-memo-delete]').click()
+        await memoCard.locator('[data-memo-delete]').click()
+        await expect(memoCard).toHaveCount(0)
         await mini.page.evaluate(() => window.api.writeTerminal('mini-lead', '\r'))
+        await expect.poll(() => session('mini-lead')?.remote?.hostOwned ?? null, { timeout: 20_000 }).toBe(true)
+        await mac.page.waitForTimeout(1000)
+        await expect.soft(memoCard, 'the deleted memo').toHaveCount(0)
+        await mac.page.keyboard.press('Escape')
         await mac.page.waitForTimeout(1000)
         fs.writeFileSync(path.join(box.home, '.zshrc'), 'sleep 0.7\ncat > "$HOME/typed"\n')
         await expect.poll(() => screen(mac.page), { timeout: 20_000 }).toMatch(/Press Enter/)

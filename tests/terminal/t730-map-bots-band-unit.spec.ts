@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import {
+    FOREST_BOT_PAD,
     FOREST_COLUMN_STEP,
     FOREST_NODE_HEIGHT,
     forestMapLayout,
@@ -89,7 +90,7 @@ test.describe('T730 Map Bots band (unit)', () => {
         const layout = layoutOf(['bot'], [], ['bot'])
         expect(layout.botsTop).toBe(MAP_PADDING)
         expect(layout.looseTop).toBeNull()
-        expect(nodeOf(layout, 'bot').y).toBe(MAP_PADDING + FOREST_NODE_HEIGHT / 2)
+        expect(nodeOf(layout, 'bot').y).toBe(MAP_PADDING + FOREST_BOT_PAD + FOREST_NODE_HEIGHT / 2)
     })
 
     test('a bot opened by another bot: both stand in the band, no line between them', () => {

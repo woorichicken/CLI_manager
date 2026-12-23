@@ -71,7 +71,7 @@ export function planHostSessions(input: {
     }
 }
 
-export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean }
+export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean; sharedMemo?: unknown }
 
 export type IncomingHostMetadata = Omit<HostMetadata, 'role'> & { role: string | null }
 
@@ -233,7 +233,7 @@ export class HostSessions {
                 }
                 this.deps.bringRelationsBack?.()
                 this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
-                if (live.some(t => t.hostOwn && !t.meta?.from && !t.exited)) this.deps.refreshMetadata?.(host)
+                if (live.some(t => !t.exited)) this.deps.refreshMetadata?.(host)
             }
         } catch (error) {
             console.warn('[host-sessions] look-around failed:', error)

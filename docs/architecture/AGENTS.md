@@ -89,6 +89,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - 메모가 있으면 아이콘이 노란색으로 변경되어 내용 존재를 표시
 - Escape 키로 즉시 닫기
 - 세션을 닫아도 메모는 남는다(2026-12-23 사람 결정, 그 전엔 함께 지워졌다) — `ClosedMemos` 가 닫는 모든 길(`onSessionForgotten`)에서 글 있는 쪽을 config.json `closedMemos` 로 옮긴다(최근 500개, 넘치면 오래된 것부터). 사람이 지울 때까지 남고, 다른 맥 세션이 같은 id 로 다시 보이면 메모도 돌아간다. 닫기 직전 0.5초 안에 친 글은 `update-session-memo` 가 늦게 와도 받는다
+- 다른 맥에서 도는 세션(`remote.via: 'daemon'`)의 메모는 **그 맥의 것**이다(결정 0029, 2026-12-23) — `HostMemos` 가 10초 목록으로 받고 고치면 바로 보낸다. 안 닿으면 여기 두었다가 닿을 때 보내고, 양쪽이 고쳤으면 둘 다 남긴다. 세션의 `hostMemo` 가 그 상태이고 `HostMemoNote` 가 「Not on … yet」·「Can't reach …」·「too old」 한 줄을 그린다. `update-session-memo` 의 다섯째 인자 `seen` 은 창이 고치기 전에 보던 쪽들
 - **Memos 탭**(`app:memos`, ⌘6 · View ▾ › Memos → · 메모 창의 네모 넷 버튼 · 접힌 사이드바 줄): 글 있는 모든 세션(스레드·숨긴 세션도)의 메모를 사이드바 순서로 카드 한 장씩 — 누르면 그 세션, 연필은 카드 안 편집, 복사는 보이는 쪽, ⌘F 는 모든 쪽·세션·폴더 이름. 맨 아래 「Closed sessions」. `components/Memos/` · 순수 함수 `utils/memoCards.ts`
   - 메모 창과 Memos 탭은 `utils/memoWrites.ts` 로 서로의 저장을 바로 듣는다(App 의 세션 사본은 메모 저장을 따라가지 않는다). 저장 전 타자가 있으면 그쪽이 이긴다
   - 종이 색은 Settings › General 「Memo paper」(`settings.memoPaper` yellow·dark, 없으면 yellow) — 두 화면이 `memoPaper.css` 의 같은 변수를 쓴다
@@ -285,7 +286,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - **수동 연결**: 사이드바 세션 우클릭 「Connect to agent conversation…」. `AgentConversations`가 목록과 연결을 IPC·REST·MCP에 공통 제공한다. Claude가 앞이면 종료 안내, Codex 앞의 Claude 줄은 force와 무관하게 거절, 파일 보유 Codex는 그 대화만, 미보유 Codex의 같은 도구 대화는 Started here 또는 경고 뒤 Connect anyway. 전경 조회 실패는 unknown으로 거절. 다른 프로그램에서는 저장만.
   수동 Connect & resume은 저장하고 명령을 Enter 없이 입력한 뒤 터미널을 선택·포커스하며 「Press Enter in the terminal to resume.」를 알린다. 첫 응답은 typed:true/resumed:false이고 실행은 사람 또는 화면을 확인한 API 호출자가 Enter로 한다. 미러 flush 뒤 질문을 거절하고, 입력 추적의 text/uncertain으로 작성 중인 글을 판정한다. 화면은 알려진 이어짐 프롬프트(dquote> 등)에만 쓰며 일반 프롬프트 기호는 추측하지 않는다. OSC/DCS·포커스·DSR 응답은 입력에서 걸러낸다. 글이 있거나 편집 상태가 불확실하면 409와 Enter 또는 Ctrl+C 안내를 보여준다. 글을 지우는 경로는 없다. 입력 직전 셸을 다시 확인한다. `typed:true`는 Enter 없는 명령 입력이며 이번 요청이 실행했다는 뜻이 아니다. 실제 실행은 이후 전경/출력·대화 추적으로 확인한다. 입력 판정이 빗나가 글이 붙더라도 수동 Connect가 Enter를 보내지는 않는다. API 입력은 AI 표시·호출자 관계를 기록한다.
   기본 명령은 저장값 → 호환 initialCommand → 전경 argv → 도구 이름 순으로 고르고, 별칭은 풀어 판정하되 안전하면 별칭을 유지한다. 공용 `shared/agentCommand.ts` 판정은 storedCommand와 inputCommand를 구분한다. 확실한 프롬프트/옛 UUID는 입력에서 제거하고, 모르는 옵션이나 불완전한 값은 저장 원문을 유지하면서 입력만 도구 이름으로 바꾼다(값만 잘라 플래그를 남기지 않음). `$` 준비 구간은 원문을 유지하고 마지막 구간만 판정한다. 시작 때 cliCommand를 고쳐 쓰지 않는다. 첫 창은 별칭 읽기를 기다리지 않고, 별칭이 필요한 재시작은 입력 직전 `get-session-resume-command` IPC에서 별칭 준비를 기다린 뒤 읽기 전용으로 판정한다. 세션 재시작은 기존처럼 Enter를 포함한다. 직전 main의 getPendingInput에 글/불확실성이 있으면 입력하지 않고 「Your text is still on the line — resume was not typed」를 알린다. 복원 준비부터 입력 시도 완료 전까지 Connect는 input_busy다. 재시작 전용 입력은 이미 알려진 id를 새 수동 resume으로 다시 저장하지 않도록 CLI 재연결 관찰을 우회한다(새 PTY에서만, 재부착 때 입력 없음). Claude id를 처음 동기화할 때 저장 명령이 없으면 판정 가능한 initialCommand의 준비 구간도 보존한다. Claude projects 루트 자체를 읽지 못하면 id는 보존하고 Codex 검사는 계속한다. 루트 안의 일반 파일(.DS_Store 등)은 검사에서 제외한다.
-- **한계**: Codex TUI의 `/new`·`/resume`·이름/선택기 resume은 자동 감지하지 못하므로 연결 메뉴를 쓴다. 시작→머리 표본은 5개뿐이므로 10초 밖 겹침의 시간 기반 오연결 위험은 `[codex-session] delta` 로그로 관찰한다. 실제 Codex 16분 무입력 시험은 메타데이터 파일이 312초에 먼저 생겼으므로 첫 파일 자체의 15분 초과 지연은 시계 fixture로만 검증했다. Mac과 인증 Control API 전용이며 폰에 새 경로는 없다.
+- **Codex 안에서 바뀐 대화**: 이은 뒤에는 `CodexSessionLocator.follow` 가 30초마다 ps 1번 + lsof 1번(세션 수와 무관)으로, 앞에 있는 codex 프로세스가 **직접 쥔** 대화 파일 중 그 프로세스가 뜬 뒤 사람이나 모델이 마지막으로 말한 것으로 저장값을 옮긴다(`/new`·`/resume`·`/fork`). 시각은 파일 mtime 이 아니라 끝 256KB 안의 마지막 `response_item`(developer 제외) 기록의 시각이고, 쥔 것 중 하나라도 읽히지 않으면 옮기지 않는다. 그래서 열어만 본 대화와 첫 말 전의 새 대화로는 옮기지 않는다. 마지막으로 말한 것이 다른 폴더·다른 세션의 대화면 그대로 두고, 하위 에이전트 파일은 첫 줄의 source 로 뺀다. 사람이 연결한 것(`cliSessionPinnedAt`)은 그 codex 가 도는 동안 연결 뒤에 시작한 대화로만 바뀐다. 저장 직전에 ID·연결 시각·셸 PID 가 조회를 시작할 때와 같은지 다시 본다.
+- **한계**: 옵션 없는 `codex` 는 공용 app-server 가 파일을 쥐어 안에서 바꾼 대화를 따라가지 못한다. 앱에는 이미 이어진 세션의 연결 메뉴가 없어 `clim connect`(REST)로 잇는다. 시작→머리 표본은 5개뿐이므로 10초 밖 겹침의 시간 기반 오연결 위험은 `[codex-session] delta` 로그로 관찰한다. 실제 Codex 16분 무입력 시험은 메타데이터 파일이 312초에 먼저 생겼으므로 첫 파일 자체의 15분 초과 지연은 시계 fixture로만 검증했다. Mac과 인증 Control API 전용이며 폰에 새 경로는 없다.
 - **id 는 Claude 가 실제로 쓰는 대화를 따라간다** — Claude 안에서 `/resume` 하면 새 id 로 옮겨 가고 주입한 id 에는 대화 파일이
   생기지 않는다(2.1.296 실측). 그대로 두면 재시작 때 id 가 지워져 템플릿이 새 대화로 시작한다. `ClaudeSessionSync` 가 10초마다
   `<CLAUDE_CONFIG_DIR|~/.claude>/sessions/<pid>.json` 을 읽어, 셸에 가장 가까운 Claude 프로세스의 `sessionId` 로 저장값을 맞춘다
@@ -388,6 +390,7 @@ User Action (Renderer)
 - `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행 — 그 경로가 줄 이름과 다른 브랜치면 폴더·브랜치를 남기고 `{ notice }` 를 돌려준다)
 - `add-session`: 터미널 세션 추가
 - `remove-session`: 터미널 세션 삭제
+- `end-session-with-undo(workspaceId, sessionId)` → `true` 면 15초 기다림(0036), `false` 면 렌더러가 평소대로 끝냄 · `undo-session-end(sessionId)` · `get-ended-sessions` · `ended-sessions-changed`·`session-restored`(main → renderer). 저장 키 `endedSessions`
 - `toggle-folder-expanded`: 사이드바 폴더 하나 펼침/접힘 전환(저장됨)
 - `set-folders-expanded`: 여러 폴더의 펼침 상태를 한 번에 저장 — 전체 접기/복원용
 - `update-session-memo`: 세션 메모 저장(닫힌 세션이면 `closedMemos` 의 그 메모)
