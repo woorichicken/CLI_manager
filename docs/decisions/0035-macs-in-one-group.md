@@ -62,7 +62,7 @@ Entries that already reach each other become the group after one confirmation, *
 | Look | CLI Manager's version, Remote Login, the user name, the Mac's names, its ssh **host** key (`/etc/ssh/ssh_host_ed25519_key.pub`, readable by any user), its group | the new Mac, over that login |
 | Confirm | A window names the Macs that will be able to open each other's terminals, and the file that gets a line on each. Nothing was changed before this | the person |
 | Write | An ssh key made there if it has none, one marked line per member in `~/.ssh/authorized_keys`, and a file its app reads to register the others | each Mac |
-| Try | Every new direction is tried once, by the Mac that will use it | each Mac |
+| Try | Every new direction is used by the Mac it is for, by its normal exchange; the row counts the ones that answered | each Mac |
 
 - **Keys.** Each Mac has one key made by the app, `~/.climanager/group/id_ed25519` (0600). The private half never leaves it.
   The other Macs get a line that starts with `restrict,pty,command="<gate> <mac>"` and ends in
@@ -75,14 +75,15 @@ Entries that already reach each other become the group after one confirmation, *
 - **The Control API** of a member goes through a command (`/usr/bin/nc 127.0.0.1 <port>`) in place of `ssh -W`. A forward
   never passes the gate, so it could be neither counted nor stopped; that is why the line allows none. Entries the
   person's own login serves keep `ssh -W`.
-- **Host keys.** The new Mac's host key is read over the login the person just made, and handed to the members by the
+- **Host keys.** The new Mac's host key is read over the login the person just made, must be the one ssh was told yes to for
+  that machine, and is handed to the members by the
   confirming Mac over connections they already trust. Each keeps them in `~/.climanager/group/known_hosts`, under the
   Mac's own name (`HostKeyAlias`), with `StrictHostKeyChecking yes`. No Mac has to accept a key it has not seen, and
   another machine that takes over an address is refused.
 - **Addresses.** An alias in `~/.ssh/config` means nothing on another Mac, so it is never passed on. A Mac gives its own
   names: its Tailscale name, then `<LocalHostName>.local`, then the address the adding Mac used (as its own ssh reads it, `ssh -G`), with
-  its user name and port. The Mac that will use them tries them in that order, and keeps the first that shows the right
-  host key. A Mac reached only by `.local` or an address is marked «same network only».
+  its user name and port. The Mac that will use them takes the first, and when it does not answer, the first that shows
+  the right host key. A Mac reached only by `.local` or an address is marked «same network only».
 - **ssh options.** Members reached with our key are `Host climanager-<mac id>` blocks in our own file. ssh gets it with `-F`
   only for such a destination (`groupSshArgs`), so it needs no `Include`, and every other destination goes through the
   person's config untouched. `~/.ssh/config` is not written. **Every place that runs ssh has to pass it** — seven modules
@@ -90,6 +91,12 @@ Entries that already reach each other become the group after one confirmation, *
 - **What an entry made this way holds:** the Mac's name, «Open new sessions in CLI Manager» on, and the confirming Mac's
   folder and fixed Claude account for it (the token is a file on that Mac, so the name is right from anywhere).
   «Follow aswap» is not copied: it means the aswap of the Mac that follows.
+
+- **Whose word counts.** A member's card (names, host key, key) comes from that Mac alone; from another member only the first
+  word counts, which is how a new Mac learns of the others. What a Mac says is read over ssh from a file only its user can
+  write, never from its Control API: while the app is closed any program there can answer on that port.
+- **The connection made for signing in** ends when the new Mac answers under its new login, after ten minutes, or when the
+  app closes.
 
 ### Removing a Mac
 
@@ -106,7 +113,7 @@ side is cleaned last, by the Mac that removed it, and when it is off, once it an
 
 ### When something fails on the way
 
-The confirming Mac keeps what is left to do per Mac: `told → registered → tried`. Every step can be done twice without
+The confirming Mac sees from what each Mac says what is left to do there. Every step can be done twice without
 harm, so it goes on by itself when a Mac answers, also after this app was closed. The rows show how far each Mac is; there
 is no «all or nothing» across machines that can be off. If the confirming Mac itself goes away in between, the rest waits
 for it.
