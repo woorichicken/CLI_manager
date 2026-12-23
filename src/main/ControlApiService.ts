@@ -53,7 +53,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { MIN_QUIET_MS, TerminalMirror } from './TerminalMirror'
+import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -1305,7 +1305,7 @@ export class ControlApiService {
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
-                    addNote('The prompt was typed, but submission could not be confirmed. Read the screen before pressing Enter again.')
+                    addNote('The prompt was typed but submission could not be confirmed. Read the screen before pressing Enter again.')
                 }
             }
             result.session = this.getSession(session.id)
@@ -1697,7 +1697,7 @@ export class ControlApiService {
                 }
                 return 'unread'
             }
-            const tail = !!box.hiddenAbove && !!box.typed && text.replace(/\s/g, '').endsWith(box.typed.replace(/\s/g, ''))
+            const tail = showsTailOf(box, text)
             sawTail ||= tail
             return tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }

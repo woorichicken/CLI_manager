@@ -144,6 +144,10 @@ export interface InputBox {
     typedRows?: number
 }
 
+/** Claude hides the top of a long draft: what it still shows is the end of `text`, so `text` has not left the box. */
+export const showsTailOf = (box: Pick<InputBox, 'typed' | 'hiddenAbove'>, text: string): boolean =>
+    !!box.hiddenAbove && !!box.typed && text.replace(/\s/g, '').endsWith(box.typed.replace(/\s/g, ''))
+
 interface Mirror {
     term: HeadlessTerminal
     serializer: SerializeAddon

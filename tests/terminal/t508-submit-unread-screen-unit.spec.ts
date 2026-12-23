@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
 
 /**
  * T508 — fb-1217-chat W1 (lead's review of fb134ed3): after the Enter the send asks whether the prompt left the
@@ -97,6 +99,57 @@ test.describe('T508 a send whose agent box is gone from an unread screen is not 
         expect(await service.typeForChat(SESSION, long)).toBe(true)
         expect(writes).toEqual([long, '\r'])
     })
+
+    for (const [how, after] of [
+        ['sent from the terminal', [...BANNER, '❯ a distinct first line', '', '✻ Working… (1s · ↓ 12 tokens)', RULE, '❯ ', RULE]],
+        ['cleared', [...BANNER, RULE, '❯ ', RULE]],
+        ['replaced by another long draft', [clipped[0], '  the end of something else', RULE]]
+    ] as const) {
+        test(`a queued message showing only its tail stays «not submitted» until it is ${how}`, async () => {
+            test.setTimeout(30_000)
+            let rows: readonly string[] = clipped
+            const { service, writes, mirror, draw } = claudeScreen(() => [...rows])
+            let agentScreen = ['✻ Working… (esc to interrupt)', RULE, '❯ ', RULE]
+            let outputAt = Date.now() - 20_000
+            const chat = new ConversationService({
+                session: () => ({ cwd: '/w', cliSessionId: 'c1', cliToolName: 'claude' }),
+                reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+                mirror: {
+                    screen: () => agentScreen, flush: (id: string) => mirror.flush(id), lastOutputAt: () => outputAt, hasExited: () => false,
+                    showsAwaitingInput: () => false, inputBox: (id: string) => mirror.inputBox(id), codexInput: () => null
+                },
+                hasTerminal: () => true,
+                writeInput: () => undefined,
+                type: (id: string, text: string) => service.typeForChat(id, text),
+                onChange: () => undefined,
+                agentProcess: async () => '4242'
+            } as unknown as ConversationServiceDeps)
+            const poll = async (times: number): Promise<void> => {
+                for (let i = 0; i < times; i++) {
+                    outputAt += 1
+                    await mirror.flush(SESSION)
+                    await (chat as unknown as { pollRound(): Promise<void> }).pollRound()
+                }
+            }
+            const unsent = async () => (await chat.getConversation(SESSION)).unsent ?? []
+            chat.subscribe(SESSION)
+            expect(await chat.send(SESSION, long)).toEqual({ status: 'queued' })
+            agentScreen = ['', RULE, '❯ ', RULE]
+            await poll(4)
+            const [row] = await unsent()
+            expect(row.reason).toBe('not_submitted')
+            expect(await chat.sendQueuedNow(SESSION, row.id)).toMatchObject({ status: 'rejected', reason: 'input_busy' })
+            expect((await unsent()).map((item) => item.reason)).toEqual(['not_submitted'])
+
+            rows = after
+            draw()
+            await poll(2)
+            expect((await unsent()).map((item) => item.reason)).toEqual(['left_input'])
+            expect(await chat.sendQueuedNow(SESSION, row.id)).toMatchObject({ status: 'rejected', reason: 'empty' })
+            expect(writes).toEqual([long, '\r'])
+            chat.unsubscribe(SESSION)
+        })
+    }
 
     test('the screen goes blank after Enter: not submitted, Enter pressed once only', async () => {
         test.setTimeout(30_000)
