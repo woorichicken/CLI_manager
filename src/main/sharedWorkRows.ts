@@ -20,7 +20,8 @@ export function cronRev(job: CronJob): string {
 }
 
 export function checklistRev(checklist: Checklist): string {
-    return revOf([checklist.title, checklist.due, checklist.workspaceId])
+    // which items it has: a checklist seen with one item is not removed once it has four
+    return revOf([checklist.title, checklist.due, checklist.workspaceId, checklist.items.map((item) => item.id)])
 }
 
 export function checklistItemRev(item: ChecklistItem): string {
@@ -37,18 +38,20 @@ export interface SharedWorkSources {
     /** Names of this Mac's workspaces and sessions, read once for one making of the rows. */
     names(): { workspaces: ReadonlyMap<string, string>; sessions: ReadonlyMap<string, string> }
     mask: MaskText
+    homeDir: string
 }
 
 type Names = ReturnType<SharedWorkSources['names']>
 type SourceKind = Exclude<SharedKind, 'checklist-item'>
 const SOURCE_KINDS: readonly SourceKind[] = ['cron', 'loop', 'inbox', 'checklist']
 
-const folderName = (dir: string | undefined): string | null => (dir ? path.basename(dir) || null : null)
+/** The home folder's own name is the account's. */
+const folderName = (dir: string | undefined, homeDir: string): string | null => (!dir ? null : path.resolve(dir) === homeDir ? '~' : path.basename(dir) || null)
 
-function cronRow(job: CronView): Record<string, unknown> {
+function cronRow(job: CronView, homeDir: string): Record<string, unknown> {
     return {
         kind: 'cron', id: job.id, rev: cronRev(job), name: job.name, enabled: job.enabled, schedule: job.schedule, mode: job.mode,
-        runs: job.template ?? job.agent ?? job.bot ?? job.loopProjectId ?? '', folder: folderName(job.cwd), tidy: job.task === 'tidy',
+        runs: job.template ?? job.agent ?? job.bot ?? job.loopProjectId ?? '', folder: folderName(job.cwd, homeDir), tidy: job.task === 'tidy',
         prompt: job.prompt, createdBy: job.createdBy, nextRunAt: job.nextRunAt, problem: job.problem,
         lastRun: job.lastRun
     }
@@ -72,11 +75,11 @@ function checklistRows(checklist: Checklist, names: Names): Record<string, unkno
     ]
 }
 
-function loopRows(state: LoopState, running: SharedWorkSources['loopRunning']): Record<string, unknown>[] {
+function loopRows(state: LoopState, running: SharedWorkSources['loopRunning'], homeDir: string): Record<string, unknown>[] {
     return state.projects.map((project) => {
         const session = state.sessions.find((entry) => entry.loopProjectId === project.id)
         return {
-            kind: 'loop', id: project.id, rev: revOf([project.name, project.path]), name: project.name, folder: folderName(project.path),
+            kind: 'loop', id: project.id, rev: revOf([project.name, project.path]), name: project.name, folder: folderName(project.path, homeDir),
             running: !!session && running(session.terminalId), status: session?.status, loopCount: session?.loopCount, lastLoopAt: session?.lastLoopAt
         }
     })
@@ -117,13 +120,13 @@ export class SharedWorkRows {
     }
 
     private make(kind: SourceKind, names: Names): SharedItem[] {
-        return this.raw(kind, names).map((row) => readSharedItem(row, this.sources.mask)).filter((item): item is SharedItem => !!item)
+        return this.raw(kind, names).map((row) => readSharedItem(row, this.sources.mask, 4)).filter((item): item is SharedItem => !!item)
     }
 
     private raw(kind: SourceKind, names: Names): Record<string, unknown>[] {
         switch (kind) {
-            case 'cron': return this.sources.crons().map(cronRow)
-            case 'loop': return loopRows(this.sources.loops(), this.sources.loopRunning)
+            case 'cron': return this.sources.crons().map((job) => cronRow(job, this.sources.homeDir))
+            case 'loop': return loopRows(this.sources.loops(), this.sources.loopRunning, this.sources.homeDir)
             case 'inbox': return this.sources.inbox().map((request) => inboxRow(request, names))
             case 'checklist': {
                 const all = this.sources.checklists()

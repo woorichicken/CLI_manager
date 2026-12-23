@@ -1168,7 +1168,8 @@ const sharedWorkRows = new SharedWorkRows({
             sessions: new Map(workspaces.flatMap((w) => w.sessions ?? []).map((s) => [s.id, s.name]))
         }
     },
-    mask: (text) => maskSecretLines(text.split('\n'), { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines.join('\n')
+    mask: (text) => maskSecretLines([text], { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines[0],
+    homeDir: os.homedir()
 })
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.

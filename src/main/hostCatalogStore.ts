@@ -17,6 +17,8 @@ const MAX_LIVE_ROWS_PER_OWNER = 1000
 const MAX_FORMER_IDS = 8
 /** A Mac's own clock more than this ahead of this Mac's is not believed (it would never be forgotten). */
 const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000
+/** A counter another Mac claims is believed up to here: a wild one must not push this Mac's own past what a number holds. */
+export const MAX_CLAIMED_COUNT = 2 ** 49
 /** On a restart the counter jumps this far: more than it can move between two saves (a save at least once a minute). */
 const SEQ_RESERVE = 1000
 

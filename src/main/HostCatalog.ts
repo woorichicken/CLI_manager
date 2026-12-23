@@ -20,7 +20,7 @@ import {
     type HostReachView
 } from '../shared/hostCatalog'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
-import { CatalogStore, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
+import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
 import { readHeldUpTo, readSharedBatch, readSharedItemsData, SharedItemStore, type HeldUpTo, type SharedBatch, type SharedItemsData } from './sharedItemStore'
 
@@ -329,11 +329,11 @@ export class HostCatalog {
     }
 
     /** The Remote hosts entry that reaches a Mac — one that answers before one that does not — or null: known only through another. */
-    hostOf(macId: string): { host: HostSessionsHost; reachable: boolean } | null {
+    hostOf(macId: string): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
         const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
         const found = this.deps.hosts()
             .filter((host) => this.entries.get(host.hostId)?.macId === macId)
-            .map((host) => ({ host, reachable: views.get(host.hostId)?.unreachable !== true }))
+            .map((host) => ({ host, reachable: views.get(host.hostId)?.unreachable !== true, older: !this.entries.get(host.hostId)!.kinds.length && this.entries.get(host.hostId)!.catalog === 'ok' }))
         return found.find((entry) => entry.reachable) ?? found[0] ?? null
     }
 
@@ -343,7 +343,7 @@ export class HostCatalog {
      * Mac's items.
      */
     private holdsFor(peer: string | null, peerKinds: readonly SharedKind[], asking: boolean): HeldUpTo {
-        const readHere = new Set([...this.entries.values()].filter((entry) => entry.catalog === 'ok' && entry.kinds.length).map((entry) => entry.macId))
+        const readHere = new Set([...this.entries.values()].filter((entry) => entry.catalog === 'ok').map((entry) => entry.macId))
         const passesOn = SHARED_KINDS.every((kind) => peerKinds.includes(kind))
         const holds: HeldUpTo = {}
         for (const id of this.store.macIds()) {
@@ -353,7 +353,20 @@ export class HostCatalog {
         return holds
     }
 
-    private takeItems(part: SharedPart): void {
+    /** Kept on disk before anyone is told: a kill in between would leave the others a copy this Mac knows nothing of. */
+    private refreshOwnItems(now: number): void {
+        try {
+            const items = this.deps.ownItems?.()
+            if (!items || !this.shared.setOwn(items, now)) return
+            this.itemsDirty = this.dirty = true
+            this.saveItems()
+        } catch (error) {
+            console.warn('[host-catalog] could not list or keep this Mac\'s jobs and checklists:', error)
+        }
+    }
+
+    private takeItems(part: SharedPart, from: string, readItself: boolean): void {
+        if (readItself && !part.kinds.length && this.shared.forget(from)) this.itemsDirty = this.dirty = true
         if (this.shared.take(part, new Set(this.store.macIds()))) this.itemsDirty = this.dirty = true
     }
 
@@ -366,16 +379,14 @@ export class HostCatalog {
         this.ownAt = now
         this.ownStale = false
         let rows: HostCatalogRow[]
-        let items: SharedItem[] | undefined
         try {
             rows = this.deps.ownRows()
-            items = this.deps.ownItems?.()
         } catch (error) {
             console.warn('[host-catalog] could not list this Mac\'s sessions:', error)
             return
         }
         if (this.store.setOwn(rows, now)) this.markDirty(true)
-        if (items && this.shared.setOwn(items, now)) this.itemsDirty = this.dirty = true
+        this.refreshOwnItems(now)
     }
 
     private markDirty(rows: boolean): void {
@@ -390,7 +401,7 @@ export class HostCatalog {
 
     /** Another Mac knows this one at a pulse it never gave: take a new id (the old one is forgotten everywhere). */
     private checkKnownPulse(known: number, now: number): void {
-        if (known <= this.store.seq) return
+        if (known <= this.store.seq || known > MAX_CLAIMED_COUNT) return
         console.warn('[host-catalog] another Mac knows this Mac ahead of its own counter: taking a new id')
         this.store.renew(this.deps.newMacId?.() ?? randomUUID(), known, now)
         for (const entry of this.entries.values()) entry.pushed = 0
@@ -409,7 +420,9 @@ export class HostCatalog {
         const since = entry.needFull ? 0 : entry.since
         const push = this.store.delta(entry.pushed, entry.macId)
         const yourPulse = entry.macId ? this.store.mac(entry.macId)?.pulse ?? 0 : 0
-        const shared: SharedPart = { kinds: SHARED_KINDS, holds: this.holdsFor(entry.macId, entry.kinds, true), ...this.shared.newerThan(entry.holds, entry.kinds) }
+        // a Mac whose entry is refused here (its clock is a day ahead) is asked for no items: they could not be kept
+        const refused = entry.macId !== null && !this.store.mac(entry.macId)
+        const shared: SharedPart = { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(entry.macId, entry.kinds, true), ...this.shared.newerThan(entry.holds, entry.kinds) }
         const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }))
         let answer: { status: number; body: Buffer }
         try {
@@ -442,7 +455,7 @@ export class HostCatalog {
             failed()
             return
         }
-        this.checkKnownPulse(parsed.yourPulse, now)
+        this.checkKnownPulse(Math.max(parsed.yourPulse, parsed.shared.holds[this.store.me.id] ?? 0), now)
         let changedMac = false
         if (entry.macId !== null && entry.macId !== parsed.mac.id) {
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
@@ -455,7 +468,7 @@ export class HostCatalog {
         this.noteMerge(result, now)
         entry.kinds = parsed.shared.kinds
         entry.holds = parsed.shared.holds
-        this.takeItems(parsed.shared)
+        this.takeItems(parsed.shared, parsed.mac.id, true)
         // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
         entry.needFull = changedMac || parsed.seq < since || result.unknown.length > 0
         entry.since = parsed.seq
@@ -507,6 +520,8 @@ export class HostCatalog {
         const idBefore = this.store.me.id
         if (typeof from === 'string' && from === this.store.me.id) this.checkKnownPulse(this.store.seq + 1, now)
         if (isCount(raw.yourPulse)) this.checkKnownPulse(raw.yourPulse, now)
+        const theirs = readSharedPart(raw.shared)
+        this.checkKnownPulse(theirs.holds[this.store.me.id] ?? 0, now)
         const renewed = this.store.me.id !== idBefore
         const peer = typeof from === 'string' && MAC_ID.test(from) && from !== this.store.me.id ? from : null
         this.refreshOwn(now)
@@ -514,7 +529,6 @@ export class HostCatalog {
         const since = isCount(raw.since) ? raw.since : 0
         const full = since === 0 || since > this.store.seq
         const out = this.store.delta(full ? 0 : since, peer)
-        const theirs = readSharedPart(raw.shared)
         // an asker that does not know this Mac's id yet holds nothing of it
         const items = this.shared.newerThan({ [this.store.me.id]: 0, ...theirs.holds }, theirs.kinds)
         let shows = false
@@ -523,7 +537,7 @@ export class HostCatalog {
         if (peer) {
             const result = this.store.merge(readCatalogBatch(raw, maskLine), peer, now)
             this.noteMerge(result, now)
-            this.takeItems(theirs)
+            this.takeItems(theirs, peer, false)
             resend ||= result.unknown.some((id) => id !== peer)
             // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
             shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
@@ -546,11 +560,8 @@ export class HostCatalog {
         const peers: Record<string, { macId: string | null; since: number; pushed: number }> = {}
         for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.since, pushed: entry.pushed }
         try {
-            fs.mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
-            fs.chmodSync(this.deps.dir, 0o700)
+            this.saveItems()
             this.writeFile(STORE_FILE, { store: this.store.toJSON(), peers })
-            if (this.itemsDirty) this.writeFile(ITEMS_FILE, this.shared)
-            this.itemsDirty = false
             this.dirty = false
             this.rowsDirty = false
             this.savedAt = this.now()
@@ -559,7 +570,15 @@ export class HostCatalog {
         }
     }
 
+    private saveItems(): void {
+        if (!this.itemsDirty) return
+        this.writeFile(ITEMS_FILE, this.shared)
+        this.itemsDirty = false
+    }
+
     private writeFile(name: string, value: unknown): void {
+        fs.mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
+        fs.chmodSync(this.deps.dir, 0o700)
         const file = path.join(this.deps.dir, name)
         const temp = `${file}.${process.pid}.tmp`
         fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 })

@@ -1,8 +1,10 @@
 import { HOST_CATALOG_PURGE_EVERY_MS, HOST_CATALOG_TOMBSTONE_MS } from '../shared/hostCatalog'
 import { isSharedKind, readSharedItem, readSharedKinds, SHARED_ITEMS_MAX, SHARED_KINDS, type MaskText, type SharedItem, type SharedKind, type SharedRecord } from '../shared/sharedWork'
-import { isCount, MAC_ID, MAX_MACS } from './hostCatalogStore'
+import { isCount, MAC_ID, MAX_CLAIMED_COUNT, MAX_MACS } from './hostCatalogStore'
 
 const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/
+/** An owner drops its oldest «gone» marks early past this many; another Mac sending more is not believed. */
+const GONE_MARKS_MAX = 2 * SHARED_ITEMS_MAX
 
 /** How far one owner's items are known. */
 export interface OwnerMark {
@@ -12,16 +14,22 @@ export interface OwnerMark {
     floor: number
 }
 
+/** Every change of an owner's items after `after`, up to `upTo`. */
+export interface OwnerChanges extends OwnerMark {
+    after: number
+}
+
 export interface SharedBatch {
-    /** Whose items this carries, and how far: with what the receiver said it holds, it then holds all up to `upTo`. */
-    owners: Record<string, OwnerMark>
+    owners: Record<string, OwnerChanges>
     items: SharedRecord[]
 }
 
 /** Owner → the version its items are held up to. */
 export type HeldUpTo = Record<string, number>
 
-export interface SharedItemsData extends SharedBatch {
+export interface SharedItemsData {
+    owners: Record<string, OwnerMark>
+    items: SharedRecord[]
     kinds: SharedKind[]
     purgedAt: number
 }
@@ -63,13 +71,15 @@ function readPerMac<T>(value: unknown, read: (entry: unknown) => T | null): Reco
     return Object.fromEntries(entries)
 }
 
-export const readHeldUpTo = (value: unknown): HeldUpTo => readPerMac(value, (raw) => (isCount(raw) ? raw : null))
+const isClaim = (value: unknown): value is number => isCount(value) && value <= MAX_CLAIMED_COUNT
+
+export const readHeldUpTo = (value: unknown): HeldUpTo => readPerMac(value, (raw) => (isClaim(raw) ? raw : null))
 
 export function readSharedBatch(value: unknown, mask?: MaskText): SharedBatch {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const owners = readPerMac(raw.owners, (entry) => {
         const mark = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
-        return isCount(mark.upTo) && isCount(mark.floor) ? { upTo: mark.upTo, floor: mark.floor } : null
+        return isClaim(mark.upTo) && isClaim(mark.floor) && isClaim(mark.after ?? 0) ? { after: (mark.after as number | undefined) ?? 0, upTo: mark.upTo, floor: mark.floor } : null
     })
     const items = Array.isArray(raw.items) ? raw.items.slice(0, MAX_MACS * SHARED_ITEMS_MAX) : []
     return { owners, items: items.map((item) => readSharedRecord(item, mask)).filter((item): item is SharedRecord => !!item) }
@@ -99,7 +109,7 @@ export class SharedItemStore {
         this.purgedAt = data?.purgedAt ?? 0
         for (const record of data?.items ?? []) this.items.set(keyOf(record), record)
         const everyKind = SHARED_KINDS.every((kind) => data?.kinds.includes(kind))
-        for (const [owner, mark] of Object.entries(data?.owners ?? {})) this.owners.set(owner, owner === counter.me.id || everyKind ? mark : { ...mark, upTo: 0 })
+        for (const [owner, { upTo, floor }] of Object.entries(data?.owners ?? {})) this.owners.set(owner, { upTo: owner === counter.me.id || everyKind ? upTo : 0, floor })
         if (!data && counter.seq > 0) this.owners.set(counter.me.id, { upTo: counter.seq, floor: counter.seq })
     }
 
@@ -145,14 +155,16 @@ export class SharedItemStore {
         if (now - this.purgedAt >= HOST_CATALOG_PURGE_EVERY_MS) {
             this.purgedAt = now
             if (this.purgeOwn(now, put)) changed = true
-        }
+        } else if (changed && this.items.size > GONE_MARKS_MAX && this.purgeOwn(now, put)) changed = true
         return changed
     }
 
-    /** Drops marks past seven days. What is live and older than the newest dropped one gets a new version, so it stays above the floor. */
+    /** Drops marks past seven days, and the oldest past `GONE_MARKS_MAX`. What is live and older than the newest dropped one gets a new version, so it stays above the floor. */
     private purgeOwn(now: number, put: (record: SharedRecord) => void): boolean {
         const own = [...this.items.values()].filter((record) => record.owner === this.counter.me.id)
-        const floor = Math.max(0, ...own.map((record) => ('deleted' in record && now - record.at >= HOST_CATALOG_TOMBSTONE_MS ? record.version : 0)))
+        const gone = own.filter((record) => 'deleted' in record).sort((a, b) => a.version - b.version)
+        const tooMany = gone.length - GONE_MARKS_MAX
+        const floor = gone.reduce((max, record, index) => (index < tooMany || ('deleted' in record && now - record.at >= HOST_CATALOG_TOMBSTONE_MS) ? record.version : max), 0)
         if (floor === 0) return false
         for (const record of own) {
             if (record.version > floor) continue
@@ -163,50 +175,75 @@ export class SharedItemStore {
         return true
     }
 
-    /** What is newer here than another Mac holds, for the owners it names, of the kinds it reads. */
+    /**
+     * What is newer here than another Mac holds, for the owners it names, of the kinds it reads. At most
+     * `SHARED_ITEMS_MAX` items: an owner's go oldest change first, and `upTo` says how far they went.
+     */
     newerThan(held: HeldUpTo, kinds: readonly SharedKind[]): SharedBatch {
         const batch: SharedBatch = { owners: {}, items: [] }
-        for (const [owner, upTo] of Object.entries(held)) {
+        // a mark without its items would say they are held
+        if (!kinds.length) return batch
+        for (const [owner, after] of Object.entries(held)) {
             const mark = this.owners.get(owner)
-            if (mark && mark.upTo > upTo) batch.owners[owner] = mark
-        }
-        for (const record of this.items.values()) {
-            if (batch.owners[record.owner] && record.version > held[record.owner] && kinds.includes(record.kind)) batch.items.push(record)
+            const room = SHARED_ITEMS_MAX - batch.items.length
+            if (!mark || mark.upTo <= after || room <= 0) continue
+            const newer = [...this.items.values()].filter((record) => record.owner === owner && record.version > after).sort((a, b) => a.version - b.version)
+            const sent = newer.slice(0, room)
+            batch.owners[owner] = { ...mark, after, upTo: sent.length < newer.length ? sent[sent.length - 1].version : mark.upTo }
+            batch.items.push(...sent.filter((record) => kinds.includes(record.kind)))
         }
         return batch
     }
 
     /**
-     * Takes what another Mac sent, for owners in `known`. Up to an owner's `upTo` everything is held, so an item not
-     * newer than that is an old copy: it is not taken, also when it is not here — then it has ended.
+     * Takes what another Mac sent, for owners in `known`. A batch that starts after what is held here is left: what lies
+     * between would be missed for good. Up to an owner's `upTo` everything is held, so an item not newer than that is an
+     * old copy: it is not taken, also when it is not here — then it has ended.
      */
     take(batch: SharedBatch, known: ReadonlySet<string>): boolean {
-        const before = new Map<string, OwnerMark>()
-        const live = new Map<string, number>()
-        for (const [owner, mark] of Object.entries(batch.owners)) {
-            if (owner === this.counter.me.id || !known.has(owner) || mark.upTo <= this.upTo(owner)) continue
-            before.set(owner, this.mark(owner))
-            this.owners.set(owner, { upTo: mark.upTo, floor: Math.max(mark.floor, this.mark(owner).floor) })
+        const before = new Map<string, number>()
+        for (const [owner, { after, upTo, floor }] of Object.entries(batch.owners)) {
+            const held = this.mark(owner)
+            if (owner === this.counter.me.id || !known.has(owner) || upTo <= held.upTo || after > held.upTo) continue
+            before.set(owner, held.upTo)
+            this.owners.set(owner, { upTo, floor: Math.max(floor, held.floor) })
         }
         if (!before.size) return false
+        const count = new Map<string, { live: number; gone: number }>()
+        const counted = (owner: string): { live: number; gone: number } => {
+            const kept = count.get(owner) ?? { live: 0, gone: 0 }
+            count.set(owner, kept)
+            return kept
+        }
         for (const [k, record] of [...this.items]) {
             if (!before.has(record.owner)) continue
-            if (record.version <= this.mark(record.owner).floor) {
-                this.items.delete(k)
-            } else if (!('deleted' in record)) live.set(record.owner, (live.get(record.owner) ?? 0) + 1)
+            if (record.version <= this.mark(record.owner).floor) this.items.delete(k)
+            else counted(record.owner)['deleted' in record ? 'gone' : 'live'] += 1
         }
-        for (const record of batch.items) {
-            const held = before.get(record.owner)
+        // the «gone» marks first: they make the room the others may need
+        const inOrder = [...batch.items.filter((record) => 'deleted' in record), ...batch.items.filter((record) => !('deleted' in record))]
+        for (const record of inOrder) {
             const { upTo, floor } = this.mark(record.owner)
-            if (!held || record.version <= held.upTo || record.version <= floor || record.version > upTo) continue
+            if (!before.has(record.owner) || record.version <= before.get(record.owner)! || record.version <= floor || record.version > upTo) continue
             const kept = this.items.get(keyOf(record))
             if (kept && record.version <= kept.version) continue
-            const delta = Number(!('deleted' in record)) - Number(!!kept && !('deleted' in kept))
-            const count = (live.get(record.owner) ?? 0) + delta
-            if (delta > 0 && count > SHARED_ITEMS_MAX) continue
-            live.set(record.owner, count)
+            const kind = 'deleted' in record ? 'gone' : 'live'
+            const keptKind = kept && ('deleted' in kept ? 'gone' : 'live')
+            const counts = counted(record.owner)
+            if (kind !== keptKind) {
+                if (counts[kind] >= (kind === 'live' ? SHARED_ITEMS_MAX : GONE_MARKS_MAX)) continue
+                counts[kind] += 1
+                if (keptKind) counts[keptKind] -= 1
+            }
             this.items.set(keyOf(record), record)
         }
+        return true
+    }
+
+    /** That Mac's app shares nothing (any more): what is here of it is no longer true. */
+    forget(owner: string): boolean {
+        if (!this.owners.delete(owner)) return false
+        for (const [k, record] of [...this.items]) if (record.owner === owner) this.items.delete(k)
         return true
     }
 
@@ -214,11 +251,8 @@ export class SharedItemStore {
     retain(known: ReadonlySet<string>): boolean {
         let changed = false
         for (const owner of [...this.owners.keys()]) {
-            if (known.has(owner)) continue
-            this.owners.delete(owner)
-            changed = true
+            if (!known.has(owner) && this.forget(owner)) changed = true
         }
-        for (const [k, record] of [...this.items]) if (!known.has(record.owner)) this.items.delete(k)
         return changed
     }
 

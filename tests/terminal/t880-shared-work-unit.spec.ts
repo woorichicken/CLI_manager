@@ -242,6 +242,126 @@ test.describe('T880 copies between Macs', () => {
         expect(catalog(b).hostOf(catalog(c).macId)).toMatchObject({ host: { hostId: 'h-c' }, reachable: true })
         expect(catalog(b).hostOf('mac-nobody')).toBeNull()
     })
+
+    test('pushed against what this Mac held before it lost it: not taken as whole, and all of it comes', async () => {
+        for (const loses of ['items', 'store'] as const) {
+            net.close()
+            net = new CatalogNet()
+            // B lists both: A hears of C only from what B pushes
+            const a = net.add('a')
+            const b = net.add('b')
+            const c = net.add('c', { items: sharedItems('c', { crons: 5, items: 0 }) })
+            net.link('b', 'a')
+            net.link('b', 'c')
+            await rounds(net, 4)
+            expect(jobs(a), loses).toHaveLength(5)
+            if (loses === 'items') fs.rmSync(path.join(a.dir, 'shared-items.json'))
+            net.restart('a', { lose: loses === 'store' })
+            c.items = renamed(c.items, 'c-job-0', 'renamed')
+            catalog(c).ownChanged()
+            // B has the edit before it hears that A holds nothing any more
+            await catalog(b).readNow('h-c')
+            await rounds(net, 6)
+            expect(jobs(a), loses).toHaveLength(5)
+            expect(jobs(a), loses).toContain('c:renamed')
+        }
+    })
+
+    test('a Mac not heard of for a month comes back with all its items', async () => {
+        const { a, b, c } = chain()
+        await rounds(net, 4)
+        c.down = true
+        await net.round(31 * 86_400_000)
+        await rounds(net, 2)
+        expect(jobs(b)).toEqual([])
+        c.down = false
+        await rounds(net, 6)
+        expect(jobs(b)).toHaveLength(2)
+        expect(jobs(a)).toHaveLength(2)
+    })
+
+    test('at the limit: one that falls out and returns is not lost to the others', async () => {
+        const { b, c } = chain()
+        const full = sharedItems('c', { crons: SHARED_ITEMS_MAX, items: 0 })
+        c.items = full
+        await rounds(net, 4)
+        expect(jobs(b)).toHaveLength(SHARED_ITEMS_MAX)
+        c.items = [...full.slice(0, -1), { ...(full[0] as SharedCron), id: 'c-extra' }]
+        await rounds(net, 1)
+        c.items = full
+        await rounds(net, 4)
+        expect(jobs(b)).toHaveLength(SHARED_ITEMS_MAX)
+        expect(catalog(b).items('cron').map((entry) => entry.item.id)).toContain(full.at(-1)!.id)
+    })
+
+    test('a mark nobody could have reached does not shut an owner out', async () => {
+        for (const upTo of [Number.MAX_SAFE_INTEGER, 5_000_000]) {
+            net.close()
+            net = new CatalogNet()
+            const { a, b, c } = chain()
+            await rounds(net, 4)
+            const forged = { shared: { kinds: SHARED_KINDS, holds: {}, owners: { [catalog(c).macId]: { after: 0, upTo, floor: upTo } }, items: [] } }
+            catalog(b).answer({ mac: { id: 'mac-late', name: 'late' }, since: 0, macs: [], rows: [], ...forged })
+            await rounds(net, 8)
+            expect(jobs(b), String(upTo)).toHaveLength(2)
+            expect(jobs(a), String(upTo)).toHaveLength(2)
+        }
+    })
+
+    test('items that cannot be listed do not hold back the sessions', async () => {
+        const { b, c } = chain()
+        await rounds(net, 3)
+        Object.defineProperty(c, 'items', { get: () => { throw new Error('a damaged config') } })
+        c.rows = sessionRows('c', 5)
+        await rounds(net, 3)
+        expect(net.view('b', 'c')!.rows).toHaveLength(5)
+        expect(jobs(b), 'the last known ones stay').toHaveLength(2)
+    })
+
+    test('killed while another host hangs: a job made and pushed just before does not live on', async () => {
+        const a = net.add('a')
+        const [kept, made] = sharedItems('b', { crons: 2, items: 0 })
+        const b = net.add('b', { items: [kept] })
+        net.add('c')
+        net.link('b', 'a')
+        net.link('b', 'c')
+        await rounds(net, 3)
+        const exchange = net.exchange.bind(net)
+        net.exchange = (from, host, request) => (host.target === 'c' ? new Promise(() => undefined) : exchange(from, host, request))
+        b.items = [kept, made]
+        catalog(b).ownChanged()
+        net.now += 10_000
+        void b.catalog.tick()
+        await expect.poll(() => jobs(a)).toHaveLength(2)
+        net.exchange = exchange
+        b.items = [kept]
+        net.start(b)
+        await rounds(net, 4)
+        expect(jobs(a)).toEqual(['b:b job 0 of the morning round'])
+    })
+
+    test('an owner back on an older app: its copies go, and it is not asked to change anything', async () => {
+        const { b, c } = chain()
+        await rounds(net, 3)
+        expect(jobs(b)).toHaveLength(2)
+        c.before34 = true
+        net.restart('c')
+        await rounds(net, 3)
+        expect(jobs(b)).toEqual([])
+        expect(net.view('b', 'c')!.rows).toHaveLength(2)
+        expect(catalog(b).hostOf(catalog(c).macId)).toMatchObject({ older: true })
+    })
+
+    test('a clock more than a day ahead: its items are not sent again and again', async () => {
+        const b = net.add('b')
+        net.add('c', { items: sharedItems('c', { crons: 20, items: 0 }), clockOffset: 30 * 3_600_000 })
+        net.link('b', 'c')
+        await rounds(net, 3)
+        net.resetStats()
+        await rounds(net, 3)
+        expect(sent(net, 'items')).toEqual([])
+        expect(jobs(b)).toEqual([])
+    })
 })
 
 test.describe('T880 what a copy holds', () => {
@@ -256,7 +376,7 @@ test.describe('T880 what a copy holds', () => {
     })
     const sources = (more: Partial<SharedWorkSources> = {}): SharedWorkSources => ({
         crons: () => [], checklists: () => [], loops: () => ({ projects: [], sessions: [] }), loopRunning: () => false, inbox: () => [],
-        names: () => ({ workspaces: new Map([['w1', 'Brand']]), sessions: new Map([['s1', 'Lead']]) }), mask, ...more
+        names: () => ({ workspaces: new Map([['w1', 'Brand']]), sessions: new Map([['s1', 'Lead']]) }), mask, homeDir: '/Users/someone', ...more
     })
 
     test('long and secret texts are cut and masked and say so; no path leaves', () => {
@@ -272,6 +392,32 @@ test.describe('T880 what a copy holds', () => {
         expect(link('https://example.com/login')).toMatchObject({ url: 'https://example.com/login', sessionName: 'Lead', wants: 'login' })
         expect(link('https://example.com/login')).not.toHaveProperty('cut')
         expect(link(`https://example.com/?token=${'z'.repeat(24)}`)).toMatchObject({ url: null, cut: true })
+    })
+
+    test('a text here that is not the whole one says so: line breaks, a run\'s note; the home folder is not named', () => {
+        const row = (more: Partial<CronView>): SharedCron => new SharedWorkRows(sources({ crons: () => [job(more)] })).rows(1)[0] as SharedCron
+        const run = { id: 'r', cronId: 'job-1', plannedAt: 1, at: 2, trigger: 'manual', status: 'failed', missedCount: 0 } as const
+        expect(row({})).not.toHaveProperty('cut')
+        expect(row({ prompt: 'one\ntwo' })).toMatchObject({ prompt: 'one two', cut: true })
+        expect(row({ lastRun: { ...run, note: 'n'.repeat(900) } })).toMatchObject({ cut: true })
+        expect(row({ cwd: '/Users/someone' }).folder).toBe('~')
+        // built at run time: the secret scan reads test files too
+        const value = ['hunter', '2'.repeat(12)].join('')
+        expect(JSON.stringify(row({ prompt: `password:\n${value}` }))).not.toContain(value)
+        // a secret that the cut goes through does not leave its first half
+        const key = ['sk', 'ant', 'a'.repeat(40)].join('-')
+        expect(row({ prompt: `${'x '.repeat(SHARED_TEXT_MAX / 2 - 6)}${key}` }).prompt).not.toContain('sk-ant-aa')
+        // what one Mac read, the next reads the same: it does not travel again
+        const cutAtSpace = row({ prompt: `${'y'.repeat(SHARED_TEXT_MAX - 1)} ${'z'.repeat(50)}` })
+        expect(readSharedItem(JSON.parse(JSON.stringify(cutAtSpace)), mask)).toEqual(cutAtSpace)
+    })
+
+    test('a long text costs no time: 1 MB is read at once', () => {
+        const long = 'a-'.repeat(500_000) + ' token'
+        const started = performance.now()
+        const [row] = new SharedWorkRows(sources({ crons: () => [job({ prompt: long })] })).rows(1) as SharedCron[]
+        readSharedItem({ ...row, prompt: long }, mask)
+        expect(performance.now() - started).toBeLessThan(1000)
     })
 
     test('checklists: the project and people by name, items numbered, open lists before finished ones', () => {
@@ -310,7 +456,8 @@ test.describe('T880 what a copy holds', () => {
         expect(checklistItemRev({ ...item, updatedAt: 7, answer: { ...item.answer, wake: { status: 'typed', at: 3 } } })).toBe(checklistItemRev(item))
         expect(checklistItemRev({ ...item, doneAt: 5 })).not.toBe(checklistItemRev(item))
         expect(checklistItemRev({ ...item, answer: { ...item.answer, id: 'c' } })).not.toBe(checklistItemRev(item))
-        expect(checklistRev(list({ items: [] }))).toBe(checklistRev(list()))
+        expect(checklistRev(list({ items: list().items.map((entry) => ({ ...entry, text: 'other', doneAt: 5 })) })), 'an item has its own').toBe(checklistRev(list()))
+        expect(checklistRev(list({ items: [] })), 'removing a list removes what is on it').not.toBe(checklistRev(list()))
         expect(checklistRev(list({ due: '2026-12-31' }))).not.toBe(checklistRev(list()))
     })
 

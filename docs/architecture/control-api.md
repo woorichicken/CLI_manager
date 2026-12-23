@@ -746,14 +746,14 @@ has no route answers 404 and is read through the `catalog` view instead, not pas
 
 **`shared`** (0034, both ways) carries jobs, checklists, checklist items, loops and inbox requests:
 `{ kinds, holds, owners, items }`. `kinds` — what the sender reads; `holds` — `{ <Mac id>: <version> }`, the owners it asks
-about and how far it holds each; `owners` — `{ <Mac id>: { upTo, floor } }` for whose `items` are in it. An asker names the
+about and how far it holds each; `owners` — `{ <Mac id>: { after, upTo, floor } }` for whose `items` are in it: every change after `after` up to `upTo` (a batch that starts after what the receiver holds is left). An asker names the
 Mac it asks and the Macs it does not reach itself. An app that sends no `shared` is sent none.
 
 ### Editing an item as you saw it (`?rev=`)
 
 Every route that edits a job (`POST`/`DELETE /v1/crons/:cron`, `…/run`, `…/pause`, `…/resume`), a checklist or a checklist item
-(`…/answer` included) takes `?rev=<digest>`: the `rev` of the copy the edit was made from. When the item's editable part differs
-now, nothing is done: `409 changed_since`. A run or a wake noted meanwhile does not change it. Without `rev` nothing is checked.
+(`…/answer` included; adding items does not — nothing is overwritten) takes `?rev=<digest>`: the `rev` of the copy the edit was made from. When the item's editable part differs
+now — for a checklist also which items it has — nothing is done: `409 changed_since`. A run or a wake noted meanwhile does not change it. Without `rev` nothing is checked.
 
 ## Workspace registration
 
