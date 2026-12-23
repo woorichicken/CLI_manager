@@ -228,12 +228,12 @@ export class FinishedSessions {
 
 export function finishedLine(sessions: { id: string; name: string; words: string }[]): string {
     const tail = '(Sent by CLI Manager, not the person: you gave this work, and the session is at rest now. No reply needed.)'
-    const label = (session: { id: string; name: string }): string => `${clip(oneLine(session.name), MAX_NAME)} · climanager://session/${session.id.slice(0, 8)}`
+    const label = (session: { id: string; name: string }): string => `${clip(inertInShell(oneLine(session.name)), MAX_NAME)} · climanager://session/${session.id.slice(0, 8)}`
     if (sessions.length === 1) {
         const [only] = sessions
-        return [`[Session finished · ${label(only)}]`, clip(only.words, MAX_WORDS_ALONE), tail].filter(Boolean).join(' ')
+        return [`[Session finished · ${label(only)}]`, clip(inertInShell(only.words), MAX_WORDS_ALONE), tail].filter(Boolean).join(' ')
     }
-    const each = sessions.map((session) => [`[${label(session)}]`, clip(session.words, MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
+    const each = sessions.map((session) => [`[${label(session)}]`, clip(inertInShell(session.words), MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
     return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
 }
 
@@ -250,6 +250,15 @@ function readRequests(value: unknown): FinishedRequest[] {
         .filter((entry) => typeof entry?.parent === 'string' && typeof entry?.child === 'string' && Number.isFinite(entry?.at))
         .map(({ parent, child, at }: FinishedRequest) => ({ parent, child, at }))
         .slice(-MAX_REQUESTS)
+}
+
+const SHELL_CHARACTERS: Record<string, string> = {
+    '$': '＄', '`': '‘', ';': '；', '|': '｜', '&': '＆', '<': '＜', '>': '＞', '(': '（', ')': '）', '\\': '＼', '!': '！', '"': '”', "'": '’'
+}
+
+/** An agent can end between the look and the key press; a shell that gets the line then must find nothing in it to run. */
+export function inertInShell(text: string): string {
+    return text.replace(/\p{Cc}+/gu, ' ').replace(/[$`;|&<>()\\!"']/g, (character) => SHELL_CHARACTERS[character])
 }
 
 function oneLine(text: string): string {
