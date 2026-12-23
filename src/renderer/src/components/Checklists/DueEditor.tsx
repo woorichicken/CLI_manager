@@ -22,13 +22,17 @@ interface DueEditorProps {
     /** Every item is checked: the deadline no longer matters, so it is shown grey. */
     complete: boolean
     onSave: (due: string | null) => void
+    /** An edit begins. */
+    onStart?: () => void
+    /** It cannot be begun yet. */
+    disabled?: boolean
 }
 
 /**
  * The checklist's deadline: a chip ("Tue", "2d overdue") that turns into a date field on
  * click, or "Set due" when there is none. An empty field clears it.
  */
-export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
+export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled = false }: DueEditorProps) {
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState(due ?? '')
     const inputRef = useRef<HTMLInputElement>(null)
@@ -92,6 +96,7 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
     const start = (): void => {
         setDraft(due ?? '')
         sentRef.current = null
+        onStart?.()
         setEditing(true)
     }
 
@@ -112,7 +117,7 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
 
     if (!due) {
         return (
-            <button data-testid="checklist-set-due" onClick={start} className="flex items-center gap-1 text-gray-500 hover:text-gray-300" title="Set a deadline">
+            <button data-testid="checklist-set-due" disabled={disabled} onClick={start} className="flex items-center gap-1 text-gray-500 hover:text-gray-300" title="Set a deadline">
                 <CalendarDays size={11} />
                 Set due
             </button>
@@ -124,6 +129,7 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
         <button
             data-testid="checklist-due"
             data-due-tone={described.tone}
+            disabled={disabled}
             onClick={start}
             className={`px-1.5 rounded border text-[10px] leading-4 tabular-nums ${complete ? 'text-gray-500 border-white/10' : DUE_TONE_CLASSES[described.tone]}`}
             title={`Due ${due} — click to change`}

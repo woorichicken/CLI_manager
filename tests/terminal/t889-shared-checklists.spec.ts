@@ -52,6 +52,15 @@ test('T889 the Mini\'s checklist, worked on from the MacBook', async () => {
         await expect(row(2).getByTestId('checklist-item-ask-text')).toContainText('END', { timeout: 20_000 })
         await shot(page, '1-panel')
 
+        // changed there while it is renamed here: the other's words stay, and it is said
+        await row(1).getByTestId('checklist-item-text').dblclick()
+        await row(1).getByTestId('checklist-item-input').fill('tag it here')
+        await miniCall('POST', `/v1/checklists/${id}/items/2`, { text: 'tag and notarize' })
+        await page.waitForTimeout(3000)
+        await row(1).getByTestId('checklist-item-input').press('Enter')
+        await expect(panel.getByTestId('checklist-owner-problem')).toContainText('changed on Mini meanwhile', { timeout: 20_000 })
+        expect((await there()).items[1].text).toBe('tag and notarize')
+
         await row(0).getByTestId('checklist-item-check').click()
         await expect.poll(async () => (await there()).items[0].done).toBe(true)
         await expect(row(0)).toHaveAttribute('data-item-done', 'true', { timeout: 15_000 })
@@ -60,6 +69,8 @@ test('T889 the Mini\'s checklist, worked on from the MacBook', async () => {
         await expect(panel.locator('[data-checklist-item]')).toHaveCount(4, { timeout: 15_000 })
         await row(2).getByTestId('checklist-item-reply').filter({ hasText: 'Threads' }).click()
         await expect.poll(async () => (await there()).items[2]).toMatchObject({ status: 'working', answer: { text: 'Threads' } })
+        await expect(panel.locator('[data-checklist-item]').nth(3)).toContainText('thank everyone')
+        await page.waitForTimeout(2500)
         await panel.getByTestId('checklist-title').dblclick()
         await panel.getByTestId('checklist-title-input').fill('Release 1.62')
         await panel.getByTestId('checklist-title-input').press('Enter')

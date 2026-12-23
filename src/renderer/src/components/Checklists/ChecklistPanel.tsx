@@ -47,6 +47,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const other = picked?.other
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
     const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
+    const dueSeenRef = useRef<string | undefined>(undefined)
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
@@ -251,7 +252,11 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             due={current.due}
                             todayKey={todayKey}
                             complete={complete}
-                            onSave={(due) => void ops.update({ due })}
+                            disabled={!titleWhole}
+                            onStart={() => {
+                                dueSeenRef.current = ops.headSeen()
+                            }}
+                            onSave={(due) => void ops.update({ due }, dueSeenRef.current)}
                         />}
                         {maker && current.createdBy && (showSession ? (
                             <button
