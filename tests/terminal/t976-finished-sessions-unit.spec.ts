@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test'
-import { FINISHED_REQUESTS_KEY, FinishedSessions, finishedLine, firstAnswerLine, type FinishedActivity, type FinishedSessionsDeps } from '../../src/main/FinishedSessions'
+import { spawnSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { FINISHED_REQUESTS_KEY, FinishedSessions, finishedLine, firstAnswerLine, inertInShell, type FinishedActivity, type FinishedSessionsDeps } from '../../src/main/FinishedSessions'
 import { AgentStarts } from '../../src/main/firstPrompt'
 import type { NoticeAttempt } from '../../src/main/ConversationService'
 import { tellsParentWhenDone } from '../../src/shared/types'
@@ -215,7 +219,7 @@ test.describe('T976 a finished session tells the one that gave the work', () => 
         teller.noteInput('work', 'lead', w.now)
         w.later(QUIET)
         await teller.tick()
-        expect(w.typed[0].line).toContain('Its last turn failed: Connection dropped (ECONNRESET)')
+        expect(w.typed[0].line).toContain('Its last turn failed: Connection dropped （ECONNRESET）')
         teller.stop()
     })
 
@@ -302,6 +306,33 @@ test.describe('T976 a finished session tells the one that gave the work', () => 
         expect(firstAnswerLine('| a | b |\n```\ncode\n```\n- 첫 항목')).toBe('첫 항목')
         expect(firstAnswerLine('')).toBe('')
     })
+})
+
+test('T976 a shell that gets the line runs nothing the name or the answer holds', () => {
+    const payloads = [
+        '$(touch ran)', '`touch ran`', 'done; touch ran', 'done && touch ran', 'no || touch ran', 'a | touch ran', 'a & touch ran',
+        'a > ran', '<(touch ran)', "didn't; touch ran; echo 'x", '"; touch ran; "', 'a\ntouch ran', '\\$(touch ran)', '\u0003touch ran\r'
+    ]
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t976-'))
+    const ran = path.join(dir, 'ran')
+    const runs = (shell: string, line: string): boolean => {
+        fs.rmSync(ran, { force: true })
+        spawnSync(shell, shell.endsWith('zsh') ? ['-f'] : [], { cwd: dir, input: `${line}\n`, timeout: 10_000 })
+        return fs.existsSync(ran)
+    }
+    try {
+        for (const shell of ['/bin/zsh', '/bin/bash', '/bin/sh']) {
+            expect(runs(shell, 'echo $(touch ran)'), `${shell} runs what it is given`).toBe(true)
+            for (const payload of payloads) {
+                expect(runs(shell, `echo ${inertInShell(payload)}`), `${shell}: ${payload}`).toBe(false)
+                expect(runs(shell, finishedLine([{ id: '0123456789', name: payload, words: payload }])), `${shell}, the whole line: ${payload}`).toBe(false)
+                expect(runs(shell, finishedLine([{ id: '0123456789', name: payload, words: payload }, { id: '1123456789', name: payload, words: payload }])), `${shell}, two together: ${payload}`).toBe(false)
+            }
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
+    expect(inertInShell('고침 3건, 시험 12개 통과. a_b-c.ts:14 · 90%')).toBe('고침 3건, 시험 12개 통과. a_b-c.ts:14 · 90%')
 })
 
 test('T976 a session whose first prompt has not gone in is still starting', async () => {
