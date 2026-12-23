@@ -65,10 +65,16 @@ Entries that already reach each other become the group after one confirmation, *
 | Try | Every new direction is tried once, by the Mac that will use it | each Mac |
 
 - **Keys.** Each Mac has one key made by the app, `~/.climanager/group/id_ed25519` (0600). The private half never leaves it.
-  The other Macs get a line that ends in `climanager-group:<group>:<mac>` and starts with
-  `restrict,pty,port-forwarding,permitopen="127.0.0.1:*",permitopen="localhost:*"`: a shell, a terminal and the Control API,
-  no agent forwarding, and no way past that Mac to another machine. Lines the person wrote are not touched
-  ([0002](0002-wrap-not-replace-user-config.md)); a file that cannot be read whole is left alone and said so.
+  The other Macs get a line that starts with `restrict,pty,command="<gate> <mac>"` and ends in
+  `climanager-group:<group>:<mac>`: a shell and a terminal, and no forwarding of any kind. Lines the person wrote are not
+  touched ([0002](0002-wrap-not-replace-user-config.md)); a file that cannot be read whole is left alone and said so.
+- **The gate.** A small sh script in `~/.climanager/group/` on the Mac that is reached. sshd runs it for **every** command,
+  also a later one on a connection that is already open. It asks whether that Mac is still a member, writes down the
+  connection's process and its start time, and hands over to the command or to the login shell. If the script is gone, the
+  line lets nobody in.
+- **The Control API** of a member goes through a command (`/usr/bin/nc 127.0.0.1 <port>`) in place of `ssh -W`. A forward
+  never passes the gate, so it could be neither counted nor stopped; that is why the line allows none. Entries the
+  person's own login serves keep `ssh -W`.
 - **Host keys.** The new Mac's host key is read over the login the person just made, and handed to the members by the
   confirming Mac over connections they already trust. Each keeps them in `~/.climanager/group/known_hosts`, under the
   Mac's own name (`HostKeyAlias`), with `StrictHostKeyChecking yes`. No Mac has to accept a key it has not seen, and
@@ -89,8 +95,10 @@ Entries that already reach each other become the group after one confirmation, *
 Every Mac drops it: the entry and, where we wrote one, our line, known host and its connections. The removed Mac's own
 side is cleaned last, by the Mac that removed it, and when it is off, once it answers.
 
-- **Taking the line out does not end a connection that is open** (measured below). The members also end the removed Mac's
-  open ssh connections, and the removing Mac tells the person which Macs have done so.
+- **Taking the line out does not end a connection that is open** (measured below). Each member also takes the Mac off the
+  gate's list, so the next command on such a connection is refused, and ends the connections the gate wrote down for it: only
+  a process whose start time still matches, so a number used again is never hit. A connection that never ran a command
+  is not on that list and can do nothing. The removing Mac tells the person which Macs have done so.
 - **A key the person set up themselves stays.** The confirmation says it: «Office mini can still sign in here with a key
   you added yourself», with the file's name.
 - Sessions that run on it go on there, and leave the other Macs' lists.
@@ -123,10 +131,28 @@ A Mac whose app is from before this decision is registered as today and marked �
 | Question | Result |
 |---|---|
 | Our line lets the Mac in; without it | in · `Permission denied (publickey)` |
-| The line's limits | a terminal and `ssh -W 127.0.0.1:<port>` work; `-W` to another machine: `administratively prohibited` |
+| The first draft's line (`port-forwarding,permitopen=…`), since replaced by the gate | a terminal and `ssh -W 127.0.0.1:<port>` work; `-W` to another machine: `administratively prohibited` |
 | Another machine at a known address, by `HostKeyAlias` | refused: `REMOTE HOST IDENTIFICATION HAS CHANGED` |
 | `-F` with our file | the person's alias resolves with its options — **only when `Include` stands after `Match all`**; under the last `Host` block it is read for that host alone and the alias is lost |
 | Our line taken out, the person's left as it was | a new login is refused; **a connection already open went on**, until it was closed |
+
+The same day, how to tell a removed Mac's open connections from the person's own (same address, same user, two keys):
+
+| Way | Result |
+|---|---|
+| The address | the same for both; tells nothing |
+| `command=` beside `port-forwarding` | a connection that only forwards (`-N`, `-W`) never runs it, so it is missed |
+| The key's fingerprint in the system log | right for logins minutes old, and **no line at all** for the two real connections open on a Mac for 9 hours and 4 days (why was not looked into); reading it may also need an admin account |
+| **`command=` as a gate, no forwarding (chosen)** | after removal a new command on the open connection and on a bare `-N` one is refused; ending what the gate wrote down closed the group's session and left the person's own open |
+| What the gate costs | quoting and a terminal come through as before; `ssh -W` is refused (`administratively prohibited`); the API through `nc` answers, 22 ms a call over an open connection on loopback |
+
+### «Only these users» in Remote Login
+
+**The Mac itself can tell, before anyone tries.** Whether the one signing in can is not known (below). The setting is the local group
+`com.apple.access_ssh`, which sshd's PAM file asks for (`pam_sacl.so sacl_service=ssh`). Any user can read it: on a real Mac
+`dsmemberutil checkmembership -U <user> -G com.apple.access_ssh` said member for the person and not a member for `nobody`.
+So My Macs on the new Mac says «Remote Login is on, but not for this user» in its own row, next to the fingerprint. The
+Mac that signs in shows ssh's words and points there.
 
 ## Load at 2, 5 and 10 Macs (worked out before building)
 
@@ -148,7 +174,7 @@ refused** until more is. The tries run at most four at a time.
 |---|---|---|
 | 1 | The group of Macs already registered (two names, one Mac), told directly; 0034 shared within it; the two parts of Settings | A forged row adds nobody; a Mac that is off is told later; an entry keeps its Claude account; an older app beside it; nothing under `~/.ssh` is written |
 | 2 | A new Mac: sign in, look, confirm, write, try | The person's lines are byte for byte the same; a wrong host key, Remote Login off, and a failure at every step leave it saying where it stopped, and it goes on |
-| 3 | Removing, with open connections ended | No login and no open connection afterwards; an off Mac cleaned up later; the person's own key named |
+| 3 | Removing, with open connections ended | No login, and no connection of the group that can still do anything; the person's own still open; an off Mac cleaned up later; the person's own key named |
 
 Tests use separate apps and throwaway sshd or a fake ssh, never the three real Macs' `authorized_keys`, `~/.ssh` or lists.
 
@@ -166,9 +192,10 @@ More than one group · someone else's Mac · a server such as the Spark in the g
 
 ## Not known yet
 
-- How the open connections of a removed Mac are best told from the person's own (by address, or by a marker the line's
-  `command=` sets). Settled by test in slice 3.
-- Whether Remote Login's «Only these users» can be told from a missing key before trying.
+- That the group is absent when Remote Login is set to «All users», and what ssh prints for a user who is left out. Both
+  need the setting changed on a Mac, so they wait for one that may be changed.
+- The gate under the system's own sshd (started by launchd, one process as root and one as the user) instead of the
+  throwaway one. A real Mac shows a child process there that belongs to the user; ending it was not tried. Before slice 3.
 
 ## Reversal
 
