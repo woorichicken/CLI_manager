@@ -513,6 +513,8 @@ export interface SendInputInput {
     botPreamble?: boolean
     /** Internal (bot sessions): typed instead of `text` when no preamble goes — a thread's first message with its brief. */
     otherwise?: string
+    /** Internal (finished sessions, decision 0037): the app's own line, so nobody stepped into the work (closeOwnedWork). */
+    appLine?: boolean
 }
 
 export interface WaitInput {
@@ -694,6 +696,7 @@ export interface ControlApiDeps {
     closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
+    noteSessionRead?: (sessionId: string, caller?: string) => void
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
@@ -898,6 +901,7 @@ export class ControlApiService {
         const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
+        this.deps.noteSessionRead?.(sessionId, options.caller)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -1664,10 +1668,10 @@ export class ControlApiService {
         return { output, submitted }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            { text, submit: true, pty: options.pty, appLine: options.appLine, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1804,7 +1808,7 @@ export class ControlApiService {
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
             }
             written = true
-            this.noteWorkInput(sessionId, input.caller)
+            if (!input.appLine) this.noteWorkInput(sessionId, input.caller)
         }
         // only a bot's own command may be a shell; a sender that needs an agent never wants one
         const own = this.requireSession(sessionId).session

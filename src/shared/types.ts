@@ -75,6 +75,12 @@ export interface TerminalSession {
      */
     hidden?: boolean
     /**
+     * A person hid it (session menu › Hide, 6781dcc3), with the sessions that were under it in the Tree: the id of the
+     * session it was hidden with (its own for that one), so Show again brings the group back. Left out of the lists as
+     * `hidden` is, but nothing ends it, Autocron does not read it, and looking at it does not clear it — only Show again.
+     */
+    putAway?: string
+    /**
      * Set when the session was created from a template that opens in Chat (`TerminalTemplate.openIn`).
      * The renderer switches such a session to Chat once, the first time it sees it (fbe10f54); after
      * that the person's own Terminal / Chat choice rules, so the flag is only a hint.
@@ -305,6 +311,8 @@ export interface UserSettings {
      * Off only hides it; running sessions are left alone.
      */
     showPlayground?: boolean
+    /** Type one line into the session that gave the work when a session is done (decision 0037) — unset reads as on. */
+    tellParentWhenDone?: boolean
     /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
     showBots?: boolean
     /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
@@ -342,8 +350,8 @@ export interface UserSettings {
     /** Ending a session waits 15 seconds with an Undo at the bottom of the window (default: false, decision 0036). */
     undoSessionEnd?: boolean
     /**
-     * Status dots on sidebar session rows, read from each screen in main
-     * (default: false). Off stops the reader entirely — no timer, no IPC.
+     * Status dots on sidebar session rows, read from each screen in main — unset reads as on (sessionStatusShown).
+     * Off stops the reader entirely — no timer, no IPC.
      * Independent of Settings > Agents > Session Monitoring (the renderer heuristic) and of agent hooks.
      */
     showSessionStatus?: boolean
@@ -1871,6 +1879,16 @@ export const SHOW_BOTS_DEFAULT = true
 
 export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
     return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT
+}
+
+export function sessionStatusShown(settings: Pick<UserSettings, 'showSessionStatus'> | null | undefined): boolean {
+    return settings?.showSessionStatus ?? true
+}
+
+export const TELL_PARENT_WHEN_DONE_DEFAULT = true
+
+export function tellsParentWhenDone(settings: Pick<UserSettings, 'tellParentWhenDone'> | null | undefined): boolean {
+    return settings?.tellParentWhenDone ?? TELL_PARENT_WHEN_DONE_DEFAULT
 }
 
 export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {

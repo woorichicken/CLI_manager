@@ -234,6 +234,11 @@ export class AgentStarts {
         return entry?.status === 'idle'
     }
 
+    /** A first prompt was given and the agent has not taken it yet. */
+    awaitsFirstPrompt(sessionId: string): boolean {
+        return this.handovers.has(sessionId)
+    }
+
     forget(sessionId: string): void {
         if (this.handovers.delete(sessionId)) this.deps.files.remove(sessionId)
     }

@@ -245,7 +245,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(icon ? { icon } : {}),
                 ...(icon === 'logo' ? { templateId: session.templateId } : {}),
                 ...(icon === 'role' && session.role ? { workRole: session.role } : {}),
-                ...(threads.has(session.id) ? { thread: true as const } : {})
+                ...(threads.has(session.id) ? { thread: true as const } : {}),
+                ...(session.putAway ? { putAway: true as const } : {})
             }
         })
         // The sidebar's Tree (Sidebar/index.tsx sessionForest): the same function over the same entries —

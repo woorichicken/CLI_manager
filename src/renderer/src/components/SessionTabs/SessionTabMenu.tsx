@@ -1,7 +1,7 @@
 import React, { useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Columns2, Pencil, Pin, PinOff, Send, SquareX, Tag, Trash2, X } from 'lucide-react'
-import { useCloseOnOutside } from '../Sidebar/ContextMenus'
+import { Columns2, Eye, EyeOff, Pencil, Pin, PinOff, Send, SquareX, Tag, Trash2, X } from 'lucide-react'
+import { SESSION_HIDE_TITLE, sessionHideLabel, useCloseOnOutside, type SessionHideItem } from '../Sidebar/ContextMenus'
 import { requestEditSessionLabels } from '../Sidebar/SessionLabelsDialog'
 import { requestSendToAgent } from '../SendToAgentDialog'
 import { MENU_Z_INDEX } from '../../constants/styles'
@@ -17,6 +17,8 @@ export interface SessionTabMenuActions {
     onOpenSideBySide: (id: string) => void
     /** Ends the session, as ⌘W does for the one on screen (asks first while a process runs). */
     onEndSession: (id: string) => void
+    /** Hide / Show again, as the sidebar row's menu (6781dcc3) — the tab stays. */
+    hideItem?: (id: string) => SessionHideItem | undefined
     /** A preview tab (the next session shown replaces it). Absent: no Keep Open item. */
     isPreview?: (id: string) => boolean
     /** Keeps a preview tab in the row. */
@@ -71,6 +73,7 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
     const others = tabsToClose(tabIds, tabId, 'others').length
     const right = tabsToClose(tabIds, tabId, 'right').length
     const blocked = actions.sideBySideBlocked(tabId)
+    const hide = actions.hideItem?.(tabId)
 
     return createPortal(
         <div
@@ -161,6 +164,12 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
                 <span className="truncate">Open Side by Side</span>
             </button>
             <div className="border-t border-white/10 my-0.5" />
+            {hide && (
+                <button className={ITEM} data-tab-menu-item="hide" title={hide.hidden ? 'Back in the sidebar, the Board, the Map and the phone' : SESSION_HIDE_TITLE} onClick={run(hide.run)}>
+                    {hide.hidden ? <Eye size={12} className="text-gray-400 shrink-0" /> : <EyeOff size={12} className="text-gray-400 shrink-0" />}
+                    <span className="truncate">{sessionHideLabel(hide)}</span>
+                </button>
+            )}
             <button
                 className={`${ITEM} text-red-300 hover:bg-red-500/20 hover:text-red-200`}
                 data-tab-menu-item="end-session"

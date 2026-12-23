@@ -385,6 +385,14 @@ target agent session while it rests ([decision 0025](../decisions/0025-session-n
 | MCP | `list_notices { mine?, session_id? }` · `add_notice { text, macs?, all?, sessions?, folders?, tags?, roles?, until? \| days? \| until_released? }` · `update_notice` · `release_notice { notice_id, sessions?, text? }` · `remove_notice` |
 | Shown | Header megaphone (Settings › Sidebar › Header buttons «Notices») opens the Notices tab (`app:notices`): New notice (text · To: All / Sessions / Session folder / Tag / Role · For: Today / Days / Until released, with the prefix it will carry), and per notice its status, target, and a row per session — Sent · time / Waiting · why / Read · time / Skipped · shell / Left in its input box — with Copy for agent (words, who, until when, id), Edit (the form in the card's place, saving only what changed; a session that has it is not told again), Release… (pick sessions to tell, optional text) and Delete (two clicks). In Chat the line shows as «Session notice», faded with its answer |
 
+### Finished sessions
+
+A session that gave work to a session under it in the Tree (`X-Caller-Session` on `POST /v1/sessions` with a `prompt`, or
+on `…/input` with text) gets one line typed into it when that session is at rest — no route of its own
+([decision 0037](../decisions/0037-finished-sessions-tell-the-one-above.md), `src/main/FinishedSessions.ts`, T976–T978).
+Not sent when the caller waited (`…/wait`) or read its screen at rest, or when the finished session typed into the caller
+itself. Switch: `tellParentWhenDone` in `/v1/settings`, on by default.
+
 ## Checklists
 
 Titled lists with a deadline, usually for one project, shown in the main header — the plan a lead

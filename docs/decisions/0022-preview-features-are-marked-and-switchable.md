@@ -47,6 +47,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
   | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
+  | Finished-session line (0037) | Settings › Agents › the «Tell the session above when one finishes» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off |
   | Phone Mac order (0024 slice 4) | Settings › Phone › the «Mac order» heading (`PREVIEW_SETTINGS`) — Settings › Phone itself stays unmarked |
 
   The What's new card (`components/WhatsNew/`, onboarding 12-07) marks a page's title when its feature is in this

@@ -5,7 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -82,6 +82,8 @@ import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { HostApiInputs } from './HostApiInputs'
+import { hookSaysRunning } from './hookRunning'
+import { FINISHED_CLIENT, FinishedSessions, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
@@ -112,7 +114,7 @@ import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
+import { tellsParentWhenDone, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -759,6 +761,7 @@ function noticeViews(): NoticeView[] {
 }
 
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
+let finishedSessions: FinishedSessions | null = null
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
 const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
@@ -1134,8 +1137,10 @@ const controlApiService: ControlApiService = new ControlApiService({
     },
     starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
-    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
+    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller && entry.client !== FINISHED_CLIENT),
+    noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
+        finishedSessions?.noteInput(sessionId, origin.caller, at)
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked
         conversationService.marksChanged(sessionId)
@@ -1180,6 +1185,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
         hostApiInputs.forget(sessionId)
+        finishedSessions?.forget(sessionId)
         stopCodexCapture(sessionId)
         forgetClaudeSession(sessionId)
         phone?.forgetSession(sessionId)
@@ -1818,6 +1824,50 @@ noticeDelivery = new NoticeDelivery({
         : {})
 })
 
+const FINISHED_ANSWER_TURNS = 20
+const finishedActivity = (id: string): FinishedActivity => {
+    if (terminalMirror.hasExited(id)) return 'exited'
+    if (!terminalManager.hasTerminal(id) || agentStarts.awaitsFirstPrompt(id)) return 'starting'
+    const screen = terminalMirror.screenStatus(id)
+    const hook = shownHookStatus(id)
+    if (screen.question !== null || hook?.awaitingInput) return 'asking'
+    const idleBox = terminalMirror.showsIdleInputBox(id)
+    if (screen.busy || hookSaysRunning(hook, { idleBox }, Date.now())) return 'busy'
+    return screenBackground(terminalMirror.screen(id)) ? 'busy' : 'resting'
+}
+const testFinishedMs = (name: string): number | undefined =>
+    (process.env.CLIMANGER_TEST_USERDATA && Number(process.env[name]) > 0 ? Number(process.env[name]) : undefined)
+finishedSessions = new FinishedSessions({
+    store,
+    enabled: () => tellsParentWhenDone(store.get('settings') as UserSettings | undefined),
+    session: (id) => {
+        const session = sessionById(id)
+        return session && {
+            name: session.name,
+            agent: chatAgentOf(sessionAgentName(session)) !== null,
+            local: !session.remote && !session.fromOtherMac
+        }
+    },
+    related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
+    settle: (id) => terminalMirror.flush(id),
+    activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
+    lastWords: async (id) => {
+        const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
+        const answer = turns.filter((turn) => turn.role === 'assistant').at(-1)?.parts.flatMap((part) => (part.kind === 'text' ? [part] : [])).at(-1)
+        const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
+        return { text: said, ...(answer?.error ? { error: true } : {}) }
+    },
+    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
+    onTyped: (parent, text, children, at) => {
+        const only = children.length === 1 ? children[0] : undefined
+        apiInputs.note(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
+        conversationService.marksChanged(parent)
+    },
+    tickMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_TICK_MS'),
+    quietMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_QUIET_MS'),
+    restoreGraceMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_GRACE_MS')
+})
+
 // First-run checklist: its own store key, not `settings` (the welcome screen and Settings write that back whole)
 const gettingStarted = new GettingStarted({
     load: () => store.get('gettingStarted'),
@@ -2140,7 +2190,7 @@ function applySessionStatusReasons(): void {
     else sessionScreenStatus.stop()
 }
 function applySessionStatusSetting(settings: UserSettings | undefined): void {
-    statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
+    statusPollerReasons.setSidebar(sessionStatusShown(settings))
     applySessionStatusReasons()
 }
 
@@ -2150,6 +2200,7 @@ function commitSettings(settings: UserSettings): void {
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
+    finishedSessions?.poke()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -3745,6 +3796,20 @@ app.whenReady().then(async () => {
         if (!session.isPinned) delete session.isPinned
         store.set('workspaces', workspaces)
         return session.isPinned === true
+    })
+
+    // Hidden by a person, or shown again (6781dcc3): only the lists change — the sessions keep running.
+    ipcMain.handle('set-sessions-put-away', (_, sessionIds: unknown, group: unknown): string[] => {
+        if (!Array.isArray(sessionIds) || (group !== null && typeof group !== 'string')) return []
+        const wanted = new Set(sessionIds)
+        const workspaces = store.get('workspaces') as Workspace[]
+        const changed = workspaces.flatMap((w) => w.sessions ?? []).filter((s) => wanted.has(s.id))
+        for (const session of changed) {
+            if (group) session.putAway = group
+            else delete session.putAway
+        }
+        if (changed.length > 0) store.set('workspaces', workspaces)
+        return changed.map((s) => s.id)
     })
 
     // Role and tags beside the name (decision 0015). A label change: no AI mark, no relation.
@@ -6005,6 +6070,8 @@ app.whenReady().then(async () => {
     inbox.prune(existingSessionIds)
     notices.prune(existingSessionIds)
     noticeDelivery?.poke()
+    finishedSessions?.prune(existingSessionIds)
+    finishedSessions?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
@@ -6187,6 +6254,7 @@ app.on('window-all-closed', () => {
 app.on('will-quit', () => {
     approvalAlerts.stop()
     noticeDelivery?.stop()
+    finishedSessions?.stop()
     foreignSessions.stop()
     hostSessions.stop()
     hostCatalog.stop()

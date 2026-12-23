@@ -85,6 +85,8 @@ declare global {
             reorderWorkspaces: (workspaceIds: string[]) => Promise<boolean>
             togglePinWorkspace: (workspaceId: string) => Promise<boolean>
             togglePinSession: (workspaceId: string, sessionId: string) => Promise<boolean>
+            /** Hides these sessions from the lists under one group id, or shows them again (null). Returns the ids it changed. */
+            setSessionsPutAway: (sessionIds: string[], group: string | null) => Promise<string[]>
             setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }) => Promise<{ role: string | null; tags: string[] } | { error: string }>
             getFolders: () => Promise<WorkspaceFolder[]>
             createFolder: (name: string) => Promise<WorkspaceFolder>
