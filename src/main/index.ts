@@ -22,6 +22,8 @@ import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHAN
 import { HostSessions, hostSessionsHosts } from './HostSessions'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
+import { SharedWorkRows } from './sharedWorkRows'
+import { maskSecretLines } from './maskSecrets'
 import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
@@ -418,13 +420,19 @@ function showLoopPage(terminalId: string): boolean {
     return true
 }
 
+/** A job, checklist, loop or inbox request of this Mac changed: the other Macs' copies are made again (decision 0034). */
+let sharedWorkChanged: SharedWorkRows['changed'] = () => undefined
+
 // LoopManager: instantiated after terminalManager so it can register onOutput.
 // The broadcast callback sends LOOP_UPDATE to the Loop tab whenever state changes.
 const loopManager = new LoopManager(
     store,
     terminalManager,
     cliSessionTracker,
-    (payload) => sendToLoopPage(LOOP_CHANNELS.update, payload),
+    (payload) => {
+        sharedWorkChanged('loop')
+        sendToLoopPage(LOOP_CHANNELS.update, payload)
+    },
     (id) => controlApiService.endControlGeneration(id),
 )
 
@@ -672,11 +680,15 @@ function updateInboxBadge(unread: number): void {
 }
 
 const inbox = new InboxStore(store, (requests) => {
+    sharedWorkChanged('inbox')
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
 })
 
-const checklists = new ChecklistStore(store, (all) => broadcast(CHECKLISTS_CHANNEL, all))
+const checklists = new ChecklistStore(store, (all) => {
+    sharedWorkChanged('checklist')
+    broadcast(CHECKLISTS_CHANNEL, all)
+})
 
 // Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
 // agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
@@ -1178,6 +1190,24 @@ const hostSessions = new HostSessions({
     setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
     bringRelationsBack: () => sessionRelations.bringBack(allSessionIds())
 })
+// Decision 0034: this Mac's jobs, checklists, loops and inbox requests as the other Macs show them, carried by the
+// exchange below.
+const sharedWorkRows = new SharedWorkRows({
+    crons: () => cronService.views(),
+    checklists: () => checklists.list(),
+    loops: () => loopManager.getState(),
+    loopRunning: (terminalId) => terminalManager.hasTerminal(terminalId),
+    inbox: () => inbox.list(),
+    names: () => {
+        const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
+        return {
+            workspaces: new Map(workspaces.map((w) => [w.id, w.name])),
+            sessions: new Map(workspaces.flatMap((w) => w.sessions ?? []).map((s) => [s.id, s.name]))
+        }
+    },
+    mask: (text) => maskSecretLines([text], { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines[0],
+    homeDir: os.homedir()
+})
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
 const hostCatalog = new HostCatalog({
@@ -1194,6 +1224,7 @@ const hostCatalog = new HostCatalog({
         return { status: answer.status, body: answer.body }
     },
     ownRows: () => controlApiService.listCatalog(),
+    ownItems: () => sharedWorkRows.rows(Date.now()),
     macName: () => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, ''),
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
@@ -1202,6 +1233,10 @@ const hostCatalog = new HostCatalog({
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
+sharedWorkChanged = (kind) => {
+    sharedWorkRows.changed(kind)
+    hostCatalog.ownChanged()
+}
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
 // opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
@@ -1240,7 +1275,10 @@ const remoteBots = new RemoteBots({
 const sendCronState = (): void => {
     if (loopPageActive) sendToLoopPage(CRON_CHANNELS.update_broadcast, cronService.state())
 }
-const cronStore = new CronStore(store, () => sendCronState())
+const cronStore = new CronStore(store, () => {
+    sharedWorkChanged('cron')
+    sendCronState()
+})
 /** How long a main window opened for Autocron may take to load before that run fails. */
 const MAIN_WINDOW_LOAD_TIMEOUT_MS = 60_000
 /** The load of a main window Autocron opened, while it is under way. */
