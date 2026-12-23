@@ -269,6 +269,10 @@ export class PhoneServer {
         this.deps.push.onStatus(changes.map((c) => (c.question ? { ...c, question: this.deps.maskLine(c.question) } : c)))
     }
 
+    approvalWaits(sessionId: string, text: { title: string; body: string }): void {
+        if (this.server) this.deps.push.approvalWaits(sessionId, text)
+    }
+
     /**
      * Access judged when a request's headers (or a socket's upgrade) arrived, asked again right before
      * it types: the phone may have been switched off or the device revoked in between.

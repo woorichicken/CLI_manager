@@ -149,7 +149,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             // the idle rule is the one "Finished — not viewed yet" uses (main/atDesk.ts)
             return front && personAtDesk()
         },
-        session: findSession
+        session: findSession,
+        hasCountdown: (id) => deps.mirror.timedApproval(id) !== null
     })
 
     // A status poller of the phone's own: alerts and the list's dots, while the server runs —

@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 Chat 승인 카드 — 좁은 칸에서 명령이 안 보인다
+- Date: 2026-12-23
+- Where: `src/main/promptScreen.ts` `readPrompt` 의 `edgeFound`(대화상자 윗선을 질문 위 12줄까지만 찾음, `CONTEXT_MAX_LINES * 2`).
+- What: 56칸 터미널의 위험한 `rm` 승인(`fixtures/prompts/claude-2.1.357-timed-rm-56.txt`)은 이유 글이 접혀 윗선이 13줄 위에 있다. 카드의 `context` 가 비어 「Do you want to proceed? Yes · No」만 보이고, 서명에도 명령이 안 들어가 같은 모양의 다른 승인과 못 가른다. 110칸은 정상.
+- Surfaced by: 제한 시간 승인 알림(T895) — 알림은 화면 전체로 창을 가려 영향이 없다.
+- Fix direction: 윗선을 찾는 줄 수를 늘리고, `context` 를 6줄로 자를 때 명령 줄을 남긴다. 56칸 화면을 시험에 더한다.
+
 ### 🐛 사이드바 Threads — 긴 인용이 두 줄에서 안 잘린다
 - Date: 2026-12-22
 - Where: `src/renderer/src/components/Sidebar/SidebarThreads.tsx` `sidebar-thread-quote` 의 `block … line-clamp-2`.

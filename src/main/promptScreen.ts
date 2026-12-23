@@ -158,6 +158,13 @@ const MCP_CHOICE = /^([❯›>])?\s*Accept\s{2,}([❯›>])?\s*Decline$/
 /** the most rows between the header and the choice row */
 const MCP_PANEL_ROWS = 16
 
+/**
+ * Claude Code's approval for a dangerous `rm` in bypass and auto mode: it denies the command itself after two minutes
+ * (2.1.281 on; recorded on 2.1.357, 2026-12-23): `⚠ Claude Code will automatically block this request in 1:59, to
+ * avoid holding up an unattended session`, over «Do you want to proceed?». A narrow pane wraps it.
+ */
+const BLOCK_COUNTDOWN = /⚠?\s*Claude Code will automatically block this request in (\d+):(\d\d)(?:, to avoid holding up an unattended session)?/
+
 const QUESTION_MAX = 300
 /** AskUserQuestion's own question: the agent wrote it to be read whole, and its end is often the ask */
 const ASKED_QUESTION_MAX = 1500
@@ -558,10 +565,38 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     // JSON signature carried the unmasked command — a key in it — right beside them (ovis dialogs/shared.ts:331).
     // Ticks are left out: the answer names the rows to leave ticked, read again when it is sent.
     const signature = createHash('sha256')
-        .update(JSON.stringify([agent, kind, question, context, options.map((option) => option.label), selected, submitRow?.selected ?? null]))
+        .update(JSON.stringify([agent, kind, question, withoutCountdown(context), options.map((option) => option.label), selected, submitRow?.selected ?? null]))
         .digest('hex')
     const shownPreview = preview && previewLines.length > 0 ? { preview: previewLines } : {}
     return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, signature }
+}
+
+/** The time left changes every second: a card drawn a second ago still answers the same dialog. */
+function withoutCountdown(lines: string[]): string[] {
+    const text = lines.join(' ').replace(/\s+/g, ' ')
+    return BLOCK_COUNTDOWN.test(text) ? [text.replace(BLOCK_COUNTDOWN, '')] : lines
+}
+
+export interface TimedApproval {
+    /** The same dialog as long as it stays open: its words without the countdown and the highlight. */
+    key: string
+    secondsLeft: number
+}
+
+/** The approval dialog that blocks itself when its countdown ends, or null when the screen shows none. */
+export function readTimedApproval(screen: string[]): TimedApproval | null {
+    if (!/automatically/.test(screen.join('\n'))) return null
+    // the command it asks about may read like a running turn (`echo "esc to interrupt"`)
+    const menu = readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')
+    if (menu?.kind !== 'permission' || !menu.answerable) return null
+    const top = findLast(screen, (line) => INPUT_BOX_RULE.test(line.trim()))
+    const words = screen.slice(top + 1).map((line) => clean(line).trim().replace(/^[❯›>]\s*/, '')).filter(Boolean).join(' ').replace(/\s+/g, ' ')
+    const countdown = BLOCK_COUNTDOWN.exec(words)
+    if (!countdown) return null
+    return {
+        key: createHash('sha256').update(words.replace(BLOCK_COUNTDOWN, '')).digest('hex'),
+        secondsLeft: Number(countdown[1]) * 60 + Number(countdown[2])
+    }
 }
 
 /**
