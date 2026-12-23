@@ -79,11 +79,16 @@ export function HeaderChecklists({ open, onOpenChange, compact, hidden = false, 
     }, [open])
 
     const close = (): void => onOpenChange(false)
+    // the filter is the panel's: the chip speaks for every Mac
+    const { setOnMac } = nav
+    useEffect(() => {
+        if (!open) setOnMac(null)
+    }, [open, setOnMac])
 
     const todayKey = localDateKey()
     const { done, total, complete } = checklistProgress(current?.items ?? [])
     // Any checklist, not only the one shown: a question waiting on the user is not to be missed.
-    const needsYou = nav.checklists.reduce((n, c) => n + c.items.filter((i) => itemState(i) === 'needs_you').length, 0)
+    const needsYou = nav.all.reduce((n, c) => n + c.items.filter((i) => itemState(i) === 'needs_you').length, 0)
     const due = current?.due ? describeDue(current.due, todayKey) : null
 
     // The key comes from Settings › Keyboard, like every other button's tooltip (386b0c76).

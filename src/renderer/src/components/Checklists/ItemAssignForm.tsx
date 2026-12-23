@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
 import type { ChecklistAssignee } from '../../../../shared/types'
 import { assigneeKey, isBotName } from '../../../../shared/bots'
+import type { ChecklistOpResult } from '../../utils/checklistOps'
 
 interface ItemAssignFormProps {
-    checklistId: string
-    itemId: string
+    onAssign: (assignee: string | null) => Promise<ChecklistOpResult>
     current?: ChecklistAssignee
     sessionNames: Map<string, string>
     onDone: () => void
@@ -16,7 +16,7 @@ const BOT_PREFIX = 'bot:'
  * Assign…: a bot by name or one of the open sessions, or nobody. The same checks as the Control API
  * run in main; a refusal shows under the form.
  */
-export function ItemAssignForm({ checklistId, itemId, current, sessionNames, onDone }: ItemAssignFormProps) {
+export function ItemAssignForm({ onAssign, current, sessionNames, onDone }: ItemAssignFormProps) {
     const [botName, setBotName] = useState(current?.kind === 'bot' ? current.name : '')
     const [session, setSession] = useState(current?.kind === 'session' ? current.id : '')
     const [error, setError] = useState<string | null>(null)
@@ -25,7 +25,7 @@ export function ItemAssignForm({ checklistId, itemId, current, sessionNames, onD
 
     const save = async (assignee: string | null): Promise<void> => {
         if (current && assignee === assigneeKey(current)) return onDone()
-        const result = await window.api.setChecklistItemWork(checklistId, itemId, { assignee })
+        const result = await onAssign(assignee)
         if (result.ok) onDone()
         else setError(result.message)
     }

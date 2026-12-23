@@ -26,6 +26,7 @@ import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
 import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
+import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { isSharedKind } from '../shared/sharedWork'
 import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
@@ -1054,6 +1055,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     noticeMacs: () => noticeShare?.macs() ?? [],
     noticesLookedAt: () => noticeShare?.lookedAt(),
     askOwner: (macId, request) => ownerCalls.ask(macId, request),
+    readOwner: (macId, path) => ownerCalls.read(macId, path),
+    checklistElsewhere: (ref) => sharedChecklists.find(ref),
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
@@ -1300,8 +1303,13 @@ const ownerCalls = new OwnerCalls({
     hostOf: (macId) => hostCatalog.hostOf(macId),
     nameOf: (macId) => hostCatalog.nameOf(macId),
     apiOn: () => controlApiServer.state().running,
-    call: (host, request) => remoteControlApi.forward(host.target, host.name, { ...request, contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
+    call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
+})
+const sharedChecklists = new SharedChecklists({
+    ask: (macId, request) => ownerCalls.ask(macId, request),
+    read: (macId, path) => ownerCalls.read(macId, path),
+    copies: () => hostCatalog.items('checklist').filter((entry) => !entry.own)
 })
 const sharedCrons = new SharedCrons({
     ask: (macId, request) => ownerCalls.ask(macId, request),
@@ -3085,6 +3093,8 @@ app.whenReady().then(async () => {
         macs: hostCatalog.otherMacs(),
         items: isSharedKind(kind) ? hostCatalog.items(kind).filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) : []
     }))
+    ipcMain.handle('shared-checklist-whole', (_e, macId: unknown, id: unknown) => sharedChecklists.whole(macId, id))
+    ipcMain.handle('shared-checklist-edit', (_e, macId: unknown, id: unknown, edit: unknown, rev: unknown) => sharedChecklists.edit(macId, id, edit, rev))
     ipcMain.handle('shared-cron-detail', (_e, macId: unknown, cronId: unknown) => sharedCrons.detail(macId, cronId))
     ipcMain.handle('shared-cron-act', (_e, macId: unknown, cronId: unknown, action: unknown, rev: unknown) => sharedCrons.act(macId, cronId, action, rev))
     ipcMain.handle('shared-cron-save', (_e, macId: unknown, cronId: unknown, input: unknown, rev: unknown) => sharedCrons.save(macId, cronId, input, rev))

@@ -1,4 +1,4 @@
-import { ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
+import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -1006,6 +1006,48 @@ function num(args: Record<string, unknown>, key: string): number | undefined {
     return value
 }
 
+/** A checklist tool on a checklist another Mac has: the same call as its REST route there (decision 0034). Null: it is this Mac's. */
+async function onChecklistOwner(service: ControlApiService, name: string, args: Record<string, unknown>, client: string, forwarded: boolean): Promise<string | null> {
+    if (typeof args.checklist !== 'string') return null
+    const item = encodeURIComponent(String(args.item ?? ''))
+    const itemPath = `/items/${item}`
+    const call = ((): { method: 'POST' | 'DELETE'; rest?: string; body?: unknown } | null => {
+        switch (name) {
+            case 'checklist_update': return { method: 'POST', body: { title: args.title, due: args.due, project: args.project } }
+            case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
+            case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
+            case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies } } }
+            case 'checklist_answer': return { method: 'POST', rest: `${itemPath}/answer`, body: { text: str(args, 'text', true), itemId: args.item_id, askId: args.ask_id } }
+            case 'checklist_check': return { method: 'POST', rest: itemPath, body: { done: bool(args, 'done') ?? true } }
+            case 'checklist_remove_item': return { method: 'DELETE', rest: itemPath }
+            case 'checklist_remove': return { method: 'DELETE' }
+            default: return null
+        }
+    })()
+    if (!call) return null
+    const there = await service.onChecklistOwner(args.checklist, (ref) => ({ method: call.method, client, path: `/v1/checklists/${ref}${call.rest ?? ''}`, ...(call.body ? { body: call.body } : {}) }), forwarded)
+    if (!there) return null
+    const body = there.body as { checklist?: ApiChecklist } | null
+    if (name === 'checklist_remove') return 'Removed.'
+    if (name === 'checklist_check' && body?.checklist) return checkedWords(body.checklist)
+    // these two say more than the checklist, here too
+    return JSON.stringify(name === 'checklist_add_items' || name === 'checklist_answer' ? body : body?.checklist ?? body, null, 1)
+}
+
+const checkedWords = (checklist: Pick<ApiChecklist, 'title' | 'done' | 'total' | 'complete'>): string =>
+    `${checklist.title}: ${checklist.done}/${checklist.total} checked${checklist.complete ? ' — all done' : ''}.`
+
+/** `done_means` is this tool's spelling of the REST body's `doneMeans`. */
+function checklistItemsArg(items: unknown): unknown {
+    return Array.isArray(items)
+        ? items.map((entry: unknown) =>
+              entry && typeof entry === 'object' && 'done_means' in entry
+                  ? { ...(entry as Record<string, unknown>), doneMeans: (entry as Record<string, unknown>).done_means }
+                  : entry
+          )
+        : items
+}
+
 /** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
 function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {}
@@ -1070,6 +1112,8 @@ async function callTool(
     caller?: string,
     forwarded = false
 ): Promise<string> {
+    const elsewhere = await onChecklistOwner(service, name, args, client, forwarded)
+    if (elsewhere !== null) return elsewhere
     switch (name) {
         case 'list_workspaces':
             return JSON.stringify(service.listWorkspaces(str(args, 'query')), null, 1)
@@ -1366,16 +1410,8 @@ async function callTool(
                 null,
                 1
             )
-        case 'checklist_add_items': {
-            const items = Array.isArray(args.items)
-                ? args.items.map((entry: unknown) =>
-                      entry && typeof entry === 'object' && 'done_means' in entry
-                          ? { ...(entry as Record<string, unknown>), doneMeans: (entry as Record<string, unknown>).done_means }
-                          : entry
-                  )
-                : args.items
-            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, items), null, 1)
-        }
+        case 'checklist_add_items':
+            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, checklistItemsArg(args.items)), null, 1)
         case 'checklist_set_item': {
             const checklist = service.updateChecklistItem(
                 str(args, 'checklist', true)!,
@@ -1430,7 +1466,7 @@ async function callTool(
             return JSON.stringify(service.listChecklistItems({ assignee: args.assignee, status: args.status, open: bool(args, 'open') }), null, 1)
         case 'checklist_check': {
             const checklist = service.updateChecklistItem(str(args, 'checklist', true)!, args.item, { done: bool(args, 'done') ?? true })
-            return `${checklist.title}: ${checklist.done}/${checklist.total} checked${checklist.complete ? ' — all done' : ''}.`
+            return checkedWords(checklist)
         }
         case 'checklist_remove_item':
             return JSON.stringify(service.removeChecklistItem(str(args, 'checklist', true)!, args.item), null, 1)

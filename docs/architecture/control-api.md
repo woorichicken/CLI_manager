@@ -766,6 +766,15 @@ Every route that edits a job (`POST`/`DELETE /v1/crons/:cron`, `…/run`, `…/p
 (`…/answer` included; adding items does not — nothing is overwritten) takes `?rev=<digest>`: the `rev` of the copy the edit was made from. When the item's editable part differs
 now — for a checklist also which items it has — nothing is done: `409 changed_since`. A run or a wake noted meanwhile does not change it. Without `rev` nothing is checked.
 
+### A checklist another Mac has (0034)
+
+Every route under `/v1/checklists/:checklist`, and the MCP tools with a `checklist`, work on a checklist **this Mac does not
+have**: the call goes once to the Mac that has it, and its answer comes back. A checklist here wins over one of the same
+title elsewhere; the same title on two other Macs is `409 ambiguous_checklist` with each Mac and id. An owner that is off is
+`502 owner_unreachable` (nothing was done), an answer that was lost `502 owner_unknown` (it may have been done — read it
+before trying again). The owner sees the caller as `<client>@<this Mac>`. `GET /v1/checklists` lists this Mac's own. A
+call another Mac passed on is not passed on again.
+
 ## Workspace registration
 
 Opening a session in a folder that is not a workspace yet registers it. Without care those pile up
@@ -907,9 +916,9 @@ in place, and no links are copied to an heir.
 | POST | `/v1/notice-copies/:id` | `origin`, `notice` | Between Macs only: a notice made on `origin`, or a newer version. Answers this Mac's rows. Taking one twice changes nothing; one made on a third Mac under the same id → `409 not_yours` |
 | GET | `/v1/checklists` | `?status=open\|done\|all` (default `open`) · `?project=` | `{ checklists[] }` in header order — see [Checklists](#checklists). A checklist carries `id`, `title`, `workspaceId`, `workspaceName`, `due`, `overdue`, `done`, `total`, `complete`, `items[]` (`id`, `n`, `text`, `done`, `doneAt`), `client`, `createdBy`, `createdByName`, `createdAt`, `updatedAt` (ISO; absent values are `null`) |
 | POST | `/v1/checklists` | `title`, `items?` (string or list), `due?`, `project?` | `201 { checklist, created: true }`; an open checklist of that title → `200 { checklist, created: false }`. `400`, `404 workspace_not_found`, `409 ambiguous_project`, `409 too_many` |
-| GET | `/v1/checklists/:checklist` | id or title | `{ checklist }`. `404 checklist_not_found`, `409 ambiguous_checklist` |
-| POST | `/v1/checklists/:checklist` | any of `title`, `due` (`null` clears), `project` (`null` clears) | `{ checklist }`. Nothing to change → `400` |
-| DELETE | `/v1/checklists/:checklist` | | `{ ok }` |
+| GET | `/v1/checklists/:checklist` | id or title | `{ checklist, rev, headRev, itemRevs }` — the last three are what an edit goes back with (`?rev=`): `rev` for removing it, `headRev` for its title, deadline and project, `itemRevs[<item id>]` for an item. `404 checklist_not_found`, `409 ambiguous_checklist` |
+| POST | `/v1/checklists/:checklist` | any of `title`, `due` (`null` clears), `project` (`null` clears) | `{ checklist, headRev }`. Nothing to change → `400` |
+| DELETE | `/v1/checklists/:checklist` | | `{ ok }`. One only another Mac has is removed by its id; by a title → `409 checklist_elsewhere`, which names the id |
 | POST | `/v1/checklists/:checklist/items` | `items` (one or a list, each a string or `{ text, assignee?, doneMeans? }`), or `text` (+ `assignee?`, `doneMeans?`) | `{ checklist, added }` — text it already has is skipped (its assignee too). Empty → `400`, over the cap → `409 too_many`, unknown session → `404 session_not_found` |
 | POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`, and/or the work fields `assignee`, `status`, `doneMeans`, `wait`, `ask` (`null` clears assignee, doneMeans, wait); item by number from 1 or id | `{ checklist }`. `404 item_not_found` — see [Items as work](#items-as-work-bot-items) for the rest. An item in an answer also carries `status`, `assignee`, `doneMeans`, `wait`, `ask` (`text`, `replies`, `at`, `by`, `byName`), `answer` (`text`, `at`, `client`), `updatedAt`; a checklist also carries `canceled` |
 | POST | `/v1/checklists/:checklist/items/:item/answer` | `text`, `askId?`, `itemId?` | `{ checklist, wake }` — the item goes back to `working`; `wake` is `{ status: "pending" }` while its assignee, or without one the session that asked, is being told (the outcome lands on `answer.wake` — see [Bots](#bots)). The same `text` again is one more try for an answer with `wake.resend`. `409 not_needs_you` · `409 ask_changed` · `409 item_changed` |
