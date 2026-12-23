@@ -9,6 +9,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  · a lead that typed into its worker gets one line once the worker rests — in its conversation once, shown in Chat
  *    as «From <worker>»; nothing while the worker works, nor while the lead holds a draft
  *  · no line when the lead waited for the worker, or the worker reported to the lead itself
+ *  · no line into the shell an ended lead left behind, and no command in the worker's answer runs there
  *  · Settings › Agents has the switch, on when nothing is saved, marked Preview; off and saved, nothing is typed
  *
  * T977_SHOTS=<dir> (+ T977_LABEL) saves <name>-<label>.png. T977_BEFORE=1: only the captures, for a build without it.
@@ -37,7 +38,7 @@ async function shot(page: Page, name: string): Promise<void> {
 
 type Call = (method: string, route: string, body?: unknown, caller?: string) => Promise<{ status: number; json: any }>
 
-async function launch(): Promise<{ call: Call; transcriptOf: (id: string) => string; configFile: string; page: Page }> {
+async function launch(options: { leadLeavesShell?: boolean } = {}): Promise<{ call: Call; transcriptOf: (id: string) => string; configFile: string; page: Page; project: string; leadPidFile: string }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t977-'))
     fs.writeFileSync(path.join(home, '.zshrc'), '')
     const project = path.join(home, 'project')
@@ -52,8 +53,15 @@ async function launch(): Promise<{ call: Call; transcriptOf: (id: string) => str
         fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcriptOf(id))
         return { id, name, cliSessionId: conversations[id], cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcriptOf(id)} --continue ${extra}` }
     }
+    const lead = agent('lead', 'Release lead', '--work-ms 300') as { cliCommand: string }
+    const leadPidFile = path.join(home, 'lead.pid')
+    if (options.leadLeavesShell) {
+        const wrapper = path.join(home, 'lead.sh')
+        fs.writeFileSync(wrapper, `/bin/sh -c 'echo $$ > ${leadPidFile}; exec ${lead.cliCommand}'\n/bin/zsh -f -i\n`)
+        lead.cliCommand = `/bin/zsh -f ${wrapper}`
+    }
     result = await launchAppWithWorkspaces(
-        [{ id: 'w977', name: 'T977 project', path: project, sessions: [agent('lead', 'Release lead', '--work-ms 300'), agent('worker', 'Login fix', '--work-ms 4000')] }] as never,
+        [{ id: 'w977', name: 'T977 project', path: project, sessions: [lead, agent('worker', 'Login fix', '--work-ms 4000')] }] as never,
         {
             settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: undefined } as never,
             config: { sessionRelations: [{ from: 'lead', to: 'worker', kind: 'opened', at: Date.now() - 60_000 }] },
@@ -80,7 +88,7 @@ async function launch(): Promise<{ call: Call; transcriptOf: (id: string) => str
         })
         return { status: res.status, json: await res.json().catch(() => null) }
     }
-    return { call, transcriptOf, configFile: path.join(result.userDataDir, 'config.json'), page }
+    return { call, transcriptOf, configFile: path.join(result.userDataDir, 'config.json'), page, project, leadPidFile }
 }
 
 const finishedLines = async (page: Page): Promise<number> => ((await termText(page, 'lead')).match(FINISHED) ?? []).length
@@ -130,6 +138,17 @@ test('T977 the lead hears once that its worker finished, and Chat says who it wa
     await waitForBufferText(page, 'worker', 'ANSWER[4]: report yourself', 15_000)
     await page.waitForTimeout(8000)
     expect(await finishedLines(page), 'the worker said so itself').toBe(2)
+})
+
+test('T977 an agent that ended and left a shell gets no line, and nothing in the answer runs', async () => {
+    test.setTimeout(120_000)
+    const { call, page, project, leadPidFile } = await launch({ leadLeavesShell: true })
+    expect((await send(call, 'worker', 'fixed $(touch ran) now', 'lead')).status).toBe(200)
+    process.kill(Number(fs.readFileSync(leadPidFile, 'utf8')), 'SIGKILL')
+    await waitForBufferText(page, 'worker', 'ANSWER[1]: fixed', 15_000)
+    await page.waitForTimeout(12_000)
+    expect(await termText(page, 'lead')).not.toContain('[Session finished')
+    expect(fs.readdirSync(project)).toEqual([])
 })
 
 test('T977 Settings › Agents: on unless saved off, marked Preview; off types nothing', async () => {
