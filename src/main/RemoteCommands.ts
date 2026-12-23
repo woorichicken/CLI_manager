@@ -1,4 +1,4 @@
-import { groupSshArgs } from './group/groupFiles'
+import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { spawn } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
@@ -248,7 +248,7 @@ export class RemoteCommands {
                 '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=5',
                 '-o', 'ControlMaster=auto',
-                '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`,
+                '-o', `ControlPath=${sshControlPath(host, this.deps.controlDir)}`,
                 '-o', 'ControlPersist=120',
                 '-o', 'ServerAliveInterval=15',
                 host,

@@ -445,7 +445,7 @@ export function remoteSshCommand(target: RemoteTarget, sessionId: string): strin
 export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh', sshArgs: readonly string[] = []): string {
     // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
     if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
-    const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in %ss (Ctrl-C stops).`
+    const notice = `[CLI Manager] Connection to ${remoteHostLabel(target.host).replace(/[%\\]/g, '')} lost. Reconnecting in %ss (Ctrl-C stops).`
     const ssh = [
         sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), ...sshArgs.map(shQuote), '-t',
         '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
@@ -499,8 +499,16 @@ export function remoteKillCommand(sessionId: string, target?: RemoteTarget): str
     return `exec "$SHELL" -lc ${shQuote(kill)}`
 }
 
+const memberNames = new Map<string, string>()
+/** The entries' names, by ssh destination: a member the app made an entry for has no name of its own in it (decision 0035). */
+export function setRemoteHostNames(entries: ReadonlyArray<{ target: string; name: string }>): void {
+    memberNames.clear()
+    for (const { target, name } of entries) if (target.startsWith('climanager-')) memberNames.set(target, name)
+}
+
 /** The short label the sidebar and tabs show: the alias, without a `user@` (or an `ssh://…:port` URI's host). */
 export function remoteHostLabel(host: string): string {
+    if (/^climanager-[A-Za-z0-9-]{8,}$/.test(host)) return memberNames.get(host) ?? 'another Mac'
     const uri = parseSshUri(host)
     if (uri) return uri.host
     const at = host.lastIndexOf('@')

@@ -36,6 +36,25 @@ function accountOf(host: RemoteHost): string | null {
     return host.claudeAccount.mode === 'aswap' ? 'Claude: follows aswap' : `Claude: ${host.claudeAccount.name}`
 }
 
+/** Which login is missing, what the app would write to make it, and the button: nothing is written before it. */
+function MissingLogins({ mac }: { mac: GroupMacView }) {
+    const [error, setError] = useState<string | null>(null)
+    const on = (pick: 'from' | 'to'): string => macNames([...new Set(mac.missing.map((login) => login[pick]))])
+    const make = async (): Promise<void> => {
+        const answer = await window.api.makeMacLogins(mac.id).catch(() => ({ ok: false as const, message: 'Could not ask for it.' }))
+        setError(answer.ok ? null : answer.message)
+    }
+    return (
+        <div className="mt-2 space-y-1.5" data-testid="group-mac-missing">
+            <p className="text-[11px] text-gray-400">
+                {mac.missing.map((login) => `${login.from} cannot open ${login.to}`).join(', ')}. CLI Manager can make {mac.missing.length > 1 ? 'those logins' : 'that login'}: an ssh key on {on('from')}, and a line marked climanager-group in ~/.ssh/authorized_keys on {on('to')}. Your own lines are not touched.
+            </p>
+            <button type="button" onClick={() => void make()} className={button} data-testid="group-mac-make-logins">Make {mac.missing.length > 1 ? 'those logins' : 'that login'}</button>
+            {error && <p className="text-[11px] text-red-400" role="alert">{error}</p>}
+        </div>
+    )
+}
+
 /** One Mac of the group, once however many names it has here. */
 function MacRow({ mac, hosts, onSignIn }: { mac: GroupMacView; hosts: RemoteHost[]; onSignIn: (address: string) => void }) {
     const entries = hosts.filter((host) => mac.hostIds.includes(host.id))
@@ -75,6 +94,7 @@ function MacRow({ mac, hosts, onSignIn }: { mac: GroupMacView; hosts: RemoteHost
                     {warnings.map((warning) => <p key={warning} className="text-[11px] text-amber-300" data-group-mac-warning>{warning}</p>)}
                 </div>
             </div>
+            {mac.missing.length > 0 && <MissingLogins mac={mac} />}
             {mac.signIn && (
                 <button type="button" onClick={() => onSignIn(mac.signIn!)} className={`${button} mt-2`} data-testid="group-mac-sign-in">Sign in again…</button>
             )}

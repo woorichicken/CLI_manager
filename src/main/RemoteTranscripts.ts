@@ -1,4 +1,4 @@
-import { groupSshArgs } from './group/groupFiles'
+import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { spawn } from 'child_process'
 import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
@@ -336,7 +336,7 @@ export class RemoteTranscripts {
     dropConnections(hosts: string[]): void {
         for (const host of new Set(hosts)) {
             try {
-                const child = spawn(this.deps.sshBinary ?? 'ssh', [...groupSshArgs(host), '-O', 'exit', '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`, host], { stdio: 'ignore' })
+                const child = spawn(this.deps.sshBinary ?? 'ssh', [...groupSshArgs(host), '-O', 'exit', '-o', `ControlPath=${sshControlPath(host, this.deps.controlDir)}`, host], { stdio: 'ignore' })
                 child.on('error', () => undefined)
             } catch {
                 // no master there: nothing to drop
@@ -355,7 +355,7 @@ export class RemoteTranscripts {
                 '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=5',
                 '-o', 'ControlMaster=auto',
-                '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`,
+                '-o', `ControlPath=${sshControlPath(host, this.deps.controlDir)}`,
                 '-o', 'ControlPersist=120',
                 '-o', 'ServerAliveInterval=15',
                 host,

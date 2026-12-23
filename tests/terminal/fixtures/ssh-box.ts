@@ -88,6 +88,8 @@ export async function sshBox(name: string): Promise<SshBox> {
             fs.writeFileSync(path.join(root, 'sshd_config'), [
                 `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${hostFile}`, `AuthorizedKeysFile ${keysFile}`, 'PidFile none', 'StrictModes no', 'UsePAM no',
                 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'LogLevel VERBOSE',
+                // every Mac here has the one address: a refused login of one would shut the others out for a while
+                'PerSourcePenalties no',
                 `SetEnv HOME=${home} CLIMANAGER_HOME=${path.join(home, '.climanager')} SHELL=/bin/sh ZDOTDIR=${home}`, ''
             ].join('\n'))
             const out = fs.openSync(logFile, 'a')

@@ -57,6 +57,7 @@ function Plan({ plan }: { plan: GroupAddPlan }) {
             <div className="rounded border border-white/10 bg-black/30 px-3 py-2 text-[11px] text-gray-400 space-y-1" data-testid="add-mac-facts">
                 <p>{[plan.name, plan.version && `CLI Manager ${plan.version}`, 'Remote Login on', plan.sameNetwork ? 'same network only' : 'same network or Tailscale'].filter(Boolean).join(' · ')}</p>
                 <p className="font-mono break-all">{plan.fingerprint}</p>
+                {plan.leftOut.length > 0 && <p className="text-amber-300" data-testid="add-mac-left-out">{macNames(plan.leftOut)} {plan.leftOut.length > 1 ? 'are' : 'is'} not in this group: notices, jobs, checklists, loops and the inbox stop being shared with {plan.leftOut.length > 1 ? 'them' : 'it'}. To keep that, cancel and make a group with {plan.leftOut.length > 1 ? 'them' : 'it'} first.</p>}
                 {plan.off.length > 0 && <p className="text-amber-300">{macNames(plan.off)} {plan.off.length > 1 ? 'are' : 'is'} off. {plan.off.length > 1 ? 'They are' : 'It is'} registered when {plan.off.length > 1 ? 'they are' : 'it is'} on.</p>}
             </div>
         </>
@@ -78,7 +79,9 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
         setBusy(true)
         setError(null)
         try {
-            setStep(await next())
+            const reached = await next()
+            if (reached.step === 'done') onClose()
+            else setStep(reached)
         } catch {
             setStep({ step: 'error', message: 'That did not work. Try again.' })
         } finally {
@@ -88,6 +91,8 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
     const start = (): void => {
         if (busy || !address.trim()) return
         setSignedIn(null)
+        // the terminal of the try before goes first: a new one may ask only once main is ready for it
+        setStep(null)
         setAttempt((n) => n + 1)
         void go(() => window.api.startAddMac(address))
     }

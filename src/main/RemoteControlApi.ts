@@ -1,9 +1,9 @@
-import { groupSshArgs } from './group/groupFiles'
+import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import http from 'http'
 import { spawn, type ChildProcess } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
-import { Duplex } from 'stream'
+import { Duplex, Transform } from 'stream'
 import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
 import { lastStderrLine, maskSshLine } from './ptyDaemon/remoteTransport'
 
@@ -110,6 +110,23 @@ export interface RemoteControlApiOptions {
     liveDestinations?: () => string[]
     /** SIGTERM → SIGKILL grace for ssh's process group. */
     killGraceMs?: number
+}
+
+/** What follows the sentinel's line: a shell's startup file there may print before it. */
+function afterSentinel(): Transform {
+    const mark = Buffer.from(`\n${REMOTE_API_SENTINEL}\n`)
+    let held: Buffer | null = Buffer.alloc(0)
+    return new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+            if (!held) return done(null, chunk)
+            held = Buffer.concat([held, chunk])
+            const at = held.indexOf(mark)
+            if (at < 0) return done()
+            const rest = held.subarray(at + mark.length)
+            held = null
+            done(null, rest)
+        }
+    })
 }
 
 /** The script the host runs to hand over its discovery file — `none` when its Control API is off. */
@@ -290,7 +307,7 @@ export class RemoteControlApi {
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${REMOTE_API_CONNECT_TIMEOUT_SECONDS}`,
                 '-o', 'ControlMaster=auto',
-                '-o', `ControlPath=${join(this.options.controlDir, '%C')}`,
+                '-o', `ControlPath=${sshControlPath(destination, this.options.controlDir)}`,
                 '-o', `ControlPersist=${REMOTE_API_CONTROL_PERSIST_SECONDS}`,
                 destination,
                 remoteDiscoveryCommand()
@@ -359,9 +376,9 @@ export class RemoteControlApi {
                 '-o', `ConnectTimeout=${REMOTE_API_CONNECT_TIMEOUT_SECONDS}`,
                 // a client of the kept connection when there is one; never a master itself
                 '-o', 'ControlMaster=no',
-                '-o', `ControlPath=${join(this.options.controlDir, '%C')}`,
+                '-o', `ControlPath=${sshControlPath(destination, this.options.controlDir)}`,
                 // the app's own line for a member allows no forwarding: a forward would pass the gate unseen (decision 0035)
-                ...(group.length ? [destination, `/usr/bin/nc 127.0.0.1 ${credentials.port}`] : ['-W', `127.0.0.1:${credentials.port}`, destination])
+                ...(group.length ? [destination, `echo; echo ${REMOTE_API_SENTINEL}; exec /usr/bin/nc 127.0.0.1 ${credentials.port}`] : ['-W', `127.0.0.1:${credentials.port}`, destination])
             ], 'pipe')
             const finish = (run: () => void): void => {
                 if (settled) return
@@ -377,7 +394,7 @@ export class RemoteControlApi {
             const timer = setTimeout(() => finish(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`, undefined, true))), Math.max(0, deadline - Date.now()))
             child.once('error', (error) => finish(() => reject(new RemoteApiError(502, 'ssh_failed', `Could not run ssh: ${lastStderrLine(error.message)}`))))
             if (!child.stdout || !child.stdin || !child.stderr) return
-            pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })
+            pipe = Duplex.from({ readable: group.length ? child.stdout.pipe(afterSentinel()) : child.stdout, writable: child.stdin })
             pipe.on('error', () => undefined)
             const closed = new Promise<number | null>((done) => child.once('close', (code) => done(code)))
             child.stderr.setEncoding('utf8')

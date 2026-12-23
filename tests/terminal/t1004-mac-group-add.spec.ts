@@ -32,6 +32,8 @@ test('T1004 a new Mac is signed in to once, and registered on all', async () => 
         const key = path.join(boxes.MacBook.home, '.ssh', 'id_locked')
         keygen(key, SECRET)
         ownLogin(boxes.MacBook, boxes.Studio, { alias: 'studio-net', keyFile: key, known: false })
+        // a startup file there that prints
+        fs.writeFileSync(path.join(boxes.Studio.home, '.zshenv'), 'echo "welcome to Studio"\n')
     }, async ({ MacBook, 'Office mini': office, Studio }) => {
         const all = [MacBook, office, Studio]
         const keysOf = (mac: typeof MacBook): string => fs.readFileSync(mac.box.keysFile, 'utf8')
@@ -72,6 +74,14 @@ test('T1004 a new Mac is signed in to once, and registered on all', async () => 
         await page.keyboard.type('yes\r')
         await expect(terminal).toContainText('passphrase', { timeout: 30_000 })
         await shot(page, 'signin')
+        // wrong three times: ssh ends, and Continue asks again
+        for (let i = 0; i < 3; i++) {
+            await expect.poll(async () => ((await terminal.locator('.xterm-rows').innerText()).match(/passphrase/g) ?? []).length, { timeout: 15_000 }).toBeGreaterThan(i)
+            await page.keyboard.type('not this\r')
+        }
+        await expect(page.getByTestId('add-mac-not-in')).toBeVisible({ timeout: 30_000 })
+        await page.getByTestId('add-mac-continue').click()
+        await expect(terminal).toContainText('passphrase', { timeout: 30_000 })
         await page.keyboard.type(`${SECRET}\r`)
         await expect(page.getByTestId('add-mac-dialog')).toHaveAttribute('data-step', 'confirm', { timeout: 30_000 })
         await expect(page.getByTestId('add-mac-who')).toHaveText('MacBook, Office mini and Studio will be able to open each other\'s terminals as you, and share notices, jobs, checklists, loops and the inbox.')

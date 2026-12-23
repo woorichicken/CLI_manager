@@ -16,6 +16,14 @@ export function groupSshArgs(destination: string, dir = groupDir()): string[] {
     return aliasMac(destination) ? ['-F', path.join(dir, 'config')] : []
 }
 
+/**
+ * Where ssh keeps a connection open. `%C` is the machine, port and user, however it was named: a member reached with the
+ * app's key must not go through a connection of the person's own key, which our line and the gate never see.
+ */
+export const sshControlPath = (destination: string, controlDir: string): string => path.join(controlDir, aliasMac(destination) ? 'g-%C' : '%C')
+/** The connection a person signed in for, by hand: only for looking at a new Mac and telling it. */
+export const signInControlPath = (controlDir: string): string => path.join(controlDir, 'in-%C')
+
 /** Written beside and renamed: another Mac may be reading it over ssh. */
 export function writePrivate(file: string, text: string, mode = 0o600): void {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
@@ -125,7 +133,7 @@ export function gateLine(groupId: string, macId: string, key: string, dir = grou
 
 /** ssh's config and known hosts for the members this Mac opens with the app's key. `chosen`: the name that answered. */
 export function writeSshConfig(group: GroupData | null, me: string, chosen: Record<string, string>, dir = groupDir()): void {
-    const reached = group ? group.rows.filter((row) => appLogin(group, me, row.id) && group.cards?.[row.id]) : []
+    const reached = group ? group.rows.filter((row) => appLogin(group, me, row.id) && group.cards?.[row.id]?.hostKey) : []
     const quoted = (name: string): string => `"${path.join(dir, name)}"`
     const blocks = reached.map((row) => {
         const card = group!.cards![row.id]

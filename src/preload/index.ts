@@ -117,6 +117,7 @@ const api = {
         ipcRenderer.on('mac-sign-in', handler)
         return () => ipcRenderer.removeListener('mac-sign-in', handler)
     },
+    makeMacLogins: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-make-logins', macId),
     macGroupNotNow: (): Promise<void> => ipcRenderer.invoke('mac-group-not-now'),
     onMacGroupChanged: (callback: () => void): (() => void) => {
         const handler = (): void => callback()
