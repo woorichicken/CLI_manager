@@ -1360,12 +1360,15 @@ function dropNoticesOutside(): void {
 }
 /** How this Mac is signed in to: read at the start, and again when the group or its page needs it. */
 const REACH_KEPT_MS = 30_000
+const REACH_AGAIN_MS = 5 * 60_000
 const groupTailscale = new TailscaleStatus()
 let selfReach: { at: number; reach: SelfReach } | null = null
 async function readOwnReach(): Promise<SelfReach> {
     if (!selfReach || Date.now() - selfReach.at > REACH_KEPT_MS) {
         const reach = await readSelfReach(async () => (await groupTailscale.read()).dnsName)
         selfReach = { at: Date.now(), reach }
+        // another Mac reads it over ssh to add this one: also when this Mac is in no group and nobody looks at Settings here
+        macGroup.keepSaid()
         broadcast(MAC_GROUP_CHANNEL, null)
     }
     return selfReach.reach
@@ -1466,6 +1469,13 @@ const toldFolder = new ToldFolder(
     (told) => macGroup.take(told),
     process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 )
+/** This Mac can be added from another one that has never been told of it: how it is reached is there to be read. */
+function startSayingReach(): void {
+    if (process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_TEST_GROUP_SELF) return
+    const read = (): void => void readOwnReach().catch((error) => console.warn('[group] could not read how this Mac is reached:', error))
+    read()
+    setInterval(read, REACH_AGAIN_MS).unref()
+}
 /** A test never reads the person's own folder. */
 const startToldFolder = (): void => {
     if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) toldFolder.start()
@@ -6210,6 +6220,7 @@ app.whenReady().then(async () => {
     hostSessions.start()
     hostCatalog.start()
     startToldFolder()
+    startSayingReach()
     // the copies are read from disk now: they count in the badge, and what a Mac was not told yet goes on being told
     tellSharedInbox()
     // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
