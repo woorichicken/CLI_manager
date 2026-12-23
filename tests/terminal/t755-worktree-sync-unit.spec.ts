@@ -40,7 +40,7 @@ function fixture(initial: Workspace[], scan: () => Promise<string> = async () =>
 }
 
 /** The three handlers that wait before they save. `during` runs while the folder dialog or Git is still busy. */
-function editFixture(initial: Workspace[], during: (state: { workspaces: Workspace[] }) => void, removeFails = false) {
+function editFixture(initial: Workspace[], during: (state: { workspaces: Workspace[] }) => void, removeFails = false, trees = 'worktree /tree\nbranch refs/heads/topic\n\n') {
     const state = { workspaces: structuredClone(initial), settings: {} }
     const calls: Record<string, (event: unknown, ...args: unknown[]) => Promise<unknown>> = {}
     const deletedBranches: string[] = []
@@ -53,7 +53,8 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
         },
         simpleGit: () => ({
             checkIsRepo: async () => true,
-            raw: async () => {
+            raw: async (args: string[]) => {
+                if (args[1] === 'list') return trees
                 during(state)
                 if (removeFails) throw new Error('is not a working tree')
             },
@@ -71,7 +72,8 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },
-        existsSync: () => false,
+        existsSync: (file: string) => file === '/link/tree',
+        realpathSync: (file: string) => file.replace('/link', ''),
         mkdirSync: () => undefined,
         console: { log: () => undefined, error: () => undefined },
         path,
@@ -164,14 +166,12 @@ test('a session opened while Git creates a worktree survives', async () => {
     expect(sessionIds(state)).toContain(session.id)
 })
 
-test('a worktree the sync imported first ends up as one row, but never at the cost of a session', async () => {
-    const imported = { ...child, id: 'imported', path: '/repo-worktrees/topic' }
-    const empty = editFixture([parent], now => now.workspaces.push(structuredClone(imported)))
-    await empty.call('add-worktree-workspace', parent.id, 'topic')
-    expect(empty.state.workspaces.map(w => [w.path, w.sessions.length])).toEqual([['/repo', 0], [imported.path, 1]])
-    const used = editFixture([parent], now => now.workspaces.push({ ...imported, sessions: [session] }))
-    await used.call('add-worktree-workspace', parent.id, 'topic')
-    expect(sessionIds(used.state)).toContain(session.id)
+test('creating a worktree keeps the row already stored at its path', async () => {
+    const prior = { ...child, id: 'prior', path: '/repo-worktrees/topic' }
+    const { state, call } = editFixture([parent, prior], () => undefined)
+    await call('add-worktree-workspace', parent.id, 'topic')
+    expect(state.workspaces.slice(0, 2)).toEqual([parent, prior])
+    expect(state.workspaces).toHaveLength(3)
 })
 
 test('a parent removed while Git creates its worktree does not come back', async () => {
@@ -197,12 +197,27 @@ test('a worktree already removed meanwhile stays removed, and a new row at its p
     expect(state.workspaces).toEqual([parent, again])
 })
 
-test('the branch is deleted only when Git removed the worktree', async () => {
+test('the branch is deleted only while Git has its worktree on it', async () => {
     const removed = editFixture([parent, child], () => undefined)
     await removed.call('remove-workspace', child.id)
     expect(removed.deletedBranches).toEqual(['topic'])
-    const gone = editFixture([parent, child], () => undefined, true)
+    const gone = editFixture([parent, child], () => undefined, true, '')
     expect(await gone.call('remove-workspace', child.id)).toBe(true)
     expect(gone.state.workspaces).toEqual([parent])
     expect(gone.deletedBranches).toEqual([])
+})
+
+for (const [now, line] of [['detached', 'detached'], ['on another branch', 'branch refs/heads/unrelated']]) {
+    test(`a worktree now ${now} is removed without deleting the branch saved for it`, async () => {
+        const { state, call, deletedBranches } = editFixture([parent, child], () => undefined, false, `worktree /tree\nHEAD abc\n${line}\n\n`)
+        expect(await call('remove-workspace', child.id)).toBe(true)
+        expect(state.workspaces).toEqual([parent])
+        expect(deletedBranches).toEqual([])
+    })
+}
+
+test('a worktree reached through a symlink still takes its branch with it', async () => {
+    const { call, deletedBranches } = editFixture([parent, { ...child, path: '/link/tree' }], () => undefined)
+    await call('remove-workspace', child.id)
+    expect(deletedBranches).toEqual(['topic'])
 })

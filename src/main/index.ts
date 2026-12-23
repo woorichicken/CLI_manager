@@ -9,7 +9,7 @@ import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, 
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
-import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
 import { exec } from 'child_process'
 import { promisify } from 'util'
 import os from 'os'
@@ -3194,13 +3194,10 @@ app.whenReady().then(async () => {
                 baseBranch: branches.current || 'main'  // The branch we branched from
             }
 
-            const latest = storedWorkspaces()
-            if (!latest.some((w) => w.id === parentWorkspaceId)) {
+            if (!storedWorkspaces().some((w) => w.id === parentWorkspaceId)) {
                 return { success: false, error: 'Parent workspace not found', errorType: 'UNKNOWN_ERROR' }
             }
-            const importedBySync = (w: Workspace): boolean =>
-                w.parentWorkspaceId === parentWorkspaceId && path.resolve(w.path) === path.resolve(worktreePath) && !(w.sessions ?? []).length
-            store.set('workspaces', [...latest.filter((w) => !importedBySync(w)), newWorktreeWorkspace])
+            store.set('workspaces', [...storedWorkspaces(), newWorktreeWorkspace])
             return { success: true, data: newWorktreeWorkspace }
         } catch (e: any) {
             console.error('Failed to create worktree:', e)
@@ -3227,19 +3224,20 @@ app.whenReady().then(async () => {
             if (parentWorkspace) {
                 const git = simpleGit(parentWorkspace.path)
 
-                let worktreeRemoved = false
+                const treePath = existsSync(workspace.path) ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
+                const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
+                const onSavedBranch = trees.some((tree) => tree.path === treePath && tree.branchName === workspace.branchName)
                 try {
                     // 1. git worktree remove <path>
                     await git.raw(['worktree', 'remove', workspace.path, '--force'])
-                    worktreeRemoved = true
                     console.log(`Removed worktree: ${workspace.path}`)
                 } catch (e) {
                     console.error('Failed to remove worktree:', e)
                     // Continue even if failed (may already be deleted)
                 }
 
-                // 2. Delete local branch (if deleteBranch is true and its worktree went with it)
-                if (deleteBranch && worktreeRemoved) {
+                // 2. Delete local branch (if deleteBranch is true and this worktree was still on it)
+                if (deleteBranch && onSavedBranch) {
                     try {
                         // -D flag for force delete (including unmerged branches)
                         await git.branch(['-D', workspace.branchName])
