@@ -253,3 +253,45 @@ test.describe('with the release before it', () => {
         expect(sh.snapshots).toBe(0)
     })
 })
+
+/** T996_APP=<a packaged CLI Manager.app> (`electron-builder --mac dir`): its executable and app.asar instead of the build in out/. */
+test.describe('in a packaged app', () => {
+    const packaged = process.env.T996_APP ?? ''
+    test.skip(!packaged, 'T996_APP is not set')
+
+    test('the bundle is replaced under the running daemon, as an update does: it goes on in the new one', async () => {
+        const place = bench.folder('applications')
+        const installed = path.join(place, 'CLI Manager.app')
+        const copyTo = (to: string): void => {
+            execFileSync('/bin/cp', ['-Rc', packaged, to])
+        }
+        copyTo(installed)
+        const execPath = path.join(installed, 'Contents/MacOS/CLI Manager')
+        const entry = path.join(installed, 'Contents/Resources/app.asar/out/main/ptyDaemon.js')
+        const { client, paths, pid } = await bench.daemon('1.0.0', {}, entry, undefined, execPath)
+        const sh = new Seen(await client.spawn(shell('sh', 'while read x; do echo "heard $x by $$"; done; exit 12')))
+        for (const version of ['2.0.0', '3.0.0']) {
+            const next = path.join(place, 'next.app')
+            const parked = path.join(place, 'parked.app')
+            copyTo(next)
+            fs.renameSync(installed, parked)
+            fs.renameSync(next, installed)
+            fs.rmSync(parked, { recursive: true })
+            const before = sh.snapshots
+            const app = await bench.update(paths, version, entry, execPath)
+            expect(app.handoffProblem).toBeNull()
+            await until(() => sh.snapshots > before)
+            sh.pty.write(`${version}\r`)
+            await sh.shows(`heard ${version} by ${sh.pty.pid}`)
+            // node-pty starts it with the helper beside it: the new bundle's.
+            const fresh = new Seen(await app.spawn(shell(`new-${version}`, 'echo fresh; exit 1')))
+            await until(() => fresh.exit !== null)
+            expect(fresh.text).toContain('fresh')
+            console.log(`packaged, just replaced: ${/rehearsal passed in \d+ms/.exec(bench.log(paths).split(`handoff to ${version}`)[1])?.[0]}, stopped ${bench.stoppedMs(paths)} ms`)
+        }
+        expect(client.daemon?.pid).toBe(pid)
+        sh.pty.write('\x04')
+        await until(() => sh.exit !== null)
+        expect(sh.exit).toEqual({ exitCode: 12 })
+    })
+})

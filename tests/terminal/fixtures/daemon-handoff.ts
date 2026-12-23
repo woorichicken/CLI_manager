@@ -90,13 +90,14 @@ export class Bench {
         appVersion = '1.0.0',
         env: Record<string, string> = {},
         entry = daemonEntry,
-        userData = this.folder('ud')
+        userData = this.folder('ud'),
+        execPath = electronBinary
     ): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths; pid: number }> {
         const paths = ptyDaemonPaths(userData)
         const wanted: Record<string, string> = { CLIMANGER_TEST_USERDATA: userData, NODE_NO_WARNINGS: '1', ...env }
         const saved = { ...process.env }
         Object.assign(process.env, wanted)
-        const client = this.client(paths, appVersion, entry)
+        const client = this.client(paths, appVersion, entry, execPath)
         try {
             await client.ensure()
         } finally {

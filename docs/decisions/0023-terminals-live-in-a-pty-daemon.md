@@ -381,6 +381,8 @@ not read, and the daemon stays old. Code that should take over from an older dae
 
 **Measured** (Mac mini M4 Pro, macOS 26.7, Electron 39.8.10, the built daemon, load 6–14): no output read for 78–100 ms
 with 0–3 terminals and 302–342 ms with 30 terminals of 2,000 lines; the rehearsal 170–230 ms, during which nothing stops.
+In a packaged app (signed ad hoc) whose bundle was just replaced, as an update does: the rehearsal about 2 s — macOS checks
+new code at its first start, and the rehearsal takes that wait instead of the terminals — then stopped for 81–145 ms.
 
 **What it does not do**
 - *The first update that has it.* The daemons running today (1.60.0 and before) have no code to change with: they stay as
