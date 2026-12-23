@@ -69,9 +69,9 @@ function whyReadOnly(mac: OwnerMac): string | null {
 const BUTTON = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 whitespace-nowrap'
 
 /** A job of another Mac: its copy at once, the whole of it when that Mac answers; every change is asked of that Mac. */
-export function OwnerCronDetailView({ cron, onEdit, runOnOpen, onRanOnOpen }: { cron: OwnerCron; onEdit: (detail: OwnerCronDetail) => void; runOnOpen: boolean; onRanOnOpen: () => void }): React.ReactElement {
+export function OwnerCronDetailView({ cron, saved, onEdit, runOnOpen, onRanOnOpen }: { cron: OwnerCron; saved: OwnerCronDetail | null; onEdit: (detail: OwnerCronDetail) => void; runOnOpen: boolean; onRanOnOpen: () => void }): React.ReactElement {
     const { mac, copy } = cron
-    const { detail, problem, reload } = useOwnerCron(cron)
+    const { detail, problem, reload } = useOwnerCron(cron, saved)
     const [busy, setBusy] = useState<string | null>(null)
     const [message, setMessage] = useState<string | null>(null)
     const readOnly = whyReadOnly(mac)
@@ -83,9 +83,10 @@ export function OwnerCronDetailView({ cron, onEdit, runOnOpen, onRanOnOpen }: { 
         setMessage(null)
         // a job just made is run as it was saved: no earlier view of it to compare
         const answer = await window.api.actOnOwnerCron(mac.id, copy.id, action, rev)
-        setBusy(null)
         if (!answer.ok) setMessage(answer.message)
-        reload()
+        // the next press is about the job as it is now
+        await reload()
+        setBusy(null)
     }, [mac.id, copy.id, rev, reload])
 
     const ranOnOpen = useRef(false)

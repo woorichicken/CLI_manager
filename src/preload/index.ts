@@ -115,7 +115,7 @@ const api = {
     },
     getOwnerCron: (macId: string, cronId: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-detail', macId, cronId),
     actOnOwnerCron: (macId: string, cronId: string, action: OwnerCronAction, rev: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-cron-act', macId, cronId, action, rev),
-    saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string): Promise<OwnerAnswer<CronView>> => ipcRenderer.invoke('shared-cron-save', macId, cronId, input, rev),
+    saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-save', macId, cronId, input, rev),
     getOwnerCronChoices: (macId: string): Promise<OwnerAnswer<OwnerCronChoices>> => ipcRenderer.invoke('shared-cron-choices', macId),
     openOwnerCronRun: (macId: string, cronId: string, sessionId: string): Promise<OwnerAnswer<string>> => ipcRenderer.invoke('shared-cron-open-run', macId, cronId, sessionId),
     getHostCatalog: (): Promise<HostCatalogState> => ipcRenderer.invoke('host-catalog-get'),

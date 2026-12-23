@@ -89,7 +89,7 @@ export class SharedCrons {
     }
 
     /** `cronId` null: a new job on that Mac. */
-    async save(macId: unknown, cronId: unknown, input: unknown, rev: unknown): Promise<OwnerAnswer<CronView>> {
+    async save(macId: unknown, cronId: unknown, input: unknown, rev: unknown): Promise<OwnerAnswer<OwnerCronDetail>> {
         const ids = this.ids(macId, cronId === null ? 'new' : cronId)
         if (!ids) return NOT_A_JOB
         const result = await this.deps.ask(ids.macId, {
@@ -97,7 +97,7 @@ export class SharedCrons {
         })
         if (!result.ok) return { ok: false, message: result.message }
         const cron = readOwnerCron(record(result.body).cron)
-        return cron ? { ok: true, value: cron } : { ok: false, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
+        return cron ? { ok: true, value: { cron, runs: [], rev: cronRev(cron) } } : { ok: false, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
     }
 
     async choices(macId: unknown): Promise<OwnerAnswer<OwnerCronChoices>> {

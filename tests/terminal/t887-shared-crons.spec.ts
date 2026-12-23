@@ -83,7 +83,7 @@ test('T887 the Mini\'s jobs, looked at and changed on the MacBook', async () => 
         await openLoopTab(page)
         await page.getByTestId('autocron-new').first().click()
         await form.getByTestId('autocron-mac').selectOption({ label: 'Mini' })
-        await expect(form.locator('#autocron-folders option').first()).toHaveAttribute('value', /mini/, { timeout: 20_000 })
+        await expect(form.locator('#autocron-folders option[value*="two-macs-mini"]')).toHaveCount(1, { timeout: 20_000 })
         await form.getByTestId('autocron-name').fill('Made from the MacBook')
         await form.getByTestId('autocron-agent').fill(command)
         await form.getByTestId('autocron-cwd').fill(miniHome)
