@@ -419,6 +419,7 @@ export interface BotOpenResult {
 export const BOT_SESSION_FROM_ROW_CODE = 'bot_sessions_open_from_the_bot'
 /** A message that, with the bot preamble in front, goes over the input limit: refused, the preamble still owed. */
 export const BOT_PREAMBLE_TOO_LONG_CODE = 'too_long_with_preamble'
+export const wakeUnconfirmed = (bot: unknown, note: unknown): string => `${bot}'s session is open, but it is not confirmed the line went in — look there before sending it again. ${typeof note === 'string' ? note : ''}`.trim()
 
 export function botPreambleTooLong(over: number): string {
     return `Too long with the bot's first-message note — shorten it by ${over} characters.`

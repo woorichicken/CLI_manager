@@ -1,4 +1,4 @@
-import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
@@ -480,6 +480,13 @@ export class RemoteBots {
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
         const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim() })
         if (!result.ok) return { ok: false, message: result.message }
+        let woke: { promptSent?: unknown; note?: unknown } | null
+        try {
+            woke = JSON.parse(result.body.toString('utf-8'))
+        } catch {
+            woke = null
+        }
+        if (woke?.promptSent !== true) return { ok: false, message: `${host.name}: ${wakeUnconfirmed(name, woke?.note)}` }
         return { ok: true, message: `Woke ${name} on ${host.name}.` }
     }
 
