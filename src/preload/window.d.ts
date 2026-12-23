@@ -359,7 +359,7 @@ declare global {
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
             setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
-            answerChecklistItem: (id: string, itemId: string, text: string, askId?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean) => Promise<{ ok: true } | { ok: false; message: string }>
             listBots: () => Promise<{ root: string; bots: BotView[] }>
             createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
             wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>
