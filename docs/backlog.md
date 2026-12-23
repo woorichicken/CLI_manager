@@ -123,6 +123,11 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
+### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
+
+- 관찰 — 폰에는 Autocron·체크리스트·Loop·인박스 화면이 없다(봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
+- 트리거 — 밖에서 예약을 멈추거나 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.
+
 ### 폰 — 공지 보기·해제, 다른 맥 것까지 (Mac 짝: 결정 0034 조각 2)
 
 - 관찰 — 폰에는 공지 화면이 아예 없다(0025). 공지가 모든 맥에 가게 됐으니 밖에서 하나를 끝내려면 맥 화면이 있어야 한다.
@@ -452,7 +457,7 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 사람이 구현을 승인할 때 · 맥북이 꺼진 동안 돌아야 할 예약이 처음 생길 때.
 - Fix direction(추천): Autocron 작업에 `host`·`remoteCwd` 칸. 저장·수정·멈춤·삭제 때 맥북 앱이 ssh 로 호스트의 launchd 예약(plist + 실행 스크립트)을 맞춘다 → 그 시각 호스트가 `tmux -L climanager new-session -d -s clim-cron-…` 로 에이전트를 띄우고 실행 기록을 호스트 파일에 남김 → 맥북 앱이 켜지면 그 기록을 읽어 Runs 에 보이고 「Open session」은 Attach 로 연다. 같이: Control API·`clim` 에 호스트 tmux 세션 Attach. 대안: 맥미니에서도 앱을 켜고 그 앱의 Autocron 을 맥북에서 원격 API 로 다룬다 — 목록이 두 앱으로 갈라지고 그 세션은 맥북에서 붙을 수 없지만, 사람이 12-17 「remote host 에 등록된건 할수 있도록」으로 이 길을 열었다(아래).
 - 2026-12-17 원격 API(`feat/remote-api-forward-1217` — `/v1/hosts/:host/api/…` · MCP `host_api` · `clim --on <호스트>`, 결정 0005 고침)로 맥북에서 맥미니 앱의 Autocron 을 보고·만들고·고칠 수 있게 됨 — 남은 것: 맥미니 앱이 꺼져 있을 때(그때는 `409 remote_api_off`, 예약도 안 돎).
-- 2026-12-23 다른 맥의 예약을 같은 목록에서 보고 고치기는 [결정 0034](decisions/0034-shared-work-has-one-owner-mac.md) 조각 3 으로 간다. 꺼진 맥 대신 돌리기는 거기서도 안 한다 — 이 항목에 남는 것.
+- 2026-12-23 다른 맥의 예약을 같은 목록에서 보고 고치기는 [결정 0034](decisions/0034-shared-work-has-one-owner-mac.md) 조각 3 으로 됐다(목록·멈춤·고치기·실행·만들기·세션 열기). 꺼진 맥 대신 돌리기는 거기서도 안 한다 — 이 항목에 남는 것.
 - Owner: 없음
 
 ### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
