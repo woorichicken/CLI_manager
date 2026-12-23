@@ -3232,7 +3232,7 @@ app.whenReady().then(async () => {
                 const branch = listed?.branchName
                 // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
                 const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
-                if (folderExists && (!listed || (branch && !onSavedBranch))) kept = { notice: `Kept the folder at ${workspace.path}: it could not be confirmed as this row's worktree. Only the row was removed.` }
+                if (listed ? !!branch && !onSavedBranch : folderExists) kept = { notice: `Only the row was removed: the worktree at ${workspace.path} could not be confirmed as this row's.` }
                 try {
                     // 1. git worktree remove <path>
                     if (!kept) {

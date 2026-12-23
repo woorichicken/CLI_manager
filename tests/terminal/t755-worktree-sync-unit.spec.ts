@@ -280,7 +280,7 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
     }
 }
 
-const notice = (tree: string): string => `Kept the folder at ${tree}: it could not be confirmed as this row's worktree. Only the row was removed.`
+const notice = (tree: string): string => `Only the row was removed: the worktree at ${tree} could not be confirmed as this row's.`
 
 test.describe('deleting a worktree row, on real Git', () => {
     let root: string
@@ -355,6 +355,18 @@ test.describe('deleting a worktree row, on real Git', () => {
         expect(draft(other)).toBe('not committed')
         expect(existsSync(`${link}-own`)).toBe(false)
         expect(at.branches()).toEqual(['main', 'unrelated'])
+    })
+
+    test('a tree on another branch keeps its index while its folder is moved aside', async () => {
+        const at = await realTree(root, ({ git, tree }) => {
+            git(tree, 'switch', '-q', '-c', 'unrelated')
+            writeFileSync(path.join(tree, 'draft.txt'), 'staged')
+            git(tree, 'add', 'draft.txt')
+            renameSync(tree, `${tree}-away`)
+        })
+        expect(await at.remove()).toEqual({ notice: notice(at.tree) })
+        renameSync(`${at.tree}-away`, at.tree)
+        expect(execFileSync('git', ['show', ':draft.txt'], { cwd: at.tree, encoding: 'utf8' })).toBe('staged')
     })
 
     test('a tree switched away, synced and switched back is kept without claiming another branch', async () => {
