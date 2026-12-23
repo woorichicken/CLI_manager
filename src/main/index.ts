@@ -989,6 +989,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
+    awaitsRemoteAgent: (sessionId) => { const shell = remoteStarts.get(sessionId)?.shell; return !!shell?.mark && awaitsAgent(shell, remoteStartMark(sessionId)) },
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),

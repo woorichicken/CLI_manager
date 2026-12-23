@@ -635,6 +635,7 @@ export interface ControlApiDeps {
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     remoteInputRefusal?: (sessionId: string) => string | null
+    awaitsRemoteAgent?: (sessionId: string) => boolean
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
@@ -3408,7 +3409,7 @@ export class ControlApiService {
 
     private stateOf(sessionId: string, quietMs: number): SessionState {
         if (this.deps.mirror.hasExited(sessionId)) return 'exited'
-        if (!this.deps.terminals.hasTerminal(sessionId)) return 'starting'
+        if (!this.deps.terminals.hasTerminal(sessionId) || this.deps.awaitsRemoteAgent?.(sessionId)) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
         const lastActivity = this.deps.mirror.lastScreenChangeAt(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)
         const recentOutput = Date.now() - lastActivity < quietMs
