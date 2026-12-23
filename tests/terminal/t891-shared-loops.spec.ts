@@ -1,9 +1,10 @@
-import { test, expect, type Page } from '@playwright/test'
-import { execFileSync } from 'child_process'
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { execFileSync, spawnSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
-import { withTwoMacs } from './fixtures/two-macs'
-import { resizeMainWindow } from './helpers'
+import { agent, controlApi, withTwoMacs } from './fixtures/two-macs'
+import { APP_ROOT, launchAppWithWorkspaces, resizeMainWindow } from './helpers'
 
 /**
  * T891 — decision 0034 slice 5 in two real apps: a loop made on the Mini from the MacBook, with no Loop page open there;
@@ -95,4 +96,47 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
         expect(await loops()).toEqual([])
         await expect.poll(() => agents().length, { timeout: 15_000 }).toBe(before.length)
     })
+})
+
+test('T891 a loop the terminal daemon kept while the app was gone runs, though nobody opens the Loop page', async () => {
+    test.setTimeout(120_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t891-home-'))
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t891-work-'))
+    const temps = [home, work]
+    const env = { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager'), CLIMANAGER_TEST_PTY_DAEMON: '1' }
+    agent(home, '89189189-0000-4000-8000-000000000001')
+    fs.writeFileSync(path.join(home, '.zshrc'), `export PATH="${home}:$PATH"\n`)
+    let daemonPid = 0
+    let next: ElectronApplication | null = null
+    const first = await launchAppWithWorkspaces([{ id: 'ws', path: work, name: 'Kept work', sessions: [] }], { settings: { controlApi: { enabled: true, port: 0 } }, env })
+    temps.push(first.userDataDir)
+    try {
+        const call = await controlApi(env.CLIMANAGER_HOME)
+        const made = await call('POST', '/v1/loops', { project: 'Kept work' })
+        expect(made.status, JSON.stringify(made.json)).toBe(201)
+        daemonPid = Number(fs.readFileSync(path.join(first.userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8').split('\n')[0])
+        const gone = new Promise((resolve) => first.app.process().once('exit', resolve))
+        first.app.process().kill('SIGKILL')
+        await gone
+        fs.rmSync(path.join(env.CLIMANAGER_HOME, 'control-api.json'))
+
+        next = await electron.launch({
+            args: [path.join(APP_ROOT, 'out/main/index.js')],
+            env: { ...process.env, CLIMANGER_TEST_USERDATA: first.userDataDir, CLIMANGER_TERM_DEBUG: '1', CLIMANGER_TEST_HEADLESS: '1', ...env } as Record<string, string>
+        })
+        await next.firstWindow()
+        const again = await controlApi(env.CLIMANAGER_HOME)
+        const running = async (): Promise<boolean> => (await again('GET', '/v1/loops')).json.projects[0].running
+        await expect.poll(running, { timeout: 20_000 }).toBe(true)
+        expect((await again('POST', `/v1/loops/${made.json.loop.id}/start`, {})).json.error.code).toBe('loop_running')
+        const restarted = await again('POST', `/v1/loops/${made.json.loop.id}/restart`, {})
+        expect(restarted.status, JSON.stringify(restarted.json)).toBe(200)
+        expect((await again('DELETE', `/v1/loops/${made.json.loop.id}`)).status).toBe(200)
+        await expect.poll(() => spawnSync('pgrep', ['-f', `chat-mock.cjs --transcript ${home}`], { encoding: 'utf8' }).stdout.trim(), { timeout: 10_000 }).toBe('')
+    } finally {
+        await next?.close().catch(() => undefined)
+        if (first.app.process().exitCode === null && first.app.process().signalCode === null) first.app.process().kill('SIGKILL')
+        if (daemonPid) try { process.kill(daemonPid, 'SIGKILL') } catch { /* gone */ }
+        for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true })
+    }
 })
