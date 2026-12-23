@@ -8,7 +8,7 @@ import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import * as lines from '../../src/main/screenLines'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
-import { COLS, FRAME_MS, recorded, ROWS, snowfall } from './fixtures/claude-snow'
+import { COLS, FRAME_MS, recorded, recordedChunks, ROWS, snowfall } from './fixtures/claude-snow'
 
 /**
  * T854 — Claude Code's seasonal snow redraws the screen every 160 ms, so «quiet for two seconds» never came: a new
@@ -137,6 +137,37 @@ test.describe('T854 a prompt for an agent that starts under snow', () => {
             expect(opened.promptSent, String(n)).toBe(false)
             expect(a.writes, String(n)).toEqual([])
         }))
+    })
+})
+
+test.describe('T854 the recorded snow', () => {
+    /** The recorded turn is at work from its spinner's first row until the answer's last (16.2 s). */
+    const TURN_RUNS_AT_MS = 16_000
+
+    test('ready while it still falls', async () => {
+        Date.now = realNow
+        const a = app({ shows: '' })
+        a.add({})
+        const chunks = recordedChunks('snow-idle')
+        const began = Date.now()
+        let ready: boolean | undefined
+        void a.ready(false).then((answer) => { ready = answer })
+        while (ready === undefined && chunks.length > 0) {
+            while (chunks.length > 0 && chunks[0].t <= Date.now() - began) a.events.emit('output', 's', chunks.shift()!.text)
+            await sleep(10)
+        }
+        expect(ready).toBe(true)
+        expect(Date.now() - a.mirror.lastOutputAt('s')).toBeLessThan(2000)
+        expect(a.mirror.screen('s').join('')).toMatch(/[\u2800-\u28ff*✻]/)
+        expect(a.mirror.showsUnusedInputBox('s')).toBe(true)
+    })
+
+    test('not ready in the turn after it', async () => {
+        const a = app({ shows: recordedChunks('snow-turn').filter((chunk) => chunk.t <= TURN_RUNS_AT_MS).map((chunk) => chunk.text).join('') })
+        a.add({})
+        await a.mirror.flush('s')
+        expect(a.mirror.showsBusy('s')).toBe(true)
+        expect(await a.ready(false)).toBe(false)
     })
 })
 

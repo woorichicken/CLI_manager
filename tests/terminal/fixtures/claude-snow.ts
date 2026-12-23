@@ -1,29 +1,35 @@
 import { EventEmitter } from 'events'
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { StringDecoder } from 'string_decoder'
 import type { TerminalMirror } from '../../../src/main/TerminalMirror'
 
 /**
- * Claude Code 2.1.356's screens (recorded 2026-12-23 in an empty HOME, 100x30, full-screen TUI, no login: `working` waits
- * on a local server that never answers) with its seasonal snow laid over them.
+ * Claude Code 2.1.356's screens, 100x30, full-screen TUI, recorded 2026-12-23.
  *
- * The snow is modelled, not recorded: Claude draws it for a signed-in account only. Its pace (160 ms) and the glyphs `*`
- * and `✻` are the values the server hands the CLI (feature `tengu_mellow_spindle`); the braille dots are as it was
- * reported. Flakes take blank cells above the input box, the first column too.
+ * `idle`, `working` and `trust`: an empty HOME and no login, so no snow (`working` waits on a local server that never
+ * answers). `snowfall` lays snow over them, modelled on what the server hands the CLI (feature `tengu_mellow_spindle`).
+ * `snow-idle` and `snow-turn`: a signed-in account with the real snow — the first 12 s of an idle screen, and 14 s of one
+ * before a short turn. It falls as the model has it: every 160 ms, braille dots, `*` and `✻`, on blank cells above the
+ * input box, the first column too; never in the box or under it. Typing clears it.
  */
 export const COLS = 100
 export const ROWS = 30
 export const FRAME_MS = 160
-export type Recorded = 'idle' | 'working' | 'trust'
+export type Recorded = 'idle' | 'working' | 'trust' | 'snow-idle' | 'snow-turn'
 
 const FLAKES = ['⠁', '⠂', '⠄', '⡀', '⠐', '⠠', '⢀', '*', '✻']
 const FLAKES_ON_SCREEN = 40
 
-export function recorded(name: Recorded): string {
-    const chunks = readFileSync(join(__dirname, 'claude-356', `${name}.jsonl`), 'utf8').trim().split('\n')
-        .map((line) => (JSON.parse(line) as { b?: string }).b)
-    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk ?? '', 'base64'))).toString('utf8')
+/** The recorded output with its times. A character split between two chunks (the box's rule often is) comes with the second. */
+export function recordedChunks(name: Recorded): { t: number; text: string }[] {
+    const decoder = new StringDecoder('utf8')
+    return readFileSync(join(__dirname, 'claude-356', `${name}.jsonl`), 'utf8').trim().split('\n').slice(1)
+        .map((line) => JSON.parse(line) as { t: number; b: string })
+        .map(({ t, b }) => ({ t, text: decoder.write(Buffer.from(b, 'base64')) }))
 }
+
+export const recorded = (name: Recorded): string => recordedChunks(name).map((chunk) => chunk.text).join('')
 
 /** One frame after another over the screen the mirror shows; `glyphs` other than the snow's for other decoration. */
 export function snowfall(events: EventEmitter, mirror: TerminalMirror, id: string, glyphs = FLAKES): { frame: () => void } {
