@@ -63,7 +63,7 @@ import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
-import {
+import { REACHED_MAX,
     checkNoticeTarget,
     checkNoticeText,
     checkNoticeUntil,
@@ -760,7 +760,7 @@ export interface ControlApiStore {
 
 const NOTICE_ID = /^[A-Za-z0-9_-]{1,64}$/
 const NOTICE_NAME_MAX = 64
-const NOTICE_LIST_MAX = 1_000
+const NOTICE_LIST_MAX = REACHED_MAX
 const badNotice = (what: string): ControlApiError => new ControlApiError(400, 'bad_request', what)
 
 function noticeOrigin(value: unknown): NoticeOrigin {

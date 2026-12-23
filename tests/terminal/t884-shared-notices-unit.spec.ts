@@ -4,7 +4,7 @@ import type { NoticeAttempt } from '../../src/main/ConversationService'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { NoticeDelivery } from '../../src/main/NoticeDelivery'
 import { NoticeShare, type NoticeShareMac } from '../../src/main/NoticeShare'
-import { NoticeStore, viewNotice, type NoticeSessionInfo } from '../../src/main/NoticeStore'
+import { NoticeStore, reachedSessions, viewNotice, type NoticeSessionInfo } from '../../src/main/NoticeStore'
 
 /**
  * T884 — decision 0034 slice 2: a notice goes from the Mac it is made on to each other Mac directly, and every session
@@ -227,6 +227,26 @@ test.describe('T884 a notice on every Mac', () => {
         expect(net.counts()).toEqual({ b1: 2, b2: 1, j1: 2, m1: 1 })
         expect(net.typed.get('b1')![1]).toContain('[Notice released] Back to normal')
         for (const mac of [book, mini]) expect(mac.store.get(id)!.releasedAt).toBeTruthy()
+    })
+
+    test('one that reached more sessions than a Mac takes is still released there, with the open and the latest named', async () => {
+        const id = post(june)
+        await net.round(3)
+        for (let i = 0; i <= 1_000; i += 1) {
+            june.store.noteSent(id, `gone-${i}`)
+            june.store.forget(`gone-${i}`)
+        }
+        await june.service.changeNotice(id, 'release', { sessions: ['b1'], text: 'Back to normal' })
+        await net.round(2)
+        expect(book.store.get(id)!.releasedAt).toBeTruthy()
+        expect(net.counts()).toMatchObject({ b1: 2, b2: 1 })
+        const sent = reachedSessions(june.store.get(id)!)
+        expect(sent).toHaveLength(1_000)
+        expect(sent.slice(0, 2), 'the open one, then the last to close').toEqual(['j1', 'gone-1000'])
+        // a session opened there after the release is told nothing
+        book.sessions.push({ id: 'late', name: 'late', workspaceName: 'x', agent: true })
+        await net.round(2)
+        expect(net.counts().late).toBeUndefined()
     })
 
     test('from another Mac: released and removed by asking the Mac it was made on; refused while that is off', async () => {
