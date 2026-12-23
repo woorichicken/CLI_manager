@@ -448,6 +448,37 @@ test('T775 a first prompt refused because the agent is started again answers the
     }
 })
 
+type Fixture = ReturnType<typeof fixture>
+const promptStops: [when: string, code: string, status: number, written: boolean | undefined, typed: string[], stop: (f: Fixture) => void, input?: Record<string, unknown>][] = [
+    ['the host is away before the text', 'remote_disconnected', 409, false, [], f => { f.hooks.dropped = true }],
+    ['the host drops before Enter', 'remote_disconnected', 409, true, ['A'], f => { f.hooks.afterWrite = () => { f.hooks.dropped = true } }],
+    ['the host drops after Enter, before it is confirmed', 'remote_disconnected', 409, true, ['A', '\r'], f => {
+        f.hooks.keepDraft = true
+        f.hooks.afterWrite = count => { if (count === 2) f.hooks.dropped = true }
+    }],
+    ['the shell has exited', 'exited', 409, undefined, [], f => { f.hooks.exited = true }],
+    ['a question is drawn right before the text', 'awaiting_input', 409, undefined, [], f => askWhenPromptIsPrepared(f, false)],
+    ['the prompt is too long', 'too_large', 413, undefined, [], () => undefined, { prompt: 'A'.repeat(200_001) }]
+]
+for (const [when, code, status, written, typed, stop, input] of promptStops) {
+    test(`T775 a first prompt stopped because ${when} answers the open with its session and the reason, REST and MCP alike`, async () => {
+        for (const way of ['rest', 'mcp']) {
+            const f = fixture()
+            stop(f)
+            const answer = await openWithPrompt(f, way, input)
+            expect(answer.status).toBeLessThan(300)
+            expect(answer.result).toMatchObject({
+                session: { id: f.opened[0] }, terminalStarted: true, promptSent: false, promptRefused: { status, code }
+            })
+            expect(answer.result.promptRefused.written).toBe(written)
+            expect(answer.result.note.startsWith(written ? 'The prompt may already be in the session — ' : 'The prompt was not sent — ')).toBe(true)
+            expect(answer.result.note.endsWith(PART_TYPED)).toBe(written === true)
+            expect(f.opened).toHaveLength(1)
+            expect(f.writes.map(write => write.value)).toEqual(typed)
+        }
+    })
+}
+
 test('T775 a host already away refuses input with nothing typed', async () => {
     const f = fixture()
     f.hooks.dropped = true
