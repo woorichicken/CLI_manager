@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Loader2, Monitor, Plus } from 'lucide-react'
 import { asOfWords } from '../../../../shared/hostCatalog'
-import { GROUP_PROBLEM_TEXT, groupMacWords, macNames, type GroupCandidate, type GroupChip, type GroupMacView, type MacGroupView } from '../../../../shared/macGroup'
+import { GROUP_PROBLEM_TEXT, groupMacWords, macNames, type GroupCandidate, type GroupChip, type GroupMacView, type LeavingMacView, type MacGroupView } from '../../../../shared/macGroup'
 import type { RemoteHost } from '../../../../shared/remoteHosts'
 import { AddMacDialog } from './AddMacDialog'
 import { RemoteHostForm } from './RemoteHostForm'
+import { RemoveMacDialog } from './RemoveMacDialog'
 import { CheckResult, useHostCheck } from './RemoteHostRow'
 
 /** The group as main has it, kept current while it is shown. */
@@ -37,7 +38,7 @@ function accountOf(host: RemoteHost): string | null {
 }
 
 /** One Mac of the group, once however many names it has here. */
-function MacRow({ mac, hosts, onSignIn }: { mac: GroupMacView; hosts: RemoteHost[]; onSignIn: (address: string) => void }) {
+function MacRow({ mac, hosts, onSignIn, onRemove }: { mac: GroupMacView; hosts: RemoteHost[]; onSignIn: (address: string) => void; onRemove: () => void }) {
     const entries = hosts.filter((host) => mac.hostIds.includes(host.id))
     const [editing, setEditing] = useState<string | null>(null)
     const { checking, result, run } = useHostCheck(entries[0])
@@ -78,19 +79,20 @@ function MacRow({ mac, hosts, onSignIn }: { mac: GroupMacView; hosts: RemoteHost
             {mac.signIn && (
                 <button type="button" onClick={() => onSignIn(mac.signIn!)} className={`${button} mt-2`} data-testid="group-mac-sign-in">Sign in again…</button>
             )}
-            {entries.length > 0 && (
-                <div className="mt-2 flex items-center gap-2 flex-wrap">
+            <div className="mt-2 flex items-center gap-2 flex-wrap">
+                {entries.length > 0 && (
                     <button type="button" onClick={run} disabled={checking} className={`${button} flex items-center gap-1`} data-testid="group-mac-check">
                         {checking && <Loader2 size={11} className="animate-spin" />}
                         {checking ? 'Checking…' : 'Check'}
                     </button>
-                    {entries.map((host) => (
-                        <button key={host.id} type="button" onClick={() => setEditing(host.id)} className={button} data-testid="group-mac-edit" data-host={host.id}>
-                            {entries.length > 1 ? `Edit «${host.name}»` : 'Edit'}
-                        </button>
-                    ))}
-                </div>
-            )}
+                )}
+                {entries.map((host) => (
+                    <button key={host.id} type="button" onClick={() => setEditing(host.id)} className={button} data-testid="group-mac-edit" data-host={host.id}>
+                        {entries.length > 1 ? `Edit «${host.name}»` : 'Edit'}
+                    </button>
+                ))}
+                <button type="button" onClick={onRemove} className={`${button} ml-auto`} data-testid="group-mac-remove">Remove from group…</button>
+            </div>
             {result && <CheckResult result={result} />}
         </li>
     )
@@ -115,6 +117,21 @@ function ThisMac({ me }: { me: MacGroupView['me'] }) {
                 {me.problem && <p className="text-[11px] text-amber-300" data-testid="this-mac-problem">{GROUP_PROBLEM_TEXT[me.problem].replace(/\bthere\b/g, 'here').replace(/^Its /, 'This Mac\'s ')}</p>}
             </div>
         </li>
+    )
+}
+
+/** A Mac that was taken out: who has it off already, and who hears of it later. */
+function LeavingRow({ mac }: { mac: LeavingMacView }) {
+    return (
+        <div className="rounded border border-white/10 bg-black/10 p-3 flex items-start gap-3" data-leaving-mac={mac.id}>
+            <div className="min-w-0 flex-1 text-[11px] text-gray-400">
+                <p className="text-xs text-gray-300">{mac.name} was taken out.</p>
+                <p>Taken off on {macNames(mac.doneOn)}.</p>
+                {mac.waiting.length > 0 && <p className="text-amber-300">{macNames(mac.waiting)} {mac.waiting.length > 1 ? 'have' : 'has'} not heard yet — {mac.waiting.length > 1 ? 'they follow when they are' : 'it follows when it is'} on.</p>}
+                {!mac.told && <p className="text-amber-300">{mac.name} itself has not heard yet: what CLI Manager wrote there goes once it is on.</p>}
+            </div>
+            <button type="button" onClick={() => void window.api.stopWaitingForMac(mac.id)} className={button} data-testid="leaving-stop">Stop waiting</button>
+        </div>
     )
 }
 
@@ -206,6 +223,7 @@ function Offer({ view, macs, onNotNow }: { view: MacGroupView; macs: GroupCandid
 export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[] }) {
     const [asked, setAsked] = useState(false)
     const [adding, setAdding] = useState<{ address?: string } | null>(null)
+    const [removing, setRemoving] = useState<string | null>(null)
     const offered = view.candidates.length > 0 && (!view.dismissed || asked)
     return (
         <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="my-macs" data-group={view.macs ? 'true' : 'false'}>
@@ -217,6 +235,7 @@ export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[
                     </button>
                 )}
             </div>
+            {removing && <RemoveMacDialog macId={removing} onClose={() => setRemoving(null)} />}
             {adding && <AddMacDialog address={adding.address} onClose={() => setAdding(null)} />}
             <p className="text-xs text-gray-400">
                 Your Macs that run CLI Manager. Each is registered on the others, and notices, Autocron jobs, checklists, loops and the inbox are shared
@@ -226,9 +245,10 @@ export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[
             {(view.macs || view.candidates.length === 0) && (
                 <ul className="space-y-2" data-testid="my-macs-list">
                     <ThisMac me={view.me} />
-                    {(view.macs ?? []).map((mac) => <MacRow key={mac.id} mac={mac} hosts={hosts} onSignIn={(address) => setAdding({ address })} />)}
+                    {(view.macs ?? []).map((mac) => <MacRow key={mac.id} mac={mac} hosts={hosts} onSignIn={(address) => setAdding({ address })} onRemove={() => setRemoving(mac.id)} />)}
                 </ul>
             )}
+            {view.leaving.map((mac) => <LeavingRow key={mac.id} mac={mac} />)}
             {offered && <Offer view={view} macs={view.candidates} onNotNow={() => { setAsked(false); void window.api.macGroupNotNow() }} />}
             {!offered && view.candidates.length > 0 && (
                 <button type="button" onClick={() => setAsked(true)} className={button} data-testid="mac-group-ask">

@@ -98,7 +98,7 @@ export class GroupNet {
             macs: () => this.catalog(name).listedMacs().map((entry) => {
                 const own = mac.names.filter((known) => known.hostId.startsWith(`h-${entry.host.target}`))
                 return {
-                    id: entry.id, name: own[0]?.name ?? entry.name, host: entry.host, hostIds: own.map((known) => known.hostId), otherNames: own.slice(1).map((known) => known.name),
+                    id: entry.id, name: own[0]?.name ?? entry.name, host: entry.host, hostIds: own.map((known) => known.hostId), entries: own.map((known) => ({ hostId: known.hostId, destination: entry.host.target })), otherNames: own.slice(1).map((known) => known.name),
                     reachable: entry.reachable, appClosed: entry.apiOff, asOf: entry.asOf, mark: entry.groupMark, was: entry.was
                 }
             }),
@@ -113,6 +113,10 @@ export class GroupNet {
                 this.tells.push({ from: name, to: host.target })
                 if (this.cutTells) throw new Error('Connection closed by remote host')
                 there.waiting.push(JSON.stringify(told))
+            },
+            drop: (entries) => {
+                mac.names = mac.names.filter((known) => !entries.some((entry) => entry.hostId === known.hostId))
+                mac.sim.hosts = mac.sim.hosts.filter((host) => mac.names.some((known) => known.hostId === host.hostId))
             },
             onRange: () => {
                 this.catalog(name).rangeChanged()

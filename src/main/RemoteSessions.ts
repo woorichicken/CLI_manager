@@ -336,12 +336,13 @@ export class RemoteSessions {
      * session on the host in the background, and drop the launcher. Never waits and never throws —
      * an unreachable host leaves the remote session running, which is what a drop would do anyway.
      */
-    end(sessionId: string, target: RemoteTarget): void {
+    end(sessionId: string, target: RemoteTarget, options: { runsOn?: boolean } = {}): void {
         rmSync(this.scriptPath(sessionId), { force: true })
         rmSync(this.retryFlag(sessionId), { force: true })
         rmSync(this.sshPidFile(sessionId), { force: true })
         this.noteExited(sessionId)
-        if (!isValidRemoteHost(target.host)) return
+        // it leaves this Mac's list only
+        if (options.runsOn || !isValidRemoteHost(target.host)) return
         // attached to the person's own tmux: theirs to keep, it only detaches
         const kill = remoteKillCommand(sessionId, target)
         if (kill === null) return

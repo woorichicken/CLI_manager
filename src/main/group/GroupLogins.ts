@@ -5,7 +5,7 @@ import { appLogin, groupAlias, GROUP_HOSTS_MAX, isGroupHost, liveRows, type Grou
 import type { RemoteHost, RemoteHostInput } from '../../shared/remoteHosts'
 import { KeysFileError, setOurLines } from './authorizedKeys'
 import fs from 'fs'
-import { ensureGroupKey, forgetGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
+import { endConnections, ensureGroupKey, forgetGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
 import type { SelfReach } from './selfReach'
 
 /** A member that does not answer is looked for under its other names this often. */
@@ -50,20 +50,21 @@ export class GroupLogins {
     }
 
     /** `heard`: what the confirming Mac said along with the group. */
-    apply(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<AppliedLogins> {
-        const next = this.running.then(() => this.write(group, heard), () => this.write(group, heard))
+    /** `leaving`: Macs taken out here that are still to be told, and are reached with the app's login until then. */
+    apply(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>, leaving: Readonly<Record<string, GroupCard>> = {}): Promise<AppliedLogins> {
+        const next = this.running.then(() => this.write(group, heard, leaving), () => this.write(group, heard, leaving))
         this.running = next.catch(() => undefined)
         return next
     }
 
-    private async write(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<AppliedLogins> {
+    private async write(group: GroupData | null, heard: Pick<GroupTold, 'entries' | 'seen'> | undefined, leaving: Readonly<Record<string, GroupCard>>): Promise<AppliedLogins> {
         const me = this.deps.me()
         const others = liveRows(group).filter((row) => row.id !== me).map((row) => row.id)
         const letsIn = group ? others.filter((id) => appLogin(group, id, me)) : []
         const signsIn = group ? others.filter((id) => appLogin(group, me, id)) : []
         const problems: GroupProblem[] = []
         // a key outlives no group: also on a disk copied to another Mac, which would hold the first one's
-        if (!group) forgetGroupKey(this.dir)
+        if (!group && !Object.keys(leaving).length) forgetGroupKey(this.dir)
         let card: GroupCard | null = null
         if (group && letsIn.length + signsIn.length > 0) {
             const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)
@@ -71,7 +72,7 @@ export class GroupLogins {
             if (letsIn.length) this.deps.letSessionsIn()
         }
         this.letIn(group, letsIn, problems)
-        writeSshConfig(group, me, this.chosen, this.dir)
+        writeSshConfig(group, me, this.chosen, this.dir, leaving)
         if (group) this.enter(group, signsIn, heard?.entries ?? {})
         return { card, problems }
     }
@@ -94,7 +95,10 @@ export class GroupLogins {
         return { user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? kept?.port ?? reach.port, hosts, hostKey, key }
     }
 
-    /** The gate first: a line without it would let nobody in, and one more member at the gate lets nobody in without a line. */
+    /**
+     * The gate first: a line without it lets nobody in, and a Mac off its list is out also when the person's file cannot be
+     * written now. Then the lines, then the connections that are still open.
+     */
     private letIn(group: GroupData | null, macIds: string[], problems: GroupProblem[]): void {
         // a group that made no login here never looks at the person's file
         if (!macIds.length && !fs.existsSync(gatePath(this.dir))) return
@@ -103,14 +107,14 @@ export class GroupLogins {
             const line = key ? gateLine(group!.id, id, key, this.dir) : null
             return line ? [line] : []
         })
+        writeGate(macIds, this.dir)
         try {
-            if (macIds.length) writeGate(macIds, this.dir)
             setOurLines(this.keysFile, lines)
-            if (!macIds.length) writeGate([], this.dir)
         } catch (error) {
             console.warn(`[group] ~/.ssh/authorized_keys was left as it is: ${error instanceof KeysFileError ? error.message : error}`)
             problems.push('keys_file')
         }
+        endConnections(macIds, this.dir)
     }
 
     /** An entry for each member this Mac signs in to with the app's key and has none for. */

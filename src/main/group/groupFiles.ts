@@ -1,8 +1,8 @@
-import { execFile } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { aliasMac, appLogin, groupAlias, isEd25519Key, type GroupData } from '../../shared/macGroup'
+import { aliasMac, appLogin, groupAlias, isEd25519Key, type GroupCard, type GroupData } from '../../shared/macGroup'
 import { shQuote } from '../../shared/remoteSession'
 
 /** The app's own folder for the group: its key, the other Macs' host keys, ssh's config for them and the gate. */
@@ -92,6 +92,61 @@ export function writeGate(macIds: readonly string[], dir = groupDir()): void {
     for (const id of macIds) if (!fs.existsSync(path.join(members, id))) fs.writeFileSync(path.join(members, id), '', { mode: 0o600 })
 }
 
+/** The connections the gate wrote down, by the Mac that signed in; one whose process is another one by now is forgotten. */
+export function openConnections(dir = groupDir()): Array<{ macId: string; pid: number }> {
+    const open = path.join(dir, 'open')
+    let names: string[]
+    try {
+        names = fs.readdirSync(open)
+    } catch {
+        return []
+    }
+    return names.flatMap((name) => {
+        const match = /^([A-Za-z0-9-]{1,64})\.([1-9][0-9]{0,9})$/.exec(name)
+        const file = path.join(open, name)
+        const pid = Number(match?.[2])
+        let started = ''
+        try {
+            started = fs.readFileSync(file, 'utf8').trim()
+        } catch {
+            // gone meanwhile
+        }
+        if (match && started && started === startOf(pid)) return [{ macId: match[1], pid }]
+        fs.rmSync(file, { force: true })
+        return []
+    })
+}
+
+/** When a process started, as the gate writes it; empty: there is none. A number used again starts at another time. */
+function startOf(pid: number): string {
+    try {
+        return execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000, env: { LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    } catch {
+        return ''
+    }
+}
+
+const END_GRACE_MS = 2_000
+
+/** Ends the open connections of every Mac but `kept`: taking its line out stops only the next login. */
+export function endConnections(kept: readonly string[], dir = groupDir()): number {
+    let ended = 0
+    for (const { macId, pid } of openConnections(dir)) {
+        if (kept.includes(macId)) continue
+        const started = startOf(pid)
+        try {
+            process.kill(pid, 'SIGTERM')
+            ended += 1
+        } catch {
+            continue // ended by itself
+        }
+        setTimeout(() => {
+            if (started && startOf(pid) === started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+        }, END_GRACE_MS).unref()
+    }
+    return ended
+}
+
 /** Our line for a member, or null when this folder's name cannot stand in one. */
 export function gateLine(groupId: string, macId: string, key: string, dir = groupDir()): string | null {
     const gate = gatePath(dir)
@@ -101,17 +156,18 @@ export function gateLine(groupId: string, macId: string, key: string, dir = grou
 }
 
 /** ssh's config and known hosts for the members this Mac opens with the app's key. `chosen`: the name that answered. */
-export function writeSshConfig(group: GroupData | null, me: string, chosen: Record<string, string>, dir = groupDir()): void {
-    const reached = group ? group.rows.filter((row) => appLogin(group, me, row.id) && group.cards?.[row.id]) : []
+export function writeSshConfig(group: GroupData | null, me: string, chosen: Record<string, string>, dir = groupDir(), leaving: Readonly<Record<string, GroupCard>> = {}): void {
+    const cards: Record<string, GroupCard> = { ...leaving }
+    for (const row of group?.rows ?? []) if (appLogin(group!, me, row.id) && group!.cards?.[row.id]) cards[row.id] = group!.cards[row.id]
+    const reached = Object.entries(cards)
     const quoted = (name: string): string => `"${path.join(dir, name)}"`
-    const blocks = reached.map((row) => {
-        const card = group!.cards![row.id]
+    const blocks = reached.map(([id, card]) => {
         return [
-            `Host ${groupAlias(row.id)}`,
-            `  HostName ${chosen[row.id] && card.hosts.includes(chosen[row.id]) ? chosen[row.id] : card.hosts[0]}`,
+            `Host ${groupAlias(id)}`,
+            `  HostName ${chosen[id] && card.hosts.includes(chosen[id]) ? chosen[id] : card.hosts[0]}`,
             `  Port ${card.port}`,
             `  User ${card.user}`,
-            `  HostKeyAlias ${groupAlias(row.id)}`,
+            `  HostKeyAlias ${groupAlias(id)}`,
             `  IdentityFile ${quoted('id_ed25519')}`,
             '  IdentitiesOnly yes',
             '  IdentityAgent none',
@@ -125,6 +181,6 @@ export function writeSshConfig(group: GroupData | null, me: string, chosen: Reco
         ].join('\n')
     })
     if (!reached.length && !fs.existsSync(path.join(dir, 'config'))) return
-    writePrivate(path.join(dir, 'known_hosts'), reached.map((row) => `${groupAlias(row.id)} ${group!.cards![row.id].hostKey}\n`).join(''))
+    writePrivate(path.join(dir, 'known_hosts'), reached.map(([id, card]) => `${groupAlias(id)} ${card.hostKey}\n`).join(''))
     writePrivate(path.join(dir, 'config'), `# Written by CLI Manager for the Macs of your group; not a part of ~/.ssh/config.\n\n${blocks.join('\n\n')}\n`)
 }

@@ -1178,13 +1178,13 @@ const controlApiService: ControlApiService = new ControlApiService({
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
-            terminalManager.endRemoteSession(sessionId)
+            if (!runningOn.has(sessionId)) terminalManager.endRemoteSession(sessionId)
             remoteSessions.noteExited(sessionId)
             // its Chat copy goes too: a host session shown here again under the same id (slice 3b, a bot's press) finds
             // its conversation afresh — a kept copy made the next look see nothing new, and the Chat never came back
             remoteTranscripts.forget(sessionId)
         } else if (remote) {
-            remoteSessions.end(sessionId, remote)
+            remoteSessions.end(sessionId, remote, { runsOn: runningOn.has(sessionId) })
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
@@ -1409,6 +1409,7 @@ const macGroup: MacGroup = new MacGroup({
         return JSON.parse(answer.body.toString('utf-8'))
     },
     tell: (host, told) => tellOverSsh(host.target, told, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    drop: dropGroupEntries,
     onRange: () => {
         hostCatalog.rangeChanged()
         dropNoticesOutside()
@@ -1417,6 +1418,26 @@ const macGroup: MacGroup = new MacGroup({
     },
     onChange: () => broadcast(MAC_GROUP_CHANNEL, null)
 })
+/** Being closed here because their Mac was taken out of the group: they run on there. */
+const runningOn = new Set<string>()
+/** Their Mac is out: its entries go, and its sessions leave the list. */
+function dropGroupEntries(entries: Array<{ hostId: string; destination: string }>): void {
+    const destinations = new Set(entries.map((entry) => entry.destination))
+    const sessions = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => workspace.sessions ?? []).filter((session) => session.remote && destinations.has(session.remote.host))
+    for (const { id } of sessions) {
+        runningOn.add(id)
+        try {
+            terminalManager.letGoOfRemote(id)
+            controlApiService.closeSession(id)
+        } catch (error) {
+            console.warn(`[group] could not let go of session ${id}:`, error)
+        } finally {
+            runningOn.delete(id)
+        }
+    }
+    for (const { hostId } of entries) remoteHostStore.remove(hostId)
+    for (const destination of destinations) terminalManager.leaveHost(destination)
+}
 /** The Macs with an entry here. One the group made an entry for is known by it before it answered once. */
 function groupMacs(): GroupDirectMac[] {
     const entries = remoteHostStore.list().map((entry) => ({ id: entry.id, name: entry.name, destination: remoteHostDestination(entry.target) }))
@@ -1424,7 +1445,7 @@ function groupMacs(): GroupDirectMac[] {
         const own = entries.filter((entry) => entry.destination !== null && mac.targets.includes(entry.destination))
         const made = mac.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
         return {
-            id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), otherNames: own.slice(1).map((entry) => entry.name),
+            id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), entries: own.map((entry) => ({ hostId: entry.id, destination: entry.destination! })), otherNames: own.slice(1).map((entry) => entry.name),
             reachable: mac.reachable, appClosed: mac.apiOff, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
         }
     })
@@ -3305,6 +3326,15 @@ app.whenReady().then(async () => {
     ipcMain.handle('mac-group-get', () => {
         void readOwnReach().catch((error) => console.warn('[group] could not read how this Mac is reached:', error))
         return macGroup.view()
+    })
+    ipcMain.handle('mac-group-remove-plan', (_e, macId: unknown) => (typeof macId === 'string' ? macGroup.removePlan(macId) : null))
+    ipcMain.handle('mac-group-remove', (event, macId: unknown) => {
+        fromMainWindow(event)
+        return macGroup.remove(typeof macId === 'string' ? macId : '')
+    })
+    ipcMain.handle('mac-group-stop-waiting', (event, macId: unknown) => {
+        fromMainWindow(event)
+        if (typeof macId === 'string') macGroup.stopWaiting(macId)
     })
     ipcMain.handle('mac-add-start', (event, address: unknown) => {
         fromMainWindow(event)

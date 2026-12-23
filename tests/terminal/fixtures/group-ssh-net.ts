@@ -103,6 +103,7 @@ export class GroupSshNet {
                 return there.id && own ? [[there.id, { ...(own.defaultCwd ? { defaultCwd: own.defaultCwd } : {}), ...(own.claudeAccount?.mode === 'fixed' ? { account: own.claudeAccount.name } : {}) }]] : []
             })),
             ask: async (host) => JSON.parse(JSON.stringify(this.signIn(mac, host).group.info())),
+            drop: (entries) => { for (const { hostId } of entries) mac.hosts.remove(hostId) },
             onRange: () => this.catalog(name).rangeChanged(), onChange: () => undefined, now: () => this.net.now, newGroupId: () => `group-of-${name}`
         })
         mac.folder = new ToldFolder(path.join(box.groupDir, 'told'), (told) => mac.group.take(told))
@@ -116,7 +117,7 @@ export class GroupSshNet {
             const own = entries.filter((host) => there.targets.includes(remoteHostDestination(host.target)!))
             const made = there.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
             return {
-                id: there.id ?? made, name: own[0]?.name ?? there.name, host: there.host, hostIds: own.map((host) => host.id), otherNames: own.slice(1).map((host) => host.name),
+                id: there.id ?? made, name: own[0]?.name ?? there.name, host: there.host, hostIds: own.map((host) => host.id), entries: own.map((host) => ({ hostId: host.id, destination: remoteHostDestination(host.target)! })), otherNames: own.slice(1).map((host) => host.name),
                 reachable: there.reachable, appClosed: there.apiOff, asOf: there.asOf, mark: there.groupMark, was: there.was ?? (there.id !== null && made !== there.id ? made : null)
             }
         })

@@ -686,6 +686,16 @@ export class TerminalManager {
         this.events.emit('exited', id, { by: 'host', exitCode: -1 })
     }
 
+    /** The session leaves this Mac's list and runs on where it runs (its Mac was taken out of the group): what ends it here only lets go. */
+    letGoOfRemote(id: string): void {
+        if (this.remotePtys.has(id)) this.attachOnlyPtys.add(id)
+    }
+
+    /** Nothing here is asked of that host any more: its pipe closes instead of trying again. */
+    leaveHost(target: string): void {
+        this.remoteDaemons.get(target)?.disconnect()
+    }
+
     /**
      * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
      * it over yet (it ran on from an earlier run). Never waits on the network for the caller. Once one was attached here,
