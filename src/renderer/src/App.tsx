@@ -13,9 +13,11 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
+import { SidebarRail } from './components/Sidebar/SidebarRail'
+import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
@@ -82,12 +84,15 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { browserTabLabel } from '../../shared/browser'
+import { chatPreferencesOf } from '../../shared/conversation'
+import { openInBrowserTab } from './utils/openInBrowserTab'
 import { appendDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
 import { BoardPage } from './components/Board/BoardPage'
+import { MemosPage } from './components/Memos/MemosPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
@@ -117,6 +122,12 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_NOTICE_MS = 4000
+const VIEW_PAGES = {
+    board: { id: BOARD_TAB_ID, title: 'Board' },
+    map: { id: MAP_TAB_ID, title: 'Map' },
+    memos: { id: MEMOS_TAB_ID, title: 'Memos' }
+} as const
+
 /** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
 const NO_SESSION_TABS: SessionTabEntry[] = []
 /** How long to keep trying to focus a terminal that is still being shown. */
@@ -124,7 +135,7 @@ const TERMINAL_FOCUS_RETRY_MS = 50
 const TERMINAL_FOCUS_TRIES = 20
 /** Main header, sidebar closed: the panel starts at x 0, the row has px-4 and gap-2 before the next item. */
 const MAIN_HEADER_LIGHTS_SPACER = Math.max(0, TRAFFIC_LIGHTS_CLEAR_X - 16 - 8)
-/** The left group's floor with the sidebar closed: the lights' spot plus the Open Sidebar button (390 wide). */
+/** The left group's floor with the sidebar closed in a narrow window: the lights' spot plus the Open Sidebar button (390 wide). */
 const CLOSED_HEADER_MIN_WIDTH = 32 + (MAIN_HEADER_LIGHTS_SPACER > 0 ? MAIN_HEADER_LIGHTS_SPACER + 8 : 0)
 
 /**
@@ -373,6 +384,8 @@ function App() {
             }
         }
     })
+    const memoPaper = settings.memoPaper ?? DEFAULT_MEMO_PAPER
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports }), [settings.chat, settings.showProgressReports])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,
@@ -394,6 +407,10 @@ function App() {
     // Sidebar state
     const [sidebarWidth, setSidebarWidth] = useState(256)
     const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+    // closed, the sidebar leaves its rail (479b53c7); too narrow for it, two buttons in the main header
+    const roomForRail = useMediaQuery('(min-width: 640px)')
+    const showRail = !isSidebarOpen && roomForRail
+    const closedInHeader = !isSidebarOpen && !roomForRail
     // A sidebar view asked for from outside the sidebar (What's new «Show me» on the Bots section) opens it first — the
     // sidebar is not mounted while closed and takes the request when it mounts.
     useEffect(() => {
@@ -1619,7 +1636,7 @@ function App() {
     // a pick from the Browser goes to an agent session's Chat input box (decision 0026)
     const browserSessions = useMemo<BrowserSessionChoice[]>(
         () => sortedWorkspaces.flatMap((workspace) => (workspace.sessions ?? [])
-            .filter((session) => !session.hidden)
+            .filter((session) => !session.hidden && !session.hostHidden)
             .map((session) => ({ id: session.id, name: session.name, chat: chatAgentOf(session.cliToolName) !== null }))),
         [sortedWorkspaces]
     )
@@ -1823,6 +1840,13 @@ function App() {
     // ⌘[ ] and ⌘⇧[ ] walk the sessions the sidebar lists: reply threads (1b965ad1) and Autocron's background
     // sessions are not among them, except one on screen (the active session or a split pane), which keeps its place.
     const sidebarThreadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
+    /** The sessions the sidebar would list, for its rail's count while it is closed. */
+    const listedSessionIds = useMemo(
+        () => showRail
+            ? sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)).map(({ session }) => session.id)
+            : [],
+        [showRail, sortedWorkspaces, sidebarThreadIds, folders, settings.showWorktrees, settings.showPlayground]
+    )
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
     const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
@@ -1898,6 +1922,8 @@ function App() {
         },
         // In a thread card (the keyboard inside it), the thread's own memo there (fb-1204 7d23416f)
         onToggleMemo: () => {
+            // over the Memos tab the pad would open out of sight, under it
+            if (pluginTabs.activeId === MEMOS_TAB_ID) return
             const target = focusedThreadMemoSessionId() ?? activeSession?.id
             if (target) {
                 memoRefsMap.current.get(target)?.toggle()
@@ -1905,6 +1931,7 @@ function App() {
         },
         // Same target as Toggle Memo: the memo ⌘J would open.
         onMemoAction: (action) => {
+            if (pluginTabs.activeId === MEMOS_TAB_ID) return
             const target = focusedThreadMemoSessionId() ?? activeSession?.id
             if (target) {
                 memoRefsMap.current.get(target)?.run(action)
@@ -1951,14 +1978,15 @@ function App() {
             const target = direction < 0 ? sessionHistory.goBack() : sessionHistory.goForward()
             if (target) showSessions([target])
         },
-        // ⌘1–⌘5 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
+        // ⌘1–⌘6 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
         // it to mount); Tree with Show Session Tree off is nothing at all. Board and Map open or come to the front, as
         // View ▾ › Board → / Map → (the Map on all sessions) — the same path, never a toggle.
         onViewShortcut: (action) => {
             const target = viewShortcutTarget(action, settings.showSessionTree ?? true)
             if (!target) return
             if (target.kind === 'page') {
-                requestAppPageTab(target.page === 'board' ? BOARD_TAB_ID : MAP_TAB_ID, target.page === 'board' ? 'Board' : 'Map')
+                const { id, title } = VIEW_PAGES[target.page]
+                requestAppPageTab(id, title)
                 return
             }
             setIsSidebarOpen(true)
@@ -2437,18 +2465,37 @@ function App() {
                     }
                 />
             )}
+            {showRail && (
+                <SidebarRail
+                    onOpen={() => setIsSidebarOpen(true)}
+                    onSearch={() => {
+                        setIsSidebarOpen(true)
+                        requestSidebarSearch()
+                    }}
+                    inboxSlot={
+                        <InboxButton placement="rail" workspaces={workspaces} linkSchemes={settings.terminalLinkSchemes} onShowSession={id => showSessions([id])} />
+                    }
+                    activePageId={pluginTabs.activeId}
+                    sessionIds={listedSessionIds}
+                    showBots={showBots}
+                    bots={shownBots}
+                    hiddenBots={hiddenBots}
+                    onOpenPhoneSettings={() => handleOpenSettings('phone')}
+                    compact={Boolean(splitLayout)}
+                />
+            )}
             <div className="flex-1 glass-panel m-2 ml-0 rounded-lg overflow-hidden flex flex-col">
                 {/* Header - minimized in split view */}
                 <div className={`${splitLayout ? 'h-6' : 'h-10'} border-b border-white/10 flex items-center px-4 draggable justify-between relative z-10 transition-all`}>
                     {/* min-w-0 flex-1: the path may only take what the buttons on the right leave, or its fold never triggers.
                         overflow-hidden: when the right row needs the whole width (390 wide), this side is cut rather than
                         drawn under it; the sidebar button keeps its room (found-defects 「390 헤더 겹침」) */}
-                    <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden" style={!isSidebarOpen ? { minWidth: CLOSED_HEADER_MIN_WIDTH } : undefined}>
-                        {/* macOS, sidebar closed: the traffic lights sit over this end of the header — keep their spot (91fce7bf r2) */}
-                        {!isSidebarOpen && MAIN_HEADER_LIGHTS_SPACER > 0 && (
+                    <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden" style={closedInHeader ? { minWidth: CLOSED_HEADER_MIN_WIDTH } : undefined}>
+                        {/* macOS, sidebar closed in a narrow window: the traffic lights sit over this end of the header — keep their spot (91fce7bf r2) */}
+                        {closedInHeader && MAIN_HEADER_LIGHTS_SPACER > 0 && (
                             <div aria-hidden data-traffic-lights-spacer className="shrink-0 self-stretch" style={{ width: MAIN_HEADER_LIGHTS_SPACER }} />
                         )}
-                        {!isSidebarOpen && (
+                        {closedInHeader && (
                             <button
                                 onClick={() => setIsSidebarOpen(true)}
                                 className={`${splitLayout ? 'p-0.5' : 'p-1.5'} hover:bg-white/10 rounded transition-colors no-drag text-gray-400`}
@@ -2458,7 +2505,7 @@ function App() {
                             </button>
                         )}
                         {/* The inbox must not vanish with the sidebar */}
-                        {!isSidebarOpen && (
+                        {closedInHeader && (
                             <InboxButton
                                 placement="header"
                                 workspaces={workspaces}
@@ -2740,7 +2787,7 @@ function App() {
                                 showPlayground={playgroundShown(settings)}
                                 onShowSession={(id) => showSessions([id])}
                                 fontSize={settings.fontSize}
-                                chatPreferences={settings.chat}
+                                chatPreferences={chatPreferences}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
                                 onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
@@ -2768,10 +2815,23 @@ function App() {
                                 onShowBeside={showBeside}
                                 onBack={pluginTabs.hide}
                                 fontSize={settings.fontSize}
-                                chatPreferences={settings.chat}
+                                chatPreferences={chatPreferences}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
                                 onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
+                            />
+                        ) : tab.pluginId === MEMOS_TAB_ID ? (
+                            <MemosPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={sortedWorkspaces}
+                                folders={folders}
+                                paper={memoPaper}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
+                                onBack={pluginTabs.hide}
                             />
                         ) : tab.pluginId === MONITOR_TAB_ID ? (
                             <SystemMonitorPage
@@ -3070,6 +3130,8 @@ function App() {
                                             id={session.id}
                                             cwd={session.cwd}
                                             visible={isVisible && !isInGridView}
+                                            covered={Boolean(pluginTabs.activeId)}
+                                            hasChat={isAgentSession(session)}
                                             shouldFocusOnShow={() => !apiFocusSessionIds.current.delete(session.id)}
                                             onSessionStatusChange={handleSessionStatusChange}
                                             onFocus={(sessionId) => {
@@ -3096,6 +3158,7 @@ function App() {
                                             disablePtyResize={isInGridView}
                                             onSessionLink={handleSessionLink}
                                             linkSchemes={settings.terminalLinkSchemes}
+                                            onOpenLinkInApp={isInGridView ? undefined : openInBrowserTab}
                                         />
                                         <SessionChatSlot
                                             sessionId={session.id}
@@ -3103,7 +3166,7 @@ function App() {
                                             visible={isVisible && !isInGridView}
                                             enabled={isAgentSession(session)}
                                             fontSize={settings.fontSize}
-                                            preferences={settings.chat}
+                                            preferences={chatPreferences}
                                             onSessionLink={handleSessionLink}
                                             onRenameSession={renameSessionById}
                                             onEndSession={(id) => {
@@ -3125,6 +3188,7 @@ function App() {
                                             initialMemo={session.memo}
                                             initialMemoPages={session.memoPages}
                                             visible={isVisible && !isInGridView}
+                                            paper={memoPaper}
                                         />
                                         {/* 0018 ④: a remote session's dropped connection — since when, next try, Retry now */}
                                         {session.remote && isVisible && !isInGridView && (

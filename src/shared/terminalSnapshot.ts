@@ -111,8 +111,9 @@ function cursorRestore(serializer: SnapshotSerializer, terminal: SnapshotTermina
 }
 
 function penState(serializer: SnapshotSerializer, terminal: SnapshotTerminal): string {
-    // A range past the last row serializes no cells, only the live pen (Orca serializeCurrentPenState).
-    const past = terminal.buffer.normal.length
+    // A range past the last row serializes no cells, only the live pen (Orca serializeCurrentPenState). Between two
+    // rows, not on the next one: xterm's lines are a ring (CircularList, 6.0.0) and that slot can hold an old row.
+    const past = terminal.buffer.normal.length + 0.5
     return serializer.serialize({ range: { start: past, end: past }, excludeAltBuffer: true, excludeModes: true })
 }
 

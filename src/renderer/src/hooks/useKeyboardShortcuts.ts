@@ -481,7 +481,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
 
             // Skip when typing in real input fields, but NOT xterm's hidden textarea, nor the chat's
             // message box for keys the box does not edit with (800cf922: ⌘[ ⌘R ⌘B did nothing from Chat)
-            if (typingInField(e)) return
+            const toMemosFromMemo = matchShortcut(e, shortcuts.openMemos) && Boolean(document.activeElement?.closest('[data-session-memo-panel]'))
+            if (!toMemosFromMemo && typingInField(e)) return
 
             // Skip when modals are open (except toggleSettings handled above)
             if (settingsOpen || fileSearchOpen) return

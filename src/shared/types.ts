@@ -103,6 +103,8 @@ export interface TerminalSession {
      */
     aiControl?: AiControlInfo
     hostAiControl?: AiControlInfo
+    /** `hidden` on the Mac this session belongs to, as it last said: its Autocron runs it in the background there. */
+    hostHidden?: true
     /**
      * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
@@ -232,6 +234,13 @@ export interface UserSettings {
      * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
      */
     newSessionView?: NewSessionView
+    /** Settings › General «Memo paper»: the colour of a memo, in the Memos tab and in a session. Unset: yellow. */
+    memoPaper?: MemoPaper
+    /**
+     * Settings › Chat «Show progress reports» (f2a0aafe, default off): what an agent says between its steps — Codex's
+     * commentary — is drawn as words between the work blocks instead of inside them. On the phone too.
+     */
+    showProgressReports?: boolean
     /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
@@ -566,10 +575,10 @@ export interface FullscreenTerminalLayout {
 // Keyboard Shortcut Types
 // ============================================
 
-/** The sidebar's views and the Board · Map tabs, one key each (fb-1205 f23569f9) — View ▾ shows them at the right. */
-export type ViewShortcutAction = 'viewFolders' | 'viewList' | 'viewTree' | 'openBoard' | 'openMap'
+/** The sidebar's views and the Board · Map · Memos tabs, one key each (fb-1205 f23569f9) — View ▾ shows them at the right. */
+export type ViewShortcutAction = 'viewFolders' | 'viewList' | 'viewTree' | 'openBoard' | 'openMap' | 'openMemos'
 
-export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap']
+export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap', 'openMemos']
 
 export type ShortcutAction =
     | 'nextSession' | 'prevSession'
@@ -593,6 +602,10 @@ export type TabShortcutAction = Extract<ShortcutAction, 'toggleTabPin' | 'closeT
 
 /** The memo actions a shortcut runs on the active session's memo (its header buttons). */
 export type MemoShortcutAction = Extract<ShortcutAction, `memo${string}`>
+
+export type MemoPaper = 'yellow' | 'dark'
+export const MEMO_PAPERS: readonly MemoPaper[] = ['yellow', 'dark']
+export const DEFAULT_MEMO_PAPER: MemoPaper = 'yellow'
 
 export interface KeyBinding {
     key: string                          // Display key label (e.g., ']', '[', '`')
@@ -670,6 +683,7 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     viewTree:        { key: '3', modifiers: ['mod'], code: '3' },
     openBoard:       { key: '4', modifiers: ['mod'], code: '4' },
     openMap:         { key: '5', modifiers: ['mod'], code: '5' },
+    openMemos:       { key: '6', modifiers: ['mod'], code: '6' },
 }
 
 /**
@@ -747,6 +761,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     viewTree:        { label: 'Tree View',           description: 'Show each session under the session that opened it (needs Show Session Tree)', group: 'views' },
     openBoard:       { label: 'Board Tab',           description: 'Open the Board tab, or bring it to the front', group: 'views' },
     openMap:         { label: 'Map Tab',             description: 'Open the Map tab on all sessions, or bring it to the front', group: 'views' },
+    openMemos:       { label: 'Memos Tab',           description: 'Open every session\'s memo in a tab, or bring it to the front', group: 'views' },
 }
 
 export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
@@ -961,10 +976,10 @@ export interface SessionScreenStatusMessage {
 
 /**
  * The app page tabs (main tab row) that draw session states, so main's status poller runs while one is open in the
- * main window: the Board (agent visualisation ③) and the Map (④). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
+ * main window: the Board (agent visualisation ③), the Map (④) and Memos. Sent on APP_PAGE_TAB_OPEN_CHANNEL.
  */
-export type AppPageTabWithStatus = 'board' | 'map'
-export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map']
+export type AppPageTabWithStatus = 'board' | 'map' | 'memos'
+export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map', 'memos']
 export const APP_PAGE_TAB_OPEN_CHANNEL = 'app-page-tab-open'
 
 export const SESSION_SCREEN_STATUS_CHANNEL = 'session-screen-status'
@@ -1230,9 +1245,26 @@ export interface TerminalAttachResult {
      * at another row count, history lands on screen where the next agent repaint erases it.
      */
     snapshotSize: { cols: number; rows: number } | null
-    /** Another Mac's own session: that Mac sizes the pty, and the view draws at this size instead of its box's. */
-    hostSize?: { cols: number; rows: number }
+    /** The size another Mac gave this session: the view draws it instead of its box's (decision 0024). */
+    hostSize?: HostSize
     attachToken: number
+}
+
+export interface GridSize {
+    cols: number
+    rows: number
+}
+
+/** `lentTo`: a session of this Mac at the size of that Mac; absent for a session that runs on another Mac. */
+export interface HostSize extends GridSize {
+    lentTo?: string
+}
+
+export type FitHereReason = 'shown' | 'box' | 'focus' | 'asked'
+
+export interface FitHereResult {
+    fitted: boolean
+    why?: 'nobody-here' | 'no-answer' | 'older-app' | 'refused' | 'bad-size'
 }
 
 /**
@@ -1403,7 +1435,7 @@ export interface SessionRelation {
 /** Main -> renderer: what the Related sessions dialog shows about a session, read from main's screen copy. */
 export interface SessionPeek {
     sessionId: string
-    /** 'busy': output or a turn in progress. 'starting': no terminal yet, or a new shell on another Mac still waiting for its agent. 'exited': the shell ended. */
+    /** 'busy': output or a turn in progress. 'starting': no terminal yet, or a session on another machine that is not connected or still waits for its agent. 'exited': the shell ended. */
     state: 'busy' | 'idle' | 'starting' | 'exited'
     /** A question or permission prompt is waiting for someone. */
     awaitingInput: boolean
@@ -1534,6 +1566,12 @@ export interface NoticeSessionView {
     /** pending: why; skipped: why it is not typed there (a shell) */
     reason?: NoticeWaitReason | 'shell'
     release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+}
+
+/** The terminal daemon now running: `version` is the app that started it, null when that app was too old to note it. */
+export interface PtyDaemonRunning {
+    version: string | null
+    startedAtMs: number
 }
 
 /** A notice as the Notices tab and the Control API read it: its status and every target session's state. */

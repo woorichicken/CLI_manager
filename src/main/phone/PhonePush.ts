@@ -55,6 +55,8 @@ export interface PhonePushDeps {
     macInUse(): boolean
     /** the session's name and whether it runs an agent, for the alert text */
     session(id: string): { name: string; agent: boolean } | null
+    /** the question on screen blocks itself when its countdown ends, and ApprovalAlerts tells it (approvalWaits), not onStatus */
+    hasCountdown?(id: string): boolean
     now?: () => number
     /** tests: a shorter wait than PUSH_TIMEOUT_MS */
     pushTimeoutMs?: number
@@ -136,6 +138,7 @@ export class PhonePush {
             const session = this.deps.session(change.sessionId)
             if (!session?.agent) continue
             if (change.state === 'waiting') {
+                if (this.deps.hasCountdown?.(change.sessionId)) continue
                 void this.alert(change.sessionId, {
                     title: `${session.name} needs you`,
                     body: change.question ? clip(change.question) : 'Waiting for your answer'
@@ -145,6 +148,16 @@ export class PhonePush {
                 void this.alert(change.sessionId, { title: `${session.name} finished`, body: 'The turn ended. Tap to read it.' })
             }
         }
+    }
+
+    /**
+     * An approval that blocks itself after two minutes: the one-a-minute rule would swallow the next one whole. Someone
+     * using the Mac still gets none here — the Mac tells them itself (ApprovalAlerts).
+     */
+    approvalWaits(sessionId: string, text: { title: string; body: string }): void {
+        if (!this.deps.session(sessionId)) return
+        this.lastSent.delete(sessionId)
+        void this.alert(sessionId, text)
     }
 
     forgetSession(sessionId: string): void {

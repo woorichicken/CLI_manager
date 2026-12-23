@@ -1,7 +1,7 @@
 import type { ShortcutAction } from '../../../shared/types'
 
 /**
- * ⌘1–⌘5 (fb-1205 f23569f9): what each view key opens, and the request that carries a sidebar view to the sidebar. The
+ * ⌘1–⌘6 (fb-1205 f23569f9): what each view key opens, and the request that carries a sidebar view to the sidebar. The
  * sidebar owns its view and is not mounted while it is closed, so — as ⌘⇧S's search request does (sidebarSearchRequest)
  * — a request that finds it closed waits here until it mounts: `pending` is what it reads on mount.
  */
@@ -10,7 +10,7 @@ export type SidebarViewName = 'folders' | 'list' | 'tree'
 
 export type ViewShortcutTarget =
     | { kind: 'sidebar'; view: SidebarViewName }
-    | { kind: 'page'; page: 'board' | 'map' }
+    | { kind: 'page'; page: 'board' | 'map' | 'memos' }
 
 /**
  * The view an action shows, or null when it is no view key — or Tree while Settings › Show Session Tree is off (View ▾
@@ -23,6 +23,7 @@ export function viewShortcutTarget(action: ShortcutAction | string, showTree: bo
         case 'viewTree': return showTree ? { kind: 'sidebar', view: 'tree' } : null
         case 'openBoard': return { kind: 'page', page: 'board' }
         case 'openMap': return { kind: 'page', page: 'map' }
+        case 'openMemos': return { kind: 'page', page: 'memos' }
         default: return null
     }
 }

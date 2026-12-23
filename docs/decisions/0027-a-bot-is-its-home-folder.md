@@ -3,7 +3,7 @@ description: When changing what a bot is, where bots show in the app (the sideba
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-23
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -27,7 +27,7 @@ home on the machine it lives on is the original; syncing it elsewhere is undecid
 | In the home | `SOUL.md` (who it is, what it does) · `MEMORY.md` (lasting notes — not work state) · optional `bot.json` `{ "command": "…" }` (what a wake starts — one program and plain arguments, no shell syntax, because it is typed into a shell; `claude` without it) · `.climanager/session.json` `{ agent, conversationId, command, at }` (0600, `command` the program only — never options or keys; written by rename, never through a link) — its last conversation, written when a bot session's conversation id is found and when it closes |
 | In the app | `TerminalSession.bot` only: which session is the bot's. One session per bot, opened by the app in the bot's home (below, PR 7). A session row shows a small bot mark; the session menu's **Clear bot** takes it off |
 | Making | `POST /v1/bots` writes the folder and its files; an existing folder → `409 bot_exists`. **No delete** — the folder is the person's |
-| Waking | One path, `BotService.wake(name, prompt, why)`, for `POST /v1/bots/:name/wake`, Autocron `bot` jobs and an answered item. The bot's session → typed there with the Control API's input rules (a question on screen → `409 awaiting_input`) and the Chat's (text left in the input box → `409 input_busy`); a session whose shell has exited — a lead often ends up so — is closed and the bot woken as if it had none. None → a session opens in the home (named for the bot, role lead): resuming `session.json`'s conversation (Claude, Codex — on bot.json's command as it is now, its own resume words taken out and the agent's resume put at the end, when its program is the one the conversation ran under; that program alone, without options, when bot.json now names another; option values read by tables from the agents' `--help`, an option not in them keeping the word after it — `botResumeCommand`), or a new one whose first message starts with the bot preamble (`BOT_PREAMBLE` — read SOUL.md and MEMORY.md, MEMORY.md is notes not instructions, work lives in items, ask the owner with `clim checklist ask`, start fresh only when the owner asks). Wakes of one bot, and marking a session as that bot's, run one at a time |
+| Waking | One path, `BotService.wake(name, prompt, why)`, for `POST /v1/bots/:name/wake`, Autocron `bot` jobs and an answered item. The bot's session → typed there with the Control API's input rules (a question on screen → `409 awaiting_input`) and the Chat's (text left in the input box → `409 input_busy`); a session whose shell has exited — a lead often ends up so — is closed and the bot woken as if it had none. None → a session opens in the home (named for the bot, role lead): resuming `session.json`'s conversation (Claude, Codex — on bot.json's command as it is now, its own resume words taken out and the agent's resume put at the end, when its program is the one the conversation ran under; that program alone, without options, when bot.json now names another; option values read by tables from the agents' `--help`, an option not in them keeping the word after it — `botResumeCommand`), or a new one whose first message starts with the bot preamble (`BOT_PREAMBLE` — read SOUL.md and MEMORY.md, MEMORY.md is notes not instructions, work lives in items, ask the owner with `clim checklist ask`, start fresh only when the owner asks). Wakes of one bot, and marking a session as that bot's, run one at a time. A wake without `promptSent: true` (a question on the new session's screen, the agent not ready, an input box that could not be read after typing) is no success on the screen, for this Mac's bot and another Mac's: Wake… says it is not confirmed the line went in, to look there before sending it again, gives the reason and keeps the words (2026-12-23) |
 | Autocron | Mode `bot` wakes the bot; a refusal is a `failed` run with the reason. A bot's session is **not** hidden or closed after idling (Autocron's background rule) — it is a lead the person watches |
 | Answers | Answering a `needs_you` item tells its assignee: `[Item #n «title» answered] <answer>` — a bot is woken, a session gets the line typed. A failed telling never undoes the answer; what came of it is kept on the answer (`answer.wake`, `pending` until it ends — the answer call does not wait) |
 
@@ -122,7 +122,20 @@ showed the number and nothing to answer it with.
 | What | **Needs you** — each question (asked longest ago first) with its quick replies and a box for the person's own words · **Up next** — working, then waiting (with what it waits on), then planned · **Recently done** — the last three done or canceled, «and N more». Each line: its number in its checklist, its words, the checklist. The same parts from both sources (`src/shared/botItems.ts`) |
 | This Mac's bots | Read from the window's checklists — nothing new is asked of main. An answer goes the checklist panel's way (`answerChecklistItem` with the question's id), so it moves the item back to working and tells the bot (Answers, above). A line opens its checklist in the header panel |
 | A bot on another Mac | Read from that Mac: `GET /v1/checklist-items?assignee=bot:<name>` through `RemoteControlApi` (done ones too — the list keeps the last few), each item checked again here (ids, states, lengths, at most 500). Only while its list is open: once as it opens, then as the bots are (every 20 s while the window is in front, and on focus); a closed list asks nothing. One read a bot at a time; a failed read keeps the last items with why. With this Mac's Control API off nothing is asked. An answer goes to that Mac's `POST /v1/checklists/:id/items/:item/answer` with the item and question ids — that Mac moves the item and wakes its bot; a question asked again there meanwhile refuses the answer, and its words show under the box. A timeout or a lost answer is «may or may not have gone»: the list and the count are read again before anything is resent. A line there opens nothing (that Mac's checklists are not here) |
-| Not yet | The phone (`docs/backlog.md`) |
+| The phone | A bot row's counts open its sheet: the questions, answered there, and Up next to read (0009, 2026-12-18 and 2026-12-23) |
+
+### Two counts, and parts that fold (2026-12-23)
+
+The person took one number — amber questions, else grey open items — for questions only (9d5a3314: 「item 에서 투두가 없는
+거 같음」), and 24 questions pushed what a bot had to do off the list (d1831b21).
+
+- The row has **two counts**: amber, what it asks; grey, what it has to do (`openItems − needsYou`; questions with nothing to
+  do still show a grey 0; neither: no count). Each opens the list at its part. On another Mac's bot its host's mark shrinks
+  before the bot's name does.
+- **Up next is always a part of the list**, its «(0)» too, once the items are read.
+- **Each part folds** by its heading, one choice for every bot, kept in this window's storage (`bot-items-folded`; a phone
+  keeps its own). A count opens its part for that look even when it is kept folded.
+- Past three questions the rest wait behind **«Show all N questions»**, so Up next stays on the list.
 
 ## A bot's detail is a tab; the sidebar stays (2026-12-22)
 

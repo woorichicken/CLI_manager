@@ -1,0 +1,40 @@
+ │ touch file-31.txt
+ │ touch file-32.txt
+ │ touch file-33.txt
+ │ touch file-34.txt
+ │ touch file-35.txt
+ │ touch file-36.txt
+ │ touch file-37.txt
+ │ touch file-38.txt
+ │ touch file-39.txt
+ │ touch file-40.txt
+ │ touch file-41.txt
+ │ touch file-42.txt
+ │ touch file-43.txt
+ │ touch file-44.txt
+ │ touch file-45.txt
+ │ touch file-46.txt
+ │ touch file-47.txt
+ │ touch file-48.txt
+ │ touch file-49.txt
+ │ touch file-50.txt
+ │ touch file-51.txt
+ │ touch file-52.txt
+ │ touch file-53.txt
+ │ touch file-54.txt
+ │ touch file-55.txt
+ │ touch file-56.txt
+ │ touch file-57.txt
+ │ touch file-58.txt
+ │ touch file-59.txt
+ │ touch file-60.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch file-1.txt, touch file-2.txt, touch file-3.txt, touch file-4.txt,
+      and touch file-5.txt commands in /home/user/work
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 35 more lines 
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
