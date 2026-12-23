@@ -13,7 +13,7 @@ import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
-import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
+import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
@@ -22,8 +22,9 @@ import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThre
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 import { sessionForestFor, unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
-import { botItems, botOwnSession, needsYouCount, needsYouRows, sidebarBots } from '../../renderer/src/utils/bots'
+import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, sidebarBots } from '../../renderer/src/utils/bots'
 import type { BotView } from '../../shared/bots'
+import { botItemSections, botItemsOf } from '../../shared/botItems'
 import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
@@ -253,9 +254,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             bots = shownBots(settings).map((bot): PhoneBot => {
                 const own = botOwnSession(bot, all)
                 const needsYou = needsYouCount(items, bot.name)
-                if (!own) return { name: bot.name, sessionId: null, needsYou }
+                const todo = openItemCount(items, bot.name) - needsYou
+                if (!own) return { name: bot.name, sessionId: null, needsYou, todo }
                 const state = phoneSessionState(deps.terminals.hasTerminal(own.session.id), deps.mirror.hasExited(own.session.id), dots.get(own.session.id))
-                return { name: bot.name, sessionId: own.session.id, state, needsYou }
+                return { name: bot.name, sessionId: own.session.id, state, needsYou, todo }
             })
         }
         return {
@@ -309,6 +311,11 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 askedAt: row.askedAt,
                 ...(row.askId ? { askId: row.askId } : {})
             }))
+    }
+    const botUpNext = (name: string): PhoneBotTodo[] | null => {
+        if (!deps.bots || !shownBotNames().includes(name)) return null
+        return botItemSections(botItemsOf(deps.bots.checklists(), name)).upNext
+            .map(({ checklistId, checklistTitle, itemId, n, text, state, wait }) => ({ checklistId, checklistTitle, itemId, n, text, state, wait }))
     }
     // agent-swap is asked only while a phone looks at the usage view (3b4efdfc)
     const agentSwap = new AgentSwapReader(deps.agentSwapRun ?? runAgentSwapInLoginShell())
@@ -392,7 +399,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
-        ...(deps.bots ? { botQuestions, openBot, answerBotItem } : {}),
+        ...(deps.bots ? { botQuestions, botUpNext, openBot, answerBotItem } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

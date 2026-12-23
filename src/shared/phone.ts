@@ -10,6 +10,7 @@ import type { RemoteConnectionState } from './remoteSession'
  * (decision 0009 amendment 2026-12-02).
  */
 
+import type { ItemState } from './bots'
 import type { ChatAgent } from './conversation'
 import type { SessionWorkRole } from './sessionLabels'
 
@@ -133,6 +134,8 @@ export interface PhoneBot {
     state?: PhoneSessionState
     /** its checklist items waiting on the person (needs_you) */
     needsYou: number
+    /** its other open items: working, waiting, planned */
+    todo: number
 }
 
 /** One question a bot asked the person — the Mac checklist panel's ask box (ItemAskBox), oldest first. */
@@ -152,9 +155,22 @@ export interface PhoneBotQuestion {
     askId?: string
 }
 
+/** One item a bot has to do — the Mac list's «Up next», read only on the phone. */
+export interface PhoneBotTodo {
+    checklistId: string
+    checklistTitle: string
+    itemId: string
+    n: number
+    text: string
+    state: ItemState
+    wait: string | null
+}
+
 /** GET /api/phone/bots/<name>/questions */
 export interface PhoneBotQuestionsResponse {
     questions: PhoneBotQuestion[]
+    /** what it has to do, as the Mac's list orders it */
+    upNext: PhoneBotTodo[]
 }
 
 /** POST /api/phone/bots/<name>/open — the bot's session, opened in its home when it had none */

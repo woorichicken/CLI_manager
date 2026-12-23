@@ -3,7 +3,7 @@ description: When changing what a bot is, where bots show in the app (the sideba
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-23
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -122,7 +122,20 @@ showed the number and nothing to answer it with.
 | What | **Needs you** — each question (asked longest ago first) with its quick replies and a box for the person's own words · **Up next** — working, then waiting (with what it waits on), then planned · **Recently done** — the last three done or canceled, «and N more». Each line: its number in its checklist, its words, the checklist. The same parts from both sources (`src/shared/botItems.ts`) |
 | This Mac's bots | Read from the window's checklists — nothing new is asked of main. An answer goes the checklist panel's way (`answerChecklistItem` with the question's id), so it moves the item back to working and tells the bot (Answers, above). A line opens its checklist in the header panel |
 | A bot on another Mac | Read from that Mac: `GET /v1/checklist-items?assignee=bot:<name>` through `RemoteControlApi` (done ones too — the list keeps the last few), each item checked again here (ids, states, lengths, at most 500). Only while its list is open: once as it opens, then as the bots are (every 20 s while the window is in front, and on focus); a closed list asks nothing. One read a bot at a time; a failed read keeps the last items with why. With this Mac's Control API off nothing is asked. An answer goes to that Mac's `POST /v1/checklists/:id/items/:item/answer` with the item and question ids — that Mac moves the item and wakes its bot; a question asked again there meanwhile refuses the answer, and its words show under the box. A timeout or a lost answer is «may or may not have gone»: the list and the count are read again before anything is resent. A line there opens nothing (that Mac's checklists are not here) |
-| Not yet | The phone (`docs/backlog.md`) |
+| The phone | A bot row's counts open its sheet: the questions, answered there, and Up next to read (0009, 2026-12-18 and 2026-12-23) |
+
+### Two counts, and parts that fold (2026-12-23)
+
+The person took one number — amber questions, else grey open items — for questions only (9d5a3314: 「item 에서 투두가 없는
+거 같음」), and 24 questions pushed what a bot had to do off the list (d1831b21).
+
+- The row has **two counts**: amber, what it asks; grey, what it has to do (`openItems − needsYou`; questions with nothing to
+  do still show a grey 0; neither: no count). Each opens the list at its part. On another Mac's bot its host's mark shrinks
+  before the bot's name does.
+- **Up next is always a part of the list**, its «(0)» too, once the items are read.
+- **Each part folds** by its heading, one choice for every bot, kept in this window's storage (`bot-items-folded`; a phone
+  keeps its own). A count opens its part for that look even when it is kept folded.
+- Past three questions the rest wait behind **«Show all N questions»**, so Up next stays on the list.
 
 ## A bot's detail is a tab; the sidebar stays (2026-12-22)
 

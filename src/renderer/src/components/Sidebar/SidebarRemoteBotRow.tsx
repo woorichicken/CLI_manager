@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
 import type { RemoteBotHost, RemoteBotView } from '../../../../shared/remoteBots'
 import { remoteBotKey } from '../../../../shared/remoteBots'
+import type { BotItemsPart } from '../../../../shared/botItems'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { BotItemsCount, BotState } from './SidebarBotRow'
@@ -17,9 +18,9 @@ interface SidebarRemoteBotRowProps {
     /** Marked for a moment: Go to Folder brought the row into view. */
     revealed: boolean
     onOpen: () => void
-    /** Its items list (that Mac's checklists) is open: the count is drawn pressed. */
-    itemsOpen: boolean
-    onItems: (anchor: DOMRect, pressedAt: number | null) => void
+    /** Its items list (that Mac's checklists) is open: opened at this part, or at none (the menu's Items…). */
+    itemsOpen: BotItemsPart | boolean
+    onItems: (part: BotItemsPart, anchor: DOMRect, pressedAt: number | null) => void
     fontSize: number
     problem?: string | null
     /** Right-click: the bot menu, through that Mac's Control API (SidebarRemoteBotMenu). */
@@ -32,7 +33,7 @@ interface SidebarRemoteBotRowProps {
 /**
  * A bot that lives on another Mac (decision 0027, 2026-12-19): the same one row as this Mac's bots, with its host's
  * mark. A press shows its session in Chat — opened on its own Mac first when asleep there. Its menu, memory and items
- * are that Mac's, reached through its Control API (2026-12-22: the row had no menu); its count opens the bot's items
+ * are that Mac's, reached through its Control API (2026-12-22: the row had no menu); its counts open the bot's items
  * list, read from that Mac and answered there.
  */
 export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
@@ -70,13 +71,13 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                 }}
                 onContextMenu={onContextMenu}
                 title={title}
-                className={`group flex items-center gap-2 py-1.5 px-2 rounded cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 min-w-0 ${
+                className={`group flex items-center gap-1.5 py-1.5 px-2 rounded cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 min-w-0 ${
                     active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
                 } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
-                <Bot size={16} className={sessionId || elsewhere ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
-                <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
-                <RemoteHostMark host={host.host} label={host.hostName} connection={connection} />
+                <Bot size={16} className={`mr-0.5 shrink-0 ${sessionId || elsewhere ? 'text-sky-300' : 'text-gray-500'}`} />
+                <span className="font-medium truncate min-w-0 flex-auto" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
+                <RemoteHostMark host={host.host} label={host.hostName} connection={connection} yields />
                 {elsewhere
                     ? <span data-sidebar-bot-elsewhere className={`w-2 h-2 rounded-full shrink-0 bg-sky-300/60 ${opening ? 'animate-pulse' : ''}`} title={opening ? 'Opening…' : `Awake on ${host.hostName}`} />
                     : <BotState sessionId={sessionId} opening={opening} />}

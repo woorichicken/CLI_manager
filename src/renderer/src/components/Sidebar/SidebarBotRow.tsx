@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
-import { Bot, Moon } from 'lucide-react'
+import { Bot, ListTodo, Moon } from 'lucide-react'
+import type { BotItemsPart } from '../../../../shared/botItems'
 import type { BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
@@ -17,12 +18,12 @@ interface SidebarBotRowProps {
     revealed: boolean
     onOpen: () => void
     needsYou: number
-    /** Its open items (planned · working · waiting · needs_you): the count shown when none waits on the person. */
+    /** Its open items, the questions among them (planned · working · waiting · needs_you). */
     openItems: number
-    /** Its items list is open: the count is drawn pressed. */
-    itemsOpen: boolean
-    /** The count's press: the bot's items list opens beside the row. */
-    onItems: (anchor: DOMRect, pressedAt: number | null) => void
+    /** Its items list is open: opened at this part, or at none (the menu's Items…). */
+    itemsOpen: BotItemsPart | boolean
+    /** A count's press: the bot's items list opens beside the row, at that part. */
+    onItems: (part: BotItemsPart, anchor: DOMRect, pressedAt: number | null) => void
     onContextMenu: (event: React.MouseEvent) => void
     /** Wake…'s one-line box under the row (from the right-click menu). */
     waking: boolean
@@ -51,55 +52,60 @@ export function BotState({ sessionId, opening }: { sessionId: string | null; ope
 }
 
 /**
- * The count on a bot's row: amber while items wait on the person, grey with only open ones, none without. A press opens
- * the bot's items list beside the row (decision 0027, 2026-12-20); the row's own press still talks to the bot.
+ * The two counts on a bot's row: amber what it asks the person, grey with a list mark what it has to do (9d5a3314: one number that was
+ * either read as questions only). Questions without a to-do still show the 0; a bot with neither has no count. A press
+ * opens the bot's items list beside the row, at that part (decision 0027); the row's own press still talks to the bot.
  */
 export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, where }: {
     rowRef: React.RefObject<HTMLDivElement | null>
     needsYou: number
     openItems: number
-    pressed: boolean
+    pressed: BotItemsPart | boolean
     /** `pressedAt`: when the pointer went down on it (Date.now), null from the keyboard. */
-    onPress: (anchor: DOMRect, pressedAt: number | null) => void
+    onPress: (part: BotItemsPart, anchor: DOMRect, pressedAt: number | null) => void
     /** «on Mini» for a bot on another Mac. */
     where?: string
 }): React.ReactElement | null {
     const pressedAt = useRef<number | null>(null)
-    if (needsYou <= 0 && openItems <= 0) return null
-    const waiting = needsYou > 0
-    const label = waiting ? `${needsYou} waiting for you${where ? ` ${where}` : ''} — show items` : `${openItems} open item${openItems === 1 ? '' : 's'}${where ? ` ${where}` : ''} — show items`
-    return (
+    const todo = Math.max(0, openItems - needsYou)
+    if (needsYou <= 0 && todo <= 0) return null
+    const at = where ? ` ${where}` : ''
+    const count = (part: BotItemsPart, n: number, label: string, look: string, icon?: React.ReactNode): React.ReactElement => (
         <button
             type="button"
-            data-sidebar-bot-needs={waiting ? needsYou : undefined}
-            data-sidebar-bot-open-items={openItems}
-            data-sidebar-bot-items-button
-            aria-expanded={pressed}
+            data-sidebar-bot-needs={part === 'needs-you' ? n : undefined}
+            data-sidebar-bot-todo={part === 'up-next' ? n : undefined}
+            data-sidebar-bot-items-button={part}
+            aria-expanded={pressed === part}
             aria-haspopup="dialog"
             onPointerDown={() => { pressedAt.current = Date.now() }}
             onClick={(event) => {
                 event.stopPropagation()
                 const row = rowRef.current ?? event.currentTarget
-                onPress(row.getBoundingClientRect(), event.detail > 0 ? pressedAt.current : null)
+                onPress(part, row.getBoundingClientRect(), event.detail > 0 ? pressedAt.current : null)
                 pressedAt.current = null
             }}
             onKeyDown={(event) => event.stopPropagation()}
             title={label}
             aria-label={label}
-            className={`shrink-0 min-w-[18px] h-[16px] px-1 rounded-full text-[10px] leading-[16px] text-center tabular-nums ${
-                waiting ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35' : 'bg-white/10 text-gray-400 hover:bg-white/20 hover:text-gray-200'
-            } ${pressed ? 'ring-1 ring-white/40' : ''}`}
+            className={`inline-flex items-center justify-center gap-[3px] min-w-[18px] h-[16px] px-[5px] rounded-full text-[10px] leading-[16px] tabular-nums ${look} ${pressed === part ? 'ring-1 ring-white/40' : ''}`}
         >
-            {waiting ? needsYou : openItems}
+            {icon}
+            {n}
         </button>
+    )
+    return (
+        <span className="shrink-0 inline-flex items-center gap-1">
+            {needsYou > 0 && count('needs-you', needsYou, `${needsYou} waiting for you${at} — show items`, 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35')}
+            {count('up-next', todo, `${todo} to do${at} — show items`, todo > 0 ? 'bg-white/10 text-gray-300 hover:bg-white/20 hover:text-gray-100' : 'bg-white/5 text-gray-500 hover:bg-white/15 hover:text-gray-300', <ListTodo size={10} aria-hidden="true" />)}
+        </span>
     )
 }
 
 /**
  * One bot in the sidebar's Bots section: a single row that is its session (2026-12-18 「봇 = 한 줄 대화」). A press shows
- * that session in Chat, opening it in the bot's home when the bot is asleep. Right-click for its menu. An amber count
- * says how many of its items wait on the person (grey: how many are open, none waiting); a press on it opens the bot's
- * items list beside the row.
+ * that session in Chat, opening it in the bot's home when the bot is asleep. Right-click for its menu. Its counts say
+ * what it asks and what it has to do; a press on one opens the bot's items list beside the row.
  */
 export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)

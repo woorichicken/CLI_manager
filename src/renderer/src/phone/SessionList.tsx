@@ -13,6 +13,7 @@ import { PhoneEndSheet } from './PhoneEndSheet'
 import { PhoneBotsGroup } from './PhoneBotsGroup'
 import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
 import type { ListLayout } from './phoneListLayout'
+import type { BotItemsPart } from '../../../shared/botItems'
 
 /**
  * The sessions on the Mac, read only, as one list in the Mac's own order: the sidebar's
@@ -116,8 +117,8 @@ export function SessionList({
     /** a bot row's session, to show in Chat */
     onOpenBotSession?: (sessionId: string) => void
 }) {
-    const [questionsBot, setQuestionsBot] = useState<string | null>(null)
-    const closeQuestions = useCallback(() => setQuestionsBot(null), [])
+    const [botItems, setBotItems] = useState<{ bot: string; part: BotItemsPart } | null>(null)
+    const closeQuestions = useCallback(() => setBotItems(null), [])
     const [renamingId, setRenamingId] = useState<string | null>(null)
     const rowAnswersOn = usePhoneChatSettings().rowAnswers
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
@@ -276,7 +277,7 @@ export function SessionList({
                 </div>
             )}
             {data?.bots && data.bots.length > 0 && !searching && onOpenBotSession && (
-                <PhoneBotsGroup bots={data.bots} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onQuestions={setQuestionsBot} />
+                <PhoneBotsGroup bots={data.bots} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onItems={(bot, part) => setBotItems({ bot, part })} />
             )}
             {found && found.length === 0 && <div className="phone-empty" data-testid="phone-list-search-empty">No session matches “{query.trim()}”.</div>}
             {!data && <div className="phone-empty">Loading sessions…</div>}
@@ -385,8 +386,8 @@ export function SessionList({
                     onClose={() => setMemoId(null)}
                 />
             )}
-            {questionsBot && (
-                <PhoneBotQuestionsSheet bot={questionsBot} canAnswer={canRename} onClose={closeQuestions} onAnswered={() => onChanged?.()} />
+            {botItems && (
+                <PhoneBotQuestionsSheet bot={botItems.bot} openedAt={botItems.part} canAnswer={canRename} onClose={closeQuestions} onAnswered={() => onChanged?.()} />
             )}
             {endSession && (
                 <PhoneEndSheet
