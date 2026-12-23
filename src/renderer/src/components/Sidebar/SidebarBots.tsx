@@ -7,7 +7,7 @@ import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../../shared/preview'
 import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
 import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
-import { botItemsOf } from '../../../../shared/botItems'
+import { botItemsOf, type BotItemsPart } from '../../../../shared/botItems'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { botItems, botOwnSession, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
@@ -33,7 +33,7 @@ const REVEAL_MS = 1600
 const TOGGLE_GUARD_MS = 100
 
 /** The items list on screen: a bot of this Mac by name, or one on another Mac by host. */
-type ItemsTarget = { key: string; anchor: DOMRect; name: string; host?: RemoteBotHost }
+type ItemsTarget = { key: string; anchor: DOMRect; name: string; host?: RemoteBotHost; /** the pressed count's part; none from the menu's Items… */ part?: BotItemsPart }
 
 function findSession(workspaces: Workspace[], sessionId: string): BotSessionEntry | null {
     for (const workspace of workspaces) {
@@ -77,8 +77,8 @@ interface SidebarBotsProps {
 
 /**
  * The sidebar's Bots section (decision 0027, 2026-12-18): under the workspaces and above the Playground, a row per bot
- * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, an amber count of what
- * waits on the person — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
+ * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, how many questions
+ * wait on the person and how much it has to do — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
  */
 export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
@@ -100,7 +100,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
     const [revealed, setRevealed] = useState<string | null>(null)
     const revealTimer = useRef<number | null>(null)
     const [itemsFor, setItemsFor] = useState<ItemsTarget | null>(null)
-    const itemsClosed = useRef<{ key: string; at: number; byPointer: boolean } | null>(null)
+    const itemsClosed = useRef<{ key: string; part?: BotItemsPart; at: number; byPointer: boolean } | null>(null)
     const lastPointerDown = useRef(0)
     // registered before the list's own outside-press listener, so a close it makes can tell it came from a press
     useEffect(() => {
@@ -158,21 +158,25 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
     const toggleItems = useCallback((target: ItemsTarget, pressedAt: number | null = null) => {
         const closed = itemsClosed.current
         itemsClosed.current = null
-        if (closed?.byPointer && pressedAt !== null && closed.key === target.key && pressedAt >= closed.at && pressedAt - closed.at < TOGGLE_GUARD_MS) return
+        if (closed?.byPointer && pressedAt !== null && closed.key === target.key && closed.part === target.part && pressedAt >= closed.at && pressedAt - closed.at < TOGGLE_GUARD_MS) return
         // beside the sidebar, not over its edge: the row's right is the section's inner padding
         const right = Math.max(target.anchor.right, sectionRef.current?.getBoundingClientRect().right ?? 0)
         const anchor = new DOMRect(target.anchor.x, target.anchor.y, right - target.anchor.x, target.anchor.height)
-        setItemsFor((current) => (current?.key === target.key ? null : { ...target, anchor }))
+        setItemsFor((current) => (current?.key === target.key && current.part === target.part ? null : { ...target, anchor }))
     }, [])
     const closeItems = useCallback(() => {
         setItemsFor((current) => {
             if (!current) return null
             const at = Date.now()
-            itemsClosed.current = { key: current.key, at, byPointer: at - lastPointerDown.current < TOGGLE_GUARD_MS }
+            itemsClosed.current = { key: current.key, part: current.part, at, byPointer: at - lastPointerDown.current < TOGGLE_GUARD_MS }
             const selector = current.host ? `[data-sidebar-remote-bot="${CSS.escape(current.key)}"]` : `[data-sidebar-bot="${CSS.escape(current.key)}"]`
             window.requestAnimationFrame(() => {
                 const at = sectionRef.current
-                ;(at?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-items-button]`) ?? at?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-row]`))?.focus()
+                // the other count was pressed: its list has the keys already
+                if (document.querySelector('[data-bot-items]')) return
+                const find = (within: string): HTMLElement | null | undefined => at?.querySelector<HTMLElement>(`${selector} ${within}`)
+                // answered, the amber count may be gone
+                ;(find(`[data-sidebar-bot-items-button="${current.part}"]`) ?? find('[data-sidebar-bot-items-button]') ?? find('[data-sidebar-bot-row]'))?.focus()
             })
             return null
         })
@@ -309,8 +313,8 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 problem={problem?.name === bot.name ? problem.text : null}
                                 needsYou={needsYouCount(items, bot.name)}
                                 openItems={openItemCount(items, bot.name)}
-                                itemsOpen={itemsFor?.key === bot.name}
-                                onItems={(anchor, pressedAt) => toggleItems({ key: bot.name, anchor, name: bot.name }, pressedAt)}
+                                itemsOpen={itemsFor?.key === bot.name && (itemsFor.part ?? true)}
+                                onItems={(part, anchor, pressedAt) => toggleItems({ key: bot.name, anchor, name: bot.name, part }, pressedAt)}
                                 onSettings={() => requestBotsPage({ name: bot.name })}
                                 onContextMenu={(event) => {
                                     event.preventDefault()
@@ -337,8 +341,8 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                                 opening={opening === key}
                                 revealed={revealed === key}
                                 onOpen={() => openRemoteBot(host, bot.name, here)}
-                                itemsOpen={itemsFor?.key === key}
-                                onItems={(anchor, pressedAt) => toggleItems({ key, anchor, name: bot.name, host }, pressedAt)}
+                                itemsOpen={itemsFor?.key === key && (itemsFor.part ?? true)}
+                                onItems={(part, anchor, pressedAt) => toggleItems({ key, anchor, name: bot.name, host, part }, pressedAt)}
                                 onSettings={() => requestBotsPage({ name: bot.name, hostId: host.hostId })}
                                 problem={problem?.name === key ? problem.text : null}
                                 fontSize={fontSize}
@@ -450,7 +454,9 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
             )}
             {itemsFor && (
                 <SidebarBotItems
+                    key={`${itemsFor.key} ${itemsFor.part ?? ''}`}
                     anchor={itemsFor.anchor}
+                    openedAt={itemsFor.part}
                     bot={itemsFor.name}
                     host={itemsFor.host ? { host: itemsFor.host.host, hostName: itemsFor.host.hostName } : undefined}
                     items={itemsFor.host ? remoteItems.list?.items ?? (remoteItems.list?.problem ? [] : null) : botItemsOf(checklists, itemsFor.name)}

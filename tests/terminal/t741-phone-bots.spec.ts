@@ -114,6 +114,7 @@ const fromPhone = (phone: Page, method: 'GET' | 'POST', route: string, body?: un
     }, { method, route, body })
 
 const botRow = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"]`
+const todo = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"] ~ [data-testid="phone-bot-todo"]`
 const needs = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"] ~ [data-testid="phone-bot-needs"]`
 
 test('T741 phone: the Bots group — rows, a tap talks (an asleep bot opened once), a question answered, a view-only device', async () => {
@@ -187,7 +188,9 @@ test('T741 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     await expect(phone.locator(botRow('sleepy')).getByTestId('phone-bot-sub')).toHaveText('Asleep — tap to talk')
     await expect(phone.locator(needs('sleepy'))).toHaveText('1')
     await expect(phone.locator(needs('awake'))).toHaveCount(0)
-    for (const selector of [botRow('awake'), botRow('sleepy'), needs('sleepy')]) {
+    await expect(phone.locator(todo('sleepy'))).toHaveText('0')
+    await expect(phone.locator(todo('awake'))).toHaveText('1')
+    for (const selector of [botRow('awake'), botRow('sleepy'), needs('sleepy'), todo('sleepy'), todo('awake')]) {
         const box = await phone.locator(selector).boundingBox()
         expect(box!.height, selector).toBeGreaterThanOrEqual(44)
         expect(box!.x + box!.width, selector).toBeLessThanOrEqual(390)
@@ -238,6 +241,22 @@ test('T741 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     await expect.poll(() => new URL(phone.url()).searchParams.get('session')).toBe(sleepySession)
     await phone.waitForTimeout(1500)
     expect(botSessions(userDataDir, 'sleepy')).toHaveLength(1)
+
+    // the to-do count: awake's one item, read only; its part folds and stays folded for the next bot's sheet (d1831b21)
+    await phone.goto(`${base}/`)
+    await expect(phone.locator(todo('awake'))).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, todo('awake'))
+    const upNext = phone.getByTestId('phone-bot-part-up-next')
+    await expect(upNext).toContainText('Up next (1)')
+    await expect(upNext.getByTestId('phone-bot-todo-row')).toContainText('#2 Pick a day')
+    await shot(phone, 'todo-light')
+    await tap(cdp, phone, '[data-testid="phone-bot-part-up-next"] button')
+    await expect(upNext.getByTestId('phone-bot-todo-row')).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-bot-questions-close"]')
+    await tap(cdp, phone, needs('sleepy'))
+    await expect(upNext).toHaveAttribute('data-folded', 'true')
+    await expect(upNext).toContainText('Up next (0)')
+    await tap(cdp, phone, '[data-testid="phone-bot-questions-close"]')
 
     // the amber count: sleepy's question, answered with a quick reply
     await phone.goto(`${base}/`)

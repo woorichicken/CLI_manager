@@ -1,10 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, ListChecks, X } from 'lucide-react'
+import { Bot, ChevronDown, ChevronRight, ListChecks, X } from 'lucide-react'
 import clsx from 'clsx'
-import { botItemSections, type BotItemView } from '../../../../shared/botItems'
+import { BOT_ITEMS_QUESTIONS_SHOWN, botItemSections, type BotItemsPart, type BotItemView } from '../../../../shared/botItems'
 import type { ItemState } from '../../../../shared/bots'
 import { MENU_Z_INDEX } from '../../constants/styles'
+import { useFoldedBotItems } from '../../hooks/useFoldedBotItems'
 import { formatAgo } from '../../utils/board'
 import { ItemAskBox } from '../Checklists/ItemAskBox'
 import { RemoteHostMark } from '../RemoteHostMark'
@@ -39,6 +40,8 @@ interface SidebarBotItemsProps {
     bot: string
     /** A bot on another Mac: its host's mark in the head, and its items are that Mac's. */
     host?: { host: string; hostName: string }
+    /** The part whose count was pressed: unfolded and in view. Absent from the menu's Items…. */
+    openedAt?: BotItemsPart
     /** Null while the first read is under way. */
     items: BotItemView[] | null
     /** Why the last read failed — the last items are kept. */
@@ -76,23 +79,40 @@ function ItemLine({ item, onOpenChecklist, now }: { item: BotItemView; onOpenChe
     )
 }
 
-function Heading({ children, count, name }: { children: React.ReactNode; count: number; name: string }): React.ReactElement {
+const PART_LABEL: Record<BotItemsPart, string> = { 'needs-you': 'Needs you', 'up-next': 'Up next', done: 'Recently done' }
+
+function Part({ name, count, folded, onToggle, children }: { name: BotItemsPart; count: number; folded: boolean; onToggle: (part: BotItemsPart) => void; children: React.ReactNode }): React.ReactElement {
+    const Chevron = folded ? ChevronRight : ChevronDown
     return (
-        <div className="mt-2 mb-0.5 px-1 text-[10.5px] font-semibold uppercase tracking-wide text-gray-500" data-bot-items-heading={name}>
-            {children} <span className="tabular-nums font-normal">({count})</span>
-        </div>
+        <section data-bot-items-section={name} data-folded={folded ? 'true' : undefined}>
+            <button
+                type="button"
+                data-bot-items-heading={name}
+                aria-expanded={!folded}
+                onClick={() => onToggle(name)}
+                className="mt-1.5 mb-0.5 w-full flex items-center gap-1 px-1 py-0.5 rounded text-left text-[10.5px] font-semibold uppercase tracking-wide text-gray-500 hover:bg-white/5 hover:text-gray-300"
+            >
+                <Chevron size={11} className="shrink-0" aria-hidden="true" />
+                <span>{PART_LABEL[name]} <span className={clsx('tabular-nums font-normal', name === 'needs-you' && 'text-amber-300')}>({count})</span></span>
+            </button>
+            {!folded && children}
+        </section>
     )
 }
 
 /**
  * A bot's work list (decision 0027, 2026-12-20): what waits on the person — each question with its quick replies and
- * a box for an answer in the person's own words — then what is up next (working, waiting, planned) and the last few done.
- * Opened from the count on the bot's row, beside the row; the row's press still talks to the bot. For a bot on another
- * Mac the items and the answers are that Mac's.
+ * a box for an answer in the person's own words — then what is up next (working, waiting, planned; its 0 is said too,
+ * 9d5a3314) and the last few done. Each part folds, for every bot and the next time (d1831b21); past three questions the
+ * rest wait behind «Show all», so what is up next stays on the list. Opened from a count on the bot's row, beside the
+ * row; the row's press still talks to the bot. For a bot on another Mac the items and the answers are that Mac's.
  */
-export function SidebarBotItems({ anchor, bot, host, items, problem, onAnswer, onOpenChecklist, onClose }: SidebarBotItemsProps): React.ReactElement {
+export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, onAnswer, onOpenChecklist, onClose }: SidebarBotItemsProps): React.ReactElement {
     const ref = useCloseOnOutside(onClose)
     const sections = useMemo(() => botItemSections(items ?? []), [items])
+    const { isFolded, toggle } = useFoldedBotItems(openedAt ?? null)
+    const [allQuestions, setAllQuestions] = useState(false)
+    const questions = allQuestions ? sections.needsYou : sections.needsYou.slice(0, BOT_ITEMS_QUESTIONS_SHOWN)
     const [now] = useState(() => Date.now())
     const width = Math.min(POPOVER_WIDTH_PX, window.innerWidth - VIEWPORT_MARGIN_PX * 2)
     const roomRight = window.innerWidth - anchor.right - ANCHOR_GAP_PX - VIEWPORT_MARGIN_PX >= width
@@ -109,9 +129,15 @@ export function SidebarBotItems({ anchor, bot, host, items, problem, onAnswer, o
     useEffect(() => {
         if (placedFocus.current || items === null) return
         placedFocus.current = true
+        if (openedAt === 'up-next') {
+            const heading = ref.current?.querySelector<HTMLElement>('[data-bot-items-heading="up-next"]')
+            heading?.focus({ preventScroll: true })
+            heading?.scrollIntoView({ block: 'nearest' })
+            return
+        }
         const target = ref.current?.querySelector<HTMLElement>('[data-testid="checklist-item-reply"], [data-testid="checklist-item-answer-input"]') ?? ref.current?.querySelector<HTMLElement>('[data-bot-items-close]')
         target?.focus()
-    }, [items, ref])
+    }, [items, openedAt, ref])
 
     return createPortal(
         <div
@@ -133,15 +159,9 @@ export function SidebarBotItems({ anchor, bot, host, items, problem, onAnswer, o
             </div>
             {problem && <p className="mt-1 px-1 text-[10.5px] text-amber-300" role="alert" data-bot-items-problem>{items && items.length > 0 ? `Last list shown — ${problem}` : problem}</p>}
             {items === null && !problem && <p className="mt-2 px-1 text-[11px] text-gray-500" data-bot-items-loading>Reading {host ? `${host.hostName}'s` : 'the'} checklists…</p>}
-            {empty && !problem && (
-                <p className="mt-2 px-1 text-[11px] text-gray-500" data-bot-items-empty>
-                    No items for {bot} yet. Give it work as a checklist item assigned to <span className="font-mono">bot:{bot}</span>.
-                </p>
-            )}
             {sections.needsYou.length > 0 && (
-                <section data-bot-items-section="needs-you">
-                    <Heading count={sections.needsYou.length} name="needs-you">Needs you</Heading>
-                    {sections.needsYou.map((item) => (
+                <Part name="needs-you" count={sections.needsYou.length} folded={isFolded('needs-you')} onToggle={toggle}>
+                    {questions.map((item) => (
                         <div key={`${item.checklistId}:${item.itemId}`} className="mb-1.5">
                             <ItemLine item={item} onOpenChecklist={onOpenChecklist} now={now} />
                             {item.ask && (
@@ -154,20 +174,28 @@ export function SidebarBotItems({ anchor, bot, host, items, problem, onAnswer, o
                             )}
                         </div>
                     ))}
-                </section>
+                    {questions.length < sections.needsYou.length && (
+                        <button type="button" data-bot-items-all-questions onClick={() => setAllQuestions(true)} className="px-1 py-0.5 rounded text-[11px] text-gray-300 hover:text-white hover:underline underline-offset-2">
+                            Show all {sections.needsYou.length} questions
+                        </button>
+                    )}
+                </Part>
             )}
-            {sections.upNext.length > 0 && (
-                <section data-bot-items-section="up-next">
-                    <Heading count={sections.upNext.length} name="up-next">Up next</Heading>
+            {items !== null && !(problem && empty) && (
+                <Part name="up-next" count={sections.upNext.length} folded={isFolded('up-next')} onToggle={toggle}>
+                    {sections.upNext.length === 0 && (
+                        <p className="px-1 text-[11px] text-gray-500" data-bot-items-empty>
+                            Nothing to do yet. Give {bot} work as a checklist item assigned to <span className="font-mono">bot:{bot}</span>.
+                        </p>
+                    )}
                     {sections.upNext.map((item) => <ItemLine key={`${item.checklistId}:${item.itemId}`} item={item} onOpenChecklist={onOpenChecklist} now={now} />)}
-                </section>
+                </Part>
             )}
             {sections.done.length > 0 && (
-                <section data-bot-items-section="done">
-                    <Heading count={sections.done.length + sections.doneMore} name="done">Recently done</Heading>
+                <Part name="done" count={sections.done.length + sections.doneMore} folded={isFolded('done')} onToggle={toggle}>
                     {sections.done.map((item) => <ItemLine key={`${item.checklistId}:${item.itemId}`} item={item} onOpenChecklist={onOpenChecklist} now={now} />)}
                     {sections.doneMore > 0 && <p className="px-1 text-[10.5px] text-gray-500" data-bot-items-done-more={sections.doneMore}>and {sections.doneMore} more</p>}
-                </section>
+                </Part>
             )}
             {onOpenChecklist && items && items.length > 0 && (
                 <p className="mt-2 px-1 flex items-center gap-1 text-[10.5px] text-gray-500">
