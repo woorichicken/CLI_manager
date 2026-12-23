@@ -1290,7 +1290,7 @@ export class ControlApiService {
         }
         const refuse = ({ status, code, message, details }: ControlApiError): void => {
             result.promptRefused = { status, code, message, ...(typeof details?.written === 'boolean' ? { written: details.written } : {}) }
-            addNote(`The prompt was not sent — ${code}: ${message}`)
+            addNote(`The prompt ${details?.written ? 'may already be in the session' : 'was not sent'} — ${code}: ${message}`)
         }
 
         const given = hasPrompt ? await this.firstPromptGiven(session.id, terminalStarted) : null
@@ -1337,7 +1337,7 @@ export class ControlApiService {
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || ['disconnected', 'not_started', AGENT_STARTING_CODE].includes(error.code))) throw error
+                    if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
