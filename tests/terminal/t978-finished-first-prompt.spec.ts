@@ -46,7 +46,7 @@ test('T978 work given with the start command, under snow; the worker told of it 
     result = await launchAppWithWorkspaces(
         [{ id: 'w978', name: 'T978', path: project, sessions: [{ id: 'lead', name: 'Release lead', initialCommand: 'claude --model haiku' }] }],
         {
-            settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: undefined },
+            settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: true },
             env: {
                 ZDOTDIR: home, CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim'),
                 CLIMANAGER_TEST_FINISHED_TICK_MS: '400', CLIMANAGER_TEST_FINISHED_QUIET_MS: '2500'
