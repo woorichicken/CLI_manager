@@ -139,6 +139,7 @@ export interface InputBox {
      * and its `❯` row off (ovis claudeInputBox "clipped", MIT). Nothing is read; it is not empty.
      */
     clipped?: boolean
+    hiddenAbove?: boolean // Claude shows the bottom of the draft under an “↑ N more” rule.
     /** Rows of the box that hold typed text: Ctrl+K and Ctrl+U clear one. */
     typedRows?: number
 }
@@ -685,6 +686,7 @@ export class TerminalMirror {
         const tip = typedRows.length === 1 && NO_COLOR_TIP.test(typedText) && viewportColorless(mirror.term)
         return {
             typed: tip ? '' : typedText,
+            hiddenAbove: /^─+\s+↑ \d+ more\s+─+$/.test(buffer.getLine(buffer.viewportY + top)?.translateToString(true).trim() ?? ''),
             typedRows: tip ? 0 : typedRows.length,
             suggestion: suggestion.map((text) => text.replace(CURSOR_MARK, grey ? cursor : '')).filter(Boolean).join(' ')
         }

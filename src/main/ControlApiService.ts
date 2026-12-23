@@ -1305,10 +1305,7 @@ export class ControlApiService {
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
-                    addNote(
-                        'The prompt was typed but is still in the input box after pressing Enter three times. ' +
-                        'Read the screen and press enter with send_input keys.'
-                    )
+                    addNote('The prompt was typed, but submission could not be confirmed. Read the screen before pressing Enter again.')
                 }
             }
             result.session = this.getSession(session.id)
@@ -1685,6 +1682,7 @@ export class ControlApiService {
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
+        let sawTail = false
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             const box = await input()
             // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
@@ -1699,7 +1697,9 @@ export class ControlApiService {
                 }
                 return 'unread'
             }
-            return holds(box) ? 'in' : 'gone'
+            const tail = !!box.hiddenAbove && !!box.typed && text.replace(/\s/g, '').endsWith(box.typed.replace(/\s/g, ''))
+            sawTail ||= tail
+            return tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
             if ((await readBox()) !== 'gone') return false
@@ -1714,7 +1714,7 @@ export class ControlApiService {
             }
             if (attempt === SUBMIT_RETRIES) break
             // read again: the screen may have gone unread or asked since the last look
-            if ((await readBox()) !== 'in') continue
+            if (sawTail || (await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             if ((await pressEnter()) === false) return false
         }
