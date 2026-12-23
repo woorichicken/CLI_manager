@@ -46,8 +46,9 @@ const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
 /**
  * A «new» run's session sits out of the session lists while it works (TerminalSession.hidden). Once it has
  * been idle this long — no output, nothing running, no question on the screen — it is closed and its
- * conversation kept on the run, so «Open session» resumes it. Ten minutes leaves room for a person who
- * glances at the Loop tab's Chat after the run, without keeping finished agents around for hours.
+ * conversation kept on the run, so «Open session» resumes it; one that cannot be closed (see `close`) is
+ * shown instead. Ten minutes leaves room for a person who glances at the Loop tab's Chat after the run,
+ * without keeping finished agents around for hours.
  */
 export const CRON_IDLE_CLOSE_MS = 10 * 60_000
 
@@ -68,7 +69,8 @@ export interface CronBackgroundDeps {
     reveal(sessionId: string): void
     /**
      * Closes the session and returns its conversation — only when one can be resumed (a Claude or Codex
-     * conversation id). Otherwise null, and nothing is closed: closing would lose the scrollback for good.
+     * conversation id) and its input box holds no unsent draft. Otherwise null, and nothing is closed:
+     * closing would lose the scrollback, or the draft, for good.
      */
     close(sessionId: string): CronRunConversation | null
     /** Opens a new session that resumes the conversation, shown in the main window. Its id. */
@@ -581,7 +583,7 @@ export class CronService {
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
             const conversation = background.close(sessionId)
             if (conversation) this.deps.store.updateRun(entry.run.id, { closedAt: now, conversation })
-            // nothing to resume it from (no conversation id yet, another program): show it rather than lose it
+            // nothing to resume it from (no conversation id yet, another program), or an unsent draft: show it rather than lose it
             else background.reveal(sessionId)
         }
     }

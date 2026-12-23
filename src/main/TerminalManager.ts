@@ -1453,16 +1453,16 @@ export class TerminalManager {
     /**
      * Non-blocking variant of the running-process check, for callers that poll
      * (the Control API waits for a started command this way). pgrep exits 1
-     * when there is no child, which is an answer, not an error.
+     * when there is no child. Only that answer lets a guarded close discard an apparent draft.
      */
-    hasChildProcess(id: string): Promise<boolean> {
+    hasChildProcess(id: string, protectOnError = false): Promise<boolean> {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return Promise.resolve(false)
         // On another Mac: counted as running, as a tmux remote session's ssh is (its screen tells the rest).
         if (this.remotePtys.has(id)) return Promise.resolve(true)
         return new Promise((resolve) => {
             execFile('pgrep', ['-P', String(ptyProcess.pid)], (error, stdout) => {
-                resolve(!error && stdout.trim().length > 0)
+                resolve(protectOnError ? error?.code !== 1 : !error && stdout.trim().length > 0)
             })
         })
     }
