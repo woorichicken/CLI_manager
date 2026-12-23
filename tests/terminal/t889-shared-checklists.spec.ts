@@ -99,3 +99,37 @@ test('T889 the Mini\'s checklist, worked on from the MacBook', async () => {
         expect((await macCall('GET', `/v1/checklists/${own.id}`)).json.checklist.items).toHaveLength(1)
     })
 })
+
+test('T889 one edit of the deadline saved twice; two Macs with a checklist of one id', async () => {
+    test.setTimeout(240_000)
+    const twin = (title: string): unknown => ({ id: 'twin-list', title, items: [{ id: `${title}-1`.replace(/\W/g, '-'), text: 'one', createdAt: 1 }], createdAt: 1, updatedAt: 1, client: 'app' })
+    await withTwoMacs(undefined, async ({ mac, miniCall, macCall }) => {
+        const { page } = mac
+        const chip = page.getByTestId('checklist-chip')
+        const panel = page.getByTestId('checklist-panel')
+        await expect(chip).toBeVisible({ timeout: 40_000 })
+        await chip.click()
+        await expect(panel.getByTestId('checklist-position')).toHaveText('1 / 2', { timeout: 40_000 })
+        await expect(panel.getByTestId('checklist-title')).toHaveText('Twin here')
+
+        // asked to delete the one here, then the other is in view: the question was not about that one
+        await panel.getByTestId('checklist-delete').click()
+        await expect(panel.getByTestId('checklist-delete')).toHaveAttribute('data-state', 'confirm')
+        await panel.getByTestId('checklist-next').click()
+        await expect(panel.getByTestId('checklist-title')).toHaveText('Twin there')
+        await expect(panel.getByTestId('checklist-delete')).toHaveAttribute('data-state', 'idle', { timeout: 1_000 })
+
+        const due = async (): Promise<string | undefined> => (await miniCall('GET', '/v1/checklists/twin-list')).json.checklist.due
+        await expect(panel.getByTestId('checklist-set-due')).toBeEnabled({ timeout: 30_000 })
+        await panel.getByTestId('checklist-set-due').click()
+        const field = panel.getByTestId('checklist-due-input')
+        await field.fill('2026-12-30')
+        await expect.poll(due, { timeout: 20_000 }).toBe('2026-12-30')
+        await field.fill('2026-12-31')
+        await page.waitForTimeout(700)
+        await field.press('Enter')
+        await expect.poll(due, { timeout: 20_000 }).toBe('2026-12-31')
+        await expect(panel.getByTestId('checklist-owner-problem')).toHaveCount(0)
+        expect((await macCall('GET', '/v1/checklists/twin-list')).json.checklist.due ?? null, 'the one here keeps its own').toBeNull()
+    }, { mini: { checklists: [twin('Twin there')] }, mac: { checklists: [twin('Twin here')] } })
+})

@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
+import { ControlApiService } from '../../src/main/ControlApiService'
+import type { LoopTypeResult } from '../../src/main/CronService'
 import { LoopLauncher, type LoopLauncherDeps } from '../../src/main/LoopLauncher'
 import { LoopManager } from '../../src/main/LoopManager'
 import { OwnerCalls } from '../../src/main/OwnerCalls'
@@ -202,4 +204,17 @@ test('T890 asked of the Mac it runs on: made, started, restarted, removed; a loo
         await mini.stop()
         fs.rmSync(box.root, { recursive: true, force: true })
     }
+})
+
+test('T898 a first prompt nobody saw go in is not called unsent: it may be in, and sent again it would run twice', async () => {
+    const say = async (typed: LoopTypeResult): Promise<string | null> => ControlApiService.prototype.typeFirstLoopPrompt.call({
+        controlGeneration: () => 1, waitForStartup: async () => true, typeIntoLoop: async () => typed,
+        deps: { mirror: { showsAwaitingInput: () => false }, terminals: { foregroundProgram: async () => 'claude' } }
+    } as unknown as ControlApiService, 'term', 'go')
+    expect(await say('submitted')).toBeNull()
+    for (const maybe of ['lost', 'released'] as const) {
+        expect(await say(maybe), maybe).toMatch(/check the (loop|terminal) before sending/)
+        expect(await say(maybe), maybe).not.toMatch(/not sent/)
+    }
+    expect(await say('ended')).toMatch(/was not typed/)
 })

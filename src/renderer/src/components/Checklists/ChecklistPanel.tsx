@@ -47,7 +47,10 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const other = picked?.other
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
     const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
-    const dueSeenRef = useRef<string | undefined>(undefined)
+    // one edit of the deadline can save more than once: each starts from what the one before it left
+    const dueEditRef = useRef<{ seen: string | undefined; saved: Promise<void> }>({ seen: undefined, saved: Promise.resolve() })
+    // two Macs set up from one copy can hold checklists of the same id
+    const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
@@ -92,7 +95,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     useEffect(() => {
         setConfirmDelete(false)
         setEditingTitle(false)
-    }, [current?.id])
+    }, [shownKey])
 
     useEffect(() => {
         if (!confirmDelete) return
@@ -141,6 +144,15 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         setEditingTitle(false)
         const title = titleDraft.replace(/\s+/g, ' ').trim()
         if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
+    }
+
+    const saveDue = (due: string | null): void => {
+        const edit = dueEditRef.current
+        const save = async (): Promise<void> => {
+            const answer = await ops.update({ due }, edit.seen)
+            if (answer.ok && answer.headRev) edit.seen = answer.headRev
+        }
+        edit.saved = edit.saved.then(save, save)
     }
 
     const copyForAgent = async (): Promise<void> => {
@@ -249,14 +261,15 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             ))}
                         </select>}
                         {readOnly ? current.due && <span>{current.due}</span> : <DueEditor
+                            key={shownKey}
                             due={current.due}
                             todayKey={todayKey}
                             complete={complete}
                             disabled={!titleWhole}
                             onStart={() => {
-                                dueSeenRef.current = ops.headSeen()
+                                dueEditRef.current = { seen: ops.headSeen(), saved: Promise.resolve() }
                             }}
-                            onSave={(due) => void ops.update({ due }, dueSeenRef.current)}
+                            onSave={saveDue}
                         />}
                         {maker && current.createdBy && (showSession ? (
                             <button
@@ -280,7 +293,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
                         {current.items.map((item) => (
-                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
+                            <ChecklistItemRow key={`${shownKey}/${item.id}`} here={!other} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
                     {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">

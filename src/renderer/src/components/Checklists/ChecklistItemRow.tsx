@@ -6,6 +6,7 @@ import type { ChecklistOps } from '../../utils/checklistOps'
 import { ItemWorkChips } from './ItemWorkChips'
 import { ItemAskBox } from './ItemAskBox'
 import { ItemAssignForm } from './ItemAssignForm'
+import { AnswerDelivery } from './AnswerDelivery'
 
 interface ChecklistItemRowProps {
     checklistId: string
@@ -17,6 +18,8 @@ interface ChecklistItemRowProps {
     busy?: boolean
     /** Its words are all here, as they are kept. */
     whole?: boolean
+    /** It is on this Mac's own checklist: an answer that was not delivered is sent again from here. */
+    here: boolean
     /** The sessions it can be given to, when not every open one (another Mac's own). */
     assignable?: Map<string, string>
     assigneeName?: string | null
@@ -30,7 +33,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, busy = false, whole = true, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -155,6 +158,7 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, bus
                         Answered: {item.answer.text}
                     </p>
                 )}
+                {here && <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />}
                 {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
                 {state === 'needs_you' && item.ask && !readOnly && (
                     <ItemAskBox reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />

@@ -57,7 +57,7 @@ declare global {
             createOwnerLoop: (macId: string, loop: import('../shared/sharedLoops').NewLoop) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
             /** A checklist of another Mac, whole: a copy's texts are cut. */
             getOwnerChecklist: (macId: string, id: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedChecklists').WholeChecklist>>
-            editOwnerChecklist: (macId: string, id: string, edit: import('../shared/sharedChecklists').ChecklistEdit, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
+            editOwnerChecklist: (macId: string, id: string, edit: import('../shared/sharedChecklists').ChecklistEdit, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedChecklists').ChecklistSaved | null>>
             getOwnerCron: (macId: string, cronId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
             actOnOwnerCron: (macId: string, cronId: string, action: import('../shared/sharedCrons').OwnerCronAction, rev: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
             /** `cronId` null: a new job on that Mac. */
@@ -381,7 +381,7 @@ declare global {
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
             setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
-            answerChecklistItem: (id: string, itemId: string, text: string, askId?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean) => Promise<{ ok: true } | { ok: false; message: string }>
             listBots: () => Promise<{ root: string; bots: BotView[] }>
             createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
             wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>

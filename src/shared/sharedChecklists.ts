@@ -15,6 +15,11 @@ export interface WholeChecklist {
     revs: ChecklistRevs
 }
 
+/** What its title and deadline are now, after a change of them: the next change of the same edit starts from there. */
+export interface ChecklistSaved {
+    headRev: string
+}
+
 /** A change of another Mac's checklist, as the panel asks for it (decision 0034 slice 4). */
 export type ChecklistEdit =
     | { kind: 'update'; title?: string; due?: string | null }

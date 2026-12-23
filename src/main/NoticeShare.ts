@@ -1,7 +1,7 @@
 import type { Notice, NoticeSessionView } from '../shared/types'
 import type { HostSessionsHost } from './HostSessions'
 import { remoteAnswerError } from './RemoteControlApi'
-import { noticeActive, noticeMacWanted, reachedSessions, type NoticeFromMac, type NoticeMac, type NoticeOrigin, type NoticeStore } from './NoticeStore'
+import { noticeActive, noticeMacWanted, REACHED_MAX, reachedSessions, type NoticeFromMac, type NoticeMac, type NoticeOrigin, type NoticeStore } from './NoticeStore'
 
 export const NOTICE_SHARE_TICK_MS = 10_000
 /** An app that has no route for notices is asked again after this: it may have been updated. */
@@ -49,7 +49,7 @@ interface CopyThere {
 function forMac(notice: Notice): NoticeFromMac {
     return {
         id: notice.id, text: notice.text, target: notice.target, until: notice.until, createdAt: notice.createdAt, updatedAt: notice.updatedAt, reached: reachedSessions(notice),
-        ...(notice.releasedAt !== undefined ? { releasedAt: notice.releasedAt, releaseTo: notice.releaseTo ?? [] } : {}),
+        ...(notice.releasedAt !== undefined ? { releasedAt: notice.releasedAt, releaseTo: (notice.releaseTo ?? []).slice(-REACHED_MAX) } : {}),
         ...(notice.releaseText ? { releaseText: notice.releaseText } : {})
     }
 }
