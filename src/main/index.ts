@@ -64,6 +64,7 @@ import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
 import { StarStore } from './StarStore'
+import { ClosedMemos } from './ClosedMemos'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
@@ -996,6 +997,9 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
+const workspaceNameOf = (sessionId: string): string =>
+    (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
+const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -1082,7 +1086,9 @@ const controlApiService: ControlApiService = new ControlApiService({
         await ensureShellAliases()
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
+    closedMemos,
     onSessionForgotten: (sessionId) => {
+        closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         approvalAlerts.forget(sessionId)
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
         botService.noteSession(sessionById(sessionId))
@@ -2066,6 +2072,7 @@ function ensureHomeWorkspace(): Workspace | null {
         if (!showHomeWorkspace) {
             // Remove existing home workspace if disabled
             if (existingHome) {
+                for (const session of existingHome.sessions ?? []) closedMemos.keep(session, existingHome.name)
                 const filtered = workspaces.filter(w => !w.isHome)
                 store.set('workspaces', filtered)
                 console.log('[Home Workspace] Removed (disabled in settings)')
@@ -3479,10 +3486,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
-        if (!workspace) return false
-
-        const session = workspace.sessions.find(s => s.id === sessionId)
-        if (!session) return false
+        const session = workspace?.sessions.find(s => s.id === sessionId)
+        if (!workspace || !session) return closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
 
         session.memo = memo
         if (Array.isArray(morePages)) {
@@ -5489,6 +5494,8 @@ app.whenReady().then(async () => {
     refreshChatThreadSubscriptions = (): void => {
         try { refreshThreads() } catch (error) { console.warn('[chat-threads] Refresh failed:', error) }
     }
+    ipcMain.handle('closed-memos-list', () => closedMemos.list())
+    ipcMain.handle('closed-memos-remove', (_e, sessionId: unknown) => typeof sessionId === 'string' && closedMemos.remove(sessionId))
     ipcMain.handle('stars-list', () => starredMessages.list())
     ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))

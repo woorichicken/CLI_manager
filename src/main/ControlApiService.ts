@@ -643,6 +643,8 @@ export interface ControlApiDeps {
     noticeSessions?: () => NoticeSessionInfo[]
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
+    /** The memo kept from when a session of this id was closed: it opens with it. */
+    closedMemos?: { pagesOf(sessionId: string): string[] | null; remove(sessionId: string): boolean }
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
@@ -1239,6 +1241,11 @@ export class ControlApiService {
             ...(input.bot && input.botPreamble ? { botPreamble: true } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
+        const keptMemo = input.fixedId ? this.deps.closedMemos?.pagesOf(input.fixedId) : null
+        if (keptMemo) {
+            session.memo = keptMemo[0]
+            if (keptMemo.length > 1) session.memoPages = keptMemo.slice(1)
+        }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
         const generation = this.controlGeneration(session.id)
@@ -1256,6 +1263,7 @@ export class ControlApiService {
         }
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
+        if (keptMemo) this.deps.closedMemos?.remove(session.id)
 
         this.emit({
             type: 'opened',
@@ -1286,7 +1294,7 @@ export class ControlApiService {
         }
         const refuse = ({ status, code, message, details }: ControlApiError): void => {
             result.promptRefused = { status, code, message, ...(typeof details?.written === 'boolean' ? { written: details.written } : {}) }
-            addNote(`The prompt was not sent — ${code}: ${message}`)
+            addNote(`The prompt ${details?.written ? 'may already be in the session' : 'was not sent'} — ${code}: ${message}`)
         }
 
         const given = hasPrompt ? await this.firstPromptGiven(session.id, terminalStarted) : null
@@ -1334,7 +1342,7 @@ export class ControlApiService {
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || ['disconnected', 'not_started', 'no_foreground', 'awaiting_input', AGENT_STARTING_CODE].includes(error.code))) throw error
+                    if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
