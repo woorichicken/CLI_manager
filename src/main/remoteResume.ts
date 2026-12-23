@@ -128,8 +128,8 @@ export function startsAgent(remote: RemoteTarget, resolveAlias?: AliasResolver):
 }
 
 /** The new shell still waits for its agent: what is meant for the agent would be run as a command. */
-export function awaitsAgent(shell: RemoteStart['shell'], mark: string | null): boolean {
-    return shell !== undefined && shell.agent && mark !== null && shell.mark === mark && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS
+export function awaitsAgent(shell: RemoteStart['shell'], mark: () => string | null): boolean {
+    return shell !== undefined && shell.agent && shell.mark !== null && Date.now() - shell.since < REMOTE_RESUME_GRACE_MS && shell.mark === mark()
 }
 
 /** Types the command into its new shell, once, and watches for a command that ended: the shell alone in front again. `type`: false when the terminal did not take it. */
@@ -146,7 +146,7 @@ export async function typeRemoteStart(start: RemoteStart, look: boolean, watch: 
     shell.typed = command
     const taken = type(command)
     if (shell.mark !== null) shell.mark = taken ? watch.mark() : null
-    while (awaitsAgent(shell, watch.mark())) {
+    while (awaitsAgent(shell, () => watch.mark())) {
         if (await shellTakesCommand(watch, shell.mark)) shell.mark = null
     }
 }
