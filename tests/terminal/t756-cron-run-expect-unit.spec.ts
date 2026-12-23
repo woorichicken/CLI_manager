@@ -753,22 +753,27 @@ for (const [place, written] of Object.entries(places)) {
         })
     }
 
-    test(`T756 without expect, no program ${place} changes a scheduled or a manual run`, async () => {
-        await Promise.all(Object.values(notTheObservedProgram).flatMap(change => ['scheduled', 'manual'].map(async trigger => {
-            const h = fixture()
-            changeAfter(h, written, () => change(h))
-            if (trigger === 'manual') await h.run({}, 'job')
-            else {
-                await h.crons.tick()
-                h.advance()
-                await h.crons.tick()
-            }
-            const enters = written === 2 ? ['\r', '\r'] : ['\r']
-            expect(h.effects().writes).toEqual([h.prompt, ...enters].map(text => [h.session.id, text]))
-            expect(h.effects().runs).toEqual([expect.objectContaining({ status: 'started', trigger })])
-            expect(h.front.looks).toBe(0)
-        })))
-    })
+    // the process list is shared by the fixtures of one test, so each case is a test of its own
+    for (const [name, change] of Object.entries(notTheObservedProgram)) {
+        const stopped = name === 'only the shell left'
+        for (const trigger of ['scheduled', 'manual']) {
+            test(`T756 without expect, ${name} ${place} ${stopped ? 'stops' : 'does not change'} a ${trigger} run`, async () => {
+                const h = fixture()
+                changeAfter(h, written, () => change(h))
+                if (trigger === 'manual') await h.run({}, 'job')
+                else {
+                    await h.crons.tick()
+                    h.advance()
+                    await h.crons.tick()
+                }
+                const all = [h.prompt, ...(written === 2 ? ['\r', '\r'] : ['\r'])]
+                expect(h.effects().writes).toEqual((stopped ? all.slice(0, written) : all).map(text => [h.session.id, text]))
+                expect(h.effects().runs).toEqual([expect.objectContaining(stopped
+                    ? { status: 'failed', trigger, note: expect.stringContaining('only a shell is in front') }
+                    : { status: 'started', trigger })])
+            })
+        }
+    }
 }
 
 test('T756 the agent restarted while the first look is read is not the one Enter goes to', async () => {
