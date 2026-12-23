@@ -1,8 +1,8 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { Pencil, Trash2 } from 'lucide-react'
+import { Check, Copy, Pencil, Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
-import { formatNoticeTime, noticeMacLabel, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
+import { formatNoticeTime, noticeForAgent, noticeMacLabel, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
 
 const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     read: 'text-emerald-300',
@@ -13,6 +13,8 @@ const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
 }
 
 const placeOf = (row: NoticeSessionView): string => (row.mac ? `${row.mac} · ${row.workspaceName}` : row.workspaceName)
+
+const COPIED_MS = 1500
 
 interface NoticeCardProps {
     notice: NoticeView
@@ -32,6 +34,11 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [editing, setEditing] = useState(false)
+    const [copied, setCopied] = useState<'yes' | 'failed' | null>(null)
+    const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(() => () => {
+        if (copiedTimer.current) clearTimeout(copiedTimer.current)
+    }, [])
     const active = notice.status === 'active'
     const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read' || s.state === 'left').length
     const readCount = notice.sessions.filter((s) => s.state === 'read').length
@@ -54,6 +61,12 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
     const remove = async (): Promise<void> => {
         if (!confirmDelete) return setConfirmDelete(true)
         setError(await onRemove())
+    }
+
+    const copyForAgent = async (): Promise<void> => {
+        setCopied(await navigator.clipboard.writeText(noticeForAgent(notice)).then(() => 'yes' as const, () => 'failed' as const))
+        if (copiedTimer.current) clearTimeout(copiedTimer.current)
+        copiedTimer.current = setTimeout(() => setCopied(null), COPIED_MS)
     }
 
     if (editing) return <div data-notice-editing={notice.id}>{editForm(() => setEditing(false))}</div>
@@ -83,6 +96,16 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
                     )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                    <button
+                        type="button"
+                        data-notice-copy
+                        onClick={() => void copyForAgent()}
+                        title="Its words, who it is for, until when and its id, to paste to an agent"
+                        className="h-7 px-2 rounded text-xs flex items-center gap-1 text-gray-400 hover:bg-white/10 hover:text-gray-200"
+                    >
+                        {copied === 'yes' ? <Check size={12} /> : <Copy size={12} />}
+                        {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy for agent'}
+                    </button>
                     {active && (
                         <button
                             type="button"
