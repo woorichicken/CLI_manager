@@ -1,6 +1,6 @@
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
-import type { ChecklistEdit, WholeChecklist } from '../shared/sharedChecklists'
+import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
 import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -121,7 +121,7 @@ const api = {
     actOnOwnerLoop: (macId: string, loopId: string, action: OwnerLoopAction, rev?: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-loop-act', macId, loopId, action, rev),
     createOwnerLoop: (macId: string, loop: NewLoop): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-loop-create', macId, loop),
     getOwnerChecklist: (macId: string, id: string): Promise<OwnerAnswer<WholeChecklist>> => ipcRenderer.invoke('shared-checklist-whole', macId, id),
-    editOwnerChecklist: (macId: string, id: string, edit: ChecklistEdit, rev?: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-checklist-edit', macId, id, edit, rev),
+    editOwnerChecklist: (macId: string, id: string, edit: ChecklistEdit, rev?: string): Promise<OwnerAnswer<ChecklistSaved | null>> => ipcRenderer.invoke('shared-checklist-edit', macId, id, edit, rev),
     getOwnerCron: (macId: string, cronId: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-detail', macId, cronId),
     actOnOwnerCron: (macId: string, cronId: string, action: OwnerCronAction, rev: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-cron-act', macId, cronId, action, rev),
     saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-save', macId, cronId, input, rev),
@@ -599,8 +599,8 @@ const api = {
     removeChecklistItem: (id: string, itemId: string): Promise<boolean> => ipcRenderer.invoke('remove-checklist-item', id, itemId),
     setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
-    answerChecklistItem: (id: string, itemId: string, text: string, askId?: string): Promise<{ ok: true } | { ok: false; message: string }> =>
-        ipcRenderer.invoke('answer-checklist-item', id, itemId, text, askId),
+    answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('answer-checklist-item', id, itemId, text, askId, anyway),
     listBots: (): Promise<{ root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> }> => ipcRenderer.invoke('list-bots'),
     createBot: (name: string, soul?: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('create-bot', name, soul),
     wakeBot: (name: string, prompt: string): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> =>

@@ -749,9 +749,10 @@ export class ControlApiServer {
             }),
             ...[
                 route('GET', '/v1/checklists/:checklist', ({ params }) => service.checklistWithRevs(params.checklist)),
-                route('POST', '/v1/checklists/:checklist', onRev(({ checklist }) => service.checklistHeadRev(checklist), ({ params, body }) => ({
-                    checklist: service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
-                }))),
+                route('POST', '/v1/checklists/:checklist', onRev(({ checklist }) => service.checklistHeadRev(checklist), ({ params, body }) => {
+                    const checklist = service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
+                    return { checklist, headRev: service.checklistHeadRev(checklist.id) }
+                })),
                 route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
                     service.removeChecklist(params.checklist)
                     return { ok: true }
