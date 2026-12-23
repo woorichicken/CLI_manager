@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react'
-import { Bot, Moon } from 'lucide-react'
+import { Bot, Moon, Settings2 } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
@@ -23,6 +23,8 @@ interface SidebarBotRowProps {
     itemsOpen: boolean
     /** The count's press: the bot's items list opens beside the row. */
     onItems: (anchor: DOMRect, pressedAt: number | null) => void
+    /** The bot's own screen (the menu's «Bot settings…»). */
+    onSettings: () => void
     onContextMenu: (event: React.MouseEvent) => void
     /** Wake…'s one-line box under the row (from the right-click menu). */
     waking: boolean
@@ -48,6 +50,26 @@ export function BotState({ sessionId, opening }: { sessionId: string | null; ope
     const status = screen.status
     if (!screen.enabled || !status || status.state === 'idle') return null
     return <span data-session-status={status.state} className={`w-2 h-2 rounded-full shrink-0 ${SCREEN_STATUS_COLORS[status.state]}`} title={screenStatusTitle(status)} />
+}
+
+/** A bot row's way to the bot's own screen: drawn while the row is pointed at or holds the keyboard, taking no room else. */
+export function BotSettingsButton({ onPress }: { onPress: () => void }): React.ReactElement {
+    return (
+        <button
+            type="button"
+            data-sidebar-bot-settings
+            title="Bot settings"
+            aria-label="Bot settings"
+            onClick={(event) => {
+                event.stopPropagation()
+                onPress()
+            }}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="shrink-0 w-0 overflow-hidden opacity-0 group-hover:w-[18px] group-hover:opacity-100 group-focus-within:w-[18px] group-focus-within:opacity-100 -ml-2 group-hover:ml-0 group-focus-within:ml-0 h-[18px] flex items-center justify-center rounded text-gray-400 hover:text-gray-100 hover:bg-white/10"
+        >
+            <Settings2 size={12} aria-hidden="true" />
+        </button>
+    )
 }
 
 /**
@@ -101,7 +123,7 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
  * says how many of its items wait on the person (grey: how many are open, none waiting); a press on it opens the bot's
  * items list beside the row.
  */
-export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
+export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [message, setMessage] = useState<string | null>(null)
 
@@ -142,6 +164,7 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                 <Bot size={16} className={sessionId ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
                 <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
                 <BotState sessionId={sessionId} opening={opening} />
+                <BotSettingsButton onPress={onSettings} />
                 <BotItemsCount
                     rowRef={rowRef}
                     needsYou={needsYou}

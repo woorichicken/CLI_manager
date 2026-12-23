@@ -1536,6 +1536,12 @@ export interface NoticeSessionView {
     release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
 }
 
+/** The terminal daemon now running: `version` is the app that started it, null when that app was too old to note it. */
+export interface PtyDaemonRunning {
+    version: string | null
+    startedAtMs: number
+}
+
 /** A notice as the Notices tab and the Control API read it: its status and every target session's state. */
 export interface NoticeView {
     id: string

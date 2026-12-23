@@ -555,7 +555,8 @@ terminalManager.setHistoryProvider({
 
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
-    entry: path.join(__dirname, 'ptyDaemon.js')
+    entry: path.join(__dirname, 'ptyDaemon.js'),
+    appVersion: app.getVersion()
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
@@ -5748,6 +5749,7 @@ app.whenReady().then(async () => {
         userDataDir: app.getPath('userData'),
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
+        isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
@@ -6081,6 +6083,7 @@ ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
 })
 
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('pty-daemon-running', () => ptyDaemon.running())
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {
     await terminalManager.endDaemonTerminals()

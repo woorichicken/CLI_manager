@@ -10,7 +10,7 @@ import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, Status
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
-import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
+import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
@@ -153,6 +153,7 @@ const api = {
         ipcRenderer.on(SETTINGS_CHANGED_CHANNEL, handler)
         return () => ipcRenderer.removeListener(SETTINGS_CHANGED_CHANNEL, handler)
     },
+    ptyDaemonRunning: (): Promise<PtyDaemonRunning | null> => ipcRenderer.invoke('pty-daemon-running'),
     ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
     onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void): (() => void) => {
         const channel = `terminal-host-waiting-${id}`

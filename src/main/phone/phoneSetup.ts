@@ -14,7 +14,7 @@ import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
-import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
+import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalSession, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
@@ -83,6 +83,8 @@ export interface PhoneSetupDeps {
     staticDir: string
     /** recently viewed session ids, newest first (RecentSessions) — the All sessions order */
     recentSessions(): string[]
+    /** A session another Mac runs here that is one of its bots, by the last list read. */
+    isRemoteBot?(session: TerminalSession): boolean
     /** the Related sessions pairs (SessionRelations) — the phone's Tree is the sidebar's (7c4165af) */
     sessionRelations?(): SessionRelation[]
     /**
@@ -337,7 +339,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     // the Chat box's `@` menu (phoneMentions.ts): the Mac's «Sessions» group from the stored values, and file names
     // under the session's folder — the folder ConversationService gives the session (its cwd, else its workspace's)
     const sessionMentions = (id: string, query: string) =>
-        phoneSessionMentions({ workspaces: workspaces(), relations: deps.sessionRelations?.() ?? [], recentSessions: deps.recentSessions(), sessionId: id, query })
+        phoneSessionMentions({ workspaces: workspaces(), relations: deps.sessionRelations?.() ?? [], recentSessions: deps.recentSessions(), sessionId: id, query, isRemoteBot: deps.isRemoteBot })
     const sessionFileNames = async (id: string, query: string): Promise<string[]> => {
         for (const workspace of workspaces()) {
             const session = workspace.sessions?.find((s) => s.id === id)

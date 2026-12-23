@@ -47,6 +47,7 @@ declare global {
             onBotWebhooksChanged: (callback: () => void) => () => void
             saveSettings: (settings: UserSettings) => Promise<boolean>
             onSettingsChanged: (callback: (event: import('../../shared/types').SettingsChangedEvent) => void) => () => void
+            ptyDaemonRunning: () => Promise<import('../../shared/types').PtyDaemonRunning | null>
             ptyDaemonKeptCount: () => Promise<number | null>
             onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
             startFreshTerminal: (id: string) => Promise<void>
