@@ -63,13 +63,18 @@ checklist a lead made on one Mac is not in another's header.
      into the exchange (backlog «다른 맥 목록 교환 — 토큰을 가진 누구나 …»).
    - One Mac listed under two names is one Mac: sending goes by the Mac's id, and a Mac that already has the id
      changes it instead of adding one.
-   - A session is typed into by one Mac. A host's own session (`remote.hostOwned`) belongs to its host; a session one
-     Mac opened on another belongs to the Mac that opened it.
+   - A session is typed into by one Mac: **the one it runs on**, whoever opened or shows it. (The first build let the
+     Mac that opened a session type into it, told by names; an app updated in between, a renamed Mac or a host switched
+     off made two Macs type — review, 2026-12-23.) A host that does not list such a session («Sessions from other Macs»
+     off) leaves it out, and the making Mac's list says so.
    - An app before this change cannot take a notice. The making Mac then types into that host's sessions as today, and
      keeps doing so until the host is known to take notices; the notice it then sends names the sessions already
      reached, so an updated host does not type it again.
-   - A Mac that is off gets the notice when it answers, while the notice lasts. Editing, releasing and removing go the
-     same way.
+   - A Mac that is off gets the notice when it answers, while the notice lasts. What ended or was removed meanwhile is
+     not sent as news — that would need this Mac to remember it for as long as the other is off. On first contact, and
+     when something it was told of is gone, a Mac gets the list of the notices it should have and sets the rest aside.
+   - Copies are kept apart from a Mac's own notices (`noticeCopies`), so an older app started on the same file does not
+     type them.
    - Session folders differ between Macs, so a notice for a folder is for this Mac only.
    - A copy whose own Mac cannot be asked can be ended on this Mac alone; a newer version of it does not start it again
      here.

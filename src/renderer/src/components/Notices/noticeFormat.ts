@@ -13,6 +13,12 @@ export const NOTICE_WAIT_LABELS: Record<NoticeWaitReason, string> = {
     failed: 'typing failed'
 }
 
+const reasonLabel = (reason: NonNullable<NoticeSessionView['reason']>): string => {
+    if (reason === 'other_mac') return 'its Mac types it'
+    if (reason === 'not_shown_there') return 'not listed on its Mac — turn on Settings › Remote hosts › Sessions from other Macs there'
+    return reason === 'shell' ? 'shell' : NOTICE_WAIT_LABELS[reason]
+}
+
 const pad = (n: number): string => String(n).padStart(2, '0')
 
 /** YYYY-MM-DD in this Mac's time zone — the same day the main process counts. */
@@ -45,6 +51,8 @@ export function noticeStatusLabel(notice: Pick<NoticeView, 'status' | 'until' | 
 
 export function noticeMacLabel(mac: NoticeMacView): string {
     if (mac.state === 'sent') return `${mac.name} has it`
+    if (mac.state === 'api_off_here') return `${mac.name}: not sent — this Mac's Control API is off (Settings › Agents)`
+    if (mac.state === 'api_off_there') return `${mac.name}: not sent — its Control API is off (Settings › Agents there)`
     if (mac.state === 'older') return `${mac.name} runs an older app · typed from here`
     return `${mac.name} gets it when it answers`
 }
@@ -63,7 +71,7 @@ export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean)
             return 'Skipped · shell session'
         case 'pending':
             if (!noticeActive) return 'Not sent · ended first'
-            return row.reason && row.reason !== 'shell' ? `Waiting · ${NOTICE_WAIT_LABELS[row.reason]}` : 'Waiting'
+            return row.reason ? `Waiting · ${reasonLabel(row.reason)}` : 'Waiting'
     }
 }
 

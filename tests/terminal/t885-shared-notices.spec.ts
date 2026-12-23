@@ -97,7 +97,7 @@ async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) =>
         expect(own.status, JSON.stringify(own.json)).toBe(200)
         const miniSession = opened.json.session.id as string
         // the Mini's session shows here too: the case in which two Macs could type into it
-        await expect.poll(async () => (await macCall('GET', '/v1/sessions?scope=all')).json.sessions.map((s: { id: string }) => s.id), { timeout: 40_000 }).toContain(miniSession)
+        await expect.poll(async () => (await macCall('GET', '/v1/sessions?scope=all')).json.map((s: { id: string }) => s.id), { timeout: 40_000 }).toContain(miniSession)
         await run({ mini, mac, miniCall, macCall, miniSession, macSession: own.json.session.id, root: box.root })
     } finally {
         for (const ctx of apps.splice(0).reverse()) await closeApp(ctx).catch(() => undefined)

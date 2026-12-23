@@ -712,8 +712,8 @@ function noticeSessionInfos(): NoticeSessionInfo[] {
                 ...(session.tags?.length ? { tags: session.tags } : {}),
                 ...(session.role ? { role: session.role } : {}),
                 agent: chatAgentOf(tool) !== null,
-                ...(session.remote?.hostOwned ? { runsOn: session.remote.host } : {}),
-                ...(session.fromOtherMac ? { openedFrom: session.fromOtherMac.from } : {})
+                // in that Mac's CLI Manager, whoever opened it; an ssh + tmux session is this Mac's to type into
+                ...(session.remote?.via === 'daemon' ? { runsOn: session.remote.host } : {})
             }
         })
     )
@@ -721,10 +721,11 @@ function noticeSessionInfos(): NoticeSessionInfo[] {
 function noticeViews(): NoticeView[] {
     const sessions = noticeSessionInfos()
     const folders = sessionFolders.list()
+    const macs = noticeShare?.macs() ?? []
     return notices.list().map((notice) => viewNotice(notice, sessions, {
         folder: (id) => folders.find((f) => f.id === id)?.name,
         session: sessionNameOf
-    }, new Date(), noticeShare?.macs() ?? []))
+    }, new Date(), macs))
 }
 
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
@@ -1250,6 +1251,7 @@ noticeShare = new NoticeShare({
     me: () => hostCatalog.me,
     macs: () => hostCatalog.listedMacs(),
     apiOn: () => controlApiServer.state().running,
+    typing: () => noticeDelivery?.typing === true,
     call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
     tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
