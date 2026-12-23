@@ -460,6 +460,8 @@ export class MacGroup {
     }
 
     private async tell(macId: string, host: HostSessionsHost, mark: string, seen?: Door['seen']): Promise<void> {
+        // the first word already says how this Mac is reached and with which key it comes
+        await this.applying
         const group = this.kept.group
         if (!group) return
         const version = JSON.stringify(group)
