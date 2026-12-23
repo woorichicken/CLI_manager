@@ -65,14 +65,19 @@ function useStoredMemos(): { pages: Map<string, string[]>; seq: number } | null 
     return stored
 }
 
-function useClosedMemos(): ClosedMemo[] {
+/** The closed ones, and for each session seen closed the writes made before that: what this page read or heard until then is over. */
+function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, number> } {
     const [memos, setMemos] = useState<ClosedMemo[]>([])
+    const closedAt = useRef(new Map<string, number>())
     useEffect(() => {
-        const off = window.api.onClosedMemosChanged(setMemos)
+        const off = window.api.onClosedMemosChanged((next) => {
+            for (const { sessionId } of next) if (!closedAt.current.has(sessionId)) closedAt.current.set(sessionId, lastMemoWriteSeq())
+            setMemos(next)
+        })
         window.api.listClosedMemos().then(setMemos).catch((error) => console.error('[memos] closed ones could not be read', error))
         return off
     }, [])
-    return memos
+    return { memos, closedAt: closedAt.current }
 }
 
 interface MemosBodyProps extends Omit<MemosPageProps, 'active' | 'onBack'> {
@@ -87,19 +92,21 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const keys = useShortcutKeys()
     const stored = useStoredMemos()
     const writeSeq = useMemoWriteSeq()
-    const closedMemos = useClosedMemos()
+    const { memos: closedMemos, closedAt } = useClosedMemos()
     const [editing, setEditing] = useState<{ id: string; columnStarts: ReadonlySet<string> | null } | null>(null)
 
     const live = useMemo(() => {
         const pagesOf = (session: TerminalSession): string[] => {
             const write = memoWriteOf(session.id)
-            if (write && write.seq > (stored?.seq ?? 0)) return write.pages
+            const ended = closedAt.get(session.id)
+            if (write && write.seq > Math.max(stored?.seq ?? 0, ended ?? 0)) return write.pages
+            if (ended !== undefined) return memoPagesOf(session.memo, session.memoPages)
             return stored?.pages.get(session.id) ?? memoPagesOf(session.memo, session.memoPages)
         }
         return memoCardsOf(workspaces, folders, pagesOf, editing?.id ?? null)
     // `writeSeq` is what makes `memoWriteOf` answer anew
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [workspaces, folders, stored, writeSeq, editing?.id])
+    }, [workspaces, folders, stored, writeSeq, closedMemos, editing?.id])
     const closed = useMemo(() => closedMemoCards(closedMemos), [closedMemos])
     const finding = query.trim() !== ''
     const shownLive = finding ? live.filter((item) => item.sessionId === editing?.id || memoMatches(item, query)) : live

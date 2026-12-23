@@ -597,6 +597,7 @@ export class ControlApiServer {
                 }
                 return service.setSessionLabels(params.id, { role: body.role, tags: body.tags }, forwarded)
             }),
+            route('POST', '/v1/sessions/:id/memo', ({ params, body, client, forwarded }) => service.writeMemoFromAnotherMac(params.id, body, client, forwarded)),
             route('POST', '/v1/sessions/:id/size', ({ params, body, client, forwarded }) => service.sizeForAnotherMac(params.id, body, client, forwarded)),
             route('POST', '/v1/sessions/:id/bot', ({ params, body }) => {
                 if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')
