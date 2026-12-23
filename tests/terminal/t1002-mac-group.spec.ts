@@ -51,9 +51,7 @@ test('T1002 the Macs already registered become one group', async () => {
         await expect(row('June mini').locator('[data-group-mac-chip]')).toHaveText(/^Off/, { timeout: 30_000 })
         await expect(row('June mini')).toContainText('Has not been told about')
         await expect.poll(() => groupId(office), { timeout: 30_000 }).toBe(await groupId(MacBook))
-        await shot(page, 'waiting')
-        await row('June mini').scrollIntoViewIfNeeded()
-        await shot(page, 'waiting-below')
+        await shot(page, 'off')
         expect(await groupId(june)).toBeUndefined()
 
         june.unreachable(false)
