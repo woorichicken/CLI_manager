@@ -369,10 +369,13 @@ export const typedLine = (record: NoticeSessionRecord | undefined): boolean => r
 export const wasReached = (notice: Pick<Notice, 'sessions' | 'reached'>, sessionId: string): boolean =>
     typedLine(notice.sessions[sessionId]) || !!notice.reached?.includes(sessionId)
 
-/** Every session the line went into, from this Mac or from another that said so: no Mac types it there again. */
+/**
+ * The sessions the line went into, from this Mac or from another that said so: no Mac types it there again. At most as
+ * many as a Mac takes, and the open ones (they have a record; a closed one is only named) are never the ones left out.
+ */
 export function reachedSessions(notice: Notice): string[] {
-    const here = Object.keys(notice.sessions).filter((id) => typedLine(notice.sessions[id]))
-    return [...new Set([...here, ...(notice.reached ?? [])])]
+    const open = Object.keys(notice.sessions).filter((id) => typedLine(notice.sessions[id]))
+    return [...new Set([...open, ...(notice.reached ?? []).toReversed()])].slice(0, REACHED_MAX)
 }
 
 function macViews(notice: Notice, macs: readonly NoticeMac[], active: boolean): NoticeMacView[] {
@@ -415,7 +418,8 @@ export interface NoticeFromMac {
 export const NOTICE_COPIES_KEY = 'noticeCopies'
 const NOTICE_ORIGIN_IDS_KEY = 'noticeOriginIds'
 const ORIGIN_IDS_MAX = 8
-const REACHED_MAX = 1_000
+/** Also the longest list of sessions another Mac takes with a notice: a longer one is refused, release and all. */
+export const REACHED_MAX = 1_000
 /** A copy ended here alone, or dropped by its Mac, is kept this long: sent again, it must not start over. */
 const NOTICE_STOPPED_KEPT_MS = 60 * 24 * 60 * 60_000
 

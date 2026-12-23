@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
-import type { ChecklistAssignee, ChecklistItem } from '../shared/types'
-import { ITEM_STATES, ITEM_WORK_LIMITS, itemState, parseAssignee, parseItemState, type ItemState } from '../shared/bots'
+import type { ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
+import { answerGoesTo, ITEM_STATES, ITEM_WORK_LIMITS, isItemClosed, itemState, parseAssignee, parseItemState, type ItemState, canSendAnswerAgain } from '../shared/bots'
 
 /**
  * The work side of a checklist item — who does it, its state, what done means, what it waits
@@ -148,15 +148,25 @@ export function checkAnswer(value: unknown): WorkCheck<{ text: string }> {
     return { ok: true, text }
 }
 
-/** The user's answer to a needs_you item: it goes back to working, the question stays beside the answer. */
-export function applyAnswer(item: ChecklistItem, text: string, client: string, now: number, expectedAskId?: string): WorkCheck<object> {
-    if (itemState(item) !== 'needs_you') {
+/** The user's answer to a needs_you item: it goes back to working, the question stays beside the answer. The same words again: one more try for an answer that did not arrive. */
+export function applyAnswer(item: ChecklistItem, text: string, client: string, now: number, expectedAskId?: string, anyway = false): WorkCheck<object> {
+    // `anyway` is the person's own press in the app, after a look at the session: it may go twice, and only they can tell.
+    const again = item.answer?.text === text && (canSendAnswerAgain(item) || (anyway && item.answer.wake?.status === 'failed' && !isItemClosed(item)))
+    if (itemState(item) !== 'needs_you' && !again) {
         return { ok: false, code: 'not_needs_you', message: 'This item is not waiting for an answer (its status is not needs_you).' }
     }
     if (expectedAskId !== undefined && item.ask?.id !== expectedAskId) {
         return { ok: false, code: 'ask_changed', message: 'The question changed since you read it — read the new one and answer again.' }
     }
-    item.answer = { id: randomUUID(), text, at: now, client }
+    // saved with the answer: one the app quit on before it was sent must not look like one that arrived
+    const wake: ChecklistAnswerWake = answerGoesTo(item)
+        ? { status: 'pending', at: now }
+        : { status: 'failed', note: 'Nobody to send it to: assign the item first.', resend: true, at: now }
+    if (again) {
+        item.answer = { ...item.answer!, wake }
+        return { ok: true }
+    }
+    item.answer = { id: randomUUID(), text, at: now, client, wake }
     item.status = 'working'
     item.updatedAt = now
     return { ok: true }
