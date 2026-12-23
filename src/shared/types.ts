@@ -103,6 +103,8 @@ export interface TerminalSession {
      */
     aiControl?: AiControlInfo
     hostAiControl?: AiControlInfo
+    /** `hidden` on the Mac this session belongs to, as it last said: its Autocron runs it in the background there. */
+    hostHidden?: true
     /**
      * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
