@@ -389,6 +389,9 @@ export class HostCatalog {
         return holds
     }
 
+    /** Whose apps the windows were last told do not answer. */
+    private toldApiDown = ''
+
     private noteItems(): void {
         this.itemsDirty = this.dirty = true
         this.deps.onItemsChange?.()
@@ -400,8 +403,16 @@ export class HostCatalog {
         return this.store.macIds().filter((id) => id !== this.store.me.id).map((id) => {
             const direct = this.hostOf(id)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
-            return { id, name: this.store.mac(id)?.name ?? '', direct: !!direct, ...(direct ? { hostId: direct.host.hostId } : {}), reachable: !!view && !view.unreachable, asOf: view?.asOf ?? null }
+            return { id, name: this.store.mac(id)?.name ?? '', direct: !!direct, ...(direct ? { hostId: direct.host.hostId } : {}), ...(direct && this.apiDown(direct.host.hostId)
+                ? { reachable: false, asOf: view?.asOf ?? this.entries.get(direct.host.hostId)!.readAt }
+                : { reachable: !!view && !view.unreachable, asOf: view?.asOf ?? null }) }
         })
+    }
+
+    /** CLI Manager there did not answer the last look. Its terminals may still run in its daemon; its jobs and lists need the app. */
+    private apiDown(hostId: string): boolean {
+        const entry = this.entries.get(hostId)
+        return entry?.catalog === 'down' && this.now() - entry.catalogAt <= HOST_CATALOG_STALE_MS
     }
 
     /** Kept on disk before anyone is told: a kill in between would leave the others a copy this Mac knows nothing of. */
@@ -719,6 +730,11 @@ export class HostCatalog {
 
     /** Sends the state when it differs from the last sent (sessions here or dismissals may have changed too). */
     emit(): void {
+        const down = [...this.entries.keys()].filter((hostId) => this.apiDown(hostId)).join()
+        if (down !== this.toldApiDown) {
+            this.toldApiDown = down
+            this.deps.onItemsChange?.()
+        }
         const state = this.state()
         const text = JSON.stringify(state)
         if (text === this.lastSent) return

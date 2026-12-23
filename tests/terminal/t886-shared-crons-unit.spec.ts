@@ -5,6 +5,8 @@ import { OwnerCalls } from '../../src/main/OwnerCalls'
 import { RemoteControlApi } from '../../src/main/RemoteControlApi'
 import { readOwnerCron, SharedCrons } from '../../src/main/SharedCrons'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+import type { HostCatalog } from '../../src/main/HostCatalog'
+import { CatalogNet, sharedItems } from './fixtures/host-catalog-net'
 import { owner, type Owner } from './fixtures/owner-mac'
 
 /**
@@ -122,4 +124,33 @@ test.describe('T886 another Mac\'s jobs', () => {
         expect(readOwnerCron(good)).toMatchObject({ id: 'a', lastRun: null, nextRunAt: null, createdBy: '' })
         for (const bad of [null, 'x', {}, { ...good, id: '../a' }, { ...good, mode: 'shell' }, { ...good, missed: null }, { ...good, enabled: 'yes' }]) expect(readOwnerCron(bad), JSON.stringify(bad)).toBeNull()
     })
+})
+
+test('T886 an app that is closed runs no jobs: its Mac is not reached for them, though its terminals still answer', async () => {
+    const net = new CatalogNet()
+    try {
+        const mini = net.add('mini', { items: sharedItems('mini', { crons: 1, items: 0 }) })
+        const book = net.add('book')
+        net.link('book', 'mini')
+        for (let i = 0; i < 3; i++) await net.round()
+        const catalog = book.catalog as unknown as HostCatalog
+        expect(catalog.otherMacs()).toMatchObject([{ name: 'mini', direct: true, reachable: true, asOf: null }])
+        const answered = net.now
+        const told = book.itemsTold
+
+        mini.appClosed = true
+        await net.round()
+        expect(net.view('book', 'mini')?.unreachable, 'its sessions are still there').toBe(false)
+        expect(catalog.otherMacs()).toMatchObject([{ reachable: false, asOf: answered }])
+        expect(book.itemsTold, 'the windows are told').toBe(told + 1)
+        await net.round()
+        expect(book.itemsTold, 'once').toBe(told + 1)
+
+        mini.appClosed = false
+        await net.round()
+        expect(catalog.otherMacs()).toMatchObject([{ reachable: true, asOf: null }])
+        expect(book.itemsTold).toBeGreaterThan(told + 1)
+    } finally {
+        net.close()
+    }
 })
