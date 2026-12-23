@@ -79,9 +79,10 @@ import {
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
-import { checklistItemRev, checklistRev } from './sharedWorkRows'
+import { checklistHeadRev, checklistItemRev, checklistRev } from './sharedWorkRows'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 import type { ChecklistElsewhere } from './SharedChecklists'
+import type { ChecklistRevs } from '../shared/sharedChecklists'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -3063,6 +3064,19 @@ export class ControlApiService {
         return checklistRev(this.requireChecklist(ref))
     }
 
+    checklistHeadRev(ref: string): string {
+        return checklistHeadRev(this.requireChecklist(ref))
+    }
+
+    /** A checklist with the digests of all of it, read at one moment. */
+    checklistWithRevs(ref: string): { checklist: ApiChecklist } & ChecklistRevs {
+        const target = this.requireChecklist(ref)
+        return {
+            checklist: this.describeChecklist(target), rev: checklistRev(target), headRev: checklistHeadRev(target),
+            itemRevs: Object.fromEntries(target.items.map((item) => [item.id, checklistItemRev(item)]))
+        }
+    }
+
     checklistItemRev(ref: string, itemRef: unknown): string {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
@@ -3175,12 +3189,13 @@ export class ControlApiService {
      * The same call on the Mac that has the checklist, when this one has none by that id or title; null: it is this Mac's
      * to answer. A checklist here wins over one of the same title elsewhere; two elsewhere are refused.
      */
-    async onChecklistOwner(ref: string, call: (id: string) => OwnerRequest | { method: 'GET'; path: string }, forwarded = false): Promise<{ body: unknown } | null> {
+    async onChecklistOwner(ref: string, call: (ref: string) => OwnerRequest | { method: 'GET'; path: string }, forwarded = false): Promise<{ body: unknown } | null> {
         if (forwarded || this.deps.checklists.resolve(ref)) return null
         const there = this.deps.checklistElsewhere?.(ref) ?? null
         if (!there || !this.deps.askOwner || !this.deps.readOwner) return null
         if ('ambiguous' in there) throw new ControlApiError(409, 'ambiguous_checklist', `More than one Mac has a checklist titled "${ref}": ${there.ambiguous.join(', ')}. Use its id.`)
-        const request = call(there.id)
+        // by the title it was named by, when it was: its own Mac knows which checklist has that title now
+        const request = call(encodeURIComponent(there.ref))
         const result = request.method === 'GET' ? await this.deps.readOwner(there.macId, request.path) : await this.deps.askOwner(there.macId, request as OwnerRequest)
         if (!result.ok) throw new ControlApiError(result.status ?? (result.why === 'unreachable' || result.why === 'unknown' ? 502 : 409), result.code ?? `owner_${result.why}`, result.message)
         return { body: result.body }

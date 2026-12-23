@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Plus, Trash2, X } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
-import type { CurrentChecklist } from '../../hooks/useChecklists'
+import type { CurrentChecklist, HeaderChecklist } from '../../hooks/useChecklists'
 import { useChecklistOps } from '../../utils/checklistOps'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { ChecklistItemRow } from './ChecklistItemRow'
@@ -27,6 +27,9 @@ const DELETE_CONFIRM_MS = 3000
 // How long "Copied" stays on the button.
 const COPIED_MS = 1500
 
+/** The names another Mac gives the sessions on its checklist: they are not among this Mac's. */
+const theirNames = (other: HeaderChecklist['other']): Array<[string, string]> => Object.entries(other?.sessionNames ?? {})
+
 /** A field where ← → and Esc mean something already (a checkbox is not one). */
 function isTextField(target: EventTarget | null): boolean {
     if (target instanceof HTMLInputElement) return target.type !== 'checkbox'
@@ -40,9 +43,10 @@ function isTextField(target: EventTarget | null): boolean {
  * project in view.
  */
 export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, onClose, onShowSession, style }: ChecklistPanelProps) {
-    const { checklists, current, index, page, select, macs, onMac, setOnMac } = nav
-    const other = current?.other
-    const { shown, readOnly, ops, problem, asked } = useChecklistOps(current)
+    const { checklists, current: picked, index, page, select, macs, onMac, setOnMac } = nav
+    const other = picked?.other
+    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
+    const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
@@ -60,6 +64,12 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         for (const workspace of workspaces) for (const session of workspace.sessions ?? []) names.set(session.id, session.name)
         return names
     }, [workspaces])
+    // another Mac's items go to its own sessions; the ones that show here carry the same ids
+    const hostIds = other?.mac.hostIds
+    const assignable = useMemo(() => {
+        if (!hostIds) return undefined
+        return new Map(workspaces.flatMap((workspace) => (workspace.sessions ?? []).filter((session) => session.remote?.hostId && hostIds.includes(session.remote.hostId)).map((session): [string, string] => [session.id, session.name])))
+    }, [workspaces, hostIds])
 
     // First field on open: the item field when there is a checklist, else the new title.
     useEffect(() => {
@@ -111,6 +121,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         if (!title) return
         const id = await window.api.createChecklist(title, activeWorkspaceId)
         if (!id) return
+        // made on this Mac: a filter on another would hide it, and the next line typed would go to that Mac's list
+        setOnMac(null)
         select(id)
         setNewTitle('')
         setCreating(false)
@@ -119,20 +131,21 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
 
     const addItem = async (e: React.FormEvent): Promise<void> => {
         e.preventDefault()
-        if (!current || !itemDraft.trim()) return
-        if ((await ops.addItem(itemDraft)).ok) setItemDraft('')
+        if (!current || !itemDraft.trim() || asked.has(current.id)) return
+        const sent = itemDraft
+        if ((await ops.addItem(sent)).ok) setItemDraft((now) => (now === sent ? '' : now))
     }
 
     const commitTitle = (): void => {
         setEditingTitle(false)
         const title = titleDraft.replace(/\s+/g, ' ').trim()
-        if (current && title && title !== current.title) void ops.update({ title })
+        if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
     }
 
     const copyForAgent = async (): Promise<void> => {
         if (!current) return
         const project = other ? other.project ?? undefined : workspaces.find((w) => w.id === current.workspaceId)?.name
-        await navigator.clipboard.writeText(checklistForAgent(shown ?? current, project, sessionNames))
+        await navigator.clipboard.writeText(checklistForAgent(current, project, new Map([...sessionNames, ...theirNames(other)])))
         setCopied(true)
         setTimeout(() => setCopied(false), COPIED_MS)
     }
@@ -199,7 +212,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <span
                                 data-testid="checklist-title"
                                 onDoubleClick={() => {
-                                    if (readOnly) return
+                                    if (readOnly || !titleWhole) return
+                                    titleSeenRef.current = { title: current.title, rev: ops.headSeen() }
                                     setTitleDraft(current.title)
                                     setEditingTitle(true)
                                 }}
@@ -260,8 +274,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         {current.items.length === 0 && (
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
-                        {(shown ?? current).items.map((item) => (
-                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} ops={ops} readOnly={readOnly || asked.has(item.id)} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
+                        {current.items.map((item) => (
+                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
                     {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">

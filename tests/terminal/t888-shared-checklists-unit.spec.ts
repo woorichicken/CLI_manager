@@ -7,7 +7,7 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { OwnerCalls } from '../../src/main/OwnerCalls'
 import { RemoteControlApi } from '../../src/main/RemoteControlApi'
 import { readOwnerChecklist, SharedChecklists } from '../../src/main/SharedChecklists'
-import { checklistItemRev, checklistRev } from '../../src/main/sharedWorkRows'
+import { checklistHeadRev, checklistItemRev, checklistRev } from '../../src/main/sharedWorkRows'
 import { DEFAULT_CONTROL_API, type Checklist } from '../../src/shared/types'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { memory, owner, type Owner } from './fixtures/owner-mac'
@@ -26,6 +26,7 @@ test.describe('T888 another Mac\'s checklists', () => {
     let server: ControlApiServer
     let extra: Array<{ owner: string; ownerName: string; title: string; id: string }>
     let calls: string[]
+    let frozen: Checklist[] | null
 
     test.beforeEach(async () => {
         box = sandbox({ tmux: false, apiForward: true })
@@ -33,17 +34,18 @@ test.describe('T888 another Mac\'s checklists', () => {
         list = mini.checklists.create({ title: 'Release', items: [{ text: 'build' }, { text: 'tag' }], client: 'clim' } as never)!.checklist
         extra = []
         calls = []
+        frozen = null
         const api = new RemoteControlApi({ sshBinary: path.join(box.bin, 'ssh'), controlDir: path.join(box.root, 'control'), thisMac: 'Book', timeoutMs: 8_000 })
         const ownerCalls = new OwnerCalls({
             hostOf: () => ({ host: { target: 'mini', hostId: 'h-mini', name: 'Mini' }, reachable: true, older: false }), nameOf: () => 'Mini', apiOn: () => true, readAgain: async () => true,
             call: (host, request) => {
                 calls.push(`${request.method} ${request.path}`)
-                return api.forward(host.target, host.name, { ...request, contentType: 'application/json', client: 'shared' })
+                return api.forward(host.target, host.name, { client: 'shared', ...request, contentType: 'application/json' })
             }
         })
         shared = new SharedChecklists({
             ask: (mac, request) => ownerCalls.ask(mac, request), read: (mac, route) => ownerCalls.read(mac, route),
-            copies: () => [...mini.checklists.list().map((entry) => ({ owner: 'm', ownerName: 'Mini', title: entry.title, id: entry.id })), ...extra]
+            copies: () => [...(frozen ?? mini.checklists.list()).map((entry) => ({ owner: 'm', ownerName: 'Mini', title: entry.title, id: entry.id })), ...extra]
                 .map((entry) => ({ owner: entry.owner, ownerName: entry.ownerName, item: { kind: 'checklist', id: entry.id, title: entry.title } as never }))
         })
         const store = memory()
@@ -84,15 +86,21 @@ test.describe('T888 another Mac\'s checklists', () => {
 
     test('title, deadline, a new item, an assignee, an answer, removals — each on the Mac that has it', async () => {
         const edit = (value: unknown, rev?: string): ReturnType<SharedChecklists['edit']> => shared.edit('m', list.id, value, rev)
-        expect(await edit({ kind: 'update', title: 'Release 2', due: '2026-12-31' }, checklistRev(now()))).toMatchObject({ ok: true })
+        expect(await edit({ kind: 'update', title: 'Release 2', due: '2026-12-31' }, checklistHeadRev(now()))).toMatchObject({ ok: true })
+        const titled = checklistHeadRev(now())
         expect(await edit({ kind: 'add-item', text: 'announce' })).toMatchObject({ ok: true })
         const [build, tag] = now().items
         expect(await edit({ kind: 'item', itemId: build.id, assignee: 'bot:event' })).toMatchObject({ ok: true })
         mini.checklists.setItemWork(list.id, tag.id, { status: 'needs_you', ask: { text: 'Which tag?', replies: ['v1'] } } as never)
         const whole = await shared.whole('m', list.id)
         if (!whole.ok) throw new Error(whole.message)
-        expect(whole.value).toMatchObject({ title: 'Release 2', due: '2026-12-31', items: [{ text: 'build', assignee: { kind: 'bot', name: 'event' } }, { status: 'needs_you', ask: { text: 'Which tag?', replies: ['v1'] } }, { text: 'announce' }] })
-        expect(await edit({ kind: 'answer', itemId: tag.id, text: 'v1', askId: whole.value.items[1].ask!.id })).toMatchObject({ ok: true })
+        expect(whole.value.checklist).toMatchObject({ title: 'Release 2', due: '2026-12-31', items: [{ text: 'build', assignee: { kind: 'bot', name: 'event' } }, { status: 'needs_you', ask: { text: 'Which tag?', replies: ['v1'] } }, { text: 'announce' }] })
+        expect(await edit({ kind: 'answer', itemId: tag.id, text: 'v1', askId: whole.value.checklist.items[1].ask!.id }, whole.value.revs.itemRevs[tag.id])).toMatchObject({ ok: true })
+        // the digests its Mac gives with it are the ones it compares with
+        const read = await shared.whole('m', list.id)
+        expect(read).toMatchObject({ ok: true, value: { revs: { rev: checklistRev(now()), headRev: titled, itemRevs: Object.fromEntries(now().items.map((item) => [item.id, checklistItemRev(item)])) } } })
+        expect(await edit({ kind: 'update', title: 'Release 3' }, titled), 'items added and answered meanwhile are no reason to refuse a title').toMatchObject({ ok: true })
+        expect(await edit({ kind: 'update', title: 'Release 4' }, titled)).toMatchObject({ ok: false, changed: true })
         expect(now().items[1]).toMatchObject({ status: 'working', answer: { text: 'v1' } })
         expect(await edit({ kind: 'remove-item', itemId: build.id })).toMatchObject({ ok: true })
         expect(await edit({ kind: 'remove' }, checklistRev(list)), 'not the list that was seen').toMatchObject({ ok: false })
@@ -108,11 +116,24 @@ test.describe('T888 another Mac\'s checklists', () => {
         expect((await http('POST', '/v1/checklists/Release/items/1', { done: true })).status).toBe(200)
         expect(now().items[0].doneAt).toBeTruthy()
         expect((await http('POST', '/v1/checklists/Release/items/9', { done: true }))).toMatchObject({ status: 404 })
-        expect(calls.every((call) => call.includes(list.id)), 'passed on by its id').toBe(true)
+
+        // renamed there, and another takes its title: the copy here is late, the title is still that Mac's to resolve
+        const late = mini.checklists.list()
+        frozen = late
+        mini.checklists.update(list.id, { title: 'Release (old)' } as never)
+        const next = mini.checklists.create({ title: 'Release', items: [{ text: 'new build' }], client: 'clim' } as never)!.checklist
+        expect((await http('POST', '/v1/checklists/Release/items/1', { done: true })).json.checklist.id).toBe(next.id)
+        mini.checklists.remove(next.id)
+        mini.checklists.update(list.id, { title: 'Release' } as never)
+        frozen = null
 
         // MCP names it the same way
         const mcp = await http('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'checklist_check', arguments: { checklist: 'release', item: 2 } } })
         expect(mcp.json.result?.isError ?? false, JSON.stringify(mcp.json)).toBe(false)
+        expect(mcp.json.result.content[0].text, 'the same words as for a checklist here').toBe('Release: 2/2 checked — all done.')
+        const tool = async (name: string, args: Record<string, unknown>): Promise<any> => (await http('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { checklist: 'Release', ...args } } }, { 'X-Client-Name': 'claude' })).json.result.content[0].text
+        expect(JSON.parse(await tool('checklist_ask', { item: 1, text: 'Go?' }))).toMatchObject({ title: 'Release', items: [{ status: 'needs_you' }, {}] })
+        expect(JSON.parse(await tool('checklist_answer', { item: 1, text: 'Go' }))).toMatchObject({ checklist: { items: [{ answer: { text: 'Go', client: expect.stringContaining('claude') } }, {}] }, wake: null })
         expect(now().items[1].doneAt).toBeTruthy()
 
         // the same title here: this Mac's

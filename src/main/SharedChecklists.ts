@@ -1,8 +1,9 @@
 import type { ItemState } from '../shared/bots'
 import type { OwnerAnswer } from '../shared/sharedCrons'
-import type { ChecklistEdit } from '../shared/sharedChecklists'
+import type { ChecklistEdit, WholeChecklist } from '../shared/sharedChecklists'
 import type { SharedItem } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem } from '../shared/types'
+import { cleanText } from './ChecklistStore'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -14,7 +15,8 @@ export interface SharedChecklistsDeps {
     copies(): Array<{ owner: string; ownerName: string; item: Extract<SharedItem, { kind: 'checklist' }> }>
 }
 
-export type ChecklistElsewhere = { macId: string; id: string } | { ambiguous: string[] } | null
+/** `ref`: what its own Mac finds it by. */
+export type ChecklistElsewhere = { macId: string; ref: string } | { ambiguous: string[] } | null
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {})
 const text = (value: unknown, max = 8_000): string | undefined => (typeof value === 'string' && value ? value.slice(0, max) : undefined)
@@ -64,19 +66,25 @@ export function readOwnerChecklist(value: unknown): Checklist | null {
 export class SharedChecklists {
     constructor(private readonly deps: SharedChecklistsDeps) {}
 
-    async whole(macId: unknown, checklistId: unknown): Promise<OwnerAnswer<Checklist>> {
+    async whole(macId: unknown, checklistId: unknown): Promise<OwnerAnswer<WholeChecklist>> {
         if (!isId(macId) || !isId(checklistId)) return NOT_ONE
         const answer = await this.deps.read(macId, `/v1/checklists/${checklistId}`)
         if (!answer.ok) return { ok: false, message: answer.message }
-        const checklist = readOwnerChecklist(record(answer.body).checklist)
-        return checklist ? { ok: true, value: checklist } : NOT_ONE
+        const body = record(answer.body)
+        const checklist = readOwnerChecklist(body.checklist)
+        if (!checklist || !isRev(body.rev) || !isRev(body.headRev)) return NOT_ONE
+        const itemRevs = Object.fromEntries(checklist.items.flatMap((item) => {
+            const rev = record(body.itemRevs)[item.id]
+            return isRev(rev) ? [[item.id, rev]] : []
+        }))
+        return { ok: true, value: { checklist, revs: { rev: body.rev, headRev: body.headRev, itemRevs } } }
     }
 
     async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<null>> {
         const request = isId(macId) && isId(checklistId) ? requestOf(checklistId, edit as ChecklistEdit) : null
         if (!request) return NOT_ONE
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
-        return result.ok ? { ok: true, value: null } : { ok: false, message: result.message }
+        return result.ok ? { ok: true, value: null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) }
     }
 
     /**
@@ -86,14 +94,15 @@ export class SharedChecklists {
     find(ref: string): ChecklistElsewhere {
         const copies = this.deps.copies()
         const byId = copies.find((copy) => copy.item.id === ref)
-        if (byId) return { macId: byId.owner, id: byId.item.id }
-        const title = ref.trim().toLowerCase()
-        const named = copies.filter((copy) => copy.item.title.trim().toLowerCase() === title)
+        if (byId) return { macId: byId.owner, ref }
+        const title = cleanText(ref)
+        const named = copies.filter((copy) => copy.item.title.toLowerCase() === title.toLowerCase())
         if (named.length > 1) return { ambiguous: named.map((copy) => `${copy.ownerName} (${copy.item.id})`) }
-        return named.length ? { macId: named[0].owner, id: named[0].item.id } : null
+        return named.length ? { macId: named[0].owner, ref: title } : null
     }
 }
 
+const isRev = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value)
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value)
 const NOT_ONE: { ok: false; message: string } = { ok: false, message: 'Not a checklist.' }
 

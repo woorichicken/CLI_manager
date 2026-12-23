@@ -13,6 +13,8 @@ export interface OwnerRequest {
     body?: unknown
     /** The item's `rev` as the person saw it; leave it out when no earlier view is being edited (a new item). */
     rev?: string
+    /** Who asked, when it was someone other than the person at this Mac's window. */
+    client?: string
 }
 
 export type OwnerCallResult =
@@ -36,7 +38,7 @@ export interface OwnerCallsDeps {
     nameOf(macId: string): string | undefined
     /** This Mac's Control API is on. Off, no other Mac is reached (decision 0005). */
     apiOn(): boolean
-    call(host: HostSessionsHost, request: { method: string; path: string; body?: Buffer }): Promise<{ status: number; body: Buffer }>
+    call(host: HostSessionsHost, request: { method: string; path: string; body?: Buffer; client?: string }): Promise<{ status: number; body: Buffer }>
     /** Reads that Mac again, so its row here is the owner's own. */
     readAgain(hostId: string): Promise<unknown>
 }
@@ -80,6 +82,7 @@ export class OwnerCalls {
             answer = await this.deps.call(host, {
                 method: request.method,
                 path: request.rev === undefined ? request.path : `${request.path}${request.path.includes('?') ? '&' : '?'}rev=${encodeURIComponent(request.rev)}`,
+                ...(request.client ? { client: request.client } : {}),
                 ...(request.body === undefined ? {} : { body: Buffer.from(JSON.stringify(request.body)) })
             })
         } catch (error) {

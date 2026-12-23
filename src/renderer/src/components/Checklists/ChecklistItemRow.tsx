@@ -13,6 +13,12 @@ interface ChecklistItemRowProps {
     ops: ChecklistOps
     /** It cannot be changed from here now (another Mac's, not reached). */
     readOnly?: boolean
+    /** A change of it is on its way to its Mac. */
+    busy?: boolean
+    /** Its words are all here, as they are kept. */
+    whole?: boolean
+    /** The sessions it can be given to, when not every open one (another Mac's own). */
+    assignable?: Map<string, string>
     assigneeName?: string | null
     /** Open sessions by id: the assignee chip's name, the Assign… session list. */
     sessionNames: Map<string, string>
@@ -24,7 +30,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, busy = false, whole = true, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -32,6 +38,14 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
     const [doneMeansOpen, setDoneMeansOpen] = useState(false)
     const [draft, setDraft] = useState(item.text)
     const inputRef = useRef<HTMLInputElement>(null)
+    // the item as it was when the edit began
+    const seenRef = useRef<{ text: string; rev: string | undefined }>({ text: item.text, rev: undefined })
+    const assignSeenRef = useRef<string | undefined>(undefined)
+    const locked = readOnly || busy
+    const openAssign = (open: boolean): void => {
+        if (open) assignSeenRef.current = ops.itemSeen(item.id)
+        setAssigning(open)
+    }
     // Esc ends the edit by blurring the input; the blur must not save what Esc discarded.
     const discardRef = useRef(false)
 
@@ -46,7 +60,7 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
             return
         }
         const text = draft.replace(/\s+/g, ' ').trim()
-        if (text && text !== item.text) void ops.updateItem(item.id, { text })
+        if (text && text !== seenRef.current.text) void ops.updateItem(item.id, { text }, seenRef.current.rev)
     }
 
     const keys = (e: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -65,7 +79,7 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
             data-item-status={state}
             onContextMenu={(e) => {
                 e.preventDefault()
-                if (!readOnly) setAssigning(true)
+                if (!locked) openAssign(true)
             }}
             className="group px-3 py-1 hover:bg-white/5"
         >
@@ -74,7 +88,7 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
                     type="checkbox"
                     data-testid="checklist-item-check"
                     checked={done}
-                    disabled={readOnly}
+                    disabled={locked}
                     onChange={() => void ops.updateItem(item.id, { done: !done })}
                     className="mt-1 shrink-0 accent-emerald-500 cursor-pointer disabled:cursor-default disabled:opacity-50"
                     aria-label={done ? `Uncheck "${item.text}"` : `Check "${item.text}"`}
@@ -94,7 +108,8 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
                     <span
                         data-testid="checklist-item-text"
                         onDoubleClick={() => {
-                            if (readOnly) return
+                            if (locked || !whole) return
+                            seenRef.current = { text: item.text, rev: ops.itemSeen(item.id) }
                             setDraft(item.text)
                             setEditing(true)
                         }}
@@ -104,9 +119,9 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
                         {item.text}
                     </span>
                 )}
-                {!readOnly && <><button
+                {!locked && <><button
                     data-testid="checklist-item-assign-open"
-                    onClick={() => setAssigning((open) => !open)}
+                    onClick={() => openAssign(!assigning)}
                     className="shrink-0 mt-1 text-gray-500 hover:text-sky-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                     title="Assign… (or right-click the item)"
                     aria-label={`Assign "${item.text}"`}
@@ -142,10 +157,10 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, ass
                 )}
                 {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
                 {state === 'needs_you' && item.ask && !readOnly && (
-                    <ItemAskBox onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
+                    <ItemAskBox reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                 )}
                 {assigning && (
-                    <ItemAssignForm onAssign={(assignee) => ops.assign(item.id, assignee)} current={item.assignee} sessionNames={sessionNames} onDone={() => setAssigning(false)} />
+                    <ItemAssignForm onAssign={(assignee) => ops.assign(item.id, assignee, assignSeenRef.current)} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
                 )}
             </div>
         </li>

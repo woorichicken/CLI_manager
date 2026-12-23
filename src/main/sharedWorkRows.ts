@@ -19,6 +19,11 @@ export function cronRev(job: CronJob): string {
     return revOf([job.name, job.enabled, job.schedule, job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task, job.prompt, job.missed.policy, job.missed.withinMinutes])
 }
 
+/** What its title line says: another item on it does not refuse a new title. */
+export function checklistHeadRev(checklist: Checklist): string {
+    return revOf([checklist.title, checklist.due, checklist.workspaceId])
+}
+
 export function checklistRev(checklist: Checklist): string {
     // which items it has: a checklist seen with one item is not removed once it has four
     return revOf([checklist.title, checklist.due, checklist.workspaceId, checklist.items.map((item) => item.id)])

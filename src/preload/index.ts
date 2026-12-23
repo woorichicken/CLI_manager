@@ -1,6 +1,6 @@
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
-import type { ChecklistEdit } from '../shared/sharedChecklists'
+import type { ChecklistEdit, WholeChecklist } from '../shared/sharedChecklists'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
@@ -114,7 +114,7 @@ const api = {
         ipcRenderer.on('shared-work-changed', handler)
         return () => ipcRenderer.removeListener('shared-work-changed', handler)
     },
-    getOwnerChecklist: (macId: string, id: string): Promise<OwnerAnswer<Checklist>> => ipcRenderer.invoke('shared-checklist-whole', macId, id),
+    getOwnerChecklist: (macId: string, id: string): Promise<OwnerAnswer<WholeChecklist>> => ipcRenderer.invoke('shared-checklist-whole', macId, id),
     editOwnerChecklist: (macId: string, id: string, edit: ChecklistEdit, rev?: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-checklist-edit', macId, id, edit, rev),
     getOwnerCron: (macId: string, cronId: string): Promise<OwnerAnswer<OwnerCronDetail>> => ipcRenderer.invoke('shared-cron-detail', macId, cronId),
     actOnOwnerCron: (macId: string, cronId: string, action: OwnerCronAction, rev: string): Promise<OwnerAnswer<null>> => ipcRenderer.invoke('shared-cron-act', macId, cronId, action, rev),

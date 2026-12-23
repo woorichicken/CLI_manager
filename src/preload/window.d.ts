@@ -52,7 +52,7 @@ declare global {
             getSharedWork: <K extends import('../shared/sharedWork').SharedKind>(kind: K) => Promise<import('../shared/sharedCrons').SharedWorkState<K>>
             onSharedWork: (callback: () => void) => () => void
             /** A checklist of another Mac, whole: a copy's texts are cut. */
-            getOwnerChecklist: (macId: string, id: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<Checklist>>
+            getOwnerChecklist: (macId: string, id: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedChecklists').WholeChecklist>>
             editOwnerChecklist: (macId: string, id: string, edit: import('../shared/sharedChecklists').ChecklistEdit, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>
             getOwnerCron: (macId: string, cronId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
             actOnOwnerCron: (macId: string, cronId: string, action: import('../shared/sharedCrons').OwnerCronAction, rev: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<null>>

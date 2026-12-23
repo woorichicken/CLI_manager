@@ -38,6 +38,8 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
     // The delayed save compares with the deadline main sent last, not the one this render saw.
     const savedRef = useRef(due ?? '')
     savedRef.current = due ?? ''
+    // sent and not back yet (another Mac takes a second): the blur after a picked day must not send it twice
+    const sentRef = useRef<string | null>(null)
 
     useEffect(() => () => {
         if (timerRef.current) clearTimeout(timerRef.current)
@@ -55,7 +57,9 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
     }, [editing])
 
     const save = (value: string): void => {
-        if (value !== savedRef.current) onSave(value || null)
+        if (value === (sentRef.current ?? savedRef.current)) return
+        sentRef.current = value
+        onSave(value || null)
     }
 
     const change = (value: string): void => {
@@ -87,6 +91,7 @@ export function DueEditor({ due, todayKey, complete, onSave }: DueEditorProps) {
 
     const start = (): void => {
         setDraft(due ?? '')
+        sentRef.current = null
         setEditing(true)
     }
 

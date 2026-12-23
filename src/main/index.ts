@@ -1235,7 +1235,7 @@ const ownerCalls = new OwnerCalls({
     hostOf: (macId) => hostCatalog.hostOf(macId),
     nameOf: (macId) => hostCatalog.nameOf(macId),
     apiOn: () => controlApiServer.state().running,
-    call: (host, request) => remoteControlApi.forward(host.target, host.name, { ...request, contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
+    call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
 })
 const sharedChecklists = new SharedChecklists({

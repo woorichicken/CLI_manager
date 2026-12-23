@@ -1,20 +1,41 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ChecklistEdit } from '../../../shared/sharedChecklists'
-import type { Checklist } from '../../../shared/types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ChecklistEdit, WholeChecklist } from '../../../shared/sharedChecklists'
+import type { Checklist, ChecklistItem } from '../../../shared/types'
 import { asOfWords } from '../../../shared/hostCatalog'
 import type { HeaderChecklist } from '../hooks/useChecklists'
 
 export type ChecklistOpResult = { ok: true } | { ok: false; message: string }
 
-/** What the panel does to a checklist, wherever it is kept. */
+/** How long until a checklist its Mac did not answer whole is asked for again, while the panel shows it (ms). */
+const WHOLE_RETRY_MS = 5_000
+
+/**
+ * What the panel does to a checklist, wherever it is kept. `seen`: the revision the person started from — taken when an
+ * edit begins, not when it ends, so what someone else wrote in between is never put over without a word.
+ */
 export interface ChecklistOps {
-    update(patch: { title?: string; due?: string | null; workspaceId?: string | null }): Promise<ChecklistOpResult>
+    update(patch: { title?: string; due?: string | null; workspaceId?: string | null }, seen?: string): Promise<ChecklistOpResult>
     remove(): Promise<ChecklistOpResult>
     addItem(text: string): Promise<ChecklistOpResult>
-    updateItem(itemId: string, patch: { text?: string; done?: boolean }): Promise<ChecklistOpResult>
+    updateItem(itemId: string, patch: { text?: string; done?: boolean }, seen?: string): Promise<ChecklistOpResult>
     removeItem(itemId: string): Promise<ChecklistOpResult>
-    assign(itemId: string, assignee: string | null): Promise<ChecklistOpResult>
+    assign(itemId: string, assignee: string | null, seen?: string): Promise<ChecklistOpResult>
     answer(itemId: string, text: string, askId?: string): Promise<ChecklistOpResult>
+    /** The revisions as they are on screen now; undefined on this Mac, where a change is in at once. */
+    headSeen(): string | undefined
+    itemSeen(itemId: string): string | undefined
+}
+
+export interface ChecklistInPanel {
+    shown: Checklist | null
+    readOnly: boolean
+    ops: ChecklistOps
+    problem: string | null
+    /** Asked of its Mac and not answered yet, by item id or the checklist's own. */
+    asked: ReadonlySet<string>
+    /** These words are its Mac's own: a copy's can be cut or have something hidden, and are not to be edited. */
+    titleWhole: boolean
+    itemWhole: (itemId: string) => boolean
 }
 
 const done = (ok: boolean): ChecklistOpResult => (ok ? { ok: true } : { ok: false, message: 'That did not go through.' })
@@ -27,30 +48,47 @@ function here(id: string): ChecklistOps {
         updateItem: async (itemId, patch) => done(await window.api.updateChecklistItem(id, itemId, patch)),
         removeItem: async (itemId) => done(await window.api.removeChecklistItem(id, itemId)),
         assign: (itemId, assignee) => window.api.setChecklistItemWork(id, itemId, { assignee }),
-        answer: (itemId, text, askId) => window.api.answerChecklistItem(id, itemId, text, askId)
+        answer: (itemId, text, askId) => window.api.answerChecklistItem(id, itemId, text, askId),
+        headSeen: () => undefined,
+        itemSeen: () => undefined
     }
 }
 
-function there(list: HeaderChecklist, say: (problem: string | null) => void, wait: (key: string, on: boolean) => void): ChecklistOps {
-    const { mac, rev, itemRevs } = list.other!
-    const ask = async (edit: ChecklistEdit, seen?: string): Promise<ChecklistOpResult> => {
+interface Seen {
+    rev?: string
+    headRev?: string
+    itemRevs: Record<string, string>
+}
+
+function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) => void, wait: (key: string, on: boolean) => void): ChecklistOps {
+    const { mac } = list.other!
+    const ask = async (edit: ChecklistEdit, rev?: string): Promise<ChecklistOpResult> => {
         say(null)
         const what = 'itemId' in edit ? edit.itemId : list.id
         wait(what, true)
-        const answer = await window.api.editOwnerChecklist(mac.id, list.id, edit, seen).finally(() => wait(what, false))
+        const answer = await window.api.editOwnerChecklist(mac.id, list.id, edit, rev).finally(() => wait(what, false))
         if (answer.ok) return { ok: true }
         say(answer.message)
         return answer
     }
+    // an edit with nothing to compare would be taken whatever the item says by now
+    const guarded = async (edit: ChecklistEdit, rev: string | undefined): Promise<ChecklistOpResult> => {
+        if (rev) return ask(edit, rev)
+        const message = `Still reading it from ${mac.name} — try again in a moment.`
+        say(message)
+        return { ok: false, message }
+    }
     return {
-        update: ({ title, due }) => ask({ kind: 'update', title, due }, rev),
-        remove: () => ask({ kind: 'remove' }, rev),
+        update: ({ title, due }, from = seen.headRev) => guarded({ kind: 'update', title, due }, from),
+        remove: () => guarded({ kind: 'remove' }, seen.rev),
         // nothing is overwritten by one more item
         addItem: (text) => ask({ kind: 'add-item', text }),
-        updateItem: (itemId, patch) => ask({ kind: 'item', itemId, ...patch }, itemRevs[itemId]),
-        removeItem: (itemId) => ask({ kind: 'remove-item', itemId }, itemRevs[itemId]),
-        assign: (itemId, assignee) => ask({ kind: 'item', itemId, assignee }, itemRevs[itemId]),
-        answer: (itemId, text, askId) => ask({ kind: 'answer', itemId, text, askId }, itemRevs[itemId])
+        updateItem: (itemId, patch, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, ...patch }, from),
+        removeItem: (itemId) => guarded({ kind: 'remove-item', itemId }, seen.itemRevs[itemId]),
+        assign: (itemId, assignee, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, assignee }, from),
+        answer: (itemId, text, askId) => guarded({ kind: 'answer', itemId, text, askId }, seen.itemRevs[itemId]),
+        headSeen: () => seen.headRev,
+        itemSeen: (itemId) => seen.itemRevs[itemId]
     }
 }
 
@@ -58,35 +96,76 @@ function there(list: HeaderChecklist, say: (problem: string | null) => void, wai
  * The checklist in the panel and what can be done to it. Another Mac's is shown from its copy at once and whole when its
  * Mac answers; every change is asked of that Mac, and while it does not answer the checklist can only be read.
  */
-export function useChecklistOps(list: HeaderChecklist | null): { shown: Checklist | null; readOnly: boolean; ops: ChecklistOps; problem: string | null; asked: ReadonlySet<string> } {
+export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel {
     const [said, setSaid] = useState<{ id: string; text: string } | null>(null)
-    // asked of its Mac and not answered yet: pressed again now, it would be refused as changed meanwhile
     const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
-    const [whole, setWhole] = useState<{ key: string; list: Checklist } | null>(null)
+    const [read, setRead] = useState<{ of: string; key: string; whole: WholeChecklist } | null>(null)
+    const [unread, setUnread] = useState<{ of: string; message: string } | null>(null)
+    const [again, setAgain] = useState(0)
     const mac = list?.other?.mac
-    const askable = !!mac?.direct && mac.reachable
+    const askable = !!mac?.direct && mac.reachable && !mac.older
+    const of = mac && list ? `${mac.id}/${list.id}` : null
     // the copy as it is now: the whole one is read again when any part of it changed
-    const key = list?.other ? JSON.stringify([list.other.mac.id, list.id, list.other.rev, list.other.itemRevs]) : null
+    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs]) : null
+    const alive = useRef(true)
     useEffect(() => {
-        if (!key || !mac || !list || !askable) return undefined
-        let alive = true
+        alive.current = true
+        return () => {
+            alive.current = false
+        }
+    }, [])
+    useEffect(() => {
+        if (!key || !mac || !list || !of || !askable) return undefined
+        let current = true
+        let retry: ReturnType<typeof setTimeout> | undefined
         void window.api.getOwnerChecklist(mac.id, list.id).then((answer) => {
-            if (alive && answer.ok) setWhole({ key, list: answer.value })
+            if (!current) return
+            if (answer.ok) {
+                setRead({ of, key, whole: answer.value })
+                setUnread(null)
+                return
+            }
+            setUnread({ of, message: answer.message })
+            retry = setTimeout(() => setAgain((n) => n + 1), WHOLE_RETRY_MS)
         })
         return () => {
-            alive = false
+            current = false
+            clearTimeout(retry)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key, askable])
+    }, [key, askable, again])
 
     const id = list?.id
-    const ops = useMemo(
-        () => (list?.other ? there(list, (text) => setSaid(text === null ? null : { id: list.id, text }), (what, on) => setAsked((kept) => new Set(on ? [...kept, what] : [...kept].filter((entry) => entry !== what)))) : here(id ?? '')),
+    const view = useMemo(() => {
+        if (!list?.other) return { shown: list, seen: { itemRevs: {} } as Seen, titleWhole: true, whole: null as Set<string> | null }
+        const whole = read && read.of === of ? read.whole : null
+        if (whole && read!.key === key) return { shown: whole.checklist, seen: whole.revs as Seen, titleWhole: true, whole: new Set(whole.checklist.items.map((item) => item.id)) }
+        // the copy moved on since the whole was read: what did not change is still whole
+        const { rev, itemRevs } = list.other
+        const kept = new Map((whole?.checklist.items ?? []).filter((item) => whole!.revs.itemRevs[item.id] === itemRevs[item.id]).map((item) => [item.id, item]))
+        const sameHead = !!whole && whole.revs.rev === rev
+        const shown: Checklist = { ...list, ...(sameHead ? { title: whole!.checklist.title } : {}), items: list.items.map((item): ChecklistItem => kept.get(item.id) ?? item) }
+        return { shown, seen: { rev, itemRevs, ...(sameHead ? { headRev: whole!.revs.headRev } : {}) } as Seen, titleWhole: sameHead, whole: new Set(kept.keys()) }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [id, key]
-    )
+    }, [list, read, key])
+
+    const ops = useMemo(() => {
+        if (!list?.other) return here(id ?? '')
+        return there(
+            list, view.seen,
+            (text) => alive.current && setSaid(text === null ? null : { id: list.id, text }),
+            (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, what] : [...kept].filter((entry) => entry !== what)))
+        )
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id, view])
+
     const why = !mac ? null
-        : !mac.reachable ? `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
-            : !mac.direct ? `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
-    return { shown: whole && whole.key === key ? whole.list : list, readOnly: why !== null, ops, problem: why ?? (said && said.id === id ? said.text : null), asked }
+        : mac.older ? `${mac.name} runs an older CLI Manager — update it to change its checklists from here.`
+            : !mac.reachable ? `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
+                : !mac.direct ? `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
+    const partly = unread && unread.of === of && !view.titleWhole ? `Only a short copy is shown: ${unread.message} Trying again…` : null
+    return {
+        shown: view.shown, readOnly: why !== null, ops, problem: why ?? (said && said.id === id ? said.text : null) ?? partly, asked,
+        titleWhole: view.titleWhole, itemWhole: (itemId) => !view.whole || view.whole.has(itemId)
+    }
 }

@@ -442,12 +442,12 @@ export class ControlApiServer {
     private buildRoutes(): Route[] {
         const service = this.options.service
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
-        // a checklist of another Mac: the same call there, once — passed on by its id, whatever it was named by
+        // a checklist of another Mac: the same call there, once
         const orOwner = (handler: JsonHandler): JsonHandler => async (ctx) => {
             const method = ctx.method as 'GET' | 'POST' | 'DELETE'
             const rest = (ctx.path ?? '').split('/').slice(4).join('/')
             const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
-                method, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
+                method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
                 ...(method === 'POST' ? { body: ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
             }), ctx.forwarded)
             return there ? there.body : handler(ctx)
@@ -735,8 +735,8 @@ export class ControlApiServer {
                 return result.created ? created(result) : result
             }),
             ...[
-                route('GET', '/v1/checklists/:checklist', ({ params }) => ({ checklist: service.getChecklist(params.checklist) })),
-                route('POST', '/v1/checklists/:checklist', onRev(checklistNow, ({ params, body }) => ({
+                route('GET', '/v1/checklists/:checklist', ({ params }) => service.checklistWithRevs(params.checklist)),
+                route('POST', '/v1/checklists/:checklist', onRev(({ checklist }) => service.checklistHeadRev(checklist), ({ params, body }) => ({
                     checklist: service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
                 }))),
                 route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
