@@ -70,6 +70,7 @@ export const chatStars: ChatStars = {
     subscribe,
     star: (sessionId, turn) => window.api.starMessage(sessionId, turn),
     unstar: (starId) => window.api.unstarMessage(starId),
+    note: (starId, text) => window.api.noteStar(starId, text),
     wanted: (sessionId) => {
         const request = wanted.get(sessionId)
         if (request && request.until < Date.now()) wanted.delete(sessionId)

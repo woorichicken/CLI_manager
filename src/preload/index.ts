@@ -1,6 +1,7 @@
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
 import type { ChecklistEdit, WholeChecklist } from '../shared/sharedChecklists'
+import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
@@ -12,8 +13,9 @@ import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/b
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
+import type { ClosedMemo } from '../shared/closedMemos'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
-import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
+import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
@@ -169,6 +171,7 @@ const api = {
         ipcRenderer.on(SETTINGS_CHANGED_CHANNEL, handler)
         return () => ipcRenderer.removeListener(SETTINGS_CHANGED_CHANNEL, handler)
     },
+    ptyDaemonRunning: (): Promise<PtyDaemonRunning | null> => ipcRenderer.invoke('pty-daemon-running'),
     ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
     onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void): (() => void) => {
         const channel = `terminal-host-waiting-${id}`
@@ -310,9 +313,10 @@ const api = {
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },
-    onTerminalHostSize: (id: string, callback: (size: { cols: number; rows: number }) => void): () => void => {
+    fitTerminalHere: (id: string, cols: number, rows: number, reason: FitHereReason): Promise<FitHereResult> => ipcRenderer.invoke('terminal-fit-here', id, cols, rows, reason),
+    onTerminalHostSize: (id: string, callback: (size: HostSize | null) => void): () => void => {
         const channel = `terminal-host-size-${id}`
-        const listener = (_: unknown, size: { cols: number; rows: number }) => callback(size)
+        const listener = (_: unknown, size: HostSize | null) => callback(size)
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },
@@ -353,6 +357,7 @@ const api = {
     getSessionResumeCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-session-resume-command', sessionId),
     watchCodexSession: (sessionId: string, command: string): Promise<boolean> =>
         ipcRenderer.invoke('watch-codex-session', sessionId, command),
+    takeFirstPrompt: (sessionId: string): Promise<string> => ipcRenderer.invoke('take-first-prompt', sessionId),
     rewriteCliCommand: (command: string): Promise<{ command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null> =>
         ipcRenderer.invoke('rewrite-cli-command', command),
 
@@ -645,10 +650,18 @@ const api = {
     sendQueuedChatNow: (sessionId: string, id: string): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send-queued-now', sessionId, id),
     interruptChat: (sessionId: string): Promise<InterruptResult> => ipcRenderer.invoke('chat-interrupt', sessionId),
     forkChat: (sessionId: string, request: ChatForkRequest): Promise<ChatForkResult> => ipcRenderer.invoke('chat-fork', sessionId, request),
+    listClosedMemos: (): Promise<ClosedMemo[]> => ipcRenderer.invoke('closed-memos-list'),
+    removeClosedMemo: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('closed-memos-remove', sessionId),
+    onClosedMemosChanged: (callback: (memos: ClosedMemo[]) => void) => {
+        const listener = (_event: unknown, memos: ClosedMemo[]) => callback(memos)
+        ipcRenderer.on('closed-memos-changed', listener)
+        return () => ipcRenderer.removeListener('closed-memos-changed', listener)
+    },
     listStars: (): Promise<StarredMessage[]> => ipcRenderer.invoke('stars-list'),
     starMessage: (sessionId: string, turn: StarTurnRef): Promise<StarResult> => ipcRenderer.invoke('stars-star', sessionId, turn),
     unstarMessage: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-unstar', id),
     restoreStar: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-restore', id),
+    noteStar: (id: string, note: string): Promise<StarResult> => ipcRenderer.invoke('stars-note', id, note),
     getStarText: (id: string): Promise<string | null> => ipcRenderer.invoke('stars-text', id),
     getStarReach: (id: string): Promise<StarReach | null> => ipcRenderer.invoke('stars-reach', id),
     reopenStar: (id: string): Promise<StarReopenResult> => ipcRenderer.invoke('stars-reopen', id),
