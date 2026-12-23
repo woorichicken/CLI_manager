@@ -6,7 +6,7 @@ import { DICTATION_LOG_AUDIO_DAYS, DICTATION_LOG_TEXT_DAYS } from '../../../shar
 const CONFIRM_MS = 4000
 
 /** A setting's name, one line about it, and the rest behind its (i). */
-export type DescribeSetting = (title: string, line: string, more: string) => ReactNode
+export type DescribeSetting = (title: ReactNode, line: string, more: string) => ReactNode
 
 interface Props {
     logOn: boolean

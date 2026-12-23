@@ -19,6 +19,8 @@ export const DOC_PREVIEW_MAX_BYTES = PHONE_MAX_DOC_BYTES
 
 /** What the frame's bridge says to the window holding it (`postMessage`). Anything else is ignored. */
 export const DOC_PREVIEW_MESSAGE = 'clim-doc-preview'
+/** The frame name of a document drawn in the chat: the bridge keeps the page from taking the focus until it is unfolded. */
+export const DOC_PREVIEW_CHAT_FRAME = 'clim-doc-chat'
 
 /**
  * A page asking for another page of its folder (a link). The window opens it through `doc-preview-open`, so the path the

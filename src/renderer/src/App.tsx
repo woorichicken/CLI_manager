@@ -22,6 +22,7 @@ import { SidebarRail } from './components/Sidebar/SidebarRail'
 import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
+import { useBotFaces } from './hooks/useBotFaces'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
 import { noteScreenChoice } from './utils/screenChoice'
 import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
@@ -55,6 +56,7 @@ import { BotsPage } from './components/Bots/BotsPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { FirstRun, type WizardResult } from './components/Onboarding'
+import type { SessionHideItem } from './components/Sidebar/ContextMenus'
 import { WhatsNewLayer } from './components/WhatsNew/WhatsNewLayer'
 import { setMainAgent } from './hooks/useMainAgent'
 import type { OnboardingState } from '../../shared/onboarding'
@@ -406,7 +408,7 @@ function App() {
         }
     })
     const memoPaper = settings.memoPaper ?? DEFAULT_MEMO_PAPER
-    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports }), [settings.chat, settings.showProgressReports])
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports, macMention: settings.macMention, showDocumentsInChat: settings.showDocumentsInChat }), [settings.chat, settings.showProgressReports, settings.macMention, settings.showDocumentsInChat])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,
@@ -1064,6 +1066,10 @@ function App() {
             const owner = sessionOwnerById.get(id)
             if (owner) void handleRemoveSession(owner.workspace.id, id, false, 'tab')
         },
+        hideItem: (id) => {
+            const owner = sessionOwnerById.get(id)
+            return owner && sessionHideItem(owner.session)
+        },
         isPreview: (id) => sessionTabs.previewIds.includes(id),
         onKeepOpen: sessionTabs.keepTab,
         canMakePreview: (id) => previewTabsEnabled && sessionTabs.ids.includes(id) && !sessionTabs.previewIds.includes(id) && (splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []).includes(id),
@@ -1132,10 +1138,11 @@ function App() {
         if (owner) handleSelect(owner.workspace, owner.session)
     }, [sessionsRestored, sessionTabs.loaded, sessionTabsEnabled])
 
+    const botFaces = useBotFaces()
     const sessionTabEntries: SessionTabEntry[] = useMemo(() => sessionTabs.ids.flatMap((id) => {
         const owner = sessionOwnerById.get(id)
-        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
-    }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById])
+        return owner ? [{ id, name: owner.session.name, title: botFaces.titleOf(owner.session), bot: botFaces.faceOf(owner.session), workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
+    }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById, botFaces])
 
     const handleResumePrepared = (sessionId: string): void => {
         showSessions([sessionId])
@@ -1696,6 +1703,14 @@ function App() {
         }))
     }
 
+    const setSessionsPutAway = async (sessionIds: string[], group: string | null): Promise<void> => {
+        const changed = new Set(await window.api.setSessionsPutAway(sessionIds, group))
+        if (changed.size === 0) return
+        setWorkspaces(prev => prev.map(w => (w.sessions.some(s => changed.has(s.id))
+            ? { ...w, sessions: w.sessions.map(s => (changed.has(s.id) ? { ...s, putAway: group ?? undefined } : s)) }
+            : w)))
+    }
+
     const labelSessions = useMemo(() => workspaces.flatMap(w => w.sessions), [workspaces])
     // Role and tags beside the name (decision 0015). The store answers with what it kept (normalized).
     const saveSessionLabels = async (sessionId: string, change: { role?: SessionWorkRole | null; tags?: string[] }): Promise<string | null> => {
@@ -1835,9 +1850,11 @@ function App() {
             currentActiveWorkspace?.sessions.find(s => s.id === activeSession?.id) ?? null,
             currentActiveWorkspace,
             sortedWorkspaces,
-            folders
+            folders,
+            sessionFolders,
+            botFaces.titleOf
         ),
-        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders]
+        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders, sessionFolders, botFaces]
     )
     // ⌘[ ] walks the Folders view as drawn: the bot homes its Bots section draws come after the list (decision 0027)
     const knownBots = useKnownBots()
@@ -2060,14 +2077,26 @@ function App() {
         }
     }
 
+    /** The sessions under it in the Tree as the sidebar lists them now — its folders, hidden worktrees and Playground, threads and hidden sessions out. */
+    const listedBelow = (sessionId: string) => sessionsBelow(sessionRelations, sessionId, orderForAllSessions(
+        sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)),
+        []
+    ))
+    const sessionHideItem = (session: TerminalSession): SessionHideItem => {
+        if (session.putAway) {
+            const group = session.putAway
+            const ids = workspaces.flatMap(w => w.sessions).filter(s => s.putAway === group).map(s => s.id)
+            return { hidden: true, others: ids.length - 1, run: () => { void setSessionsPutAway(ids, null) } }
+        }
+        const below = listedBelow(session.id).map(entry => entry.session.id)
+        return { hidden: false, others: below.length, run: () => { void setSessionsPutAway([session.id, ...below], session.id) } }
+    }
+
     const endSessions = async (workspaceId: string, sessionId: string, skipConfirm: boolean | undefined, landing: SessionLanding, keepPage: boolean) => {
         // The sessions under it in the Tree, read before any dialog: ending a session drops its relations (fb-1204b e2cc5193).
         // The sidebar's own list and order (its folders, hidden worktrees and Playground, threads out): the dialog
         // counts what the Tree shows under it (PR #291 review 1).
-        const below = sessionsBelow(sessionRelations, sessionId, orderForAllSessions(
-            sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)),
-            []
-        ))
+        const below = listedBelow(sessionId)
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
         const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running)
@@ -2093,7 +2122,7 @@ function App() {
         const neighborInWorkspace = owner ? neighborSession(ownerSessions, sessionId) : null
         const recentTarget = landing === 'recent'
             ? mostRecentOtherSession(
-                sortedWorkspaces.flatMap(workspace => workspace.sessions.filter(session => !ending.has(session.id)).map(session => ({ workspace, session }))),
+                sortedWorkspaces.flatMap(workspace => workspace.sessions.filter(session => !ending.has(session.id) && !session.putAway).map(session => ({ workspace, session }))),
                 await window.api.getRecentSessions().catch(() => [] as string[]),
                 sessionId
             )
@@ -2460,6 +2489,7 @@ function App() {
                 noFolderRow={(workspace) => botPlaceOf(workspace, workspaces, knownBots ?? [], shownBots.map((bot) => bot.name)) === 'none'}
                 onTogglePin={(workspaceId, sessionId) => { void handleToggleSessionPin(workspaceId, sessionId) }}
                 onSetRole={(sessionId, role) => { void handleSetSessionLabels(sessionId, { role }) }}
+                hideItem={sessionHideItem}
                 onRename={renameSessionById}
                 // where the screen lands is the tab row's rule (⌘W, a tab's End Session) — the row beside the page —
                 // else All sessions' (the most recently viewed); the page itself stays in front
@@ -2492,6 +2522,8 @@ function App() {
                     onReorderWorkspaces={handleReorderWorkspaces}
                     onTogglePin={handleTogglePin}
                     onToggleSessionPin={handleToggleSessionPin}
+                    sessionHideItem={sessionHideItem}
+                    onShowHiddenSessions={(ids) => { void setSessionsPutAway(ids, null) }}
                     onSetSessionLabels={handleSetSessionLabels}
                     folders={folders}
                     onCreateFolder={handleCreateFolder}
@@ -3051,7 +3083,7 @@ function App() {
                                                 <SplitTerminalHeader
                                                     session={foundSession}
                                                     workspace={foundWorkspace}
-                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders)}
+                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders, sessionFolders, botFaces.titleOf)}
                                                     isActive={index === activeSplitIndex}
                                                     onRemove={handleRemoveFromSplit}
                                                     onOpenSearch={handleOpenSearchForWorkspace}

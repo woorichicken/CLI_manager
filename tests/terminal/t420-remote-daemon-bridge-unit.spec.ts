@@ -356,6 +356,29 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
         expect(fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')).toMatch(/bridge: probe refused: token/)
     })
 
+    test('a child that fails at once still says why; the pipe always closes, and carries what was printed', async () => {
+        const run = (script: string): Promise<{ text: string; error: string | null; ms: number }> => new Promise((resolve, reject) => {
+            const since = Date.now()
+            const pipe = commandTransport('sh', ['-c', script], 'mini').open()
+            const late = setTimeout(() => reject(new Error(`the pipe did not close: ${script}`)), 8_000)
+            let text = ''
+            let error: string | null = null
+            pipe.on('data', (chunk) => { text += chunk })
+            pipe.on('error', (e) => { error = e.message })
+            pipe.on('close', () => { clearTimeout(late); resolve({ text, error, ms: Date.now() - since }) })
+            pipe.write('hello\n')
+        })
+        // a race before: ssh's words were lost in most runs
+        for (const { error } of await Promise.all(Array.from({ length: 24 }, () => run("echo 'connect: timed out' >&2; exit 255")))) expect(error).toBe('ssh: connect: timed out')
+        expect(await run('exit 0')).toMatchObject({ text: '', error: null })
+        expect(await run('read -r line; echo "got $line"')).toMatchObject({ text: 'got hello\n', error: null })
+        expect((await run('head -c 3000000 /dev/zero | tr "\\0" x')).text).toHaveLength(3_000_000)
+        // ControlPersist: what stays behind keeps stderr open
+        const kept = await run("echo 'connect: refused' >&2; sleep 4 >/dev/null </dev/null & exit 255")
+        expect(kept.error).toBe('ssh: connect: refused')
+        expect(kept.ms).toBeLessThan(3_000)
+    })
+
     test('ssh\'s own last line says why the pipe ended — masked — in the session\'s refusal line', async () => {
         const home = os.homedir()
         const transport = commandTransport(

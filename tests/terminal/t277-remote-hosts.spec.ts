@@ -201,8 +201,8 @@ test.describe('T277 remote hosts', () => {
         const listed = await api('GET', '/v1/hosts')
         expect(listed.status).toBe(200)
         expect(listed.json.hosts).toEqual([
-            { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user', runsCliManager: false },
-            { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user', runsCliManager: false }
+            { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user', runsCliManager: false, agent: null },
+            { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user', runsCliManager: false, agent: null }
         ])
         const onPort = await api('POST', '/v1/sessions', { path: folder, host: 'Port host', name: 'T277 port' })
         expect(onPort.status, JSON.stringify(onPort.json)).toBe(200)

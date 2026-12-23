@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react'
 import clsx from 'clsx'
-import type { NoticeDraft, NoticeMacs, NoticeTarget, SessionFolder } from '../../../../shared/types'
+import type { NoticeDraft, NoticeMacs, NoticeTarget, NoticeView, SessionFolder } from '../../../../shared/types'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
-import { previewPrefix, todayKey, untilForDays } from './noticeFormat'
+import { daysLeft, previewPrefix, todayKey, untilForDays } from './noticeFormat'
 
 /** A session the form can pick, as the page lists them. */
 export interface NoticePickSession {
@@ -14,6 +14,8 @@ export interface NoticePickSession {
 }
 
 type Who = 'all' | 'sessions' | 'folders' | 'tags' | 'roles'
+/** `now`: a target of more than one kind, which only an agent makes — kept unless another is chosen. */
+type WhoOrNow = Who | 'now'
 type Length = 'today' | 'days' | 'released'
 
 const WHO_LABELS: Record<Who, string> = { all: 'All sessions', sessions: 'Sessions', folders: 'Session folder', tags: 'Tag', roles: 'Role' }
@@ -32,25 +34,56 @@ interface NoticeFormProps {
     grouped: boolean
     onPost: (draft: NoticeDraft) => Promise<string | null>
     onCancel: () => void
+    /** Changes this notice instead of making one: `onSave` gets only what is different. */
+    editing?: NoticeView
+    onSave?: (changes: Partial<NoticeDraft>) => Promise<string | null>
 }
 
-/** A new notice: the words, who gets them, and how long they last. Posting hands it to main; nothing is typed here. */
-export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel }: NoticeFormProps): React.ReactElement {
-    const [text, setText] = useState('')
-    const [who, setWho] = useState<Who>('all')
-    const [picked, setPicked] = useState<Set<string>>(new Set())
+interface Chosen {
+    who: WhoOrNow
+    picked: string[]
+}
+
+function chosenOf(target: NoticeTarget): Chosen {
+    if (target.all) return { who: 'all', picked: [] }
+    const kinds: Chosen[] = [
+        { who: 'sessions' as const, picked: target.sessionIds ?? [] },
+        { who: 'folders' as const, picked: target.folderIds ?? [] },
+        { who: 'tags' as const, picked: target.tags ?? [] },
+        { who: 'roles' as const, picked: target.roles ?? [] }
+    ].filter((kind) => kind.picked.length > 0)
+    return kinds.length === 1 ? kinds[0] : { who: 'now', picked: [] }
+}
+
+const sameSet = (a: ReadonlySet<string>, b: readonly string[]): boolean => a.size === b.length && b.every((id) => a.has(id))
+
+/** A new notice, or a change of one: the words, who gets them, and how long they last. Main types them; nothing is typed here. */
+export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onPost, onCancel, editing, onSave }: NoticeFormProps): React.ReactElement {
+    // as the notice was when the form opened: what is different from this is what gets saved
+    const [before] = useState(() => ({ ...(editing ? chosenOf(editing.target) : { who: 'all' as const, picked: [] }), text: editing?.text ?? '', until: editing?.until }))
+    const [text, setText] = useState(before.text)
+    const [who, setWho] = useState<WhoOrNow>(before.who)
+    const [picked, setPicked] = useState<Set<string>>(new Set(before.picked))
     const [query, setQuery] = useState('')
     const [onMacs, setOnMacs] = useState<NoticeMacs>('all')
-    const [length, setLength] = useState<Length>('today')
-    const [daysText, setDaysText] = useState(String(DEFAULT_DAYS))
+    const [length, setLength] = useState<Length>(before.until === null ? 'released' : before.until === undefined || before.until === todayKey() ? 'today' : 'days')
+    const [daysText, setDaysText] = useState(String(before.until && before.until > todayKey() ? daysLeft(before.until) : DEFAULT_DAYS))
     const [error, setError] = useState<string | null>(null)
     const [posting, setPosting] = useState(false)
 
+    // the notice may reach sessions of another Mac that this one does not list
+    const sessions = useMemo(() => {
+        const listed = new Set(openSessions.map((session) => session.id))
+        const elsewhere = (editing?.sessions ?? []).filter((row) => !listed.has(row.sessionId))
+        return [...openSessions, ...elsewhere.map((row) => ({ id: row.sessionId, name: row.name, workspaceName: row.mac ?? row.workspaceName, tags: [], agent: row.state !== 'skipped' }))]
+    }, [openSessions, editing])
+
     const tags = useMemo(() => {
         const seen = new Map<string, string>()
+        for (const tag of editing?.target.tags ?? []) seen.set(tag.toLowerCase(), tag)
         for (const session of sessions) for (const tag of session.tags) if (!seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag)
         return [...seen.values()].sort((a, b) => a.localeCompare(b))
-    }, [sessions])
+    }, [sessions, editing])
 
     const choices: Array<{ id: string; label: string; hint?: string }> = useMemo(() => {
         if (who === 'sessions') {
@@ -70,18 +103,19 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
     const until = length === 'released' ? null : length === 'today' ? todayKey() : daysValid ? untilForDays(days) : null
 
     // chosen sessions already say which Macs; session folders exist on this one only
-    const asksMacs = macs.length > 0 && who !== 'folders' && who !== 'sessions'
+    const asksMacs = !editing && macs.length > 0 && who !== 'folders' && who !== 'sessions'
     const chosenMacs = Array.isArray(onMacs) ? onMacs : []
     const toggleMac = (id: string): void => {
         const next = chosenMacs.includes(id) ? chosenMacs.filter((mac) => mac !== id) : [...chosenMacs, id]
         setOnMacs(next.length ? next : 'all')
     }
 
-    const chooseWho = (next: Who): void => {
+    const chooseWho = (next: WhoOrNow): void => {
         setWho(next)
-        setPicked(new Set())
+        setPicked(new Set(next === before.who ? before.picked : []))
         setQuery('')
     }
+    const reached = (editing?.sessions ?? []).filter((row) => row.state === 'sent' || row.state === 'read' || row.state === 'left').length
     const toggle = (id: string): void => {
         setPicked((current) => {
             const next = new Set(current)
@@ -93,7 +127,9 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
 
     const target = (): NoticeTarget | null => {
         if (who === 'all') return { all: true }
-        const ids = [...picked]
+        const ids = who === 'sessions' ? [...picked].filter((id) => sessions.some((session) => session.id === id))
+            : who === 'folders' ? [...picked].filter((id) => folders.some((folder) => folder.id === id))
+            : [...picked]
         if (ids.length === 0) return null
         if (who === 'sessions') return { sessionIds: ids }
         if (who === 'folders') return { folderIds: ids }
@@ -102,13 +138,20 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
     }
 
     const post = async (): Promise<void> => {
-        const to = target()
+        const kept = editing !== undefined && who === before.who && sameSet(picked, before.picked)
+        const to = kept ? editing.target : target()
         if (!text.trim()) return setError('Write what the sessions should know.')
-        if (!to) return setError(`Pick at least one ${WHO_LABELS[who].toLowerCase()}.`)
+        if (!to || who === 'now' && !kept) return setError(`Pick at least one ${who === 'now' ? 'session' : WHO_LABELS[who].toLowerCase()}.`)
         if (length === 'days' && !daysValid) return setError(`Days must be a whole number from 1 (today only) to ${MAX_DAYS}.`)
+        const changes: Partial<NoticeDraft> = {
+            ...(text.trim() !== before.text ? { text } : {}),
+            ...(kept ? {} : { target: to }),
+            ...(until !== before.until ? { until } : {})
+        }
+        if (editing && Object.keys(changes).length === 0) return onCancel()
         setPosting(true)
         setError(null)
-        const refused = await onPost({ text, target: to, until, ...(asksMacs ? { macs: onMacs } : {}) })
+        const refused = editing ? await onSave!(changes) : await onPost({ text, target: to, until, ...(asksMacs ? { macs: onMacs } : {}) })
         setPosting(false)
         if (refused) setError(refused)
     }
@@ -126,6 +169,11 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
             />
             <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Who gets it">
                 <span className="text-[11px] uppercase tracking-wider text-gray-500 mr-1">To</span>
+                {before.who === 'now' && (
+                    <button type="button" role="radio" aria-checked={who === 'now'} data-notice-who="now" onClick={() => chooseWho('now')} className={choiceClass(who === 'now')}>
+                        As now: {editing?.targetLabel}
+                    </button>
+                )}
                 {(Object.keys(WHO_LABELS) as Who[]).map((option) => (
                     <button
                         key={option}
@@ -140,7 +188,7 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
                     </button>
                 ))}
             </div>
-            {who !== 'all' && (
+            {who !== 'all' && who !== 'now' && (
                 <div className="rounded border border-white/10 bg-black/20">
                     {who === 'sessions' && (
                         <input
@@ -207,9 +255,11 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
                 <span data-notice-preview className="ml-auto text-[11px] text-gray-500 font-mono">{length === 'days' && !daysValid ? '' : previewPrefix(until)}</span>
             </div>
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
-                <p className="text-xs text-blue-200">
+                {editing ? <p data-notice-edit-tip className="text-xs text-blue-200">
+                    <strong>Tip:</strong> {reached === 0 ? 'No session has it yet, so each gets it as you save it.' : `${reached} ${reached === 1 ? 'session has' : 'sessions have'} it already and ${reached === 1 ? 'is' : 'are'} not told again. Sessions still waiting, and new ones, get it as you save it.`}
+                </p> : <p className="text-xs text-blue-200">
                     <strong>Tip:</strong> Each agent session gets it once, typed while it rests — never over a question or text in its input box, never into a shell. Sessions opened while it lasts get it too.{macs.length > 0 && ' Each Mac types into its own sessions; one that is off gets it when it answers.'}
-                </p>
+                </p>}
             </div>
             {error && <p data-notice-error className="text-xs text-red-300">{error}</p>}
             <div className="flex justify-end gap-2">
@@ -221,7 +271,7 @@ export function NoticeForm({ sessions, folders, macs, grouped, onPost, onCancel 
                     onClick={() => void post()}
                     className="h-7 px-3 rounded text-xs bg-blue-500/80 text-white hover:bg-blue-500 disabled:opacity-50"
                 >
-                    Post notice
+                    {editing ? 'Save' : 'Post notice'}
                 </button>
             </div>
         </div>

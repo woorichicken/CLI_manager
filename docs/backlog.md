@@ -42,21 +42,13 @@ Any session may append to `## Open` without running a curation skill.
 - **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
 - **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
 
-### 만들어 두고 미룬 기능 다섯 — 제보 회차 12-22 (2026-12-22 사람 결정: 백로그)
+### 폰에서 스레드를 세션으로 열면 갈라진 뒤만 — 만들어 두고 미룸 (2026-12-22 사람 결정: 백로그)
 
-사람이 리뷰 페이지(20항목)에서 쓸 것만 고르고 「나머지는 일단 백로그로」라고 했다. 다섯 다 구현·시험까지 끝난 커밋이 있다. 브랜치는 june 의 로컬에만 있고 push 하지 않았다(1.58.0 기준이라 꺼낼 때 새 main 과 합쳐야 한다). 화면은 june `~/briefs/fb-tidy-1222/review/data-r2.html`(결정할 때 본 20항목 그대로).
+제보 회차 12-22 에 만들어 둔 다섯 가운데 남은 하나다. 넷(4e0e385f · 6781dcc3 · 516830ad · 70031d35)은 2026-12-23 사람 결정으로 들어갔다(T974–T979).
 
-| 제보 | 무엇 | 커밋(브랜치) | 시험 |
-| --- | --- | --- | --- |
-| 4e0e385f | 사이드바 상태 점을 기본으로 켬. 직접 끈 사람은 그대로 | `9c94b1b0`(`feat/fb-1222-ui`) | T810 · T811 |
-| 6781dcc3 | 세션을 그 아래 세션까지 끝내지 않고 숨김 + 목록 아래 「Hidden (N)」, 폰도 따라감 | `4e8de884`(`feat/fb-1222-ui`) | T812 · T813 |
-| 516830ad | 헤더 경로에 세션 폴더 이름. 좁으면 아이콘만, 나란히 보기·Grid 창도 | `1aade84a`(`feat/fb-1222-decided`)의 `SessionBreadcrumb`·`sessionBreadcrumb`·`FullscreenTerminalView`·`App.tsx` | T840 앞 둘 · T841 |
-| 72bfaead 폰 | 폰에서도 스레드를 세션으로 열면 갈라진 뒤만. Mac 은 T842 로 들어감 | `1aade84a` 의 `phoneSetup.ts`·`shared/phone.ts`·`SessionScreen.tsx`·`chat.css` 의 44px 줄 | T843 · T263 고침 |
-| 70031d35 | 맡긴 세션이 끝나면 위 세션에 한 줄, Settings › Agents 스위치 | `a33119f0`(`feat/fb-1222-notify`, 결정 0032 초안) | T820 · T821 |
-
-- 정할 것 — 70031d35 는 기본으로 켤지(알림 한 줄마다 위 세션에 턴이 하나 생긴다)와 아래 세션이 질문에 멈춘 것도 알릴지. 6781dcc3 은 숨긴 하위 세션이 부모의 End All 로 끝나지 않고, 숨겨도 질문 알림은 폰에 온다.
-- 꺼낼 때 — `feat/fb-1222-notify` 는 827985fc 와 `ControlApiService.ts`·`index.ts` 가 충돌한다. 시험 번호가 그사이 쓰였는지 먼저 본다.
-- 트리거 — 같은 제보가 다시 오거나 사람이 번호를 짚을 때. 폰 줄은 폰에서 스레드를 여는 것을 다시 만질 때.
+- 무엇 — 72bfaead 의 폰 몫. Mac 은 T842 로 들어갔다.
+- 커밋 — `1aade84a`(june 로컬 브랜치 `feat/fb-1222-decided`, 1.58.0 기준·push 안 함)의 `phoneSetup.ts`·`shared/phone.ts`·`SessionScreen.tsx`·`chat.css` 의 44px 줄. 시험은 그 커밋의 T843 과 T263 고침. 꺼낼 때 번호가 그사이 쓰였는지 먼저 본다.
+- 트리거 — 같은 제보가 다시 오거나 폰에서 스레드를 여는 것을 다시 만질 때.
 
 ### 스레드를 세션으로 연 Chat — 검수가 남긴 것 (2026-12-22 #464 검수, report-b)
 
@@ -125,6 +117,37 @@ Any session may append to `## Open` without running a curation skill.
 - 왜 미룸 — 사본 방식은 맥 하나만 켜져 있어도 모두 보인다. 릴레이는 폰과 맥 말고 제3자(Cloudflare)가 연결에 끼는 일이라 결정 0009 「제3자를 끼우는 길은 따로 결정」이 먼저다.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
+
+### 옆 칸 한 줄 입력 · `&Mac` — 머지 전 검토에서 남긴 것 넷 (2026-12-24 decided3 검토, 코드로만 읽음)
+
+- 관찰
+  - 방향키만 누르거나 `less` 를 `q` 로 닫은 뒤에도 「Something was typed…」로 한 번 거절한다(`TerminalManager.ts` `ENDS_THE_LINE`) — 다시 누르면 되고 잘못 실행되지는 않는다.
+  - 커서를 줄 가운데 둔 채 「Clear it and run mine」을 누르면 bash·zsh vi 모드의 ⌃U 가 커서 앞만 지울 수 있다(`shellLine.ts` `CLEAR_LINE`, 실행해 보지 않음).
+  - `&Mac` 으로 보낸 뒤 그 맥이 뜨기 전(최대 1분쯤)에 앱을 끄거나 새로 고치면 글이 사라지고, 이 길에는 `MAX_CHAT_TEXT_LENGTH` 검사가 없다(`Composer.tsx` `sendToMac`).
+  - 다른 맥 tmux 안의 vim·less 를 「전체 화면」으로 못 알아봐 옆 칸 입력이 살아 있다(원격은 `frontProgram` 이 늘 `unknown`, tmux 가 대체 화면을 끔).
+- 트리거 — 이 중 하나의 제보가 오거나 `shellLine.ts` 를 다시 만질 때. 둘째·셋째부터.
+
+### 공지 고치기 · 끝난 세션 알리기 · 숨기기 — 머지 전 검토에서 남긴 것 다섯 (2026-12-24, 코드로만 읽음)
+
+- 관찰
+  - 공지의 대상을 「세션 폴더」나 이 맥 세션에서 「All sessions」로 고치면 모든 맥으로 넓어지는데 고치는 폼이 그 말을 하지 않는다(`NoticeForm.tsx` `asksMacs`, `ControlApiService.updateNotice`). 친 줄은 되돌릴 수 없다. 방향: 안내 한 문장이나 맥 고르는 줄.
+  - 다른 맥이 만든 공지를 고칠 때 이 맥의 세션 폴더를 고를 수 있지만 늘 거절된다(같은 폼).
+  - 「끝났다」는 줄이 입력칸 확인과 타자 사이의 짧은 틈에 막 치기 시작한 글과 붙을 수 있다(`ConversationService.deliverNotice` — 공지도 같다).
+  - 한 맥에서 숨긴 세션은 다른 맥의 목록 줄에서도 빠지는데, 거기에는 숨겼다는 말이 없다(`unlistedSessionIds`).
+  - Browser 탭의 세션 고르개는 숨긴(`putAway`) 세션을 그대로 보인다(`App.tsx`).
+- 트리거 — 첫 줄은 공지가 뜻하지 않은 맥에 갔다는 말이 나오거나 폼을 다시 만질 때, 나머지는 제보가 올 때.
+
+### 폰에 다른 맥 세션 — 만들어 두고 켜지 않음 (2026-12-24, 결정 0030 조각 6 의 5)
+
+- 관찰 — 폰 List·Tree 에 다른 맥 줄을 어둡게 그리고 누르면 그 맥 폰 페이지로 가는 것까지 있다(`phone/phoneOtherMacs.ts`, T960 · T961 ③ fixme). 이 맥하고만 짝지은 폰이 다른 맥의 세션 이름과 마지막 줄을 읽게 되는 일이라 사람이 그 화면을 승인한 뒤에 켠다.
+- 트리거 — 사람이 승인하면 `src/main/index.ts` `setupPhone` 에 `otherMacs: () => { hostCatalog.looked(); return hostCatalog.state().hosts }` 를 넣고 T961 ③ 의 fixme 를 푼다.
+
+### 봇 사진 · 봇 이름 — 머지 전 검토에서 남긴 것 둘 (2026-12-24 decided2 검토, 코드로만 읽음)
+
+- 관찰
+  - Control API 로 큰 PNG(8192×8192 · 10MB 까지)를 넣으면 main 이 한 번에 풀어(RGBA 약 268MB) 그동안 모든 터미널 출력이 설 수 있다(`src/main/index.ts` `shrinkPicture`, 멈추는 시간은 재지 않음). 앱 화면은 미리 줄여 보낸다.
+  - 폰에서 봇 이름이 두 가지로 보인다: 목록은 보여 줄 이름, 푸시 알림은 진짜 이름. 봇 세션 이름을 진짜 이름으로 바꾸면 그 화면만 진짜 이름으로 남는다(`phoneSetup.ts`, `phone/SessionScreen.tsx`).
+- 트리거 — API 로 봇 사진을 넣다 앱이 멈췄다는 말, 또는 폰의 봇 이름 제보.
 
 ### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
 
@@ -258,6 +281,16 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 폰에서 세션을 다른 에이전트에게 넘기고 싶다는 요청.
 - Fix direction: `/api/phone/chat/<id>/mentions` 가 이미 같은 목록을 준다. 정보 줄은 main 이 만들고 가린 뒤 보낸다. 보내기는 폰 Chat 보내기 길, drive 기기만.
 - Owner: 없음
+
+### 폰 ↔ Mac 격차 — 답에 나온 HTML 문서를 폰 Chat 안에 그리기 (Mac 짝: 65d6475e, 결정 0013 「In the chat」)
+
+- 관찰 (2026-12-23) — Mac Chat 은 Settings › Chat 「Show documents in the chat」를 켜면 문서를 답 아래에 그린다. 폰은 링크 그대로다: `phoneChatTransport` 에 `openDocument` 가 없어 카드가 안 뜬다. 폰 문서 칸은 기기마다 토큰 8개(0011)이고, 스크롤되는 Chat 안의 칸이 손가락 스크롤을 가져간다.
+- 트리거 — Mac 에서 써 보고 폰에서도 원할 때. 0011 의 토큰 수·한 번에 뜨는 칸 수(1~2)·접힌 칸만 그릴지를 같이 정한다.
+
+### 폰 ↔ Mac 격차 — 다른 맥 봇 세션의 사진 (Mac 짝: 55b297f1, 결정 0027 「A bot's shown name and picture」)
+
+- 관찰 (2026-12-23) — 폰 목록의 다른 맥 봇 세션은 보여 줄 이름만 따라오고 사진 자리는 예전 아이콘이다(`/api/phone/bots/<name>/picture` 는 그 맥 자기 봇만).
+- 트리거 — 다른 맥 봇이 폰 Bots 묶음에 들어올 때(아래 항목) 같이.
 
 ### 폰 ↔ Mac 격차 — 다른 맥의 봇이 폰 Bots 묶음에 없음 (Mac 짝: 결정 0027 「Bots on another Mac」)
 - Discovered: 2026-12-20 #415(폰 봇)를 main 에 합치며 — main 의 remote-bots-1219 가 Mac Bots 구역에 다른 맥 봇 줄(호스트 표지·누르면 그 맥에서 열어 3b 세션 Chat)을 더했다.
@@ -969,6 +1002,14 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 로그 API(#318)·피드백(위)에서 범위를 나눴다 — Restart 는 「같이 넣을지 따로 정한다」로 남겼다.
 - Trigger: 에이전트가 피드백을 처리하다 Restart 를 사람에게 부탁하는 일이 되풀이될 때.
 - Fix direction: `POST /v1/plugins/:id/restart`(Settings·탭의 Restart 와 같은 `PluginManager.restart`) + MCP `restart_plugin`. 결과는 상태·이유만.
+- Owner: 없음
+
+### 플러그인 설치할 때 그룹의 어느 기기까지 같이 할지 고르기 (2026-12-23 사람 요청: 백로그)
+- Discovered: 2026-12-23 스탠드업 플러그인(`standup-todos`·`standup-notes`)을 june 에 설치하려다. 사람: 「플러그인 설치할때, 그룹 단계에서 어디까지 같이 할지 설정하는게 있어야할거 같음」.
+- Evidence: 설치 목록은 맥마다 따로다(`src/main/plugins/PluginManager.ts` 의 store `plugins`). june 은 `GET /v1/plugins` 가 `{ enabled: false, plugins: [] }` 였다 — 맥이 셋이면 설치·전역 스위치를 세 번 한다. 결정 0034·0035 의 그룹이 나누는 것(공지·Autocron·체크리스트·Loop·인박스)에 플러그인은 없다.
+- Why deferred: 그룹(0035)이 아직 제안 상태이고 조각 1 이 안 나왔다. 플러그인은 그 맥에서 프로그램을 돌리므로, 한 맥의 승인으로 다른 맥에 설치해도 되는지는 0016(사람이 설치 창에서 승인)을 고치는 결정이 먼저다.
+- Trigger: 0035 조각 1(이미 등록된 맥들의 그룹)이 릴리즈될 때.
+- Fix direction: 설치 창에 「어디에」 — 이 맥만(기본) · 그룹의 맥 골라서 · 그룹 전체. 정할 것: ① 한 번의 승인으로 되나, 맥마다 승인하나 ② 업데이트·끄기·지우기도 같이 가나 ③ 나중에 들어온 맥에도 설치하나 ④ 폴더 설치(`source.kind: 'folder'`)는 그 경로가 상대 맥에 없을 수 있다 — GitHub 설치만 되게 하거나 경로를 먼저 확인 ⑤ 토큰 같은 비밀은 옮기지 않고 「이 맥에는 설정이 필요함」을 보인다 ⑥ 꺼진 맥은 켜지면 이어서. 폰은 붙은 맥의 것을 쓰면 되므로 따로 고를 것이 없다.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
@@ -1856,6 +1897,14 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 쓸지 정하지 않았다. 우리에겐 STT 뒷단이 없다(어디서 돌릴지 — 로컬 whisper · 스파크 · 클라우드 API — 가 먼저다).
 - Trigger: 세션·Chat 에 말로 지시하고 싶다는 요청이 나올 때.
 - Fix direction: 화면 쪽 자르기·삽입·한 번에 하나 로직은 MIT 라 참고 가능. 터미널에서는 글자를 PTY 에 쓰고 Enter 는 치지 않는다.
+- Owner: 없음
+
+### 끝난 세션 알림(결정 0037) — 멈춘 일을 끝났다고 알리고, 멈춘 팀장을 다시 돌린다
+- Discovered: 2026-12-24 orch-lab 재현(격리 앱 + 가짜 Claude, 진짜 Claude 로는 안 봄).
+- Evidence: 일꾼을 Esc 로 멈추면 4/4 로 위 세션에 `[Session finished …]` 이 가고, 이번 턴에 답이 없으면 앞선 일의 답이 붙는다. 멈춰 둔 팀장은 그 일꾼이 끝나면 5/5 로 새 턴을 시작한다.
+- Why deferred: 1.61.0 직전이라 기본값만 끔으로 냈다(`TELL_PARENT_WHEN_DONE_DEFAULT`).
+- Trigger: 이 알림을 기본 켬으로 돌리기 전에 반드시.
+- Fix direction: 마지막 턴이 끊긴 아래 세션은 「멈췄다」고 알리거나 버리고, 끊긴 위 세션에는 다시 말을 걸 때까지 들고 있는다. 진짜 Claude 의 `[Request interrupted by user]` 기록과 답을 쓰다 끊긴 턴으로 시험한다. 같이: 밖에서 `X-Client-Name: finished` 를 쓰면 앱 줄로 보인다(`sanitizeClient`).
 - Owner: 없음
 
 ## Blocked

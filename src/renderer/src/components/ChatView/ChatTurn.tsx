@@ -7,6 +7,7 @@ import { UserParts } from './TurnParts'
 import { WorkBlock } from './WorkBlock'
 import { isLiveWorkTurn, turnSegments, workBlockStartsOpen } from './workBlocks'
 import { answerForAgent, answerMeta, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
+import { InlineDocuments } from './InlineDocuments'
 import { ThreadChip } from './ThreadChip'
 
 const AGENT_NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
@@ -139,6 +140,7 @@ export const ChatTurn = memo(function ChatTurn({
                     />
                 )
             })}
+            {answer && settled && <InlineDocuments markdown={answer} answeredAt={turn.end_ts ?? turn.ts} />}
             {/* Who answered sits on the turn's last line, beside how long it took (e9756d90) — no header line over
                 the answer. A turn without a turn-end record (working, stopped, an older record) still says who. */}
             <div className="chat-turn-foot" data-testid="chat-turn-foot">
@@ -200,7 +202,7 @@ export const ChatTurn = memo(function ChatTurn({
  * these. The client name says it when no session did (an AI outside CLI Manager, Autocron).
  */
 function ApiMark({ via }: { via: NonNullable<ConversationTurn['via']> }) {
-    const who = via.from ? `From ${via.from}` : via.client === 'autocron' ? 'From Autocron' : via.client === 'notice' ? 'Session notice' : 'Sent through the Control API'
+    const who = via.from ? `From ${via.from}` : via.client === 'autocron' ? 'From Autocron' : via.client === 'notice' ? 'Session notice' : via.client === 'finished' ? 'Finished sessions' : 'Sent through the Control API'
     return (
         <div className="chat-api-mark" data-testid="chat-api-mark" title={via.client ? `${who} · ${via.client}` : who}>
             <Bot size={11} aria-hidden="true" /> {who}

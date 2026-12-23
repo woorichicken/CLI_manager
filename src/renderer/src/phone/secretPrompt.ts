@@ -13,7 +13,7 @@ export function secretPrompt(screen: string, columns = Infinity): string | null 
         const candidate = line.trimStart()
         if (!candidate || candidate.length > 120 || /\?|y\s*\/\s*n/i.test(candidate)) return null
         if (
-            /^(?:\[sudo\] password for [^:]+|[^\s@]+@[^\s:]+['’]s password|password(?: for [^:]+)?|enter passphrase(?: for key ['’][^\r\n]+['’])?|enter pin(?: for [^:]+)?|(?:repeat|verify|confirm) password):$/i.test(
+            /^(?:\[sudo\] password for [^:]+|[^\s@]+@[^\s:]+['’]s password|password(?: for [^:]+)?|enter passphrase(?: for key ['’][^\r\n]+['’])?|enter pin(?: for [^:]+)?|enter password(?: for [^:]+)?|(?:repeat|verify|confirm) password):$/i.test(
                 candidate
             )
         ) {

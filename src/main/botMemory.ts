@@ -415,7 +415,7 @@ function memoryChanged(): ControlApiError {
 }
 
 /** A file beside its destination under a new name, for a rename into place later. */
-export function stage(folder: string, body: string, mode: number): string {
+export function stage(folder: string, body: string | Buffer, mode: number): string {
     const temp = join(folder, `.tidy-${randomBytes(6).toString('hex')}.tmp`)
     writeFileSync(temp, body, { mode, flag: 'wx' })
     return temp

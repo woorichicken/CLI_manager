@@ -10,7 +10,7 @@ import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
-import type { BotDetails, BotSaveResult, BotTextName, BotView } from '../shared/bots'
+import type { BotDetails, BotProfileChange, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
@@ -56,6 +56,8 @@ declare global {
             macGroupNotNow: () => Promise<void>
             makeMacLogins: (macId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             onMacGroupChanged: (callback: () => void) => () => void
+            listChatMacs: () => Promise<import('../shared/macMention').ChatMac[]>
+            openChatOnMac: (sessionId: string, macId: string, task: string) => Promise<import('../shared/macMention').OpenOnMacResult>
             checkRemoteHost: (id: string) => Promise<import('../shared/remoteHosts').RemoteHostCheckResult>
             onRemoteHostsChanged: (callback: (hosts: import('../shared/remoteHosts').RemoteHost[]) => void) => () => void
             listRemoteTmuxSessions: (host: string) => Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }>
@@ -97,6 +99,8 @@ declare global {
             reorderWorkspaces: (workspaceIds: string[]) => Promise<boolean>
             togglePinWorkspace: (workspaceId: string) => Promise<boolean>
             togglePinSession: (workspaceId: string, sessionId: string) => Promise<boolean>
+            /** Hides these sessions from the lists under one group id, or shows them again (null). Returns the ids it changed. */
+            setSessionsPutAway: (sessionIds: string[], group: string | null) => Promise<string[]>
             setSessionLabels: (sessionId: string, change: { role?: string | null; tags?: string[] }) => Promise<{ role: string | null; tags: string[] } | { error: string }>
             getFolders: () => Promise<WorkspaceFolder[]>
             createFolder: (name: string) => Promise<WorkspaceFolder>
@@ -249,6 +253,8 @@ declare global {
             feedbackTerminalContext: (sessionId: string | null) => Promise<FeedbackTerminalContext>
             /** A shell's last lines with colours, masked (the Board's and the Map's session panel). */
             shellPeek: (sessionId: string) => Promise<ShellPeek>
+            sendShellLine: (sessionId: string, request: import('../shared/shellLine').ShellLineRequest) => Promise<import('../shared/shellLine').ShellLineResult>
+            interruptShell: (sessionId: string) => Promise<boolean>
             /** Tells main whether the feedback widget is shown here; the phone page follows it */
             reportFeedbackMode: (on: boolean) => void
             /** macOS main window: the header row is the short split-view one — main re-centres the traffic lights. */
@@ -413,6 +419,9 @@ declare global {
             /** The same on another Mac, through its Control API. */
             saveRemoteBotText: (hostId: string, name: string, file: BotTextName, text: string, revision: string) => Promise<BotSaveResult>
             saveRemoteBotCommand: (hostId: string, name: string, command: string, revision: string) => Promise<BotSaveResult>
+            saveBotProfile: (name: string, change: BotProfileChange) => Promise<BotSaveResult>
+            saveRemoteBotProfile: (hostId: string, name: string, change: BotProfileChange) => Promise<BotSaveResult>
+            botPicture: (hostId: string | null, name: string) => Promise<string | null>
             botDetails: (name: string) => Promise<{ ok: true; details: BotDetails } | { ok: false; message: string }>
             /** Opens a bot on its own Mac; resolves once its session shows here (slice 3b), or says why not. */
             openRemoteBot: (hostId: string, name: string) => Promise<RemoteBotOpenResult>
@@ -442,7 +451,7 @@ declare global {
             sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions) => Promise<ChatSendResult>
             cancelQueuedChat: (sessionId: string) => Promise<void>
             placeChatDraftInTerminal: (sessionId: string, text: string) => Promise<DraftToTerminalResult>
-            fetchRemoteChatFile: (sessionId: string, path: string) => Promise<import('../shared/conversation').RemoteFileResult>
+            fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number) => Promise<import('../shared/conversation').RemoteFileResult>
             uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array) => Promise<AttachResult>
             takeTerminalDraft: (sessionId: string, returned?: string) => Promise<DraftFromTerminalResult>
             discardQueuedChat: (sessionId: string, id: string) => Promise<boolean>

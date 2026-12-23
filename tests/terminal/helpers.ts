@@ -51,6 +51,7 @@ export interface SeedSession {
     bot?: string
     /** Kept out of the sidebar's lists until a person opens it (TerminalSession.hidden — Autocron's background sessions). */
     hidden?: boolean
+    putAway?: string
     /** Runs on another machine over ssh (decision 0018) — a fake host in tests (fixtures/fake-ssh-host.ts). */
     remote?: { host: string; cwd?: string; command?: string }
 }
@@ -178,6 +179,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
                 ...(s.tags ? { tags: s.tags } : {}),
                 ...(s.bot ? { bot: s.bot } : {}),
                 ...(s.hidden ? { hidden: true } : {}),
+                ...(s.putAway ? { putAway: s.putAway } : {}),
                 ...(s.remote ? { remote: s.remote } : {})
             })),
             // get-workspaces sorts by createdAt, so seeded order has to be encoded here
@@ -205,6 +207,8 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
             portActionLogs: [],
             controlApi: { enabled: false },
             newSessionView: 'terminal',
+            showSessionStatus: false,
+            tellParentWhenDone: false,
             hooks: {
                 enabled: true,
                 claudeCode: {
@@ -610,6 +614,8 @@ export async function launchAppForLoop(opts: LoopLaunchOptions): Promise<LaunchR
             portActionLogs: [],
             controlApi: { enabled: false },
             newSessionView: 'terminal',
+            showSessionStatus: false,
+            tellParentWhenDone: false,
             loopDetection,
             hooks: {
                 enabled: true,

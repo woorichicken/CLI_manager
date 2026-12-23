@@ -37,10 +37,10 @@ test('T943 Settings › Chat: one line each, the rest on its (i), and still foun
     if (process.env.T943_BEFORE === '1') return
 
     const lines = await chat.locator('[data-setting-line]').evaluateAll((els) => els.map((el) => ({ text: el.textContent!, rows: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) })))
-    expect(lines).toHaveLength(10)
+    expect(lines).toHaveLength(12)
     for (const line of lines) expect(line.rows, line.text).toBe(1)
     const more = await chat.locator('[data-setting-more]').evaluateAll((els) => els.map((el) => [el.getAttribute('title'), el.getAttribute('aria-label')]))
-    expect(more).toHaveLength(10)
+    expect(more).toHaveLength(12)
     for (const [title, label] of more) expect(title && title === label).toBe(true)
     expect(more[0][0]).toContain('remote sessions always start on the terminal')
 

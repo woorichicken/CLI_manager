@@ -1,3 +1,5 @@
+import type { ShellFront } from './shellLine'
+
 /** A stretch of one line drawn alike. Colours are CSS; absent means the terminal's own. */
 export interface StyledRun {
     text: string
@@ -46,6 +48,8 @@ export function keepLineEnd(line: StyledLine, max: number): StyledLine {
 /** A shell's last lines for the Board's and the Map's session panel, already masked. */
 export interface ShellPeek {
     lines: StyledLine[]
+    /** What a line typed now would do (shellLine). */
+    front?: ShellFront
 }
 
 /** The colours the session's terminal draws with (TerminalView's theme over xterm.js's palette). */

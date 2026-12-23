@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Bot, FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2 } from 'lucide-react'
-import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, type BotDetails, type BotSaveResult, type BotTextName } from '../../../../shared/bots'
+import { FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2 } from 'lucide-react'
+import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, type BotDetails, type BotProfileChange, type BotSaveResult, type BotTextName } from '../../../../shared/bots'
 import type { BotWebhookList } from '../../../../shared/botWebhooks'
 import type { BotMemoryView } from '../../../../shared/botMemoryTidy'
 import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
@@ -13,6 +13,7 @@ import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
 import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
+import { BotProfileHeader } from './BotProfileHeader'
 import { BotTextEditor } from './BotTextEditor'
 import { BotWebhookSection } from './BotWebhookSection'
 
@@ -20,6 +21,9 @@ import { BotWebhookSection } from './BotWebhookSection'
 export interface BotScreenBot {
     key: string
     name: string
+    displayName?: string
+    /** its picture's version */
+    picture?: string
     /** Another Mac's bot: its Remote hosts entry, as last read. */
     host?: RemoteBotHost
     /** Its session on that Mac. */
@@ -53,6 +57,7 @@ export interface BotScreenActions {
     onOpenFile?: (file: string) => void
     onSaveText: (file: BotTextName, text: string, revision: string) => Promise<BotSaveResult>
     onSaveCommand: (command: string, revision: string) => Promise<BotSaveResult>
+    onSaveProfile: (change: BotProfileChange) => Promise<BotSaveResult>
     onRefresh: () => Promise<void>
 }
 
@@ -161,11 +166,13 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
             <section data-bot-section="overview" className="space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                        <h2 className="flex items-center gap-2 text-base font-semibold text-gray-100 min-w-0">
-                            <Bot size={16} className={bot.awake ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
-                            <span className="truncate" data-bot-detail-name>{bot.name}</span>
-                            {bot.host && <RemoteHostMark host={bot.host.host} label={bot.host.hostName} connection={connection} />}
-                        </h2>
+                        <BotProfileHeader
+                            bot={{ name: bot.name, displayName: bot.displayName, picture: bot.picture, hostId: bot.host?.hostId ?? null }}
+                            awake={bot.awake}
+                            mark={bot.host && <RemoteHostMark host={bot.host.host} label={bot.host.hostName} connection={connection} />}
+                            offWhy={bot.host?.apiOff || bot.host?.problem ? offWhy : undefined}
+                            onSave={actions.onSaveProfile}
+                        />
                         {bot.host && <BotHostLine host={bot.host} connection={connection} />}
                         <p className="text-xs text-gray-500 mt-0.5" data-bot-detail-state>
                             {bot.awake ? `Awake${where}` : `Asleep${where}`} · {bot.openItems} open · {bot.needsYou} needs you

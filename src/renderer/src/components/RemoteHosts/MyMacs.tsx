@@ -111,7 +111,7 @@ function MacRow({ mac, hosts, onSignIn }: { mac: GroupMacView; hosts: RemoteHost
                     ))}
                 </div>
             )}
-            {result && <CheckResult result={result} />}
+            {result && <CheckResult result={result} hostName={mac.name} />}
         </li>
     )
 }

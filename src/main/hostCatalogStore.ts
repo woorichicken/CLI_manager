@@ -1,3 +1,4 @@
+import { normalizePhoneMacUrl } from './phone/phoneMacOrder'
 import {
     HOST_CATALOG_FORGET_MAC_MS,
     HOST_CATALOG_PULSE_MS,
@@ -73,6 +74,8 @@ export function readCatalogMac(value: unknown): CatalogMac | null {
     const name = text(mac.name, 64) || mac.id.slice(0, 8)
     const read: CatalogMac = { id: mac.id, name, pulse: mac.pulse, answeredAt: mac.answeredAt, purgedUpTo: (mac.purgedUpTo as number | undefined) ?? 0 }
     if (mac.resting === true) read.resting = true
+    // an address that does not read counts as none, not as «does not say»
+    if (typeof mac.phoneUrl === 'string') read.phoneUrl = normalizePhoneMacUrl(mac.phoneUrl) ?? ''
     if (Array.isArray(mac.formerIds)) {
         const former = mac.formerIds.filter((id): id is string => typeof id === 'string' && MAC_ID.test(id) && id !== mac.id).slice(0, MAX_FORMER_IDS)
         if (former.length) read.formerIds = former
@@ -241,6 +244,14 @@ export class CatalogStore {
         else delete own.resting
     }
 
+    setPhoneUrl(url: string, now: number): boolean {
+        const own = this.ensureOwn()
+        if (own.phoneUrl === url) return false
+        own.phoneUrl = url
+        this.pulse(now, true, !!own.resting)
+        return true
+    }
+
     /**
      * Another Mac knows this Mac at a pulse it never gave — its counter went back (a store restored or not saved) or
      * another Mac uses its id (a copied userData). It takes a new id; the old one is passed on to be forgotten.
@@ -304,7 +315,8 @@ export class CatalogStore {
             if (!kept && this.macs.size >= MAX_MACS) continue
             if (kept && mac.pulse <= kept.pulse) continue
             if (!kept && !(batch.whole ?? []).includes(mac.id)) result.unknown.push(mac.id)
-            this.macs.set(mac.id, { ...mac, seq: this.bump() })
+            // passed on by an app that does not know the field: not a word about it
+            this.macs.set(mac.id, { ...mac, phoneUrl: mac.phoneUrl ?? kept?.phoneUrl, seq: this.bump() })
             result.rose.push(mac.id)
             result.changed = true
             if (kept) continue
