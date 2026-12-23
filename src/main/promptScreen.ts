@@ -578,7 +578,7 @@ function withoutCountdown(lines: string[]): string[] {
 }
 
 export interface TimedApproval {
-    /** The same dialog as long as it stays open: its words without the countdown and the highlight. */
+    /** The same dialog as long as it stays open: its words without the countdown, the highlight and the layout. */
     key: string
     secondsLeft: number
 }
@@ -590,11 +590,14 @@ export function readTimedApproval(screen: string[]): TimedApproval | null {
     const menu = readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')
     if (menu?.kind !== 'permission' || !menu.answerable) return null
     const top = findLast(screen, (line) => INPUT_BOX_RULE.test(line.trim()))
-    const words = screen.slice(top + 1).map((line) => clean(line).trim().replace(/^[❯›>]\s*/, '')).filter(Boolean).join(' ').replace(/\s+/g, ' ')
+    // a resized pane redraws the same dialog with shorter rules, other line breaks and fewer key hints under the options
+    const lastOption = findLast(screen, (line) => NUMBERED_OPTION.test(clean(line).trim()))
+    const words = screen.slice(top + 1, lastOption + 1).map((line) => clean(line).trim().replace(/^[❯›>]\s*/, ''))
+        .filter((line) => line && !SEPARATOR.test(line)).join(' ').replace(/\s+/g, ' ')
     const countdown = BLOCK_COUNTDOWN.exec(words)
     if (!countdown) return null
     return {
-        key: createHash('sha256').update(words.replace(BLOCK_COUNTDOWN, '')).digest('hex'),
+        key: createHash('sha256').update(words.replace(BLOCK_COUNTDOWN, '').replace(/\s+/g, '')).digest('hex'),
         secondsLeft: Number(countdown[1]) * 60 + Number(countdown[2])
     }
 }

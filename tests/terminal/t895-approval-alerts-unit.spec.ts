@@ -89,6 +89,13 @@ test.describe('T895 reading the dialog', () => {
         }
     })
 
+    test('the same dialog in a pane made narrower is the same dialog', () => {
+        const narrower = WIDE.replace(/╌+/g, '╌'.repeat(70)).replace(/─+/g, '─'.repeat(70))
+            .replace('(empty variable can remove', '(empty\n │ variable can remove').replace('block this request', 'block\n this request')
+            .replace(' · ctrl+x r to report unwanted prompt', '')
+        expect(readTimedApproval(rows(narrower))).toEqual(readTimedApproval(rows(WIDE)))
+    })
+
     test('an approval without a deadline, and the words quoted in an answer, are none', () => {
         const plain = fs.readFileSync(path.join(__dirname, 'fixtures/prompts/claude-2.1.351-permission-report-hint.txt'), 'utf8')
         expect(readTimedApproval(rows(plain))).toBeNull()
