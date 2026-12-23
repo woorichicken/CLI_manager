@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, Server, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
 import { countStates, foldTreeLines, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter, type TreeBranch } from './sessionListLines'
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
+import { OtherMacRow } from './OtherMacRow'
 import { PhoneRowAnswers } from './PhoneRowAnswers'
 import { usePhoneChatSettings } from './phoneChatSettings'
 import { drivesChat } from '../../../shared/conversation'
@@ -152,17 +153,18 @@ export function SessionList({
     }, [])
     const [treeFolded, setTreeFolded] = useState<ReadonlySet<string>>(() => readFolded(TREE_FOLDED_KEY))
     const knownIds = data?.sessions
+    const otherMacs = data?.otherMacs
     const toggleTreeFolded = useCallback(
         (id: string) => {
             setTreeFolded((before) => {
-                const present = new Set((knownIds ?? []).map((session) => session.id))
+                const present = new Set([...(knownIds ?? []), ...(otherMacs ?? []).flatMap((mac) => mac.sessions)].map((session) => session.id))
                 const next = new Set([...before].filter((saved) => present.has(saved)))
                 if (!next.delete(id)) next.add(id)
                 keepFolded(next, TREE_FOLDED_KEY)
                 return next
             })
         },
-        [knownIds]
+        [knownIds, otherMacs]
     )
     // the Mac's «Show Session Tree» off: no tree comes, and the list is List whatever was picked
     const treeShown = layout === 'tree' && !!data?.tree
@@ -178,7 +180,7 @@ export function SessionList({
     // the summary hides while the search box is open (as on the Mac, even before a word is typed), and its filter
     // waits until the box closes — a filter the line no longer shows would hide rows without saying why
     const shownFilter = searching ? null : filter
-    const treeShownLines = data && treeShown ? treeLines(data, shownFilter) : null
+    const treeShownLines = data && treeShown ? treeLines(data, shownFilter, folded) : null
     const lines = found ?? (treeShownLines ? foldTreeLines(treeShownLines, treeFolded, activeId) : data ? listLines(data, folded, shownFilter) : [])
     // nothing in that state (not: all of it inside folded folders — their headings still say so)
     const filteredEmpty = !!data && !!shownFilter && !listedSessions(data).some((session) => session.state === shownFilter)
@@ -281,7 +283,7 @@ export function SessionList({
             )}
             {found && found.length === 0 && <div className="phone-empty" data-testid="phone-list-search-empty">No session matches “{query.trim()}”.</div>}
             {!data && <div className="phone-empty">Loading sessions…</div>}
-            {data && data.sessions.length === 0 && <div className="phone-empty">No sessions on the Mac.</div>}
+            {data && data.sessions.length === 0 && !data.otherMacs?.length && <div className="phone-empty">No sessions on the Mac.</div>}
             {lines.map((line) => {
                 if (line.kind === 'folder' && line.collapsible) {
                     const part = line.folderId ?? NO_FOLDER_PART
@@ -313,7 +315,26 @@ export function SessionList({
                     )
                 }
                 if (line.kind === 'divider') return <div key={line.key} role="separator" className="phone-list-divider" data-testid="phone-pinned-divider" />
-                const renaming = line.session.id === renamingId
+                if (line.kind === 'mac') {
+                    return (
+                        <div key={line.key} data-testid="phone-other-mac" data-mac-id={line.mac.id} data-unreachable={line.mac.unreachable ? 'true' : undefined}>
+                            <button
+                                type="button"
+                                className="phone-list-folder phone-list-folder-toggle"
+                                data-state={line.collapsed ? 'collapsed' : 'expanded'}
+                                data-count={line.mac.sessions.length}
+                                aria-expanded={!line.collapsed}
+                                onClick={() => toggleFolded(line.part)}
+                            >
+                                {line.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                                <Server size={12} />
+                                <span>{line.mac.name}</span>
+                            </button>
+                            {line.mac.note && <div className="phone-other-note" data-testid="phone-other-note">{line.mac.note}</div>}
+                        </div>
+                    )
+                }
+                const renaming = line.kind === 'row' && line.session.id === renamingId
                 const branch = line.branch
                 return (
                     <div
@@ -337,6 +358,9 @@ export function SessionList({
                             </button>
                         )}
                         {branch === null && <span className="phone-tree-fold-space" aria-hidden="true" />}
+                        {line.kind === 'other' ? (
+                            <OtherMacRow session={line.session} mac={line.mac} underOwnHeading={line.underOwnHeading} badge={branch?.collapsed ? <BranchCount sessionId={line.session.id} branch={branch} /> : undefined} />
+                        ) : (<>
                         <SessionRow
                             session={line.session}
                             badge={branch?.collapsed ? <BranchCount sessionId={line.session.id} branch={branch} /> : undefined}
@@ -375,6 +399,7 @@ export function SessionList({
                             />
                         )}
                         {rowAnswersOn && canRename && !renaming && line.session.state === 'waiting' && drivesChat(line.session.agent) && <PhoneRowAnswers session={line.session} />}
+                        </>)}
                     </div>
                 )
             })}

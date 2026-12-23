@@ -724,11 +724,12 @@ It has no search or label filters.
 `GET /v1/sessions?scope=all&view=catalog` lists the sessions that **run on this Mac** — its own and
 those another Mac opened here (0024 slice 3a), not ones that run elsewhere — for another Mac to keep a
 copy of ([0030](../decisions/0030-every-mac-shows-every-macs-sessions.md)). Each row has `id`, `name`,
-`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy`, `from` (the Mac that opened
+`workspaceName`, `sessionFolder` (name or null), `role`, `tags`, `openedBy` (the session it sits under in this
+Mac's Tree, from the stored relations; it may run on another Mac), `from` (the Mac that opened
 it here, or null), `state`, `awaitingInput`, `lastLine` (masked: secrets, this Mac's home and account
 name), `lastOutputAt` (ms, 0 = never) and `bot`. No memo, no path, no command. Reading it marks
 nothing. A host older than this view ignores `view` and returns the full records; the reader takes the
-same fields from them (no last line).
+same fields from them (no last line). Rows come in the Tree's order; reply threads are left out.
 
 #### The exchange (slice 5)
 
@@ -740,8 +741,8 @@ of it shows, and what changed on the asking Mac since it last pushed here. The a
 now, whether it sent everything, the highest pulse it knows of the asker, whether the asker should
 push everything next time, and what changed here after `since` — every owner's rows except the asking
 Mac's own and those that came from it. `whole` lists the Macs whose every row the batch carries. A Mac
-entry is `{ id, name, pulse, answeredAt, purgedUpTo, resting?, formerIds? }` (`answeredAt` is the
-owner's own clock); a row is the catalog row plus `owner` and `version`, or a «gone» mark
+entry is `{ id, name, pulse, answeredAt, purgedUpTo, resting?, formerIds?, phoneUrl? }` (`answeredAt` is the
+owner's own clock; `phoneUrl` is where its phone page answers, `''` while Phone is off there); a row is the catalog row plus `owner` and `version`, or a «gone» mark
 `{ owner, id, version, deleted: true, at }`. A row is taken only with a higher version than the one
 kept, and only above its owner's `purgedUpTo` (an owner keeps its live rows above it). A Mac told a
 `yourPulse` higher than its own counter takes a new id and lists the old one in `formerIds`. The body may be up to 16 MB (a first push carries every row the asker knows). A Mac whose build

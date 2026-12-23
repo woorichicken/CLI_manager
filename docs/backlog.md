@@ -126,12 +126,6 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
-### 폰 — 다른 맥 세션 목록·「Can't reach」 표지 (Mac 짝: 결정 0030)
-
-- 관찰 — 0030 은 Mac 사이드바에만 다른 맥 목록 사본·끊김 표지를 그린다. 폰 목록은 그 폰이 붙은 맥의 세션뿐이다(0009).
-- 트리거 — 0030 조각 1~3 이 릴리즈된 뒤, 폰에서 꺼진 맥의 세션을 찾다 못 찾는 일이 생길 때.
-- 방향 — `/api/phone/sessions` 에 호스트별 사본 줄(읽기만)과 `hostReach` 를 싣고 폰 목록 줄에 같은 표지. 폰 「Mac order」(0024 조각 4)와 겹치는 부분을 먼저 정한다.
-
 - **원격 Chat의 Python 없는 호스트 회귀 시험** — PR #442 이후 가짜 SSH 호스트 시험은 Python 경로를 탄다. 다음에 `src/main/RemoteTranscripts.ts`의 `remoteSyncScript`를 바꿀 때 Xcode CLT가 없어 `/usr/bin/python3`만 보이고 실행은 실패하는 맥과 Python이 아예 없는 호스트를 T761에서 모사해 Claude 대화가 sh 경로로 계속 동기화되는지 확인한다.
 
 ### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)

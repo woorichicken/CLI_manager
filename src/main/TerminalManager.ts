@@ -12,7 +12,8 @@ import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/t
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
-import { remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
+import { hostRefusalOf, remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
+import type { HostRefusal } from '../shared/hostCatalog'
 import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
 import { localClaudeAccountShell } from '../shared/localClaudeAccount'
 const pty = require('node-pty')
@@ -716,6 +717,14 @@ export class TerminalManager {
         if (listed === null && BRIDGE_ANSWERED.test(client.lastListError ?? '')) return null
         if (listed === null) throw new Error(`the terminal daemon on ${target} did not answer`)
         return client.features.includes('host-sessions') ? listed : null
+    }
+
+    /** Why the last `listRemoteDaemon` gave null: the host answered and does not give its own sessions. */
+    remoteDaemonRefusal(target: string): HostRefusal | null {
+        if (!this.remoteClientFactory) return null
+        const client = this.remoteClient(target)
+        // it lets sessions in and does not list its own: a daemon from before `host-sessions`
+        return client.lastListError === null ? 'daemon-too-old' : hostRefusalOf(client.lastListError)
     }
 
     /** An older daemon says nothing when its own Mac resizes a session shown here: its list does, at the next look. */

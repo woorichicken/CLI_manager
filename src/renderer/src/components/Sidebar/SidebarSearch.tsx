@@ -55,7 +55,7 @@ export function findMatchingProjects(
  * so Enter lands on the closest name. A session whose id starts with the query
  * (or with a pasted session link's id) comes after the name matches.
  */
-export function findMatchingSessions(entries: SessionEntry[], query: string): SessionEntry[] {
+export function findMatchingSessions<E extends { session: { id: string; name: string } }>(entries: E[], query: string): E[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
     const idPrefix = sessionIdQuery(q)
@@ -69,7 +69,7 @@ export function findMatchingSessions(entries: SessionEntry[], query: string): Se
                         : null
             return { entry, index, rank }
         })
-        .filter((r): r is { entry: SessionEntry; index: number; rank: number } => r.rank !== null)
+        .filter((r): r is { entry: E; index: number; rank: number } => r.rank !== null)
         .sort((a, b) => a.rank - b.rank || a.index - b.index)
         .map(r => r.entry)
 }

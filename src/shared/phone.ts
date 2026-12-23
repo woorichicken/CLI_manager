@@ -287,6 +287,11 @@ export interface PhoneSessionsResponse {
      */
     tree?: { rows: Array<{ id: string; depth: number }>; unlinked: string[] }
     /**
+     * The other Macs' sessions this Mac has only list rows for (decision 0030), read only on the phone too. `tree` holds
+     * such a row's id where it hangs under a session of this Mac. Absent: no other Mac has any.
+     */
+    otherMacs?: PhoneOtherMac[]
+    /**
      * Template id → logo (a 32×32 PNG data URL), once per template a listed session uses — not
      * once per row: the list is polled and a logo is a few KB. Absent when no row draws one.
      */
@@ -296,6 +301,33 @@ export interface PhoneSessionsResponse {
      * Mac, or its «Show Bots» off.
      */
     bots?: PhoneBot[]
+}
+
+export interface PhoneOtherMac {
+    id: string
+    name: string
+    /** It answers neither on its daemon nor on its API: its rows are its last answer's. */
+    unreachable: boolean
+    /** One line under its name: when it last answered, or why its sessions do not open from this Mac. */
+    note: string | null
+    /** Where its own phone page answers, when the Mac order has it switched on: a tap goes there. */
+    url: string | null
+    /** Why a tap goes nowhere (`url` null). */
+    noUrl?: string
+    sessions: PhoneOtherSession[]
+    /** Tree: its trees, sessions of this Mac that hang in them included. */
+    tree: Array<{ id: string; depth: number }>
+    /** List: the same without this Mac's sessions, which the list already has. */
+    list: Array<{ id: string; depth: number }>
+}
+
+export interface PhoneOtherSession {
+    id: string
+    name: string
+    state: 'waiting' | 'working' | 'exited' | 'starting' | 'idle'
+    /** masked on its own Mac and again here */
+    line: string
+    workRole?: SessionWorkRole
 }
 
 /** One document in the Artifact Dock, as the extension's side panel lists it. */
