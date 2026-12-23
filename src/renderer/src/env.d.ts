@@ -39,6 +39,7 @@ declare global {
             removeFromMacGroup: (macId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             stopWaitingForMac: (macId: string) => Promise<void>
             macGroupNotNow: () => Promise<void>
+            makeMacLogins: (macId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             onMacGroupChanged: (callback: () => void) => () => void
             checkRemoteHost: (id: string) => Promise<import('../../shared/remoteHosts').RemoteHostCheckResult>
             onRemoteHostsChanged: (callback: (hosts: import('../../shared/remoteHosts').RemoteHost[]) => void) => () => void

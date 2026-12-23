@@ -1,9 +1,8 @@
 import { spawn } from 'child_process'
-import { join } from 'path'
 import { isValidRemoteHost, shQuote } from '../../shared/remoteSession'
 import { GROUP_MAC_ID, type GroupTold } from '../../shared/macGroup'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
-import { groupSshArgs, privateFolder } from './groupFiles'
+import { groupSshArgs, privateFolder, sshControlPath } from './groupFiles'
 
 const TIMEOUT_MS = 30_000
 const CONNECT_TIMEOUT_SECONDS = 10
@@ -12,12 +11,15 @@ const KILL_GRACE_MS = 2_000
 const INFO_MAX_BYTES = 256 * 1024
 export const TOLD_SENTINEL = '__CLIM_GROUP_TOLD__'
 const ASK_SENTINEL = '__CLIM_GROUP_SAYS__'
+const OPEN_SENTINEL = '__CLIM_GROUP_OPEN__'
 
 export interface OverSshOptions {
     sshBinary?: string
     /** ssh's ControlPath folder, shared with the Control API's calls. */
     controlDir: string
     timeoutMs?: number
+    /** Another connection than the one the rest of the app uses (`signInControlPath`). */
+    controlPath?: string
 }
 
 /**
@@ -48,6 +50,18 @@ export const askCommand = (): string => `exec /bin/sh -c ${shQuote([
     `[ -f "$f" ] && head -c ${INFO_MAX_BYTES} "$f"`,
     'echo'
 ].join('\n'))}`
+
+/** CLI Manager is open there: something listens where its Control API says it does. The file is gone when it was quit. */
+const openCommand = (): string => `exec /bin/sh -c ${shQuote([
+    'f="${CLIMANAGER_HOME:-$HOME/.climanager}/control-api.json"',
+    'p=$(sed -n \'s|.*"url": *"http://127.0.0.1:\\([0-9][0-9]*\\)".*|\\1|p\' "$f" 2>/dev/null)',
+    `[ -n "$p" ] && /usr/bin/nc -z -w 3 127.0.0.1 "$p" >/dev/null 2>&1 && echo ${OPEN_SENTINEL}`,
+    'exit 0'
+].join('\n'))}`
+
+export async function openOverSsh(destination: string, options: OverSshOptions): Promise<boolean> {
+    return (await runOverSsh(destination, openCommand(), Buffer.alloc(0), options)).split('\n').some((line) => line.trim() === OPEN_SENTINEL)
+}
 
 /** It has no such file: an app from before decision 0035, or one that was never open. */
 export class NothingSaid extends Error {}
@@ -84,7 +98,7 @@ function runOverSsh(destination: string, command: string, input: Buffer, options
             '-o', 'BatchMode=yes',
             '-o', `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
             '-o', 'ControlMaster=auto',
-            '-o', `ControlPath=${join(options.controlDir, '%C')}`,
+            '-o', `ControlPath=${options.controlPath ?? sshControlPath(destination, options.controlDir)}`,
             '-o', `ControlPersist=${CONTROL_PERSIST_SECONDS}`,
             destination,
             command

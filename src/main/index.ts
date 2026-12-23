@@ -27,12 +27,13 @@ import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
-import { groupDir, writePrivate } from './group/groupFiles'
+import { setRemoteHostNames } from '../shared/remoteSession'
+import { groupDir, signInControlPath, writePrivate } from './group/groupFiles'
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
 import { aliasMac, type GroupTold } from '../shared/macGroup'
-import { askOverSsh, tellOverSsh } from './group/groupOverSsh'
+import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
@@ -152,7 +153,7 @@ import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
-import { remoteAnswerError, RemoteApiError, RemoteControlApi } from './RemoteControlApi'
+import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -785,6 +786,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
 const remoteHostStore = new RemoteHostStore(store, (hosts) => {
+    setRemoteHostNames(hosts)
     broadcast(REMOTE_HOSTS_CHANNEL, hosts)
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
@@ -792,6 +794,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     hostCatalog.emit()
     broadcast(MAC_GROUP_CHANNEL, null)
 })
+setRemoteHostNames(remoteHostStore.list())
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** ssh's kept connections: short, a unix socket path is at most 104 bytes. Tests with a real ssh have their own. */
 const remoteSshControlDir = (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH_CONTROL_DIR) || path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`)
@@ -1385,8 +1388,10 @@ function machineMark(): string {
         return ''
     }
 }
+const signInSsh = { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir, controlPath: signInControlPath(remoteSshControlDir) }
 const macGroup: MacGroup = new MacGroup({
     store,
+    version: app.getVersion(),
     ...(groupLogins ? { logins: groupLogins } : {}),
     reach: () => selfReach?.reach ?? null,
     entries: () => {
@@ -1407,7 +1412,8 @@ const macGroup: MacGroup = new MacGroup({
     // a test writes only into a home of its own
     say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
     closeDoor: (destination) => addMac.closeConnection(destination),
-    tell: (host, told) => tellOverSsh(host.target, told, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    // a Mac that was signed in to by hand is told over that connection
+    tell: (host, told) => tellOverSsh(host.target, told, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
     drop: dropGroupEntries,
     onRange: () => {
         hostCatalog.rangeChanged()
@@ -1462,13 +1468,11 @@ const addMac = new AddMac({
     knownHosts: path.join(os.homedir(), '.ssh', 'known_hosts'),
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     spawnPty: (file, args, size) => (require('node-pty') as typeof import('node-pty')).spawn(file, args, { name: 'xterm-256color', ...size, cwd: os.homedir(), env: process.env as Record<string, string> }),
-    ask: (destination) => askOverSsh(destination, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
-    health: async (destination, label) => {
-        const answer = await remoteControlApi.forward(destination, label, { method: 'GET', path: '/v1/health', client: OWNER_CALLS_CLIENT })
-        if (answer.status === 200) return JSON.parse(answer.body.toString('utf-8'))
-        const { code, message } = remoteAnswerError(answer.body, answer.status)
-        throw new RemoteApiError(answer.status, code, message)
-    },
+    ask: (destination) => askOverSsh(destination, signInSsh),
+    isOpen: (destination) => openOverSsh(destination, signInSsh),
+    waitsForSignIn: (id) => macGroup.waitsForSignIn(id),
+    signedInAgain: (id, hostKey, door, own) => macGroup.signedInAgain(id, hostKey, door, own),
+    leftOut: () => macGroup.leftOut(),
     me: () => hostCatalog.me,
     macs: () => {
         const members = macGroup.members()
@@ -3369,6 +3373,10 @@ app.whenReady().then(async () => {
     ipcMain.handle('mac-group-confirm', (event, macIds: unknown) => {
         fromMainWindow(event)
         return macGroup.confirm(Array.isArray(macIds) ? macIds.filter((id): id is string => typeof id === 'string') : [])
+    })
+    ipcMain.handle('mac-group-make-logins', (event, macId: unknown) => {
+        fromMainWindow(event)
+        return macGroup.makeLogins(typeof macId === 'string' ? macId : '')
     })
     ipcMain.handle('mac-group-not-now', (event) => {
         fromMainWindow(event)

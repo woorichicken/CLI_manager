@@ -24,6 +24,8 @@ export interface SshMac {
     folder: ToldFolder
     /** What Remote Login says there. */
     problem: Extract<GroupProblem, 'remote_login_off' | 'user_not_allowed'> | null
+    /** Remote Login was never on: it has no host key. */
+    unreachable?: boolean
     /** «Sessions from other Macs» was switched on. */
     letIn: boolean
     /** Destinations whose connection was ended. */
@@ -80,10 +82,11 @@ export class GroupSshNet {
         const store = { get: (key: string) => structuredClone(config.get(key)), set: (key: string, value: unknown) => void config.set(key, structuredClone(value)) }
         const mac = { box, sim, config, problem: null, letIn: false, closed: [] } as unknown as SshMac
         mac.hosts = new RemoteHostStore(store)
+        const reach = () => ({ user: os.userInfo().username, port: box.port, hosts: ['127.0.0.1'], hostKey: mac.unreachable ? null : box.hostKey(), problem: mac.unreachable ? 'remote_login_off' as const : mac.problem })
         Object.defineProperty(sim, 'hosts', { get: () => hostSessionsHosts(mac.hosts.list()) })
         mac.logins = new GroupLogins({
             me: () => this.id(name), hosts: mac.hosts, letSessionsIn: () => { mac.letIn = true }, sshBinary: box.ssh, dir: box.groupDir, keysFile: box.keysFile, now: () => this.net.now,
-            reach: async () => ({ user: os.userInfo().username, port: box.port, hosts: ['127.0.0.1'], hostKey: box.hostKey(), problem: mac.problem })
+            reach: async () => reach()
         })
         const options = { sshBinary: box.ssh, controlDir: box.controlDir }
         // a group's own name is looked up in this Mac's folder, not in this process's home
@@ -101,7 +104,7 @@ export class GroupSshNet {
         }
         mac.group = new MacGroup({
             store, me: () => this.catalog(name).me, reached: () => this.catalog(name).reached(), macs: () => this.direct(mac), logins: mac.logins, tell,
-            reach: () => ({ user: os.userInfo().username, port: box.port, hosts: ['127.0.0.1'], hostKey: box.hostKey(), problem: mac.problem }),
+            reach,
             entries: () => Object.fromEntries(this.direct(mac).flatMap((there) => {
                 const own = mac.hosts.list().find((host) => host.id === there.hostIds[0])
                 return there.id && own ? [[there.id, { ...(own.defaultCwd ? { defaultCwd: own.defaultCwd } : {}), ...(own.claudeAccount?.mode === 'fixed' ? { account: own.claudeAccount.name } : {}) }]] : []

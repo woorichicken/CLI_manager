@@ -58,7 +58,7 @@ Entries that already reach each other become the group after one confirmation, *
 
 | Step | What happens | Where |
 |---|---|---|
-| Sign in once | ssh runs in a terminal in the window: ssh itself shows the fingerprint and asks for the password. The app stores neither; My Macs on the new Mac shows its fingerprint to compare. Skipped when a key already lets this Mac in | this Mac |
+| Sign in once | ssh runs in a terminal in the window: ssh itself shows the fingerprint and asks for the password. The app stores neither; My Macs on the new Mac shows its fingerprint to compare. Skipped when a key already lets this Mac in; the app makes its own logins all the same | this Mac |
 | Look | CLI Manager's version, Remote Login, the user name, the Mac's names, its ssh **host** key (`/etc/ssh/ssh_host_ed25519_key.pub`, readable by any user), its group | the new Mac, over that login |
 | Confirm | A window names the Macs that will be able to open each other's terminals, and the file that gets a line on each. Nothing was changed before this | the person |
 | Write | An ssh key made there if it has none, one marked line per member in `~/.ssh/authorized_keys`, and a file its app reads to register the others | each Mac |
@@ -92,6 +92,9 @@ Entries that already reach each other become the group after one confirmation, *
   folder and fixed Claude account for it (the token is a file on that Mac, so the name is right from anywhere).
   «Follow aswap» is not copied: it means the aswap of the Mac that follows.
 
+- **A login found missing later** (a Mac was off, or too old to say, when the group was made) is offered in that Mac's row,
+  with what would be written; it is made when the person presses the button.
+- **«Sessions from other Macs»** is turned on once for each new login. Turned off afterwards, it stays off.
 - **Whose word counts.** A member's card (names, host key, key) comes from that Mac alone; from another member only the first
   word counts, which is how a new Mac learns of the others. What a Mac says is read over ssh from a file only its user can
   write, never from its Control API: while the app is closed any program there can answer on that port.
@@ -174,7 +177,8 @@ Mac that signs in shows ssh's words and points there.
 
 A group is a full mesh, and that has a price the group makes easy to run into: at ten Macs a round is 90 requests, 180 ssh
 and 77 KB (0030, measured), where nine Macs listing one hub cost 9, 18 and 8 KB. Up to ten Macs is measured; **an eleventh is
-refused** until more is. Other names of a Mac are tried one at a time.
+refused** until more is. A Mac's other names are tried one after
+another, at most four Macs at a time, and nothing waits for it.
 
 ## Slices
 

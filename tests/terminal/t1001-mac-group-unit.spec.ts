@@ -491,7 +491,7 @@ test.describe('T1001 what one Mac writes on another', () => {
     })
 
     test('the words of a row', () => {
-        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, setting: false, signIn: null, problems: [], sameNetwork: false, ...over })
+        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, setting: false, signIn: null, problems: [], sameNetwork: false, missing: [], ...over })
         const words = (over: Partial<GroupMacView>): ReturnType<typeof groupMacWords> => groupMacWords(mac(over), () => '3:22 PM')
         expect(words({})).toEqual({ chip: { tone: 'ok', text: 'Registered both ways' }, notes: [], warnings: [] })
         expect(words({ without: [{ name: 'C', off: true }] })).toEqual({ chip: { tone: 'wait', text: 'Registered · 2 of 3' }, notes: ['Registered both ways with A and B.'], warnings: ['C is off.'] })

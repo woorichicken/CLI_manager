@@ -26,7 +26,7 @@ export interface GroupRow {
      * Set when it joined with logins made by the app: the members it could already open (`to`) and that could already open
      * it (`from`), with a login of the person's own. Every other direction between it and a member is the app's to set up.
      */
-    hasLogin?: { to: string[]; from: string[] }
+    hasLogin?: { to: string[]; from: string[]; /** Members that can also sign in there with a key of the person's: it stays when the app's go. */ own?: string[] }
     /** The same Mac under the id it has now (removed rows only). */
     now?: string
 }
@@ -39,8 +39,8 @@ export interface GroupCard {
     port: number
     /** Tried in this order. */
     hosts: string[]
-    /** `ssh-ed25519 …`, no comment. */
-    hostKey: string
+    /** `ssh-ed25519 …`, no comment. Missing, and `hosts` empty: nobody can sign in there yet, and it can to the others. */
+    hostKey?: string
     key?: string
 }
 
@@ -75,7 +75,7 @@ export interface GroupReach {
 /** What one Mac says of itself and the group when it is asked directly (`GET /v1/group`). */
 export interface GroupInfo {
     /** `was`: the id the group knows it by, when its own has changed since. */
-    mac: { id: string; name: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach }
+    mac: { id: string; name: string; version?: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach }
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
@@ -108,7 +108,7 @@ function readRow(value: unknown): GroupRow | null {
     const login = (raw.hasLogin && typeof raw.hasLogin === 'object' ? raw.hasLogin : null) as Record<string, unknown> | null
     return {
         id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by,
-        ...(login ? { hasLogin: { to: readIds(login.to), from: readIds(login.from) } } : {}),
+        ...(login ? { hasLogin: { to: readIds(login.to), from: readIds(login.from), ...(readIds(login.own).length ? { own: readIds(login.own) } : {}) } } : {}),
         ...(raw.removed === true && typeof raw.now === 'string' && GROUP_MAC_ID.test(raw.now) ? { now: raw.now } : {})
     }
 }
@@ -128,10 +128,10 @@ export const isPort = (value: unknown): value is number => isCount(value, 65_535
 
 export function readGroupCard(value: unknown): GroupCard | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-    if (!isCount(raw.rev, GROUP_VERSION_MAX) || !isGroupUser(raw.user) || !isPort(raw.port) || !isEd25519Key(raw.hostKey)) return null
-    if (!Array.isArray(raw.hosts) || !raw.hosts.length || raw.hosts.length > GROUP_HOSTS_MAX || !raw.hosts.every(isGroupHost)) return null
+    if (!isCount(raw.rev, GROUP_VERSION_MAX) || !isGroupUser(raw.user) || !isPort(raw.port) || (raw.hostKey !== undefined && !isEd25519Key(raw.hostKey))) return null
+    if (!Array.isArray(raw.hosts) || (raw.hostKey ? !raw.hosts.length : raw.hosts.length > 0 || !raw.key) || raw.hosts.length > GROUP_HOSTS_MAX || !raw.hosts.every(isGroupHost)) return null
     if (raw.key !== undefined && !isEd25519Key(raw.key)) return null
-    return { rev: raw.rev, user: raw.user, port: raw.port, hosts: [...raw.hosts] as string[], hostKey: raw.hostKey, ...(raw.key ? { key: raw.key as string } : {}) }
+    return { rev: raw.rev, user: raw.user, port: raw.port, hosts: [...raw.hosts] as string[], ...(raw.hostKey ? { hostKey: raw.hostKey as string } : {}), ...(raw.key ? { key: raw.key as string } : {}) }
 }
 
 /** A group as another Mac or the disk gives it, or null when any part of it is not one: half a group is not taken. */
@@ -166,7 +166,7 @@ export function mergeCards(rows: readonly GroupRow[], ...from: Array<Record<stri
 }
 
 export const sameCard = (a: GroupCard, b: GroupCard): boolean => {
-    const words = (card: GroupCard): string => JSON.stringify([card.rev, card.user, card.port, card.hosts, card.hostKey, card.key ?? ''])
+    const words = (card: GroupCard): string => JSON.stringify([card.rev, card.user, card.port, card.hosts, card.hostKey ?? '', card.key ?? ''])
     return words(a) === words(b)
 }
 
@@ -237,7 +237,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     const problems = Array.isArray(mac.problems) ? GROUP_PROBLEMS.filter((problem) => (mac.problems as unknown[]).includes(problem)) : []
     return {
         mac: {
-            id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
+            id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(mac.version) ? { version: mac.version } : {}), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
             ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {})
         },
         group, reaches, ...(Object.keys(left).length ? { left } : {})
@@ -323,6 +323,8 @@ export interface GroupMacView {
     notTold: string[]
     /** It is in another group, with these Macs. */
     otherGroup: string[] | null
+    /** Directions between it and a member that nobody has a login for, and the app was not asked to make. */
+    missing: Array<{ from: string; to: string }>
     /** Its logins are made by the app, and some are still to come. */
     setting: boolean
     /** It never answered under the name the app gave it: the person may sign in again. */
@@ -407,10 +409,14 @@ export interface GroupAddPlan {
     /** Lines `~/.ssh/authorized_keys` gets, by Mac. */
     lines: Array<{ name: string; count: number }>
     off: string[]
+    /** Macs listed here that are in no group: as soon as there is one, nothing is shared with them any more. */
+    leftOut: string[]
 }
 
 export type GroupAddStep =
     | { step: 'signin' }
+    /** It is a member that was waiting for this sign-in: the rest goes on by itself. */
+    | { step: 'done' }
     | { step: 'confirm'; plan: GroupAddPlan }
     /** `again`: looking once more may help. `remoteLogin`: it may be off there. */
     | { step: 'error'; message: string; again?: boolean; remoteLogin?: boolean }

@@ -10,6 +10,7 @@ import type { SelfReach } from './selfReach'
 
 /** A member that does not answer is looked for under its other names this often. */
 export const LOOK_FOR_MS = 60_000
+const FILL_IN_MS = 10 * 60_000
 const TRY_SECONDS = 5
 
 export interface GroupLoginsDeps {
@@ -74,7 +75,6 @@ export class GroupLogins {
         if (group && letsIn.length + signsIn.length > 0) {
             const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)
             if (own && !sameCard(group.cards?.[me], own)) card = { ...own, rev: ((group.cards?.[me]?.rev ?? 0) % GROUP_VERSION_MAX) + 1 }
-            if (letsIn.length) this.deps.letSessionsIn()
         }
         // what was read is of a group that is gone: the next run writes the one that is
         if (!isCurrent()) return { card: null, problems }
@@ -97,7 +97,8 @@ export class GroupLogins {
         const hostKey = reach.hostKey ?? kept?.hostKey
         // the address it was added by comes last: it may be of one network only
         const hosts = [...new Set([...reach.hosts, ...(seen ? [seen.host] : []), ...(kept?.hosts ?? [])])].filter(isGroupHost).slice(0, GROUP_HOSTS_MAX)
-        if (!hostKey || !hosts.length) return null
+        // Remote Login was never on: nobody can come here, and the others still need this Mac's key to let it in
+        if (!hostKey || !hosts.length) return { user: reach.user, port: reach.port, hosts: [], key }
         return { user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? kept?.port ?? reach.port, hosts, hostKey, key }
     }
 
@@ -113,6 +114,8 @@ export class GroupLogins {
             const line = key ? gateLine(group!.id, id, key, this.dir) : null
             return line ? [line] : []
         })
+        // once for each login that is new: switched off by the person afterwards, it stays off
+        if (macIds.some((id) => !fs.existsSync(path.join(this.dir, 'members', id)))) this.deps.letSessionsIn()
         writeGate(macIds, this.dir)
         try {
             setOurLines(this.keysFile, lines)
@@ -131,9 +134,17 @@ export class GroupLogins {
             if (moved) this.deps.hosts.update(moved.id, { target: groupAlias(row.now!) })
         }
         for (const id of macIds) {
-            if (!group.cards?.[id] || this.deps.hosts.list().some((host) => host.target === groupAlias(id))) continue
+            if (!group.cards?.[id]?.hostKey) continue
             const name = group.rows.find((row) => row.id === id)!.name
             const { defaultCwd, account } = told[id] ?? {}
+            const made = this.deps.hosts.list().find((host) => host.target === groupAlias(id))
+            if (made) {
+                // it was made on another Mac's word, before the one that knows its folder and account was read
+                const isNew = (this.deps.now?.() ?? Date.now()) - made.createdAt < FILL_IN_MS
+                if (isNew && defaultCwd && !made.defaultCwd) this.deps.hosts.update(made.id, { defaultCwd })
+                if (isNew && account && !made.claudeAccount) this.deps.hosts.update(made.id, { claudeAccount: { mode: 'fixed', name: account } })
+                continue
+            }
             const input: RemoteHostInput = { target: groupAlias(id), enabled: true, runsCliManager: true }
             const more: RemoteHostInput = { ...(defaultCwd ? { defaultCwd } : {}), ...(account ? { claudeAccount: { mode: 'fixed', name: account } } : {}) }
             const names = [name, ...Array.from({ length: 8 }, (_, index) => `${name.slice(0, 58)} (${index + 2})`)]
