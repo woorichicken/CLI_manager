@@ -4,12 +4,14 @@ import path from 'path'
 import { entry, withSshMacs } from './fixtures/group-macs'
 import { ownLogin, sshRun } from './fixtures/ssh-box'
 import { withTwoMacs } from './fixtures/two-macs'
+import { closeApp } from './helpers'
 import { groupAlias } from '../../src/shared/macGroup'
 
 /**
  * T1006 — decision 0035 slice 3 in real apps. Over real ssh: «Remove from group…» names what goes and the key that stays,
  * then the Mac has no way in. With the terminal daemons of two apps: what runs on it leaves the list and runs on.
- * `T1006_SHOTS=<folder>` keeps the screens (1200×800).
+ * `T1006_SHOTS=<folder>` keeps the screens (1200×800); `T1006_OLD_APP_ROOT=<a build from before decision 0035>` adds a Mac
+ * with that app.
  */
 
 const shots = process.env.T1006_SHOTS
@@ -78,7 +80,7 @@ test('T1006 the sessions on it leave the list and run on', async () => {
     await withTwoMacs(undefined, async ({ mac, macCall, miniCall, miniSession }) => {
         const listed = async (call: typeof macCall): Promise<string[]> => (await call('GET', '/v1/sessions?scope=all')).json.map((session: { id: string }) => session.id)
         // one that the MacBook opened there
-        const opened = await macCall('POST', '/v1/sessions', { host: 'Mini', name: 'Opened from the MacBook', command: 'echo ready; exec cat' })
+        const opened = await macCall('POST', '/v1/sessions', { workspaceId: 'ws-mac', host: 'Mini', name: 'Opened from the MacBook', command: 'echo ready; exec cat' })
         expect(opened.status, JSON.stringify(opened.json)).toBe(200)
         const mine = opened.json.session.id as string
         await expect.poll(() => listed(miniCall), { timeout: 40_000 }).toContain(mine)
@@ -103,5 +105,47 @@ test('T1006 the sessions on it leave the list and run on', async () => {
         await miniCall('POST', `/v1/sessions/${mine}/input`, { text: 'still here' })
         await expect.poll(async () => JSON.stringify((await miniCall('GET', `/v1/sessions/${mine}/output`)).json), { timeout: 20_000 }).toContain('still here')
         await expect.poll(async () => (await miniCall('GET', '/v1/group')).json.group, { timeout: 30_000 }).toBeNull()
+    })
+})
+
+test('T1006 a Mac is added while one is off and one has an older app: each row says what is left', async () => {
+    test.setTimeout(240_000)
+    const old = process.env.T1006_OLD_APP_ROOT
+    const before = ['Office mini', 'June mini', ...(old ? ['Old Air'] : [])]
+    const alias = (name: string): string => name.toLowerCase().replace(/ /g, '')
+    await withSshMacs({
+        MacBook: { remoteHosts: before.map((name) => entry(name, { target: alias(name) })) },
+        'Office mini': { remoteHosts: ['MacBook', 'June mini'].map((name) => entry(name, { target: alias(name) })) },
+        'June mini': { remoteHosts: ['MacBook', 'Office mini'].map((name) => entry(name, { target: alias(name) })) },
+        ...(old ? { 'Old Air': { remoteHosts: [entry('MacBook', { target: 'macbook' })], appRoot: old } } : {}),
+        Studio: {}
+    }, (boxes) => {
+        for (const from of ['MacBook', ...before]) for (const to of ['MacBook', ...before]) if (from !== to) ownLogin(boxes[from], boxes[to], { alias: alias(to) })
+        ownLogin(boxes.MacBook, boxes.Studio, { alias: 'studio' })
+    }, async (macs) => {
+        const { page } = macs.MacBook.ctx
+        await openMyMacs(page)
+        const offer = page.getByTestId('mac-group-offer')
+        await expect(offer.locator('input[type="checkbox"]')).toHaveCount(before.length, { timeout: 60_000 })
+        await page.getByTestId('mac-group-confirm').click()
+        await expect(row(page, 'June mini').locator('[data-group-mac-chip]')).toHaveText('Registered both ways', { timeout: 60_000 })
+        if (old) await expect(row(page, 'Old Air').locator('[data-group-mac-chip]')).toHaveText('Update needed', { timeout: 30_000 })
+        await closeApp(macs['June mini'].ctx)
+        macs['June mini'].box.stop()
+        await expect(row(page, 'June mini').locator('[data-group-mac-chip]')).toHaveText(/^Off/, { timeout: 60_000 })
+
+        // a key of the person's opens it: nothing is asked
+        await page.getByTestId('add-mac').click()
+        await page.getByTestId('add-mac-address').fill('studio')
+        await page.getByTestId('add-mac-continue').click()
+        await expect(page.getByTestId('add-mac-facts')).toContainText('June mini', { timeout: 30_000 })
+        await page.getByTestId('add-mac-confirm').click()
+        await expect(row(page, 'Studio').locator('[data-group-mac-chip]')).toHaveText('Registering · 2 of 3', { timeout: 90_000 })
+        await expect(row(page, 'Studio')).toContainText('June mini is off — it registers by itself when it is on.')
+        await expect(row(page, 'June mini')).toContainText('Has not been told about Studio yet.')
+        await row(page, 'Studio').scrollIntoViewIfNeeded()
+        await shot(page, 'waiting')
+        await row(page, before.at(-1)!).scrollIntoViewIfNeeded()
+        await shot(page, 'waiting-below')
     })
 })
