@@ -1687,6 +1687,7 @@ export class ConversationService {
                     const code = (error as { code?: string }).code
                     if (code === 'awaiting_input') return wait('awaiting_input')
                     if (code === 'exited') return wait('exited')
+                    if (code === 'no_foreground') return wait('no_agent')
                     if (code === 'remote_disconnected') return wait('remote_disconnected')
                     if (code === AGENT_STARTING_CODE) return wait('starting')
                     if (code === 'not_started') return wait('not_running')
