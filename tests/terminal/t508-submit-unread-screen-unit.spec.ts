@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
 
 /**
  * T508 — fb-1217-chat W1 (lead's review of fb134ed3): after the Enter the send asks whether the prompt left the
@@ -16,7 +18,7 @@ const COLS = 100
 const RULE = '─'.repeat(COLS - 3)
 const BANNER = [' ▐▛███▛█   Claude Code v2.1.351', '']
 
-function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel' | 'dropped') {
+function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel' | 'dropped' | (() => string[])) {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: 30 }), hasTerminal: () => true } as never)
     events.emit('created', SESSION, COLS, 30)
@@ -25,6 +27,7 @@ function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel' | 'dropp
     const draw = (): void => {
         let rows: string[]
         if (!entered || afterEnter === 'dropped') rows = [...BANNER, RULE, `❯ ${draft}`, RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+        else if (typeof afterEnter === 'function') rows = afterEnter()
         else if (afterEnter === 'blank') rows = ['']
         else if (afterEnter === 'panel') rows = [' Settings', '', '  Theme      Dark', '', ' Esc to close']
         else if (afterEnter === 'working') rows = [...BANNER, `❯ ${draft}`, '', '✻ Working… (1s · ↓ 12 tokens)', RULE, '❯ ', RULE, '  esc to interrupt']
@@ -59,10 +62,95 @@ function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel' | 'dropp
         checklists: quiet
     } as unknown as ControlApiDeps)
     const blank = (): void => void events.emit('output', SESSION, '\x1b[2J\x1b[H')
-    return { service, writes, mirror, blank }
+    return { service, writes, mirror, blank, draw }
 }
 
 test.describe('T508 a send whose agent box is gone from an unread screen is not counted as sent', () => {
+    const tail = 'the visible end of this long message'
+    const long = 'a distinct first line ' + 'hidden '.repeat(450) + tail
+    const clipped = ['─── ↑ 27 more ' + '─'.repeat(70), '  the visible end of this', '  long message', RULE]
+
+    test('a clipped prompt showing only its tail does not confirm submission or get another Enter', async () => {
+        const { service, writes, mirror } = claudeScreen(() => clipped)
+        expect(await service.typeForChat(SESSION, long)).toBe(false)
+        expect(mirror.inputBox(SESSION)?.typed).toBe(tail)
+        expect(writes).toEqual([long, '\r'])
+    })
+
+    test('a clipped tail followed by a new draft containing the old head never gets a retry', async () => {
+        let rows = clipped
+        const { service, writes, mirror, draw } = claudeScreen(() => rows)
+        const flush = mirror.flush.bind(mirror)
+        let looks = 0
+        mirror.flush = async (id) => {
+            if (writes.includes('\r') && ++looks === 3) {
+                rows = [RULE, '❯ a distinct first line someone is editing', RULE]
+                draw()
+            }
+            await flush(id)
+        }
+        expect(await service.typeForChat(SESSION, long)).toBe(false)
+        expect(mirror.inputBox(SESSION)?.typed).toContain('someone is editing')
+        expect(writes).toEqual([long, '\r'])
+    })
+
+    test('a clipped tail in the transcript above an empty input box confirms submission', async () => {
+        const { service, writes } = claudeScreen(() => [...clipped, '', RULE, '❯ ', RULE])
+        expect(await service.typeForChat(SESSION, long)).toBe(true)
+        expect(writes).toEqual([long, '\r'])
+    })
+
+    for (const [how, after] of [
+        ['sent from the terminal', [...BANNER, '❯ a distinct first line', '', '✻ Working… (1s · ↓ 12 tokens)', RULE, '❯ ', RULE]],
+        ['cleared', [...BANNER, RULE, '❯ ', RULE]],
+        ['replaced by another long draft', [clipped[0], '  the end of something else', RULE]]
+    ] as const) {
+        test(`a queued message showing only its tail stays «not submitted» until it is ${how}`, async () => {
+            test.setTimeout(30_000)
+            let rows: readonly string[] = clipped
+            const { service, writes, mirror, draw } = claudeScreen(() => [...rows])
+            let agentScreen = ['✻ Working… (esc to interrupt)', RULE, '❯ ', RULE]
+            let outputAt = Date.now() - 20_000
+            const chat = new ConversationService({
+                session: () => ({ cwd: '/w', cliSessionId: 'c1', cliToolName: 'claude' }),
+                reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+                mirror: {
+                    screen: () => agentScreen, flush: (id: string) => mirror.flush(id), lastOutputAt: () => outputAt, hasExited: () => false,
+                    showsAwaitingInput: () => false, inputBox: (id: string) => mirror.inputBox(id), codexInput: () => null
+                },
+                hasTerminal: () => true,
+                writeInput: () => undefined,
+                type: (id: string, text: string) => service.typeForChat(id, text),
+                onChange: () => undefined,
+                agentProcess: async () => '4242'
+            } as unknown as ConversationServiceDeps)
+            const poll = async (times: number): Promise<void> => {
+                for (let i = 0; i < times; i++) {
+                    outputAt += 1
+                    await mirror.flush(SESSION)
+                    await (chat as unknown as { pollRound(): Promise<void> }).pollRound()
+                }
+            }
+            const unsent = async () => (await chat.getConversation(SESSION)).unsent ?? []
+            chat.subscribe(SESSION)
+            expect(await chat.send(SESSION, long)).toEqual({ status: 'queued' })
+            agentScreen = ['', RULE, '❯ ', RULE]
+            await poll(4)
+            const [row] = await unsent()
+            expect(row.reason).toBe('not_submitted')
+            expect(await chat.sendQueuedNow(SESSION, row.id)).toMatchObject({ status: 'rejected', reason: 'input_busy' })
+            expect((await unsent()).map((item) => item.reason)).toEqual(['not_submitted'])
+
+            rows = after
+            draw()
+            await poll(2)
+            expect((await unsent()).map((item) => item.reason)).toEqual(['left_input'])
+            expect(await chat.sendQueuedNow(SESSION, row.id)).toMatchObject({ status: 'rejected', reason: 'empty' })
+            expect(writes).toEqual([long, '\r'])
+            chat.unsubscribe(SESSION)
+        })
+    }
+
     test('the screen goes blank after Enter: not submitted, Enter pressed once only', async () => {
         test.setTimeout(30_000)
         const { service, writes } = claudeScreen('blank')
