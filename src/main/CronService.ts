@@ -208,6 +208,8 @@ export class CronService {
     private readonly asked = new Map<string, string>()
     /** «Resume» on a closed run while its new session is still starting — a second click joins it, no second session. */
     private readonly resuming = new Map<string, Promise<string>>()
+    /** A closed run's session id → the one it was opened again as. */
+    private readonly resumedAs = new Map<string, string>()
     /** «new» runs between opening their session and recording the run: their hidden session has no record yet. */
     private startingNew = 0
     /** Tidy runs waiting for their draft. */
@@ -671,11 +673,13 @@ export class CronService {
      */
     /** For another Mac: the run's session is there to be shown, opened again when it was closed — no window comes forward here. */
     async openForOtherMac(cronId: string, sessionId: string): Promise<string | null> {
-        const run = this.deps.store.runs().find((r) => r.cronId === cronId && r.sessionId === sessionId)
+        // the other Mac may still show the run with the session it had before it was opened again
+        const now = this.resumedAs.get(sessionId) ?? sessionId
+        const run = this.deps.store.runs().find((r) => r.cronId === cronId && r.sessionId === now)
         if (!run) return null
-        if (this.deps.background && this.deps.background.state(sessionId).kind !== 'gone') {
-            this.deps.background.reveal(sessionId)
-            return sessionId
+        if (this.deps.background && this.deps.background.state(now).kind !== 'gone') {
+            this.deps.background.reveal(now)
+            return now
         }
         if (!run.conversation || !(await this.resume(run, true))) return null
         return this.deps.store.runs().find((r) => r.id === run.id)?.sessionId ?? null
@@ -699,6 +703,7 @@ export class CronService {
         this.resuming.set(run.id, resuming)
         try {
             const resumedId = await resuming
+            if (run.sessionId) this.resumedAs.set(run.sessionId, resumedId)
             this.deps.store.updateRun(run.id, { sessionId: resumedId, closedAt: undefined })
             return true
         } finally {

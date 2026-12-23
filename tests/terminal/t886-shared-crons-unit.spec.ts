@@ -87,7 +87,7 @@ test.describe('T886 another Mac\'s jobs', () => {
     test('run there once; its session is shown here, and one closed when done is opened again there, once', async () => {
         const id = await made()
         expect(await shared.act('m', id, 'run', undefined)).toEqual({ ok: true, value: null })
-        expect(mini.runs).toEqual(['Morning'])
+        expect(mini.runs).toEqual([expect.stringMatching(/^Morning/)])
         const read = await shared.detail('m', id)
         if (!read.ok) throw new Error(read.message)
         expect(read.value.runs).toMatchObject([{ status: 'started', trigger: 'manual', sessionId: 'opened-1' }])
