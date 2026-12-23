@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'crypto'
 import {
     appLogin, eachHasTheOther, GROUP_MAC_ID, GROUP_MACS_MAX, GROUP_VERSION_MAX, groupMacName, groupOf, heardCards, liveRows, macNames, mergeRows, readGroupData,
-    readGroupInfo, rowsMissing, type GroupCandidate, type GroupCard, type GroupData, type GroupInfo, type GroupMacView, type GroupProblem, type GroupReach, type GroupRow,
+    readGroupInfo, rowsMissing, sameCard, type GroupCandidate, type GroupCard, type GroupData, type GroupInfo, type GroupMacView, type GroupProblem, type GroupReach, type GroupRow,
     type GroupTold, type MacGroupView
 } from '../../shared/macGroup'
 import type { AppliedLogins } from './GroupLogins'
@@ -484,7 +484,7 @@ export class MacGroup {
         return Object.entries(group.cards).some(([id, card]) => {
             if (id === macId || !(byMe(id) || byMe(macId))) return false
             // what it would not take is not told again and again (`heardCards`)
-            return !theirs[id] || (id === me ? JSON.stringify(card) !== JSON.stringify(theirs[id]) : theirs[id].rev === 0 && card.rev > 0)
+            return !theirs[id] || (id === me ? !sameCard(card, theirs[id]) : theirs[id].rev === 0 && card.rev > 0)
         })
     }
 

@@ -145,7 +145,7 @@ export class CatalogNet {
                 ownItems: () => (mac.before34 ? [] : mac.items),
                 onItemsChange: () => void (mac.itemsTold += 1),
                 macName: () => name,
-                newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`,
+                newMacId: () => `mac-${name.padEnd(4, 'x')}${mac.generation++ ? `-g${mac.generation}` : ''}`,
                 ...this.extras(mac)
             })
             mac.catalog.load()

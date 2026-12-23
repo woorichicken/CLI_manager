@@ -163,13 +163,21 @@ export function mergeCards(rows: readonly GroupRow[], ...from: Array<Record<stri
     return Object.keys(cards).length ? cards : undefined
 }
 
+export const sameCard = (a: GroupCard, b: GroupCard): boolean => {
+    const words = (card: GroupCard): string => JSON.stringify([card.rev, card.user, card.port, card.hosts, card.hostKey, card.key ?? ''])
+    return words(a) === words(b)
+}
+
 /**
  * What another Mac says of the cards. Only a Mac itself changes its own: from anyone else the first word counts, which is
  * how a new member learns of the others — a member could otherwise put its own key in another's place and keep it there.
  */
 export function heardCards(mine: Record<string, GroupCard> | undefined, theirs: Record<string, GroupCard> | undefined, from: string, me: string): Record<string, GroupCard> {
     const cards = { ...mine }
-    for (const [id, card] of Object.entries(theirs ?? {})) if (!cards[id] || (id !== me && (id === from || (cards[id].rev === 0 && card.rev > 0)))) cards[id] = card
+    for (const [id, card] of Object.entries(theirs ?? {})) {
+        const had = cards[id]
+        if (!had || (id !== me && !sameCard(had, card) && (id === from || (had.rev === 0 && card.rev > 0)))) cards[id] = card
+    }
     return cards
 }
 
