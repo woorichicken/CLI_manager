@@ -145,8 +145,12 @@ moduleWithLoad._load = function (request, parent, isMain) {
     if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
     return realLoad.call(this, request, parent, isMain)
 }
+// its own copy: another spec in this worker may have loaded one bound to another electron stub, or may load one after
+const MANAGER = require.resolve('../../src/main/TerminalManager')
+delete require.cache[MANAGER]
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+delete require.cache[MANAGER]
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
 moduleWithLoad._load = realLoad
