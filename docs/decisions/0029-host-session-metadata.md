@@ -36,6 +36,9 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
   edit free to proceed after checking the destination again. Reject a second hop. Explain a failed
   edit in the window and never save it locally. A lost reply may mean the host saved it, so the
   next poll reconciles the row.
+- Who sent a message is the owning app's record too (2026-12-23): its API typed it. A viewer asks for that session's
+  senders while its Chat is being read (`GET /v1/sessions/:id/api-inputs`) and joins them with its own. Hashes, times and
+  sender names cross; the words do not.
 - [0006](0006-control-api-reaches-every-session.md) makes the AI mark visible to the person.
   Show a mark from either Mac. Keep the host's mark separate so a host release cannot cancel a
   local wait and a local release cannot hide an AI still connected on the host. Keep the time of
