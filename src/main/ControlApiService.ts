@@ -24,7 +24,7 @@ import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
+import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
@@ -982,7 +982,7 @@ export class ControlApiService {
         // something may run behind the shell while Claude did not start: the prompt would be a command
         if ((await this.deps.terminals.foregroundProgram(terminalId)) === null) return 'Claude did not start, so the prompt was not typed. Look at the loop in the Loop tab.'
         const typed = await this.typeIntoLoop(terminalId, prompt, 'claude', undefined, generation)
-        return typed === 'submitted' ? null : `The prompt was not sent (${typed}). Look at the loop in the Loop tab.`
+        return typed === 'submitted' ? null : `About the first prompt: ${LOOP_TYPE_NOTES[typed]}.`
     }
 
     private loopPrompt(value: unknown): string | undefined {

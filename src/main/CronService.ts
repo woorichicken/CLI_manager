@@ -37,7 +37,8 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  */
 export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended'
 
-const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
+/** What became of a prompt that was not seen to go in: «lost» and «released» may have, so nobody is told to send it again unlooked. */
+export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
     busy: 'the loop\'s input line already has text someone was typing — nothing was typed, so the two do not mix',
     stuck: 'the prompt is still in the input box of the loop — send it in the Loop tab',
     gone: 'the loop terminal is gone',
