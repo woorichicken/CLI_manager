@@ -143,6 +143,31 @@ test.describe('T888 another Mac\'s checklists', () => {
         expect(calls).toEqual([])
     })
 
+    test('a whole checklist of another Mac is removed by its id, never by a title: said twice, the second must not reach further', async () => {
+        const local = own.create({ title: 'Release', items: [{ text: 'mine' }], client: 'x' } as never)!.checklist
+        expect((await http('DELETE', '/v1/checklists/Release')).status).toBe(200)
+        expect(own.list().map((entry) => entry.id)).not.toContain(local.id)
+        const again = await http('DELETE', '/v1/checklists/Release')
+        expect(again).toMatchObject({ status: 409, json: { error: { code: 'checklist_elsewhere', message: expect.stringMatching(new RegExp(`Mini has one.*${list.id}`)) } } })
+        expect(now().title).toBe('Release')
+        const item = now().items[1].id
+        expect((await http('DELETE', `/v1/checklists/Release/items/${item}`)).status, 'one item is still named by the title').toBe(200)
+        expect((await http('DELETE', `/v1/checklists/${list.id}`)).status).toBe(200)
+        expect(mini.checklists.list()).toEqual([])
+    })
+
+    test('a deadline saved twice in one edit: the second goes on from the first, and not over somebody else\'s', async () => {
+        const seen = checklistHeadRev(now())
+        const first = await shared.edit('m', list.id, { kind: 'update', due: '2026-12-30' }, seen)
+        expect(first).toEqual({ ok: true, value: { headRev: checklistHeadRev(now()) } })
+        const mine = (first as { value: { headRev: string } }).value.headRev
+        expect(await shared.edit('m', list.id, { kind: 'update', due: '2026-12-31' }, mine)).toMatchObject({ ok: true })
+        expect(now().due).toBe('2026-12-31')
+        mini.checklists.update(list.id, { due: '2027-01-05' } as never)
+        expect(await shared.edit('m', list.id, { kind: 'update', due: '2026-12-29' }, mine)).toMatchObject({ ok: false, changed: true })
+        expect(now().due).toBe('2027-01-05')
+    })
+
     test('the same title on two other Macs is refused, with both ids; a call passed on is not passed on again', async () => {
         extra = [{ owner: 'c', ownerName: 'Company', title: 'release', id: 'other-1' }]
         const refused = await http('POST', '/v1/checklists/Release/items/1', { done: true })

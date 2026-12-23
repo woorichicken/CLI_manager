@@ -3414,6 +3414,10 @@ export class ControlApiService {
         if ('ambiguous' in there) throw new ControlApiError(409, 'ambiguous_checklist', `More than one Mac has a checklist titled "${ref}": ${there.ambiguous.join(', ')}. Use its id.`)
         // by the title it was named by, when it was: its own Mac knows which checklist has that title now
         const request = call(encodeURIComponent(there.ref))
+        // «delete Release» said twice removes the one here, then would go on to another Mac's of that title
+        if (request.method === 'DELETE' && there.ref !== there.id && request.path.split('/').length === 4) {
+            throw new ControlApiError(409, 'checklist_elsewhere', `No checklist "${ref}" on this Mac; ${there.macName} has one. To delete that one, name it by its id: ${there.id}`)
+        }
         const result = request.method === 'GET' ? await this.deps.readOwner(there.macId, request.path) : await this.deps.askOwner(there.macId, request as OwnerRequest)
         if (!result.ok) throw new ControlApiError(result.status ?? (result.why === 'unreachable' || result.why === 'unknown' ? 502 : 409), result.code ?? `owner_${result.why}`, result.message)
         return { body: result.body }

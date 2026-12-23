@@ -1,6 +1,6 @@
 import type { ItemState } from '../shared/bots'
 import type { OwnerAnswer } from '../shared/sharedCrons'
-import type { ChecklistEdit, WholeChecklist } from '../shared/sharedChecklists'
+import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { SharedItem } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem } from '../shared/types'
 import { cleanText } from './ChecklistStore'
@@ -15,8 +15,8 @@ export interface SharedChecklistsDeps {
     copies(): Array<{ owner: string; ownerName: string; item: Extract<SharedItem, { kind: 'checklist' }> }>
 }
 
-/** `ref`: what its own Mac finds it by. */
-export type ChecklistElsewhere = { macId: string; ref: string } | { ambiguous: string[] } | null
+/** `ref`: what its own Mac finds it by. `id`, `macName`: for a call that takes no title. */
+export type ChecklistElsewhere = { macId: string; macName: string; id: string; ref: string } | { ambiguous: string[] } | null
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {})
 const text = (value: unknown, max = 8_000): string | undefined => (typeof value === 'string' && value ? value.slice(0, max) : undefined)
@@ -80,11 +80,12 @@ export class SharedChecklists {
         return { ok: true, value: { checklist, revs: { rev: body.rev, headRev: body.headRev, itemRevs } } }
     }
 
-    async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<null>> {
+    async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<ChecklistSaved | null>> {
         const request = isId(macId) && isId(checklistId) ? requestOf(checklistId, edit as ChecklistEdit) : null
         if (!request) return NOT_ONE
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
-        return result.ok ? { ok: true, value: null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) }
+        const headRev = result.ok ? record(result.body).headRev : undefined
+        return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) }
     }
 
     /**
@@ -94,11 +95,11 @@ export class SharedChecklists {
     find(ref: string): ChecklistElsewhere {
         const copies = this.deps.copies()
         const byId = copies.find((copy) => copy.item.id === ref)
-        if (byId) return { macId: byId.owner, ref }
+        if (byId) return { macId: byId.owner, macName: byId.ownerName, id: ref, ref }
         const title = cleanText(ref)
         const named = copies.filter((copy) => copy.item.title.toLowerCase() === title.toLowerCase())
         if (named.length > 1) return { ambiguous: named.map((copy) => `${copy.ownerName} (${copy.item.id})`) }
-        return named.length ? { macId: named[0].owner, ref: title } : null
+        return named.length ? { macId: named[0].owner, macName: named[0].ownerName, id: named[0].item.id, ref: title } : null
     }
 }
 

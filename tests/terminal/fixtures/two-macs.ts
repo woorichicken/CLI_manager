@@ -50,7 +50,8 @@ export interface Pair {
     miniHome: string
 }
 
-export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>): Promise<void> {
+/** `seeds`: more of each Mac's config.json. */
+export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown> } = {}): Promise<void> {
     const apps: LaunchResult[] = []
     const temps: string[] = []
     let daemonPid = 0
@@ -66,7 +67,7 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('mini'), name: 'Mini work', sessions: [] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { ...ticks, HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_MAC_NAME: 'Mini' },
-            config: { sessionsFromOtherMacs: { enabled: true } },
+            config: { sessionsFromOtherMacs: { enabled: true }, ...seeds.mini },
             ...(miniAppRoot ? { appRoot: miniAppRoot } : {})
         })
         apps.push(mini)
@@ -87,7 +88,7 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
                 CLIMANAGER_TEST_REMOTE_BRIDGE: `HOME=${q(box.home)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
             },
             // one Mac under two names, as an alias and an address would be
-            config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', ...entry }, { id: 'h-mini2', name: 'Mini by address', ...entry, target: 'mini-address' }] }
+            config: { ...seeds.mac, remoteHosts: [{ id: 'h-mini', name: 'Mini', ...entry }, { id: 'h-mini2', name: 'Mini by address', ...entry, target: 'mini-address' }] }
         })
         apps.push(mac)
         await resizeMainWindow(mac.app, 1200, 800)

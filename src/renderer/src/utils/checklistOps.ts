@@ -4,7 +4,8 @@ import type { Checklist, ChecklistItem } from '../../../shared/types'
 import { asOfWords } from '../../../shared/hostCatalog'
 import type { HeaderChecklist } from '../hooks/useChecklists'
 
-export type ChecklistOpResult = { ok: true } | { ok: false; message: string }
+/** `headRev`: another Mac's title and deadline as this change left them. */
+export type ChecklistOpResult = { ok: true; headRev?: string } | { ok: false; message: string }
 
 /** How long until a checklist its Mac did not answer whole is asked for again, while the panel shows it (ms). */
 const WHOLE_RETRY_MS = 5_000
@@ -67,7 +68,7 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) 
         const what = 'itemId' in edit ? edit.itemId : list.id
         wait(what, true)
         const answer = await window.api.editOwnerChecklist(mac.id, list.id, edit, rev).finally(() => wait(what, false))
-        if (answer.ok) return { ok: true }
+        if (answer.ok) return { ok: true, ...(answer.value ? { headRev: answer.value.headRev } : {}) }
         say(answer.message)
         return answer
     }
