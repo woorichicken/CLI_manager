@@ -293,7 +293,8 @@ error until it has a row, and T488 counts the rows against the interface.
   are not echoed back.
 - Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
   (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
-  move itself; `aiFolderName` is open), `keyboard` and `chat` (not opened yet; `chat` holds the dictation log, 0012).
+  move itself; `aiFolderName` is open), and every field of `chat` but the quick replies (`lockedFields` lists them;
+  the dictation log's two switches are the person's — 0012). `keyboard` is open. Both have routes of their own, below.
   `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open, and
   `showProgressReports` (Settings › Chat «Show progress reports»; null: off).
   The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
@@ -304,6 +305,37 @@ error until it has a row, and T488 counts the rows against the interface.
   Read-only: `github` (filled from git config by «Check Git Config»), `theme` (only Dark exists), `fontFamily`,
   `notifications`, `portActionLogs`, `hasCompletedOnboarding`. The live list is `GET /v1/settings` `keys`.
 - MCP `get_settings` and `update_settings` (`settings`: the keys to change).
+
+### Quick replies and keyboard shortcuts
+
+Two shapes on purpose (2026-12-23). A route per item changes one reply or one action and leaves the rest, so two callers
+who read the same list both keep their change; `PATCH /v1/settings` makes a Mac's list or map what was sent, for copying
+one Mac to another and for swapping two actions' keys. Both save through the same step, so windows and phones follow.
+
+- **Quick replies** (`GET /v1/quick-replies`) → `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max }`.
+  - `id` is made from the text: the same on every Mac, and new when the text changes — an edit aimed at a reply someone
+    changed meanwhile is `404 quick_reply_not_found`, not a change to another one. `:reply` is the id or the text; through
+    `/v1/hosts/:host/api/…` use the id, since a text with `/` cannot be a path there.
+  - `shownInChat` is Settings › Chat «Quick replies» (`chat.showQuickReplies`). `shownOnPhones` is true once a list is
+    saved on this Mac: the app's own four are not shown on a phone until then, and a phone can still switch them off.
+  - At most 8 (`409 quick_replies_full`), one line of up to 2,000 characters, no repeats (`409 quick_reply_exists`), a
+    colour of the seven or null. A reply keeps its colour when its text or place changes.
+- **Keyboard shortcuts** (`GET /v1/keyboard-shortcuts`) → every action of Settings › Keyboard with `label`, `description`,
+  `group`, `binding` (the keys in effect, null: none), `default`, `changed`, plus the two scroll switches.
+  - `PATCH …/:action` with `{ modifiers, code }`: at least one of `mod` (⌘ on a Mac) · `shift` · `alt`, and one character
+    or a named key (`ArrowLeft`, `PageUp`, `F5`, …). `key`, the label, is written by the app. `ctrl` is refused: it belongs
+    to the terminal. `DELETE …/:action` puts the default back.
+  - Refused as the screen refuses it: `404 unknown_shortcut`, `400 bad_shortcut`, `409 shortcut_in_use` with `usedBy` —
+    also when the default to put back was given to another action. `⇧}` and `⇧]` count as the same keys (US layout).
+- **In `PATCH /v1/settings`**: `chat: { quickReplies: [text, …], quickReplyColors: { text: colour }, showQuickReplies }` —
+  the list is replaced, a colour for a reply not on it is refused, a removed reply's colour goes. `keyboard: { shortcuts:
+  { action: { modifiers, code } | null } }` is merged action by action and checked as one change (null: the default; an
+  empty `{ modifiers: [], code: '' }`: no keys); `shortcuts: null` resets them all.
+- **An open Settings window** merges reply by reply and action by action (`mergeEditedList`, `mergeShortcuts`): an unsaved
+  row or key stays unless the API gave that key to another action meanwhile. **A phone page on screen** compares
+  `chatSettingsRev` in its 3-second session list with the one in `/me` and reads `/me` again when they differ.
+- Another Mac: `/v1/hosts/<host>/api/v1/quick-replies` and so on; that Mac's app must be of a version that has them (an
+  older one answers `404`, or `403 setting_locked` for `chat` and `keyboard`).
 
 ## Inbox
 
@@ -874,6 +906,14 @@ in place, and no links are copied to an heir.
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
 | GET | `/v1/settings` | | `{ settings, keys, elsewhere }` — every Settings value and whether the API may change it ([section](#settings)) |
 | PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
+| GET | `/v1/quick-replies` | | `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max }` ([section](#quick-replies-and-keyboard-shortcuts)) |
+| POST | `/v1/quick-replies` | `{ text, color?, index? }` | `201` the list plus `quickReply`. `409 quick_reply_exists` · `409 quick_replies_full` |
+| PATCH | `/v1/quick-replies/:reply` | `{ text?, color?, index? }` (`POST` too) | the list plus `quickReply` — `:reply` = id or text. `404 quick_reply_not_found` · `409 quick_reply_exists` |
+| DELETE | `/v1/quick-replies/:reply` | | the list. `404 quick_reply_not_found` |
+| GET | `/v1/keyboard-shortcuts` | | `{ shortcuts: [{ action, label, description, group, binding, default, changed }], scrollShortcuts, showScrollButtons }` |
+| GET | `/v1/keyboard-shortcuts/:action` | | `{ shortcut }`. `404 unknown_shortcut` |
+| PATCH | `/v1/keyboard-shortcuts/:action` | `{ modifiers, code }` (`POST` too) | `{ shortcut }`. `400 bad_shortcut` · `409 shortcut_in_use` (`usedBy`) |
+| DELETE | `/v1/keyboard-shortcuts/:action` | | `{ shortcut }` — back to its default. `409 shortcut_in_use` when another action has it |
 | GET | `/v1/claude-account` | | `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — the Claude account new local sessions start with ([section](#claude-account-on-this-mac)) |
 | POST | `/v1/claude-account` | `{ mode: 'none' }` or `{ mode: 'fixed', name }` | the same — new local ptys read `~/.config/climanager-tokens/token-<name>`; open ones keep theirs. `400 bad_account` |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=&controlledOnly=1` | `{ session, mode, cols, rows, lines[] }`. Optional `controlledOnly=1` preserves the AI mark and returns 409 `disconnected` if released before or during the read, also when another call put the mark back meanwhile. |
@@ -1044,7 +1084,7 @@ its Enter already went in and could not be confirmed: read the screen before sen
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `create_loop` (`project`, `prompt`), `start_loop` (`loop`, `prompt`, `restart`), `remove_loop` (`loop`), `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`), `plugin_install` (`folder` or `repo`), `plugin_restart` (`plugin_id`), `plugin_set_enabled` (`plugin_id`, `enabled`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (optional `hand_to`, returns `result.isError: true` and `input_busy` for a draft unless `force: true`. Older versions and REST `DELETE` close by default), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `bot_webhooks`, `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (optional `hand_to`, returns `result.isError: true` and `input_busy` for a draft unless `force: true`. Older versions and REST `DELETE` close by default), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `list_quick_replies`, `add_quick_reply` (`text`, `color`, `index`), `update_quick_reply` (`reply` + the same), `remove_quick_reply` (`reply`), `list_keyboard_shortcuts`, `set_keyboard_shortcut` (`action`, `modifiers`, `code`), `reset_keyboard_shortcut` (`action`), `bot_webhooks`, `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers

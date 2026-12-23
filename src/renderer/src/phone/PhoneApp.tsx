@@ -307,6 +307,7 @@ export function PhoneApp() {
                     if (next && !stopped) {
                         setData(next)
                         setOffline(false)
+                        if (next.chatSettingsRev !== undefined && next.chatSettingsRev !== me.chatSettingsRev) loadMe()
                         // another session asked or finished a long turn while this page is open
                         const now = Date.now()
                         const news = dropletFor(seen.current, next.sessions, openIdRef.current, now)

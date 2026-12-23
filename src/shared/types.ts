@@ -1,5 +1,6 @@
+import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, mergeEditedList, type ChatPreferences } from './conversation'
 import type { HostMemo } from './hostMemo'
-import type { ChatPreferences } from './conversation'
+import { sameChord } from './shortcutKeys'
 import type { SessionWorkRole } from './sessionLabels'
 import type { RemoteTarget } from './remoteSession'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
@@ -408,10 +409,43 @@ export function withChangedSettings(copy: UserSettings, saved: UserSettings, cha
     for (const key of changed) {
         const value = source[key]
         if (value === undefined) delete next[key]
-        else if (baseline && isPlainObject(value) && isPlainObject(next[key])) next[key] = mergeChangedFields(next[key] as Record<string, unknown>, value, loaded[key])
+        else if (baseline && isPlainObject(value) && isPlainObject(next[key])) next[key] = mergeObjectSetting(key, next[key] as Record<string, unknown>, value, loaded[key])
         else next[key] = value
     }
     return next as unknown as UserSettings
+}
+
+function mergeObjectSetting(key: keyof UserSettings, edited: Record<string, unknown>, saved: Record<string, unknown>, loaded: unknown): Record<string, unknown> {
+    const merged = mergeChangedFields(edited, saved, loaded)
+    const before = isPlainObject(loaded) ? loaded : {}
+    if (key === 'chat') return { ...merged, ...mergeQuickReplies(edited, saved, before) }
+    if (key === 'keyboard' && isPlainObject(edited.shortcuts)) return { ...merged, shortcuts: mergeShortcuts(edited.shortcuts, saved.shortcuts, before.shortcuts) }
+    return merged
+}
+
+/** Reply by reply and colour by colour: a reply typed in the window and one added elsewhere both stay. */
+function mergeQuickReplies(edited: ChatPreferences, saved: ChatPreferences, before: ChatPreferences): Pick<ChatPreferences, 'quickReplies' | 'quickReplyColors'> {
+    const replies = (chat: ChatPreferences): string[] => chat.quickReplies ?? DEFAULT_QUICK_REPLIES
+    const quickReplies = cleanQuickReplies(mergeEditedList(replies(edited), replies(saved), replies(before)))
+    const colors = mergeChangedFields(edited.quickReplyColors ?? {}, saved.quickReplyColors ?? {}, before.quickReplyColors)
+    const stillDefault = saved.quickReplies === undefined && JSON.stringify(quickReplies) === JSON.stringify(DEFAULT_QUICK_REPLIES)
+    return { quickReplies: stillDefault ? undefined : quickReplies, quickReplyColors: keepQuickReplyColors(colors, quickReplies) }
+}
+
+/** Action by action. An unsaved key that was given to another action elsewhere meanwhile goes back to what is saved. */
+function mergeShortcuts(edited: Partial<KeyboardShortcutMap>, savedMap: unknown, beforeMap: unknown): Partial<KeyboardShortcutMap> {
+    const saved: Partial<KeyboardShortcutMap> = isPlainObject(savedMap) ? savedMap : {}
+    const before: Partial<KeyboardShortcutMap> = isPlainObject(beforeMap) ? beforeMap : {}
+    const merged = mergeChangedFields(edited, saved, before)
+    const actions = Object.keys({ ...merged, ...saved }) as ShortcutAction[]
+    const changed = actions.filter((action) => saved[action]?.code && JSON.stringify(saved[action]) !== JSON.stringify(before[action]))
+    for (const action of actions) {
+        const binding = merged[action]
+        if (!binding || changed.includes(action) || !changed.some((other) => sameChord(saved[other]!, binding))) continue
+        if (saved[action]) merged[action] = saved[action]
+        else delete merged[action]
+    }
+    return merged
 }
 
 /** `edited` with the fields where `saved` differs from what was loaded taken from `saved`. */
@@ -701,13 +735,11 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
  */
 export function effectiveShortcuts(overrides?: Partial<KeyboardShortcutMap>): KeyboardShortcutMap {
     const stored = overrides ?? {}
-    const same = (a: KeyBinding, b: KeyBinding): boolean =>
-        a.code.toLowerCase() === b.code.toLowerCase() && a.modifiers.length === b.modifiers.length && a.modifiers.every((m) => b.modifiers.includes(m))
     const taken = Object.values(stored).filter((binding): binding is KeyBinding => Boolean(binding && binding.code))
     const result = { ...DEFAULT_SHORTCUTS, ...stored } as KeyboardShortcutMap
     for (const action of Object.keys(DEFAULT_SHORTCUTS) as ShortcutAction[]) {
         if (stored[action]) continue
-        if (taken.some((binding) => same(binding, DEFAULT_SHORTCUTS[action]))) result[action] = { key: '', modifiers: [], code: '' }
+        if (taken.some((binding) => sameChord(binding, DEFAULT_SHORTCUTS[action]))) result[action] = { key: '', modifiers: [], code: '' }
     }
     return result
 }

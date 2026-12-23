@@ -28,6 +28,33 @@ export function keyFromCode(code: string): string | null {
     return PUNCTUATION_BY_CODE[code] ?? null
 }
 
+/** The same chord as Settings › Keyboard records it: the key without its case, and the same modifiers in any order. */
+export function sameChord(a: KeyBinding, b: KeyBinding): boolean {
+    return a.code.toLowerCase() === b.code.toLowerCase()
+        && a.modifiers.length === b.modifiers.length
+        && a.modifiers.every((modifier) => b.modifiers.includes(modifier))
+}
+
+const UNSHIFTED_ON_US_KEYS: Record<string, string> = {
+    '{': '[', '}': ']', '~': '`', '<': ',', '>': '.', '?': '/', '|': '\\', ':': ';', '"': "'", '_': '-', '+': '=',
+    '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0'
+}
+
+/** `sameChord`, with ⇧} and ⇧] as one key: a binding typed by hand has no physical key to compare, so a US keyboard is assumed. */
+export function sameChordOnUsKeys(a: KeyBinding, b: KeyBinding): boolean {
+    const plain = (binding: KeyBinding): KeyBinding =>
+        binding.modifiers.includes('shift') ? { ...binding, code: UNSHIFTED_ON_US_KEYS[binding.code] ?? binding.code } : binding
+    return sameChord(plain(a), plain(b))
+}
+
+/** The action other than `except` whose binding `uses` the chord. An unbound action uses none. */
+export function actionUsing(shortcuts: KeyboardShortcutMap, except: ShortcutAction, uses: (binding: KeyBinding) => boolean): ShortcutAction | null {
+    for (const [action, binding] of Object.entries(shortcuts) as [ShortcutAction, KeyBinding][]) {
+        if (action !== except && binding?.code && uses(binding)) return action
+    }
+    return null
+}
+
 export function shortcutMatches(press: KeyPress, binding: KeyBinding, isMac: boolean): boolean {
     const wanted = binding.code.toLowerCase()
     const keyMatches = press.key.toLowerCase() === wanted || keyFromCode(press.code) === wanted

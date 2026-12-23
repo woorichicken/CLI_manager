@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Reorder, useDragControls } from 'framer-motion'
 import { GripVertical, Plus, X } from 'lucide-react'
-import { QUICK_REPLY_COLORS, keepQuickReplyColors, quickReplyColorOf, type QuickReplyColor } from '../../../shared/conversation'
+import { MAX_QUICK_REPLIES, QUICK_REPLY_COLORS, cleanQuickReplies, keepQuickReplyColors, quickReplyColorOf, type QuickReplyColor } from '../../../shared/conversation'
 // the colour dot is the chat's own chip (.chat-quick-reply), so it shows exactly what the chat will
 import './ChatView/chat.css'
-
-/** The chat shows this many chips at most — the list was cut here before (one per line), so it still is. */
-export const MAX_QUICK_REPLIES = 8
 
 /** The swatch for each colour — the 500 shade, which reads as that colour on either theme. */
 const SWATCH: Record<QuickReplyColor, string> = {
@@ -48,11 +45,7 @@ interface Row {
 
 /** What is saved: the rows' texts, without blanks or repeats, and the colours of those texts (first row wins). */
 function toSaved(rows: Row[]): { quickReplies: string[]; quickReplyColors: Record<string, QuickReplyColor> | undefined } {
-    const quickReplies = rows
-        .map((row) => row.text.trim())
-        .filter(Boolean)
-        .filter((text, index, all) => all.indexOf(text) === index)
-        .slice(0, MAX_QUICK_REPLIES)
+    const quickReplies = cleanQuickReplies(rows.map((row) => row.text))
     const byText: Record<string, QuickReplyColor> = {}
     const seen = new Set<string>()
     for (const row of rows) {
@@ -93,12 +86,20 @@ export function QuickReplyEditor({ replies, colors, onChange }: QuickReplyEditor
     // what this editor last saved: the rows keep their blank and repeated lines while they match it
     const lastSaved = useRef(savedKey({ quickReplies: replies, quickReplyColors: colors }))
 
-    // a change from elsewhere (not this editor) starts the rows over
+    // a change from elsewhere (not this editor) redraws the rows; one whose text is still there stays the same row, so
+    // the box being typed in keeps its caret, and rows with no text yet stay at the end
     useEffect(() => {
         const key = savedKey({ quickReplies: replies, quickReplyColors: colors })
         if (key === lastSaved.current) return
         lastSaved.current = key
-        setRows(fromSaved(replies, colors))
+        setRows((shown) => {
+            const next = fromSaved(replies, colors).map((row) => {
+                const old = shown.find((candidate) => candidate.text.trim() === row.text)
+                return old ? { ...old, color: row.color } : row
+            })
+            const blank = shown.filter((row) => !row.text.trim())
+            return [...next, ...blank].slice(0, Math.max(MAX_QUICK_REPLIES, next.length))
+        })
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [replies, colors])
 

@@ -54,6 +54,9 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
   read and change (`GET`/`PATCH /v1/settings`), except what lets the API widen its own reach: switching itself off or
   moving its port, the phone server (0009), the agent hook install (0002). One table (`main/settingsApi.ts`) names each
   key's access and reason — [`../architecture/control-api.md`](../architecture/control-api.md#settings).
+  *(2026-12-23, person's request)* Quick replies and keyboard shortcuts opened too, with a route per item beside the
+  whole patch: a list that can only be sent whole loses one of two edits made at the same time. The rest of Settings ›
+  Chat stays closed, the dictation log's switches (0012) among it.
 - **MCP is hand-rolled** (four methods). The official SDK would add an Express stack to the main
   bundle for them. Claude Code 2.1.278's HTTP MCP client was verified against it end to end.
 

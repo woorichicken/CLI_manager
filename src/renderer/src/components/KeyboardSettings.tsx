@@ -12,21 +12,13 @@ import {
 } from '../../../shared/types'
 import { RotateCcw } from 'lucide-react'
 import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
-import { keyFromCode } from '../hooks/useKeyboardShortcuts'
+import { keyFromCode, matchShortcut } from '../hooks/useKeyboardShortcuts'
+import { actionUsing, sameChord } from '../../../shared/shortcutKeys'
 import { formatBinding } from '../utils/shortcutHints'
 
 interface KeyboardSettingsProps {
     settings: UserSettings
     setSettings: React.Dispatch<React.SetStateAction<UserSettings>>
-}
-
-
-function bindingsEqual(a: KeyBinding, b: KeyBinding): boolean {
-    if (a.code.toLowerCase() !== b.code.toLowerCase()) return false
-    if (a.modifiers.length !== b.modifiers.length) return false
-    const sortedA = [...a.modifiers].sort()
-    const sortedB = [...b.modifiers].sort()
-    return sortedA.every((m, i) => m === sortedB[i])
 }
 
 function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
@@ -92,14 +84,9 @@ export function KeyboardSettings({ settings, setSettings }: KeyboardSettingsProp
         }))
     }, [setSettings])
 
-    const findConflict = useCallback((binding: KeyBinding, excludeAction: ShortcutAction): string | null => {
-        for (const [action, existingBinding] of Object.entries(shortcuts)) {
-            if (action === excludeAction) continue
-            if (bindingsEqual(binding, existingBinding)) {
-                return SHORTCUT_LABELS[action as ShortcutAction].label
-            }
-        }
-        return null
+    const findConflict = useCallback((press: KeyboardEvent, binding: KeyBinding, excludeAction: ShortcutAction): string | null => {
+        const action = actionUsing(shortcuts, excludeAction, (existing) => sameChord(existing, binding) || matchShortcut(press, existing))
+        return action && (SHORTCUT_LABELS[action]?.label ?? action)
     }, [shortcuts])
 
     useEffect(() => {
@@ -148,7 +135,7 @@ export function KeyboardSettings({ settings, setSettings }: KeyboardSettingsProp
             }
 
             // Check for conflicts
-            const conflictName = findConflict(newBinding, recordingAction)
+            const conflictName = findConflict(e, newBinding, recordingAction)
             if (conflictName) {
                 setConflict(`Already used by "${conflictName}"`)
                 return

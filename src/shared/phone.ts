@@ -40,7 +40,7 @@ export interface PhoneMac {
 
 /** GET /api/phone/me — who this request is. */
 export type PhoneMe =
-    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; macName?: string; macs?: PhoneMac[]; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; progressReports?: true; otherSessionMessages?: 'hide'; dock?: true }
+    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; macName?: string; macs?: PhoneMac[]; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; progressReports?: true; otherSessionMessages?: 'hide'; dock?: true; chatSettingsRev?: string }
     | { access: 'none'; reason: PhoneRefusal }
 
 /** `push` is absent when the Mac's alert key file is malformed: the page shows no bell. */
@@ -296,6 +296,8 @@ export interface PhoneSessionsResponse {
      * Mac, or its «Show Bots» off.
      */
     bots?: PhoneBot[]
+    /** `PhoneMe.chatSettingsRev` as it is now: another value here means the page's copy of Settings › Chat is old. Absent: an older Mac. */
+    chatSettingsRev?: string
 }
 
 /** One document in the Artifact Dock, as the extension's side panel lists it. */

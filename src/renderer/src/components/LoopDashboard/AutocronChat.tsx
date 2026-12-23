@@ -63,7 +63,11 @@ function useChatPreferences(): ChatPreferences | undefined {
         window.api.getSettings().then((settings) => {
             if (!cancelled) setPreferences(settings ? chatPreferencesOf(settings) : undefined)
         }).catch(() => {})
-        return () => { cancelled = true }
+        const unsubscribe = window.api.onSettingsChanged?.(({ settings }) => setPreferences(chatPreferencesOf(settings)))
+        return () => {
+            cancelled = true
+            unsubscribe?.()
+        }
     }, [])
     return preferences
 }
