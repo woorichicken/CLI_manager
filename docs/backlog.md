@@ -336,6 +336,12 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 앱 탭 `app:android` 하나 · adb 는 사람 PATH 의 것(로그인 셸) · scrcpy-server 는 받은 판 고정 · 그림은 WebCodecs · 에이전트는 Browser 와 같은 소유 규칙(자기가 연 기기 칸만) · Pick 은 Browser 의 시트 재사용. 결정 기록 먼저.
 - Owner: 없음
 
+### 폰 — 봇 질문에 답한 것이 안 들어가도 폰에는 안 보인다
+- Discovered: 2026-12-23 체크리스트 「Not delivered」(T925)를 Mac 항목 줄에만 넣으면서.
+- Evidence: 폰의 답은 `answerChecklistItem` 뒤 `startWakeAfterAnswer` 를 부르고 결과를 기다리지 않는다(`src/main/index.ts` 폰 `answer`). 실패는 `answer.wake` 에만 남고 폰 봇 질문 시트는 `needs_you` 만 읽어, 답한 질문은 전해졌든 아니든 사라진다. 코드로만 봤다.
+- Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
+- Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
+
 ### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
 - Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
 - Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.

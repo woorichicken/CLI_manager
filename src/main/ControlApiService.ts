@@ -73,7 +73,7 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
 import type { BotWebhookList, BotWebhookState } from '../shared/botWebhooks'
 import type { BotService } from './BotService'
@@ -536,6 +536,7 @@ export interface ApiItemWake {
     sessionId: string | null
     note: string | null
     at: string
+    resend?: true
 }
 
 /** An item in the list across checklists, with the checklist it is on. */
@@ -2248,9 +2249,12 @@ export class ControlApiService {
         const itemId = this.requireItem(target, itemRef)
         const index = target.items.findIndex((i) => i.id === itemId)
         const item = target.items[index]
-        if (!item?.assignee || !item.answer) return { wake: null, done: Promise.resolve(null) }
-        const pending: ChecklistAnswerWake = { status: 'pending', at: Date.now() }
+        if (!item?.answer) return { wake: null, done: Promise.resolve(null) }
+        const pending: ChecklistAnswerWake = answerGoesTo(item)
+            ? { status: 'pending', at: Date.now() }
+            : { status: 'failed', note: 'Nobody to send it to: assign the item first.', resend: true, at: Date.now() }
         this.deps.checklists.noteAnswerWake(target.id, itemId, pending, { id: item.answer.id, at: item.answer.at })
+        if (pending.status === 'failed') return { wake: this.describeWake(pending), done: Promise.resolve(this.describeWake(pending)) }
         const done = this.finishWakeAfterAnswer(target.id, itemId, item, index + 1, client, caller).catch((error) => {
             console.warn('[bots] wake after answer:', error)
             return null
@@ -2264,7 +2268,7 @@ export class ControlApiService {
     }
 
     private describeWake(wake: ChecklistAnswerWake): ApiItemWake {
-        return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
+        return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString(), ...(wake.resend ? { resend: true } : {}) }
     }
 
     /**
@@ -2278,7 +2282,7 @@ export class ControlApiService {
         const now = items[index]
         if (!now?.answer || !sameAnswer(now.answer, answer)) return false
         if (!sent) return true
-        return index + 1 === sent.n && !!now.assignee && sameAssignee(now.assignee, sent.assignee) && itemState(now) === sent.state
+        return index + 1 === sent.n && sameAssignee(answerGoesTo(now) ?? undefined, sent.assignee) && itemState(now) === sent.state
     }
 
     /**
@@ -2286,21 +2290,22 @@ export class ControlApiService {
      * right before anything is typed (stillWanted), so the assignee gets the newest answer only.
      */
     private async finishWakeAfterAnswer(checklistId: string, itemId: string, item: ChecklistItem, n: number, client: string, caller?: string): Promise<ApiItemWake | null> {
-        if (!item.assignee || !item.answer) return null
+        const assignee = answerGoesTo(item)
+        if (!assignee || !item.answer) return null
         const line = itemAnsweredLine(n, item.text, item.answer.text)
         const answer: AnswerRef = { id: item.answer.id, at: item.answer.at }
-        const sent = { n, assignee: item.assignee, state: itemState(item) }
+        const sent = { n, assignee, state: itemState(item) }
         const stillWanted = (): boolean => this.answerIsCurrent(checklistId, itemId, answer, sent)
         let wake: ChecklistAnswerWake
         try {
-            if (item.assignee.kind === 'bot') {
-                const result = await this.botService().wake(item.assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
+            if (assignee.kind === 'bot') {
+                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
                 wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
                 if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
             } else {
-                const sessionId = item.assignee.id
+                const sessionId = assignee.id
                 if (!this.hasSession(sessionId)) {
-                    wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', at: Date.now() }
+                    wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
                     const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
@@ -2311,7 +2316,8 @@ export class ControlApiService {
             }
         } catch (error) {
             const note = error instanceof ControlApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error)
-            wake = { status: 'failed', ...(item.assignee.kind === 'session' ? { sessionId: item.assignee.id } : {}), note, at: Date.now() }
+            const untyped = error instanceof ControlApiError && (error.details?.written === false || (error.details?.written === undefined && REFUSED_UNTYPED.has(error.code)))
+            wake = { status: 'failed', ...(assignee.kind === 'session' ? { sessionId: assignee.id } : {}), note, ...(untyped ? { resend: true } : {}), at: Date.now() }
         }
         this.deps.checklists.noteAnswerWake(checklistId, itemId, wake, answer)
         return this.describeWake(wake)
@@ -3606,6 +3612,8 @@ export class ControlApiService {
     }
 }
 
+/** Refusals made before the first character. Any other one may come after it, unless it says `written: false`. */
+const REFUSED_UNTYPED = new Set(['awaiting_input', 'input_busy', 'superseded', 'exited', 'not_started', 'busy', 'bot_not_found'])
 const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'

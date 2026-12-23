@@ -392,10 +392,10 @@ test.describe('T617 bots', () => {
         api.answerChecklistItem(id, 2, 'Monday', 't617')
         expect(await api.wakeAfterAnswer(id, 2, 't617')).toMatchObject({ status: 'failed', sessionId: 's-gone-not', note: 'The assignee session is closed.' })
 
-        // no assignee: nothing to tell
+        // no assignee and no asker: nobody to tell
         api.updateChecklistItem(id, 3, { ask: { text: 'Fine?' } })
         api.answerChecklistItem(id, 3, 'yes', 't617')
-        expect(await api.wakeAfterAnswer(id, 3, 't617')).toBeNull()
+        expect(await api.wakeAfterAnswer(id, 3, 't617')).toMatchObject({ status: 'failed', resend: true, note: expect.stringContaining('Nobody to send it to') })
 
         // MCP: checklist_answer carries the wake; bot_list lists the bot
         h.sendError.value = null

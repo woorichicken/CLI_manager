@@ -741,7 +741,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'checklist_answer',
-        description: 'Answer the question on a needs_you checklist item (as the user asked you to). The item goes back to working, and its assignee is told: a bot is woken with "[Item #n «…» answered] <answer>", a session gets that line typed. The result says what came of it (wake).',
+        description: 'Answer the question on a needs_you checklist item (as the user asked you to). The item goes back to working, and its assignee is told: a bot is woken with "[Item #n «…» answered] <answer>", a session gets that line typed. The result says what came of it (wake). When answer.wake.resend is true nothing was typed: call this again with the same text to send it once more.',
         inputSchema: {
             type: 'object',
             properties: {
