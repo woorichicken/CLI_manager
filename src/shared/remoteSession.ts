@@ -177,7 +177,12 @@ function stateMarkerPrintf(state: RemoteStateMarker['state'], retryIn?: string):
  * still found once. Returns the markers in order.
  */
 export class RemoteStateScanner {
-    private carry = ''
+    /** `carry`: the start of a marker another scanner on the same output had read. */
+    constructor(private carry = '') {}
+
+    get pending(): string {
+        return this.carry
+    }
 
     feed(data: string): Array<'connecting' | 'connected' | 'waiting'> {
         return this.feedMarkers(data).flatMap((marker) => (marker.state === 'fresh' ? [] : [marker.state]))

@@ -85,11 +85,15 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
             list: ['rid'],
             shutdown: ['keepForeign?', 'rid'],
             // feature `foreign` (decision 0024): let go of one pty, leave it running
-            detach: ['gen?', 'id']
+            detach: ['gen?', 'id'],
+            // feature `handoff` (decision 0023, stage 2): sent only to a daemon that has it
+            'handoff-check': ['appVersion', 'entry', 'execPath', 'rid'],
+            handoff: ['rid']
         },
         daemon: {
+            // `appVersion?` (stage 2): whose code it runs; a client that does not know it ignores it.
             // `features?` (decision 0024): what this daemon can do beyond protocol 3; only on an accepted hello.
-            hello: ['error?', 'features?', 'generation', 'ok', 'pid', 'protocol'],
+            hello: ['appVersion?', 'error?', 'features?', 'generation', 'ok', 'pid', 'protocol'],
             reply: ['attach?', 'error?', 'ok', 'pid?', 'rid', 'terminals?'],
             output: ['data', 'gen', 'id'],
             exit: ['exitCode', 'gen?', 'id', 'signal?'],
@@ -150,7 +154,7 @@ function unionShape(source: string, typeName: string): Shape {
     const byKind = new Map<string, Array<Map<string, boolean>>>()
     for (const text of topLevelBlocks(section(source, `export type ${typeName} =`))) {
         // The kind is the literal of `t`, read from the member text itself.
-        const kind = /\bt\s*:\s*'(\w+)'/.exec(text)?.[1]
+        const kind = /\bt\s*:\s*'([\w-]+)'/.exec(text)?.[1]
         if (!kind) throw new Error(`a ${typeName} member without a literal t: ${text}`)
         const list = byKind.get(kind) ?? []
         list.push(fieldsOf(text))

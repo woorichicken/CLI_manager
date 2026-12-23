@@ -1,8 +1,8 @@
 import type { PtyDaemonRunning } from '../../../shared/types'
 
 /**
- * Which app started the terminal daemon now running (decision 0023). It outlives app updates, so it is often older than
- * the app; amber then, with why.
+ * Whose code the terminal daemon runs (decision 0023). It outlives app updates and changes to the new version in place;
+ * amber while it has not, with why.
  */
 export function DaemonVersion({ daemon, appVersion }: { daemon: PtyDaemonRunning; appVersion: string }) {
     const started = new Date(daemon.startedAtMs)
@@ -13,7 +13,7 @@ export function DaemonVersion({ daemon, appVersion }: { daemon: PtyDaemonRunning
             data-testid="settings-daemon-version"
             data-older={older ? 'true' : undefined}
             className={`text-[10px] ${older ? 'text-amber-300/80' : 'text-gray-500'}`}
-            title={older ? `${since} It keeps your sessions through app updates, so it stays on the version that started it until every session in it has ended.` : since}
+            title={older ? `${since} It could not change to this version yet, so it goes on as it was — your sessions in it are fine. The next time the app starts it tries again.` : since}
         >
             {daemon.version ? `daemon v${daemon.version}` : `daemon since ${started.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}
         </div>

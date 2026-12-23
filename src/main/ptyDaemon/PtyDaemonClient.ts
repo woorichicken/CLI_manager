@@ -19,6 +19,7 @@ import { createHash, randomBytes } from 'crypto'
 import {
     ClientMessage,
     DaemonMessage,
+    PTY_DAEMON_HANDOFF_FEATURE,
     PTY_DAEMON_MAX_LINE_BYTES,
     PTY_DAEMON_PROTOCOL,
     PtyDaemonAttach,
@@ -107,6 +108,18 @@ const HELLO_TIMEOUT_MS = 2_000
 /** A dropped connection: tries to reach the same daemon again before its ptys count as lost (Orca: 5 within 60 s). */
 const RECOVER_ATTEMPTS = 5
 const RECOVER_RETRY_MS = 500
+/** The daemon runs the new code on trial for up to 30 s; the answer to a check comes after that. */
+const HANDOFF_CHECK_TIMEOUT_MS = 40_000
+/** Nothing asked and nothing half attached for this long: the connection may drop without disturbing anything. */
+const HANDOFF_QUIET_MS = 300
+/** The daemon keeps a passed check for five minutes. */
+const HANDOFF_QUIET_WAIT_MS = 4 * 60_000
+/** The new code starting: connections wait in the listener meanwhile, so these are only for one that timed out. */
+const HANDOFF_RECOVER_ATTEMPTS = 15
+const HANDOFF_RETRY_MS = 100
+/** Input typed while the daemon changes its code is kept this long at most — past it the screen has moved on. */
+const HANDOFF_INPUT_KEPT_MS = 5_000
+
 /** `ps` reports elapsed time in whole seconds. */
 const START_TIME_TOLERANCE_MS = 3_000
 /** How long a running daemon whose socket name is gone has to put it back before it is ended (QA-02 race). */
@@ -334,7 +347,7 @@ export class DaemonPty {
      * daemon-pty-session-input.ts:21-63 — refused and said, not replayed).
      */
     get writable(): boolean {
-        return this.client.connected
+        return this.client.connected || this.client.keepsInput
     }
 
     get attached(): boolean {
@@ -386,6 +399,7 @@ export class DaemonPty {
 
     /** The adopted history is drawn into main's mirror: the daemon may release the output it held for us. */
     confirmAttached(): void {
+        this.client.attachConfirmed(this)
         this.client.send({ t: 'attached', id: this.id, ...this.fence() })
     }
 
@@ -479,6 +493,8 @@ export class PtyDaemonSilentError extends Error {
     override readonly name = 'PtyDaemonSilentError'
 }
 
+const KEPT_WHILE_HANDING_OVER: ReadonlySet<ClientMessage['t']> = new Set(['input', 'resize', 'clear', 'kill'])
+
 type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
 
 export interface PtyDaemonLaunch {
@@ -512,6 +528,8 @@ export class PtyDaemonClient {
     daemon: { pid: number; generation: string } | null = null
     /** What the daemon said it can do (PTY_DAEMON_FEATURES); empty from an older daemon. */
     features: string[] = []
+    /** The app version whose code the daemon runs; null from an older daemon. */
+    daemonVersion: string | null = null
     /** disconnect() was called and no connection was made since: a dropped pipe is not tried again. */
     private closed = false
     /** The connection came up (true) or dropped (false) — a remote daemon's state for the host mark (decision 0024). */
@@ -527,6 +545,7 @@ export class PtyDaemonClient {
 
     /** Connects, starting the daemon first when none answers. */
     ensure(): Promise<void> {
+        if (this.leaving) return this.leaving.then(() => this.ensure())
         if (this.socket && !this.socket.destroyed) return Promise.resolve()
         if (!this.connecting) {
             this.connecting = this.connectOrLaunch()
@@ -688,6 +707,7 @@ export class PtyDaemonClient {
         }
         ;(p as { pid: number }).pid = reply.attach.pid
         p.gen = reply.attach.gen
+        this.unconfirmed.add(p)
         return { pty: p, attach: this.attachFromDaemon(reply.attach) }
     }
 
@@ -712,6 +732,11 @@ export class PtyDaemonClient {
      * a message still in this process's write buffer goes with it.
      */
     shutdown(options: { keepForeign?: boolean } = {}): Promise<void> {
+        if (this.kept) {
+            // On its way into new code: it hears this on the other side, or its terminals would outlive «Terminate All».
+            const there = (this.leaving ?? Promise.resolve()).then(() => this.connectExisting()).then(() => this.shutdown(options))
+            return Promise.race([there.catch(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))])
+        }
         if (!this.socket || this.socket.destroyed) return Promise.resolve()
         const keepForeign = options.keepForeign === true && this.features.includes('foreign')
         return Promise.race([
@@ -731,6 +756,10 @@ export class PtyDaemonClient {
     /** @internal */
     /** False when there is no connection to write it to (it is dropped). */
     send(message: ClientMessage): boolean {
+        if (this.kept && KEPT_WHILE_HANDING_OVER.has(message.t)) {
+            this.kept.messages.push(message)
+            return true
+        }
         if (!this.socket || this.socket.destroyed) return false
         this.socket.write(JSON.stringify(message) + '\n')
         return true
@@ -812,6 +841,7 @@ export class PtyDaemonClient {
 
     /** @internal */
     forget(id: string, p: DaemonPty): void {
+        this.unconfirmed.delete(p)
         if (this.ptys.get(id) === p) this.ptys.delete(id)
     }
 
@@ -822,16 +852,98 @@ export class PtyDaemonClient {
         if (this.features.includes('foreign')) this.send({ t: 'detach', id: p.id, ...(p.gen ? { gen: p.gen } : {}) })
     }
 
-    private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
+    private request(message: ClientMessage & { rid: number }, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
         const rid = this.nextRid++
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
                 this.pending.delete(rid)
                 resolve({ t: 'reply', rid, ok: false, error: 'timeout' })
-            }, REQUEST_TIMEOUT_MS)
+            }, timeoutMs)
             this.pending.set(rid, { resolve, timer })
             this.send({ ...message, rid } as ClientMessage)
         })
+    }
+
+    /** Taken over and not yet drawn: the daemon still holds their output for this client. */
+    private unconfirmed = new Set<DaemonPty>()
+
+    /** @internal */
+    attachConfirmed(p: DaemonPty): void {
+        this.unconfirmed.delete(p)
+    }
+
+    /** From the moment the daemon is told to change its code until this connection drops, or it says it did not. */
+    private leaving: Promise<void> | null = null
+    /** What this client would have sent meanwhile, in order: the same ptys take it on the other side. */
+    private kept: { since: number; messages: ClientMessage[] } | null = null
+    /** The daemon `kept` is for. */
+    private keptFor: string | null = null
+    /** Daemons this client has connected to, by generation. */
+    private met = new Set<string>()
+    /** The last handoff that did not happen, and why. */
+    handoffProblem: string | null = null
+
+    /** @internal */
+    get keepsInput(): boolean {
+        return this.kept !== null
+    }
+
+    private releaseKept(sameDaemon: boolean): void {
+        const kept = this.kept
+        this.kept = null
+        if (!kept || !sameDaemon) return
+        const stale = Date.now() - kept.since > HANDOFF_INPUT_KEPT_MS
+        for (const message of kept.messages) if (!stale || message.t !== 'input') this.send(message)
+    }
+
+    /**
+     * An update leaves the daemon on the code it started with. Ask it to change to this app's build in place; whatever
+     * goes wrong, it stays as it is and so do its terminals. Once per run — the next start asks again.
+     */
+    private offerHandoff(): void {
+        // Only as it first meets a daemon: two apps of different versions would hand it back and forth.
+        const generation = this.daemon!.generation
+        if (this.met.has(generation)) return
+        this.met.add(generation)
+        const version = this.launch.appVersion
+        if (this.options.transport || !version || !this.daemonVersion || this.daemonVersion === version) return
+        if (!this.features.includes(PTY_DAEMON_HANDOFF_FEATURE)) return
+        void this.handOver(version).then((problem) => {
+            this.handoffProblem = problem
+            if (problem) console.warn(`[pty-daemon] the terminal host stays on ${this.daemonVersion ?? 'its version'}: ${problem}`)
+        })
+    }
+
+    private async handOver(version: string): Promise<string | null> {
+        const connection = this.socket
+        const check = await this.request(
+            { t: 'handoff-check', rid: 0, execPath: this.launch.execPath, entry: this.launch.entry, appVersion: version },
+            HANDOFF_CHECK_TIMEOUT_MS
+        )
+        if (!check.ok) return check.error
+        if (!(await this.quiet(connection))) return 'the connection was never at rest'
+        this.kept = { since: Date.now(), messages: [] }
+        const answer = this.request({ t: 'handoff', rid: 0 })
+        this.leaving = answer.then(() => {
+            this.leaving = null
+        })
+        const reply = await answer
+        if (!reply.ok && reply.error === 'disconnected') return null
+        if (this.socket === connection) this.releaseKept(true)
+        return reply.ok ? 'an answer that means nothing' : reply.error
+    }
+
+    private async quiet(connection: Duplex | null): Promise<boolean> {
+        const until = Date.now() + HANDOFF_QUIET_WAIT_MS
+        let since = Date.now()
+        while (Date.now() < until) {
+            if (this.closed || this.socket !== connection || !connection) return false
+            const reattaching = [...this.ptys.values()].some((p) => p.reattaching)
+            if (this.pending.size > 0 || this.unconfirmed.size > 0 || reattaching) since = Date.now()
+            else if (Date.now() - since >= HANDOFF_QUIET_MS) return true
+            await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        return false
     }
 
     private legacyChecked = false
@@ -1018,6 +1130,7 @@ export class PtyDaemonClient {
 
     /** One connection attempt at a time: terminals attach all at once at startup. */
     private connectExisting(): Promise<void> {
+        if (this.leaving) return this.leaving.then(() => this.connectExisting())
         if (this.socket && !this.socket.destroyed && this.daemon) return Promise.resolve()
         if (!this.greeting) {
             this.greeting = this.greet().finally(() => {
@@ -1088,10 +1201,13 @@ export class PtyDaemonClient {
                         this.socket = socket
                         this.daemon = { pid: m.pid, generation: m.generation }
                         this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
+                        this.daemonVersion = typeof m.appVersion === 'string' ? m.appVersion : null
                         this.closed = false
+                        this.releaseKept(m.generation === this.keptFor)
                         this.onConnection?.(true)
                         this.sendUnsentKills()
                         resolve()
+                        this.offerHandoff()
                         return
                     }
                     this.dispatch(m)
@@ -1105,6 +1221,8 @@ export class PtyDaemonClient {
                 }
                 if (this.socket !== socket) return
                 const generation = this.daemon?.generation ?? null
+                if (this.kept) this.keptFor = generation
+                const handedOver = this.kept !== null
                 this.socket = null
                 this.daemon = null
                 this.onConnection?.(false)
@@ -1115,7 +1233,10 @@ export class PtyDaemonClient {
                 this.pending.clear()
                 const lost = [...this.ptys.values()]
                 this.ptys.clear()
-                void this.recover(lost, generation)
+                this.unconfirmed.clear()
+                void this.recover(lost, generation, handedOver).finally(() => {
+                    this.kept = null
+                })
             })
             socket.write(JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL } satisfies ClientMessage) + '\n')
         })
@@ -1128,15 +1249,16 @@ export class PtyDaemonClient {
      * errors.ts) and reattaches (providers/lifecycle/daemon-pty-daemon-recovery.ts) — 04039cd, MIT, Copyright (c) 2026
      * Lovecast Inc., behaviour only. Starting a new daemon in its place is not done here.
      */
-    private async recover(lost: DaemonPty[], generation: string | null): Promise<void> {
+    private async recover(lost: DaemonPty[], generation: string | null, handedOver = false): Promise<void> {
         let back = false
         // Another Mac's daemon is behind a network that comes and goes (a closed lid, a train): its ptys run on there, so
         // the pipe is tried again until the daemon itself answers as a different one, refuses, or this client is closed.
         const remote = Boolean(this.options.transport)
-        if (generation !== null && lost.length > 0) {
-            for (let attempt = 0; (remote || attempt < RECOVER_ATTEMPTS) && !back && !this.closed; attempt++) {
+        const attempts = handedOver ? HANDOFF_RECOVER_ATTEMPTS : RECOVER_ATTEMPTS
+        if (generation !== null && (lost.length > 0 || handedOver)) {
+            for (let attempt = 0; (remote || attempt < attempts) && !back && !this.closed; attempt++) {
                 if (attempt > 0) {
-                    const wait = remote ? Math.min(TRANSPORT_RETRY_MAX_MS, 1_000 * 2 ** Math.min(attempt - 1, 5)) : RECOVER_RETRY_MS * attempt
+                    const wait = handedOver ? HANDOFF_RETRY_MS : remote ? Math.min(TRANSPORT_RETRY_MAX_MS, 1_000 * 2 ** Math.min(attempt - 1, 5)) : RECOVER_RETRY_MS * attempt
                     await new Promise((resolve) => setTimeout(resolve, wait))
                 }
                 if (this.closed) return

@@ -1,9 +1,9 @@
 ---
-description: When changing who owns a terminal's pty (the app or the terminal daemon), what the app does to terminals when it updates or quits, the daemon's socket, token or protocol number, or when tempted to move terminals into tmux, a Rust host, or a launchd job instead
+description: When changing who owns a terminal's pty (the app or the terminal daemon), what the app does to terminals when it updates or quits, the daemon's socket, token or protocol number, how a running daemon changes to an updated app's code (the handoff), or when tempted to move terminals into tmux, a Rust host, or a launchd job instead
 authority: Rationale for running ptys in a separate Node daemon the app reattaches to, the stage-1 compatibility rule (same protocol keeps the old daemon, a new protocol starts its own), and what was measured before building it
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-24
 ---
 
 # 0023. Terminals can live in a pty daemon the app reattaches to
@@ -102,12 +102,13 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **Stage 1 compatibility rule — the protocol number decides** (herdr's default «keep compatible servers»). The socket
   name carries the protocol (`v1.sock`), and a daemon serves only clients of its own protocol. An update that keeps
   `PTY_DAEMON_PROTOCOL` reuses the running daemon and its sessions. An update that **bumps** it starts a new daemon on
-  `v<n>.sock`; the old one keeps its sessions but no app can reach them (stage 2 closes this). A daemon also reports a
+  `v<n>.sock`; the old one keeps its sessions but no app can reach them (stage 2 does not close this — below). A daemon also reports a
   random `generation`; a different value after a reconnect means the earlier daemon and its ptys are gone.
   **Bump the number** whenever a message changes shape or meaning, and say in the release notes that sessions open
   during that update will not come back.
-- **Stage 2 (next) — handing live ptys to a new daemon** (Orca's handover): pass the master fds over `SCM_RIGHTS` with
-  the mirror state, publish the new endpoint with link-then-rename, then the old daemon exits. Not in this change.
+- **Stage 2 — the daemon changes to newer code in place** (2026-12-24, below): the running daemon execs the updated
+  app's build, keeping its ptys. This replaces the plan of 12-06, to pass the master fds to a second daemon over
+  `SCM_RIGHTS` as Orca does.
 
 ## Consequences
 
@@ -300,7 +301,7 @@ the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless s
 - **A daemon of an earlier protocol** (QA-01; Orca daemon-legacy-adapters.ts:16-54): before the first daemon of this
   protocol starts — while `token` still holds what the earlier release wrote — each `v<n>.sock` of an earlier protocol
   is asked in its own hello (hello, list and shutdown kept their shape across 1–3). None running → told to end. Some →
-  left running (they cannot be taken over — stage 2), counted, and their token kept beside ours (`token.v<n>`, 0600) so
+  left running (they cannot be taken over), counted, and their token kept beside ours (`token.v<n>`, 0600) so
   they can be ended later from Settings (T404 QA-01). The protocol-2 daemon reads `token` again on every hello, so once
   ours rewrote it, the kept one is refused: count, end and the start check try the kept token, then the shared file
   (qa round 9: no Settings button, nothing could end it; T404 «QA-01 (qa round 9)», with the real old-p2 build). Orca
@@ -333,9 +334,66 @@ What the feature adds, and what rolling back leaves:
 | A second launch on the same user data | hands over to the first | runs beside it, as before |
 | Processes | one daemon (`ELECTRON_RUN_AS_NODE`) + its shells | none |
 | Env (daemon only): `CLIMANAGER_PTY_DAEMON_DIR` · `_SOCKET` | set by the app for the daemon | — |
+| `<userData>/pty-daemon/handoff-<pid>.json` (0600) | only while the daemon changes its code; a leftover goes at the next daemon start | none |
+| Env (daemon only): `CLIMANAGER_PTY_DAEMON_HANDOFF` · `_REHEARSE` | set for the new code, removed as it reads them | — |
 | Env (test mode only): `CLIMANAGER_TEST_PTY_DAEMON` · `CLIMANAGER_PTY_DAEMON_STALL_MS` · `_IDLE_MS` · `_HELLO_MS` | read only with `CLIMANGER_TEST_USERDATA` | — |
 
 Independent verification and a person's approval of this follow-up are the MacBook session's (ship-bar record).
+
+## Stage 2 — the daemon changes its code in place (2026-12-24)
+
+An update left the daemon on the code it started with until its last session ended (days, for the person). Asked for on
+2026-12-23: the daemon changes too, and no session ends. Measured first with a small stand-in daemon, then built on the
+real one; T995 (the native calls), T996 (daemon and client), T997 (the app).
+
+**What happens.** The app says which build it is (`hello` answers with the daemon's `appVersion`). A different one, and a
+daemon with the `handoff` feature: the app sends `handoff-check` with its executable and daemon entry. The daemon runs
+them **beside itself** on a copy of its own state — the rehearsal — while its terminals go on. It passes only if the new
+code reads that state, opens a shell and a listener of its own, execs itself by the very steps of a real handoff, and
+finds both working on the other side. Then, when nothing is half asked or half attached, the app sends `handoff`: the
+daemon stops reading its ptys, lets what it has read run through its mirrors, writes what only its memory holds to a
+0600 file, and execs. The process, its children, the pty descriptors and the listener stay; connections drop, and the
+app attaches again to the same `generation` and takes a snapshot, by the path a dropped connection already had. Input
+typed meanwhile is kept by the app and sent first on the other side.
+
+| Way | Why not |
+| --- | --- |
+| `SCM_RIGHTS` to a second daemon (the plan until now) | The shells become launchd's children: how they ended is only readable through `NOTE_EXITSTATUS`, which Apple promises to parents only; two daemons run for a while; the same amount of native code |
+| Node's `child.send(socket)` | The receiving side aborts (SIGABRT) |
+| pty descriptors in a new daemon's `stdio` | No native code, but the same second daemon and the same lost parentage |
+| `process.execve` of Node 22 | Aborts the process when it fails, and Node marks the descriptors close-on-exec again as it starts, so the second handoff loses every shell. Hence `replaceProcess` in `patches/node-pty@1.0.0.patch` |
+
+**The rule: a daemon that stays old is better than a shell that ends.** Every refusal and failure before the exec leaves
+the daemon as it was, reading again: new code that throws or is missing, a state it does not read, a file that cannot be
+written, an exec that returns an error, a build that changed after its check, a socket that is not this daemon's. The
+next start of the app asks again. Passing the rehearsal is exit code 86, not 0: code from before the handoff knows no
+rehearsal, finds a daemon on the socket and ends with 0 — and would have ended the same way in the daemon's place, with
+every shell (T996 with the real 1.60.0 daemon).
+
+**What crosses** is `HandoffState` in `src/main/ptyDaemon/handoff.ts`. Easy to forget, each with a test: how a program
+ended that no app has heard (kept, or left as a zombie for the new code — `keepExitStatus` reaps only on the loop), bytes
+of a character or an escape sequence cut by the last read, what the wipe guard holds, input the program has not taken, a
+program that closed its terminal, one told to end that has not, `startedAtMs` (a new `process.uptime()` starts at 0 while
+`ps` keeps the old start time), and that another Mac was watching (its size stands for 15 s while it comes back).
+
+**Bump `HANDOFF_STATE_VERSION`** when a field changes meaning or a new one is needed: new code refuses a number it does
+not read, and the daemon stays old. Code that should take over from an older daemon must keep reading its number.
+
+**Measured** (Mac mini M4 Pro, macOS 26.7, Electron 39.8.10, the built daemon, load 6–14): no output read for 78–100 ms
+with 0–3 terminals and 302–342 ms with 30 terminals of 2,000 lines; the rehearsal 170–230 ms, during which nothing stops.
+
+**What it does not do**
+- *The first update that has it.* The daemons running today (1.60.0 and before) have no code to change with: they stay as
+  before, until their sessions end or the person ends them.
+- *A protocol bump.* The new code refuses another protocol's state, so 0023's old rule holds: the old daemon is left
+  behind on its own socket. The release that bumps the number has to add listening under the new name here first.
+- *New code that passes the rehearsal and still dies in the real start* ends every shell, as a crash of the daemon does
+  today. The app then says «Terminal host stopped» and starts a daemon.
+- *A hangup in about 30 ms of that start.* Node sets every signal back to its default as it starts, after the exec and
+  before the daemon's first line; a SIGHUP then ends the daemon (measured: from 28 to 60 ms after the exec). Neither
+  ignoring nor blocking it before the exec survives that. The daemon has no controlling terminal and nothing here sends
+  it one, so only someone's own `kill -HUP` could. SIGTERM ends daemon and shells at any time, as before.
+- *Not tried*: an update between two signed releases, macOS privacy grants after the exec, Intel Macs.
 
 ## Reversal
 
@@ -345,4 +403,6 @@ Independent verification and a person's approval of this follow-up are the MacBo
   client, but launch the daemon from a copied, signed helper under Application Support (and likely launchd), as Orca
   does — the app side does not change.
 - If Node's memory or GC pauses show up in a daemon holding many busy terminals, the protocol is the seam for a Rust
-  host (Orca's path); stage 2's handover is what lets one replace the other without ending sessions.
+  host (Orca's path); it can take over by the same exec if it reads the state file.
+- If a handoff ever ends shells in a real update, stop offering it (`PtyDaemonClient.offerHandoff`): daemons then stay on
+  their first code as in stage 1, and nothing else changes.
