@@ -2,12 +2,14 @@ import { test, expect } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { groupAlias } from '../../src/shared/macGroup'
+import { goneFrom, groupAlias, type GroupData, type GroupRow } from '../../src/shared/macGroup'
 import { withoutOurs } from '../../src/main/group/authorizedKeys'
 import { groupSshArgs, openConnections } from '../../src/main/group/groupFiles'
 import { TELL_LEAVING_MAX_MS } from '../../src/main/group/MacGroup'
 import { GroupNet } from './fixtures/group-net'
 import { GroupSshNet } from './fixtures/group-ssh-net'
+import { GroupLogins } from '../../src/main/group/GroupLogins'
+import { RemoteHostStore } from '../../src/main/RemoteHostStore'
 import { sshRun } from './fixtures/ssh-box'
 
 /** T1005 — decision 0035 slice 3: a Mac taken out has no way in and no connection left; the person's own stay. */
@@ -123,7 +125,7 @@ test.describe('T1005 taking a Mac out, over real ssh', () => {
         await net.round(3)
         expect(ours('Book')).toBe(0)
         expect(withoutOurs(kept).equals(fs.readFileSync(keys))).toBe(true)
-        expect(net.view('Book').leaving).toEqual([{ id: studioId, name: 'Studio', told: false, doneOn: ['Book', 'Office'], waiting: [] }])
+        expect(net.view('Book').leaving).toEqual([{ id: studioId, name: 'Studio', itself: 'waiting', doneOn: ['Book', 'Office'], waiting: [] }])
         expect(studio.group.group).not.toBeNull()
 
         await studio.box.restart()
@@ -136,6 +138,30 @@ test.describe('T1005 taking a Mac out, over real ssh', () => {
         // it can be taken in again
         expect(await net.macs.get('Book')!.group.confirm([], net.newMac('Studio'))).toEqual({ ok: true })
         expect(net.macs.get('Book')!.group.members()).toContain(studioId)
+    })
+
+    test('taken out and in again while another member is off: that one lets it in with its new key when it is on', async () => {
+        test.setTimeout(90_000)
+        await three()
+        const office = net.macs.get('Office')!
+        const oldKey = net.macs.get('Studio')!.group.group!.cards![net.id('Studio')].key!
+        office.box.stop()
+        office.sim.down = true
+        await net.round(1)
+        net.macs.get('Book')!.group.remove(net.id('Studio'))
+        await net.round(3)
+        expect(net.macs.get('Studio')!.group.group).toBeNull()
+        const { group } = net.macs.get('Book')!
+        expect(await group.confirm([], net.newMac('Studio'))).toEqual({ ok: true })
+        await group.applyLogins()
+        net.macs.get('Studio')!.group.take({ ...group.group!, from: net.id('Book'), to: net.id('Studio') })
+        await net.round(3)
+        await office.box.restart()
+        office.sim.down = false
+        await net.round(8)
+        expect(app('Studio', 'Office')).toEqual({ code: 0, text: 'in' })
+        expect(app('Office', 'Studio')).toEqual({ code: 0, text: 'in' })
+        expect(fs.readFileSync(office.box.keysFile, 'latin1')).not.toContain(oldKey)
     })
 
     test('a process number used again is not ended', async () => {
@@ -151,10 +177,19 @@ test.describe('T1005 taking a Mac out, over real ssh', () => {
         await new Promise((resolve) => setTimeout(resolve, 300))
         expect(ended(bystander)).toBe(false)
         expect(fs.readdirSync(dir)).toEqual([])
-        const started = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(bystander.pid)], { encoding: 'utf8', env: { LC_ALL: 'C' } })
+        const started = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(bystander.pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' } })
         fs.writeFileSync(path.join(dir, `mac-gone.${bystander.pid}`), started)
-        await logins.apply(null)
-        await expect.poll(() => ended(bystander)).toBe(true)
+        // the clocks went to another time zone since
+        const zone = process.env.TZ
+        process.env.TZ = 'Pacific/Auckland'
+        try {
+            expect(openConnections(box.groupDir)).toHaveLength(1)
+            await logins.apply(null)
+            await expect.poll(() => ended(bystander)).toBe(true)
+        } finally {
+            if (zone === undefined) delete process.env.TZ
+            else process.env.TZ = zone
+        }
     })
 })
 
@@ -185,7 +220,7 @@ test.describe('T1005 taking a Mac out', () => {
         expect(net.macs.get('Book')!.names.map((entry) => entry.name)).toEqual(['June'])
         expect(net.macs.get('Office')!.names).toEqual([])
         expect(net.members('Office')).toBeNull()
-        expect(net.view('Book').leaving).toEqual([{ id: office, name: 'Office', told: true, doneOn: ['Book'], waiting: ['June'] }])
+        expect(net.view('Book').leaving).toEqual([{ id: office, name: 'Office', itself: 'done', doneOn: ['Book'], waiting: ['June'] }])
         await net.restart('Book')
         net.macs.get('June')!.sim.down = false
         await net.round(9)
@@ -194,6 +229,125 @@ test.describe('T1005 taking a Mac out', () => {
         expect(net.view('Book').leaving).toEqual([])
         expect(net.shown('Book')).toEqual(['Book', 'June'])
         expect(net.shown('Office')).toEqual(['Office'])
+    })
+
+    test('two Macs, the group confirmed on the other one, which is off: it does not put itself back', async () => {
+        for (const name of ['Book', 'Office']) net.add(name)
+        net.linkAll('Book', 'Office')
+        await net.round(2)
+        await net.confirm('Office', 'Book')
+        await net.round(3)
+        net.macs.get('Office')!.sim.down = true
+        await net.round(1)
+        const office = net.id('Office')
+        net.macs.get('Book')!.group.remove(office)
+        net.macs.get('Book')!.group.stopWaiting(office)
+        net.macs.get('Office')!.sim.down = false
+        await net.round(9)
+        expect(net.members('Book')).toBeNull()
+        // the person lists it here again, by itself: that is no group, and it hears from this Mac that it is none
+        net.link('Book', 'Office')
+        await net.round(9)
+        expect([net.members('Book'), net.members('Office')]).toEqual([null, null])
+        expect(await net.confirm('Book', 'Office')).toMatchObject({ ok: true })
+    })
+
+    test('a member that hears of it only from the Mac itself; a word that is late does not take out a Mac that is in again', async () => {
+        await three()
+        const office = net.id('Office')
+        net.macs.get('June')!.sim.down = true
+        await net.round(1)
+        // Book takes Office out, and is itself taken out on June before June has heard
+        net.macs.get('Book')!.group.remove(office)
+        await net.round(3)
+        net.macs.get('Book')!.sim.down = true
+        net.macs.get('June')!.sim.down = false
+        net.macs.get('June')!.group.remove(net.id('Book'))
+        await net.round(9)
+        expect(net.members('June')).toBeNull()
+        net.macs.get('Book')!.sim.down = false
+        await net.round(70)
+        expect(['Book', 'Office', 'June'].map((name) => net.members(name))).toEqual([null, null, null])
+        expect(['Book', 'June'].map((name) => net.view(name).leaving)).toEqual([[], []])
+    })
+
+    test('taken in again on another Mac: the first one waits for nothing and tells nothing', async () => {
+        await three()
+        const office = net.id('Office')
+        net.macs.get('Office')!.sim.down = true
+        await net.round(1)
+        net.macs.get('Book')!.group.remove(office)
+        await net.round(3)
+        expect(net.members('June')).toEqual(['Book', 'June'])
+        net.macs.get('Office')!.sim.down = false
+        // its app has not heard; June takes it in first
+        net.macs.get('Book')!.sim.down = true
+        net.link('June', 'Office')
+        await net.round(2)
+        await net.confirm('June', 'Office')
+        net.macs.get('Book')!.sim.down = false
+        await net.round(9)
+        for (const name of ['Book', 'June', 'Office']) expect(net.members(name), name).toEqual(['Book', 'June', 'Office'])
+        expect(net.view('Book').leaving).toEqual([])
+    })
+
+    test('told, and its app closed: it is said until the app there has read it', async () => {
+        await three()
+        const office = net.id('Office')
+        net.macs.get('Office')!.sim.appClosed = true
+        await net.round(1)
+        net.macs.get('Book')!.group.remove(office)
+        await net.round(4)
+        expect(net.view('Book').leaving).toEqual([{ id: office, name: 'Office', itself: 'told', doneOn: ['Book', 'June'], waiting: [] }])
+        net.macs.get('Office')!.sim.appClosed = false
+        await net.round(70)
+        expect(net.members('Office')).toBeNull()
+        expect(net.view('Book').leaving).toEqual([])
+    })
+
+    test('what is not known is said: a Mac that has not said whom it opens, members that are off', async () => {
+        for (const name of ['Book', 'June']) net.add(name)
+        net.add('Office', { before35: true })
+        net.linkAll('Book', 'Office', 'June')
+        await net.round(2)
+        await net.confirm('Book', 'Office', 'June')
+        net.macs.get('June')!.sim.down = true
+        await net.round(2)
+        expect(net.macs.get('Book')!.group.removePlan(net.id('Office'))).toMatchObject({ ownInto: [], unknownInto: ['Book', 'June'], offMembers: ['June'], off: false })
+    })
+
+    test('a Mac under a new id, taken out after: it is gone too', () => {
+        const row = (id: string, more: Partial<GroupRow> = {}): GroupRow => ({ id, name: id, version: 1, at: 1, by: 'a', ...more })
+        const group = (...rows: GroupRow[]): GroupData => ({ id: 'group-11', rows })
+        const before = group(row('a'), row('b'), row('x'))
+        const moved = row('x', { removed: true, now: 'y', version: 2 })
+        expect(goneFrom(before, group(row('a'), row('b'), moved, row('y')))).toEqual([])
+        expect(goneFrom(before, group(row('a'), row('b'), moved, row('y', { removed: true, version: 2 })))).toEqual(['x'])
+    })
+
+    test('a run that was reading this Mac\'s own state does not put the entry back', async () => {
+        const dir = fs.mkdtempSync('/tmp/clmac.')
+        try {
+            const kept = new Map<string, unknown>()
+            const hosts = new RemoteHostStore({ get: (key: string) => kept.get(key), set: (key: string, value: unknown) => void kept.set(key, value) })
+            const key = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'A'.repeat(43)}`
+            let current = true
+            const logins = new GroupLogins({
+                me: () => 'mac-me-1', hosts, letSessionsIn: () => undefined, dir, keysFile: path.join(dir, 'keys'),
+                reach: async () => { current = false; return { user: 'june', port: 22, hosts: ['me.local'], hostKey: key, problem: null } }
+            })
+            const group: GroupData = {
+                id: 'group-11', rows: ['mac-me-1', 'mac-gone'].map((id) => ({ id, name: id, version: 1, at: 1, by: id, hasLogin: { to: [], from: [] } })),
+                cards: { 'mac-gone': { rev: 1, user: 'june', port: 22, hosts: ['gone.local'], hostKey: key, key } }
+            }
+            await logins.apply(group, undefined, {}, () => current)
+            expect(hosts.list()).toEqual([])
+            current = true
+            await logins.apply(group, undefined, {}, () => true)
+            expect(hosts.list().map((host) => host.target)).toEqual(['climanager-mac-gone'])
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
     })
 
     test('an old word does not bring it back; taken in again it is back everywhere', async () => {

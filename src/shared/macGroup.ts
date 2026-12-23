@@ -9,7 +9,7 @@ export const GROUP_MACS_MAX = 10
 export const GROUP_ROWS_MAX = 40
 export const GROUP_VERSION_MAX = 1_000_000
 
-export const GROUP_MAC_ID = /^[A-Za-z0-9-]{1,64}$/
+export const GROUP_MAC_ID = /^[A-Za-z0-9-]{8,64}$/
 export const GROUP_ID = /^[A-Za-z0-9-]{8,64}$/
 const NAME_MAX = 64
 
@@ -79,6 +79,8 @@ export interface GroupInfo {
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
+    /** Groups it is out of, by id, with the version of its row that did it. */
+    left?: Record<string, number>
 }
 
 /** What the confirming Mac writes on another one, over its own ssh. */
@@ -163,6 +165,24 @@ export function mergeCards(rows: readonly GroupRow[], ...from: Array<Record<stri
     return Object.keys(cards).length ? cards : undefined
 }
 
+export const sameCard = (a: GroupCard, b: GroupCard): boolean => {
+    const words = (card: GroupCard): string => JSON.stringify([card.rev, card.user, card.port, card.hosts, card.hostKey, card.key ?? ''])
+    return words(a) === words(b)
+}
+
+/**
+ * What another Mac says of the cards. Only a Mac itself changes its own: from anyone else the first word counts, which is
+ * how a new member learns of the others — a member could otherwise put its own key in another's place and keep it there.
+ */
+export function heardCards(mine: Record<string, GroupCard> | undefined, theirs: Record<string, GroupCard> | undefined, from: string, me: string): Record<string, GroupCard> {
+    const cards = { ...mine }
+    for (const [id, card] of Object.entries(theirs ?? {})) {
+        const had = cards[id]
+        if (!had || (id !== me && !sameCard(had, card) && (id === from || (had.rev === 0 && card.rev > 0)))) cards[id] = card
+    }
+    return cards
+}
+
 export function groupOf(id: string, rows: GroupRow[], ...cards: Array<Record<string, GroupCard> | undefined>): GroupData {
     const merged = mergeCards(rows, ...cards)
     return { id, rows, ...(merged ? { cards: merged } : {}) }
@@ -193,7 +213,7 @@ export const groupAlias = (macId: string): string => `${GROUP_ALIAS_PREFIX}${mac
 /** The member an entry's ssh target names, or null: an entry of the person's own. */
 export function aliasMac(target: string): string | null {
     const id = target.startsWith(GROUP_ALIAS_PREFIX) ? target.slice(GROUP_ALIAS_PREFIX.length) : ''
-    return GROUP_MAC_ID.test(id) && id.length >= 8 ? id : null
+    return GROUP_MAC_ID.test(id) ? id : null
 }
 
 function readReach(value: unknown): GroupReach | null {
@@ -212,6 +232,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     const group = raw.group === null || raw.group === undefined ? null : readGroupData(raw.group)
     if (raw.group && !group) return null
     const reaches = Array.isArray(raw.reaches) ? raw.reaches.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64) : []
+    const left = Object.fromEntries(Object.entries((raw.left && typeof raw.left === 'object' ? raw.left : {}) as Record<string, unknown>).filter((entry): entry is [string, number] => GROUP_ID.test(entry[0]) && isCount(entry[1], GROUP_VERSION_MAX)).slice(0, GROUP_ROWS_MAX))
     const reach = readReach(mac.reach)
     const problems = Array.isArray(mac.problems) ? GROUP_PROBLEMS.filter((problem) => (mac.problems as unknown[]).includes(problem)) : []
     return {
@@ -219,7 +240,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
             id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
             ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {})
         },
-        group, reaches
+        group, reaches, ...(Object.keys(left).length ? { left } : {})
     }
 }
 
@@ -262,7 +283,7 @@ export function mergeRows(a: readonly GroupRow[], b: readonly GroupRow[]): Group
 /** Macs that were members in `before` and are not in `after`; one under a new id is still one. */
 export function goneFrom(before: GroupData | null, after: GroupData | null): string[] {
     const now = new Set(liveRows(after).map((row) => row.id))
-    return liveRows(before).filter((row) => !now.has(row.id) && !after?.rows.some((other) => other.id === row.id && other.now)).map((row) => row.id)
+    return liveRows(before).filter((row) => !now.has(idNow(after?.rows ?? [], row.id))).map((row) => row.id)
 }
 
 /** What `rows` say that `known` does not. */
@@ -316,8 +337,8 @@ export interface GroupMacView {
 export interface LeavingMacView {
     id: string
     name: string
-    /** It was told itself; what CLI Manager wrote there goes when its app reads it. */
-    told: boolean
+    /** `told`: over ssh, and its app has not read it; `done`: it has, and cleaned its side; `no_way`: this Mac cannot reach it. */
+    itself: 'waiting' | 'told' | 'done' | 'no_way'
     /** Members that have it off, this Mac first. */
     doneOn: string[]
     waiting: string[]
@@ -336,7 +357,11 @@ export interface GroupRemovePlan {
     /** Members it can still sign in on with a key the person set up, and members that can on it. */
     ownInto: string[]
     ownFrom: string[]
+    /** Members of which it is not known whether it can: it has not said. */
+    unknownInto: string[]
     off: boolean
+    /** Members that are off: they take it off when they are on. */
+    offMembers: string[]
 }
 
 /** A Mac the person could take into the group: listed here, and its app told its id when asked directly. */

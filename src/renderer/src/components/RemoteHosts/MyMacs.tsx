@@ -128,7 +128,9 @@ function LeavingRow({ mac }: { mac: LeavingMacView }) {
                 <p className="text-xs text-gray-300">{mac.name} was taken out.</p>
                 <p>Taken off on {macNames(mac.doneOn)}.</p>
                 {mac.waiting.length > 0 && <p className="text-amber-300">{macNames(mac.waiting)} {mac.waiting.length > 1 ? 'have' : 'has'} not heard yet — {mac.waiting.length > 1 ? 'they follow when they are' : 'it follows when it is'} on.</p>}
-                {!mac.told && <p className="text-amber-300">{mac.name} itself has not heard yet: what CLI Manager wrote there goes once it is on.</p>}
+                {mac.itself === 'waiting' && <p className="text-amber-300">{mac.name} itself has not heard yet: what CLI Manager wrote there goes once it is on.</p>}
+                {mac.itself === 'told' && <p>{mac.name} was told: what CLI Manager wrote there goes when CLI Manager is open on it.</p>}
+                {mac.itself === 'no_way' && <p className="text-amber-300">This Mac has no way to {mac.name}, so it is not told. What CLI Manager wrote there stays until its group is ended there.</p>}
             </div>
             <button type="button" onClick={() => void window.api.stopWaitingForMac(mac.id)} className={button} data-testid="leaving-stop">Stop waiting</button>
         </div>

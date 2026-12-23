@@ -173,6 +173,12 @@ export class HostSessions {
         this.save({ dismissed: { ...current.dismissed, [host]: [...ids, session.id].slice(-MAX_DISMISSED) } })
     }
 
+    /** That host is in the list no more: what was closed here of it is forgotten, so a later entry for it shows all. */
+    forgetHost(target: string): void {
+        const { [target]: gone, ...dismissed } = this.settings().dismissed
+        if (gone) this.save({ dismissed })
+    }
+
     /**
      * A press on a bot of that host (decision 0027, 2026-12-19): its session shows here again, one the person closed here
      * included, without waiting for the next look.

@@ -1,8 +1,9 @@
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 
 /** A line of ours, whole: nothing else in the file is ever read as one, whatever a person's comment says. */
-const OURS = /^restrict,pty,command="[^"\n]*" ssh-ed25519 [A-Za-z0-9+/=]+ climanager-group:[A-Za-z0-9-]+:[A-Za-z0-9-]+$/
+const OURS = /^restrict,pty,command="[^"\n]*" ssh-ed25519 [A-Za-z0-9+/=]+ climanager-group:[A-Za-z0-9-]+:[A-Za-z0-9-]+(\+)?\r?$/
 const MAX_BYTES = 1024 * 1024
 const TRIES = 5
 
@@ -12,31 +13,29 @@ export class KeysFileError extends Error {}
 export function withoutOurs(bytes: Buffer): Buffer {
     // latin1 keeps every byte as one character, whatever the file is written in
     let text = bytes.toString('latin1')
-    for (let from = 0; from <= text.length;) {
+    let endAdded = false
+    for (let from = 0; from < text.length;) {
         const end = text.indexOf('\n', from)
-        const line = text.slice(from, end < 0 ? text.length : end)
-        if (!OURS.test(line)) {
-            if (end < 0) break
-            from = end + 1
+        const next = end < 0 ? text.length : end + 1
+        const ours = OURS.exec(text.slice(from, end < 0 ? next : end))
+        if (!ours) {
+            endAdded = false
+            from = next
             continue
         }
-        // the last line without its newline: the one before it was put there with ours
-        if (end < 0) {
-            text = text.slice(0, Math.max(0, from - 1))
-            break
-        }
-        text = text.slice(0, from) + text.slice(end + 1)
+        if (ours[1]) endAdded = true
+        text = text.slice(0, from) + text.slice(next)
     }
-    return Buffer.from(text, 'latin1')
+    // `+`: the person's last line had no newline, and the one before our first line is ours
+    return Buffer.from(endAdded && text.endsWith('\n') ? text.slice(0, -1) : text, 'latin1')
 }
 
-/** The person's bytes, then our lines. A file that did not end in a newline does not end in one after ours either. */
+/** The person's bytes, then our lines, always whole ones: what another program appends starts a line of its own. */
 export function withOurs(bytes: Buffer, lines: readonly string[]): Buffer {
     const theirs = withoutOurs(bytes)
     if (!lines.length) return theirs
     const open = theirs.length > 0 && theirs[theirs.length - 1] !== 0x0a
-    const ours = open ? `\n${lines.join('\n')}` : `${lines.join('\n')}\n`
-    return Buffer.concat([theirs, Buffer.from(ours, 'latin1')])
+    return Buffer.concat([theirs, Buffer.from(open ? `\n${lines[0]}+\n${lines.slice(1).map((line) => `${line}\n`).join('')}` : `${lines.join('\n')}\n`, 'latin1')])
 }
 
 interface Whole {
@@ -56,6 +55,7 @@ function readWhole(file: string): Whole {
         const stat = fs.fstatSync(handle)
         if (!stat.isFile()) throw new KeysFileError('it is not a file')
         if (process.getuid && stat.uid !== process.getuid()) throw new KeysFileError('it belongs to another user')
+        if (stat.nlink > 1) throw new KeysFileError('it is one file under two names, and would be two after it')
         if (stat.size > MAX_BYTES) throw new KeysFileError('it is too large')
         const bytes = fs.readFileSync(handle)
         if (bytes.length !== stat.size) throw new KeysFileError('it changed while it was read')
@@ -89,27 +89,34 @@ export function setOurLines(file: string, lines: readonly string[]): boolean {
         const next = withOurs(before.bytes, lines)
         if (next.equals(before.bytes)) return false
         const dir = path.dirname(real)
-        const temp = path.join(dir, `.authorized_keys.climanager.${process.pid}`)
+        let temp: string | null = null
         try {
             if (!fs.existsSync(dir)) fs.mkdirSync(dir, { mode: 0o700 })
-            const mode = before.stat ? before.stat.mode & 0o777 : 0o600
-            const out = fs.openSync(temp, 'w', mode)
+            // a folder of its own: nobody can have put a link where the new file goes
+            temp = fs.mkdtempSync(path.join(dir, '.climanager-keys-'))
+            const copy = path.join(temp, 'authorized_keys')
+            if (before.stat) {
+                fs.accessSync(real, fs.constants.W_OK)
+                // with its owner, mode, ACL and extended attributes, which Node's copy leaves behind
+                execFileSync('/bin/cp', ['-p', real, copy], { stdio: 'ignore', timeout: 10_000 })
+            }
+            const out = fs.openSync(copy, before.stat ? 'r+' : 'wx', 0o600)
             try {
+                fs.ftruncateSync(out)
                 fs.writeFileSync(out, next)
-                fs.fchmodSync(out, mode)
                 fs.fsyncSync(out)
             } finally {
                 fs.closeSync(out)
             }
             if (same(before, readWhole(real))) {
-                fs.renameSync(temp, real)
+                fs.renameSync(copy, real)
                 return true
             }
         } catch (error) {
             if (error instanceof KeysFileError) throw error
             throw new KeysFileError(`it cannot be written (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
         } finally {
-            fs.rmSync(temp, { force: true })
+            if (temp) fs.rmSync(temp, { recursive: true, force: true })
         }
         if (tries >= TRIES) throw new KeysFileError('it keeps changing')
     }

@@ -6,6 +6,8 @@ import { remoteHostDestination } from '../../shared/remoteHosts'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
 import { RemoteApiError } from '../RemoteControlApi'
 import type { Door, GroupAnswer, NewMac } from './MacGroup'
+import { privateFolder } from './groupFiles'
+import { NothingSaid } from './groupOverSsh'
 import { keyFingerprint } from './selfReach'
 
 const CONNECT_SECONDS = 10
@@ -31,8 +33,10 @@ export interface AddMacDeps {
     /** The person's own known hosts, only read. */
     knownHosts: string
     spawnPty(file: string, args: string[], size: { cols: number; rows: number }): SignInPty
-    /** `GET <path>` of the Control API behind that destination, over the kept connection. */
-    ask(destination: string, label: string, path: string): Promise<unknown>
+    /** What that Mac's app says of itself, from the file only its user can write (`askOverSsh`). */
+    ask(destination: string): Promise<unknown>
+    /** Its Control API answers: CLI Manager is open there. */
+    health(destination: string, label: string): Promise<unknown>
     me(): { id: string; name: string }
     /** The Macs that would get a login for the new one, this one included; null in it: not known to answer now. */
     macs(): Array<{ id: string; name: string; off: boolean }>
@@ -43,9 +47,13 @@ export interface AddMacDeps {
 
 interface Going {
     door: Door
+    /** The name ssh keeps that machine's host key under. */
+    knownAs: string
     ownLogin: boolean
     pty: SignInPty | null
     added: NewMac | null
+    /** The Macs the person was shown. */
+    shown: string
 }
 
 const quoted = (file: string): string => `"${file}"`
@@ -83,13 +91,18 @@ export class AddMac {
         const run = this.run
         const destination = remoteHostDestination(address)
         if (!destination || aliasMac(address.trim())) return { step: 'error', message: 'Use an address like you@studio.local, or a name from your ssh config.' }
-        fs.mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
+        try {
+            privateFolder(this.deps.controlDir)
+        } catch (error) {
+            return { step: 'error', message: `Nothing was done: ${error instanceof Error ? error.message : error}.` }
+        }
         fs.mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
-        const door: Door = { destination, address: address.trim(), seen: await this.resolved(destination) }
+        const { seen, knownAs } = await this.resolved(destination)
+        const door: Door = { destination, address: address.trim(), seen }
         const tried = await this.try(destination)
         if (run !== this.run) return { step: 'error', message: 'Cancelled.' }
         if (tried.ok) {
-            this.going = { door, ownLogin: true, pty: null, added: null }
+            this.going = { door, knownAs, ownLogin: true, pty: null, added: null, shown: '' }
             return this.look()
         }
         if (/REMOTE HOST IDENTIFICATION HAS CHANGED/.test(tried.stderr)) {
@@ -99,25 +112,35 @@ export class AddMac {
             const why = maskSshLine(lastStderrLine(tried.stderr)) || 'No answer.'
             return { step: 'error', message: `Could not reach ${address.trim()}: ${why}`, remoteLogin: true }
         }
-        this.going = { door, ownLogin: false, pty: null, added: null }
+        this.going = { door, knownAs, ownLogin: false, pty: null, added: null, shown: '' }
         return { step: 'signin' }
     }
 
     /** What the person typed as ssh reads it: an alias of their config means nothing on another Mac. */
-    private resolved(destination: string): Promise<Door['seen']> {
+    private resolved(destination: string): Promise<{ seen: Door['seen']; knownAs: string }> {
         return new Promise((resolve) => {
             execFile(this.deps.sshBinary ?? 'ssh', ['-G', destination], { timeout: CONNECT_SECONDS * 1_000 }, (_error, stdout) => {
                 const value = (key: string): string | undefined => new RegExp(`^${key} (.+)$`, 'm').exec(stdout ?? '')?.[1]
                 const [host, port] = [value('hostname'), Number(value('port'))]
-                resolve(isGroupHost(host) && isPort(port) ? { host, port } : null)
+                resolve({ seen: isGroupHost(host) && isPort(port) ? { host, port } : null, knownAs: value('hostkeyalias') ?? (port === 22 ? host ?? '' : `[${host}]:${port}`) })
             })
         })
+    }
+
+    /** The host keys ssh takes for that machine now: what the person said yes to, just now or before. */
+    private async hostKeys(knownAs: string): Promise<string[]> {
+        const files = [path.join(this.deps.dir, 'known_hosts.signin'), this.deps.knownHosts, '/etc/ssh/ssh_known_hosts']
+        const found = await Promise.all(files.map((file) => new Promise<string>((resolve) => {
+            execFile('/usr/bin/ssh-keygen', ['-F', knownAs, '-f', file], { timeout: CONNECT_SECONDS * 1_000 }, (_error, stdout) => resolve(stdout ?? ''))
+        })))
+        return found.join('\n').split('\n').filter((line) => !/^[#@]/.test(line)).map((line) => line.split(/\s+/).slice(1, 3).join(' '))
     }
 
     private try(destination: string): Promise<{ ok: boolean; stderr: string }> {
         return new Promise((resolve) => {
             // stderr of the kept connection's own process stays open: read until ssh itself has exited
-            const child = spawn(this.deps.sshBinary ?? 'ssh', [...this.options(true), destination, 'exit 0'], { stdio: ['ignore', 'ignore', 'pipe'] })
+            // a connection left from an earlier sign-in is not a key of the person's: it would be gone later
+            const child = spawn(this.deps.sshBinary ?? 'ssh', ['-o', 'ControlPath=none', ...this.options(true), destination, 'exit 0'], { stdio: ['ignore', 'ignore', 'pipe'] })
             let stderr = ''
             const timer = setTimeout(() => child.kill('SIGKILL'), CONNECT_SECONDS * 2_000)
             const end = (ok: boolean): void => {
@@ -178,13 +201,13 @@ export class AddMac {
         let info: GroupInfo | null
         let version = ''
         try {
-            info = readGroupInfo(await this.deps.ask(door.destination, label, '/v1/group'))
-            const health = (await this.deps.ask(door.destination, label, '/v1/health')) as { version?: unknown }
+            const health = (await this.deps.health(door.destination, label)) as { version?: unknown }
             if (typeof health?.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(health.version)) version = health.version
+            info = readGroupInfo(await this.deps.ask(door.destination))
         } catch (error) {
             const code = error instanceof RemoteApiError ? error.code : ''
             if (code === 'remote_api_off') return { step: 'error', message: `You are signed in, and CLI Manager does not answer on ${label}. Open it there (with its Control API on, Settings › Agents), then press Continue.`, again: true }
-            if (code === 'no_route') return { step: 'error', message: `CLI Manager on ${label} is too old for groups. Update it there, then press Continue.`, again: true }
+            if (error instanceof NothingSaid) return { step: 'error', message: `CLI Manager on ${label} is too old for groups. Update it there, then press Continue.`, again: true }
             return { step: 'error', message: `Could not look at ${label}: ${error instanceof Error ? error.message : 'no answer'}`, again: true }
         }
         if (run !== this.run) return { step: 'error', message: 'Cancelled.' }
@@ -200,11 +223,16 @@ export class AddMac {
             return { step: 'error', message: `${name} is in a group with ${others.join(', ') || 'other Macs'}. Take it out there first.` }
         }
         if (!reach.hostKey) return { step: 'error', message: GROUP_PROBLEM_TEXT.no_host_key, again: true }
+        if (!(await this.hostKeys(going.knownAs)).includes(reach.hostKey)) {
+            return { step: 'error', message: `${name} names another ssh host key than the machine you signed in to at ${label} has. It is not added, and nothing was changed.` }
+        }
+        if (run !== this.run) return { step: 'error', message: 'Cancelled.' }
         const seen = door.seen
         const hosts = [...new Set([...reach.hosts, ...(seen ? [seen.host] : [])])].slice(0, 4)
         if (!hosts.length) return { step: 'error', message: `${name} gave no address the other Macs could use.`, again: true }
         const card: GroupCard = { rev: 0, user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? reach.port, hosts, hostKey: reach.hostKey }
         going.added = { id, name, ownLogin: going.ownLogin, card, door }
+        going.shown = this.members()
         const all = [{ id: me.id, name: me.name, off: false }, ...macs.filter((mac) => mac.id !== me.id)]
         const plan: GroupAddPlan = {
             name, address: label, version, fingerprint: keyFingerprint(reach.hostKey), sameNetwork: !hosts.some((host) => host.endsWith('.ts.net')),
@@ -216,11 +244,16 @@ export class AddMac {
         return { step: 'confirm', plan }
     }
 
+    private members(): string {
+        return this.deps.macs().map((mac) => mac.id).sort().join()
+    }
+
     async confirm(): Promise<GroupAnswer> {
         const added = this.going?.added
         if (!added) return { ok: false, message: 'Start again with the address.' }
+        if (this.members() !== this.going!.shown) return { ok: false, message: 'Your Macs are not the ones listed above any more. Cancel, and add it again.' }
         const answer = await this.deps.confirm(added)
-        // the connection is left open: the new Mac is told over it
+        // the connection is left open: the new Mac is told over it, and then it is closed (`MacGroup.closeDoor`)
         if (answer.ok) this.going = null
         return answer
     }
@@ -231,7 +264,10 @@ export class AddMac {
         this.going = null
         going?.pty?.kill()
         if (!going || going.ownLogin) return
-        const child = spawn(this.deps.sshBinary ?? 'ssh', ['-O', 'exit', '-o', `ControlPath=${path.join(this.deps.controlDir, '%C')}`, going.door.destination], { stdio: 'ignore' })
-        child.on('error', () => undefined)
+        this.closeConnection(going.door.destination)
+    }
+
+    closeConnection(destination: string): void {
+        spawn(this.deps.sshBinary ?? 'ssh', ['-O', 'exit', '-o', `ControlPath=${path.join(this.deps.controlDir, '%C')}`, destination], { stdio: 'ignore' }).on('error', () => undefined)
     }
 }

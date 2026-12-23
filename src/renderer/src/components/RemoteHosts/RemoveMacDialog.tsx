@@ -32,7 +32,9 @@ export function RemoveMacDialog({ macId, onClose }: { macId: string; onClose: ()
     const { name, from } = plan
     return (
         <div
-            className="fixed inset-0 z-[400] flex items-center justify-center bg-black/60"
+            // a click on its plain words keeps the keyboard here, and with it Esc: Settings is behind it
+            tabIndex={-1}
+            className="fixed inset-0 z-[400] flex items-center justify-center bg-black/60 outline-none"
             onKeyDown={(event) => {
                 if (event.key !== 'Escape') return
                 event.preventDefault()
@@ -50,12 +52,14 @@ export function RemoveMacDialog({ macId, onClose }: { macId: string; onClose: ()
                     {plan.madeLogins && <li>The lines and keys CLI Manager added are taken out, and connections still open are closed.</li>}
                     <li>Notices, jobs, checklists, loops and the inbox are no longer shared with it. Its own stay on it.</li>
                 </ul>
-                {plan.off && <p className="text-xs text-gray-400" data-testid="remove-mac-off">It is off or does not answer. It cannot sign in to the others any more with what CLI Manager made; its own side is cleaned when it is on.</p>}
+                {plan.offMembers.length > 0 && <p className="text-xs text-gray-400" data-testid="remove-mac-off-members">{macNames(plan.offMembers)} {plan.offMembers.length > 1 ? 'are' : 'is'} off: {name} is taken off there when {plan.offMembers.length > 1 ? 'they are' : 'it is'} on, and not before.</p>}
+                {plan.off && <p className="text-xs text-gray-400" data-testid="remove-mac-off">It is off or does not answer. Its own side is cleaned when it is on and CLI Manager is open there.</p>}
                 {plan.ownInto.length > 0 && (
                     <p className="text-xs text-amber-300" data-testid="remove-mac-own-key">
                         {name} can still sign in on {macNames(plan.ownInto)} with a key you added yourself (<code className="font-mono">~/.ssh/authorized_keys</code>). CLI Manager leaves that one.
                     </p>
                 )}
+                {plan.unknownInto.length > 0 && <p className="text-xs text-amber-300" data-testid="remove-mac-unknown">It is not known whether {name} has a key of yours on {macNames(plan.unknownInto)}. If it has, that key stays: see <code className="font-mono">~/.ssh/authorized_keys</code> there.</p>}
                 {plan.ownFrom.length > 0 && <p className="text-xs text-gray-400">{macNames(plan.ownFrom)} can still sign in there the same way.</p>}
                 {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
                 <div className="flex justify-end gap-2 pt-1">

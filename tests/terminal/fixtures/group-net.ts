@@ -28,6 +28,7 @@ export class GroupNet {
     /** `GET /v1/group` calls and told files, counted. */
     asks = 0
     tells: Array<{ from: string; to: string }> = []
+    private made = 0
     /** The next told files are lost on the way. */
     cutTells = false
 
@@ -114,7 +115,8 @@ export class GroupNet {
                 if (this.cutTells) throw new Error('Connection closed by remote host')
                 there.waiting.push(JSON.stringify(told))
             },
-            drop: (entries) => {
+            drop: (entries, macIds) => {
+                mac.notices?.dropCopiesFrom((id) => macIds.includes(id))
                 mac.names = mac.names.filter((known) => !entries.some((entry) => entry.hostId === known.hostId))
                 mac.sim.hosts = mac.sim.hosts.filter((host) => mac.names.some((known) => known.hostId === host.hostId))
             },
@@ -124,7 +126,7 @@ export class GroupNet {
             },
             onChange: () => undefined,
             now: () => this.net.now,
-            newGroupId: () => `group-of-${name}`
+            newGroupId: () => `group-of-${name}${this.made++ ? `-${this.made}` : ''}`
         })
     }
 

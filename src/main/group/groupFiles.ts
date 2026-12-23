@@ -16,6 +16,7 @@ export function groupSshArgs(destination: string, dir = groupDir()): string[] {
     return aliasMac(destination) ? ['-F', path.join(dir, 'config')] : []
 }
 
+/** Written beside and renamed: another Mac may be reading it over ssh. */
 export function writePrivate(file: string, text: string, mode = 0o600): void {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
     try {
@@ -27,6 +28,18 @@ export function writePrivate(file: string, text: string, mode = 0o600): void {
     fs.writeFileSync(temp, text, { mode })
     fs.chmodSync(temp, mode)
     fs.renameSync(temp, file)
+}
+
+/**
+ * ssh's kept connections live in a folder with a name anyone can guess: one that is a link, or another user's, would hand
+ * them this Mac's connections.
+ */
+export function privateFolder(dir: string): string {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const stat = fs.lstatSync(dir)
+    if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw new Error(`${dir} is not this user's own folder`)
+    if ((stat.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
+    return dir
 }
 
 /** `ssh-ed25519 …` without its comment, or null. */
@@ -68,15 +81,25 @@ export function forgetGroupKey(dir = groupDir()): void {
 
 /**
  * What sshd runs in place of every command of a member (`command=` in our line): is that Mac still one, then the command
- * or a login shell, as sshd itself would. It also writes down the connection, so removing the Mac can end it — also one
- * that is open by then. If this file is gone, the line lets nobody in.
+ * or a login shell, as sshd itself would. It also writes down the connection, so removing the Mac can end it — and asks
+ * again after that: a Mac taken off the list in between is either refused here or found by its note. If this file is
+ * gone, or the note cannot be written, nobody gets in. Some login shells stay between sshd and this script.
  */
 export const GATE = `#!/bin/sh
 # CLI Manager: another Mac of your group signs in here (Settings > Remote hosts > My Macs).
-d=$(dirname "$0")
+d=$(/usr/bin/dirname "$0")
 mac=$1
-[ -n "$mac" ] && [ -e "$d/members/$mac" ] || { echo 'climanager: this Mac is not in the group' >&2; exit 77; }
-(umask 077; LC_ALL=C ps -o lstart= -p "$PPID" > "$d/open/$mac.$PPID") 2>/dev/null
+member() { [ -n "$mac" ] && [ -e "$d/members/$mac" ] || { echo 'climanager: this Mac is not in the group' >&2; exit 77; }; }
+member
+p=$PPID
+case $(/bin/ps -o ucomm= -p "$p") in
+sshd*) ;;
+*)  q=$(/bin/ps -o ppid= -p "$p" | /usr/bin/tr -d ' ')
+    case $(/bin/ps -o ucomm= -p "$q" 2>/dev/null) in sshd*) p=$q ;; esac ;;
+esac
+note="$d/open/.$mac.$p.$$"
+(umask 077; LC_ALL=C TZ=UTC /bin/ps -o lstart= -p "$p" > "$note" && [ -s "$note" ] && /bin/mv -f "$note" "$d/open/$mac.$p") 2>/dev/null || { /bin/rm -f "$note" 2>/dev/null; echo 'climanager: this connection could not be written down there' >&2; exit 77; }
+member
 if [ -n "$SSH_ORIGINAL_COMMAND" ]; then exec "\${SHELL:-/bin/sh}" -c "$SSH_ORIGINAL_COMMAND"; fi
 exec "\${SHELL:-/bin/sh}" -l
 `
@@ -110,8 +133,9 @@ export function openConnections(dir = groupDir()): Array<{ macId: string; pid: n
         }
     })
     const starts = startsOf(noted.map((entry) => entry.pid))
+    // nothing is known of them now: a note that is lost is a connection nobody ends
+    if (!starts) return noted.filter((entry) => entry.started).map(({ macId, pid, started }) => ({ macId, pid, started }))
     return noted.flatMap(({ name, macId, pid, started }) => {
-        // empty: the gate is writing it right now
         if (!started) return []
         if (starts.get(pid) === started) return [{ macId, pid, started }]
         fs.rmSync(path.join(open, name), { force: true })
@@ -119,12 +143,13 @@ export function openConnections(dir = groupDir()): Array<{ macId: string; pid: n
     })
 }
 
-/** When each process started, as the gate writes it. A number used again starts at another time. */
-function startsOf(pids: readonly number[]): Map<number, string> {
+/** When each process started, as the gate writes it; null when ps did not run. A number used again starts at another time. */
+function startsOf(pids: readonly number[]): Map<number, string> | null {
     if (!pids.length) return new Map()
     // ps ends with 1 when one of them is gone, and still says the rest
-    const { stdout } = spawnSync('/bin/ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5_000, env: { LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] })
-    return new Map((stdout ?? '').split('\n').flatMap((line): Array<[number, string]> => {
+    const { stdout, stderr, error, status } = spawnSync('/bin/ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5_000, env: { LC_ALL: 'C', TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'pipe'] })
+    if (error || status === null || status > 1 || stderr) return null
+    return new Map(stdout.split('\n').flatMap((line): Array<[number, string]> => {
         const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line)
         return match ? [[Number(match[1]), match[2]]] : []
     }))
@@ -136,7 +161,7 @@ const END_GRACE_MS = 2_000
 export function endConnections(kept: readonly string[], dir = groupDir()): number {
     let ended = 0
     for (const { macId, pid, started } of openConnections(dir)) {
-        if (kept.includes(macId)) continue
+        if (kept.includes(macId) || startsOf([pid])?.get(pid) !== started) continue
         try {
             process.kill(pid, 'SIGTERM')
             ended += 1
@@ -144,7 +169,7 @@ export function endConnections(kept: readonly string[], dir = groupDir()): numbe
             continue // ended by itself
         }
         setTimeout(() => {
-            if (startsOf([pid]).get(pid) === started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+            if (startsOf([pid])?.get(pid) === started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
         }, END_GRACE_MS).unref()
     }
     return ended

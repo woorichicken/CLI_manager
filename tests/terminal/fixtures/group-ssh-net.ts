@@ -6,7 +6,7 @@ import { remoteHostDestination, type RemoteHost } from '../../../src/shared/remo
 import { GroupLogins } from '../../../src/main/group/GroupLogins'
 import { groupSshArgs } from '../../../src/main/group/groupFiles'
 import { MacGroup, type GroupDirectMac, type NewMac } from '../../../src/main/group/MacGroup'
-import { tellOverSsh } from '../../../src/main/group/tellOverSsh'
+import { tellOverSsh } from '../../../src/main/group/groupOverSsh'
 import { ToldFolder } from '../../../src/main/group/toldFolder'
 import type { HostCatalog } from '../../../src/main/HostCatalog'
 import { hostSessionsHosts, type HostSessionsHost } from '../../../src/main/HostSessions'
@@ -26,6 +26,8 @@ export interface SshMac {
     problem: Extract<GroupProblem, 'remote_login_off' | 'user_not_allowed'> | null
     /** «Sessions from other Macs» was switched on. */
     letIn: boolean
+    /** Destinations whose connection was ended. */
+    closed: string[]
 }
 
 /**
@@ -35,6 +37,8 @@ export interface SshMac {
 export class GroupSshNet {
     readonly net = new CatalogNet()
     readonly macs = new Map<string, SshMac>()
+
+    private made = 0
 
     constructor() {
         this.net.extras = (sim) => ({
@@ -74,7 +78,7 @@ export class GroupSshNet {
         const sim = this.net.add(name, { items: sharedItems(name, { crons: 1, items: 0 }) })
         const config = new Map<string, unknown>()
         const store = { get: (key: string) => structuredClone(config.get(key)), set: (key: string, value: unknown) => void config.set(key, structuredClone(value)) }
-        const mac = { box, sim, config, problem: null, letIn: false } as unknown as SshMac
+        const mac = { box, sim, config, problem: null, letIn: false, closed: [] } as unknown as SshMac
         mac.hosts = new RemoteHostStore(store)
         Object.defineProperty(sim, 'hosts', { get: () => hostSessionsHosts(mac.hosts.list()) })
         mac.logins = new GroupLogins({
@@ -104,7 +108,8 @@ export class GroupSshNet {
             })),
             ask: async (host) => JSON.parse(JSON.stringify(this.signIn(mac, host).group.info())),
             drop: (entries) => { for (const { hostId } of entries) mac.hosts.remove(hostId) },
-            onRange: () => this.catalog(name).rangeChanged(), onChange: () => undefined, now: () => this.net.now, newGroupId: () => `group-of-${name}`
+            closeDoor: (destination) => { mac.closed.push(destination) },
+            onRange: () => this.catalog(name).rangeChanged(), onChange: () => undefined, now: () => this.net.now, newGroupId: () => `group-of-${name}${this.made++ ? `-${this.made}` : ''}`
         })
         mac.folder = new ToldFolder(path.join(box.groupDir, 'told'), (told) => mac.group.take(told))
         this.macs.set(name, mac)
