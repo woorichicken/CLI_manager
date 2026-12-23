@@ -67,6 +67,10 @@ export interface SimMac {
     source?: typeof HostCatalog
     hosts: HostSessionsHost[]
     down: boolean
+    /** Its app is closed while its terminal daemon runs on: the daemon looks answer, the API does not. */
+    appClosed?: boolean
+    /** What this Mac told its windows about jobs and lists, counted. */
+    itemsTold: number
     /** This Mac's clock minus the net's (a Mac whose clock is wrong). */
     clockOffset: number
     sent: HostCatalogState[]
@@ -105,7 +109,7 @@ export class CatalogNet {
     add(name: string, options: { rows?: HostCatalogRow[]; items?: SharedItem[]; before34?: boolean; source?: typeof HostCatalog; clockOffset?: number; visible?: boolean } = {}): SimMac {
         const dir = path.join(this.root, name)
         const mac: SimMac = {
-            name, catalog: null as unknown as OldOrNew, rows: options.rows ?? [], items: options.items ?? [], before34: options.before34 ?? false, source: options.source, hosts: [], down: false,
+            name, catalog: null as unknown as OldOrNew, itemsTold: 0, rows: options.rows ?? [], items: options.items ?? [], before34: options.before34 ?? false, source: options.source, hosts: [], down: false,
             clockOffset: options.clockOffset ?? 0, sent: [], dir, visible: options.visible ?? true, generation: 0
         }
         this.macs.set(name, mac)
@@ -136,6 +140,7 @@ export class CatalogNet {
                 call: async (host, request) => this.exchange(mac, host, request),
                 ownRows: () => mac.rows,
                 ownItems: () => (mac.before34 ? [] : mac.items),
+                onItemsChange: () => void (mac.itemsTold += 1),
                 macName: () => name,
                 newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`
             })
@@ -169,6 +174,7 @@ export class CatalogNet {
     private target(host: HostSessionsHost): SimMac {
         const mac = this.macs.get(host.target)
         if (!mac) throw new Error(`no Mac ${host.target}`)
+        if (mac.appClosed) throw new Error('channel 0: open failed: connect failed: Connection refused')
         if (mac.down) throw new Error(`ssh: connect to host ${host.target}: Operation timed out`)
         return mac
     }
@@ -210,7 +216,7 @@ export class CatalogNet {
     async round(stepMs = 10_000): Promise<void> {
         this.now += stepMs
         for (const mac of this.macs.values()) {
-            if (mac.down) continue
+            if (mac.down || mac.appClosed) continue
             for (const host of mac.hosts) mac.catalog.noteDaemon(host.hostId, this.macs.get(host.target)!.down ? 'down' : 'ok')
             await mac.catalog.tick()
         }
