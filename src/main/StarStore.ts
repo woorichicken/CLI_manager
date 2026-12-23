@@ -53,6 +53,15 @@ export class StarStore {
         if (this.removed.size > REMOVED_MAX) this.removed.delete(this.removed.keys().next().value!)
     }
 
+    /** The person's line on a star; empty takes it off. False: no such star. */
+    setNote(id: string, note: string): boolean {
+        const star = this.get(id)
+        if (!star) return false
+        const { note: _old, ...rest } = star
+        this.save(this.stars.map((kept) => (kept === star ? { ...rest, ...(note ? { note } : {}) } : kept)))
+        return true
+    }
+
     /** Back where it was: the list is newest star first. Nothing to add when its message was starred again meanwhile. */
     restore(id: string): boolean {
         const star = this.removed.get(id)
@@ -149,7 +158,7 @@ function isStar(value: unknown): value is StoredStar {
     if (typeof value !== 'object' || value === null) return false
     const star = value as Partial<StoredStar>
     return [star.id, star.conversationId, star.preview, star.text, star.sessionId, star.sessionName, star.workspaceName].every(isText)
-        && [star.remoteHost, star.from, star.cwd, star.command].every(isTextOrAbsent)
+        && [star.remoteHost, star.from, star.cwd, star.command, star.note].every(isTextOrAbsent)
         && [star.turnTs, star.saidAt].every(isTextOrNull)
         && [star.starredAt, star.turnIndex, star.words?.hash, star.words?.length].every(Number.isFinite)
         && (star.mayGrow === undefined || star.mayGrow === true)

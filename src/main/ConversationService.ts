@@ -24,7 +24,7 @@ import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef }
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { showsTailOf } from './TerminalMirror'
@@ -205,6 +205,8 @@ export interface ForkOpenResult {
     sessionId: string
     name: string
     messageSent: boolean
+    /** Given with the start command and not in yet: it goes in by itself. */
+    messagePending?: true
     note?: string
 }
 
@@ -212,6 +214,8 @@ export interface ConversationMirror {
     screen(id: string): string[]
     flush(id: string): Promise<void>
     lastOutputAt(id: string): number
+    /** TerminalMirror.lastScreenChangeAt; lastOutputAt without it, or when it cannot tell (null) */
+    lastScreenChangeAt?(id: string): number | null
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
     /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
@@ -657,6 +661,24 @@ export class ConversationService {
         }
     }
 
+    /** The linked conversation holds words of the person's written at or after `since` (a fork's copied turns are older). */
+    spokeSince(sessionId: string, since: number): boolean {
+        const info = this.deps.session(sessionId)
+        const agent = drivenAgentOf(info)
+        if (!info?.cliSessionId || !agent) return false
+        const entry = this.entry(sessionId)
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (read?.changed) this.bump(sessionId, entry)
+            return Boolean(read?.turns.some((turn) => holdsOwnWords(turn) && turn.ts !== null && Date.parse(turn.ts) >= since))
+        } catch (error) {
+            console.warn('[conversation] first prompt read failed', sessionId, error)
+            return false
+        } finally {
+            this.dropIfIdle(sessionId, entry)
+        }
+    }
+
     /** Whether the session's conversation holds words of the person's (a command echo is not) — a bot's owed preamble then goes unsent. */
     holdsPersonWords(sessionId: string): boolean {
         const info = this.deps.session(sessionId)
@@ -783,7 +805,7 @@ export class ConversationService {
                 ...(options.aiClient ? { aiClient: options.aiClient } : {})
             })
             // not submitted (left in the box, or never typed): the brief is the next Chat message's again
-            if (briefed && !opened.messageSent) this.briefedThreads.delete(opened.sessionId)
+            if (briefed && !opened.messageSent && !opened.messagePending) this.briefedThreads.delete(opened.sessionId)
             return { status: 'forked', ...opened }
         } catch (error) {
             const code = (error as { code?: string }).code
@@ -1652,7 +1674,7 @@ export class ConversationService {
             const blocked = this.blockedReason(sessionId, entry)
             if (blocked?.status === 'rejected') return wait(blocked.reason === 'input_busy' ? 'input_busy' : 'awaiting_input')
             if (entry.working || entry.queue.length > 0 || entry.sending || this.lanes.has(sessionId)) return wait('working')
-            if (Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs) return wait('working')
+            if (Date.now() - (this.deps.mirror.lastScreenChangeAt?.(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)) < quietMs) return wait('working')
             if (!this.agentInputShown(sessionId)) return wait('starting')
             if ((await this.agentInFront(sessionId)) === null) return wait('no_agent')
             if (this.refusal(sessionId)) return away()
@@ -1868,7 +1890,7 @@ export class ConversationService {
         entry.lastScreenAt = outputAt
         this.settleUnsent(sessionId)
         const screen = this.deps.mirror.screen(sessionId)
-        const shownKey = rowsThroughInputBox(screen).join('\n')
+        const shownKey = rowsThroughInputBox(rowsWithoutSnow(screen)).join('\n')
         if (shownKey !== entry.shownKey) {
             entry.shownKey = shownKey
             entry.shownChangedAt = mirror.lastOutputAt(sessionId)

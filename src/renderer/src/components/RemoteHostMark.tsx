@@ -18,6 +18,8 @@ interface RemoteHostMarkProps {
     iconOnly?: boolean
     /** The Mac's own name in place of its ssh alias (a bot's mark). */
     label?: string
+    /** Gives its room to the name beside it before that name is cut (a bot's row, which has two counts too). */
+    yields?: boolean
     /** The connection when it is known from more than a session's terminal (remoteBotConnection). */
     connection?: RemoteMarkConnection
 }
@@ -37,15 +39,21 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; icon: string; dot
 }
 
 /**
+ * Shrinks before the flexible text beside it, down to about its first letter; its title says the whole name. The factor
+ * is this large so the text's share rounds to nothing: a 30th of a pixel less already draws it with «…» (Chromium).
+ */
+const YIELDING = 'min-w-[18px] shrink-[100000]'
+
+/**
  * The host a remote session runs on (decision 0018): the only thing that sets it apart in the
  * lists. Kept short — the alias without `user@` — and never truncated before the session name.
  * Its colour is the connection: teal connected, amber waiting to reconnect (대기), red never got through.
  */
-export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false, label: name, connection }: RemoteHostMarkProps) {
+export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false, label: name, yields = false, connection }: RemoteHostMarkProps) {
     const label = name ?? remoteHostLabel(host)
     const sessionState = useRemoteSessionState(sessionId)
     const reach = useUnreachableHostOf(host, sessionId)
-    if (reach) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} />
+    if (reach) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} yields={yields} />
     const state = connection?.state ?? sessionState
     const look = connection ? { ...STATE_LOOK[connection.state], words: connection.words } : STATE_LOOK[state ?? 'connected']
     const title = `Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
@@ -70,16 +78,16 @@ export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly
             data-session-host={host}
             data-remote-state={state ?? 'unknown'}
             title={title}
-            className={`shrink-0 max-w-[96px] truncate rounded border inline-flex items-center gap-1 ${look.box} ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
+            className={`${yields ? YIELDING : 'shrink-0'} max-w-[96px] truncate rounded border inline-flex items-center gap-1 ${look.box} ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
         >
             {look.dot && <span aria-hidden className={`w-1.5 h-1.5 rounded-full shrink-0 ${look.dot}`} />}
-            {label}
+            {yields ? <span className="truncate">{label}</span> : label}
         </span>
     )
 }
 
 /** A host that answers neither on its daemon nor on its API (decision 0030): grey, «as of» its last answer. */
-function UnreachableHostMark({ hostName, asOf, target, compact, iconOnly }: { hostName: string; asOf: number | null; target: string; compact: boolean; iconOnly: boolean }) {
+function UnreachableHostMark({ hostName, asOf, target, compact, iconOnly, yields }: { hostName: string; asOf: number | null; target: string; compact: boolean; iconOnly: boolean; yields: boolean }) {
     const words = cannotReachWords(hostName, asOf)
     if (iconOnly) {
         return (
@@ -105,7 +113,7 @@ function UnreachableHostMark({ hostName, asOf, target, compact, iconOnly }: { ho
             data-host-unreachable="true"
             title={`${words} — its sessions are shown as they were then, read only`}
             aria-label={words}
-            className={`shrink-0 max-w-[96px] truncate rounded border border-dashed border-gray-500/50 bg-gray-500/10 text-gray-400 inline-flex items-center gap-1 ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
+            className={`${yields ? YIELDING : 'shrink-0'} max-w-[96px] truncate rounded border border-dashed border-gray-500/50 bg-gray-500/10 text-gray-400 inline-flex items-center gap-1 ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
         >
             <span aria-hidden className="w-1.5 h-1.5 rounded-full shrink-0 border border-gray-400" />
             <span className="truncate">{remoteHostLabel(hostName)}</span>
