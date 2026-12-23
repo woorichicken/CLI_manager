@@ -82,7 +82,7 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
                 aria-label="Bot name"
                 className="w-full h-7 rounded bg-black/30 px-2 text-xs text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-blue-400/50"
             />
-            <p className="text-[10.5px] text-gray-500" data-bots-new-hint>
+            <p className="text-[10.5px] text-gray-500 break-words" data-bots-new-hint>
                 {name && problem ? problem : `Lowercase letters, digits and dashes. Its home: ${root ? `${root}/` : ''}${name || '<name>'}/`}
             </p>
             <textarea
