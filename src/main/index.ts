@@ -22,6 +22,8 @@ import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHAN
 import { HostSessions, hostSessionsHosts } from './HostSessions'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
+import { SharedWorkRows } from './sharedWorkRows'
+import { maskSecretLines } from './maskSecrets'
 import { RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
@@ -51,8 +53,9 @@ import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
-import { ControlApiError, ControlApiService } from './ControlApiService'
+import { CONTROL_API_SESSION_CHANNEL, ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
+import { AgentStarts, FirstPromptFiles, isProcessAlive, readClaudeRegistry } from './firstPrompt'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
 import { remoteBotKey } from '../shared/remoteBots'
 import { allChatThreads, chatThreadParentIds, chatThreadsFor, pollChatThreadChanges, ReplyCounter } from './chatThreads'
@@ -79,7 +82,9 @@ import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from 
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
+import { ApprovalAlerts, type ApprovalAlert, type ShownAlert } from './ApprovalAlerts'
 import { personAtDesk } from './atDesk'
+import { SizeHandover } from './sizeHandover'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -93,7 +98,7 @@ import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
+import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -116,7 +121,7 @@ import { RemoteTranscripts } from './RemoteTranscripts'
 import { RemoteCommands } from './RemoteCommands'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
-import { normalizeRemoteTarget } from '../shared/remoteSession'
+import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
@@ -370,7 +375,7 @@ const conversationResumeCommand = async (agent: ChatAgent, id: string, savedComm
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
-terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id) })
+terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id); agentStarts.forget(id) })
 terminalManager.events.on('restoreInputFinished', (id: string) => pendingSessionRestores.delete(id))
 terminalManager.beforeRestoredInput = (id) => {
     const pending = cliSessionTracker.getPendingInput(id)
@@ -415,13 +420,19 @@ function showLoopPage(terminalId: string): boolean {
     return true
 }
 
+/** A job, checklist, loop or inbox request of this Mac changed: the other Macs' copies are made again (decision 0034). */
+let sharedWorkChanged: SharedWorkRows['changed'] = () => undefined
+
 // LoopManager: instantiated after terminalManager so it can register onOutput.
 // The broadcast callback sends LOOP_UPDATE to the Loop tab whenever state changes.
 const loopManager = new LoopManager(
     store,
     terminalManager,
     cliSessionTracker,
-    (payload) => sendToLoopPage(LOOP_CHANNELS.update, payload),
+    (payload) => {
+        sharedWorkChanged('loop')
+        sendToLoopPage(LOOP_CHANNELS.update, payload)
+    },
     (id) => controlApiService.endControlGeneration(id),
 )
 
@@ -555,7 +566,8 @@ terminalManager.setHistoryProvider({
 
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
-    entry: path.join(__dirname, 'ptyDaemon.js')
+    entry: path.join(__dirname, 'ptyDaemon.js'),
+    appVersion: app.getVersion()
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
@@ -668,11 +680,15 @@ function updateInboxBadge(unread: number): void {
 }
 
 const inbox = new InboxStore(store, (requests) => {
+    sharedWorkChanged('inbox')
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
 })
 
-const checklists = new ChecklistStore(store, (all) => broadcast(CHECKLISTS_CHANNEL, all))
+const checklists = new ChecklistStore(store, (all) => {
+    sharedWorkChanged('checklist')
+    broadcast(CHECKLISTS_CHANNEL, all)
+})
 
 // Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
 // agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
@@ -801,15 +817,17 @@ terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
 })
-terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
+terminalManager.events.on('output', (id: string, data: string) => {
+    if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
+})
 terminalManager.events.on('exited', (id: string) => {
     remoteSessions.noteExited(id)
     endAgentWait(id)
 })
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
 terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | null) => {
-    const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
-    if (session?.remote) remoteSessions.adopt(id, ptyPidOf(id), held)
+    const remote = sessionById(id)?.remote
+    if (remote && remote.via !== 'daemon') remoteSessions.adopt(id, ptyPidOf(id), held)
 })
 
 const remoteTranscripts = new RemoteTranscripts({
@@ -890,20 +908,30 @@ function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
  */
 const remoteStarts = new Map<string, RemoteStart>()
 
-function savedRemoteConversation(sessionId: string): string | undefined {
-    const conversation = sessionById(sessionId)?.remote?.conversation
+function savedRemoteConversation(sessionId: string, remote = sessionById(sessionId)?.remote): string | undefined {
+    const conversation = remote?.conversation
     return conversation && `${conversation.agent}:${conversation.id}`
 }
 
 /** Changes with the pty, the saved conversation, and whatever is typed. */
-function remoteStartMark(sessionId: string): string | null {
+function remoteStartMark(sessionId: string, remote?: RemoteTarget): string | null {
     const pty = terminalManager.inputMark(sessionId)
-    return pty && `${pty} ${savedRemoteConversation(sessionId)}`
+    return pty && `${pty} ${savedRemoteConversation(sessionId, remote)}`
 }
 
-function awaitsRemoteAgent(sessionId: string): boolean {
+function awaitsRemoteAgent(sessionId: string, remote?: RemoteTarget): boolean {
     const shell = remoteStarts.get(sessionId)?.shell
-    return awaitsAgent(shell, () => (shell?.mark?.startsWith(`${terminalManager.inputMark(sessionId)} `) ? remoteStartMark(sessionId) : null))
+    if (!awaitsAgent(shell, () => remoteStartMark(sessionId, remote))) return false
+    if (!shell?.inTmux || !(terminalMirror.showsComposer(sessionId) || terminalMirror.showsAwaitingInput(sessionId))) return true
+    endAgentWait(sessionId)
+    return false
+}
+
+function noteTmuxStart(sessionId: string): void {
+    const command = sessionById(sessionId)?.remote?.command
+    const now = Date.now()
+    const agent = startsAgent({ host: '', command }, (name) => cliSessionTracker.resolveAlias(name))
+    remoteStarts.set(sessionId, { command, conversation: undefined, at: now, shell: { mark: remoteStartMark(sessionId), since: now, agent, inTmux: true } })
 }
 
 function endAgentWait(sessionId: string): void {
@@ -964,10 +992,9 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 const allSessionIds = (): Set<string> =>
     new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
 /** Why input meant for a remote session must not go now: its host does not answer (0030), its pipe is down, or its agent is still starting. */
-const remoteRefusal = (sessionId: string): string | null => {
-    const remote = sessionById(sessionId)?.remote
-    return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
-        ?? (awaitsRemoteAgent(sessionId) ? REMOTE_AGENT_STARTING : null)
+const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remote): string | null => {
+    return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+        ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
@@ -977,6 +1004,18 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
+const firstPromptFiles = new FirstPromptFiles(path.join(app.getPath('userData'), 'first-prompts'))
+const agentStarts: AgentStarts = new AgentStarts({
+    files: firstPromptFiles,
+    shellName: (id) => terminalManager.shellName(id),
+    front: (id) => terminalManager.foregroundKind(id),
+    registry: (pid) => readClaudeRegistry(claudeConfigDir(), pid),
+    conversationId: (id) => sessionById(id)?.cliSessionId,
+    spokeSince: (id, since) => conversationService.spokeSince(id, since),
+    screen: terminalMirror,
+    hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id),
+    isAlive: isProcessAlive
+})
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
@@ -1003,12 +1042,13 @@ const controlApiService: ControlApiService = new ControlApiService({
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
-    remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
-    awaitsRemoteAgent: (sessionId) => awaitsRemoteAgent(sessionId),
+    remoteInputRefusal: (sessionId, remote) => remoteRefusal(sessionId, remote),
+    remoteConnection: (sessionId) => remoteSessions.infos()[sessionId],
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
     remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
+    sizes: () => sizeHandover,
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -1030,6 +1070,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
+    starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
     hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
     noteApiInput: (sessionId, text, origin, at) => {
@@ -1042,6 +1083,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        approvalAlerts.forget(sessionId)
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
         botService.noteSession(sessionById(sessionId))
         browserService?.forgetSession(sessionId)
@@ -1062,6 +1104,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
+        agentStarts.forget(sessionId)
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -1147,6 +1190,24 @@ const hostSessions = new HostSessions({
     setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
     bringRelationsBack: () => sessionRelations.bringBack(allSessionIds())
 })
+// Decision 0034: this Mac's jobs, checklists, loops and inbox requests as the other Macs show them, carried by the
+// exchange below.
+const sharedWorkRows = new SharedWorkRows({
+    crons: () => cronService.views(),
+    checklists: () => checklists.list(),
+    loops: () => loopManager.getState(),
+    loopRunning: (terminalId) => terminalManager.hasTerminal(terminalId),
+    inbox: () => inbox.list(),
+    names: () => {
+        const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
+        return {
+            workspaces: new Map(workspaces.map((w) => [w.id, w.name])),
+            sessions: new Map(workspaces.flatMap((w) => w.sessions ?? []).map((s) => [s.id, s.name]))
+        }
+    },
+    mask: (text) => maskSecretLines([text], { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines[0],
+    homeDir: os.homedir()
+})
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
 const hostCatalog = new HostCatalog({
@@ -1163,6 +1224,7 @@ const hostCatalog = new HostCatalog({
         return { status: answer.status, body: answer.body }
     },
     ownRows: () => controlApiService.listCatalog(),
+    ownItems: () => sharedWorkRows.rows(Date.now()),
     macName: () => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, ''),
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
@@ -1171,6 +1233,10 @@ const hostCatalog = new HostCatalog({
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
+sharedWorkChanged = (kind) => {
+    sharedWorkRows.changed(kind)
+    hostCatalog.ownChanged()
+}
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // The bots of each Remote host that runs CLI Manager, read from its Control API for the sidebar's Bots section and
 // opened there on a press; the session then shows here by slice 3b (decision 0027, 2026-12-19).
@@ -1209,7 +1275,10 @@ const remoteBots = new RemoteBots({
 const sendCronState = (): void => {
     if (loopPageActive) sendToLoopPage(CRON_CHANNELS.update_broadcast, cronService.state())
 }
-const cronStore = new CronStore(store, () => sendCronState())
+const cronStore = new CronStore(store, () => {
+    sharedWorkChanged('cron')
+    sendCronState()
+})
 /** How long a main window opened for Autocron may take to load before that run fails. */
 const MAIN_WINDOW_LOAD_TIMEOUT_MS = 60_000
 /** The load of a main window Autocron opened, while it is under way. */
@@ -1356,8 +1425,9 @@ const cronService: CronService = new CronService({
             if (screen.question) return { kind: 'question', question: screen.question }
             // a background shell or agent the screen counts is still work in progress
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
-            return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }
+            return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
+        discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         close: (sessionId) => {
             const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
@@ -1794,6 +1864,20 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
+const sizeHandover = new SizeHandover({
+    terminals: terminalManager,
+    personHere: () => (process.env.CLIMANGER_TEST_USERDATA ? (globalThis as { __atDesk?: boolean }).__atDesk ?? true : personAtDesk()),
+    askHost: (sessionId, size) => {
+        const remote = sessionById(sessionId)?.remote
+        const host = remote?.hostOwned && hostSessionsHosts(remoteHostStore.list()).find((entry) => entry.target === remote.host)
+        if (!host) return null
+        return remoteControlApi.forward(host.target, host.name, {
+            method: 'POST', path: `/v1/sessions/${encodeURIComponent(sessionId)}/size`, body: Buffer.from(JSON.stringify(size)),
+            contentType: 'application/json', client: 'host-size'
+        }).then((answer) => ({ status: answer.status, body: answer.body.toString() }))
+    }
+})
+sizeHandover.registerIpc()
 // "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac (main/atDesk.ts, the same
 // idle rule as the phone's alerts), and the session is on its screen. Test windows are never shown, so they can never
 // be focused: tests set both by hand (main only, test builds) — `__mainWindowFocused`, and `__atDesk` (default true)
@@ -1825,6 +1909,65 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
         : undefined
 })
 
+/** Test windows never put an alert on the person's screen: tests read these instead. */
+interface TestApprovalAlert extends ApprovalAlert { sessionId: string; closed: boolean; click(): void }
+const testApprovalAlerts: TestApprovalAlert[] = []
+if (isTestHeadless) (globalThis as { __approvalAlerts?: TestApprovalAlert[] }).__approvalAlerts = testApprovalAlerts
+
+function showApprovalAlert(sessionId: string, alert: ApprovalAlert): ShownAlert {
+    const click = (): void => showSessionForPerson(sessionId)
+    if (isTestHeadless) {
+        const entry: TestApprovalAlert = { ...alert, sessionId, closed: false, click }
+        testApprovalAlerts.push(entry)
+        return { close: () => { entry.closed = true } }
+    }
+    if (!Notification.isSupported()) return { close: () => undefined }
+    const notification = new Notification({ ...alert, icon: logoIcon })
+    notification.on('click', click)
+    notification.show()
+    return notification
+}
+
+/** The person pressed an alert: their session comes to the front. No AI mark — no AI asked for it. */
+function showSessionForPerson(sessionId: string): void {
+    const workspace = storedWorkspaces().find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
+    if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
+        showLoopPage(sessionId)
+    } else if (workspace) {
+        controlApiService.revealSession(sessionId)
+        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId } satisfies ControlApiSessionEvent)
+    }
+    if (isBackgroundMode) showFromBackground()
+    else bringMainWindowForward()
+}
+
+/**
+ * Another Mac may show this session as well: it runs on one, came from one, or lives in this Mac's daemon, which other
+ * Macs read. All of them show the banner; only a Mac someone touched in the last two minutes makes the sound.
+ */
+function mayShowOnAnotherMac(sessionId: string): boolean {
+    const session = sessionById(sessionId)
+    return session?.remote?.via === 'daemon' || Boolean(session?.fromOtherMac) || terminalManager.ptyOwner(sessionId) === 'daemon'
+}
+
+const approvalAlertsWanted = (settings: UserSettings | undefined): boolean => settings?.notifications?.enabled !== false
+// kept in memory: a store read parses config.json, too much for every second
+let approvalAlertsOn = approvalAlertsWanted(store.get('settings') as UserSettings | undefined)
+store.onDidChange('settings', () => {
+    approvalAlertsOn = approvalAlertsWanted(store.get('settings') as UserSettings | undefined)
+})
+
+const approvalAlerts = new ApprovalAlerts({
+    mirror: terminalMirror,
+    sessionName: (id) => sessionNameOf(id) ?? null,
+    hookWaits: (id) => shownHookStatus(id)?.awaitingInput === true,
+    isSeen: (id) => unseenDone.isSeen(id),
+    isSilentHere: (id) => mayShowOnAnotherMac(id) && !personAtDesk(),
+    enabled: () => approvalAlertsOn,
+    show: showApprovalAlert,
+    phone: (id, alert) => phone?.server.approvalWaits(id, alert)
+})
+
 // The poller runs for any of its reasons: the sidebar's dots or a Board / Map tab open in the main window
 // (agent visualisation ③ ④ — main/statusPollerReasons.ts).
 const statusPollerReasons = new StatusPollerReasons()
@@ -1852,6 +1995,7 @@ const getControlApiSettings = (): ControlApiSettings => {
 }
 
 agentHookBridge.on('agent-event', (event) => {
+    agentStarts.noteEvent(event)
     agentStatusResolver.applyEvent(event)
 })
 
@@ -1861,24 +2005,9 @@ agentHookBridge.on('claude-statusline', (payload) => {
 
 agentStatusResolver.on('status', (update: AgentStatusUpdate) => {
     broadcast('agent-status-update', update)
-
-    // A permission prompt is the one state where the agent cannot make progress
-    // without the user, so it is worth an OS notification even when the app is
-    // in the background.
-    if (update.awaitingInput && Notification.isSupported()) {
-        const settings = store.get('settings') as UserSettings | undefined
-        if (settings?.notifications?.enabled === false) return
-
-        const session = listTerminals().find((t) => t.terminalId === update.terminalId)
-        new Notification({
-            title: 'Agent needs you',
-            body: update.detail
-                ? `Waiting for approval: ${update.detail}`
-                : `An agent is waiting for your input${session ? ` in ${path.basename(session.cwd)}` : ''}`,
-            icon: logoIcon
-        }).show()
-    }
 })
+
+agentStatusResolver.on('ask', ({ terminalId, detail }) => approvalAlerts.hookAsked(terminalId, detail))
 
 usageTracker.on('update', (snapshot: UsageSnapshot) => {
     broadcast('usage-update', snapshot)
@@ -2961,6 +3090,7 @@ app.whenReady().then(async () => {
         agySessionSync.forget(id)
         opencodeSessionSync.forget(id)
     }
+    firstPromptFiles.clear()
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()
@@ -3000,6 +3130,8 @@ app.whenReady().then(async () => {
     })
 
     // Rewrite a command through CLISessionTracker (for template/initialCommand)
+    ipcMain.handle('take-first-prompt', (event, sessionId: unknown): Promise<string> | string =>
+        event.sender === mainWindow?.webContents && typeof sessionId === 'string' ? agentStarts.take(sessionId) : '')
     ipcMain.handle('rewrite-cli-command', async (_, command: string): Promise< { command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null> => {
         await ensureShellAliases()
         const result = cliSessionTracker.rewriteCommand(command)
@@ -5361,6 +5493,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
+    ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
     ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))
@@ -5659,6 +5792,7 @@ app.whenReady().then(async () => {
     updateInboxBadge(inbox.unreadCount())
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
+    approvalAlerts.start()
 
     // apply() never throws; a port conflict shows up in Settings instead of blocking boot.
     void controlApiServer.apply(getControlApiSettings()).then((state) => {
@@ -5671,6 +5805,7 @@ app.whenReady().then(async () => {
     phone = setupPhone({
         store,
         remoteState: (id) => remoteSessions.state(id),
+        toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,
@@ -5755,6 +5890,7 @@ app.whenReady().then(async () => {
         userDataDir: app.getPath('userData'),
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
+        isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
@@ -5823,6 +5959,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    approvalAlerts.stop()
     noticeDelivery?.stop()
     foreignSessions.stop()
     hostSessions.stop()
@@ -6088,6 +6225,7 @@ ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
 })
 
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('pty-daemon-running', () => ptyDaemon.running())
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {
     await terminalManager.endDaemonTerminals()

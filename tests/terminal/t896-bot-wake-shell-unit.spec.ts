@@ -37,7 +37,7 @@ async function wake(front: (writes: string[], looks: number) => Front, requireFo
         },
         mirror: {
             attach() {}, flush: async () => {}, hasExited: () => false, bracketedPaste: () => false,
-            showsAwaitingInput: () => looks >= asksAt, showsBusy: () => false, lastOutputAt: () => 0, inputBox: box
+            showsAwaitingInput: () => looks >= asksAt, showsBusy: () => false, showsIdleInputBox: () => false, lastOutputAt: () => 0, inputBox: box
         }
     } as unknown as ControlApiDeps)
     const result = await service['typeAndSubmit']('bot', { text: 'touch /tmp/x', submit: true, refuseDraft: true, requireForeground })

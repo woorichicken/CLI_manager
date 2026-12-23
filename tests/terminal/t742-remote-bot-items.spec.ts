@@ -154,6 +154,22 @@ test.describe('T742 a bot on another Mac: its items list here, answered there', 
             await shot(page, 'badge-pressed-1280')
             return
         }
+        // a long host name gives way to the bot's name beside two counts (9d5a3314) — as «Mac mini june» · 26 · 13 would
+        const fit = await row.evaluate((drawn) => {
+            const el = drawn.cloneNode(true) as HTMLElement
+            drawn.parentElement!.append(el)
+            const mark = el.querySelector<HTMLElement>('[data-session-host]')!
+            const name = el.querySelector<HTMLElement>('[data-sidebar-bot-name]')!
+            ;(mark.querySelector('span:last-child') ?? mark).textContent = 'Mac mini june'
+            name.textContent = 'contest'
+            Array.from(el.querySelectorAll<HTMLElement>('[data-sidebar-bot-items-button]')).forEach((count, i) => { count.lastChild!.textContent = ['26', '13'][i] })
+            const line = el.querySelector<HTMLElement>('[data-sidebar-bot-row]')!
+            const result = { name: name.scrollWidth <= name.clientWidth, line: line.scrollWidth <= line.clientWidth, mark: mark.getBoundingClientRect().width }
+            el.remove()
+            return result
+        })
+        expect(fit).toMatchObject({ name: true, line: true })
+        expect(fit.mark).toBeGreaterThanOrEqual(18)
         const reads = await countItemReads(mac)
 
         // ① nothing is read before the list opens; the count opens it, read from the Mini
@@ -182,7 +198,7 @@ test.describe('T742 a bot on another Mac: its items list here, answered there', 
         await expect.poll(async () => (await item()).answer?.wake?.status ?? 'none', { timeout: 30_000 }).toMatch(/^(typed|opened|resumed)$/)
         await expect(list.locator('[data-bot-items-section="needs-you"]')).toHaveCount(0, { timeout: 20_000 })
         await expect(row.locator('[data-sidebar-bot-needs]')).toHaveCount(0, { timeout: 30_000 })
-        await expect(row.locator('[data-sidebar-bot-open-items="3"]')).toHaveText('3', { timeout: 30_000 })
+        await expect(row.locator('[data-sidebar-bot-todo="3"]')).toHaveText('3', { timeout: 30_000 })
         await shot(page, 'remote-answered-1280')
 
         // ③ open: a focus reads it again; closed: nothing, a focus included

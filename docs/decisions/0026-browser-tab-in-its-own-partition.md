@@ -3,7 +3,7 @@ description: When changing the Browser tab (app:browser), its webview gate or pa
 authority: Rationale for a real browser tab beside the sessions, driven by agents and the person, kept apart from the app and from report frames (0013)
 status: active
 owner: maintainer
-last-reviewed: 2026-12-18
+last-reviewed: 2026-12-23
 ---
 
 # 0026. A Browser tab in its own partition, any session drives it one at a time (CDP as Orca), picks go to an input box
@@ -99,6 +99,12 @@ The same day the person asked that a remote session's Chat open the files it nam
 - The fuse covers the whole app's cookie store, and it is one-way: an older build without it cannot read the cookies a fused
   build wrote, so going back signs the Browser tab out (the person imports again). Unpackaged dev runs have no fuse.
 - What the host file was at the click is what the preview shows; a newer version needs another click.
+
+### A link of a session opened here (2026-12-23, person — report 653bead0)
+
+A click on a web link in Chat or a terminal goes to the Mac's browser, as before. Its right-click menu has «Open in App»: a new
+tab of the person's, in front. Only http and https addresses, through the same `browser-open` as the address box. Not in a Grid
+window or on a phone, which have no Browser tab.
 
 ### Addresses opened before (2026-12-22, person — report c9df3270)
 

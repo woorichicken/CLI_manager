@@ -103,6 +103,8 @@ export interface TerminalSession {
      */
     aiControl?: AiControlInfo
     hostAiControl?: AiControlInfo
+    /** `hidden` on the Mac this session belongs to, as it last said: its Autocron runs it in the background there. */
+    hostHidden?: true
     /**
      * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
@@ -232,6 +234,11 @@ export interface UserSettings {
      * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
      */
     newSessionView?: NewSessionView
+    /**
+     * Settings › Chat «Show progress reports» (f2a0aafe, default off): what an agent says between its steps — Codex's
+     * commentary — is drawn as words between the work blocks instead of inside them. On the phone too.
+     */
+    showProgressReports?: boolean
     /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
@@ -1230,9 +1237,26 @@ export interface TerminalAttachResult {
      * at another row count, history lands on screen where the next agent repaint erases it.
      */
     snapshotSize: { cols: number; rows: number } | null
-    /** Another Mac's own session: that Mac sizes the pty, and the view draws at this size instead of its box's. */
-    hostSize?: { cols: number; rows: number }
+    /** The size another Mac gave this session: the view draws it instead of its box's (decision 0024). */
+    hostSize?: HostSize
     attachToken: number
+}
+
+export interface GridSize {
+    cols: number
+    rows: number
+}
+
+/** `lentTo`: a session of this Mac at the size of that Mac; absent for a session that runs on another Mac. */
+export interface HostSize extends GridSize {
+    lentTo?: string
+}
+
+export type FitHereReason = 'shown' | 'box' | 'focus' | 'asked'
+
+export interface FitHereResult {
+    fitted: boolean
+    why?: 'nobody-here' | 'no-answer' | 'older-app' | 'refused' | 'bad-size'
 }
 
 /**
@@ -1403,7 +1427,7 @@ export interface SessionRelation {
 /** Main -> renderer: what the Related sessions dialog shows about a session, read from main's screen copy. */
 export interface SessionPeek {
     sessionId: string
-    /** 'busy': output or a turn in progress. 'starting': no terminal yet, or a new shell on another Mac still waiting for its agent. 'exited': the shell ended. */
+    /** 'busy': output or a turn in progress. 'starting': no terminal yet, or a session on another machine that is not connected or still waits for its agent. 'exited': the shell ended. */
     state: 'busy' | 'idle' | 'starting' | 'exited'
     /** A question or permission prompt is waiting for someone. */
     awaitingInput: boolean
@@ -1534,6 +1558,12 @@ export interface NoticeSessionView {
     /** pending: why; skipped: why it is not typed there (a shell) */
     reason?: NoticeWaitReason | 'shell'
     release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+}
+
+/** The terminal daemon now running: `version` is the app that started it, null when that app was too old to note it. */
+export interface PtyDaemonRunning {
+    version: string | null
+    startedAtMs: number
 }
 
 /** A notice as the Notices tab and the Control API read it: its status and every target session's state. */

@@ -15,6 +15,9 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
+- **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
+- **눈이 오는 화면의 「마지막 줄」·재시도 이유가 눈송이로 읽힐 수 있음** (2026-12-23 같은 고침, 코드로만 확인) — `src/main/screenLines.ts` `lastMeaningfulLine`(`NOTHING_TO_READ` 에 점자·`*`·`✻` 없음)·`screenRetry`(상자 바로 위 줄만 봄). 표시만 틀리고 입력·닫기 판정에는 안 쓴다. 트리거: 목록에 점자 한 줄이 보인다는 제보.
 - **맥북의 세션이 june 세션에 보낸 말은 june 쪽 Chat 에서 사람 말로 보인다** (2026-12-23 chat-senders-1223 작업 중 확인, 코드로만) — 보낸 쪽 맥의 `ApiInputLog` 에만 남고 `src/main/HostApiInputs.ts` 는 보는 맥이 세션이 도는 맥에게 묻는 한 방향이다. 트리거: june 화면이나 june 에 붙은 폰에서 맥북 세션이 보낸 말이 「Mine」에 섞인다는 제보. 방향: 다른 맥 세션에 칠 때 해시·시각·보낸 이를 그 맥 API 로 함께 넘긴다.
 - **앱이 넣은 재개 명령도 `personTypedSince` 의 시각을 바꾼다** (2026-12-22 #462 병합 검수, 6db7221b) — `src/main/TerminalManager.ts` `writeInput` 은 출처가 `control` 일 때만 `personTypedAt` 을 그대로 둬서, `startup`(앱이 스스로 친 시작·재개 명령)도 사람이 친 것으로 남는다. 지금은 영향이 없다 — 이 시각을 읽는 조건부 Autocron 은 원격 터미널이면 앞 프로그램 확인(`foregroundBotProcess` 가 null)에서 먼저 거절한다. 트리거: 이 시각을 읽는 곳이 늘거나 조건부 Autocron 이 원격 세션을 받을 때. 방향: `startup` 도 뺀다.
 - **앱을 켠 뒤 처음 붙기 전에 남이 셸을 바꾸면 구별하지 못함** (2026-12-22 입력을 붙은 터미널에 묶는 고침에서 재현, 고치지 않기로 함) — `src/main/TerminalManager.ts` `attachedPtys` 는 이번 실행에서 붙은 PTY 만 안다. 앱을 켠 뒤 첫 부착 전에 다른 클라이언트가 같은 ID 의 셸 A 를 B 로 바꾸면 A 앞으로 받은 글이나 일반 닫기가 B 에 닿는다. 순서를 끼워 넣은 시험이고 실제로 본 적은 없다. 마지막 gen 을 저장해 비교하면 이 맥·상대 맥의 재시작, 끝난 셸 재개, 봇 깨우기처럼 이 앱이 새 셸을 띄우는 정상 경우까지 거절된다(경우 18가지를 나눠 확인). 트리거: 실제 사례가 나오거나 세션 기록에 셸 식별값을 둘 다른 이유가 생길 때.
@@ -103,6 +106,12 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 — `POST /v1/host-catalog`(조각 5, `feat/host-catalog-upsert-1222`)는 Control API 토큰만 보고, 밀어 넣은 줄의 `owner` 가 보낸 맥인지 묻지 않는다(전달이 남의 줄을 넘기는 일이라 묶을 수 없다). 그 토큰을 가진 에이전트 세션이 가짜 맥·가짜 줄·큰 `pulse`·`purgedUpTo` 를 넣으면 모든 맥으로 퍼진다. 조각 5 에서 막은 것: 하루 넘게 앞선 시각은 거절 · 자기 id 를 앞질러 알려지면 그 맥이 새 id 로 갈아탐(`yourPulse`·`formerIds`) · 살아 있는 줄 상한 1000. 안 막은 것: 남의 `owner` 로 줄을 꾸미기, 남의 `purgedUpTo` 를 키워 그 맥 줄을 지우기. 16MB 본문 10만 줄의 가리기 시간은 안 쟀다.
 - 근거 — 독립 리뷰 6번(12-22). `src/main/hostCatalogStore.ts` `merge` · `src/main/ControlApiServer.ts` `HOST_CATALOG_ROUTE`.
 - 트리거 — 다른 사람의 맥이 이 교환에 들어올 때, 또는 에이전트 세션에 토큰을 넘기는 범위가 넓어질 때. 방향: 주인 맥이 자기 줄에 서명(맥마다 키 한 쌍, 공개키는 Remote hosts 항목·첫 교환에)하고 받는 쪽은 서명이 맞는 줄만 넘긴다. 가리기 시간은 T802 에 10만 줄 경우를 더해 먼저 잰다.
+
+### 다른 맥 세션 줄 — 서로 다 등록한 맥이 늘면 같은 줄이 여러 번 간다 (2026-12-23 결정 0034 조각 1 작업 중 발견)
+
+- 관찰 — 0030 조각 5 의 교환은 받은 세션 줄을 모두에게 다시 넘긴다. 서로 다 등록한 맥이면 주인에게서 직접 받는데도 나머지 맥에게서 또 온다. 맥마다 세션 20개일 때 처음 한 번 2대 40KB · 5대 1.2MB · **10대 12MB**, 아무것도 안 바뀐 바퀴도 10대면 169KB(펄스가 든 맥 항목). 지금 세 대에서는 작다.
+- 근거 — `SHARED_WORK_PERF=1 npx playwright test tests/terminal/t883` 의 `shared: false` 줄. `src/main/hostCatalogStore.ts` `delta`.
+- 트리거 — 서로 등록한 맥이 다섯 대가 넘거나 교환이 느려질 때. 방향: 0034 의 `sharedItemStore.ts` 방식(직접 읽는 맥의 줄은 그 맥에게서만, 못 닿는 맥만 `holds` 로 청함)을 세션 줄에도. 같은 시험에서 줄 쪽이 처음 70MB → 12MB, 바뀐 바퀴 1.6MB → 0.1MB 가 됐다.
 
 ### 다른 맥 목록 사본 — 호스트마다 10초에 ssh 두 번 (2026-12-22 결정 0030 작업 중 발견)
 
@@ -426,7 +435,8 @@ Any session may append to `## Open` without running a curation skill.
 - 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기. v1.51: 원격 데몬 세션의 Claude 계정(PR #365, T471·T472) · ④ 폰 맥 순서 + 오프라인 페이지(PR #366, T469·T470).
 - ⑤ 실기(12-14~15, 팀장 a34daa55 전달): 맥미니 1.51 업데이트 · 맥북이 연 데몬 세션이 맥미니에서 살아남음 · 계정 토큰 해시 일치까지 됨. 남은 것은 폰 실기 전환(맥북 끄고 폰이 맥미니로 넘어가는지)뿐.
 - 됨(v1.52.0, 12-16): ③b(PR #370, T480·T481 — 각 맥이 `runsCliManager` 호스트의 자기 세션을 「<호스트>」 폴더에 읽기·입력, 끝내기·크기·shutdown 은 그 맥만 · 0024 보안 경계 절) · 이 맥 로컬 세션의 Claude 계정(PR #371, T482·T483 — Settings › Agents · `/v1/claude-account`) · aswap 문구 「on this Mac」(PR #368). `clim` 은 (다) 그대로 호스트 API 에 붙는다(12-15 사람 결정).
-- 남음: 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게(③b 는 resize 를 안 보내 크기가 어긋날 수 있다 — 실기 뒤 판단) · 이름 바꾸기 따라가기 · 관계 읽기만 그리기(`openedBy` 는 실림) · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환 · `clim` 스킬에 `/v1/claude-account` 명령 · 사람 질문(③b 입력 허용 유지 · 폴더 이름 · #371 계정이 다시 뜬 옛 세션 셸에도 붙음 · 로컬 aswap 모드를 둘지).
+- 됨(12-23, 361e4b77): ③b 세션의 크기는 마지막에 본 맥 것이고 호스트 화면도 그 격자를 그린다(0024 「Whose size a session has」). 3a(다른 맥이 연 세션)의 호스트 화면은 그대로다.
+- 남음: 이름 바꾸기 따라가기 · 관계 읽기만 그리기(`openedBy` 는 실림) · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환 · `clim` 스킬에 `/v1/claude-account` 명령 · 사람 질문(③b 입력 허용 유지 · 폴더 이름 · #371 계정이 다시 뜬 옛 세션 셸에도 붙음 · 로컬 aswap 모드를 둘지).
 - 같이 본 것(12-15): 「Follow aswap」을 호스트의 aswap 으로 읽을 수 있는 문구 둘(행 「Claude: follows aswap」·Remote hosts 도움말) — 제품 PR #368(`fix/aswap-wording-n1215`, 머지 대기 — 사람)로 「on this Mac」을 붙였다. 앱은 원래 **이 맥**의 aswap 을 읽는다(`remoteClaudeAccount.ts`); 맥미니엔 aswap 이 없다(12-15 실측 `command not found`, 팀장 전달) — 맥미니 항목은 「Mac mini · solhun」(One account)으로 새로 만들어 씀.
 - 따로 열린 것: PR #322(`feat/remote-control-api-1206`, 12-06 · tmux 원격 세션(0018)용 맥북 API 역방향 터널, 머지 안 됨 · 시험 번호 T372·T373 이 main 과 겹침) — 이번 배치로 닫히지 않았다. CLI Manager 가 도는 호스트(0024)엔 쓰지 않는다(위 (다)).
 - Trigger: 실기에서 크기·이름 어긋남이 보일 때. 폰 실기는 맥북을 끌 일이 있을 때.

@@ -35,6 +35,7 @@ last-reviewed: 2026-12-05
 | 기능 | 등급 | 근거(쓰기 · 권한 · 90일 커밋) | 지도 |
 | --- | --- | --- | --- |
 | Control API — 세션 열기·입력·읽기·닫기 | P1 | PTY 입력 · token·Origin·X-Caller-Session · `ControlApiService` 71 + `ControlApiServer` 28 | [control-api](control-api.md) |
+| 새 세션의 첫 말(시작 명령과 함께) | P1 | PTY 입력 · 두 번 시킬 위험 · 0600 파일 | [first-prompt](first-prompt.md) |
 | Chat 보내기·질문 답 | P1 | PTY 입력 · awaitingInput · `ConversationService` 67 · `ChatView/` 136 | [chat-send](chat-send.md) · [회귀 검증](chat-regression.md) |
 | 폰 접근·짝짓기 | P1 | 기기 밖 · token·tailscale·pairing·0600 · `phone/` 106 | [phone-access](phone-access.md) |
 | 에이전트 훅 설치 | P1 | 사용자 설정 파일 · settings.json·config.toml · 0 (조용하지만 쓰기+권한) | [agent-hooks](agent-hooks.md) |

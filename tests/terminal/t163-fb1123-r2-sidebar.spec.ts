@@ -225,16 +225,18 @@ test('T163 91fce7bf r2: only the traffic-light spot is free — panels at 8px, t
     await setSidebarWidth(page, 256)
     await expect.poll(async () => (await titleState(page)).hidden).toBe(true)
 
-    // Collapsed: the main header keeps the spot free; Open Sidebar starts right of the lights.
+    // Collapsed: the rail (479b53c7) takes the lights in its own top row, the main panel starts right of them.
     await page.locator('button[title^="Close Sidebar"]').click()
     const open = page.locator('button[title^="Open Sidebar"]')
     await expect(open).toBeVisible()
     const openBox = (await open.boundingBox())!
-    expect(openBox.x, 'Open Sidebar right of the lights').toBeGreaterThanOrEqual(lightsRight + LIGHTS_GAP)
-    const mainHeader = (await page.locator('.glass-panel > div.draggable').first().boundingBox())!
+    const mainHeader = (await page.locator('[data-rail-lights]').boundingBox())!
+    expect(mainHeader.x + mainHeader.width, 'the lights fit in the rail').toBeGreaterThanOrEqual(lightsRight)
+    expect(openBox.y, 'Open Sidebar under the lights').toBeGreaterThanOrEqual(mainHeader.y + mainHeader.height)
     expect(Math.abs(lightsCentre - (mainHeader.y + mainHeader.height / 2))).toBeLessThanOrEqual(2)
-    // At 390 the button still fits whole.
+    // At 390 there is no rail: the main header keeps the spot free, Open Sidebar starts right of the lights and fits whole.
     await resizeMainWindow(app, 390, 800)
+    await expect(page.getByTestId('sidebar-rail')).toHaveCount(0)
     await expect.poll(async () => {
         const box = (await open.boundingBox())!
         const visible = await open.evaluate((el) => {

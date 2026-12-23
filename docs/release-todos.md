@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim open` gives the first prompt to the app** (branch `feat/native-first-prompt-1223`, decision 0033 — orch-lab has the skill side)
+  - **Waits for**: `GET /v1/health` `features` holds `first-prompt-in-command:<agent>` for the command's agent. Ask per agent.
+  - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` `open`, keep `prompt` in the body for that agent (today it is taken
+    out for a local `--command`/`--agent` and typed), and after `promptPending: true` answer the trust question but do not send the prompt.
+  - **Not before**: an older app has no `promptPending` and waits for a still screen, which is what clim's own typing avoids.
+
 - **Teach the plugin tools `mentions.trigger`** (branch `feat/plugin-mention-trigger-1219`)
   - **Waits for**: the release that carries it — `GET /v1/plugins` answers `mentions: { title, trigger }` (an older app answers `{ title }` only).
   - **Do**: `~/skills/macbook-cc/climanager-plugin/scripts/manifest.mjs` copies the new `mentions.trigger` rule and its refusals (its

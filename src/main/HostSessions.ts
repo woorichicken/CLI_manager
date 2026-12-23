@@ -71,7 +71,7 @@ export function planHostSessions(input: {
     }
 }
 
-export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'>
+export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean }
 
 export type IncomingHostMetadata = Omit<HostMetadata, 'role'> & { role: string | null }
 
@@ -99,6 +99,15 @@ export function applyHostMetadata(session: TerminalSession, row: IncomingHostMet
         changed = true
     }
     return changed
+}
+
+/** Only for a row of the host-metadata view: a single session's record (an edit read back) does not say it. */
+export function applyHostHidden(session: TerminalSession, row: IncomingHostMetadata): boolean {
+    const hidden = row.hidden === true
+    if ((session.hostHidden === true) === hidden) return false
+    if (hidden) session.hostHidden = true
+    else delete session.hostHidden
+    return true
 }
 
 export interface HostSessionsDeps {

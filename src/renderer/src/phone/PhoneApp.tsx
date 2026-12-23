@@ -671,6 +671,7 @@ export function PhoneApp() {
         pinLastMessage: pinLastOn,
         // Settings › Chat «Collapse work» on the Mac — the phone has no switch of its own for it
         foldWork: me.foldWork !== false,
+        progressReports: me.progressReports === true,
         // Settings › Chat «Messages from other sessions» on the Mac (efa3932b r2) — no switch on the phone
         otherSessionMessages: me.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     }

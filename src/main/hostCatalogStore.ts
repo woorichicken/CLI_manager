@@ -9,14 +9,16 @@ import {
     type HostCatalogRow
 } from '../shared/hostCatalog'
 
-const MAC_ID = /^[A-Za-z0-9-]{1,64}$/
+export const MAC_ID = /^[A-Za-z0-9-]{1,64}$/
 const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
-const MAX_MACS = 50
+export const MAX_MACS = 50
 /** Live rows kept per owner (an owner lists at most 500); «gone» marks do not count — they expire. */
 const MAX_LIVE_ROWS_PER_OWNER = 1000
 const MAX_FORMER_IDS = 8
 /** A Mac's own clock more than this ahead of this Mac's is not believed (it would never be forgotten). */
 const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000
+/** A counter another Mac claims is believed up to here: a wild one must not push this Mac's own past what a number holds. */
+export const MAX_CLAIMED_COUNT = 2 ** 49
 /** On a restart the counter jumps this far: more than it can move between two saves (a save at least once a minute). */
 const SEQ_RESERVE = 1000
 
@@ -55,7 +57,7 @@ export interface CatalogStoreData {
     rows: StoredRecord[]
 }
 
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+export const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
 function text(value: unknown, max: number): string {
@@ -137,7 +139,8 @@ export class CatalogStore {
         return own
     }
 
-    private bump(): number {
+    /** The next number of the one counter this Mac versions everything it owns with. */
+    bump(): number {
         this.seq += 1
         return this.seq
     }

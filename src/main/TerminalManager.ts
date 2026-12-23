@@ -8,7 +8,7 @@ import { type AgentProcess, readAgentProcesses, heldCodexRollouts, readCodexRoll
 import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
 import { readFile } from 'fs/promises'
 import { basename, join } from 'path'
-import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
+import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
@@ -195,9 +195,12 @@ export declare interface TerminalEventBus {
 
 export class TerminalEventBus extends EventEmitter {}
 
+/** Output for the views, and where in it the size another Mac gives the session starts (null: their own box again). */
+type ViewItem = string | { hostSize: HostSize | null }
+
 interface PendingOutput {
     /** Output, and between it the sizes another Mac gave the pty: a view draws each line at the size it was written for. */
-    chunks: (string | { cols: number; rows: number })[]
+    chunks: ViewItem[]
     bytes: number
     timer: NodeJS.Timeout | null
 }
@@ -269,6 +272,9 @@ export class TerminalManager {
     private readonly foreignPtys = new Set<string>()
     /** Another Mac's own sessions this app shows from that Mac's daemon (0024 slice 3b): let go of, never ended. */
     private readonly attachOnlyPtys = new Set<string>()
+    /** This Mac's own sessions at another Mac's size, and that Mac's name (decision 0024). */
+    private readonly lentSizes = new Map<string, string>()
+    private readonly hostSizeWords = new Map<string, number>()
     /** What this app's own daemon ptys carry (feature `meta`): a name, and the session that opened it. */
     private localMeta: ((id: string) => PtyDaemonSessionMeta | undefined) | null = null
     /** Sessions another Mac opened in this Mac's daemon (decision 0024): shown here from the daemon, never started here. */
@@ -708,11 +714,21 @@ export class TerminalManager {
     async listRemoteDaemon(target: string): Promise<PtyDaemonTerminalInfo[] | null> {
         if (!this.remoteClientFactory) return null
         const client = this.remoteClient(target)
+        const asOf = new Map(this.hostSizeWords)
         const listed = await client.list()
+        for (const row of listed ?? []) this.healHostSize(row, target, asOf.get(row.id) ?? 0)
         // the bridge answered for the host and refused (no daemon, too old, no app): the host is there, it cannot list
         if (listed === null && BRIDGE_ANSWERED.test(client.lastListError ?? '')) return null
         if (listed === null) throw new Error(`the terminal daemon on ${target} did not answer`)
         return client.features.includes('host-sessions') ? listed : null
+    }
+
+    /** An older daemon says nothing when its own Mac resizes a session shown here: its list does, at the next look. */
+    private healHostSize(row: PtyDaemonTerminalInfo, target: string, told: number): void {
+        const size = this.sizes.get(row.id)
+        if (!size || !this.attachOnlyPtys.has(row.id) || this.remotePtys.get(row.id) !== target) return
+        if (row.exited || (size.cols === row.cols && size.rows === row.rows) || this.hostSizesTold(row.id) !== told) return
+        void this.redrawFromHost(row.id)
     }
 
     /** Settings › Remote hosts «Sessions from other Macs»: on, the daemon is started now and kept connected. */
@@ -875,25 +891,10 @@ export class TerminalManager {
         })
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
-            const ptyProcess = this.terminals.get(id)
-            // An exited program's pty fd is closed: resizing it throws EBADF into the renderer every time the
-            // ended session is shown or the window resized (qa-1203 346e0c05). There is nothing left to resize.
-            if (!ptyProcess || this.exitedPtys.has(ptyProcess)) return
             // Another Mac's own session keeps that Mac's size (its daemon refuses this one): the mirror stays at the pty's.
-            if (this.attachOnlyPtys.has(id)) return
+            if (this.attachOnlyPtys.has(id) || this.lentSizes.has(id)) return
             const { cols, rows } = clampPtySize(requestedCols, requestedRows)
-            // Before the program can answer: its next wipe is the repaint for this size.
-            this.wipeGuards.get(id)?.guard.resized(rows)
-            try {
-                ptyProcess.resize(cols, rows)
-            } catch (error) {
-                // The program can exit between the check above and the ioctl — same closed fd. Anything else is
-                // unexpected: say so instead of hiding it.
-                if (!/EBADF|ESRCH/.test(String(error))) console.warn(`[terminal-resize] ${id}: ${String(error)}`)
-                return
-            }
-            this.sizes.set(id, { cols, rows })
-            this.events.emit('resized', id, cols, rows)
+            this.resizePty(id, cols, rows)
         })
 
         ipcMain.handle('terminal-kill', (_, id: string) => {
@@ -921,6 +922,64 @@ export class TerminalManager {
                 win.webContents.send(channel)
             })
         })
+    }
+
+    private resizePty(id: string, cols: number, rows: number): boolean {
+        const ptyProcess = this.terminals.get(id)
+        // An exited program's pty fd is closed: resizing it throws EBADF into the renderer every time the
+        // ended session is shown or the window resized (qa-1203 346e0c05). There is nothing left to resize.
+        if (!ptyProcess || this.exitedPtys.has(ptyProcess)) return false
+        // Before the program can answer: its next wipe is the repaint for this size.
+        this.wipeGuards.get(id)?.guard.resized(rows)
+        try {
+            ptyProcess.resize(cols, rows)
+        } catch (error) {
+            // The program can exit between the check above and the ioctl — same closed fd. Anything else is
+            // unexpected: say so instead of hiding it.
+            if (!/EBADF|ESRCH/.test(String(error))) console.warn(`[terminal-resize] ${id}: ${String(error)}`)
+            return false
+        }
+        this.sizes.set(id, { cols, rows })
+        this.events.emit('resized', id, cols, rows)
+        return true
+    }
+
+    /** Another Mac's app asked for this size on a session of this Mac: null when no program of this Mac runs in it. */
+    lendSize(id: string, cols: number, rows: number, mac: string): { cols: number; rows: number; changed: boolean } | null {
+        const ptyProcess = this.terminals.get(id)
+        const size = this.sizes.get(id)
+        if (!ptyProcess || !size || this.exitedPtys.has(ptyProcess) || this.hostLost.has(id) || this.remotePtys.has(id) || this.foreignPtys.has(id)) return null
+        const wanted = clampPtySize(cols, rows)
+        const changed = size.cols !== wanted.cols || size.rows !== wanted.rows
+        if (changed && !this.resizePty(id, wanted.cols, wanted.rows)) return null
+        this.lentSizes.set(id, mac)
+        this.tellHostSize(id)
+        return { ...wanted, changed }
+    }
+
+    /** The views here fit their own box again; the one on screen then sends its size, once. */
+    takeBackSize(id: string): void {
+        if (this.lentSizes.delete(id)) this.tellHostSize(id)
+    }
+
+    sizeLender(id: string): string | null {
+        return this.lentSizes.get(id) ?? null
+    }
+
+    isHostOwned(id: string): boolean {
+        return this.attachOnlyPtys.has(id)
+    }
+
+    /** How often that Mac's daemon said a size for this session; compared, never read. */
+    hostSizesTold(id: string): number {
+        return this.hostSizeWords.get(id) ?? 0
+    }
+
+    /** Draw another Mac's session again from its daemon's copy, at the size it has there. */
+    async redrawFromHost(id: string): Promise<void> {
+        const target = this.remotePtys.get(id)
+        const ptyProcess = this.terminals.get(id)
+        if (target && ptyProcess && this.attachOnlyPtys.has(id)) await this.remoteClient(target).reattach(ptyProcess as DaemonPty)
     }
 
     /**
@@ -1009,6 +1068,8 @@ export class TerminalManager {
         this.remoteFailed.delete(id)
         this.foreignPtys.delete(id)
         this.attachOnlyPtys.delete(id)
+        this.lentSizes.delete(id)
+        this.hostSizeWords.delete(id)
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.personTypedAt.delete(id)
@@ -1103,6 +1164,14 @@ export class TerminalManager {
         return this.remotePtys.has(id) ? undefined : this.terminals.get(id)?.pid
     }
 
+    shellName(id: string): Promise<string | null> {
+        const pid = this.shellPid(id)
+        if (pid === undefined) return Promise.resolve(null)
+        return new Promise((resolve) => {
+            execFile('ps', ['-o', 'comm=', '-p', String(pid)], (error, stdout) => resolve(error ? null : basename(stdout.trim())))
+        })
+    }
+
     /** Pid of each terminal's shell → terminal id. */
     listPtyPids(): Map<number, string> {
         const pids = new Map<number, string>()
@@ -1167,7 +1236,7 @@ export class TerminalManager {
             snapshot: snapshot?.data ?? null,
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
             // the snapshot's own size: a later one is queued behind this answer, in its place in the output
-            ...(this.attachOnlyPtys.has(id) ? { hostSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : this.sizes.get(id) } : {}),
+            ...(this.attachOnlyPtys.has(id) || this.lentSizes.has(id) ? { hostSize: this.hostSizeOf(id, snapshot ?? this.sizes.get(id)) } : {}),
             attachToken
         }
     }
@@ -1544,6 +1613,18 @@ export class TerminalManager {
         return kinds
     }
 
+    /** What runs in front, from one `ps`: `foregroundAgent` without its look into the program's files, for callers that poll. */
+    async foregroundKind(id: string): Promise<{ kind: AgentConversationFront['kind']; pid?: number }> {
+        const pid = this.terminals.get(id)?.pid
+        if (pid === undefined) return { kind: 'none' }
+        const processes = this.remotePtys.has(id) ? null : await readAgentProcesses()
+        const shell = processes?.find((entry) => entry.pid === pid)
+        if (!processes || !shell) return { kind: 'unknown' }
+        if (shell.tpgid === pid && SHELL_NAMES.test(basename(shell.command).replace(/^-/, ''))) return { kind: 'shell', pid }
+        const current = selectForegroundAgentProcess(processes, pid)
+        return current ? { kind: classifyAgentProcess(current) ?? 'other', pid: current.pid } : { kind: 'unknown' }
+    }
+
     /** Read-only process inspection for the manual conversation picker. */
     async foregroundAgent(id: string): Promise<AgentConversationFront> {
         const ptyProcess = this.terminals.get(id)
@@ -1757,6 +1838,7 @@ export class TerminalManager {
             ;(ptyProcess as DaemonPty).onScreenSaved = (savedRows) => this.events.emit('screenSaved', id, savedRows)
             ;(ptyProcess as DaemonPty).onHostSize = (hostCols, hostRows) => {
                 const size = this.sizes.get(id)
+                this.hostSizeWords.set(id, this.hostSizesTold(id) + 1)
                 if (!this.attachOnlyPtys.has(id) || (size?.cols === hostCols && size?.rows === hostRows)) return
                 this.sizes.set(id, { cols: hostCols, rows: hostRows })
                 this.events.emit('resized', id, hostCols, hostRows, true)
@@ -1766,6 +1848,8 @@ export class TerminalManager {
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
             // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).
             ;(ptyProcess as DaemonPty).onReattached = async (attach) => {
+                // Before anything is awaited: a marker that comes later is newer than this answer.
+                if (attach.remote) this.events.emit('adopted', id, attach.remote)
                 this.keysRefusedTold.delete(id)
                 try {
                     await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
@@ -1884,15 +1968,20 @@ export class TerminalManager {
         this.queueForViews(id, data)
     }
 
-    /** Another Mac's own session is drawn at the size that Mac gives it, from this point of its output on. */
+    private hostSizeOf(id: string, size: { cols: number; rows: number } | undefined): HostSize | undefined {
+        const lentTo = this.lentSizes.get(id)
+        return size && { cols: size.cols, rows: size.rows, ...(lentTo ? { lentTo } : {}) }
+    }
+
+    /** From this point of its output on, a session is drawn at the size another Mac gives it — or at its box's again. */
     private tellHostSize(id: string): void {
         const size = this.sizes.get(id)
         if (!size) return
-        this.queueForViews(id, { ...size })
+        this.queueForViews(id, { hostSize: this.attachOnlyPtys.has(id) || this.lentSizes.has(id) ? this.hostSizeOf(id, size)! : null })
         this.flushOutput(id)
     }
 
-    private queueForViews(id: string, data: string | { cols: number; rows: number }): void {
+    private queueForViews(id: string, data: ViewItem): void {
         let pending = this.pendingOutput.get(id)
         if (!pending) {
             pending = { chunks: [], bytes: 0, timer: null }
@@ -1933,7 +2022,7 @@ export class TerminalManager {
             }
             if (output) this.sendOutput(id, output)
             output = ''
-            for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(`terminal-host-size-${id}`, chunk)
+            for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(`terminal-host-size-${id}`, chunk.hostSize)
         }
         if (output) this.sendOutput(id, output)
     }
