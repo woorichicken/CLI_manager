@@ -7,19 +7,19 @@ import { agent, controlApi, withTwoMacs } from './fixtures/two-macs'
 import { APP_ROOT, launchAppWithWorkspaces, resizeMainWindow } from './helpers'
 
 /**
- * T891 — decision 0034 slice 5 in two real apps: a loop made on the Mini from the MacBook, with no Loop page open there;
+ * T899 — decision 0034 slice 5 in two real apps: a loop made on the Mini from the MacBook, with no Loop page open there;
  * its agent gets the prompt once, is ended and begun again by Restart, and is gone after Remove.
- * T891_SHOTS · T891_LABEL save captures; T891_BEFORE=1 only those.
+ * T899_SHOTS · T899_LABEL save captures; T899_BEFORE=1 only those.
  */
 
 async function shot(page: Page, name: string): Promise<void> {
-    if (!process.env.T891_SHOTS) return
-    fs.mkdirSync(process.env.T891_SHOTS, { recursive: true })
+    if (!process.env.T899_SHOTS) return
+    fs.mkdirSync(process.env.T899_SHOTS, { recursive: true })
     await page.waitForTimeout(400)
-    await page.screenshot({ path: path.join(process.env.T891_SHOTS, `${name}-${process.env.T891_LABEL ?? 'run'}.png`) })
+    await page.screenshot({ path: path.join(process.env.T899_SHOTS, `${name}-${process.env.T899_LABEL ?? 'run'}.png`) })
 }
 
-test('T891 a loop on the Mini, made and looked after from the MacBook', async () => {
+test('T899 a loop on the Mini, made and looked after from the MacBook', async () => {
     test.setTimeout(240_000)
     await withTwoMacs(undefined, async ({ mac, mini, miniCall, macCall, miniHome, root }) => {
         const { page } = mac
@@ -40,7 +40,7 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
 
         await page.locator('[data-loop-button]').first().click()
         await page.getByTestId('loop-tab-loops').click()
-        if (process.env.T891_BEFORE === '1') {
+        if (process.env.T899_BEFORE === '1') {
             await page.waitForTimeout(3000)
             return shot(page, '1-made')
         }
@@ -98,10 +98,10 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
     })
 })
 
-test('T891 a loop the terminal daemon kept while the app was gone runs, though nobody opens the Loop page', async () => {
+test('T899 a loop the terminal daemon kept while the app was gone runs, though nobody opens the Loop page', async () => {
     test.setTimeout(120_000)
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t891-home-'))
-    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t891-work-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t899-home-'))
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t899-work-'))
     const temps = [home, work]
     const env = { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager'), CLIMANAGER_TEST_PTY_DAEMON: '1' }
     agent(home, '89189189-0000-4000-8000-000000000001')
