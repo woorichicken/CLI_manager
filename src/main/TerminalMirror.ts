@@ -884,6 +884,11 @@ export class TerminalMirror {
         return { busy: false, question: asked ? questionLine(region) : codexQuestion(under, region) }
     }
 
+    showsComposer(id: string): boolean {
+        const box = this.inputBox(id)
+        return (box !== null && !box.clipped) || (this.codexInput(id) ?? this.opencodeInput(id)) !== null
+    }
+
     /**
      * A question waits on the person, by screenStatus's stricter reading — for the Chat's send. The
      * agent's own words above its input box («Yes, proceed» in an answer) are no question: they blocked
