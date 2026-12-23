@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import { INBOX_KINDS, InboxKind, InboxRequest } from '../shared/types'
+import type { ReadRequest } from '../shared/sharedInbox'
 import type { RelationStore } from './SessionRelations'
 
 export const INBOX_KEY = 'inbox'
@@ -127,6 +128,20 @@ export class InboxStore {
         const updated = { ...target, readAt: now }
         this.save(all.map((r) => (r.id === id ? updated : r)))
         return updated
+    }
+
+    /** Read, or cleared, on another Mac (decision 0034): one repeated since it was seen there is a new request, and stays. */
+    markSeen(requests: ReadRequest[], now = Date.now()): number {
+        const seen = new Map(requests.map((request) => [request.id, request]))
+        let changed = 0
+        const next = this.all().flatMap((r) => {
+            const there = seen.get(r.id)
+            if (!there || r.at > there.seenAt || (r.readAt && !there.clear)) return [r]
+            changed += 1
+            return there.clear ? [] : [{ ...r, readAt: now }]
+        })
+        if (changed) this.save(next)
+        return changed
     }
 
     markAllRead(now = Date.now()): number {

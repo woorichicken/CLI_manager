@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { InboxRequest } from '../../../shared/types'
+import type { InboxRow } from '../../../shared/sharedInbox'
 
 /**
  * Inbox requests from main (InboxStore), kept current.
@@ -9,13 +9,13 @@ import { InboxRequest } from '../../../shared/types'
  * session. Main sends the whole list on every change, so the latest one wins.
  */
 
-const EMPTY: InboxRequest[] = []
+const EMPTY: InboxRow[] = []
 
-let snapshot: InboxRequest[] = EMPTY
+let snapshot: InboxRow[] = EMPTY
 const listeners = new Set<() => void>()
 let unsubscribeIpc: (() => void) | null = null
 
-function publish(next: InboxRequest[]): void {
+function publish(next: InboxRow[]): void {
     snapshot = next
     for (const listener of listeners) listener()
 }
@@ -37,12 +37,12 @@ function subscribe(listener: () => void): () => void {
 }
 
 /** Every request, newest first, read ones included. */
-export function useInbox(): InboxRequest[] {
+export function useInbox(): InboxRow[] {
     return useSyncExternalStore(subscribe, () => snapshot)
 }
 
 /** Unread requests of one session, newest first. */
-export function useUnreadInboxFor(sessionId: string): InboxRequest[] {
+export function useUnreadInboxFor(sessionId: string): InboxRow[] {
     const requests = useInbox()
     return useMemo(() => requests.filter((r) => !r.readAt && r.sessionId === sessionId), [requests, sessionId])
 }

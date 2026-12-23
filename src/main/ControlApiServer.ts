@@ -709,6 +709,7 @@ export class ControlApiServer {
                 const unread = query.get('unread')
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })
             }),
+            route('POST', '/v1/inbox/read', ({ body }) => service.readInboxSeen(body.requests)),
             route('POST', '/v1/inbox/:id/read', ({ params }) => service.readInbox(params.id)),
             route('GET', '/v1/notices', ({ query, caller }) => {
                 const mine = query.get('mine')

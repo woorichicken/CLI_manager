@@ -61,6 +61,9 @@ checklist a lead made on one Mac is not in another's header.
 
    `rev` is taken when an edit begins, not when it is sent. A form that was refused says what the other person changed and
    may then be saved over it, by the person who has now been told.
+   **Reading an inbox request is the one edit that is repeated:** it counts here at once and is told to its Mac until that
+   Mac's copy says read (`inboxReadsElsewhere`), with the time the request had when it was seen instead of `rev`. Marking
+   twice changes nothing, and a Mac that was off must not ring again for what the person has dealt with.
 6. **Notices are the exception: every Mac delivers, each into its own sessions.**
    - The Mac that makes a notice sends it to each chosen Mac **directly**, under one notice id. It is never passed on by
      a third Mac: a notice is typed into an agent's input, and anyone holding a token can put a row of another owner
@@ -92,7 +95,7 @@ checklist a lead made on one Mac is not in another's header.
 | 3 | Autocron: listed, paused, run, edited, made and its runs opened from any Mac | A job runs on one Mac only, with copies of it on the others; «Save & run now» runs it as it was saved or not at all |
 | 4 | Checklists: paged, checked, added to, renamed, assigned and answered from any Mac; a Control API or MCP call that names a list only another Mac has goes there (a list here wins; two owners with one title: refused, choose) | Two people changing two items both stay; an edit begun before someone else's is refused; a cut or masked text is never written back |
 | 5 | Loops: seen, made, started, restarted and removed from any Mac; main starts a loop's terminal with no Loop page open (`LoopLauncher`) | Never two agents in one loop; a command is typed into a shell only, never into an agent; a removed loop leaves nothing running |
-| 6 | Inbox: asked on one Mac, seen and marked read on any | — |
+| 6 | Inbox: asked on one Mac, in the bell of every Mac; opened, answered, read and cleared from any | Read on one Mac is read on all, on an off Mac once it answers; one asked again since it was read stays unread |
 
 Not in this: running a job for a Mac that is off, moving a job between Macs, a server, the phone (a backlog line a slice).
 

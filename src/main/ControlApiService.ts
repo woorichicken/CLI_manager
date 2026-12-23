@@ -89,6 +89,7 @@ import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 import type { ChecklistElsewhere } from './SharedChecklists'
 import type { ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
+import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -3290,6 +3291,17 @@ export class ControlApiService {
         return this.describeInbox(request)
     }
 
+    /** Requests read on another Mac. */
+    readInboxSeen(input: unknown): { read: number } {
+        if (!Array.isArray(input) || input.length > INBOX_READS_MAX) throw new ControlApiError(400, 'bad_request', `requests must be a list of at most ${INBOX_READS_MAX} { id, seenAt }.`)
+        const requests = input.map((entry): ReadRequest => {
+            const { id, seenAt, clear } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
+            if (typeof id !== 'string' || typeof seenAt !== 'number' || !Number.isFinite(seenAt)) throw new ControlApiError(400, 'bad_request', 'Each request needs an id and seenAt.')
+            return { id, seenAt, ...(clear === true ? { clear } : {}) }
+        })
+        return { read: this.deps.inbox.markSeen(requests) }
+    }
+
     private describeInbox(request: InboxRequest): ApiInboxRequest {
         const { at, createdAt, readAt, ...rest } = request
         const found = this.workspaces()
@@ -4128,6 +4140,8 @@ export class ControlApiService {
     }
 }
 
+/** More than the inbox ever keeps. */
+const INBOX_READS_MAX = 1_000
 /** Refusals made before the first character. Any other one may come after it, unless it says `written: false`. */
 const REFUSED_UNTYPED = new Set(['awaiting_input', 'input_busy', 'superseded', 'exited', 'not_started', 'busy', 'bot_not_found'])
 const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'
