@@ -14,7 +14,7 @@ import {
 } from '../shared/remoteHosts'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
-import { HostMemos, MEMO_PAGES_MAX } from './HostMemos'
+import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
 import { isMemoPages, memoPagesIn, putMemoPages, sameMemo } from '../shared/hostMemo'
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
@@ -2024,8 +2024,10 @@ export class ControlApiService {
         send: async (target, sessionId, memo) => {
             const host = this.metadataHost(target)
             if (!host) throw new ControlApiError(409, 'host_unavailable', 'The host is not enabled.')
+            const body = Buffer.from(JSON.stringify(memo))
+            if (body.length > MEMO_SEND_MAX_BYTES) return { status: 413, body: Buffer.alloc(0) }
             return this.forwardToHost(host.hostId, {
-                method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/memo', body: Buffer.from(JSON.stringify(memo)),
+                method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/memo', body,
                 contentType: 'application/json', client: 'host-sessions', ownMemo: true
             })
         },

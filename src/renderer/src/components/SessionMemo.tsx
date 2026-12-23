@@ -10,7 +10,7 @@ import { pageTabInFront } from '../hooks/usePageTabFocus'
 import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
 import { commandPieces } from './ChatView/chatLib'
 import type { ChatCommand } from '../../../shared/conversation'
-import { followPage, type HostMemo } from '../../../shared/hostMemo'
+import { followPage, lostEmptyPage, type HostMemo } from '../../../shared/hostMemo'
 import { HostMemoNote } from './Memos/HostMemoNote'
 import './Memos/memoPaper.css'
 
@@ -177,13 +177,19 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         const [pageIndex, setPageIndex] = useState(0)
         const pagesRef = useRef(pages)
         pagesRef.current = pages
+        const shownRef = useRef({ index: 0, typing: false })
         /** Pages from outside this pad. The page on screen stays the one it was, wherever it is in them now. */
         const showPages = (next: string[]): void => {
             const before = pagesRef.current
             seenPages.current = next
-            pagesRef.current = next
-            setPages(next)
-            setPageIndex(index => followPage(before, index, next))
+            const shown = shownRef.current
+            const typingInEmpty = shown.typing && lostEmptyPage(before, shown.index, next)
+            const drawn = typingInEmpty ? [...next, ''] : next
+            pagesRef.current = drawn
+            setPages(drawn)
+            shownRef.current.index = typingInEmpty ? drawn.length - 1 : followPage(before, shown.index, next)
+            setPageIndex(shownRef.current.index)
+            if (typingInEmpty) savePages(drawn)
         }
         const [confirmingDelete, setConfirmingDelete] = useState(false)
         const confirmTimerRef = useRef<NodeJS.Timeout | null>(null)
@@ -192,6 +198,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // Typing happens in the textarea; while the memo is not being edited it is shown as text
         // so its links can be clicked. An empty memo has nothing to read, so it stays the textarea.
         const [isEditing, setIsEditing] = useState(true)
+        shownRef.current = { index: pageIndex, typing: isOpen && isEditing }
         const saveTimerRef = useRef<NodeJS.Timeout | null>(null)
         const textareaRef = useRef<HTMLTextAreaElement>(null)
         // Moving between places draws a new text box (a portal is a new subtree). Read while the old box is still in

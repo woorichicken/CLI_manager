@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { ClosedMemos } from '../../src/main/ClosedMemos'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { HostMemos } from '../../src/main/HostMemos'
-import { followPage, mergeMemos, sameMemo } from '../../src/shared/hostMemo'
+import { followPage, lostEmptyPage, mergeMemos, sameMemo } from '../../src/shared/hostMemo'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /** T973 — the memo of a session on another Mac is that Mac's (report c4dcf724, decision 0029): the rules, without Electron. */
@@ -62,6 +62,10 @@ test('T973 merging keeps what each side wrote', () => {
     expect(mergeMemos(['a'], [''], ['b'])).toEqual(['b'])
     expect(followPage(['mine', 'two'], 0, ['theirs', 'mine', 'two'])).toBe(1)
     expect(followPage(['a', 'b'], 1, ['a'])).toBe(0)
+    expect(lostEmptyPage(['a', ''], 1, ['a2'])).toBe(true)
+    expect(lostEmptyPage(['a', ''], 1, ['a', 'theirs'])).toBe(true)
+    expect(lostEmptyPage(['a', ''], 1, ['a2', ''])).toBe(false)
+    expect(lostEmptyPage([''], 0, ['theirs']), 'a memo never written shows theirs').toBe(false)
 })
 
 test('T973 on: the host\'s memo is shown, an edit goes there, and both edits survive a crossing', async () => {
@@ -231,6 +235,25 @@ test('T973 closed here and shown again: the host\'s newer memo wins, and what ha
     expect(closed.of('b')).toMatchObject({ pages: ['edited'], base: ['seen'] })
     closed.keep({ id: 'c', name: 'c', memo: 'own', hostMemo: { old: true } }, 'F')
     expect(closed.of('c')).not.toHaveProperty('base')
+})
+
+test('T973 a memo longer than the host reads is not sent at all: the host would hang up without saying why', async () => {
+    let workspaces = [{ id: 'w', sessions: [{ id: 's1', name: 'x', memo: 'a', hostMemo: { base: ['a'] }, remote: REMOTE }] }] as unknown as Workspace[]
+    const sizes: number[] = []
+    const service = new ControlApiService({
+        store: { get: (key: string) => (key === 'workspaces' ? structuredClone(workspaces) : undefined), set: (_k: string, next: Workspace[]) => { workspaces = next } },
+        terminals: { events: { on: () => undefined }, hasTerminal: () => false }, mirror: new Proxy({}, { get: () => () => false }), hookStatus: () => null, broadcast: () => undefined,
+        remoteHosts: () => [{ id: 'h', name: 'Mini', target: 'mini', enabled: true, runsCliManager: true, createdAt: 1 }],
+        remoteApi: async (_d: string, _n: string, request: { body: Buffer }) => { sizes.push(request.body.length); return { status: 200, headers: {}, body: Buffer.from('{}') } }
+    } as unknown as ControlApiDeps)
+    const long = '가'.repeat(400_000)
+    expect(service.saveWindowMemo('s1', long, [], ['a'])).toBe(true)
+    await expect.poll(() => workspaces[0].sessions[0].hostMemo).toEqual({ base: ['a'], unsent: true, tooLong: true })
+    expect(sizes).toEqual([])
+    expect(workspaces[0].sessions[0].memo).toBe(long)
+    service.saveWindowMemo('s1', 'short', [], [long])
+    await expect.poll(() => workspaces[0].sessions[0].hostMemo).toEqual({ base: ['short'] })
+    expect(sizes).toHaveLength(1)
 })
 
 test('T973 the API still writes no memo for an AI: only another Mac\'s app may, and nothing passes one on for a caller', async () => {

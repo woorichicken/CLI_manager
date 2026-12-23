@@ -2,6 +2,8 @@ import type { TerminalSession, Workspace } from '../shared/types'
 import { isBlankMemo, isMemoPages, memoPagesIn, mergeMemos, putMemoPages, sameMemo } from '../shared/hostMemo'
 
 export const MEMO_PAGES_MAX = 500
+/** What the host's API reads of one call (its MAX_BODY_BYTES); past it the host hangs up without a word. */
+export const MEMO_SEND_MAX_BYTES = 1024 * 1024
 /** Sends for one session before the rest waits for the next look at its host. */
 const SENDS_IN_A_ROW = 5
 const UNANSWERED_MAX = 10

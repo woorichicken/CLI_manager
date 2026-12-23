@@ -109,6 +109,11 @@ export function followPage(before: readonly string[], index: number, after: read
     return Math.max(0, Math.min(index, after.length - 1))
 }
 
+/** The page on screen was a new, still empty one, and `after` has another Mac's words there or no such page. */
+export function lostEmptyPage(before: readonly string[], index: number, after: readonly string[]): boolean {
+    return before.length > 1 && !(before[index] ?? '').trim() && (index >= after.length || after[index].trim() !== '')
+}
+
 export function isMemoPages(value: unknown): value is string[] {
     return Array.isArray(value) && value.length > 0 && value.every((page) => typeof page === 'string')
 }

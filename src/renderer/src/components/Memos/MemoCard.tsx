@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, FilePlus, Pencil, Trash2 } from 'lucide-react'
 import type { MemoPaper, SessionScreenState } from '../../../../shared/types'
-import { followPage } from '../../../../shared/hostMemo'
+import { followPage, lostEmptyPage } from '../../../../shared/hostMemo'
 import { noteMemoWrite } from '../../utils/memoWrites'
 import { markFound, matchingPage, type MemoCardItem } from '../../utils/memoCards'
 import { BoardStatusIcon, type StatusIconColours } from '../Board/BoardCard'
@@ -77,10 +77,12 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     const [turnedTo, setTurnedTo] = useState(0)
     const [drawn, setDrawn] = useState(pages)
     const caretStays = useRef(false)
+    const [wantsPage, setWantsPage] = useState(false)
     if (drawn !== pages) {
         // the page on the card stays the one it was, wherever another Mac's words put it
         setDrawn(pages)
         const at = draft ? turnedTo : followPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)
+        if (editing && !draft && lostEmptyPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)) setWantsPage(true)
         if (at !== turnedTo) {
             caretStays.current = editing && pages[at] === drawn[turnedTo]
             setTurnedTo(at)
@@ -113,6 +115,11 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         write([...pages, ''])
         setTurnedTo(pages.length)
     }
+    useLayoutEffect(() => {
+        if (!wantsPage) return
+        setWantsPage(false)
+        addPage()
+    })
     const deletePage = (): void => {
         if (text && !confirming) return setConfirming(true)
         setConfirming(false)
