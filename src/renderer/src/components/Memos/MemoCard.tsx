@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, FilePlus, Pencil, Trash2 } from 'lucide-react'
 import type { MemoPaper, SessionScreenState } from '../../../../shared/types'
+import { followPage, lostEmptyPage } from '../../../../shared/hostMemo'
 import { noteMemoWrite } from '../../utils/memoWrites'
 import { markFound, matchingPage, type MemoCardItem } from '../../utils/memoCards'
 import { BoardStatusIcon, type StatusIconColours } from '../Board/BoardCard'
 import { RemoteHostMark } from '../RemoteHostMark'
+import { HostMemoNote } from './HostMemoNote'
 import { deleteMemoPage, shortenUrl, splitMemoLinks, turnMemoPage } from '../SessionMemo'
 
 const SAVE_DELAY_MS = 500
@@ -54,25 +56,38 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
 
     // Typed and not saved yet: it wins over what is stored, and over a write from elsewhere.
     const [draft, setDraft] = useState<string[] | null>(null)
-    const unsaved = useRef<{ pages: string[]; timer: ReturnType<typeof setTimeout> } | null>(null)
+    const unsaved = useRef<{ pages: string[]; seen: string[]; timer: ReturnType<typeof setTimeout> } | null>(null)
     const pages = draft ?? item.pages
     const saveNow = useCallback(() => {
         const waiting = unsaved.current
         if (!waiting) return
         clearTimeout(waiting.timer)
         unsaved.current = null
-        void window.api.updateSessionMemo(workspaceId, sessionId, waiting.pages[0] ?? '', waiting.pages.slice(1))
+        void window.api.updateSessionMemo(workspaceId, sessionId, waiting.pages[0] ?? '', waiting.pages.slice(1), waiting.seen)
         noteMemoWrite(sessionId, waiting.pages, 'page')
         setDraft(null)
     }, [workspaceId, sessionId])
     const write = (next: string[]): void => {
         if (unsaved.current) clearTimeout(unsaved.current.timer)
-        unsaved.current = { pages: next, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
+        unsaved.current = { pages: next, seen: unsaved.current?.seen ?? item.pages, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
         setDraft(next)
     }
     useEffect(() => saveNow, [saveNow])
 
     const [turnedTo, setTurnedTo] = useState(0)
+    const [drawn, setDrawn] = useState(pages)
+    const caretStays = useRef(false)
+    const [wantsPage, setWantsPage] = useState(false)
+    if (drawn !== pages) {
+        // the page on the card stays the one it was, wherever another Mac's words put it
+        setDrawn(pages)
+        const at = draft ? turnedTo : followPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)
+        if (editing && !draft && lostEmptyPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)) setWantsPage(true)
+        if (at !== turnedTo) {
+            caretStays.current = editing && pages[at] === drawn[turnedTo]
+            setTurnedTo(at)
+        }
+    }
     const onCard = Math.min(turnedTo, pages.length - 1)
     const shown = editing ? onCard : matchingPage(pages, onCard, query)
     const text = pages[shown] ?? ''
@@ -100,6 +115,11 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         write([...pages, ''])
         setTurnedTo(pages.length)
     }
+    useLayoutEffect(() => {
+        if (!wantsPage) return
+        setWantsPage(false)
+        addPage()
+    })
     const deletePage = (): void => {
         if (text && !confirming) return setConfirming(true)
         setConfirming(false)
@@ -131,6 +151,10 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     useEffect(() => {
         const area = box.current
         if (!editing || !area) return
+        if (caretStays.current && document.activeElement === area) {
+            caretStays.current = false
+            return
+        }
         area.focus()
         area.setSelectionRange(area.value.length, area.value.length)
     }, [editing, shown])
@@ -216,6 +240,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
                     {expanded ? 'Show less' : 'Show all'}
                 </button>
             )}
+            <HostMemoNote sessionId={sessionId} remote={item.remote} hostMemo={item.hostMemo} className="mt-1" />
             {editing && (
                 <div className="mt-[7px] pt-1.5 border-t border-[var(--memo-line)] flex items-center gap-[9px] text-[11px]" data-memo-tools>
                     {pager}

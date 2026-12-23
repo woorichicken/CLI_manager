@@ -7,4 +7,6 @@ export interface ClosedMemo {
     /** its pages that held something, first page first */
     pages: string[]
     closedAt: number
+    /** the memo as the Mac the session runs on last had it (HostMemo) */
+    base?: string[]
 }

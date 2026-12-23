@@ -144,7 +144,7 @@ const api = {
     },
     renameSession: (workspaceId: string, sessionId: string, newName: string): Promise<true | { error: string }> => ipcRenderer.invoke('rename-session', workspaceId, sessionId, newName),
     reorderSessions: (workspaceId: string, sessionIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-sessions', workspaceId, sessionIds),
-    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages),
+    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages, seen),
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),

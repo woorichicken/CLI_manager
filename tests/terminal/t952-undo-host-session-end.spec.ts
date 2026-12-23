@@ -41,7 +41,8 @@ const alive = (pid: number): boolean => {
     }
 }
 const config = (c: LaunchResult) => JSON.parse(fs.readFileSync(path.join(c.userDataDir, 'config.json'), 'utf8')) as {
-    workspaces: Array<{ sessions: Array<{ id: string }> }>
+    workspaces: Array<{ sessions: Array<{ id: string; memo?: string }> }>
+    closedMemos?: Array<{ sessionId: string; pages: string[]; base?: string[] }>
     hostSessions?: { dismissed: Record<string, string[]> }
 }
 const has = (c: LaunchResult, id: string): boolean => config(c).workspaces.some((w) => w.sessions.some((s) => s.id === id))
@@ -62,7 +63,7 @@ test('T952 another Mac\'s session ended here waits, comes back with Undo, and is
     const box = sandbox({ tmux: false, apiForward: true })
     temps.push(box.root)
     const miniApi = path.join(box.home, '.climanager')
-    const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('mini'), name: 'Mini work', sessions: [{ id: 't952-mini', name: '맥미니 빌드' }] }], {
+    const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('mini'), name: 'Mini work', sessions: [{ id: 't952-mini', name: '맥미니 빌드', memo: 'on the Mini' }] }], {
         settings: { controlApi: { enabled: true, port: 0 } },
         env: { HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1' }
     })
@@ -112,11 +113,31 @@ test('T952 another Mac\'s session ended here waits, comes back with Undo, and is
     await page.keyboard.type('echo SAME=$$\n')
     await expect.poll(tail, { timeout: 15_000 }).toContain(`SAME=${shell}`)
 
-    await end()
+    // the memo is the Mini's: words typed just before the end wait with it, and Undo sends them there
+    const miniMemo = (): string | undefined => config(mini).workspaces.flatMap((w) => w.sessions).find((s) => s.id === 't952-mini')?.memo
+    const pad = page.locator('[data-session-memo-panel="t952-mini"] textarea')
+    await page.locator('[data-session-memo-toggle="t952-mini"]').click()
+    await expect(pad).toHaveValue('on the Mini', { timeout: 15_000 })
+    await pad.fill('typed as it was closed')
+    await page.keyboard.press('Meta+w')
+    await expect(band).toBeVisible()
+    await page.waitForTimeout(800)
+    expect(miniMemo(), 'it waits').toBe('on the Mini')
+    await band.getByTestId('undo-session-end').click()
+    await expect.poll(miniMemo, { timeout: 15_000 }).toBe('typed as it was closed')
+
+    // without Undo they stay here as not sent
+    await row.click()
+    if (await pad.count() === 0) await page.locator('[data-session-memo-toggle="t952-mini"]').click()
+    await expect(pad).toHaveValue('typed as it was closed')
+    await pad.fill('typed at the very end')
+    await page.keyboard.press('Meta+w')
+    await expect(band).toBeVisible()
     await expect(band).toHaveCount(0, { timeout: WAIT_MS + 5000 })
     await page.waitForTimeout(LOOK_MS * 4)
     expect(has(mac, 't952-mini')).toBe(false)
     expect(config(mac).hostSessions?.dismissed).toEqual({ 'mini-host': ['t952-mini'] })
     expect(alive(shell)).toBe(true)
     expect(has(mini, 't952-mini')).toBe(true)
+    expect(config(mac).closedMemos).toMatchObject([{ sessionId: 't952-mini', pages: ['typed at the very end'], base: ['typed as it was closed'] }])
 })

@@ -1,3 +1,4 @@
+import type { HostMemo } from './hostMemo'
 import type { ChatPreferences } from './conversation'
 import type { SessionWorkRole } from './sessionLabels'
 import type { RemoteTarget } from './remoteSession'
@@ -107,6 +108,8 @@ export interface TerminalSession {
     hostAiControl?: AiControlInfo
     /** `hidden` on the Mac this session belongs to, as it last said: its Autocron runs it in the background there. */
     hostHidden?: true
+    /** For a session that runs on another Mac: how the memo here stands to that Mac's (decision 0029). */
+    hostMemo?: HostMemo
     /**
      * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
