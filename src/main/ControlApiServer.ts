@@ -420,7 +420,7 @@ export class ControlApiServer {
         const service = this.options.service
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect']
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', 'input-require-agent']
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -535,6 +535,7 @@ export class ControlApiServer {
                     force: optionalBoolean(body, 'force'),
                     controlledOnly: body.controlledOnly,
                     refuseDraft: optionalBoolean(body, 'refuseDraft'),
+                    ...(optionalBoolean(body, 'requireAgent') ? { requireForeground: 'not-shell' as const } : {}),
                     client,
                     caller
                 })

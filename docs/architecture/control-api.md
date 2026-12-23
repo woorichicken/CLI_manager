@@ -783,6 +783,20 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
   and `promptRefused: { status: 409, code: "input_busy", message }`. The session stays open.
   Use `session.id` to send the prompt once the draft is clear.
 
+An agent that did not start, or ended, leaves its shell in front, and a line typed there runs as a command. The app
+asks who is in front (`TerminalManager.isShellInput`) before the text, before each Enter and once more after it:
+
+- The first `prompt` of `POST /v1/sessions`, when the session's command is an agent (an alias counts): HTTP 200 with
+  the `session`, `promptSent: false` and `promptRefused: { code: "no_foreground", written }`. Autocron's new
+  sessions take the same path, and a loop's prompt the same check: the run is recorded `failed`.
+- `POST /v1/sessions/:id/input` with `requireAgent: true` (text and `keys`): `409 no_foreground` with `written`. Off
+  by default, because `/input` also types commands into shells. Send it only if `GET /v1/health` lists
+  `"input-require-agent"`; older servers ignore it.
+- `written: false`: nothing was typed. `written: true`: the text went in and the agent ended before or right after Enter,
+  so it may have been taken; read the screen before sending it again.
+- A shell younger than 20 seconds is waited for, since its agent may still be starting. What the app cannot tell
+  (no process list, a session on another Mac) is typed into as before.
+
 When a guarded close detects unsent text, the session stays open. Its Related links and AI mark stay
 in place, and no links are copied to an heir.
 
@@ -804,7 +818,7 @@ in place, and no links are copied to an heir.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect"] }` |
+| GET | `/v1/health` | | `{ ok, app, version, features: ["cron-run-expect", "input-require-agent"] }` |
 | GET | `/v1/workspaces` | `?query=` substring | workspaces with `kind`, session counts, `folder` (`{ id, name }` or `null`), `registeredBy` (`ai`\|`user`), `registeredByClient`, `ephemeral` |
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
@@ -835,7 +849,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `requireAgent` (default false, see above), `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
