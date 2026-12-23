@@ -148,4 +148,10 @@ test('T912 an agent inside `( agent; more )` still runs; a shell started beside 
     expect(await front([100, '-zsh']), 'the copy alone').toEqual(shell)
     expect(await front([100, 'bash -i'], [200, '/bin/sleep 60']), 'a wrapper left a program, then exec bash -i').toEqual(shell)
     expect(await front([100, 'zsh -i'], [200, 'caffeinate']), '( caffeinate & exec zsh -i )').toEqual(shell)
+    // the same argv as the parent shell, and what the ended agent left is launchd's child
+    expect(await front([100, '-zsh'], [1, 'mcp-server']), 'an agent left its server, then exec the same shell').toEqual(shell)
+    expect(await front([150, 'bash -i'], [1, 'mcp-server']), 'the same inside a nested bash').toEqual(shell)
+    expect(await front([100, '-zsh'], [1, 'sh -c mcp-server'], [201, 'mcp-server']), 'a server started through npx').toEqual(shell)
+    expect(await front([100, '-zsh'], [200, 'opencode'], [1, 'mcp-server']), 'an earlier server beside a running agent').toBeNull()
+    expect(await front([100, '-zsh'], [100, '-zsh'], [201, 'opencode']), '{ read x; } | { opencode; echo; }').toBeNull()
 })

@@ -217,7 +217,9 @@ const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|
 export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentProcess[]): boolean {
     const reads = (row: AgentProcess): boolean => SHELL_NAMES.test(basename(row.command).replace(/^-/, '')) && (row.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(row.argv))
     // `( agent; more )`: zsh and bash run it in a copy of themselves, which ps shows under its parent's argv, and which waits for the agent
-    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row))
+    // The kernel hands what an ended agent left running to launchd: still in this group, no longer under this terminal's shell
+    const ours = (row: AgentProcess): boolean => row.ppid === shellPid || rows.some((parent) => parent.pid === row.ppid && ours(parent))
+    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row) && ours(row))
     return reads(front) && !waits
 }
 
