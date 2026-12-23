@@ -1,7 +1,8 @@
+import { Info } from 'lucide-react'
 import { DEFAULT_NEW_SESSION_VIEW, type UserSettings } from '../../../shared/types'
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { QuickReplyEditor } from './QuickReplyEditor'
-import { DictationLogSettings } from './DictationLogSettings'
+import { DictationLogSettings, type DescribeSetting } from './DictationLogSettings'
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item, index) => item === b[index])
 
@@ -38,6 +39,18 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
         </button>
     )
 
+    const about: DescribeSetting = (title, line, more) => (
+        <>
+            <p className="flex items-center gap-1.5 text-sm text-white">
+                {title}
+                <span role="img" aria-label={more} title={more} className="text-gray-500 hover:text-gray-300" data-setting-more>
+                    <Info size={12} aria-hidden />
+                </span>
+            </p>
+            <p className="text-xs text-gray-400 mt-0.5" data-setting-line>{line}</p>
+        </>
+    )
+
     return (
         <div data-testid="chat-view-settings">
             <h3 className="text-sm font-semibold text-white mb-1">Chat view</h3>
@@ -45,8 +58,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
             <div className="space-y-3">
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-new-session-view">
                     <div>
-                        <p className="text-sm text-white">Open new sessions in</p>
-                        <p className="text-xs text-gray-400 mt-0.5">The view a new Claude Code or Codex session starts on. A template&apos;s own «Open in» wins. A session whose agent does not start goes back to its terminal; shells, other programs, Antigravity, OpenCode and remote sessions always start on the terminal. Sessions that already exist keep their view.</p>
+                        {about('Open new sessions in', 'Where a new Claude Code or Codex session starts.', "A template's own «Open in» wins. A session whose agent does not start goes back to its terminal; shells, other programs, Antigravity, OpenCode and remote sessions always start on the terminal. Sessions that already exist keep their view.")}
                     </div>
                     <div className="flex shrink-0 rounded-md border border-white/15 overflow-hidden" role="radiogroup" aria-label="Open new sessions in">
                         {(['chat', 'terminal'] as const).map((value) => (
@@ -66,29 +78,25 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-sm text-white">Enter sends</p>
-                        <p className="text-xs text-gray-400 mt-0.5">On: Enter sends, Shift+Enter starts a new line. Off: Enter starts a new line and ⌘Enter sends.</p>
+                        {about('Enter sends', 'Off: Enter starts a new line and ⌘Enter sends.', 'On: Enter sends, Shift+Enter starts a new line.')}
                     </div>
                     {toggle(enterSends, () => update({ enterSends: !enterSends }), 'chat-setting-enter-sends', 'Enter sends')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-sm text-white">Collapse work</p>
-                        <p className="text-xs text-gray-400 mt-0.5">On: tool calls stay folded under one line, even while the agent works, until you open them. A question still opens its block. Off: the running block opens.</p>
+                        {about('Collapse work', 'Tool calls stay folded until you open them.', 'Even while the agent works. A question still opens its block. Off: the running block opens.')}
                     </div>
                     {toggle(foldWork, () => update({ foldWork: !foldWork }), 'chat-setting-fold-work', 'Collapse work')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-sm text-white">Show progress reports</p>
-                        <p className="text-xs text-gray-400 mt-0.5">On: what the agent says between steps — Codex reports its progress this way — stands in the chat, between the folded work. Off: it stays inside the work, under the line you open. A phone follows this.</p>
+                        {about('Show progress reports', 'What the agent says between steps stands in the chat.', 'Between the folded work — Codex reports its progress this way. Off: it stays inside the work, under the line you open. A phone follows this.')}
                     </div>
                     {toggle(progressReports, () => setSettings((prev) => ({ ...prev, showProgressReports: !progressReports })), 'chat-setting-progress-reports', 'Show progress reports')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
                     <div>
-                        <p className="text-sm text-white">Messages from other sessions</p>
-                        <p className="text-xs text-gray-400 mt-0.5">What another session, Autocron or an outside AI typed through the Control API, and the agent&apos;s answers to it. Dim: shown faded under «From &lt;session&gt;». Hide: left out of the chat. «Mine» leaves them out either way.</p>
+                        {about('Messages from other sessions', 'Dim: faded under «From <session>». Hide: left out.', "What another session, Autocron or an outside AI typed through the Control API, and the agent's answers to it. «Mine» leaves them out either way.")}
                     </div>
                     <div className="flex shrink-0 rounded-md border border-white/15 overflow-hidden" role="radiogroup" aria-label="Messages from other sessions">
                         {(['dim', 'hide'] as const).map((value) => (
@@ -108,23 +116,20 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-sm text-white">Keep my last message on top</p>
-                        <p className="text-xs text-gray-400 mt-0.5">Once it has scrolled out of view, your last message stays over the chat. Click it to go back there. A phone follows this until you set it on the phone.</p>
+                        {about('Keep my last message on top', 'Stays over the chat once scrolled away. Click to go back.', 'A phone follows this until you set it on the phone.')}
                     </div>
                     {toggle(pinLast, () => update({ pinLastMessage: !pinLast }), 'chat-setting-pin-last', 'Keep my last message on top')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-sm text-white">Open files in the app</p>
-                        <p className="text-xs text-gray-400 mt-0.5">On: a file path in the chat opens in the app&apos;s preview. Off: it opens in the Mac&apos;s default app for that file.</p>
+                        {about('Open files in the app', "Off: a file opens in the Mac's default app for it.", "On: a file path in the chat opens in the app's preview.")}
                     </div>
                     {toggle(openInApp, () => update({ openFilesInApp: !openInApp }), 'chat-setting-open-in-app', 'Open files in the app')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg space-y-3">
                     <div className="flex items-center justify-between gap-3">
                         <div>
-                            <p className="text-sm text-white">Quick replies</p>
-                            <p className="text-xs text-gray-400 mt-0.5">One-tap replies over the empty message box. Each sends at once; while the agent works, it waits for the turn to end.</p>
+                            {about('Quick replies', 'One tap sends a phrase from the empty message box.', 'Each sends at once; while the agent works, it waits for the turn to end.')}
                         </div>
                         {toggle(showQuick, () => update({ showQuickReplies: !showQuick }), 'chat-setting-quick-replies', 'Quick replies')}
                     </div>
@@ -148,6 +153,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                     audioOn={chat.dictationLog === true && chat.dictationLogAudio === true}
                     update={update}
                     toggle={toggle}
+                    about={about}
                 />
             </div>
         </div>

@@ -640,6 +640,9 @@ export interface ControlApiDeps {
     noticeSessions?: () => NoticeSessionInfo[]
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
+    /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
+    holdsWorkspace?: (workspaceId: string) => boolean
+    onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
     closedMemos?: { pagesOf(sessionId: string): string[] | null; remove(sessionId: string): boolean }
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
@@ -3422,7 +3425,7 @@ export class ControlApiService {
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
-        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0) return false
+        if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0 || this.deps.holdsWorkspace?.(workspaceId)) return false
         if (this.workspaces().some((w) => w.parentWorkspaceId === workspaceId)) return false
         this.removeWorkspace(workspaceId)
         return true
@@ -3469,6 +3472,7 @@ export class ControlApiService {
     }
 
     private removeWorkspace(workspaceId: string): void {
+        this.deps.onWorkspaceRemoving?.(workspaceId)
         this.deps.store.set('workspaces', this.workspaces().filter((w) => w.id !== workspaceId))
         this.deps.checklists.forgetWorkspace(workspaceId)
         this.emit({ type: 'workspaceRemoved', workspaceId })

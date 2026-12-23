@@ -1,8 +1,9 @@
 import React, { useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Columns2, Pencil, Pin, PinOff, SquareX, Tag, Trash2, X } from 'lucide-react'
+import { Columns2, Pencil, Pin, PinOff, Send, SquareX, Tag, Trash2, X } from 'lucide-react'
 import { useCloseOnOutside } from '../Sidebar/ContextMenus'
 import { requestEditSessionLabels } from '../Sidebar/SessionLabelsDialog'
+import { requestSendToAgent } from '../SendToAgentDialog'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { tabsToClose, type TabCloseScope } from '../../../../shared/sessionTabs'
 import { useShortcutHint, useShortcutKeys } from '../../utils/shortcutHints'
@@ -90,6 +91,10 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
                     <button className={ITEM} data-tab-menu-item="labels" title="What the session is for (shown as its icon) and tags beside its name" onClick={run(() => requestEditSessionLabels(tabId))}>
                         <Tag size={12} className="text-gray-400 shrink-0" />
                         <span className="truncate">Role & Tags…</span>
+                    </button>
+                    <button className={ITEM} data-tab-menu-item="send-to-agent" title="Send this session's link, folder and state to another session's agent, with a message" onClick={run(() => requestSendToAgent(tabId))}>
+                        <Send size={12} className="text-gray-400 shrink-0" />
+                        <span className="truncate">Send to agent…</span>
                     </button>
                     <div className="border-t border-white/10 my-0.5" />
                 </>
