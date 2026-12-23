@@ -66,7 +66,9 @@ needs ssh access and, to survive a dropped connection, tmux.
   arrives with the output and needs no second channel. Main reads it from live pty output only (`RemoteSessions`), never
   from restored scrollback. ssh gets `ServerAliveInterval=15 ServerAliveCountMax=3`: a dead network ends ssh in ~45 s
   and the launcher reconnects. `waiting` before any successful connect is `failing` — a wrong alias or a refused key
-  is also 255 and must not sit as 대기. While not `connected`, the Control API, Chat and phone typing path refuses
+  is also 255 and must not sit as 대기. The Control API's `state` asks the same check as that refusal: `starting`, never
+  `idle`, while not `connected` and until an agent whose command the host just started has drawn its input (20 s at most; 2026-12-23).
+  While not `connected`, the Control API, Chat and phone typing path refuses
   text and keys (409 `remote_disconnected`): what the launcher's shell or `sleep` would read is this Mac's. A stored
   remote session with no launcher yet (its terminal's first half second, or a failed launch) counts as not connected,
   and the check is made again before every write of a send — its text, its Enter, each key, Stop's Esc, a question

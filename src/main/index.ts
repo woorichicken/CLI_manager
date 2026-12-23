@@ -116,7 +116,7 @@ import { RemoteTranscripts } from './RemoteTranscripts'
 import { RemoteCommands } from './RemoteCommands'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
-import { normalizeRemoteTarget } from '../shared/remoteSession'
+import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
@@ -801,15 +801,17 @@ terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
 })
-terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
+terminalManager.events.on('output', (id: string, data: string) => {
+    if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
+})
 terminalManager.events.on('exited', (id: string) => {
     remoteSessions.noteExited(id)
     endAgentWait(id)
 })
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
 terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | null) => {
-    const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
-    if (session?.remote) remoteSessions.adopt(id, ptyPidOf(id), held)
+    const remote = sessionById(id)?.remote
+    if (remote && remote.via !== 'daemon') remoteSessions.adopt(id, ptyPidOf(id), held)
 })
 
 const remoteTranscripts = new RemoteTranscripts({
@@ -890,20 +892,30 @@ function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
  */
 const remoteStarts = new Map<string, RemoteStart>()
 
-function savedRemoteConversation(sessionId: string): string | undefined {
-    const conversation = sessionById(sessionId)?.remote?.conversation
+function savedRemoteConversation(sessionId: string, remote = sessionById(sessionId)?.remote): string | undefined {
+    const conversation = remote?.conversation
     return conversation && `${conversation.agent}:${conversation.id}`
 }
 
 /** Changes with the pty, the saved conversation, and whatever is typed. */
-function remoteStartMark(sessionId: string): string | null {
+function remoteStartMark(sessionId: string, remote?: RemoteTarget): string | null {
     const pty = terminalManager.inputMark(sessionId)
-    return pty && `${pty} ${savedRemoteConversation(sessionId)}`
+    return pty && `${pty} ${savedRemoteConversation(sessionId, remote)}`
 }
 
-function awaitsRemoteAgent(sessionId: string): boolean {
+function awaitsRemoteAgent(sessionId: string, remote?: RemoteTarget): boolean {
     const shell = remoteStarts.get(sessionId)?.shell
-    return awaitsAgent(shell, () => (shell?.mark?.startsWith(`${terminalManager.inputMark(sessionId)} `) ? remoteStartMark(sessionId) : null))
+    if (!awaitsAgent(shell, () => remoteStartMark(sessionId, remote))) return false
+    if (!shell?.inTmux || !(terminalMirror.showsComposer(sessionId) || terminalMirror.showsAwaitingInput(sessionId))) return true
+    endAgentWait(sessionId)
+    return false
+}
+
+function noteTmuxStart(sessionId: string): void {
+    const command = sessionById(sessionId)?.remote?.command
+    const now = Date.now()
+    const agent = startsAgent({ host: '', command }, (name) => cliSessionTracker.resolveAlias(name))
+    remoteStarts.set(sessionId, { command, conversation: undefined, at: now, shell: { mark: remoteStartMark(sessionId), since: now, agent, inTmux: true } })
 }
 
 function endAgentWait(sessionId: string): void {
@@ -964,10 +976,9 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 const allSessionIds = (): Set<string> =>
     new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
 /** Why input meant for a remote session must not go now: its host does not answer (0030), its pipe is down, or its agent is still starting. */
-const remoteRefusal = (sessionId: string): string | null => {
-    const remote = sessionById(sessionId)?.remote
-    return (remote ? hostCatalog.inputRefusal(remote.host, sessionId) : null) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
-        ?? (awaitsRemoteAgent(sessionId) ? REMOTE_AGENT_STARTING : null)
+const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remote): string | null => {
+    return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+        ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
@@ -1003,8 +1014,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
-    remoteInputRefusal: (sessionId) => remoteRefusal(sessionId),
-    awaitsRemoteAgent: (sessionId) => awaitsRemoteAgent(sessionId),
+    remoteInputRefusal: (sessionId, remote) => remoteRefusal(sessionId, remote),
+    remoteConnection: (sessionId) => remoteSessions.infos()[sessionId],
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
