@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import clsx from 'clsx'
-import { InboxRequest, Workspace } from '../../../../shared/types'
+import { Workspace } from '../../../../shared/types'
+import type { InboxRow } from '../../../../shared/sharedInbox'
 import { useInbox } from '../../hooks/useInbox'
+import { screenChoiceCount } from '../../utils/screenChoice'
 import { InboxPopover } from './InboxPopover'
 import { badgeText } from './inboxFormat'
 
@@ -36,12 +38,22 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
         if (rect) setAnchor(rect)
     }
 
-    const openRequest = (request: InboxRequest): void => {
+    const [problems, setProblems] = useState<Record<string, string>>({})
+    const here = (sessionId: string): boolean => workspaces.some((workspace) => workspace.sessions?.some((session) => session.id === sessionId))
+    const openRequest = async (request: InboxRow): Promise<void> => {
+        if (request.owner && !here(request.sessionId)) {
+            const choices = screenChoiceCount()
+            setProblems((kept) => ({ ...kept, [request.id]: `Opening it from ${request.owner!.name}…` }))
+            const answer = await window.api.openInboxElsewhere(request.owner.id, request.sessionId)
+            setProblems(({ [request.id]: _done, ...kept }) => (answer.ok ? kept : { ...kept, [request.id]: answer.message }))
+            // someone who went on to something else is not taken away from it
+            if (!answer.ok || screenChoiceCount() !== choices) return
+        }
         close()
         onShowSession(request.sessionId)
     }
 
-    const openLink = (request: InboxRequest): void => {
+    const openLink = (request: InboxRow): void => {
         if (!request.url) return
         void window.api.openExternal(request.url)
     }
@@ -78,7 +90,8 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
                     requests={requests}
                     workspaces={workspaces}
                     linkSchemes={linkSchemes}
-                    onOpenRequest={openRequest}
+                    onOpenRequest={(request) => void openRequest(request)}
+                    problems={problems}
                     onOpenLink={openLink}
                     onMarkRead={(request) => void window.api.markInboxRead(request.id)}
                     onMarkAllRead={() => void window.api.markInboxAllRead()}

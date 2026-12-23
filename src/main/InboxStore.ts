@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import { INBOX_KINDS, InboxKind, InboxRequest } from '../shared/types'
+import type { ReadRequest } from '../shared/sharedInbox'
 import type { RelationStore } from './SessionRelations'
 
 export const INBOX_KEY = 'inbox'
@@ -127,6 +128,12 @@ export class InboxStore {
         const updated = { ...target, readAt: now }
         this.save(all.map((r) => (r.id === id ? updated : r)))
         return updated
+    }
+
+    /** Read on another Mac (decision 0034): one repeated since it was seen there is a new request, and stays unread. */
+    markSeen(requests: ReadRequest[], now = Date.now()): number {
+        const seen = new Map(requests.map((request) => [request.id, request.seenAt]))
+        return this.markWhere((r) => r.at <= (seen.get(r.id) ?? -1), now)
     }
 
     markAllRead(now = Date.now()): number {

@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, CheckCheck, ChevronDown, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
-import { InboxRequest, Workspace } from '../../../../shared/types'
+import { Workspace } from '../../../../shared/types'
+import type { InboxRow } from '../../../../shared/sharedInbox'
 import { isLinkAllowed } from '../../utils/terminalLinks'
+import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { formatInboxAge, INBOX_KIND_META, shortLink } from './inboxFormat'
 import { InboxReplyBox, InboxReplyToggle } from './InboxReply'
 import { isAgentSession, useAgentPendingVersion } from '../../utils/agentSession'
@@ -13,24 +15,26 @@ const VIEWPORT_MARGIN = 8
 
 interface InboxPopoverProps {
     anchor: DOMRect
-    requests: InboxRequest[]
+    requests: InboxRow[]
     workspaces: Workspace[]
     linkSchemes?: string[]
-    onOpenRequest: (request: InboxRequest) => void
-    onOpenLink: (request: InboxRequest) => void
+    onOpenRequest: (request: InboxRow) => void
+    onOpenLink: (request: InboxRow) => void
     /** The row's check: the only way one request turns read (report b165acc4). */
-    onMarkRead: (request: InboxRequest) => void
+    onMarkRead: (request: InboxRow) => void
     onMarkAllRead: () => void
     /** «Clear read»: removes every read request, leaves the unread ones. */
     onClearRead: () => void
     onClose: () => void
+    /** Why a request of another Mac could not be opened, by its id. */
+    problems?: Record<string, string>
 }
 
 /**
  * Session name and workspace name for a request; the session can be renamed after it asked.
  * `replyBlocked`: why a reply would reach no one (closed session, no agent), null when it can go.
  */
-function locate(workspaces: Workspace[], sessionId: string): { session: string; workspace: string; replyBlocked: string | null } {
+function locate(workspaces: Workspace[], { sessionId, owner, sessionName }: InboxRow): { session: string; workspace: string; replyBlocked: string | null } {
     for (const workspace of workspaces) {
         const session = workspace.sessions?.find((s) => s.id === sessionId)
         if (session) {
@@ -41,6 +45,7 @@ function locate(workspaces: Workspace[], sessionId: string): { session: string; 
             }
         }
     }
+    if (owner) return { session: sessionName ?? 'A session', workspace: '', replyBlocked: `It runs on ${owner.name} — open it first` }
     return { session: 'Closed session', workspace: '', replyBlocked: 'This session is closed' }
 }
 
@@ -60,7 +65,8 @@ export function InboxPopover({
     onMarkRead,
     onMarkAllRead,
     onClearRead,
-    onClose
+    onClose,
+    problems = {}
 }: InboxPopoverProps) {
     const ref = useRef<HTMLDivElement>(null)
     // One reply box at a time (report 5f9002d5).
@@ -105,10 +111,10 @@ export function InboxPopover({
     const top = anchor.bottom + 4
     const maxHeight = Math.max(160, window.innerHeight - top - VIEWPORT_MARGIN)
 
-    const renderRequest = (request: InboxRequest) => {
+    const renderRequest = (request: InboxRow) => {
         const meta = INBOX_KIND_META[request.kind] ?? INBOX_KIND_META.other
         const Icon = meta.icon
-        const where = locate(workspaces, request.sessionId)
+        const where = locate(workspaces, request)
         const linkAllowed = request.url ? isLinkAllowed(request.url, linkSchemes ?? []) : false
         return (
             <li key={request.id}>
@@ -135,6 +141,7 @@ export function InboxPopover({
                             {where.workspace && (
                                 <span className="truncate min-w-0 flex-1 text-[10px] text-gray-500">{where.workspace}</span>
                             )}
+                            {request.owner && <OwnerMacMark mac={request.owner} />}
                             <span className="ml-auto shrink-0 text-[10px] text-gray-500">{formatInboxAge(request.at, now)}</span>
                             <InboxReplyToggle
                                 open={replyingId === request.id}
@@ -152,6 +159,8 @@ export function InboxPopover({
                         >
                             {request.text}
                         </p>
+                        {request.linkHidden && <p className="mt-0.5 text-[11px] text-gray-500">Its link is left out here — open it on {request.owner?.name}.</p>}
+                        {problems[request.id] && <p role="alert" data-testid="inbox-owner-problem" className="mt-0.5 text-[11px] text-amber-300">{problems[request.id]}</p>}
                         {request.url && (
                             <LinkButton url={request.url} allowed={linkAllowed} onOpen={() => onOpenLink(request)} />
                         )}

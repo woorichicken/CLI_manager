@@ -29,6 +29,10 @@ import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
+import { SharedInbox } from './SharedInbox'
+import type { InboxRow } from '../shared/sharedInbox'
+import type { OwnerAnswer } from '../shared/sharedCrons'
+import type { InboxRequest } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
 import { isSharedKind } from '../shared/sharedWork'
 import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
@@ -684,9 +688,17 @@ function updateInboxBadge(unread: number): void {
 
 const inbox = new InboxStore(store, (requests) => {
     sharedWorkChanged('inbox')
+    showInbox(requests)
+})
+/** Every Mac's requests, newest first (decision 0034 slice 6): this Mac's and the others' as copied here. */
+function everyInbox(own = inbox.list()): InboxRow[] {
+    return [...own, ...(sharedInbox?.rows() ?? [])].sort((a, b) => b.at - a.at)
+}
+function showInbox(own?: InboxRequest[]): void {
+    const requests = everyInbox(own)
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
-})
+}
 
 const checklists = new ChecklistStore(store, (all) => {
     sharedWorkChanged('checklist')
@@ -697,6 +709,7 @@ const checklists = new ChecklistStore(store, (all) => {
 // agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
 let noticeDelivery: NoticeDelivery | null = null
 let noticeShare: NoticeShare | null = null
+let sharedInbox: SharedInbox | null = null
 const notices = new NoticeStore(store, () => {
     broadcast(NOTICES_CHANNEL, null)
     noticeDelivery?.poke()
@@ -1240,7 +1253,18 @@ function tellSharedWork(): void {
     sharedWorkTold ??= setTimeout(() => {
         sharedWorkTold = null
         broadcast('shared-work-changed', null)
+        tellSharedInbox()
     }, 50)
+}
+let inboxElsewhere = '[]'
+/** The bell is told only when another Mac's part of it differs: a job that ran there reads nothing here. */
+function tellSharedInbox(): void {
+    const theirs = JSON.stringify(sharedInbox?.rows() ?? [])
+    if (theirs !== inboxElsewhere) {
+        inboxElsewhere = theirs
+        showInbox()
+    }
+    void sharedInbox?.tell()
 }
 sharedWorkChanged = (kind) => {
     sharedWorkRows.changed(kind)
@@ -1254,20 +1278,29 @@ const ownerCalls = new OwnerCalls({
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
 })
+sharedInbox = new SharedInbox({
+    store,
+    copies: () => hostCatalog.items('inbox').filter((entry) => !entry.own),
+    macs: () => hostCatalog.otherMacs(),
+    ask: (macId, request) => ownerCalls.ask(macId, request)
+})
 const sharedLoops = new SharedLoops({ ask: (macId, request) => ownerCalls.ask(macId, request) })
 const sharedChecklists = new SharedChecklists({
     ask: (macId, request) => ownerCalls.ask(macId, request),
     read: (macId, path) => ownerCalls.read(macId, path),
     copies: () => hostCatalog.items('checklist').filter((entry) => !entry.own)
 })
+/** A session of another Mac, by whichever of its names here it came: true once it is in the list. */
+async function showOwnerSession(macId: string, sessionId: string): Promise<boolean> {
+    if (hostCatalog.hostsOf(macId).some((host) => sessionById(sessionId)?.remote?.host === host.target)) return true
+    const target = hostCatalog.hostOf(macId)
+    return !!target && target.reachable && showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS)
+}
 const sharedCrons = new SharedCrons({
     ask: (macId, request) => ownerCalls.ask(macId, request),
     read: (macId, path) => ownerCalls.read(macId, path),
     nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac',
-    show: async (macId, sessionId) => {
-        const target = hostCatalog.hostOf(macId)
-        return !!target && (hostCatalog.hostsOf(macId).some((host) => sessionById(sessionId)?.remote?.host === host.target) || showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS))
-    }
+    show: (macId, sessionId) => showOwnerSession(macId, sessionId)
 })
 noticeShare = new NoticeShare({
     store: notices,
@@ -5227,14 +5260,26 @@ app.whenReady().then(async () => {
     // Inbox: requests sessions sent through the Control API (InboxStore). The renderer reads
     // them here and marks one read only when the user checks it off, or all with "Mark all read"
     // (report b165acc4: opening a session must not clear what it asked for).
-    ipcMain.handle('get-inbox', () => inbox.list())
+    ipcMain.handle('get-inbox', () => everyInbox())
+    // the session runs on that Mac: shown here once it is in the list
+    ipcMain.handle('shared-inbox-open', async (_e, macId: unknown, sessionId: unknown): Promise<OwnerAnswer<string>> => {
+        if (typeof macId !== 'string' || typeof sessionId !== 'string') return { ok: false, message: 'Not a request.' }
+        const name = hostCatalog.nameOf(macId) || 'that Mac'
+        return (await showOwnerSession(macId, sessionId))
+            ? { ok: true, value: sessionId }
+            : { ok: false, message: `That session runs on ${name} and cannot be shown here now. Open it there.` }
+    })
     ipcMain.handle('mark-inbox-read', (_e, id: string): void => {
-        if (typeof id === 'string') inbox.markRead(id)
+        if (typeof id === 'string' && !inbox.markRead(id) && sharedInbox?.markRead((row) => row.id === id)) showInbox()
     })
     ipcMain.handle('mark-inbox-all-read', (): void => {
         inbox.markAllRead()
+        if (sharedInbox?.markRead(() => true)) showInbox()
     })
-    ipcMain.handle('clear-inbox-read', (): number => inbox.clearRead())
+    ipcMain.handle('clear-inbox-read', (): number => {
+        void sharedInbox?.clearRead()
+        return inbox.clearRead()
+    })
     // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
     ipcMain.handle('get-notices', (): NoticeView[] => {
         noticeShare?.lookedAt()
@@ -5787,7 +5832,7 @@ app.whenReady().then(async () => {
     noticeDelivery?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
-    updateInboxBadge(inbox.unreadCount())
+    updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
 

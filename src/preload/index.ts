@@ -1,6 +1,7 @@
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
 import type { ChecklistEdit, WholeChecklist } from '../shared/sharedChecklists'
+import type { InboxRow } from '../shared/sharedInbox'
 import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
@@ -545,8 +546,9 @@ const api = {
     getSessionTabs: (): Promise<SessionTabsState> => ipcRenderer.invoke('get-session-tabs'),
     setSessionTabs: (state: SessionTabsState): Promise<void> => ipcRenderer.invoke('set-session-tabs', state),
     reportSidebarSessionOrder: (sessionIds: string[]): void => ipcRenderer.send('sidebar-session-order', sessionIds),
-    getInbox: (): Promise<InboxRequest[]> => ipcRenderer.invoke('get-inbox'),
-    onInbox: (callback: (requests: InboxRequest[]) => void) => {
+    openInboxElsewhere: (macId: string, sessionId: string): Promise<OwnerAnswer<string>> => ipcRenderer.invoke('shared-inbox-open', macId, sessionId),
+    getInbox: (): Promise<InboxRow[]> => ipcRenderer.invoke('get-inbox'),
+    onInbox: (callback: (requests: InboxRow[]) => void) => {
         const listener = (_e: unknown, requests: InboxRequest[]) => callback(requests)
         ipcRenderer.on('inbox', listener)
         return () => ipcRenderer.removeListener('inbox', listener)

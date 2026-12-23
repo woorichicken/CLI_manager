@@ -84,6 +84,7 @@ import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 import type { ChecklistElsewhere } from './SharedChecklists'
 import type { ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
+import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
@@ -3057,6 +3058,21 @@ export class ControlApiService {
         return this.describeInbox(request)
     }
 
+    /** Requests read on another Mac. */
+    readInboxSeen(input: unknown): { read: number } {
+        if (!Array.isArray(input) || input.length > INBOX_READS_MAX) throw new ControlApiError(400, 'bad_request', `requests must be a list of at most ${INBOX_READS_MAX} { id, seenAt }.`)
+        const requests = input.map((entry): ReadRequest => {
+            const { id, seenAt } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
+            if (typeof id !== 'string' || typeof seenAt !== 'number' || !Number.isFinite(seenAt)) throw new ControlApiError(400, 'bad_request', 'Each request needs an id and seenAt.')
+            return { id, seenAt }
+        })
+        return { read: this.deps.inbox.markSeen(requests) }
+    }
+
+    clearReadInbox(): { cleared: number } {
+        return { cleared: this.deps.inbox.clearRead() }
+    }
+
     private describeInbox(request: InboxRequest): ApiInboxRequest {
         const { at, createdAt, readAt, ...rest } = request
         const found = this.workspaces()
@@ -3875,6 +3891,8 @@ export class ControlApiService {
     }
 }
 
+/** More than the inbox ever keeps. */
+const INBOX_READS_MAX = 1_000
 const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'

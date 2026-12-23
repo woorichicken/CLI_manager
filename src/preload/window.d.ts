@@ -338,8 +338,11 @@ declare global {
             setSessionTabs: (state: import('../shared/sessionTabs').SessionTabsState) => Promise<void>
             /** The ids in the order the sidebar draws sessions (sessionsInSidebarOrder) — the phone's list starts from it. */
             reportSidebarSessionOrder: (sessionIds: string[]) => void
-            getInbox: () => Promise<InboxRequest[]>
-            onInbox: (callback: (requests: InboxRequest[]) => void) => () => void
+            /** Every Mac's requests, newest first. */
+            getInbox: () => Promise<import('../shared/sharedInbox').InboxRow[]>
+            /** Waits for a session of another Mac to show here; the answer is its id. */
+            openInboxElsewhere: (macId: string, sessionId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<string>>
+            onInbox: (callback: (requests: import('../shared/sharedInbox').InboxRow[]) => void) => () => void
             markInboxRead: (id: string) => Promise<void>
             markInboxAllRead: () => Promise<void>
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
