@@ -5,20 +5,20 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 
 /**
- * T890 — fb-1223 3e0a096f: with «Mine» on, a press on one of the person's last messages moved the whole Chat up and left
+ * T894 — fb-1223 3e0a096f: with «Mine» on, a press on one of the person's last messages moved the whole Chat up and left
  * an empty strip under it. A hidden terminal keeps its size when the window gets smaller (rendering invariant 2), so it is
  * taller than the pane; the pressed turn cannot reach the top of the list, and `scrollIntoView` then scrolls every
  * ancestor that holds more than it shows — `overflow: hidden` ones too. Fails on 1.58.0 (the Chat 86px up); TerminalView's
  * `overflow-clip` (b695b6cc, 1.59.0) keeps the ancestors from having anything to scroll.
  *
- * T890_SHOTS=<dir> (+ T890_LABEL) saves captures before the checks.
+ * T894_SHOTS=<dir> (+ T894_LABEL) saves captures before the checks.
  */
 
-const CHAT = 't890-chat'
-const OTHER = 't890-other'
+const CHAT = 't894-chat'
+const OTHER = 't894-other'
 const CONVERSATION = '00000000-0000-4000-8000-0000000a0890'
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
-const LABEL = process.env.T890_LABEL ?? 'run'
+const LABEL = process.env.T894_LABEL ?? 'run'
 const PAIRS = 14
 const question = (n: number): string => `Question number ${n}, please.`
 
@@ -29,7 +29,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T890_SHOTS
+    const dir = process.env.T894_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.screenshot({ path: path.join(dir, `3e0a096f-${LABEL}-${name}.png`) })
@@ -76,9 +76,9 @@ async function pressMine(page: Page, id: string, at: number, before: Place): Pro
     await expect.soft(bubble, `message ${at} is on screen`).toBeInViewport()
 }
 
-test('T890 a press on one of my last messages in «Mine» shows it in the whole conversation and leaves the Chat where it is', async () => {
+test('T894 a press on one of my last messages in «Mine» shows it in the whole conversation and leaves the Chat where it is', async () => {
     test.setTimeout(120_000)
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t890-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t894-'))
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
     const claudeDir = path.join(home, 'claude')
@@ -86,21 +86,21 @@ test('T890 a press on one of my last messages in «Mine» shows it in the whole 
     fs.mkdirSync(path.dirname(transcript), { recursive: true })
     fs.writeFileSync(transcript, transcriptRows(project))
     result = await launchAppWithWorkspaces(
-        [{ id: 'ws-t890', name: 'T890 project', path: project, sessions: [
-            { id: CHAT, name: 'T890 chat', cliSessionId: CONVERSATION, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` },
-            { id: OTHER, name: 'T890 shell' }
+        [{ id: 'ws-t894', name: 'T894 project', path: project, sessions: [
+            { id: CHAT, name: 'T894 chat', cliSessionId: CONVERSATION, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` },
+            { id: OTHER, name: 'T894 shell' }
         ] }],
         { env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_HOME: path.join(home, 'climanager') } }
     )
     const { app, page } = result
     // both terminals take the larger window's size; the one left behind keeps it when the window shrinks
     await resizeMainWindow(app, 1440, 900)
-    for (const name of ['T890 chat', 'T890 shell']) {
+    for (const name of ['T894 chat', 'T894 shell']) {
         await page.getByText(name, { exact: true }).first().click()
         await page.waitForTimeout(500)
     }
     await waitForBufferText(page, CHAT, 'Claude Code (mock)', 20_000)
-    await page.getByText('T890 chat', { exact: true }).first().click()
+    await page.getByText('T894 chat', { exact: true }).first().click()
     await resizeMainWindow(app, 1200, 800)
     await page.getByTestId('view-toggle-chat').click()
     const chat = page.locator(`[data-testid="chat-view"][data-session-id="${CHAT}"]`)
