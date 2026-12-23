@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
 import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -833,6 +833,11 @@ export class TerminalMirror {
     /** The screen ends in Claude's empty input box, no turn in progress. */
     showsIdleInputBox(id: string): boolean {
         return screenShowsIdleInputBox(this.screen(id))
+    }
+
+    /** Claude's empty input box is on screen and nothing was asked there yet. */
+    showsUnusedInputBox(id: string): boolean {
+        return this.inputBox(id)?.typed === '' && screenShowsUnusedInputBox(this.screen(id))
     }
 
     /**

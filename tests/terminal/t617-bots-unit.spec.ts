@@ -308,6 +308,7 @@ test.describe('T617 bots', () => {
                 state: () => ({ kind: 'gone' }),
                 reveal: () => { throw new Error('a bot session is never revealed by Autocron') },
                 close: () => { throw new Error('a bot session is never closed by Autocron') },
+                discard: async () => false,
                 resume: async () => 'never',
                 askPerson: () => {}
             },

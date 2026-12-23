@@ -1340,6 +1340,7 @@ const cronService: CronService = new CronService({
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
             return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
+        discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         close: (sessionId) => {
             const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])

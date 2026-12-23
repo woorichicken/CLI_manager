@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
+import { CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { CronStore } from '../../src/main/CronStore'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import * as lines from '../../src/main/screenLines'
@@ -11,12 +13,13 @@ import { COLS, FRAME_MS, recorded, ROWS, snowfall } from './fixtures/claude-snow
 /**
  * T854 — Claude Code's seasonal snow redraws the screen every 160 ms, so «quiet for two seconds» never came: a new
  * session's prompt was not sent («did not finish starting within a minute») and Autocron left one empty session a run.
- * The real TerminalMirror, ControlApiService, and ConversationService over the screens of claude-snow.ts.
+ * The real TerminalMirror, ControlApiService, ConversationService and CronService over the screens of claude-snow.ts.
  */
 
 /** Date.now runs this much faster; the services' own sleeps do not. */
 const FASTER = 20
 const SPINNER_GLYPHS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴']
+const UNKNOWN_DECORATION = ['░', '▒']
 const CODEX_UPDATE_MENU = '\x1b[2J\x1b[H\r\n  Update available! 0.177.0 -> 0.178.0\r\n\r\n› 1. Update now\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n  enter select\r\n'
 
 const realNow = Date.now
@@ -197,5 +200,79 @@ test.describe('T854 the same quiet elsewhere', () => {
         await lasting(3000)
         expect(await c.conversations.deliverNotice('s', 'notice', 2000)).toEqual({ status: 'sent' })
         a.end()
+    })
+})
+
+test.describe('T854 a scheduled run that could not start', () => {
+    function cron(a: ReturnType<typeof app>, over: { conversation?: boolean } = {}) {
+        const notices: string[] = []
+        const service = new CronService({
+            store: new CronStore(a.store as never), loops: () => ({ projects: [], sessions: [] }), ensureMainWindow: async () => {}, apiOn: () => true,
+            notify: (_: string, text: string) => void notices.push(text), focusSession: () => false,
+            openSession: async (input: Parameters<ControlApiService['openSession']>[0]) => {
+                const opened = await a.service.openSession({ ...input, path: undefined, workspaceId: 'w', client: 'autocron' })
+                return { sessionId: opened.session.id, terminalStarted: opened.terminalStarted, promptSent: opened.promptSent, note: opened.note }
+            },
+            background: {
+                hiddenSessionIds: () => a.service.hiddenSessionIds(), state: () => ({ kind: 'working' }), close: () => null, resume: async () => '', askPerson() {},
+                reveal: (id: string) => void a.service.revealSession(id),
+                discard: async (id: string) => over.conversation !== true && a.service.closeIfUntouched(id)
+            }
+        } as unknown as CronServiceDeps)
+        const made = service.create({ name: 'sync', schedule: '0 3 * * *', agent: 'claude', cwd: __dirname, prompt: 'say hi' }, 'app')
+        if (!made.ok) throw new Error(made.message)
+        return { service, notices, run: () => service.runNow(made.cron.id) }
+    }
+
+    test('an unknown decoration: each run fails with its reason and leaves no session', async () => {
+        const a = app({ shows: IDLE, decoration: UNKNOWN_DECORATION })
+        const c = cron(a)
+        for (let n = 0; n < 2; n++) {
+            const run = await c.run()
+            expect(run).toMatchObject({ status: 'failed', note: expect.stringContaining('did not finish starting within a minute') })
+        }
+        a.end()
+        expect(a.sessions()).toEqual([])
+        expect(a.writes).toEqual([])
+        expect(c.notices).toHaveLength(2)
+        expect(c.service.runs('sync')!.map((run) => [run.sessionId, run.note?.endsWith('so it was closed.')])).toEqual([[undefined, true], [undefined, true]])
+    })
+
+    test('a trust question, a running turn and a shell are kept and shown', async () => {
+        await Promise.all(([{ shows: TRUST }, { shows: WORKING }, { shows: 'zsh: command not found: claude\r\n', child: false }] as Screen[]).map(async (screen, n) => {
+            const a = app(screen)
+            const run = await cron(a).run()
+            a.end()
+            expect(run.status, String(n)).toBe('failed')
+            expect(a.sessions().map((session) => [session.id, session.hidden]), String(n)).toEqual([[run.sessionId, undefined]])
+        }))
+    })
+
+    test('closeIfUntouched keeps whatever carries something of anyone\'s', async () => {
+        const typedText = `${IDLE}\x1b[28;3Hhalf a thought`
+        const asked = `${IDLE}\x1b[14;1H❯ do it\x1b[28;3H`
+        const cases: [string, string, Partial<TerminalSession>, boolean][] = [
+            ['untouched', IDLE, { hidden: true }, true],
+            ['on the lists', IDLE, {}, false],
+            ['typed text', typedText, { hidden: true }, false],
+            ['a prompt was sent', asked, { hidden: true }, false],
+            ['a memo', IDLE, { hidden: true, memo: 'look at this' }, false],
+            ['a turn runs', WORKING, { hidden: true }, false],
+            ['a trust question', TRUST, { hidden: true }, false],
+            ['a shell', 'demo % ', { hidden: true }, false]
+        ]
+        for (const [name, shows, session, closed] of cases) {
+            const a = app({ shows })
+            a.add(session)
+            expect(await a.service.closeIfUntouched('s'), name).toBe(closed)
+            expect(a.sessions().length, name).toBe(closed ? 0 : 1)
+        }
+    })
+
+    test('a conversation with words is kept whatever the screen shows', async () => {
+        const a = app({ shows: IDLE, decoration: UNKNOWN_DECORATION })
+        const run = await cron(a, { conversation: true }).run()
+        a.end()
+        expect(run).toMatchObject({ status: 'failed', sessionId: a.sessions()[0].id })
     })
 })

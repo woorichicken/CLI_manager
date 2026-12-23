@@ -1862,6 +1862,20 @@ export class ControlApiService {
         return this.workspaces().flatMap((w) => (w.sessions ?? []).filter((s) => s.hidden).map((s) => s.id))
     }
 
+    /** Closes a background session that shows an unused input box and carries nothing of anyone's; false: kept. */
+    async closeIfUntouched(sessionId: string): Promise<boolean> {
+        await this.deps.mirror.flush(sessionId)
+        const session = this.findSession(sessionId)?.session
+        if (
+            !session?.hidden || [session.memo, ...(session.memoPages ?? [])].some((page) => page?.trim()) ||
+            this.typingLanes.has(sessionId) || this.deps.hasOtherApiInput?.(sessionId, '') ||
+            this.deps.mirror.hasExited(sessionId) || this.deps.mirror.showsAwaitingInput(sessionId) ||
+            !this.deps.mirror.showsUnusedInputBox(sessionId)
+        ) return false
+        this.closeSession(sessionId)
+        return true
+    }
+
     private readonly metadataReads = new Map<string, Set<string>>()
     private readonly metadataWrites = new Map<string, Promise<ApiSession>>()
     private readonly hostAiSeen = new Map<string, number>()

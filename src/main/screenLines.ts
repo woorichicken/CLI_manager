@@ -278,6 +278,11 @@ export function rowsWithoutSnow(rows: readonly string[]): readonly string[] {
     return screenShowsIdleInputBox(rows) ? rows.map((row) => row.replace(SNOW_GLYPHS, ' ').trimEnd()) : rows
 }
 
+/** Claude's idle input box with no sent prompt (`❯ …`) above it: nothing was asked on this screen yet. */
+export function screenShowsUnusedInputBox(rows: readonly string[]): boolean {
+    return screenShowsIdleInputBox(rows) && !rows.slice(0, promptBox(rows)?.top).some((row) => row.startsWith('❯'))
+}
+
 /** Claude Code's mode row under its input box: `⏵⏵ bypass permissions on (shift+tab to cycle)`, `⏸ plan mode on`. */
 const MODE_ROW = /^\s*(?:⏵⏵|⏸)\s*(.+?)\s+on\b/u
 const MODE_WORDS: Record<string, string> = { 'bypass permissions': 'bypass', 'plan mode': 'plan', 'auto mode': 'auto' }
