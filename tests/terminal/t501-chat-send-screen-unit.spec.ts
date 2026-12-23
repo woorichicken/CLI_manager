@@ -45,6 +45,17 @@ async function mirrorShowing(rows: string[], cols = 120, height = 40): Promise<{
     return { mirror, show }
 }
 
+test('Codex 0.178 Git trust is a question until the input box returns', async () => {
+    for (const cols of [40, 60, 100]) {
+        const { mirror, show } = await mirrorShowing(codex178(`git-trust-${cols}.txt`), cols)
+        expect(mirror.showsAwaitingInput('s1'), String(cols)).toBe(true)
+        expect(mirror.showsAwaitingInput('s1', 'status'), String(cols)).toBe(true)
+        await show(codexBox)
+        expect(mirror.showsAwaitingInput('s1'), String(cols)).toBe(false)
+        expect(mirror.showsAwaitingInput('s1', 'status'), String(cols)).toBe(false)
+    }
+})
+
 function service(mirror: TerminalMirror, typed: string[], agent = 'claude'): ConversationService {
     const deps: ConversationServiceDeps = {
         session: () => ({ cwd: '/w', cliSessionId: 'c1', cliToolName: agent }),

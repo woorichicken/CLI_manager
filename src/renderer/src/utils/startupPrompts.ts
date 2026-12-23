@@ -80,7 +80,7 @@ export function startupPromptAnswer(screenLines: string[]): string[] | null {
             menu.some((line) => CODEX_UPDATE_SKIP.test(line)) ? [CODEX_SKIP_KEY] : null
     }
 
-    if (!/^(?:Press enter to continue|enter continue · esc quit)$/i.test(footer)) return null
+    if (!/^(?:Press enter to continue|enter continue · esc (?:quit|back · ⌃c quit))$/i.test(footer)) return null
     const yes = menu.findIndex((line) => CODEX_TRUST_YES.test(line))
     return yes >= 0 ? moveToAndConfirm(menu, yes) : null
 }

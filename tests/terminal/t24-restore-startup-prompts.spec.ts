@@ -74,7 +74,19 @@ test.describe('T24 restore startup prompts', () => {
         expect(startupPromptAnswer(screen('after-skip.txt'))).toBeNull()
     })
 
-    test('Codex 0.178 confirms folder trust but leaves hooks for review', () => {
+    // Recorded in a Git repository with Codex 0.178.0. The path is replaced and right padding removed.
+    for (const cols of [40, 60, 100]) {
+        test(`Codex 0.178 Git trust at ${cols} columns needs the live footer`, () => {
+            const file = path.join(__dirname, 'fixtures/codex-178', `git-trust-${cols}.txt`)
+            const lines = fs.readFileSync(file, 'utf8').trimEnd().split(/\r?\n/)
+            expect(startupPromptAnswer([...lines, '› Ask Codex to do anything'])).toBeNull()
+            expect(startupPromptAnswer([...lines, 'More text below.'])).toBeNull()
+            expect(startupPromptAnswer(lines.slice(0, -1))).toBeNull()
+            expect(startupPromptAnswer(lines)).toEqual(['\r'])
+        })
+    }
+
+    test('Codex 0.166 folder trust still works and hooks are left for review', () => {
         expect(startupPromptAnswer([
             '  Trust this folder? Codex can read, edit, and run files here.',
             '› 1. Trust and continue',
