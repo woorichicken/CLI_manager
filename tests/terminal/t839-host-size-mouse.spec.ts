@@ -8,7 +8,7 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, chooseSidebarView,
 /**
  * T839 — fb-1222 review of 5653fe95: in another Mac's own session a click beside its grid reaches nobody, the size note
  * lets the mouse through, and after the link was down a resize of this window keeps the size the Mac has now. Two real
- * apps, as T834.
+ * apps, as T834 (the Mini's Control API is off, so its size stays).
  */
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -50,7 +50,7 @@ test('T839 mouse and reconnect in another Mac\'s session', async () => {
         fs.writeFileSync(path.join(work, 'agent.cjs'), PROGRAM)
         const api = path.join(box.home, '.climanager')
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: work, name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini agent' }] }], {
-            settings: { controlApi: { enabled: true, port: 0 } },
+            settings: { controlApi: { enabled: false } },
             env: { HOME: box.home, CLIMANAGER_HOME: api, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { sessionsFromOtherMacs: { enabled: true } }
         })

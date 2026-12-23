@@ -1,6 +1,7 @@
-import { memo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Check, Copy, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
+import { STAR_NOTE_MAX } from '../../../../shared/stars'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
 import { WorkBlock } from './WorkBlock'
@@ -29,6 +30,7 @@ export const ChatTurn = memo(function ChatTurn({
     agent,
     index,
     foldWork = true,
+    progressReports = false,
     onFork,
     threads,
     onOpenThread,
@@ -38,7 +40,8 @@ export const ChatTurn = memo(function ChatTurn({
     answerTotal,
     fromOtherSession = false,
     starred = false,
-    onStar
+    onStar,
+    onStarNote
 }: {
     turn: ConversationTurn
     last: boolean
@@ -50,6 +53,8 @@ export const ChatTurn = memo(function ChatTurn({
     index: number
     /** Settings › Chat «Collapse work» (default on): every block starts folded */
     foldWork?: boolean
+    /** Settings › Chat «Show progress reports» (default off): the words between steps stand outside the work blocks */
+    progressReports?: boolean
     /** Reply in thread; Shift opens the existing fork options. */
     onFork?: (index: number, options: boolean) => void
     threads?: ChatThread[]
@@ -64,6 +69,8 @@ export const ChatTurn = memo(function ChatTurn({
     starred?: boolean
     /** Absent: no star button. */
     onStar?: (index: number) => void
+    /** Its star was just made: a line to write a note on it, or `null` to leave it without. Absent: no such line. */
+    onStarNote?: (text: string | null) => void
 }) {
     if (turn.role === 'user') {
         // the person's own words, to copy back (16f1402e) — not the «Stopped» marker
@@ -77,11 +84,14 @@ export const ChatTurn = memo(function ChatTurn({
                 {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
                 <UserParts parts={turn.parts} last={last} />
                 {said.trim() && <CopyMine text={said} star={onStar && <StarButton starred={starred} onPress={() => onStar(index)} />} starred={starred} />}
+                {onStarNote && <StarNoteBox onDone={onStarNote} />}
             </div>
         )
     }
     const live = isLiveWorkTurn(turn, last, working || waiting)
-    const segments = turnSegments(turn.parts)
+    const segments = turnSegments(turn.parts, progressReports)
+    // reports cut one run of work into several: the turn's length is not each piece's
+    const timed = !segments.some((segment) => segment.kind === 'report') || segments.filter((segment) => segment.kind === 'work').length < 2
     const answer = segments
         .filter((segment) => segment.kind === 'answer')
         .flatMap((segment) => segment.parts.map((part) => part.text))
@@ -110,6 +120,13 @@ export const ChatTurn = memo(function ChatTurn({
                         </div>
                     )
                 }
+                if (segment.kind === 'report') {
+                    return (
+                        <div key={`r-${segment.start}`} className="chat-report" data-testid="chat-report">
+                            {segment.parts.map((part, partIndex) => <Markdown key={partIndex}>{part.text}</Markdown>)}
+                        </div>
+                    )
+                }
                 return (
                     <WorkBlock
                         key={`w-${segment.start}`}
@@ -118,7 +135,7 @@ export const ChatTurn = memo(function ChatTurn({
                         waiting={waiting && live && lastSegment}
                         startsOpen={workBlockStartsOpen({ live: live && lastSegment, waiting: waiting && live && lastSegment, last: lastSegment }, turn.parts, foldWork)}
                         startTs={turn.ts}
-                        endTs={turn.end_ts}
+                        endTs={timed ? turn.end_ts : undefined}
                     />
                 )
             })}
@@ -144,6 +161,7 @@ export const ChatTurn = memo(function ChatTurn({
                         <StarButton starred={starred} onPress={() => onStar(index)} />
                     </span>
                 )}
+                {onStarNote && <StarNoteBox onDone={onStarNote} />}
                 {answer && settled && (
                     <CopyAnswer
                         markdown={answer}
@@ -235,6 +253,52 @@ function StarButton({ starred, onPress }: { starred: boolean; onPress: () => voi
         >
             <Star size={12} fill={starred ? 'currentColor' : 'none'} />
         </button>
+    )
+}
+
+/** How long the note line of a new star waits untouched. */
+const STAR_NOTE_WAIT_MS = 8000
+
+/**
+ * One line beside a star just made (e76ea1a2). It asks for nothing: the keys stay in the message box, and untouched it
+ * goes away by itself. Enter, or leaving it with words in it, keeps the note; Esc leaves the star without one.
+ */
+function StarNoteBox({ onDone }: { onDone: (text: string | null) => void }) {
+    const [text, setText] = useState('')
+    const [touched, setTouched] = useState(false)
+    const settled = useRef(false)
+    const done = (note: string | null): void => {
+        if (settled.current) return
+        settled.current = true
+        onDone(note?.trim() ? note : null)
+    }
+    const latest = useRef(done)
+    latest.current = done
+    useEffect(() => {
+        if (touched) return
+        const timer = window.setTimeout(() => latest.current(null), STAR_NOTE_WAIT_MS)
+        return () => window.clearTimeout(timer)
+    }, [touched])
+    return (
+        <input
+            type="text"
+            className="chat-star-note"
+            data-testid="chat-star-note"
+            value={text}
+            maxLength={STAR_NOTE_MAX}
+            placeholder="Add a note (optional)"
+            aria-label="Note on this star (optional)"
+            onFocus={() => setTouched(true)}
+            onChange={(event) => setText(event.target.value)}
+            onBlur={() => done(text)}
+            onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key !== 'Enter' && event.key !== 'Escape') return
+                event.preventDefault()
+                event.stopPropagation()
+                done(event.key === 'Enter' ? text : null)
+            }}
+        />
     )
 }
 

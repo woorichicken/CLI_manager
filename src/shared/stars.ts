@@ -18,11 +18,16 @@ export interface StarredMessage {
     /** another session's name, when that session typed the message */
     from?: string
     preview: string
+    /** the person's own line on it (e76ea1a2), its secrets masked */
+    note?: string
     sessionId: string
     sessionName: string
     workspaceName: string
     cwd?: string
 }
+
+/** A star's note: one line, no longer than this. */
+export const STAR_NOTE_MAX = 200
 
 /** Tells a turn's words from another's without keeping them. `length`: a turn still being written only grows. */
 export interface TurnWords {

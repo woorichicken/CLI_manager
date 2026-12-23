@@ -15,6 +15,9 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
+- **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
+- **눈이 오는 화면의 「마지막 줄」·재시도 이유가 눈송이로 읽힐 수 있음** (2026-12-23 같은 고침, 코드로만 확인) — `src/main/screenLines.ts` `lastMeaningfulLine`(`NOTHING_TO_READ` 에 점자·`*`·`✻` 없음)·`screenRetry`(상자 바로 위 줄만 봄). 표시만 틀리고 입력·닫기 판정에는 안 쓴다. 트리거: 목록에 점자 한 줄이 보인다는 제보.
 - **맥북의 세션이 june 세션에 보낸 말은 june 쪽 Chat 에서 사람 말로 보인다** (2026-12-23 chat-senders-1223 작업 중 확인, 코드로만) — 보낸 쪽 맥의 `ApiInputLog` 에만 남고 `src/main/HostApiInputs.ts` 는 보는 맥이 세션이 도는 맥에게 묻는 한 방향이다. 트리거: june 화면이나 june 에 붙은 폰에서 맥북 세션이 보낸 말이 「Mine」에 섞인다는 제보. 방향: 다른 맥 세션에 칠 때 해시·시각·보낸 이를 그 맥 API 로 함께 넘긴다.
 - **앱이 넣은 재개 명령도 `personTypedSince` 의 시각을 바꾼다** (2026-12-22 #462 병합 검수, 6db7221b) — `src/main/TerminalManager.ts` `writeInput` 은 출처가 `control` 일 때만 `personTypedAt` 을 그대로 둬서, `startup`(앱이 스스로 친 시작·재개 명령)도 사람이 친 것으로 남는다. 지금은 영향이 없다 — 이 시각을 읽는 조건부 Autocron 은 원격 터미널이면 앞 프로그램 확인(`foregroundBotProcess` 가 null)에서 먼저 거절한다. 트리거: 이 시각을 읽는 곳이 늘거나 조건부 Autocron 이 원격 세션을 받을 때. 방향: `startup` 도 뺀다.
 - **앱을 켠 뒤 처음 붙기 전에 남이 셸을 바꾸면 구별하지 못함** (2026-12-22 입력을 붙은 터미널에 묶는 고침에서 재현, 고치지 않기로 함) — `src/main/TerminalManager.ts` `attachedPtys` 는 이번 실행에서 붙은 PTY 만 안다. 앱을 켠 뒤 첫 부착 전에 다른 클라이언트가 같은 ID 의 셸 A 를 B 로 바꾸면 A 앞으로 받은 글이나 일반 닫기가 B 에 닿는다. 순서를 끼워 넣은 시험이고 실제로 본 적은 없다. 마지막 gen 을 저장해 비교하면 이 맥·상대 맥의 재시작, 끝난 셸 재개, 봇 깨우기처럼 이 앱이 새 셸을 띄우는 정상 경우까지 거절된다(경우 18가지를 나눠 확인). 트리거: 실제 사례가 나오거나 세션 기록에 셸 식별값을 둘 다른 이유가 생길 때.
@@ -28,7 +31,6 @@ Any session may append to `## Open` without running a curation skill.
 - **셸이 바뀌어 기다린다는 문구가 Chat 입력칸에서 바로 지워짐** (2026-12-22 같은 검수에서 재현) — `src/renderer/src/components/ChatView/Composer.tsx` 는 `queued` 알림을 에이전트가 일하는 중이 아니면 지우는데, 셸이 바뀐 때는 일하는 중이 아니다. 재현: Composer 만 브라우저에 올려 `working: false` 로 `{ status: 'queued', notice }` 를 돌려주면 문구가 뜨자마자 사라진다(일하는 중 문구는 0.6초 뒤에도 남음). 글은 대기열에 남고 그 아래 「Waiting — the agent's input line is not on screen.」이 이유를 말한다. 트리거: 입력칸 알림을 다시 만질 때 — `notice` 가 있는 알림은 일하는 중인지로 지우지 않고 대기열이 비면 지운다.
 - **공지의 「Left in its input box」가 셸이 바뀐 뒤에는 사실이 아님** (2026-12-22 같은 고침, 코드로만 확인) — 본문이 앞 셸에 들어가고 Enter 전에 다른 셸이 붙으면 공지는 `left` 로 남는데, 글은 새 셸의 입력창에 없다. 맞는 문구가 아직 없다. 다시 자동으로 쓰지는 않는다. 트리거: 공지 결과 문구를 만질 때.
 - **봇 웹훅은 본문이 들어간 뒤의 거절도 409 로 답함** (2026-12-22 같은 고침, 코드로만 확인) — `src/main/BotWebhooks.ts` 는 거절을 숫자로만 답해, 409 를 다시 보내는 발신자라면 같은 일이 두 번 들어갈 수 있다. 이제 거절된 Enter 도 409 라 이 경우가 늘었다. 트리거: 웹훅 응답을 다시 만지거나 재시도하는 발신자를 붙일 때 — 본문이 들어간 거절을 다른 코드로 답할지 정한다.
-- **새 세션의 첫 글이 쓰기 직전 질문이나 원격 끊김으로 거절되면 세션 ID 없이 409 로 답함** (2026-12-22 같은 고침에서 이유별로 재 봄, 전부터) — `src/main/ControlApiService.ts` 의 세션 열기는 해제·`not_started`·`agent_starting` 만 `promptRefused` 로 답한다. 위 두 경우 세션은 열린 채라 부른 쪽이 다시 열면 둘이 된다. `refuseDraft` 를 주면 세션을 돌려준다(코드로 읽음). 트리거: `POST /v1/sessions` 의 응답을 다시 만질 때 — 첫 글이 거절된 모든 경우에 열린 세션을 돌려준다.
 - **셸 내장 명령으로 조용히 오래 걸리는 시작 파일이면 다른 맥의 「AI 시작 중」 거절이 일찍 풀림** (2026-12-22 다른 맥의 새 셸 입력 고침에서 재현, 고치지 않기로 함) — `src/main/remoteResume.ts` `typeRemoteStart` 는 명령을 친 뒤 셸만 앞에 두 번 보이면 명령이 끝난 것으로 읽는다. 시작 파일이 외부 프로그램 없이 2초 도는 셸(`zselect -t 200`)에서 2.08초에 풀려, 연 직후 보낸 글이 AI 입력칸에 제출되지 않은 채 남았다(격리 앱 1회). 고치기 전에는 같은 글이 200 을 받고 사라졌다. `sleep 2` 는 정상이다. 트리거: 실제 사례가 나오거나 명령이 끝난 것을 아는 방법을 바꿀 때.
 - **이 맥이 모르는 별칭으로 연 다른 맥의 새 세션은 AI 가 뜨기 전 입력을 거절하지 않음** (2026-12-22 같은 고침, 코드로 확인, 전부터) — `src/main/remoteResume.ts` `startsAgent` 는 이 맥의 별칭만 풀어, 상대 맥에만 있는 별칭을 AI 명령으로 못 알아본다. 그 세션에 AI 가 뜨기 전 보낸 글은 전처럼 셸에 닿을 수 있다(알려진 `opencode` 명령으로 연 직후 0.45초에 보낸 글이 고치기 전 셸에서 실행됐다). 대화가 한 번 저장되면 별칭이어도 거절한다. 트리거: 상대 맥의 별칭을 읽어 오게 되거나 실제 사례가 나올 때.
 - **셸이 인수를 바꾸는 Codex·OpenCode 시작 명령이면 다른 맥의 「AI 시작 중」 거절이 늦게 풀림** (2026-12-22 같은 고침, 코드로만 확인) — `src/main/remoteResume.ts` `showsTyped` 는 앞에 뜬 명령줄이 친 명령과 같을 때만 AI 로 본다. 상대 맥에만 있는 별칭·셸 함수, `~`·`$변수`·`$(…)` 가 든 인수, 1,024자를 넘는 명령은 `ps` 에 다르게 보이거나 안 실려, 대화 ID 가 생기거나 20초가 지나야 풀린다. Claude 는 뜨자마자 대화 ID 가 있어 해당 없다. 못 알아보는 쪽이 안전해서 이렇게 두었다. 트리거: 새 Codex·OpenCode 세션이 뜬 뒤에도 409 `agent_starting` 이 이어진다는 제보.
@@ -442,7 +444,8 @@ Any session may append to `## Open` without running a curation skill.
 - 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기. v1.51: 원격 데몬 세션의 Claude 계정(PR #365, T471·T472) · ④ 폰 맥 순서 + 오프라인 페이지(PR #366, T469·T470).
 - ⑤ 실기(12-14~15, 팀장 a34daa55 전달): 맥미니 1.51 업데이트 · 맥북이 연 데몬 세션이 맥미니에서 살아남음 · 계정 토큰 해시 일치까지 됨. 남은 것은 폰 실기 전환(맥북 끄고 폰이 맥미니로 넘어가는지)뿐.
 - 됨(v1.52.0, 12-16): ③b(PR #370, T480·T481 — 각 맥이 `runsCliManager` 호스트의 자기 세션을 「<호스트>」 폴더에 읽기·입력, 끝내기·크기·shutdown 은 그 맥만 · 0024 보안 경계 절) · 이 맥 로컬 세션의 Claude 계정(PR #371, T482·T483 — Settings › Agents · `/v1/claude-account`) · aswap 문구 「on this Mac」(PR #368). `clim` 은 (다) 그대로 호스트 API 에 붙는다(12-15 사람 결정).
-- 남음: 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게(③b 는 resize 를 안 보내 크기가 어긋날 수 있다 — 실기 뒤 판단) · 이름 바꾸기 따라가기 · 관계 읽기만 그리기(`openedBy` 는 실림) · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환 · `clim` 스킬에 `/v1/claude-account` 명령 · 사람 질문(③b 입력 허용 유지 · 폴더 이름 · #371 계정이 다시 뜬 옛 세션 셸에도 붙음 · 로컬 aswap 모드를 둘지).
+- 됨(12-23, 361e4b77): ③b 세션의 크기는 마지막에 본 맥 것이고 호스트 화면도 그 격자를 그린다(0024 「Whose size a session has」). 3a(다른 맥이 연 세션)의 호스트 화면은 그대로다.
+- 남음: 이름 바꾸기 따라가기 · 관계 읽기만 그리기(`openedBy` 는 실림) · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환 · `clim` 스킬에 `/v1/claude-account` 명령 · 사람 질문(③b 입력 허용 유지 · 폴더 이름 · #371 계정이 다시 뜬 옛 세션 셸에도 붙음 · 로컬 aswap 모드를 둘지).
 - 같이 본 것(12-15): 「Follow aswap」을 호스트의 aswap 으로 읽을 수 있는 문구 둘(행 「Claude: follows aswap」·Remote hosts 도움말) — 제품 PR #368(`fix/aswap-wording-n1215`, 머지 대기 — 사람)로 「on this Mac」을 붙였다. 앱은 원래 **이 맥**의 aswap 을 읽는다(`remoteClaudeAccount.ts`); 맥미니엔 aswap 이 없다(12-15 실측 `command not found`, 팀장 전달) — 맥미니 항목은 「Mac mini · solhun」(One account)으로 새로 만들어 씀.
 - 따로 열린 것: PR #322(`feat/remote-control-api-1206`, 12-06 · tmux 원격 세션(0018)용 맥북 API 역방향 터널, 머지 안 됨 · 시험 번호 T372·T373 이 main 과 겹침) — 이번 배치로 닫히지 않았다. CLI Manager 가 도는 호스트(0024)엔 쓰지 않는다(위 (다)).
 - Trigger: 실기에서 크기·이름 어긋남이 보일 때. 폰 실기는 맥북을 끌 일이 있을 때.
@@ -569,6 +572,14 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 앱 코드 변경이라 문서 PR 과 따로 간다(제품 코드는 그 PR 의 승인으로).
 - Trigger: 다음 앱 PR 이 `ControlApiService.describe`·`ApiSession` 을 만질 때, 또는 v1.46 준비.
 - Fix direction: `ControlApiService.describe`·`ApiSession` 의 `orchestrator` 와 `ORCHESTRATOR_IDLE_MS` 추적을 빼고, `control-api.md` 의 그 줄·T22·T290 의 `orchestrator` 단언을 고친다.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
+- Discovered: 2026-12-23 Memos 탭(`app:memos`)과 닫은 세션의 메모 보관(`closedMemos`).
+- Evidence: 폰은 세션마다 메모를 읽고 쓰지만(T256) 모아 보는 화면이 없고, 닫은 세션의 메모는 폰 경로(`/api/phone/memo/<id>`)로 닿지 않는다.
+- Why deferred: 요청이 Mac 화면이었다. 폰은 탭 바 자리와 모든 메모를 한 번에 내보내는 경로(비밀값 가림 포함)를 따로 정해야 한다.
+- Trigger: 폰에서 메모를 모아 보고 싶다는 요청.
+- Fix direction: `phoneMemoView` 로 가린 목록을 주는 경로 하나 + 목록 ⋯ 의 화면. 닫은 메모는 읽기만.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 폰 메모의 `/` 명령 목록이 없다(fb-1204 577a424b 의 폰 짝)

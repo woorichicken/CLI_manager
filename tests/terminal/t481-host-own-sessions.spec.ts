@@ -114,7 +114,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
         })
         apps.push(mac)
-        // two windows of different sizes: the MacBook's view never resizes the Mini's pty
+        // two windows of different sizes: the Mini's pty takes the MacBook's when it is looked at there (decision 0024)
         await resizeMainWindow(mac.app, 1500, 900)
         let macCall = await controlApi(macApi)
         const macTail = async (sid: string): Promise<string> => (await macCall('GET', `/v1/sessions/${sid}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
@@ -226,12 +226,14 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         await expect.poll(() => miniTail(id), { timeout: 10_000 }).toContain('FROM-MAC-42')
         expect((await miniCall('POST', `/v1/sessions/${id}/input`, { text: 'echo FROM-MINI-$((6*7))', submit: true })).status).toBe(200)
         await expect.poll(() => macTail(id), { timeout: 10_000 }).toContain('FROM-MINI-42')
-        // the MacBook shows it in its (wider) window: the pty keeps the Mini's size (its resize is refused)
+        // the MacBook shows it in its (wider) window: the Mini's app gave the pty that size
         expect((await macCall('POST', `/v1/sessions/${id}/focus`)).status).toBe(200)
         await sleep(1_500)
         expect((await macCall('POST', `/v1/sessions/${id}/input`, { text: 'echo SIZE-B=$(stty size | tr " " x)', submit: true })).status).toBe(200)
         await expect.poll(() => miniTail(id), { timeout: 10_000 }).toMatch(/SIZE-B=\d+x\d+/)
-        expect(/SIZE-B=(\d+x\d+)/.exec(await miniTail(id))![1]).toBe(miniSize)
+        const seen = await mac.page.evaluate((s) => { const t = (window as any).__termDebug.state(s); return `${t.rows}x${t.cols}` }, id)
+        expect(seen).not.toBe(miniSize)
+        expect(/SIZE-B=(\d+x\d+)/.exec(await miniTail(id))![1]).toBe(seen)
 
         // ④ the Mini opens another; the Mini ends it: the MacBook lets go of it too
         const second = await miniCall('POST', '/v1/sessions', { workspaceId: 'ws-mini', name: '감량 L2' })
