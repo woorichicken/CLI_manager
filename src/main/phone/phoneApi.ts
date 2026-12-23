@@ -25,7 +25,7 @@ import {
     PHONE_MEMO_MAX_PAGES,
     type PhoneBotAnswerResponse,
     type PhoneBotOpenResponse,
-    type PhoneBotQuestion,
+    type PhoneBotQuestion, PhoneBotTodo,
     type PhoneBotQuestionsResponse,
     type PhoneEndResponse,
     type PhoneMemoWriteResult,
@@ -144,6 +144,8 @@ export interface PhoneApiDeps {
      * masks them. Null for no such bot. Absent: no bot routes (decision 0009 amendment 2026-12-18).
      */
     botQuestions?(name: string): PhoneBotQuestion[] | null
+    /** What the same bot has to do (its Mac list's «Up next»), unmasked as well. Null for no such bot. */
+    botUpNext?(name: string): PhoneBotTodo[] | null
     /**
      * The bot's own session, opened in its home when it has none — the Mac row's press (BotService.open, nothing
      * typed). Never another session. Absent: no open route.
@@ -464,7 +466,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, 404, { error: 'unknown_bot' })
             return
         }
-        const reply: PhoneBotQuestionsResponse = { questions: questions.map((question) => maskQuestion(question, deps)) }
+        const reply: PhoneBotQuestionsResponse = { questions: questions.map((question) => maskQuestion(question, deps)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, deps)) }
         send(res, 200, reply)
         return
     }
@@ -751,6 +753,15 @@ function maskQuestion(question: PhoneBotQuestion, deps: PhoneApiDeps): PhoneBotQ
         checklistTitle: deps.maskLine(question.checklistTitle),
         question: masked.join('\n'),
         replies: question.replies.map(deps.maskLine)
+    }
+}
+
+function maskTodo(item: PhoneBotTodo, deps: PhoneApiDeps): PhoneBotTodo {
+    return {
+        ...item,
+        text: deps.maskLine(item.text),
+        checklistTitle: deps.maskLine(item.checklistTitle),
+        wait: item.wait === null ? null : deps.maskLine(item.wait)
     }
 }
 

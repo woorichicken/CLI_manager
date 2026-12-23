@@ -1,5 +1,5 @@
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, FileText, Loader2, Plus, Puzzle, Square, SquareTerminal, X } from 'lucide-react'
+import { AlertTriangle, ArrowUp, Bot, FileText, Loader2, Plus, Puzzle, Square, SquareTerminal, X } from 'lucide-react'
 import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, ChatTransport, SessionMention } from '../../../../shared/conversation'
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
@@ -894,8 +894,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                 >
                                     {isSessionMention(choice) ? (
                                         <>
-                                            <SquareTerminal size={12} aria-hidden="true" />
+                                            {choice.bot ? <Bot size={13} className="chat-complete-bot-icon" aria-hidden="true" /> : <SquareTerminal size={12} aria-hidden="true" />}
                                             <span className="chat-complete-name chat-complete-session">{choice.name}</span>
+                                            {choice.bot && <span className="chat-complete-bot" data-testid="chat-complete-bot">Bot</span>}
                                             <span className="chat-complete-description">{choice.workspace}</span>
                                             {choice.relation && (
                                                 <span className="chat-complete-source" data-relation={choice.relation}>

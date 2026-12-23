@@ -73,8 +73,8 @@ test.describe('T208 unit', () => {
         expect(shortcuts('memo').length).toBeGreaterThanOrEqual(6)
         // the tab shortcuts have a group of their own, with the tab row's ⌘⇧. ⌘⇧, moved into it
         expect(shortcuts('tabs')).toEqual(expect.arrayContaining(['Next Tab', 'Previous Tab', 'Keep Tab Open / Unpin', 'Close Tab', 'Close Other Tabs', 'Close Tabs to the Right', 'Close All Tabs']))
-        // a shortcut is not a Keyboard setting any more: «memo» and «finder» leave no settings tab at all
-        expect(searchSettings('memo', order)).toEqual([])
+        // a shortcut is not a Keyboard setting any more: «finder» leaves no settings tab at all, «memo» only its paper
+        expect(searchSettings('memo', order)!.flatMap((group) => group.matches.map((entry) => entry.title))).toEqual(['Memo paper'])
         expect(searchSettings('finder', order)).toEqual([])
         expect(searchSettings('shortcuts', order)!.map((group) => group.category)).toEqual(['keyboard'])
         expect(searchSettings('shortcuts', order)![0].matches.map((entry) => entry.title)).toEqual(['Keyboard Shortcuts'])
@@ -182,7 +182,7 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
 
     // many shortcuts match «memo»: «+N more» lists them all; each shows the key it has now — the remapped one too
     await search.fill('memo')
-    expect(await listed()).toEqual([])
+    expect(await listed()).toEqual(['general'])
     const more = modal.locator('[data-testid="settings-search-more"][data-category="shortcuts"]')
     await expect(more).toBeVisible()
     await shot(page, modal, 'shortcut-more')

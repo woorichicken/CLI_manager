@@ -5,7 +5,7 @@ import os from 'os'
 import path from 'path'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
-import type { PhoneBotQuestion } from '../../src/shared/phone'
+import type { PhoneBotQuestion, PhoneBotTodo } from '../../src/shared/phone'
 
 /**
  * T740 — phone bots (decision 0009 amendment 2026-12-18, the person: 「모바일에서 bot 사용이 어려운데 관련 개선」 ·
@@ -27,6 +27,7 @@ const QUESTION: PhoneBotQuestion = {
     askedAt: 1,
     askId: 'a1'
 }
+const TODO: PhoneBotTodo = { checklistId: 'c1', checklistTitle: 'Release SECRET-title', itemId: 'i2', n: 3, text: 'Post with SECRET-post', state: 'waiting', wait: 'SECRET-wait' }
 
 test.describe('T740 phone server: bot routes', () => {
     let server: PhoneServer
@@ -71,6 +72,7 @@ test.describe('T740 phone server: bot routes', () => {
             ...(withRoutes
                 ? {
                       botQuestions: (name: string) => (name === 'scout' ? [QUESTION] : name === 'quiet' ? [] : null),
+                      botUpNext: (name: string) => (name === 'scout' ? [TODO] : name === 'quiet' ? [] : null),
                       openBot: async (name: string) => {
                           if (name !== 'scout') return { refused: { status: 404, code: 'bot_not_found', message: `No bot named ${name}.` } }
                           opens.push(name)
@@ -109,8 +111,9 @@ test.describe('T740 phone server: bot routes', () => {
             const device = pairAs(role, `Reader ${role}`)
             const res = await get(base, route, device.cookie)
             expect(res.status, role).toBe(200)
-            const body = (await res.json()) as { questions: PhoneBotQuestion[] }
+            const body = (await res.json()) as { questions: PhoneBotQuestion[]; upNext: PhoneBotTodo[] }
             expect(body.questions).toEqual([{ ...QUESTION, question: 'Which colour?\nkey: [REDACTED]', replies: ['Blue', '[REDACTED]'] }])
+            expect(body.upNext).toEqual([{ ...TODO, checklistTitle: 'Release [REDACTED]', text: 'Post with [REDACTED]', wait: '[REDACTED]' }])
         }
         const reader = pairAs('watch', 'Reader 2')
         // another site's page cannot read a bot's questions, as with the other phone reads
@@ -118,7 +121,7 @@ test.describe('T740 phone server: bot routes', () => {
         expect((await get(base, route, reader.cookie, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
         expect((await get(base, route, reader.cookie, { 'sec-fetch-site': 'same-origin' })).status).toBe(200)
         const quiet = await get(base, '/api/phone/bots/quiet/questions', reader.cookie)
-        expect(await quiet.json()).toEqual({ questions: [] })
+        expect(await quiet.json()).toEqual({ questions: [], upNext: [] })
         const none = await get(base, '/api/phone/bots/nobody/questions', reader.cookie)
         expect(none.status).toBe(404)
         expect(await errorOf(none)).toBe('unknown_bot')

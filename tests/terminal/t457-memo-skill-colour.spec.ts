@@ -102,7 +102,7 @@ test('T457 a9d272f2: the memo\'s reading view paints the session\'s skills blue'
     await shot(page, 'claude')
     const painted = read.locator('[data-memo-command]')
     await expect.poll(() => painted.allTextContents(), { timeout: 10_000 }).toEqual(['/clear', '/eli5', '/video-maker', '/demo-video'])
-    for (const colour of await painted.evaluateAll((els) => els.map((el) => getComputedStyle(el).color))) expect(colour).toBe('rgb(147, 197, 253)')
+    for (const colour of await painted.evaluateAll((els) => els.map((el) => getComputedStyle(el).color))) expect(colour).toBe('rgb(29, 78, 216)')
     await expect(read.locator('a[data-memo-link]')).toHaveCount(1)
     await expect(read).toContainText('/nope')
     await expect(read).toHaveText(MEMO.replace('https://example.com/a', 'example.com/a'))

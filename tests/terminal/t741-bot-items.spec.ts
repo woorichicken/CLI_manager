@@ -9,7 +9,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * 체크리스트 일감으로 … 맥북 한 곳에서 모든 봇의 할 일을 보고 답할 수 있어야 한다」). A bot of this Mac with a question,
  * work up next and done items: the amber count on its row opens the list beside the row — Needs you with the quick
  * replies, Up next (working · waiting · planned), Recently done (three, «and N more»). A quick reply answers the item
- * (working again, the bot woken), the count turns grey. Esc closes and gives the keys back to the count. A bot with
+ * (working again, the bot woken), only the to-do count is left. Esc closes and gives the keys back to the count. A bot with
  * only done items is reached from its menu's Items…. At 390 wide the list stays in the window.
  * `T741_SHOTS=<dir>` keeps screenshots, `T741_LABEL` names them; `T741_BEFORE=1` only takes the before screens (an old
  * build through CLIMANAGER_TEST_APP_ROOT).
@@ -113,6 +113,7 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
         const row = (name: string) => section.locator(`[data-sidebar-bot="${name}"]`)
         const badge = row('scout').locator('[data-sidebar-bot-needs]')
         await expect(badge).toHaveText('1', { timeout: 15_000 })
+        if (!process.env.T741_BEFORE) await expect(row('scout').locator('[data-sidebar-bot-todo]')).toHaveText('3')
         await shot(page, 'rows-1280')
         if (process.env.T741_BEFORE) {
             await badge.click()
@@ -157,7 +158,7 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
         await expect(list).not.toContainText('Unrelated')
         await shot(page, 'list-1280')
 
-        // ② a quick reply answers it: working again, answered from the app, the bot woken; the count turns grey
+        // ② a quick reply answers it: working again, answered from the app, the bot woken; only the to-do count is left
         await list.locator('[data-testid="checklist-item-reply"]', { hasText: 'Blue' }).click()
         await expect(list.locator('[data-bot-items-section="needs-you"]')).toHaveCount(0, { timeout: 10_000 })
         const item = async (): Promise<any> => (await api('GET', '/v1/checklist-items?assignee=bot:scout')).json.items.find((i: any) => i.n === 1)
@@ -166,7 +167,7 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
         await expect.poll(async () => (await item()).answer?.wake?.status ?? 'none', { timeout: 30_000 }).toMatch(/^(typed|opened|resumed)$/)
         await expect(row('scout')).toHaveAttribute('data-state', 'awake', { timeout: 15_000 })
         await expect(row('scout').locator('[data-sidebar-bot-needs]')).toHaveCount(0)
-        await expect(row('scout').locator('[data-sidebar-bot-open-items="4"]')).toHaveText('4')
+        await expect(row('scout').locator('[data-sidebar-bot-todo="4"]')).toHaveText('4')
         expect((await texts('up-next')).map((t) => t.split('\n')[0])).toEqual(['Working', 'Working', 'Waiting', 'Planned'])
         await shot(page, 'answered-1280')
 
@@ -174,11 +175,11 @@ test.describe('T741 a bot\'s items list in the sidebar', () => {
         await page.keyboard.press('Escape')
         await expect(list).toHaveCount(0)
         await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-sidebar-bot-items-button') ?? false)).toBe(true)
-        await row('scout').locator('[data-sidebar-bot-open-items]').click()
+        await row('scout').locator('[data-sidebar-bot-todo]').click()
         await expect(list).toBeVisible()
-        await row('scout').locator('[data-sidebar-bot-open-items]').click()
+        await row('scout').locator('[data-sidebar-bot-todo]').click()
         await expect(list).toHaveCount(0)
-        await row('scout').locator('[data-sidebar-bot-open-items]').click()
+        await row('scout').locator('[data-sidebar-bot-todo]').click()
         await expect(list).toBeVisible()
         await page.mouse.click(900, 400)
         await expect(list).toHaveCount(0)
