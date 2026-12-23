@@ -324,7 +324,7 @@ test.describe('T613 sidebar Bots section', () => {
         await page.getByTestId('sidebar-search-input').fill('')
         await page.keyboard.press('Escape')
         await page.getByTestId('sidebar-view-menu').click()
-        await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab]')).toHaveCount(3)
+        await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab]')).toHaveCount(4)
         await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="bots"]')).toHaveCount(1)
         await page.keyboard.press('Escape')
 

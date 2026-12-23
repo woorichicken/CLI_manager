@@ -1,3 +1,4 @@
+import type { HostMemo } from './hostMemo'
 import type { ChatPreferences } from './conversation'
 import type { SessionWorkRole } from './sessionLabels'
 import type { RemoteTarget } from './remoteSession'
@@ -38,6 +39,8 @@ export interface TerminalSession {
     notificationStatus?: NotificationStatus
     initialCommand?: string
     cliSessionId?: string
+    /** When the person linked that conversation themselves; unset when the app found it. */
+    cliSessionPinnedAt?: number
     cliToolName?: string
     /**
      * The command that started this CLI session, as written (`cldy`, not
@@ -105,6 +108,8 @@ export interface TerminalSession {
     hostAiControl?: AiControlInfo
     /** `hidden` on the Mac this session belongs to, as it last said: its Autocron runs it in the background there. */
     hostHidden?: true
+    /** For a session that runs on another Mac: how the memo here stands to that Mac's (decision 0029). */
+    hostMemo?: HostMemo
     /**
      * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
@@ -333,6 +338,8 @@ export interface UserSettings {
      * dragging it, renaming it or right-click › Keep Open keeps it. Off: every session shown keeps a tab.
      */
     previewSessionTabs?: boolean
+    /** Ending a session waits 15 seconds with an Undo at the bottom of the window (default: false, decision 0036). */
+    undoSessionEnd?: boolean
     /**
      * Status dots on sidebar session rows, read from each screen in main
      * (default: false). Off stops the reader entirely — no timer, no IPC.

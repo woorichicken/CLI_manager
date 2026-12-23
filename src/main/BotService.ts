@@ -27,7 +27,7 @@ export interface BotSessionInfo {
 
 /** What a wake's typing goes by: the input box must be empty, and (stillWanted) the request still current. */
 export interface BotTypeGuard {
-    requireForeground?: boolean
+    requireForeground?: boolean | 'not-shell'
     stillWanted?: () => boolean
     refuseNewQuestion?: true
 }
@@ -80,6 +80,8 @@ export interface BotServiceDeps {
     exited(sessionId: string): boolean
     /** Closes a session the way the Control API does (its conversation reaches the home first — noteSession). */
     close(sessionId: string): void
+    /** Ends for good a session of `bot` that still waits for Undo (decision 0036): one bot, one session. */
+    endWaiting?(bot: string): void
     /** The folders of the registered top-level workspaces at `home` — the same folder through a link too (samePlace). */
     homeWorkspacePaths?(home: string): string[]
     /**
@@ -457,12 +459,13 @@ export class BotService {
             if (guard.stillWanted && !guard.stillWanted()) {
                 throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before its turn came.')
             }
-            return this.wakeNow(bot, prompt.trim(), why, origin, why === 'webhook' ? { ...guard, requireForeground: true } : guard, WAKE_RECHECKS)
+            return this.wakeNow(bot, prompt.trim(), why, origin, { ...guard, requireForeground: why === 'webhook' || 'not-shell' }, WAKE_RECHECKS)
         })
     }
 
     private async wakeNow(bot: string, prompt: string, why: BotWakeWhy, origin: { client: string; caller?: string }, guard: BotTypeGuard, rechecks: number): Promise<BotWakeResult> {
         console.log(`[bots] wake ${bot} (${why}, ${origin.client})`)
+        this.deps.endWaiting?.(bot)
         this.releaseStrayOf(bot)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
@@ -510,6 +513,7 @@ export class BotService {
 
     private async openNow(bot: string, origin: { client: string; caller?: string }, rechecks: number): Promise<BotOpenResult> {
         console.log(`[bots] open ${bot} (${origin.client})`)
+        this.deps.endWaiting?.(bot)
         this.releaseStrayOf(bot)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
