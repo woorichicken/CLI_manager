@@ -57,6 +57,11 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Do**: update from the previous release with a signed-in Browser tab and other app cookies in place, and check they still read after the update (an unencrypted cookie stays readable; only going back to an older build loses them).
   - **Not before**: an unpackaged or unsigned build has no fuse, so none of these show anything there.
 
+- **`clim checklist` for a list on another Mac** (decision 0034 slice 4 — the `climanager-session` skill)
+  - **Waits for**: the release that carries slice 4, on every Mac the skill is used from.
+  - **Do**: nothing in `clim.mjs` — the app passes the call on by itself. In the skill, drop «on june without `--on macmini-june`» for lists on other Macs, and say what `409 ambiguous_checklist` names.
+  - **Do**: on the real Macs, check one item of the «CLI Manager 개선 제보» list from a Mac that does not have it, and uncheck it.
+
 - **`clim notices` on several Macs** (decision 0034 slice 2 — the `climanager-session` skill, `scripts/clim.mjs`)
   - **Waits for**: the release that carries slice 2, on every Mac the skill is used from.
   - **Do**: `clim notices add` — say that a notice now goes to every connected Mac, and add `--on this` / `--on <Mac>` (`macs` in `POST /v1/notices`); `clim notices` — show `from` and each Mac's state (`macs[]`).

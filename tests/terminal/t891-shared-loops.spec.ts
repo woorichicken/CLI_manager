@@ -34,6 +34,7 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
         const loops = async (): Promise<any[]> => (await miniCall('GET', '/v1/loops')).json.projects
         const said = (words: string): number => fs.readdirSync(path.join(miniHome, '.claude/projects/-h')).reduce((n, file) =>
             n + fs.readFileSync(path.join(miniHome, '.claude/projects/-h', file), 'utf8').split('\n').filter((line) => line.includes('"user"') && line.includes(words)).length, 0)
+        await expect.poll(() => agents().length, { message: 'the Mini lead is up', timeout: 30_000 }).toBe(1)
         const before = agents()
 
         await page.locator('[data-loop-button]').first().click()
@@ -57,6 +58,8 @@ test('T891 a loop on the Mini, made and looked after from the MacBook', async ()
         await expect.poll(() => said('look at the queue'), { timeout: 60_000 }).toBe(1)
         expect(agents().length, 'one agent').toBe(before.length + 1)
         await expect(row).toContainText(/#[1-9]/, { timeout: 30_000 })
+        // its terminal can be looked at from here, under the loop's name
+        await expect.poll(async () => (await macCall('GET', '/v1/sessions?scope=all')).json.map((session: { name: string }) => session.name), { timeout: 30_000 }).toContain('Loop · Mini work')
         await shot(page, '1-made')
         // no page opened there for it, and nothing of it is a loop here
         expect(await mini.page.locator('[data-loop-page]').count()).toBe(0)
