@@ -17,6 +17,7 @@ export interface GroupSimMac {
     before35: boolean
     /** Other names of the same Mac here, by host id. */
     names: Array<{ hostId: string; name: string }>
+    machine: string
     notices?: NoticeStore
 }
 
@@ -41,9 +42,15 @@ export class GroupNet {
         }
         const exchange = this.net.exchange.bind(this.net)
         this.net.exchange = async (from, host, request) => {
-            const answer = await exchange(from, host, request)
             const to = this.macs.get(host.target)
-            if (!to?.before35 && !this.macs.get(from.name)?.before35) return answer
+            const old = to?.before35 || this.macs.get(from.name)?.before35
+            if (old && request.body) {
+                const asked = JSON.parse(request.body.toString('utf8')) as { shared?: { away?: unknown } }
+                if (asked.shared) delete asked.shared.away
+                request = { ...request, body: Buffer.from(JSON.stringify(asked)) }
+            }
+            const answer = await exchange(from, host, request)
+            if (!old) return answer
             const body = JSON.parse(answer.body.toString('utf8')) as { group?: unknown; shared?: { away?: unknown } }
             // such an app neither says nor reads these
             delete body.group
@@ -59,7 +66,7 @@ export class GroupNet {
     add(name: string, options: { items?: SharedItem[]; before35?: boolean } = {}): GroupSimMac {
         const sim = this.net.add(name, { items: options.items ?? sharedItems(name, { crons: 1, items: 0 }) })
         const config = new Map<string, unknown>()
-        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, names: [] }
+        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, names: [], machine: `machine-${name}` }
         this.macs.set(name, mac)
         this.startGroup(name)
         return mac
@@ -87,11 +94,12 @@ export class GroupNet {
             store: { get: (key) => structuredClone(mac.config.get(key)), set: (key, value) => void mac.config.set(key, structuredClone(value)) },
             me: () => this.catalog(name).me,
             reached: () => this.catalog(name).reached(),
+            machine: () => mac.machine,
             macs: () => this.catalog(name).listedMacs().map((entry) => {
                 const own = mac.names.filter((known) => known.hostId.startsWith(`h-${entry.host.target}`))
                 return {
                     id: entry.id, name: own[0]?.name ?? entry.name, host: entry.host, hostIds: own.map((known) => known.hostId), otherNames: own.slice(1).map((known) => known.name),
-                    reachable: entry.reachable, asOf: entry.asOf, mark: entry.groupMark, was: entry.was
+                    reachable: entry.reachable, appClosed: entry.apiOff, asOf: entry.asOf, mark: entry.groupMark, was: entry.was
                 }
             }),
             ask: async (host): Promise<unknown> => {

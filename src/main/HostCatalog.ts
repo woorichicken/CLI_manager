@@ -354,18 +354,23 @@ export class HostCatalog {
         return macId === this.store.me.id || (this.ownGroupHas(macId) && !this.isAway(macId))
     }
 
-    /** A Mac asked directly speaks for itself; for another one, any Mac's word counts. */
+    /**
+     * A Mac speaks for itself. What another says of it counts only for a Mac this one has no entry for, and only while
+     * this one is in no group: who its own members are is not for others to say.
+     */
     private isAway(macId: string): boolean {
         if (this.away.get(macId)?.has(macId)) return true
-        return ![...this.entries.values()].some((entry) => entry.macId === macId) && [...this.away.values()].some((ids) => ids.has(macId))
+        if (this.deps.group?.members().length || [...this.entries.values()].some((entry) => entry.macId === macId)) return false
+        return [...this.away.values()].some((ids) => ids.has(macId))
     }
 
     private nothingShared(): SharedPart {
         return { kinds: [], holds: {}, owners: {}, items: [], away: [this.store.me.id, ...(this.deps.group?.members() ?? [])] }
     }
 
+    /** Passed on: what a Mac said of itself and its group. What was itself passed on is not, or it would go round for good. */
     private awayHere(): string[] {
-        return this.away.size ? this.store.macIds().filter((id) => id !== this.store.me.id && this.isAway(id)) : []
+        return [...new Set([...this.away].flatMap(([from, ids]) => (ids.has(from) ? [...ids] : [])))].filter((id) => id !== this.store.me.id).slice(0, AWAY_MAX)
     }
 
     private ownGroupHas(macId: string): boolean {
@@ -382,7 +387,7 @@ export class HostCatalog {
     private noteAway(from: string, ids: string[]): void {
         const before = this.away.get(from)
         if (ids.length === (before?.size ?? 0) && ids.every((id) => before?.has(id))) return
-        if (ids.length) this.away.set(from, new Set(ids))
+        if (ids.length && (before || this.away.size < AWAY_MAX)) this.away.set(from, new Set(ids))
         else this.away.delete(from)
         this.dropUnknownOwners()
         this.deps.onOutside?.()
@@ -446,6 +451,7 @@ export class HostCatalog {
             const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
             const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
             const key = id ?? `host:${host.target}`
+            const apiAnswers = entry?.catalog === 'ok'
             const kept = macs.get(key)
             const current = answered ? entry.kinds.length > 0 : null
             const apiOff = entry?.catalog === 'down' && entry.daemon === 'ok'
@@ -455,6 +461,7 @@ export class HostCatalog {
                 if (!kept.reachable && reachable) Object.assign(kept, { host, reachable, current, apiOff: false, groupMark: entry.groupMark })
                 kept.current ??= current
                 kept.was ??= entry?.was ?? null
+                kept.apiOff &&= !apiAnswers
                 continue
             }
             macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff,

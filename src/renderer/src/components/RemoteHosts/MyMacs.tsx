@@ -52,7 +52,7 @@ function MacRow({ mac, hosts }: { mac: GroupMacView; hosts: RemoteHost[] }) {
     return (
         <li className="rounded border border-white/10 bg-black/20 p-3" data-group-mac={mac.id} data-tone={chip.tone}>
             <div className="flex items-start gap-3">
-                <Monitor size={15} className={`mt-0.5 shrink-0 ${mac.off ? 'text-gray-600' : 'text-teal-300'}`} />
+                <Monitor size={15} className={`mt-0.5 shrink-0 ${mac.off || mac.appClosed ? 'text-gray-600' : 'text-teal-300'}`} />
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 min-w-0">
                         <span className="text-sm text-white truncate" data-group-mac-name>{mac.name}</span>
@@ -108,14 +108,16 @@ function candidateLines(macs: GroupCandidate[], me: string): string[] {
 }
 
 /** Nothing is changed before the button is pressed: who is asked, what will be shared, and what is not touched. */
-function Offer({ view, macs }: { view: MacGroupView; macs: GroupCandidate[] }) {
+function Offer({ view, macs, onNotNow }: { view: MacGroupView; macs: GroupCandidate[]; onNotNow: () => void }) {
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const elsewhere = macs.filter((mac) => mac.otherGroup)
-    const free = macs.filter((mac) => !mac.otherGroup)
+    const all = macs.filter((mac) => !mac.otherGroup)
+    const [left, setLeft] = useState<string[]>([])
+    const free = all.filter((mac) => !left.includes(mac.id))
     const making = view.macs === null
     const everyone = making ? [view.me.name, ...free.map((mac) => mac.name)] : free.map((mac) => mac.name)
-    const mutual = free.every((mac) => mac.reachesBack && !mac.update)
+    const mutual = free.every((mac) => mac.reachesBack && !mac.update && free.every((other) => other.id === mac.id || mac.reaches?.includes(other.id)))
     const confirm = async (): Promise<void> => {
         setBusy(true)
         setError(null)
@@ -130,7 +132,7 @@ function Offer({ view, macs }: { view: MacGroupView; macs: GroupCandidate[] }) {
     }
     return (
         <div className="rounded border border-blue-500/30 bg-blue-500/10 p-3 space-y-2" data-testid="mac-group-offer">
-            {free.length > 0 && (
+            {all.length > 0 && (
                 <>
                     <p className="text-sm font-medium text-white">{making ? 'Make these Macs a group?' : `Add ${macNames(everyone)} to your Macs?`}</p>
                     <p className="text-xs text-gray-200">
@@ -138,6 +140,16 @@ function Offer({ view, macs }: { view: MacGroupView; macs: GroupCandidate[] }) {
                             ? `${macNames(everyone)} ${mutual ? 'already reach each other' : 'run CLI Manager'}. As a group they share notices, jobs, checklists, loops and the inbox — and only with each other.`
                             : `${macNames(everyone)} ${everyone.length > 1 ? 'are' : 'is'} registered here and not in your group. Added, ${everyone.length > 1 ? 'they share' : 'it shares'} notices, jobs, checklists, loops and the inbox with the others.`}
                     </p>
+                    {all.length > 1 && (
+                        <div className="flex flex-wrap gap-x-4 gap-y-1" role="group" aria-label="Which Macs">
+                            {all.map((mac) => (
+                                <label key={mac.id} className="flex items-center gap-1.5 text-xs text-gray-200">
+                                    <input type="checkbox" checked={!left.includes(mac.id)} data-testid="mac-group-pick" data-mac={mac.id} onChange={(event) => setLeft((ids) => (event.target.checked ? ids.filter((id) => id !== mac.id) : [...ids, mac.id]))} />
+                                    {mac.name}
+                                </label>
+                            ))}
+                        </div>
+                    )}
                     <p className="text-xs text-gray-400" data-mac-group-lines>{[...candidateLines(free, view.me.name), 'No key or ssh file is changed.'].join(' ')}</p>
                 </>
             )}
@@ -147,12 +159,12 @@ function Offer({ view, macs }: { view: MacGroupView; macs: GroupCandidate[] }) {
                 </p>
             ))}
             {error && <p className="text-xs text-red-400" role="alert" data-mac-group-error>{error}</p>}
-            {free.length > 0 && (
+            {all.length > 0 && (
                 <div className="flex items-center gap-2 pt-1">
-                    <button type="button" disabled={busy} onClick={() => void confirm()} className="px-2.5 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60" data-testid="mac-group-confirm">
+                    <button type="button" disabled={busy || !free.length} onClick={() => void confirm()} className="px-2.5 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60" data-testid="mac-group-confirm">
                         {making ? `Make a group of ${everyone.length} Macs` : 'Add to my Macs'}
                     </button>
-                    <button type="button" disabled={busy} onClick={() => void window.api.macGroupNotNow()} className="px-2 py-1 rounded text-[11px] bg-white/10 hover:bg-white/15 text-gray-200" data-testid="mac-group-not-now">
+                    <button type="button" disabled={busy} onClick={onNotNow} className="px-2 py-1 rounded text-[11px] bg-white/10 hover:bg-white/15 text-gray-200" data-testid="mac-group-not-now">
                         Not now
                     </button>
                 </div>
@@ -164,7 +176,6 @@ function Offer({ view, macs }: { view: MacGroupView; macs: GroupCandidate[] }) {
 /** Settings › Remote hosts › My Macs (decision 0035): the person's Macs that are one group. */
 export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[] }) {
     const [asked, setAsked] = useState(false)
-    useEffect(() => { if (view.dismissed) setAsked(false) }, [view.dismissed])
     const offered = view.candidates.length > 0 && (!view.dismissed || asked)
     return (
         <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="my-macs" data-group={view.macs ? 'true' : 'false'}>
@@ -173,6 +184,7 @@ export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[
                 Your Macs that run CLI Manager. Each is registered on the others, and notices, Autocron jobs, checklists, loops and the inbox are shared
                 between them.
             </p>
+            {view.apiOff && <p className="text-xs text-amber-300" data-testid="my-macs-api-off">This Mac&apos;s Control API is off (Settings › Agents), so your other Macs are not reached and nothing is shared.</p>}
             {view.macs && (
                 <ul className="space-y-2" data-testid="my-macs-list">
                     <li className="rounded border border-white/10 bg-black/20 p-3 flex items-center gap-3" data-group-mac={view.me.id}>
@@ -183,7 +195,7 @@ export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[
                     {view.macs.map((mac) => <MacRow key={mac.id} mac={mac} hosts={hosts} />)}
                 </ul>
             )}
-            {offered && <Offer view={view} macs={view.candidates} />}
+            {offered && <Offer view={view} macs={view.candidates} onNotNow={() => { setAsked(false); void window.api.macGroupNotNow() }} />}
             {!offered && view.candidates.length > 0 && (
                 <button type="button" onClick={() => setAsked(true)} className={button} data-testid="mac-group-ask">
                     {view.macs ? `Add ${macNames(view.candidates.map((mac) => mac.name))}…` : 'Make a group…'}

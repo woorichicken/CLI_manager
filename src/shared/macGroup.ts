@@ -22,6 +22,8 @@ export interface GroupRow {
     at: number
     /** The Mac the person confirmed this change on: that one tells the others. */
     by: string
+    /** The same Mac under the id it has now (removed rows only). */
+    now?: string
 }
 
 export interface GroupData {
@@ -56,7 +58,7 @@ function readRow(value: unknown): GroupRow | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     if (typeof raw.id !== 'string' || !GROUP_MAC_ID.test(raw.id) || typeof raw.by !== 'string' || !GROUP_MAC_ID.test(raw.by)) return null
     if (!isCount(raw.version, GROUP_VERSION_MAX) || raw.version < 1 || !isCount(raw.at, Number.MAX_SAFE_INTEGER)) return null
-    return { id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by }
+    return { id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by, ...(raw.removed === true && typeof raw.now === 'string' && GROUP_MAC_ID.test(raw.now) ? { now: raw.now } : {}) }
 }
 
 /** A group as another Mac or the disk gives it, or null when any part of it is not one: half a group is not taken. */
@@ -130,13 +132,15 @@ export interface GroupMacView {
     name: string
     /** Its Remote hosts entries here; none: known, and not registered on this Mac. */
     hostIds: string[]
-    /** Set while it does not answer: when it last did (null: not since this app knows it). */
+    /** Registered here, and not answering: when it last did (null: not since this app knows it). */
     off: { asOf: number | null } | null
+    /** That Mac answers, its CLI Manager does not: closed, or its Control API is off. */
+    appClosed: boolean
     /** Its app is from before decision 0035: it takes part once it is updated. */
     update: boolean
     /** Members it is registered with in both directions, by name. */
     bothWith: string[]
-    /** Members it is not (yet), and whether that one is the Mac that is off. */
+    /** Members it is not (yet), and whether that one is the Mac that is off. One whose app is too old to say is in neither. */
     without: Array<{ name: string; off: boolean }>
     /** Members it has not heard of yet. */
     notTold: string[]
@@ -155,6 +159,8 @@ export interface GroupCandidate {
     update: boolean
     /** It has an entry for this Mac too; null: not known. */
     reachesBack: boolean | null
+    /** The other candidates it has an entry for, by id; null: not known. */
+    reaches: string[] | null
     otherGroup: string[] | null
 }
 
@@ -165,6 +171,8 @@ export interface MacGroupView {
     candidates: GroupCandidate[]
     /** «Not now» was pressed for just these candidates. */
     dismissed: boolean
+    /** This Mac's Control API is off: no other Mac is reached. */
+    apiOff: boolean
 }
 
 export type GroupChip = { tone: 'ok' | 'wait' | 'off' | 'warn'; text: string }
@@ -181,10 +189,12 @@ export function groupMacWords(mac: GroupMacView, clock: (at: number) => string):
         return { chip: { tone: 'warn', text: 'In another group' }, notes, warnings: [`It is in a group with ${list(mac.otherGroup) || 'other Macs'}. Take it out there first.`] }
     }
     if (mac.update) {
-        return { chip: { tone: 'warn', text: 'Update needed' }, notes, warnings: ['Its CLI Manager is too old for groups. This Mac can open sessions there; the rest follows after the update.'] }
+        return { chip: { tone: 'warn', text: 'Update needed' }, notes, warnings: ['Its CLI Manager is too old for groups. This Mac can open sessions there; the rest follows after the update. Until then it also shares with every Mac it lists, as before.'] }
     }
+    if (!mac.hostIds.length) return { chip: { tone: 'wait', text: 'Not registered here' }, notes, warnings: ['This Mac has no entry for it, so it is not reached from here.'] }
+    if (mac.appClosed) return { chip: { tone: 'off', text: 'CLI Manager closed' }, notes: ['CLI Manager does not answer there: it is closed, or its Control API is off.'], warnings }
     if (mac.off) {
-        if (mac.notTold.length) notes.push(`Has not been told about ${list(mac.notTold)} yet. It is when it is on.`)
+        if (mac.notTold.length) notes.push(`Has not been told about ${list(mac.notTold)} yet. It hears of it when it is on.`)
         return { chip: { tone: 'off', text: mac.off.asOf === null ? 'Off' : `Off · as of ${clock(mac.off.asOf)}` }, notes, warnings }
     }
     if (!mac.without.length && !mac.notTold.length) return { chip: { tone: 'ok', text: 'Registered both ways' }, notes, warnings }
@@ -193,6 +203,6 @@ export function groupMacWords(mac: GroupMacView, clock: (at: number) => string):
     const missing = mac.without.filter((other) => !other.off).map((other) => other.name)
     if (missing.length) warnings.push(`Not registered both ways with ${list(missing)}.`)
     if (waiting.length) warnings.push(`${list(waiting)} ${waiting.length > 1 ? 'are' : 'is'} off.`)
-    if (mac.notTold.length) warnings.push('It has not heard of the group yet.')
+    if (mac.notTold.length) warnings.push(`It has not been told about ${list(mac.notTold)} yet.`)
     return { chip: { tone: 'wait', text: `Registered · ${mac.bothWith.length} of ${total}` }, notes, warnings }
 }

@@ -7,7 +7,8 @@ import { GROUP_MACS_MAX, groupMacWords, mergeRows, newerRow, readGroupData, read
 import { TELL_AGAIN_MS } from '../../src/main/group/MacGroup'
 import { tellCommand, tellOverSsh } from '../../src/main/group/tellOverSsh'
 import { ToldFolder } from '../../src/main/group/toldFolder'
-import { NoticeStore } from '../../src/main/NoticeStore'
+import { NoticeShare } from '../../src/main/NoticeShare'
+import { NoticeStore, type NoticeFromMac, type NoticeOrigin } from '../../src/main/NoticeStore'
 import { sandbox } from './fixtures/fake-ssh-host'
 import { GroupNet } from './fixtures/group-net'
 import { sharedItems } from './fixtures/host-catalog-net'
@@ -92,7 +93,7 @@ test.describe('T1001 one group of the Macs already registered', () => {
         await net.round(3)
         expect(net.members('Office')).toEqual(['Book', 'June', 'Office'])
         const words = (viewer: string, of: string): ReturnType<typeof groupMacWords> => groupMacWords(net.view(viewer).macs!.find((mac) => mac.name === of)!, () => '3:22 PM')
-        expect(words('Book', 'June')).toEqual({ chip: { tone: 'off', text: 'Off · as of 3:22 PM' }, notes: ['Has not been told about Book and Office yet. It is when it is on.'], warnings: [] })
+        expect(words('Book', 'June')).toEqual({ chip: { tone: 'off', text: 'Off · as of 3:22 PM' }, notes: ['Has not been told about Book and Office yet. It hears of it when it is on.'], warnings: [] })
         expect(words('Book', 'Office').chip.text).toBe('Registered both ways')
 
         await net.restart('Book')
@@ -201,29 +202,163 @@ test.describe('T1001 one group of the Macs already registered', () => {
         expect(net.view('Home').candidates.find((mac) => mac.name === 'June')!.otherGroup).toEqual(['Book', 'Office'])
     })
 
-    test('a member whose own id changed stays that member, for all; another Mac that says so does not become one', async () => {
+    test('a member whose own id changed stays that member for all — also one that nobody lists, or that adds a Mac first; a copied disk does not', async () => {
+        for (const name of ['Book', 'Office', 'June', 'Studio']) net.add(name)
+        // nobody lists Book, the laptop the person sits at
+        net.link('Book', 'Office')
+        net.link('Book', 'June')
+        net.link('Book', 'Studio')
+        net.linkAll('Office', 'June')
+        await net.round(2)
+        await net.confirm('Book', 'Office', 'June')
+        await net.round(3)
+        const was = net.id('Book')
+        await net.restart('Book', { lose: true })
+        net.macs.get('Office')!.sim.down = true
+        await net.round(1)
+        expect(net.id('Book')).not.toBe(was)
+        expect(await net.confirm('Book', 'Studio')).toEqual({ ok: true })
+        net.macs.get('Office')!.sim.down = false
+        await net.round(roundsPastTellAgain)
+        for (const name of ['Book', 'Office', 'June', 'Studio']) {
+            expect(net.members(name), name).toEqual(['Book', 'June', 'Office', 'Studio'])
+            expect(net.macs.get(name)!.group.group!.rows.find((row) => row.id === was), name).toMatchObject({ removed: true, now: net.id('Book') })
+        }
+        expect(net.shown('Office')).toEqual(expect.arrayContaining(['Book', 'June', 'Office']))
+
+        // Migration Assistant: the same config.json on another machine
+        const copy = net.macs.get('June')!
+        copy.machine = 'another machine'
+        await net.restart('June', { lose: true })
+        expect(copy.group.group).toBeNull()
+        await net.round(3)
+        expect(net.members('June')).toBeNull()
+        expect(net.members('Book')).toHaveLength(4)
+        expect(net.shown('June')).not.toContain('Book')
+    })
+
+    test('another Mac that claims to have been a member does not become one', async () => {
         await three()
         await net.confirm('Book', 'Office', 'June')
         await net.round(3)
-        const was = net.id('Office')
-        await net.restart('Office', { lose: true })
-        await net.round(4)
-        expect(net.id('Office')).not.toBe(was)
-        for (const name of ['Book', 'Office', 'June']) {
-            expect(net.members(name), name).toEqual(['Book', 'June', 'Office'])
-            expect(net.macs.get(name)!.group.group!.rows.find((row) => row.id === was)!.removed, name).toBe(true)
-            expect(net.shown(name), name).toEqual(['Book', 'June', 'Office'])
-        }
-        // a listed stranger that claims to have been June, which is off: its entry never led to June
         const thief = net.add('Thief')
         net.link('Book', 'Thief')
         const group = net.macs.get('Book')!.group.group!
-        thief.config.set('macGroup', { group, me: net.id('June'), seen: {}, left: {}, notNow: [] })
+        const forged = { ...group.rows.find((row) => row.name === 'June')!, version: 9, removed: true as const, now: net.id('Thief') }
+        thief.config.set('macGroup', { group: { id: group.id, rows: [...group.rows.filter((row) => row.name !== 'June'), forged, { id: net.id('Thief'), name: 'Thief', version: 9, at: 1, by: net.id('Thief') }] }, me: net.id('Thief') })
         await net.restart('Thief')
         net.macs.get('June')!.sim.down = true
         await net.round(4)
         expect(net.members('Book')).toEqual(['Book', 'June', 'Office'])
-        expect(net.shown('Thief')).toEqual(['Thief'])
+        expect(net.members('Office')).toEqual(['Book', 'June', 'Office'])
+        expect(net.shown('Book')).not.toContain('Thief')
+    })
+
+    test('a Mac outside the group cannot talk a member out of it, and an old word does not go round', async () => {
+        for (const name of ['Book', 'June', 'Air']) net.add(name)
+        net.link('Book', 'June')
+        net.linkAll('June', 'Air')
+        await net.round(3)
+        await net.confirm('Book', 'June')
+        await net.round(6)
+        expect(net.shown('June')).toEqual(['Book', 'June'])
+        expect(net.shown('Air')).toEqual(['Air'])
+        net.catalog('June').answer({ mac: { id: 'mac-made-up', name: 'x' }, since: 0, shared: { kinds: [], holds: {}, away: [net.id('Book'), 'mac-made-up'] } })
+        await net.round(1)
+        expect(net.shown('June')).toEqual(['Book', 'June'])
+
+        // two that list each other, left out and taken in later
+        net.add('Studio')
+        net.link('Book', 'Air')
+        net.link('Book', 'Studio')
+        net.linkAll('Air', 'Studio')
+        await net.round(4)
+        expect(net.shown('Studio')).toEqual(['Air', 'Studio'])
+        expect(await net.confirm('Book', 'Air', 'Studio')).toEqual({ ok: true })
+        await net.round(6)
+        for (const name of ['Air', 'Studio']) expect(net.shown(name), name).toEqual(expect.arrayContaining(['Air', 'Book', 'Studio']))
+    })
+
+    test('a member the confirming Mac has no way to hears of the change from a member it asks itself', async () => {
+        for (const name of ['Book', 'Office', 'Studio']) net.add(name)
+        net.link('Book', 'Office')
+        net.link('Office', 'Studio')
+        await net.round(2)
+        await net.confirm('Book', 'Office')
+        await net.round(3)
+        expect(await net.confirm('Office', 'Studio')).toEqual({ ok: true })
+        await net.round(4)
+        for (const name of ['Book', 'Office', 'Studio']) expect(net.members(name), name).toEqual(['Book', 'Office', 'Studio'])
+        const row = net.view('Office').macs!.find((mac) => mac.name === 'Book')!
+        expect(groupMacWords(row, String)).toMatchObject({ chip: { text: 'Not registered here' }, warnings: ['This Mac has no entry for it, so it is not reached from here.'] })
+    })
+
+    test('two Macs each confirm with a third that is off: it takes one, and the other group ends instead of holding its Mac', async () => {
+        await three()
+        net.macs.get('Office')!.sim.down = true
+        await net.round(2)
+        expect(await net.confirm('Book', 'Office')).toEqual({ ok: true })
+        expect(await net.confirm('June', 'Office')).toEqual({ ok: true })
+        net.macs.get('Office')!.sim.down = false
+        await net.round(roundsPastTellAgain)
+        const taken = net.members('Office')!.includes('Book') ? 'Book' : 'June'
+        const other = taken === 'Book' ? 'June' : 'Book'
+        expect(net.members(taken)).toEqual([taken, 'Office'].sort())
+        expect(net.members(other)).toBeNull()
+        expect(await net.confirm('Office', other)).toEqual({ ok: true })
+        await net.round(4)
+        for (const name of ['Book', 'June', 'Office']) expect(net.members(name), name).toEqual(['Book', 'June', 'Office'])
+    })
+
+    test('a notice a Mac was given before it was left out still ends there', async () => {
+        await three()
+        net.add('Studio')
+        net.link('Book', 'Studio')
+        net.link('Studio', 'Book')
+        await net.round(3)
+        const store = (): NoticeStore => {
+            const kept = new Map<string, unknown>()
+            return new NoticeStore({ get: (key: string) => kept.get(key), set: (key: string, value: unknown) => void kept.set(key, value) } as never, () => undefined)
+        }
+        const [mine, theirs] = [store(), store()]
+        net.macs.get('Studio')!.notices = theirs
+        const inside = (id: string): boolean => net.catalog('Studio').inRange(id)
+        const received: Array<{ keep?: string[]; released?: boolean }> = []
+        const share = new NoticeShare({
+            store: mine, me: () => net.catalog('Book').me, now: () => net.net.now,
+            macs: () => net.catalog('Book').listedMacs().filter((mac) => mac.name === 'Studio').map((mac) => ({ ...mac, outside: !net.catalog('Book').inRange(mac.id!) })),
+            call: async (_host, _path, raw) => {
+                const body = raw as { origin: NoticeOrigin; keep?: string[]; notice?: NoticeFromMac }
+                const answer = (status: number, value: unknown): { status: number; body: Buffer } => ({ status, body: Buffer.from(JSON.stringify(value)) })
+                received.push(body.keep ? { keep: body.keep } : { released: body.notice!.releasedAt !== undefined })
+                if (body.keep) return answer(200, { copies: theirs.keepCopies(body.origin, new Set(body.keep)).map((n) => ({ id: n.id, version: n.updatedAt, sessions: [] })) })
+                if (!inside(body.origin.id) && !(body.notice!.releasedAt !== undefined && theirs.hadCopy(body.notice!.id, body.origin))) return answer(409, { error: { code: 'not_in_group', message: 'no' } })
+                theirs.receive(body.notice!, body.origin, new Set(['s-studio']))
+                return answer(200, { sessions: [] })
+            }
+        })
+        const told = mine.create({ text: 'do not push', target: { all: true }, until: null, client: 'app', macs: 'all' }, net.net.now)!
+        const quiet = mine.create({ text: 'something else', target: { all: true }, until: null, client: 'app', macs: 'all' }, net.net.now)!
+        await share.tick()
+        expect(theirs.list().map((n) => n.text).sort()).toEqual(['do not push', 'something else'])
+
+        await net.confirm('Book', 'Office', 'June')
+        await net.round(3)
+        expect(theirs.list()).toEqual([])
+        received.length = 0
+        await share.tick()
+        expect(received).toEqual([{ keep: [] }])
+        mine.release(told.id, { to: ['s-studio'], here: [], text: 'push again' }, net.net.now)
+        await share.tick()
+        const end = theirs.list().find((n) => n.id === told.id)!
+        expect(end).toMatchObject({ releaseText: 'push again', releaseTo: ['s-studio'] })
+        expect(end.sessions['s-studio'].release).toEqual({})
+        // nothing new goes there
+        mine.update(quiet.id, { text: 'edited' }, net.net.now)
+        mine.create({ text: 'for the group', target: { all: true }, until: null, client: 'app', macs: 'all' }, net.net.now)
+        await share.tick()
+        expect(theirs.list().map((n) => n.id)).toEqual([told.id])
+        expect(share.macs().map((mac) => mac.outside)).toEqual([true])
     })
 
     test(`at most ${GROUP_MACS_MAX} Macs, and a group that rests costs no request`, async () => {
@@ -342,13 +477,16 @@ test.describe('T1001 what one Mac writes on another', () => {
     })
 
     test('the words of a row', () => {
-        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, ...over })
+        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, ...over })
         const words = (over: Partial<GroupMacView>): ReturnType<typeof groupMacWords> => groupMacWords(mac(over), () => '3:22 PM')
         expect(words({})).toEqual({ chip: { tone: 'ok', text: 'Registered both ways' }, notes: [], warnings: [] })
         expect(words({ without: [{ name: 'C', off: true }] })).toEqual({ chip: { tone: 'wait', text: 'Registered · 2 of 3' }, notes: ['Registered both ways with A and B.'], warnings: ['C is off.'] })
         expect(words({ bothWith: ['A'], without: [{ name: 'B', off: false }] }).warnings).toEqual(['Not registered both ways with B.'])
         expect(words({ off: { asOf: null } }).chip).toEqual({ tone: 'off', text: 'Off' })
         expect(words({ update: true }).chip.text).toBe('Update needed')
+        expect(words({ appClosed: true }).chip).toEqual({ tone: 'off', text: 'CLI Manager closed' })
+        expect(words({ hostIds: [] }).chip.text).toBe('Not registered here')
+        expect(words({ notTold: ['C'] }).warnings).toEqual(['It has not been told about C yet.'])
         expect(words({ otherGroup: ['X'] }).warnings).toEqual(['It is in a group with X. Take it out there first.'])
     })
 })
