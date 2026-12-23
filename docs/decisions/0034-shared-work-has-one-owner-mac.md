@@ -90,7 +90,7 @@ checklist a lead made on one Mac is not in another's header.
 | 1 | Kinds in the exchange, the one way to ask an owner, `rev` | An older app sees sessions only; an edit is sent once whatever happens to its answer; measured load below |
 | 2 | Notices | A session visible on both Macs gets a notice exactly once; an off Mac gets it late; release |
 | 3 | Autocron: listed, paused, run, edited, made and its runs opened from any Mac | A job runs on one Mac only, with copies of it on the others; «Save & run now» runs it as it was saved or not at all |
-| 4 | Checklists, and `clim checklist` for a list another Mac owns (two owners with one title: refused, choose) | A check on one Mac shows on the others |
+| 4 | Checklists: paged, checked, added to, renamed, assigned and answered from any Mac; a Control API or MCP call that names a list only another Mac has goes there (a list here wins; two owners with one title: refused, choose) | Two people changing two items both stay; an edit begun before someone else's is refused; a cut or masked text is never written back |
 | 5 | Loops: seen first, then made, restarted and removed — needs main to start a loop's terminal with no Loop page open | — |
 | 6 | Inbox: asked on one Mac, seen and marked read on any | — |
 
