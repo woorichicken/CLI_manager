@@ -70,7 +70,7 @@ test('T882 a job and a checklist of C on A, through B', async () => {
         const file = path.join(a.userDataDir, 'host-catalog', 'shared-items.json')
         const onA = (id: string): any => (fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')).items as any[]).find((item) => item.id === id) : undefined)
         await expect.poll(() => onA(jobId)?.name, { timeout: 60_000 }).toBe('Yearly')
-        expect(onA(jobId)).toMatchObject({ kind: 'cron', enabled: true, folder: path.basename(toC.home), prompt: 'count the year', lastRun: null })
+        expect(onA(jobId)).toMatchObject({ kind: 'cron', enabled: true, folder: '~', prompt: 'count the year', lastRun: null })
         await expect.poll(() => onA(items[1].id)?.status, { timeout: 30_000 }).toBe('planned')
         expect(onA(listId)).toMatchObject({ kind: 'checklist', title: 'Plan of C' })
         expect(fs.statSync(file).mode & 0o777).toBe(0o600)
