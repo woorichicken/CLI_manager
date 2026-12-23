@@ -73,7 +73,7 @@ import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
-import { BOT_FILE_CHANGED_CODE, botResumeCommand, type BotDetails, type BotSaveResult } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -5233,7 +5233,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
         try {
             const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' })
-            if (!woke.promptSent) return { ok: false, message: `${name}'s session is open, but the line was not sent. ${woke.note ?? ''}`.trim() }
+            if (!woke.promptSent) return { ok: false, message: wakeUnconfirmed(name, woke.note) }
             return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }

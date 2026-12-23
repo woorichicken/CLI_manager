@@ -475,7 +475,7 @@ export class BotService {
                 status: 'typed',
                 sessionId: live.id,
                 promptSent: submitted,
-                ...(submitted ? {} : { note: 'The prompt is in the input box but was not submitted. Press Enter there.' })
+                ...(submitted ? {} : { note: 'The prompt was typed, but it was not seen to be submitted. Look at the input box there.' })
             }
         }
         const started = await this.startSession(bot, prompt, origin, guard)

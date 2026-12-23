@@ -1,4 +1,4 @@
-import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
@@ -499,8 +499,7 @@ export class RemoteBots {
         } catch {
             woke = null
         }
-        if (!woke) return { ok: false, message: `No clear answer came back from ${host.name} — look there before trying again.` }
-        if (woke.promptSent === false) return { ok: false, message: `${host.name}: ${name}'s session is open, but the line was not sent. ${typeof woke.note === 'string' ? woke.note : ''}`.trim() }
+        if (woke?.promptSent !== true) return { ok: false, message: `${host.name}: ${wakeUnconfirmed(name, woke?.note)}` }
         return { ok: true, message: `Woke ${name} on ${host.name}.` }
     }
 

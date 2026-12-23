@@ -6,7 +6,7 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, expectFakeA
 
 /**
  * T890 — Wake… on the bot screen when the line never goes. The bot's `claude` starts on a folder-trust question, so the
- * app opens its session but sends nothing. The screen says so and keeps what the person wrote.
+ * app opens its session but sends nothing. The screen says it is unconfirmed and keeps what the person wrote.
  *
  * Fails on the code before this change: the note reads as a success and the box is emptied.
  */
@@ -62,7 +62,7 @@ test.describe('T890 wake that sent nothing', () => {
         const detail = page.locator('[data-bot-detail="asker"]')
         await detail.locator('[data-bot-wake-input]').fill('say hello')
         await detail.locator('[data-bot-wake-send]').click()
-        await expect(detail.locator('[data-bot-detail-message]')).toContainText('the line was not sent', { timeout: 90_000 })
+        await expect(detail.locator('[data-bot-detail-message]')).toContainText('not confirmed the line went in — look there before sending it again', { timeout: 90_000 })
         await expect(detail.locator('[data-bot-wake-input]')).toHaveValue('say hello')
     })
 })

@@ -179,6 +179,16 @@ test.describe('T617 bots', () => {
         expect(long).toMatch(/^\[Item #1 «x{79}…» answered\] ok$/)
     })
 
+    test('wake: typed but not seen to be submitted — the note does not claim it is still in the box (the bot may have it)', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 's-live', bot: 'ops' })
+        h.bots['deps'].send = async () => false
+        expect(await h.bots.wake('ops', 'check the queue', 'api', { client: 't617' })).toEqual({
+            status: 'typed', sessionId: 's-live', promptSent: false, note: 'The prompt was typed, but it was not seen to be submitted. Look at the input box there.'
+        })
+    })
+
     test('wake: a bot with a session is typed into; a question on screen refuses as send_input does', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })

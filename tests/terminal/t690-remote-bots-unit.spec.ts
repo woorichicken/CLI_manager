@@ -241,15 +241,28 @@ test.describe('T690 bots on another Mac (unit)', () => {
         expect(remote.owedPreamble('macmini-june', 's-1')).toBeNull()
     })
 
-    test('Wake… on the screen: a line the host did not send is no success — its note comes back', async () => {
-        const note = 'The new session is asking a question, so the first message was not sent.'
-        let wakeAnswer = json(200, { status: 'opened', sessionId: 's-new', promptSent: false, note })
+    test('Wake… on the screen: anything but promptSent true is unconfirmed, never a success — one sentence, with the host\'s note', async () => {
+        const note = 'The prompt was typed, but it was not seen to be submitted. Look at the input box there.'
+        const unconfirmed = 'Mac mini june: event\'s session is open, but it is not confirmed the line went in — look there before sending it again.'
+        let wakeAnswer = json(200, { status: 'typed', sessionId: 's-1', promptSent: false, note })
         const remote = owingHost(async () => wakeAnswer)
-        expect(await remote.wake('h-june', 'event', 'say hello')).toEqual({ ok: false, message: `Mac mini june: event's session is open, but the line was not sent. ${note}` })
+        const wake = () => remote.wake('h-june', 'event', 'say hello')
+        expect(await wake()).toEqual({ ok: false, message: `${unconfirmed} ${note}` })
+    })
+
+    test('Wake… on the screen: a missing, null or string promptSent, or an unreadable answer, is unconfirmed too', async () => {
+        const unconfirmed = 'Mac mini june: event\'s session is open, but it is not confirmed the line went in — look there before sending it again.'
+        let wakeAnswer = json(200, {})
+        const remote = owingHost(async () => wakeAnswer)
+        const wake = () => remote.wake('h-june', 'event', 'say hello')
+        for (const body of [{ status: 'typed' }, { promptSent: null }, { promptSent: 'false' }, { promptSent: 'true' }, null]) {
+            wakeAnswer = json(200, body)
+            expect(await wake(), JSON.stringify(body)).toEqual({ ok: false, message: unconfirmed })
+        }
         wakeAnswer = { status: 200, body: Buffer.from('not json') }
-        expect(await remote.wake('h-june', 'event', 'say hello')).toMatchObject({ ok: false, message: expect.stringContaining('No clear answer') })
+        expect(await wake()).toEqual({ ok: false, message: unconfirmed })
         wakeAnswer = json(200, { status: 'typed', sessionId: 's-1', promptSent: true })
-        expect(await remote.wake('h-june', 'event', 'say hello')).toEqual({ ok: true, message: 'Woke event on Mac mini june.' })
+        expect(await wake()).toEqual({ ok: true, message: 'Woke event on Mac mini june.' })
     })
 
     test('review (5): this Mac\'s Control API off — nothing owed here, typed into the terminal as before', async () => {
