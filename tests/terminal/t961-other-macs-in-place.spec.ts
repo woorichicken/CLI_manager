@@ -270,7 +270,17 @@ test.describe.serial('T961 another Mac’s sessions in their places', () => {
         await chooseSidebarView(june.page, 'tree')
     })
 
-    test('③ the phone: the same trees; a tap opens the MacBook’s own page, or says why not', async () => {
+    test('③ the phone shows this Mac’s sessions only, the one under the MacBook’s lead among them', async () => {
+        const { phone } = await openPhone(june.app, junePhone)
+        await expect(phone.locator(`[data-testid="phone-session-row"][data-session-id="${JUNE_LEAD}"]`)).toBeVisible({ timeout: 20_000 })
+        await phone.getByTestId('phone-tab-tree').click()
+        await expect(phone.locator(`[data-testid="phone-session-row"][data-session-id="${JUNE_GUEST}"]`)).toBeVisible()
+        await phone.waitForTimeout(4000)
+        await expect(phone.locator('[data-testid="phone-other-row"]')).toHaveCount(0)
+    })
+
+    // built, and not handed to the phone until the person has approved that screen (decision 0030 slice 6, 5)
+    test.fixme('③ the phone: the same trees; a tap opens the MacBook’s own page, or says why not', async () => {
         test.setTimeout(120_000)
         const { phone, cdp } = await openPhone(june.app, junePhone)
         const other = (sessionId: string) => phone.locator(`[data-testid="phone-other-row"][data-session-id="${sessionId}"]`)
