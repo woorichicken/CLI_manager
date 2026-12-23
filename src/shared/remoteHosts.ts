@@ -3,6 +3,7 @@
  * list instead of read from ~/.ssh/config. Pure — no Node APIs — so main, the Control API and the renderer
  * check and look up entries with the same rules.
  */
+import { AGENT_CLIS, type AgentCli } from './gettingStarted'
 import { isValidClaudeAccountName, isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
 
 export interface RemoteHost {
@@ -22,6 +23,8 @@ export interface RemoteHost {
      * whatever login the host has. The token itself is a file on the host; the app keeps only this choice.
      */
     claudeAccount?: RemoteHostClaudeAccount
+    /** What a chat's `&<name> …` starts here (63b0b7c9). Unset = the person's main agent. */
+    agent?: AgentCli
     /**
      * `api`: the Control API added it (decision 0021, 2026-12-05). The API edits and deletes only entries it
      * added — the person's own entries are theirs (like decision 0007's workspaces). A mark, kept when the
@@ -53,6 +56,8 @@ export function readRemoteHostClaudeAccount(value: unknown): RemoteHostClaudeAcc
 export const MAX_REMOTE_HOSTS = 50
 export const MAX_REMOTE_HOST_NAME = 64
 
+const isAgent = (value: unknown): value is AgentCli => (AGENT_CLIS as readonly unknown[]).includes(value)
+
 const USER_OR_HOST = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/
 
 /**
@@ -81,7 +86,7 @@ export function remoteHostDestination(target: unknown): string | null {
 }
 
 /** Why an entry cannot be saved, or null. */
-export type RemoteHostInputError = 'bad_name' | 'name_taken' | 'bad_target' | 'bad_cwd' | 'bad_account' | 'too_many'
+export type RemoteHostInputError = 'bad_name' | 'name_taken' | 'bad_target' | 'bad_cwd' | 'bad_account' | 'bad_agent' | 'too_many'
 
 export interface RemoteHostInput {
     name?: unknown
@@ -91,6 +96,8 @@ export interface RemoteHostInput {
     /** `{ mode: 'none' | 'aswap' }` or `{ mode: 'fixed', name }` */
     claudeAccount?: unknown
     runsCliManager?: unknown
+    /** an AgentCli; `''` or null = the main agent */
+    agent?: unknown
 }
 
 /** A person-facing line for each error (Settings shows it under the form). */
@@ -100,6 +107,7 @@ export const REMOTE_HOST_ERROR_TEXT: Record<RemoteHostInputError, string> = {
     bad_target: 'Use an ssh alias, user@host, host:port or user@host:port — letters, digits, . _ - only, not starting with -.',
     bad_cwd: 'The folder must be one line.',
     bad_account: 'An account name is letters, digits, _ and - only — the part after token- in the file name.',
+    bad_agent: `The agent is one of ${AGENT_CLIS.join(', ')}, or empty for the main agent.`,
     too_many: `The list keeps at most ${MAX_REMOTE_HOSTS} hosts.`
 }
 
@@ -111,7 +119,7 @@ export function checkRemoteHostInput(
     input: RemoteHostInput,
     existing: RemoteHost[],
     current?: RemoteHost
-): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount; runsCliManager?: boolean } } | { ok: false; error: RemoteHostInputError } {
+): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount; runsCliManager?: boolean; agent?: AgentCli } } | { ok: false; error: RemoteHostInputError } {
     if (!current && existing.length >= MAX_REMOTE_HOSTS) return { ok: false, error: 'too_many' }
     const rawName = input.name === undefined && current ? current.name : input.name
     const name = typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ').trim() : ''
@@ -132,8 +140,10 @@ export function checkRemoteHostInput(
     const enabled = typeof input.enabled === 'boolean' ? input.enabled : current ? current.enabled : true
     const claudeAccount = input.claudeAccount === undefined && current ? current.claudeAccount : readRemoteHostClaudeAccount(input.claudeAccount)
     if (claudeAccount === 'bad') return { ok: false, error: 'bad_account' }
+    const agent = input.agent === undefined ? current?.agent : input.agent === null || input.agent === '' ? undefined : input.agent
+    if (agent !== undefined && !isAgent(agent)) return { ok: false, error: 'bad_agent' }
     const runsCliManager = typeof input.runsCliManager === 'boolean' ? input.runsCliManager : Boolean(current?.runsCliManager)
-    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(runsCliManager ? { runsCliManager } : {}) } }
+    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(runsCliManager ? { runsCliManager } : {}), ...(agent ? { agent } : {}) } }
 }
 
 /** Reads the stored list defensively: entries that are not whole are dropped (config.json can be edited by hand). */
@@ -160,7 +170,8 @@ export function readRemoteHosts(value: unknown): RemoteHost[] {
             createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
             ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {}),
             ...(entry.addedBy === 'api' ? { addedBy: 'api' as const } : {}),
-            ...(entry.runsCliManager === true ? { runsCliManager: true } : {})
+            ...(entry.runsCliManager === true ? { runsCliManager: true } : {}),
+            ...(isAgent(entry.agent) ? { agent: entry.agent } : {})
         })
         if (hosts.length >= MAX_REMOTE_HOSTS) break
     }

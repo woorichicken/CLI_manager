@@ -1,4 +1,5 @@
 import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
+import { BOT_GIF_MAX_BYTES, BOT_GIF_MAX_FRAMES, BOT_GIF_MAX_SIDE } from '../shared/bots'
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -477,7 +478,8 @@ const TOOLS: ToolDefinition[] = [
                 default_cwd: { type: 'string', description: 'Folder on the host new sessions start in (default: home). It must exist there.' },
                 enabled: { type: 'boolean', description: 'Default true.' },
                 claude_account: { type: 'string', description: '"none", "aswap", or a token name (letters, digits, _ and -).' },
-                runs_cli_manager: { type: 'boolean', description: 'The host runs CLI Manager with «Sessions from other Macs» on: new sessions there live in its terminal host (it keeps them when this Mac is off) instead of tmux. Default false.' }
+                runs_cli_manager: { type: 'boolean', description: 'The host runs CLI Manager with «Sessions from other Macs» on: new sessions there live in its terminal host (it keeps them when this Mac is off) instead of tmux. Default false.' },
+                agent: { type: 'string', enum: ['claude', 'codex', 'agy', 'opencode'], description: "What «&<name> …» in a chat of the app starts there. Left out: the person's main agent." }
             },
             required: ['name', 'target']
         }
@@ -495,7 +497,8 @@ const TOOLS: ToolDefinition[] = [
                 default_cwd: { type: 'string' },
                 enabled: { type: 'boolean' },
                 claude_account: { type: 'string', description: '"none", "aswap", or a token name.' },
-                runs_cli_manager: { type: 'boolean', description: 'New sessions there live in its CLI Manager (true) or its tmux (false). Sessions already open keep how they started.' }
+                runs_cli_manager: { type: 'boolean', description: 'New sessions there live in its CLI Manager (true) or its tmux (false). Sessions already open keep how they started.' },
+                agent: { type: 'string', enum: ['claude', 'codex', 'agy', 'opencode', ''], description: 'What «&<name> …» in a chat of the app starts there; "" goes back to the main agent.' }
             },
             required: ['host']
         }
@@ -513,7 +516,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'check_host',
         description:
-            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, the setup tokens there by name with whether each logs in (values never leave the host), and CLI Manager there: its version and whether a session from this Mac would start in it (cliManagerSessions ok, or no-daemon — not running or «Sessions from other Macs» off there — daemon-too-old, refused, no-answer, unknown). Takes up to about 25 seconds.",
+            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, the setup tokens there by name with whether each logs in (values never leave the host), and CLI Manager there: its version and whether a session from this Mac would start in it (cliManagerSessions ok, or no-daemon — not running or «Sessions from other Macs» off there — daemon-too-old — its app was updated but the daemon that holds its terminals is still the older one, until its sessions end and it is quit with Terminate All & Quit — refused, no-answer, unknown). Takes up to about 25 seconds.",
         inputSchema: {
             type: 'object',
             properties: { host: { type: 'string', description: "The host's id or name (or its target)." } },
@@ -860,7 +863,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'bot_list',
         description:
-            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
+            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its name (what every other tool takes), its displayName and picture version when it has them (how the app draws it), its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -876,6 +879,25 @@ const TOOLS: ToolDefinition[] = [
             },
             required: ['name']
         }
+    },
+    {
+        name: 'bot_set_profile',
+        description:
+            "Change how a bot is shown in the app — its display name and picture, kept in its home (bot.json, avatar.png or avatar.gif). A GIF keeps moving. The bot's name (its folder, bot:<name>) stays, and every other tool still takes that name. Leave a field out to keep it; null takes it out.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot (its real name).' },
+                display_name: { type: ['string', 'null'], description: 'Up to 40 characters, any language.' },
+                picture_path: { type: ['string', 'null'], description: `Absolute path of a PNG or a GIF on this Mac, told apart by its bytes. A PNG is kept as a small square; a GIF as it is, up to ${BOT_GIF_MAX_SIDE}×${BOT_GIF_MAX_SIDE}px, ${BOT_GIF_MAX_BYTES / 1024 / 1024} MB and ${BOT_GIF_MAX_FRAMES} frames (more is refused with the reason). null takes the picture out.` }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_picture',
+        description: "What picture a bot has: its type (png or gif), size, frames, bytes and the file it is kept in. picture is null without one. The picture itself is not in the answer — open the file.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot (its real name).' } }, required: ['name'] }
     },
     {
         name: 'bot_wake',
@@ -1066,6 +1088,7 @@ function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     if ('target' in args) body.target = args.target
     if ('default_cwd' in args) body.defaultCwd = args.default_cwd
     if ('enabled' in args) body.enabled = args.enabled
+    if ('agent' in args) body.agent = args.agent
     if ('runs_cli_manager' in args) body.runsCliManager = args.runs_cli_manager
     if ('claude_account' in args) {
         const account = args.claude_account
@@ -1560,6 +1583,19 @@ async function callTool(
             return JSON.stringify(service.listBots(), null, 1)
         case 'bot_create':
             return JSON.stringify(service.createBot({ name: str(args, 'name', true), soul: str(args, 'soul'), command: str(args, 'command') }), null, 1)
+        case 'bot_set_profile':
+            return JSON.stringify(
+                await service.saveBotProfile(str(args, 'name', true), {
+                    ...('display_name' in args ? { displayName: args.display_name } : {}),
+                    ...('picture_path' in args ? (args.picture_path === null ? { picture: null } : { picturePath: args.picture_path }) : {})
+                }),
+                null,
+                1
+            )
+        case 'bot_picture': {
+            const { picture, ...kept } = service.botPicture(str(args, 'name', true))
+            return JSON.stringify({ picture: picture === null ? null : kept }, null, 1)
+        }
         case 'bot_wake':
             return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
         case 'bot_open':

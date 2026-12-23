@@ -6,9 +6,13 @@ import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
-import { sessionForestFor, sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
+import { sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import { formatAgo } from '../../utils/board'
+import { mergedForest, withoutRowsUnder, type OtherMacSession } from '../../utils/otherMacs'
+import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
+import { catalogRowState } from '../../../../shared/hostCatalog'
+import { OtherMacCard } from './OtherMacCard'
 import { aroundMapLayout, AROUND_NODE_HEIGHT, FOREST_NODE_HEIGHT, forestMapLayout, withoutParentsOf } from '../../utils/sessionMap'
 import { remoteBotOfSession, useRemoteBots, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { storeRelationFilter, storedRelationFilter, storedRelatedOrder, storeRelatedOrder, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
@@ -18,6 +22,7 @@ import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
 import { MapZoomControls } from './MapZoomControls'
 import { MapFind } from './MapFind'
+import { useMapDrag } from './useMapDrag'
 import { mapFindMatches, scrollToMapNode, stepMapFind } from './mapFindMatch'
 import { useMapHistory } from './useMapHistory'
 import { MapFocusMenu } from './MapFocusMenu'
@@ -26,6 +31,7 @@ import { useMapHidden } from './mapHiddenStore'
 import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
+import { useBotFaces, type BotFaceInfo } from '../../hooks/useBotFaces'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { hasPrimaryModifier } from '../../utils/platform'
 import type { ChatPreferences } from '../../../../shared/conversation'
@@ -128,14 +134,45 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         for (const workspace of workspaces) for (const session of workspace.sessions ?? []) map.set(session.id, { session, workspace })
         return map
     }, [workspaces])
-    const names = useMemo(() => new Map([...index].map(([id, { session }]) => [id, session.name])), [index])
+    const botFaces = useBotFaces()
+    // Another Mac's sessions this Mac cannot open hang in the whole map where the sidebar's Tree puts them (decision 0030);
+    // Around is one session of this Mac and its own relations.
+    const otherHosts = useHostCatalogHosts()
+    const merged = useMemo(() => {
+        if (aroundId) return null
+        const relationsHere = hidden.size === 0 ? forestRelations : bridgedRelations(forestRelations, hidden, new Set(index.keys()))
+        return mergedForest(relationsHere, entries, withoutRowsUnder(otherHosts, hidden))
+    }, [aroundId, hidden, forestRelations, index, entries, otherHosts])
+    const others = useMemo(() => {
+        const map = new Map<string, OtherMacSession>()
+        for (const row of merged ? [...merged.rows, ...merged.macs.flatMap(group => group.rows)] : []) if (row.other) map.set(row.id, row.other)
+        return map
+    }, [merged])
+    const otherMacNames = useMemo(() => new Map([...others].map(([id, { host }]) => [id, host.name])), [others])
+    const names = useMemo(
+        () => new Map([...[...index].map(([id, { session }]) => [id, botFaces.titleOf(session)] as const), ...[...others].map(([id, { row }]) => [id, row.name] as const)]),
+        [index, others, botFaces]
+    )
+    const botFacesById = useMemo(() => {
+        const map = new Map<string, BotFaceInfo>()
+        for (const [id, { session }] of index) {
+            const face = botFaces.faceOf(session)
+            if (face?.picture) map.set(id, face)
+        }
+        return map
+    }, [index, botFaces])
     // remote sessions' host marks on the pills (fb-1205 2081d033)
     const remotes = useMemo(() => {
         const map = new Map<string, { host: string; cwd?: string }>()
         for (const [id, { session }] of index) if (session.remote) map.set(id, { host: session.remote.host, cwd: session.remote.cwd })
         return map
     }, [index])
-    const stateOf = useCallback((id: string): SessionScreenState => statuses.get(id)?.state ?? 'idle', [statuses])
+    const stateOf = useCallback((id: string): SessionScreenState => {
+        const other = others.get(id)
+        if (!other) return statuses.get(id)?.state ?? 'idle'
+        const { state } = catalogRowState(other.row)
+        return state === 'waiting' || state === 'working' ? state : 'idle'
+    }, [statuses, others])
 
     // The session in the middle closed: back to every session rather than an empty page.
     const around = scope.around && index.has(scope.around) ? scope.around : null
@@ -179,15 +216,16 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     }), [tree])
 
     const forest = useMemo(() => {
-        if (around) return null
-        const grown = sessionForestFor(mapRelations, entries)
+        if (around || !merged) return null
+        const macRows = merged.macs.flatMap(group => group.rows)
+        const alone = (at: number): boolean => macRows[at].depth === 0 && (macRows[at + 1]?.depth ?? 0) === 0
         return forestMapLayout(
-            grown.rows.map(row => ({ id: row.session.id, depth: row.depth })),
-            grown.unlinked.map(entry => entry.session.id),
+            [...merged.rows, ...macRows.filter((_, at) => !alone(at))],
+            [...merged.unlinked, ...macRows.filter((_, at) => alone(at))].map(row => row.id),
             mapRelations,
             botIds
         )
-    }, [around, mapRelations, entries, botIds])
+    }, [around, merged, mapRelations, botIds])
 
     // Around › Map fits the page's width: measured, not guessed
     const bodyRef = useRef<HTMLDivElement>(null)
@@ -259,6 +297,9 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         return () => body.removeEventListener('wheel', onWheel)
     }, [active, showsCanvas, setZoom, around, scope.view])
 
+    const dropHover = useCallback(() => setHoverId(null), [])
+    useMapDrag(bodyRef, active && showsCanvas, dropHover, `${around ?? ''}:${scope.view}`)
+
     const aroundLayout = useMemo(
         () => (around && tree && scope.view === 'map' ? aroundMapLayout(tree, around, filter, bodyWidth) : null),
         [around, tree, scope.view, filter, bodyWidth]
@@ -313,7 +354,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const timer = window.setTimeout(() => setPeekId(hoverId), HOVER_PEEK_DELAY_MS)
         return () => window.clearTimeout(timer)
     }, [hoverId])
-    const hoverIds = useMemo(() => (peekId ? [peekId] : []), [peekId])
+    const hoverIds = useMemo(() => (peekId && !others.has(peekId) ? [peekId] : []), [peekId, others])
     const hoverPeeks = useBoardPeeks(hoverIds, active && peekId !== null)
     // A peek that brings nothing new does not render, so the card's 「now」 needs its own clock — only while a card is
     // up, so a map nobody hovers renders nothing for it (#249 review).
@@ -481,6 +522,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         active,
         names,
         remotes,
+        others: otherMacNames,
+        bots: botFacesById,
         stateOf,
         hoverId,
         onHover: setHoverId,
@@ -488,7 +531,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         onPeek: setPanelId,
         onBeside: props.onShowBeside,
         onCenter: center,
-        card: card ? <MapNodeCard model={card} /> : undefined,
+        card: card ? <MapNodeCard model={card} /> : hoverId && others.has(hoverId) ? <OtherMacCard session={others.get(hoverId)!} /> : undefined,
         zoom,
         found,
         currentFound
@@ -500,6 +543,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const id = (event.target as Element).closest<HTMLElement>('[data-map-node]')?.dataset.mapNode
         if (!id) return
         event.preventDefault()
+        // its menu is its own Mac's
+        if (others.has(id)) return
         setHoverId(null)
         const below = hiddenSessionIds({ projects: [], branches: [id], sessions: [] }, workspaces, listedEntries, drawnRelations).size - 1
         requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id, inMap: id !== around, mapBranchBelow: Math.max(0, below) })
@@ -518,7 +563,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             <MapToolbar
                 aroundId={around}
                 aroundName={around ? names.get(around) ?? '' : ''}
-                total={entries.length}
+                total={entries.length + others.size}
                 view={scope.view}
                 onView={view => onScope({ ...scope, view })}
                 filter={filter}
@@ -556,7 +601,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 />
             ) : (
                 <div className="flex-1 min-h-0 session-peek-row">
-                    <div ref={bodyRef} className="flex-1 min-w-0 min-h-0 overflow-auto" data-map-scroll onContextMenu={onContextMenu}>
+                    <div ref={bodyRef} className="flex-1 min-w-0 min-h-0 overflow-auto select-none" data-map-scroll onContextMenu={onContextMenu}>
                         {aroundLayout ? (
                             <MapCanvas
                                 layout={aroundLayout}
@@ -593,7 +638,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 <span className="truncate min-w-0 flex-1">
                     {around && tree && scope.view === 'list'
                         ? 'Click a session to go there · Esc goes back to the session tab'
-                        : 'Click a session to open it beside the map · ⌘ Click or Enter to go to session · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
+                        : 'Click a session to open it beside the map · Drag an empty spot to move the map · ⌘ Click or Enter to go to session · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
                 </span>
                 {/* the zoom lives in this row, not over the map: there it covered pills and the scroll bar (#261 review) */}
                 {showsCanvas && (

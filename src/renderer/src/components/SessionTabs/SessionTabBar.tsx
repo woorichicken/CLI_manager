@@ -5,6 +5,8 @@ import { SCREEN_STATUS_COLORS, screenStatusTitle } from '../Sidebar/SessionItem'
 import { SessionTabMenu, type SessionTabMenuActions } from './SessionTabMenu'
 import { PageTab } from './PageTab'
 import type { BrowserTab } from '../../../../shared/browser'
+import type { BotFaceInfo } from '../../hooks/useBotFaces'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { moveInTabRow, splitTabRow, tabRow, type PageTabSlot } from '../../../../shared/sessionTabs'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
@@ -12,6 +14,9 @@ import { returnFocusToSession } from '../../utils/sessionInputFocus'
 export interface SessionTabEntry {
     id: string
     name: string
+    /** A bot's session: its picture stands before the name, which is the bot's shown one (`title`). */
+    bot?: BotFaceInfo
+    title?: string
     /** The workspace name, shown in the tooltip — tabs from different projects can share a name. */
     workspaceName: string
     /** A preview tab: shown in italics, the next session on screen takes its place (Keep Open, a rename or a drag keeps it). */
@@ -287,6 +292,8 @@ function SessionTab({ tab, active, visible, dropBefore, dropAfter, onSelect, onC
     const screenStatus = useSessionScreenStatus(tab.id)
     const status = screenStatus.enabled ? screenStatus.status : null
     const dot = status && status.state !== 'idle' && !active ? status : null
+    const title = tab.title ?? tab.name
+    const tooltip = `${tab.bot && title !== tab.name ? botFaceTitle(tab.bot) : title} — ${tab.workspaceName}`
 
     return (
         <div
@@ -297,8 +304,8 @@ function SessionTab({ tab, active, visible, dropBefore, dropAfter, onSelect, onC
             role="tab"
             aria-selected={active}
             title={tab.preview
-                ? `${tab.name} — ${tab.workspaceName}\nPreview tab: the next session you open takes its place. Drag it, rename it or right-click › Keep Open to keep it.`
-                : `${tab.name} — ${tab.workspaceName}`}
+                ? `${tooltip}\nPreview tab: the next session you open takes its place. Drag it, rename it or right-click › Keep Open to keep it.`
+                : tooltip}
             // while renaming, a drag in the field selects its letters instead of moving the tab
             draggable={!renaming}
             onDragStart={onDragStart}
@@ -328,9 +335,10 @@ function SessionTab({ tab, active, visible, dropBefore, dropAfter, onSelect, onC
                     title={screenStatusTitle(dot)}
                 />
             )}
+            {tab.bot && <BotFace bot={tab.bot} size={14} fallback={null} />}
             {renaming
                 ? <TabNameInput name={tab.name} onFinish={onFinishRename} />
-                : <span className={`truncate flex-1 min-w-0 ${tab.preview ? 'italic' : ''}`} data-session-tab-name>{tab.name}</span>}
+                : <span className={`truncate flex-1 min-w-0 ${tab.preview ? 'italic' : ''}`} data-session-tab-name>{title}</span>}
             {tab.remoteHost && !renaming && <RemoteHostMark host={tab.remoteHost} sessionId={tab.id} iconOnly />}
             <button
                 type="button"

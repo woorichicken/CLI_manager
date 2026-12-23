@@ -9,7 +9,7 @@ import {
     HOST_CATALOG_RESTING_ASK_MS,
     HOST_CATALOG_RESTING_STALE_MS,
     cannotReachWords,
-    catalogOnlyRows,
+    hostListRows,
     hostUnreachable,
     readHostCatalogRows,
     type CatalogMac,
@@ -17,7 +17,8 @@ import {
     type HostCatalogCopy,
     type HostCatalogRow,
     type HostCatalogState,
-    type HostReachView
+    type HostReachView,
+    type HostRefusal
 } from '../shared/hostCatalog'
 import type { RemoteTarget } from '../shared/remoteSession'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
@@ -59,6 +60,7 @@ interface HostEntry {
     readAt: number | null
     savedAt: number
     daemon: DaemonLook | 'unknown'
+    refusal: HostRefusal | null
     daemonAt: number
     daemonOkAt: number | null
     catalog: 'ok' | 'down' | 'unknown'
@@ -101,6 +103,8 @@ export interface HostCatalogDeps {
     onOutside?(): void
     /** The hosts were asked: how each stands is as fresh as it gets. */
     onLooked?(): void
+    /** Where this Mac's phone page answers, '' while Phone is off (decision 0024's Mac order). */
+    phoneUrl?(): string
     onChange(state: HostCatalogState): void
     /** A job, checklist, loop or request of some Mac changed here. */
     onItemsChange?(): void
@@ -182,6 +186,7 @@ export class HostCatalog {
     private readonly reading = new Map<string, Promise<void>>()
     private savedAt = 0
     private askedAt = 0
+    private lookedAt = 0
     private exchangedAt = 0
     /** The last exchange already told the hosts this Mac rests. */
     private restingSent = false
@@ -272,10 +277,12 @@ export class HostCatalog {
     }
 
     /** HostSessions looked at the host's daemon. */
-    noteDaemon(hostId: string, look: DaemonLook): void {
+    noteDaemon(hostId: string, look: DaemonLook, refusal: HostRefusal | null = null): void {
         const entry = this.entry(hostId)
         entry.daemon = look
         entry.daemonAt = this.now()
+        // a host that does not answer says nothing new about it
+        if (look !== 'down') entry.refusal = look === 'unsupported' ? refusal : null
         if (look === 'ok') entry.daemonOkAt = entry.daemonAt
         this.emit()
     }
@@ -294,8 +301,13 @@ export class HostCatalog {
         return this.ticking
     }
 
+    /** A phone shows this Mac's list: its hosts are asked as if a window showed. */
+    looked(): void {
+        this.lookedAt = this.now()
+    }
+
     private looking(now: number): boolean {
-        return this.deps.visible() || now - this.askedAt < HOST_CATALOG_ASKED_MS
+        return this.deps.visible() || now - Math.max(this.askedAt, this.lookedAt) < HOST_CATALOG_ASKED_MS
     }
 
     private async look(force: boolean): Promise<void> {
@@ -553,6 +565,7 @@ export class HostCatalog {
         if (!force && !this.ownStale && now - this.ownAt < OWN_ROWS_MS) return
         this.ownAt = now
         this.ownStale = false
+        if (this.deps.phoneUrl && this.store.setPhoneUrl(this.deps.phoneUrl(), now)) this.markDirty(false)
         let rows: HostCatalogRow[]
         try {
             rows = this.deps.ownRows()
@@ -783,7 +796,7 @@ export class HostCatalog {
         if (!entry) {
             entry = {
                 macId: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
-                daemon: 'unknown', daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0,
+                daemon: 'unknown', refusal: null, daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0,
                 groupMark: undefined, was: null
             }
             this.entries.set(hostId, entry)
@@ -806,13 +819,16 @@ export class HostCatalog {
             const unreachable = entry ? this.unreachable(entry) : false
             const times = [entry?.daemonOkAt ?? null, entry?.readAt ?? null, answeredAt(entry?.macId ?? null)].filter((at): at is number => at !== null)
             const rows = entry?.legacy?.sessions ?? (entry?.macId ? this.store.liveRows(entry.macId) : [])
+            const phoneUrl = entry?.macId ? this.store.mac(entry.macId)?.phoneUrl : undefined
             return {
                 hostId: host.hostId,
                 target: host.target,
                 name: host.name,
                 unreachable,
                 asOf: unreachable && times.length ? Math.max(...times) : null,
-                rows: catalogOnlyRows({ readAt: 0, sessions: rows }, here, this.deps.dismissed(host.target)),
+                ...hostListRows(rows, here, this.deps.dismissed(host.target)),
+                refusal: entry?.refusal ?? null,
+                ...(phoneUrl !== undefined ? { phoneUrl } : {}),
                 sessionIds: sessions.filter((session) => session.remote?.host === host.target && session.remote.via === 'daemon').map((session) => session.id)
             }
         })
@@ -829,8 +845,10 @@ export class HostCatalog {
                 passedOn: true,
                 unreachable,
                 asOf: unreachable ? answeredAt(macId) : null,
-                rows: catalogOnlyRows({ readAt: 0, sessions: this.store.liveRows(macId) }, here),
-                sessionIds: []
+                ...hostListRows(this.store.liveRows(macId), here),
+                sessionIds: [],
+                refusal: null,
+                ...(mac.phoneUrl !== undefined ? { phoneUrl: mac.phoneUrl } : {})
             })
         }
         passedOn.sort((a, b) => a.name.localeCompare(b.name))

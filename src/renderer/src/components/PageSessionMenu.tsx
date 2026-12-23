@@ -1,9 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { SessionRelation, Workspace, WorkspaceFolder } from '../../../shared/types'
+import type { SessionRelation, TerminalSession, Workspace, WorkspaceFolder } from '../../../shared/types'
 import type { SessionWorkRole } from '../../../shared/sessionLabels'
 import { MENU_Z_INDEX } from '../constants/styles'
-import { SessionContextMenu } from './Sidebar/ContextMenus'
+import { SessionContextMenu, type SessionHideItem } from './Sidebar/ContextMenus'
 import { CopyNotice, useCopyWithNotice } from './Sidebar/CopyNotice'
 import { requestEditSessionLabels } from './Sidebar/SessionLabelsDialog'
 import { sessionTreeFor, unlistedSessionIds, withoutThreadSessions } from '../utils/relatedSessions'
@@ -48,6 +48,7 @@ interface PageSessionMenuHostProps {
     noFolderRow?: (workspace: Workspace) => boolean
     onTogglePin: (workspaceId: string, sessionId: string) => void
     onSetRole: (sessionId: string, role: SessionWorkRole | null) => void
+    hideItem?: (session: TerminalSession) => SessionHideItem
     onRename: (sessionId: string, name: string) => Promise<boolean>
     /** Ends the session (asks first while a process runs), keeping the page in front. */
     onEnd: (workspaceId: string, sessionId: string) => void
@@ -56,7 +57,7 @@ interface PageSessionMenuHostProps {
 }
 
 /** Mounted once, in the App beside the page tabs. */
-export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, noFolderRow, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
+export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, noFolderRow, onTogglePin, onSetRole, hideItem, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
     const [menu, setMenu] = useState<PageSessionMenuRequest | null>(null)
     const [renaming, setRenaming] = useState<PageSessionMenuRequest | null>(null)
     const { notice, copy } = useCopyWithNotice()
@@ -125,6 +126,7 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
                     onClose={() => setMenu(null)}
                     showShortcuts={false}
                     hideInMap={hideOptions}
+                    hideItem={hideItem?.(menuOwner.session)}
                 />
             )}
             {renaming && renameOwner && (

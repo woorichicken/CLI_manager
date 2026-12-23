@@ -286,7 +286,7 @@ export function SessionScreen({
                             onLens('terminal')
                         }}
                         turnPage={PHONE_CHAT_TURN_PAGE}
-                        isThread={session.thread === true}
+                        isThread={session.thread === true && !session.putAway}
                         onOpenThreadSession={onOpenThread}
                     />
                 ) : (

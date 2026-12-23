@@ -5,7 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -65,6 +65,9 @@ import { ScrollbackStore } from './ScrollbackStore'
 import { TerminalEventLog } from './TerminalEventLog'
 import { buildFeedbackTerminalContext } from './feedbackTerminalContext'
 import { buildShellPeek } from './shellPeek'
+import { chatMacs, openOnMac } from './chatMacs'
+import { interruptShellProgram, readShellFront, sendShellLine, type ShellLineDeps } from './shellLine'
+import type { ShellLineRequest } from '../shared/shellLine'
 import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
@@ -87,10 +90,13 @@ import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { HostApiInputs } from './HostApiInputs'
+import { hookSaysRunning } from './hookRunning'
+import { FINISHED_CLIENT, FinishedSessions, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
+import type { ShrinkPng } from './botProfile'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
@@ -117,7 +123,7 @@ import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
+import { tellsParentWhenDone, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -764,6 +770,7 @@ function noticeViews(): NoticeView[] {
 }
 
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
+let finishedSessions: FinishedSessions | null = null
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
 const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
@@ -1146,8 +1153,10 @@ const controlApiService: ControlApiService = new ControlApiService({
     },
     starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
-    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
+    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller && entry.client !== FINISHED_CLIENT),
+    noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
+        finishedSessions?.noteInput(sessionId, origin.caller, at)
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked
         conversationService.marksChanged(sessionId)
@@ -1192,6 +1201,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
         hostApiInputs.forget(sessionId)
+        finishedSessions?.forget(sessionId)
         stopCodexCapture(sessionId)
         forgetClaudeSession(sessionId)
         phone?.forgetSession(sessionId)
@@ -1261,7 +1271,7 @@ const hostSessions = new HostSessions({
     list: (target) => terminalManager.listRemoteDaemon(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
-    noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look),
+    noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look, look === 'unsupported' ? terminalManager.remoteDaemonRefusal(host.target) : null),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, host) => {
         if (endedSessions.holds(info.id)) return
@@ -1333,6 +1343,7 @@ const hostCatalog: HostCatalog = new HostCatalog({
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
     dismissed: (target) => [...(hostSessions.settings().dismissed[target] ?? []), ...endedSessions.ids()],
+    phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
     group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark() },
@@ -1551,8 +1562,20 @@ function noteRemoteBotSession(host: { target: string; hostId: string }, name: st
     sessionRelations.noteBotSession(sessionId, remoteBotKey(host.hostId, name), present)
 }
 const localBotsRoot = () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder)
+/** The middle square of a picture at `size` pixels. */
+const shrinkPicture: ShrinkPng = (png, size) => {
+    const image = nativeImage.createFromBuffer(png)
+    if (image.isEmpty()) return null
+    const { width, height } = image.getSize()
+    const side = Math.min(width, height)
+    return image
+        .crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side })
+        .resize({ width: size, height: size, quality: 'best' })
+        .toPNG()
+}
 const botService: BotService = new BotService({
     root: localBotsRoot,
+    shrinkPicture,
     sessions: () => botSessionsIn(storedWorkspaces()),
     itemCounts: (name) => botItemCounter(() => checklists.items({ assignee: { kind: 'bot', name }, open: true }))(name),
     listing: () => {
@@ -1889,6 +1912,50 @@ noticeDelivery = new NoticeDelivery({
         : {})
 })
 
+const FINISHED_ANSWER_TURNS = 20
+const finishedActivity = (id: string): FinishedActivity => {
+    if (terminalMirror.hasExited(id)) return 'exited'
+    if (!terminalManager.hasTerminal(id) || agentStarts.awaitsFirstPrompt(id)) return 'starting'
+    const screen = terminalMirror.screenStatus(id)
+    const hook = shownHookStatus(id)
+    if (screen.question !== null || hook?.awaitingInput) return 'asking'
+    const idleBox = terminalMirror.showsIdleInputBox(id)
+    if (screen.busy || hookSaysRunning(hook, { idleBox }, Date.now())) return 'busy'
+    return screenBackground(terminalMirror.screen(id)) ? 'busy' : 'resting'
+}
+const testFinishedMs = (name: string): number | undefined =>
+    (process.env.CLIMANGER_TEST_USERDATA && Number(process.env[name]) > 0 ? Number(process.env[name]) : undefined)
+finishedSessions = new FinishedSessions({
+    store,
+    enabled: () => tellsParentWhenDone(store.get('settings') as UserSettings | undefined),
+    session: (id) => {
+        const session = sessionById(id)
+        return session && {
+            name: session.name,
+            agent: chatAgentOf(sessionAgentName(session)) !== null,
+            local: !session.remote && !session.fromOtherMac
+        }
+    },
+    related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
+    settle: (id) => terminalMirror.flush(id),
+    activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
+    lastWords: async (id) => {
+        const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
+        const answer = turns.filter((turn) => turn.role === 'assistant').at(-1)?.parts.flatMap((part) => (part.kind === 'text' ? [part] : [])).at(-1)
+        const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
+        return { text: said, ...(answer?.error ? { error: true } : {}) }
+    },
+    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
+    onTyped: (parent, text, children, at) => {
+        const only = children.length === 1 ? children[0] : undefined
+        apiInputs.note(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
+        conversationService.marksChanged(parent)
+    },
+    tickMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_TICK_MS'),
+    quietMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_QUIET_MS'),
+    restoreGraceMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_GRACE_MS')
+})
+
 // First-run checklist: its own store key, not `settings` (the welcome screen and Settings write that back whole)
 const gettingStarted = new GettingStarted({
     load: () => store.get('gettingStarted'),
@@ -2211,7 +2278,7 @@ function applySessionStatusReasons(): void {
     else sessionScreenStatus.stop()
 }
 function applySessionStatusSetting(settings: UserSettings | undefined): void {
-    statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
+    statusPollerReasons.setSidebar(sessionStatusShown(settings))
     applySessionStatusReasons()
 }
 
@@ -2221,6 +2288,7 @@ function commitSettings(settings: UserSettings): void {
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
+    finishedSessions?.poke()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -3217,6 +3285,19 @@ app.whenReady().then(async () => {
     ipcMain.handle('remote-hosts-list', () => remoteHostStore.list())
     const hostResult = (result: ReturnType<RemoteHostStore['add']>) =>
         result.ok ? result : { ok: false as const, error: result.error, message: result.error === 'not_found' ? 'That host is no longer in the list.' : REMOTE_HOST_ERROR_TEXT[result.error] }
+    ipcMain.handle('chat-macs', () => chatMacs(remoteHostStore.list(), onboardingStore.get()?.mainAgent))
+    ipcMain.handle('chat-open-on-mac', (_e, sessionId: unknown, macId: unknown, task: unknown) => {
+        if (typeof sessionId !== 'string' || typeof macId !== 'string' || typeof task !== 'string') return { status: 'rejected', message: 'Nothing to send.' }
+        return openOnMac(sessionId, macId, task, {
+            hosts: () => remoteHostStore.list(),
+            mainAgent: () => onboardingStore.get()?.mainAgent,
+            workspaceOf: (id) => storedWorkspaces().find((workspace) => workspace.sessions?.some((session) => session.id === id))?.id,
+            open: (input) => controlApiService.openSession(input),
+            startFailure: (id) => terminalManager.startFailure(id),
+            refusal: (id) => remoteRefusal(id),
+            close: (id) => void controlApiService.closeSession(id)
+        })
+    })
     ipcMain.handle('remote-hosts-add', (_e, input: unknown) => hostResult(remoteHostStore.add((input ?? {}) as RemoteHostInput)))
     ipcMain.handle('remote-hosts-update', (_e, id: unknown, input: unknown) =>
         typeof id === 'string' ? hostResult(remoteHostStore.update(id, (input ?? {}) as RemoteHostInput)) : { ok: false, error: 'not_found', message: 'That host is no longer in the list.' })
@@ -3831,6 +3912,20 @@ app.whenReady().then(async () => {
         return session.isPinned === true
     })
 
+    // Hidden by a person, or shown again (6781dcc3): only the lists change — the sessions keep running.
+    ipcMain.handle('set-sessions-put-away', (_, sessionIds: unknown, group: unknown): string[] => {
+        if (!Array.isArray(sessionIds) || (group !== null && typeof group !== 'string')) return []
+        const wanted = new Set(sessionIds)
+        const workspaces = store.get('workspaces') as Workspace[]
+        const changed = workspaces.flatMap((w) => w.sessions ?? []).filter((s) => wanted.has(s.id))
+        for (const session of changed) {
+            if (group) session.putAway = group
+            else delete session.putAway
+        }
+        if (changed.length > 0) store.set('workspaces', workspaces)
+        return changed.map((s) => s.id)
+    })
+
     // Role and tags beside the name (decision 0015). A label change: no AI mark, no relation.
     ipcMain.handle('set-session-labels', async (_, sessionId: string, change: { role?: unknown; tags?: unknown }) => {
         try {
@@ -4071,10 +4166,23 @@ app.whenReady().then(async () => {
     // What a feedback report carries about the terminal it is about (see feedbackTerminalContext)
     ipcMain.handle('feedback-terminal-context', (_, sessionId: unknown) => feedbackTerminalContext(sessionId))
     // A shell beside the Board or the Map: its last lines with colours, read from the mirror — never a view on its pty
-    ipcMain.handle('shell-peek', (_, sessionId: unknown) => buildShellPeek(sessionId, {
+    const shellMask = { homeDir: os.homedir(), username: currentUsername() }
+    const shellLineDeps: ShellLineDeps = {
+        terminals: terminalManager,
         mirror: terminalMirror,
-        mask: { homeDir: os.homedir(), username: currentUsername() }
-    }))
+        refusal: (id) => remoteRefusal(id),
+        inLane: (id, work) => controlApiService.inTypingLane(id, work),
+        mask: shellMask
+    }
+    ipcMain.handle('shell-peek', async (_, sessionId: unknown) => {
+        const peek = await buildShellPeek(sessionId, { mirror: terminalMirror, mask: shellMask })
+        return typeof sessionId === 'string' && sessionById(sessionId) ? { ...peek, front: await readShellFront(sessionId, shellLineDeps) } : peek
+    })
+    ipcMain.handle('shell-send-line', (_, sessionId: unknown, request: ShellLineRequest) => {
+        if (typeof sessionId !== 'string' || !sessionById(sessionId) || !request?.front) return { status: 'rejected', reason: 'closed', message: 'This session is no longer there.' }
+        return sendShellLine(sessionId, request, shellLineDeps)
+    })
+    ipcMain.handle('shell-interrupt', (_, sessionId: unknown) => typeof sessionId === 'string' && Boolean(sessionById(sessionId)) && interruptShellProgram(sessionId, shellLineDeps))
     // Whether this Mac shows the widget — the renderer knows (build values, password unlock); the
     // phone page asks main through /api/phone/me (see feedbackMode.ts)
     ipcMain.on('feedback-mode', (_, on: unknown) => feedbackMode.report(on))
@@ -5642,6 +5750,18 @@ app.whenReady().then(async () => {
     }
     ipcMain.handle('save-bot-text', (_e, name: unknown, file: unknown, text: unknown, revision: unknown) => botSave(() => controlApiService.saveBotText(name, file, { text, revision })))
     ipcMain.handle('save-bot-command', (_e, name: unknown, command: unknown, revision: unknown) => botSave(() => controlApiService.saveBotCommand(name, { command, revision })))
+    ipcMain.handle('save-bot-profile', (_e, name: unknown, change: { displayName?: unknown; picture?: unknown } | undefined) =>
+        botSave(() => controlApiService.saveBotProfile(name, { displayName: change?.displayName, picture: change?.picture }))
+    )
+    ipcMain.handle('save-remote-bot-profile', (_e, hostId: unknown, name: unknown, change: unknown) => remoteBots.saveProfile(hostId, name, change))
+    ipcMain.handle('bot-picture', (_e, hostId: unknown, name: unknown): Promise<string | null> | string | null => {
+        if (hostId !== null) return remoteBots.picture(hostId, name)
+        try {
+            return controlApiService.botPicture(name).picture
+        } catch {
+            return null
+        }
+    })
     ipcMain.handle('bot-details', (_e, name: unknown): { ok: true; details: BotDetails } | { ok: false; message: string } => {
         try {
             return { ok: true, details: controlApiService.botDetails(String(name)).details }
@@ -5951,9 +6071,9 @@ app.whenReady().then(async () => {
     })
     // the view switch carries what was being written (4b9cb0c2)
     // a remote session's chat opens a file it names: copied from the host first (decision 0026)
-    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown, maxBytes: unknown) =>
         typeof sessionId === 'string' && typeof filePath === 'string'
-            ? remoteFiles.fetch(sessionId, filePath)
+            ? remoteFiles.fetch(sessionId, filePath, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
     // a file attached in a remote session's chat is written on the host, where its agent reads it
@@ -6089,6 +6209,8 @@ app.whenReady().then(async () => {
     inbox.prune(existingSessionIds)
     notices.prune(existingSessionIds)
     noticeDelivery?.poke()
+    finishedSessions?.prune(existingSessionIds)
+    finishedSessions?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
@@ -6168,6 +6290,7 @@ app.whenReady().then(async () => {
         },
         bots: {
             homes: () => botService.homes(),
+            picture: (name) => botService.pictureBytes(name),
             checklists: () => checklists.list(),
             open: async (name) => {
                 try {
@@ -6202,6 +6325,7 @@ app.whenReady().then(async () => {
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
         isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
+        remoteBotOf: (session) => (session.remote?.hostOwned ? remoteBots.shownBotOf(session.remote.host, session.id) : undefined),
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
@@ -6272,6 +6396,7 @@ app.on('window-all-closed', () => {
 app.on('will-quit', () => {
     approvalAlerts.stop()
     noticeDelivery?.stop()
+    finishedSessions?.stop()
     foreignSessions.stop()
     hostSessions.stop()
     hostCatalog.stop()

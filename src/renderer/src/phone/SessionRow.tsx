@@ -4,6 +4,7 @@ import type { PhoneSession } from '../../../shared/phone'
 import { SESSION_ROLE_ICONS } from '../components/Sidebar/SessionRoleIcon'
 import { createLongPress } from './longPress'
 import { PhoneRenameBar } from './PhoneRenameBar'
+import { PhoneBotFace } from './PhoneBotFace'
 
 /**
  * One session in the phone's list. A tap opens it; a press held on it (or a right-click on a wide
@@ -159,7 +160,7 @@ export function SessionRow({
             }}
         >
             <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" {...(session.state === 'done' ? { title: 'Finished — not viewed yet' } : {})} />
-            <RowIcon session={session} logo={logo} />
+            <PhoneBotFace bot={session.bot} fallback={<RowIcon session={session} logo={logo} />} />
             <span className="phone-row-text">
                 <span className="phone-row-name-line">
                     <span className="phone-row-name">

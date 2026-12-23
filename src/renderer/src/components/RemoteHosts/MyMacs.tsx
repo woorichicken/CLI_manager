@@ -87,7 +87,7 @@ function MacRow({ mac, hosts }: { mac: GroupMacView; hosts: RemoteHost[] }) {
                     ))}
                 </div>
             )}
-            {result && <CheckResult result={result} />}
+            {result && <CheckResult result={result} hostName={mac.name} />}
         </li>
     )
 }

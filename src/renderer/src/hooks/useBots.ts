@@ -49,12 +49,22 @@ function load(): void {
         })
 }
 
+/** Read once if nothing was read yet: a bot's session drawn where the bots folder is not listed still shows its name. */
+export function ensureBotsRead(): void {
+    if (known.bots === null && !inFlight) load()
+}
+
 /**
  * The bots last read from the bots folder — without reading it. App orders ⌘[ ] by the sidebar's Bots section with
  * this; null until the section, or the closed sidebar's rail, has read once.
  */
 export function useKnownBots(): BotView[] | null {
     return useSyncExternalStore(subscribe, () => known.bots)
+}
+
+/** One bot of that list: only its own rows are drawn again when the list changes. */
+export function useKnownBot(name: string | undefined): BotView | undefined {
+    return useSyncExternalStore(subscribe, () => (name === undefined ? undefined : known.bots?.find((bot) => bot.name === name)))
 }
 
 /**

@@ -297,11 +297,27 @@ export interface ForestRow {
     depth: number
 }
 
-export interface SessionForest {
+/** What a tree is grown from: a session, or a list row of another Mac's. */
+export interface ForestEntry {
+    session: { id: string }
+}
+
+export interface SessionForest<E extends ForestEntry = { session: TerminalSession; workspace: Workspace }> {
     /** Every tree, root first and each session under its parent. */
-    rows: ForestRow[]
+    rows: Array<E & { depth: number }>
     /** Sessions with no parent or child in the tree. */
-    unlinked: Array<{ session: TerminalSession; workspace: Workspace }>
+    unlinked: E[]
+}
+
+/** Each row's parent as the rows draw it: the nearest one above, one level up. Roots are left out. */
+export function parentsInForest(rows: ReadonlyArray<ForestEntry & { depth: number }>): Map<string, string> {
+    const parents = new Map<string, string>()
+    const open: string[] = []
+    for (const { session, depth } of rows) {
+        if (depth > 0) parents.set(session.id, open[depth - 1])
+        open[depth] = session.id
+    }
+    return parents
 }
 
 /**
@@ -315,10 +331,10 @@ export interface SessionForest {
  * there. What no root reaches — a ring has no root, the depth limit cuts a long chain — starts a
  * tree of its own.
  */
-export function sessionForestFor(
+export function sessionForestFor<E extends ForestEntry>(
     relations: SessionRelation[],
-    entries: Array<{ session: TerminalSession; workspace: Workspace }>
-): SessionForest {
+    entries: E[]
+): SessionForest<E> {
     const listed = new Map(entries.map(entry => [entry.session.id, entry]))
     const children = new Map<string, SessionRelation[]>()
     const hasParent = new Set<string>()
@@ -332,7 +348,7 @@ export function sessionForestFor(
         if (siblings.length > 1) siblings.sort((a, b) => a.at - b.at)
     }
 
-    const rows: ForestRow[] = []
+    const rows: Array<E & { depth: number }> = []
     const placed = new Set<string>()
     const plant = (rootId: string): void => {
         const seenFromRoot = new Set<string>()
@@ -416,14 +432,15 @@ export function threadOriginsOf(relations: SessionRelation[], workspaces: Worksp
 }
 
 /**
- * Every session the session lists leave out: reply threads, and sessions Autocron runs in the background
- * (TerminalSession.hidden, until a person opens one — another Mac's: hostHidden). Search still finds both, and the one on screen keeps
+ * Every session the session lists leave out: reply threads, sessions Autocron runs in the background
+ * (TerminalSession.hidden, until a person opens one — another Mac's: hostHidden), and those a person hid (putAway).
+ * Search still finds them, and the one on screen keeps
  * its row (withoutThreadSessions). The phone list follows the same set (phoneSetup.ts).
  */
 export function unlistedSessionIds(relations: SessionRelation[], workspaces: Workspace[]): Set<string> {
     const ids = threadSessionIds(relations)
     for (const workspace of workspaces) {
-        for (const session of workspace.sessions ?? []) if (session.hidden || session.hostHidden) ids.add(session.id)
+        for (const session of workspace.sessions ?? []) if (session.hidden || session.hostHidden || session.putAway) ids.add(session.id)
     }
     return ids
 }
