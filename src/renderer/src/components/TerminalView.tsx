@@ -6,11 +6,11 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon, ITerminalDimensions } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
-import { ChevronUp, ChevronDown, FolderOpen, ExternalLink, Code } from 'lucide-react'
+import { ChevronUp, ChevronDown, FolderOpen, ExternalLink, Code, Globe } from 'lucide-react'
 import { TerminalPatternMatcher } from '../utils/terminalPatterns'
 import { registerFilePathLinks } from '../utils/filePathLinkProvider'
 import { SESSION_LINK_PROTOCOL, SESSION_LINK_REGEX } from '../utils/sessionLink'
-import { buildLinkSchemeRegex, isLinkAllowed } from '../utils/terminalLinks'
+import { buildLinkSchemeRegex, isLinkAllowed, webAddressOf } from '../utils/terminalLinks'
 import { deferHiddenRows } from '../utils/hiddenTerminalPaint'
 import { TerminalResizeManager } from '../utils/terminalResizeManager'
 import { resolvePathSelection, joinedPathForCopy } from '../utils/terminalPathSelection'
@@ -24,6 +24,7 @@ import {
 import { SessionStatus, HooksSettings } from '../../../shared/types'
 import { resizeKeepingBottom } from '../../../shared/terminalResize'
 import { fontToFitHostSize, type GridSize } from '../utils/hostSizedTerminal'
+import { isMenuPress } from '../utils/platform'
 import { watchStartupPrompts } from '../utils/startupPrompts'
 
 interface TerminalViewProps {
@@ -62,12 +63,16 @@ interface TerminalViewProps {
     // App schemes the user allowed in Settings > Terminal (`obsidian`, …), on top
     // of the built-in ones. They open on click like web links.
     linkSchemes?: string[]
+    /** Right-click «Open in App» on a web address (653bead0). Absent (a Grid window, which has no Browser tab): no such item. */
+    onOpenLinkInApp?: (sessionId: string, url: string) => void
 }
 
 // Default terminal font family (fallback when no custom font is set)
 const DEFAULT_TERMINAL_FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace'
 
 const NO_LINK_SCHEMES: string[] = []
+
+const NO_CONTEXT_MENU = { visible: false, x: 0, y: 0, selectedText: '', pathCandidates: [], address: null, onLink: false }
 
 // The allowlist lives in utils/terminalLinks.ts — terminal output is untrusted.
 function openLinkExternally(uri: string, extraSchemes: readonly string[]): void {
@@ -144,7 +149,8 @@ export function TerminalView({
     fileLinksEnabled = true,
     disablePtyResize = false,
     onSessionLink,
-    linkSchemes = NO_LINK_SCHEMES
+    linkSchemes = NO_LINK_SCHEMES,
+    onOpenLinkInApp
 }: TerminalViewProps) {
     // Compute effective font family with fallback
     // Empty string means user selected "Custom" but didn't enter a value yet
@@ -191,7 +197,12 @@ export function TerminalView({
         selectedText: string
         /** Paths the selection may mean (whole path first) — read when the menu opens, before a click clears the selection. */
         pathCandidates: string[]
-    }>({ visible: false, x: 0, y: 0, selectedText: '', pathCandidates: [] })
+        /** The web address the menu acts on: the link under the pointer, or the words picked when they are one. */
+        address: string | null
+        /** Opened on a link with nothing picked: no file items. */
+        onLink: boolean
+    }>(NO_CONTEXT_MENU)
+    const hoveredLinkRef = useRef<string | null>(null)
 
     // keyboardSettings가 변경될 때 ref 업데이트 (실시간 적용)
     useEffect(() => {
@@ -560,14 +571,17 @@ export function TerminalView({
             // openLinkExternally is the allowlist that keeps that safe.
             linkHandler: {
                 allowNonHttpProtocols: true,
-                activate: (_event, uri) => {
+                activate: (event, uri) => {
+                    if (isMenuPress(event)) return
                     // A session link is the app's own address, never the OS's.
                     if (uri.startsWith(SESSION_LINK_PROTOCOL)) {
                         onSessionLinkRef.current?.(uri)
                         return
                     }
                     openLinkExternally(uri, linkSchemesRef.current)
-                }
+                },
+                hover: (_event, uri) => { hoveredLinkRef.current = uri },
+                leave: () => { hoveredLinkRef.current = null }
             }
         })
 
@@ -575,8 +589,11 @@ export function TerminalView({
         term.loadAddon(fitAddon)
 
         // URL links addon (http://, https://, localhost, etc.)
-        const webLinksAddon = new WebLinksAddon((_event, uri) => {
-            openLinkExternally(uri, linkSchemesRef.current)
+        const webLinksAddon = new WebLinksAddon((event, uri) => {
+            if (!isMenuPress(event)) openLinkExternally(uri, linkSchemesRef.current)
+        }, {
+            hover: (_event, uri) => { hoveredLinkRef.current = uri },
+            leave: () => { hoveredLinkRef.current = null }
         })
         term.loadAddon(webLinksAddon)
 
@@ -596,9 +613,12 @@ export function TerminalView({
         // Context menu handler for right-click on selected text
         const contextMenuHandler = (e: MouseEvent) => {
             const selection = term.getSelection()?.trim()
+            const linkUnder = hoveredLinkRef.current ? webAddressOf(hoveredLinkRef.current) : null
+            // a word of the link may be picked (xterm picks one on a right-click): the link is what was meant
+            const onLink = linkUnder !== null && (!selection || linkUnder.includes(selection))
 
-            if (!selection) {
-                return // No selection, let default context menu show
+            if (!selection && !onLink) {
+                return // Nothing to act on, let default context menu show
             }
 
             e.preventDefault()
@@ -608,8 +628,10 @@ export function TerminalView({
                 visible: true,
                 x: e.clientX,
                 y: e.clientY,
-                selectedText: selection,
-                pathCandidates: selectedPathCandidates(term) ?? [selection]
+                selectedText: onLink ? linkUnder : selection,
+                pathCandidates: onLink ? [] : selectedPathCandidates(term) ?? [selection],
+                address: onLink ? linkUnder : webAddressOf(selection),
+                onLink
             })
         }
 
@@ -997,7 +1019,7 @@ export function TerminalView({
         if (!term || !sessionLinksEnabled) return
 
         const sessionLinksAddon = new WebLinksAddon(
-            (_event, uri) => onSessionLinkRef.current?.(uri),
+            (event, uri) => { if (!isMenuPress(event)) onSessionLinkRef.current?.(uri) },
             { urlRegex: SESSION_LINK_REGEX }
         )
         term.loadAddon(sessionLinksAddon)
@@ -1019,7 +1041,7 @@ export function TerminalView({
         if (!term || !urlRegex) return
 
         const appLinksAddon = new WebLinksAddon(
-            (_event, uri) => openLinkExternally(uri, linkSchemesRef.current),
+            (event, uri) => { if (!isMenuPress(event)) openLinkExternally(uri, linkSchemesRef.current) },
             { urlRegex }
         )
         term.loadAddon(appLinksAddon)
@@ -1034,7 +1056,7 @@ export function TerminalView({
 
     // Context menu handlers
     const closeContextMenu = useCallback(() => {
-        setContextMenu({ visible: false, x: 0, y: 0, selectedText: '', pathCandidates: [] })
+        setContextMenu(NO_CONTEXT_MENU)
     }, [])
 
     // The selection may be only a piece of a path, so each candidate is tried until one exists on disk.
@@ -1109,6 +1131,12 @@ export function TerminalView({
         await window.api.openExternal(text)
     }, [contextMenu.selectedText, closeContextMenu])
 
+    const handleOpenInApp = useCallback(() => {
+        const address = contextMenu.address
+        closeContextMenu()
+        if (address) onOpenLinkInApp?.(id, address)
+    }, [contextMenu.address, closeContextMenu, onOpenLinkInApp, id])
+
     // Close context menu on click outside
     useEffect(() => {
         const handleClickOutside = () => {
@@ -1182,7 +1210,7 @@ export function TerminalView({
                     style={{ left: contextMenu.x, top: contextMenu.y }}
                     onClick={(e) => e.stopPropagation()}
                 >
-                    <button
+                    {!contextMenu.onLink && <><button
                         className="w-full px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-700 flex items-center gap-2"
                         onClick={handleOpenInEditor}
                     >
@@ -1195,7 +1223,7 @@ export function TerminalView({
                     >
                         <FolderOpen size={14} />
                         Reveal in Finder
-                    </button>
+                    </button></>}
                     <button
                         className="w-full px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-700 flex items-center gap-2"
                         onClick={handleOpenAsLink}
@@ -1203,6 +1231,17 @@ export function TerminalView({
                         <ExternalLink size={14} />
                         Open as Link
                     </button>
+                    {contextMenu.address && onOpenLinkInApp && (
+                        <button
+                            data-testid="terminal-menu-link-in-app"
+                            title="In the Browser tab, inside CLI Manager"
+                            className="w-full px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-700 flex items-center gap-2"
+                            onClick={handleOpenInApp}
+                        >
+                            <Globe size={14} />
+                            Open in App
+                        </button>
+                    )}
                 </div>,
                 document.body
             )}

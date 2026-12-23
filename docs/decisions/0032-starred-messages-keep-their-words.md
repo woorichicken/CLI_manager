@@ -3,7 +3,7 @@ description: When changing what a starred message keeps, where, how a star finds
 authority: Rationale for one star, the kept copy of its words, and refusing to go to a message that does not fit
 status: active
 owner: maintainer
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-23
 ---
 
 # 0032. A starred message keeps its words on this Mac, and never leads to another message
@@ -22,6 +22,9 @@ kept in the app; the Mac first, the phone in a later change.
 - **One star.** Done with it: take the star off.
 - **The words are kept with the star**, masked by the feedback report's rules (`maskSecrets.ts`) before they are written, cut
   at 20,000 characters. `userData/starred-messages.json`, 0600, 1,000 stars; past that a new one is refused, none is dropped.
+- **A line of the person's own** (2026-12-23, e76ea1a2) can go on a star, when it is made or later in the list: one line, 200
+  characters, masked before it is cut, in the same file. The star is made by the one press as before; the line beside it asks
+  for nothing and goes away untouched. It is not searched for a message and goes where the kept words go, no further.
 - **This Mac's windows only.** No phone route, no Control API, no feedback report. A phone's snapshot does not carry the
   conversation id either.
 - **A star belongs to a conversation, not to a session**: the agent's conversation id, the machine it ran on, the turn's time and

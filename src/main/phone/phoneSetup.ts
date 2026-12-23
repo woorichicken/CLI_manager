@@ -429,6 +429,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         quickRepliesSet: () => ((deps.store.get('settings') as UserSettings | undefined)?.chat?.quickReplies ?? []).some((reply) => reply.trim()),
         pinLastMessage: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.pinLastMessage === true,
         foldWorkOff: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.foldWork === false,
+        progressReports: () => (deps.store.get('settings') as UserSettings | undefined)?.showProgressReports === true,
         hideOtherSessions: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.otherSessionMessages === 'hide',
         macOrder: () => {
             const ts = tailscale.peek()

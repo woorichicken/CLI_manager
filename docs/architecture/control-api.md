@@ -294,7 +294,8 @@ error until it has a row, and T488 counts the rows against the interface.
 - Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
   (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
   move itself; `aiFolderName` is open), `keyboard` and `chat` (not opened yet; `chat` holds the dictation log, 0012).
-  `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open.
+  `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open, and
+  `showProgressReports` (Settings › Chat «Show progress reports»; null: off).
   The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
   `hiddenBots` (bots taken off the Bots section with Remove from Sidebar — a bot name, or `<host id>/<name>` for a bot
   on another Mac (2026-12-22, `isHiddenBotEntry`), at most 64, a bad one `400 bad_setting`) are open. With `showBots` off a bot's home is drawn nowhere in the Folders view (like the

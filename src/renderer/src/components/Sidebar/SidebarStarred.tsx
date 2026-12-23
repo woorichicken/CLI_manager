@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { Check, Copy, Star } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Copy, PencilLine, Star } from 'lucide-react'
 import { CHAT_AGENT_NAMES } from '../../../../shared/conversation'
-import { isSameMessage, type StarredMessage } from '../../../../shared/stars'
+import { isSameMessage, STAR_NOTE_MAX, type StarredMessage } from '../../../../shared/stars'
 import { shortActivityTime, TIME_REFRESH_MS } from './SidebarThreads'
 import type { StarredRow } from './useStarredView'
 
@@ -21,6 +21,7 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
     const [removed, setRemoved] = useState<StarredRow[]>([])
     const [failure, setFailure] = useState<string | null>(null)
     const [copiedId, setCopiedId] = useState<string | null>(null)
+    const [noting, setNoting] = useState<string | null>(null)
     useEffect(() => {
         const tick = window.setInterval(() => setNow(Date.now()), TIME_REFRESH_MS)
         return () => window.clearInterval(tick)
@@ -47,6 +48,13 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
         window.setTimeout(() => setCopiedId((id) => (id === star.id ? null : id)), COPIED_MS)
     }
 
+    const saveNote = async (star: StarredMessage, text: string | null): Promise<void> => {
+        setNoting(null)
+        if (text === null || text.trim() === (star.note ?? '')) return
+        const result = await window.api.noteStar(star.id, text)
+        setFailure(result.ok ? null : result.message)
+    }
+
     return (
         <>
             {failure && <div role="alert" className="px-2 py-1.5 text-[11px] text-red-400" data-testid="sidebar-starred-error">{failure}</div>}
@@ -62,36 +70,66 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
                         const saidAt = star.saidAt ? Date.parse(star.saidAt) : star.starredAt
                         return (
                             <div key={star.id} role="listitem" className={`group relative rounded-md transition-colors ${selected ? 'bg-blue-500/20' : 'hover:bg-white/5'} ${starred ? '' : 'opacity-50'}`}>
-                                <button
-                                    type="button"
-                                    data-testid="sidebar-starred-row"
-                                    data-star-id={star.id}
-                                    data-closed={session ? undefined : 'true'}
-                                    data-selected={selected ? 'true' : undefined}
-                                    aria-current={selected ? 'true' : undefined}
-                                    disabled={!starred}
-                                    title={star.preview}
-                                    onClick={() => onOpen(row)}
-                                    className="w-full min-w-0 text-left pl-[27px] pr-2 py-[7px]"
-                                >
-                                    <span className="text-[12.5px] leading-[1.45] text-gray-200 line-clamp-2 break-words" data-testid="sidebar-starred-words">{star.preview}</span>
-                                    <span className="flex items-center gap-1.5 mt-[3px] text-[11px] text-gray-500">
-                                        <span className="flex-1 min-w-0 truncate" data-testid="sidebar-starred-where" title={where}>{where}</span>
-                                        {!session && <span className="shrink-0 text-[10px] border border-white/[0.14] rounded-full px-1.5 text-gray-400">Closed</span>}
-                                        <span className={`shrink-0 min-w-[18px] text-right group-hover:opacity-0 group-focus-within:opacity-0 ${copiedId === star.id ? 'opacity-0' : ''}`} title={new Date(saidAt).toLocaleString()}>{shortActivityTime(saidAt, now)}</span>
-                                    </span>
-                                </button>
-                                <button
-                                    type="button"
-                                    data-testid="sidebar-starred-copy"
-                                    data-copied={copiedId === star.id ? 'true' : undefined}
-                                    title={copiedId === star.id ? 'Copied' : 'Copy message'}
-                                    aria-label={copiedId === star.id ? 'Copied' : 'Copy message'}
-                                    onClick={() => void copy(star)}
-                                    className={`absolute right-[5px] bottom-[4px] p-[4px] rounded text-gray-400 hover:text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100 ${copiedId === star.id ? '' : 'opacity-0'}`}
-                                >
-                                    {copiedId === star.id ? <Check size={12} className="text-emerald-400" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                                </button>
+                                {/* the message's own box: what sits at its foot stays off the note under it */}
+                                <div className="relative">
+                                    <button
+                                        type="button"
+                                        data-testid="sidebar-starred-row"
+                                        data-star-id={star.id}
+                                        data-closed={session ? undefined : 'true'}
+                                        data-selected={selected ? 'true' : undefined}
+                                        aria-current={selected ? 'true' : undefined}
+                                        disabled={!starred}
+                                        title={star.preview}
+                                        aria-describedby={star.note ? `star-note-${star.id}` : undefined}
+                                        onClick={() => onOpen(row)}
+                                        className="w-full min-w-0 text-left pl-[27px] pr-2 py-[7px]"
+                                    >
+                                        <span className="text-[12.5px] leading-[1.45] text-gray-200 line-clamp-2 break-words" data-testid="sidebar-starred-words">{star.preview}</span>
+                                        <span className="flex items-center gap-1.5 mt-[3px] text-[11px] text-gray-500">
+                                            <span className="flex-1 min-w-0 truncate" data-testid="sidebar-starred-where" title={where}>{where}</span>
+                                            {!session && <span className="shrink-0 text-[10px] border border-white/[0.14] rounded-full px-1.5 text-gray-400">Closed</span>}
+                                            <span className={`shrink-0 min-w-[18px] text-right group-hover:opacity-0 group-focus-within:opacity-0 ${copiedId === star.id ? 'opacity-0' : ''}`} title={new Date(saidAt).toLocaleString()}>{shortActivityTime(saidAt, now)}</span>
+                                        </span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        data-testid="sidebar-starred-copy"
+                                        data-copied={copiedId === star.id ? 'true' : undefined}
+                                        title={copiedId === star.id ? 'Copied' : 'Copy message'}
+                                        aria-label={copiedId === star.id ? 'Copied' : 'Copy message'}
+                                        onClick={() => void copy(star)}
+                                        className={`absolute right-[5px] bottom-[4px] p-[4px] rounded text-gray-400 hover:text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100 ${copiedId === star.id ? '' : 'opacity-0'}`}
+                                    >
+                                        {copiedId === star.id ? <Check size={12} className="text-emerald-400" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                                    </button>
+                                </div>
+                                {noting === star.id ? (
+                                    <NoteInput initial={star.note ?? ''} onDone={(text) => void saveNote(star, text)} />
+                                ) : star.note ? (
+                                    <button
+                                        type="button"
+                                        id={`star-note-${star.id}`}
+                                        data-testid="sidebar-starred-note"
+                                        disabled={!starred}
+                                        title={`${star.note} — click to edit`}
+                                        onClick={() => setNoting(star.id)}
+                                        className="block w-full text-left pl-[27px] pr-2 pb-[7px] -mt-[3px] text-[11.5px] leading-[1.4] text-amber-200/90 break-words hover:text-amber-100"
+                                    >
+                                        {star.note}
+                                    </button>
+                                ) : starred && (
+                                    <button
+                                        type="button"
+                                        data-testid="sidebar-starred-add-note"
+                                        title="Add a note"
+                                        aria-label="Add a note"
+                                        onClick={() => setNoting(star.id)}
+                                        className="absolute left-[5px] top-[26px] p-[3px] rounded text-gray-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-gray-200 hover:bg-white/10"
+                                    >
+                                        <PencilLine size={12} aria-hidden="true" />
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     data-testid="sidebar-starred-star"
@@ -109,5 +147,41 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
                 </div>
             )}
         </>
+    )
+}
+
+/** Enter or leaving it saves, Esc leaves the note as it was; emptied, the note is taken off. */
+function NoteInput({ initial, onDone }: { initial: string; onDone: (text: string | null) => void }) {
+    const [text, setText] = useState(initial)
+    const input = useRef<HTMLInputElement>(null)
+    const settled = useRef(false)
+    useEffect(() => { input.current?.select() }, [])
+    const done = (result: string | null): void => {
+        if (settled.current) return
+        settled.current = true
+        onDone(result)
+    }
+    return (
+        <div className="pl-[27px] pr-2 pb-[7px]">
+            <input
+                ref={input}
+                type="text"
+                autoFocus
+                data-testid="sidebar-starred-note-input"
+                value={text}
+                maxLength={STAR_NOTE_MAX}
+                placeholder="Note"
+                aria-label="Note on this star"
+                onChange={(event) => setText(event.target.value)}
+                onBlur={() => done(text)}
+                onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    done(event.key === 'Enter' ? text : null)
+                }}
+                className="w-full px-1.5 py-0.5 rounded border border-amber-400/40 bg-black/30 text-[11.5px] text-gray-100 outline-none focus:border-amber-400"
+            />
+        </div>
     )
 }

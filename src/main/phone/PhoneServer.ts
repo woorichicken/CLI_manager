@@ -104,6 +104,8 @@ export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' |
     pinLastMessage?(): boolean
     /** Settings › Chat «Collapse work» is off: a phone opens the running block too, as the Mac does */
     foldWorkOff?(): boolean
+    /** Settings › Chat «Show progress reports» is on: the phone's chat draws them outside the work too */
+    progressReports?(): boolean
     /** Settings › Chat «Messages from other sessions» is Hide (efa3932b r2): the phone's chat leaves them out too */
     hideOtherSessions?(): boolean
     /** `enabled` null = not known yet (Tailscale unread, nothing saved): /me leaves `macs` out */
@@ -456,6 +458,7 @@ export class PhoneServer {
             // only the off state travels: an older page treats a missing key as the default (on)
             ...(this.deps.foldWorkOff?.() ? { foldWork: false as const } : {}),
             // only Hide travels, the same way: a missing key is the default (dim)
+            ...(this.deps.progressReports?.() ? { progressReports: true as const } : {}),
             ...(this.deps.hideOtherSessions?.() ? { otherSessionMessages: 'hide' as const } : {}),
             // no Dock on this Mac: the page has no line for it at all
             ...(this.deps.dock?.installed() ? { dock: true as const } : {})

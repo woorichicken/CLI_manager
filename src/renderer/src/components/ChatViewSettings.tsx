@@ -16,6 +16,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const pinLast = chat.pinLastMessage === true
     const openInApp = chat.openFilesInApp !== false
     const foldWork = chat.foldWork !== false
+    const progressReports = settings.showProgressReports === true
     const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
     const newSessionView = settings.newSessionView ?? DEFAULT_NEW_SESSION_VIEW
@@ -76,6 +77,13 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         <p className="text-xs text-gray-400 mt-0.5">On: tool calls stay folded under one line, even while the agent works, until you open them. A question still opens its block. Off: the running block opens.</p>
                     </div>
                     {toggle(foldWork, () => update({ foldWork: !foldWork }), 'chat-setting-fold-work', 'Collapse work')}
+                </div>
+                <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
+                    <div>
+                        <p className="text-sm text-white">Show progress reports</p>
+                        <p className="text-xs text-gray-400 mt-0.5">On: what the agent says between steps — Codex reports its progress this way — stands in the chat, between the folded work. Off: it stays inside the work, under the line you open. A phone follows this.</p>
+                    </div>
+                    {toggle(progressReports, () => setSettings((prev) => ({ ...prev, showProgressReports: !progressReports })), 'chat-setting-progress-reports', 'Show progress reports')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
                     <div>
