@@ -21,7 +21,7 @@ export function memory(data: Record<string, unknown> = {}): { get: (key: string)
     return { get: (key) => structuredClone(data[key]), set: (key, value) => void (data[key] = structuredClone(value)) }
 }
 
-export async function owner(box: Sandbox, more: Partial<ControlApiDeps> = {}, cronMore: Record<string, unknown> = {}): Promise<Owner> {
+export async function owner(box: Sandbox, more: Partial<ControlApiDeps> = {}, cronMore: Record<string, unknown> = {}, hooks: { beforeOpen?: () => Promise<unknown> } = {}): Promise<Owner> {
     const store = memory()
     const checklists = new ChecklistStore(store)
     const crons = new CronStore(store)
@@ -30,6 +30,7 @@ export async function owner(box: Sandbox, more: Partial<ControlApiDeps> = {}, cr
         store: crons,
         openSession: async (input: { name?: string }) => {
             runs.push(input.name ?? '')
+            await hooks.beforeOpen?.()
             return { sessionId: 'opened-1', terminalStarted: true, promptSent: true }
         },
         loops: () => ({ projects: [], sessions: [] }), typeIntoLoop: async () => 'submitted', apiOn: () => true, hasTerminal: () => false,

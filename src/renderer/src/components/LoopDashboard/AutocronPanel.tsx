@@ -99,17 +99,39 @@ interface FormProps {
     loopProjects: LoopProject[]
     onCancel: () => void
     /** `runNow`: the person chose «Save & run now» — the detail view runs the job once. `macId`: it was saved on that Mac. */
-    onSaved: (cron: CronView, runNow: boolean, there?: { macId: string; detail: OwnerCronDetail }) => void
+    onSaved: (cron: CronView, runNow: boolean, there?: { macId: string; detail: OwnerCronDetail; problem?: string }) => void
     /** Macs a new job can be made on, besides this one. */
     macs?: OwnerMac[]
     /** The job lives on this other Mac (or is to be made there): it is saved there, its folders and bots are that Mac's. */
     owner?: { mac: Pick<OwnerMac, 'id' | 'name'>; rev?: string }
 }
 
+/** What another person changed of a job while it was edited here, in words. */
+function changedWords(before: CronView, now: CronView): string {
+    const parts: Array<[string, (job: CronView) => unknown]> = [
+        ['name', (job) => job.name], ['schedule', (job) => job.schedule], ['prompt', (job) => job.prompt], ['«paused»', (job) => job.enabled],
+        ['what it runs', (job) => [job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task]], ['«if missed»', (job) => job.missed]
+    ]
+    const changed = parts.filter(([, of]) => JSON.stringify(of(before)) !== JSON.stringify(of(now))).map(([name]) => name)
+    return changed.length ? `its ${changed.join(', ')} ${changed.length === 1 ? 'was' : 'were'} changed` : 'it was changed'
+}
+
 export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, onSaved, macs = [], owner }: FormProps) {
     const [macId, setMacId] = useState<string | null>(owner?.mac.id ?? null)
     const mac = owner?.mac ?? macs.find((entry) => entry.id === macId) ?? null
-    const [there, setThere] = useState<OwnerCronChoices | null>(null)
+    const [read, setThere] = useState<{ macId: string; choices: OwnerCronChoices } | null>(null)
+    // another Mac's choices are never this one's, not even for one render
+    const there = read && read.macId === macId ? read.choices : null
+    const [rev, setRev] = useState(owner?.rev)
+    const [base, setBase] = useState(initial)
+    // cancelled or replaced while its Mac was asked: the answer is not about what is on screen any more
+    const closed = useRef(false)
+    useEffect(() => {
+        closed.current = false
+        return () => {
+            closed.current = true
+        }
+    }, [])
     const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = mac ? there?.loops ?? [] : ownLoops
     const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
     const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
@@ -134,7 +156,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         let alive = true
         void window.api.getOwnerCronChoices(macId).then((answer) => {
             if (!alive) return
-            if (answer.ok) setThere(answer.value)
+            if (answer.ok) setThere({ macId, choices: answer.value })
             else setError(answer.message)
         })
         return () => {
@@ -148,7 +170,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         setLoopProjectId(id ? '' : ownLoops[0]?.id ?? '')
     }
     useEffect(() => {
-        if (mac && !loopProjectId && there?.loops[0]) setLoopProjectId(there.loops[0].id)
+        if (mac && !loopProjectId && there?.loops?.[0]) setLoopProjectId(there.loops[0].id)
     }, [mac, there, loopProjectId])
 
     // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
@@ -187,10 +209,22 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         }
         setSaving(true)
         if (mac) {
-            const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, input, owner?.rev)
+            const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, input, rev)
+            if (closed.current) return
+            if (!answer.ok) {
+                const now = answer.changed && initial ? await window.api.getOwnerCron(mac.id, initial.id) : null
+                if (closed.current) return
+                setSaving(false)
+                if (!now?.ok || !base) return setError(answer.message)
+                setRev(now.value.rev)
+                setBase(now.value.cron)
+                return setError(`On ${mac.name}, ${changedWords(base, now.value.cron)} meanwhile. Save again to put yours over it, or Cancel to look at it.`)
+            }
+            // run as it was saved, now — not whenever its row is next looked at
+            const ran = runNow ? await window.api.actOnOwnerCron(mac.id, answer.value.cron.id, 'run', answer.value.rev) : null
+            if (closed.current) return
             setSaving(false)
-            if (answer.ok) onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value })
-            else setError(answer.message)
+            onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value, ...(ran && !ran.ok ? { problem: `Saved, but not run. ${ran.message}` } : {}) })
             return
         }
         const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)
@@ -214,7 +248,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                         <select className={field} value={macId ?? ''} onChange={(e) => chooseMac(e.target.value || null)} data-testid="autocron-mac">
                             <option value="">This Mac</option>
                             {macs.map((entry) => (
-                                <option key={entry.id} value={entry.id} disabled={!entry.reachable}>{entry.name}{entry.reachable ? '' : ' — can\'t be reached'}</option>
+                                <option key={entry.id} value={entry.id} disabled={!entry.reachable || entry.older}>{entry.name}{!entry.reachable ? ' — can\'t be reached' : entry.older ? ' — runs an older CLI Manager' : ''}</option>
                             ))}
                         </select>
                         {mac && <p className="mt-1 text-[11px] text-gray-500">It runs on {mac.name} only, in a folder there — not while {mac.name} is off.</p>}
@@ -286,11 +320,13 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                         </div>
                     </>
                 ) : mode === 'bot' ? (
-                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} elsewhere={mac ? there?.bots ?? null : undefined} />
+                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} elsewhere={mac ? there?.bots ?? null : undefined} unread={mac && there && !there.bots ? `${mac.name} did not say which bots it has.` : undefined} />
                 ) : (
                     <div>
                         <span className={label}>Loop</span>
-                        {loopProjects.length === 0 ? (
+                        {mac && there && !there.loops ? (
+                            <p className="text-xs text-amber-300">{mac.name} did not say which loops it has.</p>
+                        ) : loopProjects.length === 0 ? (
                             <p className="text-xs text-gray-500">No loop projects yet — promote a workspace to Loop first.</p>
                         ) : (
                             <select className={field} value={loopProjectId} onChange={(e) => setLoopProjectId(e.target.value)} data-testid="autocron-loop">
@@ -535,7 +571,10 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     const { crons, runs } = useCrons()
     const others = useSharedCrons(active)
     // null: every Mac · 'this': this one
-    const [onMac, setOnMac] = useState<string | null>(null)
+    const [pickedMac, setOnMac] = useState<string | null>(null)
+    // a Mac that left the list takes its filter along
+    const onMac = pickedMac === 'this' ? (others.macs.length > 0 ? 'this' : null) : others.macs.some((mac) => mac.id === pickedMac) ? pickedMac : null
+    const olderMac = others.macs.find((mac) => mac.id === onMac && mac.older)
     const ownShown = onMac === null || onMac === 'this' ? crons : []
     const othersShown = others.crons.filter((entry) => onMac === null || entry.mac.id === onMac)
     const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -566,7 +605,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     }, [layout.mode, active])
 
     // the job as its Mac took it: shown (and acted on) until it is read again
-    const [savedThere, setSavedThere] = useState<{ key: string; detail: OwnerCronDetail } | null>(null)
+    const [savedThere, setSavedThere] = useState<{ key: string; detail: OwnerCronDetail; problem?: string } | null>(null)
     const selected = crons.find((c) => c.id === selectedId) ?? null
     const selectedThere = others.crons.find((c) => c.key === selectedId) ?? null
     const pick = (id: string) => {
@@ -595,7 +634,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
             </div>
             {others.macs.length > 0 && <OwnerMacFilter macs={others.macs} value={onMac} onChange={setOnMac} />}
             <div className="flex-1 overflow-y-auto">
-                {ownShown.length + othersShown.length === 0 && <p className="px-3 py-4 text-xs text-gray-600">No jobs yet.</p>}
+                {ownShown.length + othersShown.length === 0 && <p className="px-3 py-4 text-xs text-gray-600">{olderMac ? `${olderMac.name} runs an older CLI Manager — its jobs show here once it is updated.` : 'No jobs yet.'}</p>}
                 {ownShown.map((c) => (
                     <button
                         key={c.id}
@@ -681,8 +720,8 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                             setEditing(null)
                             setSelectedId(id)
                             if (there) setAwaitedId(id)
-                            setSavedThere(there ? { key: id, detail: there.detail } : null)
-                            if (runNow) setRunOnOpenId(id)
+                            setSavedThere(there ? { key: id, detail: there.detail, problem: there.problem } : null)
+                            if (runNow && !there) setRunOnOpenId(id)
                         }}
                     />
                 ) : selected ? (
@@ -699,14 +738,14 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     <OwnerCronDetailView
                         key={selectedThere.key}
                         cron={selectedThere}
-                        saved={savedThere?.key === selectedThere.key ? savedThere.detail : null}
+                        saved={savedThere?.key === selectedThere.key ? savedThere : null}
                         onEdit={(detail) => {
                             setEditingThere({ ...detail, mac: selectedThere.mac })
                             setEditing('there')
                         }}
-                        runOnOpen={runOnOpenId === selectedThere.key}
-                        onRanOnOpen={clearRunOnOpen}
                     />
+                ) : awaitedId && awaitedId === selectedId ? (
+                    <p className="flex-1 p-5 text-xs text-gray-500" data-testid="autocron-awaited">Saved. Waiting for its Mac to list it…{savedThere?.problem ? ` ${savedThere.problem}` : ''}</p>
                 ) : (
                     <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
                         <CalendarClock size={36} className="text-purple-400/40" />

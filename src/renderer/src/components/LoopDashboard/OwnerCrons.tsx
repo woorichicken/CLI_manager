@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { asOfWords } from '../../../../shared/hostCatalog'
 import type { OwnerCronAction, OwnerCronDetail, OwnerMac } from '../../../../shared/sharedCrons'
 import { useOwnerCron, type OwnerCron } from '../../hooks/useSharedCrons'
+import { screenChoiceCount } from '../../utils/screenChoice'
 import { formatWhen, MISSED_LABELS, runDetail, RunStatus } from './AutocronPanel'
 
 /** The Mac a job is on; grey, with the time it last answered, while it does not. */
@@ -62,6 +63,7 @@ export function OwnerCronRow({ cron: { mac, copy }, selected, onPick }: { cron: 
 /** What this Mac cannot do about the job, and why; null when it can. */
 function whyReadOnly(mac: OwnerMac): string | null {
     if (!mac.reachable) return `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. If it is off, this job does not run until it is on again. It can't be changed from here meanwhile.`
+    if (mac.older) return `${mac.name} runs an older CLI Manager — update it to change its jobs from here.`
     if (!mac.direct) return `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its jobs from here.`
     return null
 }
@@ -69,11 +71,11 @@ function whyReadOnly(mac: OwnerMac): string | null {
 const BUTTON = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 whitespace-nowrap'
 
 /** A job of another Mac: its copy at once, the whole of it when that Mac answers; every change is asked of that Mac. */
-export function OwnerCronDetailView({ cron, saved, onEdit, runOnOpen, onRanOnOpen }: { cron: OwnerCron; saved: OwnerCronDetail | null; onEdit: (detail: OwnerCronDetail) => void; runOnOpen: boolean; onRanOnOpen: () => void }): React.ReactElement {
+export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; saved: { detail: OwnerCronDetail; problem?: string } | null; onEdit: (detail: OwnerCronDetail) => void }): React.ReactElement {
     const { mac, copy } = cron
-    const { detail, problem, reload } = useOwnerCron(cron, saved)
+    const { detail, problem, settle } = useOwnerCron(cron, saved?.detail)
     const [busy, setBusy] = useState<string | null>(null)
-    const [message, setMessage] = useState<string | null>(null)
+    const [message, setMessage] = useState<string | null>(saved?.problem ?? null)
     const readOnly = whyReadOnly(mac)
     const whole = detail?.cron
     const rev = detail?.rev ?? copy.rev
@@ -81,31 +83,33 @@ export function OwnerCronDetailView({ cron, saved, onEdit, runOnOpen, onRanOnOpe
     const act = useCallback(async (action: OwnerCronAction): Promise<void> => {
         setBusy(action)
         setMessage(null)
-        // a job just made is run as it was saved: no earlier view of it to compare
         const answer = await window.api.actOnOwnerCron(mac.id, copy.id, action, rev)
         if (!answer.ok) setMessage(answer.message)
         // the next press is about the job as it is now
-        await reload()
+        await settle()
         setBusy(null)
-    }, [mac.id, copy.id, rev, reload])
+    }, [mac.id, copy.id, rev, settle])
 
-    const ranOnOpen = useRef(false)
+    const shown = useRef(true)
     useEffect(() => {
-        if (!runOnOpen || ranOnOpen.current) return
-        ranOnOpen.current = true
-        onRanOnOpen()
-        void act('run')
-    }, [runOnOpen, onRanOnOpen, act])
+        shown.current = true
+        return () => {
+            shown.current = false
+        }
+    }, [])
 
     const remove = (): void => {
         if (window.confirm(`Delete "${copy.name}" and its run history on ${mac.name}?`)) void act('remove')
     }
-    const open = async (sessionId: string): Promise<void> => {
-        setBusy(sessionId)
+    const open = async (runId: string): Promise<void> => {
+        setBusy(runId)
         setMessage(null)
-        const answer = await window.api.openOwnerCronRun(mac.id, copy.id, sessionId)
+        const choices = screenChoiceCount()
+        const answer = await window.api.openOwnerCronRun(mac.id, copy.id, runId)
         setBusy(null)
         if (!answer.ok) setMessage(answer.message)
+        // it can take a while: someone who went on to something else is not taken away from it
+        else if (shown.current && screenChoiceCount() === choices) await window.api.openCronSession(answer.value)
     }
 
     const what = copy.mode === 'new' ? `New ${copy.runs} session in ${whole?.cwd ?? copy.folder ?? 'a folder'}` : copy.mode === 'bot' ? (copy.tidy ? `Tidies the memory of the bot "${copy.runs}"` : `Wakes the bot "${copy.runs}"`) : 'Types into a loop'
@@ -152,6 +156,8 @@ export function OwnerCronDetailView({ cron, saved, onEdit, runOnOpen, onRanOnOpe
             <h3 className="mt-6 mb-2 text-[11px] uppercase tracking-wide text-gray-500">Runs</h3>
             {!detail ? (
                 <p className="text-xs text-gray-500">{copy.lastRun ? <>Last: {formatWhen(copy.lastRun.at)} <RunStatus run={copy.lastRun} />{copy.lastRun.note ? ` · ${copy.lastRun.note}` : ''}</> : 'No runs yet.'}{!readOnly && !problem && ` Reading the rest from ${mac.name}…`}</p>
+            ) : !detail.runs ? (
+                <p className="text-xs text-amber-300">Its runs could not be read from {mac.name}.</p>
             ) : detail.runs.length === 0 ? (
                 <p className="text-xs text-gray-600">No runs yet.</p>
             ) : (
@@ -164,8 +170,8 @@ export function OwnerCronDetailView({ cron, saved, onEdit, runOnOpen, onRanOnOpe
                                 {runDetail(run) && <span className="text-gray-500 break-words">{runDetail(run)}</span>}
                             </div>
                             {run.sessionId && copy.mode !== 'attach' && (
-                                <button className="inline-flex items-center gap-1 shrink-0 ml-auto whitespace-nowrap text-purple-300 hover:text-purple-200 disabled:opacity-40" disabled={off} onClick={() => void open(run.sessionId!)} data-testid="autocron-owner-open">
-                                    <ExternalLink size={11} className="shrink-0" /> {busy === run.sessionId ? 'Opening…' : run.closedAt !== undefined ? 'Resume' : 'Open session'}
+                                <button className="inline-flex items-center gap-1 shrink-0 ml-auto whitespace-nowrap text-purple-300 hover:text-purple-200 disabled:opacity-40" disabled={off} onClick={() => void open(run.id)} data-testid="autocron-owner-open">
+                                    <ExternalLink size={11} className="shrink-0" /> {busy === run.id ? 'Opening…' : run.closedAt !== undefined ? 'Resume' : 'Open session'}
                                 </button>
                             )}
                         </div>

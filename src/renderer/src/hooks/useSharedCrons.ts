@@ -44,7 +44,8 @@ export function useSharedCrons(active: boolean): { macs: OwnerMac[]; crons: Owne
 export interface OwnerCronRead {
     detail: OwnerCronDetail | null
     problem: string | null
-    reload: () => Promise<void>
+    /** Reads it again and waits until what is shown is the newest read. */
+    settle: () => Promise<void>
 }
 
 /** The whole job and its runs, read from its own Mac when it is opened and again when its row here changes. */
@@ -52,20 +53,28 @@ export function useOwnerCron(cron: OwnerCron, saved: OwnerCronDetail | null = nu
     const { mac, copy } = cron
     const [read, setRead] = useState<{ detail: OwnerCronDetail | null; problem: string | null }>({ detail: saved, problem: null })
     const newest = useRef(0)
+    const reading = useRef<Promise<void>>(Promise.resolve())
     const askable = mac.direct && mac.reachable
-    const reload = useCallback(async (): Promise<void> => {
+    const ask = useCallback(async (asked: number): Promise<void> => {
         if (!askable) return
-        const asked = ++newest.current
         const answer = await window.api.getOwnerCron(mac.id, copy.id)
         if (asked === newest.current) {
-            setRead((kept) => (answer.ok ? { detail: answer.value, problem: null } : { detail: kept.detail, problem: answer.message }))
+            setRead((kept) => (answer.ok ? { detail: answer.value.runs ? answer.value : { ...answer.value, runs: kept.detail?.runs ?? null }, problem: null } : { detail: kept.detail, problem: answer.message }))
         }
     }, [mac.id, copy.id, askable])
+    const reload = useCallback((): void => {
+        reading.current = ask(++newest.current).catch(() => undefined)
+    }, [ask])
+    const settle = useCallback(async (): Promise<void> => {
+        reload()
+        // a row that changed meanwhile started a newer read
+        for (let last: Promise<void> | null = null; last !== reading.current;) await (last = reading.current)
+    }, [reload])
     useEffect(() => {
-        void reload()
+        reload()
         return () => {
             newest.current++
         }
-    }, [reload, copy.rev, copy.lastRun?.at])
-    return { ...read, reload }
+    }, [reload, copy.rev, copy.lastRun?.at, copy.lastRun?.status, copy.lastRun?.note, copy.lastRun?.sessionId])
+    return { ...read, settle }
 }

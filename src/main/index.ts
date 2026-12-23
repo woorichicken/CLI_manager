@@ -1230,7 +1230,7 @@ sharedWorkChanged = (kind) => {
 /** An edit of another Mac's item, asked of that Mac (decision 0034). */
 const ownerCalls = new OwnerCalls({
     hostOf: (macId) => hostCatalog.hostOf(macId),
-    nameOf: (macId) => hostCatalog.otherMacs().find((mac) => mac.id === macId)?.name,
+    nameOf: (macId) => hostCatalog.nameOf(macId),
     apiOn: () => controlApiServer.state().running,
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { ...request, contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
@@ -1238,12 +1238,10 @@ const ownerCalls = new OwnerCalls({
 const sharedCrons = new SharedCrons({
     ask: (macId, request) => ownerCalls.ask(macId, request),
     read: (macId, path) => ownerCalls.read(macId, path),
-    nameOf: (macId) => hostCatalog.otherMacs().find((mac) => mac.id === macId)?.name || 'That Mac',
+    nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac',
     show: async (macId, sessionId) => {
         const target = hostCatalog.hostOf(macId)
-        if (!target || !(await showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS))) return false
-        controlApiService.focusSession(sessionId, 'autocron')
-        return true
+        return !!target && (hostCatalog.hostsOf(macId).some((host) => sessionById(sessionId)?.remote?.host === host.target) || showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS))
     }
 })
 noticeShare = new NoticeShare({
@@ -2955,7 +2953,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('shared-cron-act', (_e, macId: unknown, cronId: unknown, action: unknown, rev: unknown) => sharedCrons.act(macId, cronId, action, rev))
     ipcMain.handle('shared-cron-save', (_e, macId: unknown, cronId: unknown, input: unknown, rev: unknown) => sharedCrons.save(macId, cronId, input, rev))
     ipcMain.handle('shared-cron-choices', (_e, macId: unknown) => sharedCrons.choices(macId))
-    ipcMain.handle('shared-cron-open-run', (_e, macId: unknown, cronId: unknown, sessionId: unknown) => sharedCrons.openRun(macId, cronId, sessionId))
+    ipcMain.handle('shared-cron-open-run', (_e, macId: unknown, cronId: unknown, runId: unknown) => sharedCrons.openRun(macId, cronId, runId))
     // Retry on a host that does not answer (decision 0030): its daemon and its API are asked now, window or not
     ipcMain.handle('host-catalog-retry', async () => {
         await Promise.all([hostCatalog.retry(), hostSessions.tick()])

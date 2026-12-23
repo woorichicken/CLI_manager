@@ -56,6 +56,9 @@ class Accepted {
 }
 const accepted = (value: unknown): Accepted => new Accepted(value)
 
+/** How long a run asked for with `wait: false` is watched before the caller is let go. */
+const RUN_REFUSAL_MS = 1_500
+
 const OPEN_FILTER_WORDS = new Set(['1', 'true', '0', 'false'])
 
 function route(method: string, template: string, handler: JsonHandler): Route {
@@ -802,6 +805,13 @@ export class ControlApiServer {
             route('DELETE', '/v1/crons/:cron', onRev(jobNow, ({ params }) => ({ removed: crons().remove(job(params.cron).id) }))),
             route('GET', '/v1/crons/:cron/runs', ({ params }) => ({ runs: crons().runs(job(params.cron).id) ?? [] })),
             route('POST', '/v1/crons/:cron/run', onRev(jobNow, async ({ params, body }) => {
+                if (body.wait === false && !('expect' in body)) {
+                    // a refusal comes at once; past that the run's own row says how it went
+                    const run = crons().runNow(job(params.cron).id)
+                    run.catch((error) => console.warn('[autocron] a run started for another caller failed:', error))
+                    const early = await Promise.race([run, new Promise<null>((resolve) => setTimeout(resolve, RUN_REFUSAL_MS, null))])
+                    return early ? { run: early } : accepted({ started: true })
+                }
                 if (!('expect' in body)) return { run: await crons().runNow(job(params.cron).id) }
                 const expected = cronExpectation(body.expect)
                 try {
@@ -818,8 +828,8 @@ export class ControlApiServer {
             })),
             // another Mac shows a run's session: opened again when Autocron closed it, and no window comes forward here
             route('POST', '/v1/crons/:cron/open', async ({ params, body }) => {
-                if (typeof body.sessionId !== 'string') throw new ControlApiError(400, 'bad_request', 'sessionId is required.')
-                const sessionId = await crons().openForOtherMac(job(params.cron).id, body.sessionId)
+                if (typeof body.runId !== 'string') throw new ControlApiError(400, 'bad_request', 'runId is required.')
+                const sessionId = await crons().openForOtherMac(job(params.cron).id, body.runId)
                 if (!sessionId) throw new ControlApiError(409, 'session_closed', 'That run\'s session is closed, and no conversation was kept to open again.')
                 return { sessionId }
             }),

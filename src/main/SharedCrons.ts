@@ -6,8 +6,9 @@ import { cronRev } from './sharedWorkRows'
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const RUNS_MAX = 200
 const CHOICES_MAX = 500
-const PATHS: Record<OwnerCronAction, (path: string) => Pick<OwnerRequest, 'method' | 'path'>> = {
-    run: (path) => ({ method: 'POST', path: `${path}/run` }),
+const PATHS: Record<OwnerCronAction, (path: string) => Pick<OwnerRequest, 'method' | 'path' | 'body'>> = {
+    // started there: how it went is its run row, not this answer — an agent can take a minute to come up
+    run: (path) => ({ method: 'POST', path: `${path}/run`, body: { wait: false } }),
     pause: (path) => ({ method: 'POST', path: `${path}/pause` }),
     resume: (path) => ({ method: 'POST', path: `${path}/resume` }),
     remove: (path) => ({ method: 'DELETE', path })
@@ -16,7 +17,7 @@ const PATHS: Record<OwnerCronAction, (path: string) => Pick<OwnerRequest, 'metho
 export interface SharedCronsDeps {
     ask(macId: string, request: OwnerRequest): Promise<OwnerCallResult>
     read(macId: string, path: string): Promise<OwnerCallResult>
-    /** Shows here a session that runs on that Mac; false when it does not come. */
+    /** Waits until a session that runs on that Mac is in the list here; false when it does not come. */
     show(macId: string, sessionId: string): Promise<boolean>
     nameOf(macId: string): string
 }
@@ -76,8 +77,8 @@ export class SharedCrons {
         if (!job.ok) return { ok: false, message: job.message }
         const cron = readOwnerCron(record(job.body).cron)
         if (!cron) return { ok: false, message: `${this.deps.nameOf(ids.macId)} answered something that is not a job.` }
-        const listed = runs.ok ? record(runs.body).runs : []
-        const kept = Array.isArray(listed) ? listed.slice(0, RUNS_MAX).map(readOwnerRun).filter((run): run is CronRun => !!run) : []
+        const listed = runs.ok ? record(runs.body).runs : null
+        const kept = Array.isArray(listed) ? listed.slice(0, RUNS_MAX).map(readOwnerRun).filter((run): run is CronRun => !!run) : null
         return { ok: true, value: { cron, runs: kept, rev: cronRev(cron) } }
     }
 
@@ -85,7 +86,7 @@ export class SharedCrons {
         const ids = this.ids(macId, cronId)
         if (!ids || typeof action !== 'string' || !Object.hasOwn(PATHS, action)) return NOT_A_JOB
         const result = await this.deps.ask(ids.macId, { ...PATHS[action as OwnerCronAction](`/v1/crons/${ids.cronId}`), ...(typeof rev === 'string' && rev ? { rev } : {}) })
-        return result.ok ? { ok: true, value: null } : { ok: false, message: result.message }
+        return result.ok ? { ok: true, value: null } : refusal(result)
     }
 
     /** `cronId` null: a new job on that Mac. */
@@ -95,42 +96,42 @@ export class SharedCrons {
         const result = await this.deps.ask(ids.macId, {
             method: 'POST', path: cronId === null ? '/v1/crons' : `/v1/crons/${ids.cronId}`, body: record(input), ...(cronId !== null && typeof rev === 'string' ? { rev } : {})
         })
-        if (!result.ok) return { ok: false, message: result.message }
+        if (!result.ok) return refusal(result)
         const cron = readOwnerCron(record(result.body).cron)
-        return cron ? { ok: true, value: { cron, runs: [], rev: cronRev(cron) } } : { ok: false, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
+        return cron ? { ok: true, value: { cron, runs: cronId === null ? [] : null, rev: cronRev(cron) } } : { ok: false, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
     }
 
     async choices(macId: unknown): Promise<OwnerAnswer<OwnerCronChoices>> {
         if (typeof macId !== 'string' || !ID.test(macId)) return NOT_A_JOB
         const [workspaces, bots, loops] = await Promise.all(['/v1/workspaces', '/v1/bots', '/v1/loops'].map((path) => this.deps.read(macId, path)))
         if (!workspaces.ok) return { ok: false, message: workspaces.message }
-        const list = (result: OwnerCallResult, key: string): Record<string, unknown>[] => {
-            const value = result.ok ? record(result.body)[key] ?? result.body : []
-            return Array.isArray(value) ? value.slice(0, CHOICES_MAX).map(record) : []
+        const list = (result: OwnerCallResult, key: string): Record<string, unknown>[] | null => {
+            const value = result.ok ? record(result.body)[key] ?? result.body : null
+            return Array.isArray(value) ? value.slice(0, CHOICES_MAX).map(record) : null
         }
         const named = (entry: Record<string, unknown>, key: string): string | null => text(entry[key], 1_000) || null
         return {
             ok: true,
             value: {
-                folders: list(workspaces, 'workspaces').flatMap((entry) => {
+                folders: (list(workspaces, 'workspaces') ?? []).flatMap((entry) => {
                     const [name, path] = [named(entry, 'name'), named(entry, 'path')]
                     return name && path ? [{ name, path }] : []
                 }),
-                bots: list(bots, 'bots').flatMap((entry) => named(entry, 'name') ?? []),
-                loops: list(loops, 'projects').flatMap((entry) => {
+                bots: list(bots, 'bots')?.flatMap((entry) => named(entry, 'name') ?? []) ?? null,
+                loops: list(loops, 'projects')?.flatMap((entry) => {
                     const [id, name] = [named(entry, 'id'), named(entry, 'name')]
                     return id && name ? [{ id, name }] : []
-                })
+                }) ?? null
             }
         }
     }
 
     /** A run's session, shown here. One Autocron closed when it was done is opened again there first. */
-    async openRun(macId: unknown, cronId: unknown, sessionId: unknown): Promise<OwnerAnswer<string>> {
+    async openRun(macId: unknown, cronId: unknown, runId: unknown): Promise<OwnerAnswer<string>> {
         const ids = this.ids(macId, cronId)
-        if (!ids || typeof sessionId !== 'string' || !ID.test(sessionId)) return NOT_A_JOB
+        if (!ids || typeof runId !== 'string' || !ID.test(runId)) return NOT_A_JOB
         const name = this.deps.nameOf(ids.macId)
-        const result = await this.deps.ask(ids.macId, { method: 'POST', path: `/v1/crons/${ids.cronId}/open`, body: { sessionId } })
+        const result = await this.deps.ask(ids.macId, { method: 'POST', path: `/v1/crons/${ids.cronId}/open`, body: { runId } })
         if (!result.ok) return { ok: false, message: result.message }
         const opened = record(result.body).sessionId
         if (typeof opened !== 'string' || !ID.test(opened)) return { ok: false, message: `That session is closed on ${name}.` }
@@ -143,5 +144,8 @@ export class SharedCrons {
         return typeof macId === 'string' && ID.test(macId) && typeof cronId === 'string' && ID.test(cronId) ? { macId, cronId } : null
     }
 }
+
+const refusal = (result: Extract<OwnerCallResult, { ok: false }>): { ok: false; message: string; changed?: true } =>
+    ({ ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) })
 
 const NOT_A_JOB: { ok: false; message: string } = { ok: false, message: 'Not a job.' }
