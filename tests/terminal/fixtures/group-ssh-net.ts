@@ -117,7 +117,7 @@ export class GroupSshNet {
             const made = there.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
             return {
                 id: there.id ?? made, name: own[0]?.name ?? there.name, host: there.host, hostIds: own.map((host) => host.id), otherNames: own.slice(1).map((host) => host.name),
-                reachable: there.reachable, asOf: there.asOf, mark: there.groupMark, was: there.was ?? (there.id !== null && made !== there.id ? made : null)
+                reachable: there.reachable, appClosed: there.apiOff, asOf: there.asOf, mark: there.groupMark, was: there.was ?? (there.id !== null && made !== there.id ? made : null)
             }
         })
     }

@@ -10,7 +10,8 @@ import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '.
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
-import { exec } from 'child_process'
+import { exec, execFileSync } from 'child_process'
+import { createHash } from 'crypto'
 import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
@@ -1374,6 +1375,16 @@ const groupLogins = process.env.CLIMANGER_TEST_USERDATA && !(process.env.CLIMANA
     letSessionsIn: () => { if (!foreignSessions.settings().enabled) foreignSessions.setEnabled(true) },
     sshBinary: remoteSshBinary
 })
+/** The hardware's own id, hashed: kept in config.json only, to tell a copied disk from this Mac. */
+function machineMark(): string {
+    if (process.env.CLIMANGER_TEST_USERDATA) return 'test'
+    try {
+        const uuid = /"IOPlatformUUID" = "([^"]+)"/.exec(execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8', timeout: 3_000 }))?.[1]
+        return uuid ? createHash('sha256').update(uuid).digest('hex').slice(0, 32) : ''
+    } catch {
+        return ''
+    }
+}
 const macGroup: MacGroup = new MacGroup({
     store,
     ...(groupLogins ? { logins: groupLogins } : {}),
@@ -1389,6 +1400,8 @@ const macGroup: MacGroup = new MacGroup({
     },
     me: () => hostCatalog.me,
     reached: () => hostCatalog.reached(),
+    apiOn: () => controlApiServer.state().running,
+    machine: machineMark,
     macs: () => groupMacs(),
     ask: async (host) => {
         const answer = await remoteControlApi.forward(host.target, host.name, { method: 'GET', path: GROUP_INFO_PATH, client: OWNER_CALLS_CLIENT })
@@ -1412,7 +1425,7 @@ function groupMacs(): GroupDirectMac[] {
         const made = mac.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
         return {
             id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), otherNames: own.slice(1).map((entry) => entry.name),
-            reachable: mac.reachable, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
+            reachable: mac.reachable, appClosed: mac.apiOff, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
         }
     })
 }
@@ -1514,7 +1527,7 @@ const sharedCrons = new SharedCrons({
 noticeShare = new NoticeShare({
     store: notices,
     me: () => hostCatalog.me,
-    macs: () => hostCatalog.listedMacs().filter((mac) => hostCatalog.inRange(mac.id ?? '')),
+    macs: () => hostCatalog.listedMacs().map((mac) => ({ ...mac, outside: !hostCatalog.inRange(mac.id ?? '') })),
     apiOn: () => controlApiServer.state().running,
     typing: () => noticeDelivery?.typing === true,
     call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
@@ -5623,7 +5636,7 @@ app.whenReady().then(async () => {
         noticeShare?.lookedAt()
         return noticeViews()
     })
-    ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id ? [{ id: mac.id, name: mac.name }] : [])))
+    ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id && !mac.outside ? [{ id: mac.id, name: mac.name }] : [])))
     const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
         try {
             work()

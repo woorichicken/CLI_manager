@@ -282,7 +282,7 @@ test.describe('T1003 the files', () => {
     })
 
     test('the words of a Mac that is being set up', () => {
-        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, update: false, bothWith: [], without: [{ name: 'A', off: false }], notTold: [], otherGroup: null, setting: true, signIn: null, problems: [], sameNetwork: false, ...over })
+        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: [], without: [{ name: 'A', off: false }], notTold: [], otherGroup: null, setting: true, signIn: null, problems: [], sameNetwork: false, ...over })
         expect(groupMacWords(mac({ off: { asOf: null } }), String)).toEqual({ chip: { tone: 'wait', text: 'Registering · 0 of 1' }, notes: [], warnings: ['It has not answered under its new login yet.'] })
         expect(groupMacWords(mac({ bothWith: ['A', 'B'], without: [{ name: 'C', off: true }, { name: 'D', off: true }] }), String).warnings).toEqual(['C and D are off — they register by themselves when they are on.'])
     })

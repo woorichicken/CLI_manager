@@ -5,7 +5,7 @@ import { appLogin, groupAlias, GROUP_HOSTS_MAX, isGroupHost, liveRows, type Grou
 import type { RemoteHost, RemoteHostInput } from '../../shared/remoteHosts'
 import { KeysFileError, setOurLines } from './authorizedKeys'
 import fs from 'fs'
-import { ensureGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
+import { ensureGroupKey, forgetGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
 import type { SelfReach } from './selfReach'
 
 /** A member that does not answer is looked for under its other names this often. */
@@ -62,6 +62,8 @@ export class GroupLogins {
         const letsIn = group ? others.filter((id) => appLogin(group, id, me)) : []
         const signsIn = group ? others.filter((id) => appLogin(group, me, id)) : []
         const problems: GroupProblem[] = []
+        // a key outlives no group: also on a disk copied to another Mac, which would hold the first one's
+        if (!group) forgetGroupKey(this.dir)
         let card: GroupCard | null = null
         if (group && letsIn.length + signsIn.length > 0) {
             const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)

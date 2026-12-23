@@ -23,6 +23,8 @@ export interface GroupDirectMac {
     hostIds: string[]
     otherNames: string[]
     reachable: boolean
+    /** The Mac answers and its app does not. */
+    appClosed: boolean
     asOf: number | null
     /** Changes whenever what it would say of the group does; null: its app is from before decision 0035; undefined: it has not answered since this app started. */
     mark: string | null | undefined
@@ -36,6 +38,10 @@ export interface MacGroupDeps {
     macs(): GroupDirectMac[]
     /** The ids of the Macs an entry here leads to. Asked with every answer, so without looking at anything else. */
     reached(): string[]
+    /** This Mac's Control API is on: off, no other Mac is reached. */
+    apiOn?(): boolean
+    /** Something of this machine that a copied disk does not take along. */
+    machine?(): string
     /** Asks a Mac what it knows (`GET /v1/group`), over its own ssh. */
     ask(host: HostSessionsHost): Promise<unknown>
     tell(host: HostSessionsHost, told: GroupTold): Promise<void>
@@ -62,6 +68,8 @@ interface Kept {
     group: GroupData | null
     /** The id this Mac has in the group; its own can change (a store that was restored or lost). */
     me: string | null
+    /** The machine this was kept on. */
+    machine: string | null
     /** By Mac id: what it last said, so a Mac that is off still shows what it had heard. */
     seen: Record<string, Seen>
     /** Groups this Mac was taken out of, with the version that did it: an older word of a Mac that has not heard is not a new invitation. */
@@ -108,6 +116,7 @@ function readKept(value: unknown): Kept {
     return {
         group: readGroupData(raw.group),
         me: typeof raw.me === 'string' && GROUP_MAC_ID.test(raw.me) ? raw.me : null,
+        machine: typeof raw.machine === 'string' ? raw.machine : null,
         seen,
         left: Object.fromEntries(left.slice(-LEFT_MAX)),
         notNow: Array.isArray(raw.notNow) ? raw.notNow.filter((id): id is string => typeof id === 'string') : [],
@@ -136,6 +145,10 @@ export class MacGroup {
 
     constructor(private readonly deps: MacGroupDeps) {
         this.kept = readKept(deps.store.get(MAC_GROUP_KEY))
+        const machine = deps.machine?.() ?? null
+        // a disk copied to another Mac (Migration Assistant) brings the group along: that one is new, and nobody confirmed it
+        if (this.kept.group && machine && this.kept.machine && machine !== this.kept.machine) this.kept = { ...readKept(null), machine }
+        else this.kept.machine = machine ?? this.kept.machine
     }
 
     private now(): number {
@@ -159,6 +172,8 @@ export class MacGroup {
     applyLogins(heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<void> {
         const { logins } = this.deps
         if (!logins) return Promise.resolve()
+        // under an id the group does not know every login would look like one too many
+        this.followOwnId()
         this.appliedAt = this.now()
         this.applying = this.applying.then(async () => {
             const { card, problems } = await logins.apply(this.kept.group, heard)
@@ -209,6 +224,7 @@ export class MacGroup {
      * asked again now, so one that is in another group by now is refused.
      */
     async confirm(macIds: readonly string[], added?: NewMac): Promise<GroupAnswer> {
+        this.followOwnId()
         const me = this.deps.me()
         const no = (message: string): GroupAnswer => ({ ok: false, message })
         const direct = new Map(this.deps.macs().flatMap((mac): Array<[string, GroupDirectMac]> => (mac.id ? [[mac.id, mac]] : [])))
@@ -283,25 +299,30 @@ export class MacGroup {
         if (told.to !== me || told.from === me) return
         const theirs: GroupData = groupOf(told.id, told.rows, told.cards)
         const heard = { entries: told.entries, seen: told.seen }
-        const mine = this.kept.group
         const myRow = theirs.rows.find((row) => row.id === me)
         if (!myRow || !liveRows(theirs).some((row) => row.id === told.from)) return
-        if (!mine) {
+        if (this.kept.group) {
+            if (!this.mergeWith(theirs, told.from, heard)) return
+        } else {
             if (myRow.removed || myRow.version <= (this.kept.left[theirs.id] ?? 0)) return
             this.setGroup(groupOf(theirs.id, mergeRows([], theirs.rows), theirs.cards), me, heard)
-        } else {
-            if (mine.id !== theirs.id && !eachHasTheOther(mine, me, theirs, told.from)) return
-            const rows = mergeRows(mine.rows, theirs.rows)
-            const id = mine.id < theirs.id ? mine.id : theirs.id
-            const merged = groupOf(id, rows, mine.cards, theirs.cards)
-            if (JSON.stringify(merged) === JSON.stringify(groupOf(mine.id, mergeRows(mine.rows, []), mine.cards))) return
-            const own = rows.find((row) => row.id === me)
-            if (own?.removed) {
-                this.kept.left = { ...this.kept.left, [id]: own.version }
-                this.setGroup(null, null)
-            } else this.setGroup(merged, me, heard)
         }
         void this.look()
+    }
+
+    /** What a member knows of the same group, or of one confirmed on both sides at once. True when it was news. */
+    private mergeWith(theirs: GroupData, from: string, heard?: Pick<GroupTold, 'entries' | 'seen'>): boolean {
+        const mine = this.kept.group!
+        const me = this.deps.me().id
+        if (mine.id !== theirs.id && !eachHasTheOther(mine, me, theirs, from)) return false
+        const merged = groupOf(mine.id < theirs.id ? mine.id : theirs.id, mergeRows(mine.rows, theirs.rows), mine.cards, theirs.cards)
+        if (JSON.stringify(merged) === JSON.stringify(groupOf(mine.id, mergeRows(mine.rows, []), mine.cards))) return false
+        const own = merged.rows.find((row) => row.id === me)
+        if (own?.removed) {
+            this.kept.left = { ...this.kept.left, [merged.id]: own.version }
+            this.setGroup(null, null)
+        } else this.setGroup(merged, me, heard)
+        return true
     }
 
     /** One round: hear what changed at the Macs that answer, then tell the ones that miss something confirmed here. */
@@ -320,10 +341,11 @@ export class MacGroup {
     }
 
     private async round(): Promise<void> {
+        this.followOwnId()
         if (this.now() - this.appliedAt >= TELL_AGAIN_MS) await this.applyLogins()
         const macs = this.deps.macs()
         await Promise.all(macs.map((mac) => this.hear(mac)))
-        this.followNewIds(macs)
+        this.endUntaken(macs)
         await Promise.all([...macs.map((mac) => this.tellOne(mac)), ...this.behindDoors(macs)])
         await this.findLost(macs)
     }
@@ -340,11 +362,10 @@ export class MacGroup {
         }
         if (!info || info.mac.id !== mac.id) return
         this.kept.seen[mac.id] = { mark: mac.mark, info }
-        const group = this.kept.group
-        const card = info.group?.id === group?.id ? info.group?.cards?.[mac.id] : undefined
-        // how a Mac is reached is its own to say, and it said so itself
-        if (group && card && card.rev > (group.cards?.[mac.id]?.rev ?? -1)) this.setGroup(groupOf(group.id, group.rows, group.cards, { [mac.id]: card }), this.kept.me)
-        else this.save()
+        // a member asked directly is heard too: the Mac a change was confirmed on may have no way to this one
+        const members = new Set(this.members())
+        const member = members.has(mac.id) || (mac.was !== null && members.has(mac.was))
+        if (!(member && info.group && liveRows(info.group).some((row) => row.id === mac.id) && this.mergeWith(info.group, mac.id))) this.save()
     }
 
     /** A new Mac is told over the login the person made; when it answers under its own name here, that door is done with. */
@@ -373,30 +394,33 @@ export class MacGroup {
     }
 
     /**
-     * A member whose own id changed (its store was restored or lost) says so itself, over the entry that led to it all
-     * along: it stays the member the person confirmed.
+     * This Mac's own id changed (its store was restored or lost): it stays the member the person confirmed, and says so
+     * itself — its old row points to the new one.
      */
-    private followNewIds(direct: GroupDirectMac[]): void {
+    private followOwnId(): void {
+        const { group, me: was } = this.kept
+        const me = this.deps.me()
+        if (!group || !was || was === me.id) return
+        const old = group.rows.find((row) => row.id === was)
+        if (!old || old.removed) return
+        const version = Math.min(old.version + 1, GROUP_VERSION_MAX)
+        const card = group.cards?.[was]
+        this.setGroup(groupOf(group.id, mergeRows(group.rows, [
+            { ...old, version, removed: true, now: me.id, at: this.now(), by: me.id },
+            { id: me.id, name: groupMacName(me.name) || old.name, version, at: this.now(), by: me.id, ...(old.hasLogin ? { hasLogin: old.hasLogin } : {}) }
+        ]), group.cards, card ? { [me.id]: card } : undefined), me.id)
+    }
+
+    /**
+     * Two Macs each confirmed a group with a third that was off: it took the one it heard of first. The other holds nobody
+     * but this Mac then, and would keep it from being added there — so it ends.
+     */
+    private endUntaken(macs: GroupDirectMac[]): void {
         const group = this.kept.group
-        if (!group) return
-        const live = new Set(liveRows(group).map((row) => row.id))
-        const me = this.deps.me().id
-        let rows = group.rows
-        for (const mac of direct) {
-            const said = mac.id ? this.kept.seen[mac.id]?.info : undefined
-            const was = said?.mac.was
-            if (!mac.id || live.has(mac.id) || !was || was !== mac.was || !live.has(was) || was === me || said.group?.id !== group.id) continue
-            if (direct.some((other) => other.id === was)) continue
-            const old = rows.find((row) => row.id === was)!
-            const version = Math.min(old.version + 1, GROUP_VERSION_MAX)
-            rows = mergeRows(rows, [
-                { ...old, version, removed: true, now: mac.id, by: me },
-                { id: mac.id, name: said.mac.name, version, at: old.at, by: me, ...(old.hasLogin ? { hasLogin: old.hasLogin } : {}) }
-            ]).map((row) => (row.hasLogin && !row.removed && (row.hasLogin.to.includes(was) || row.hasLogin.from.includes(was))
-                ? { ...row, version: Math.min(row.version + 1, GROUP_VERSION_MAX), by: me, hasLogin: { to: row.hasLogin.to.map((id) => (id === was ? mac.id! : id)), from: row.hasLogin.from.map((id) => (id === was ? mac.id! : id)) } }
-                : row))
-        }
-        if (rows !== group.rows) this.setGroup(groupOf(group.id, rows, group.cards), this.kept.me)
+        const others = this.members().filter((id) => id !== this.deps.me().id)
+        if (!group || !others.length) return
+        const elsewhere = others.every((id) => macs.some((mac) => mac.id === id && mac.reachable && mac.mark === this.kept.seen[id]?.mark) && this.elsewhere(id) !== null)
+        if (elsewhere) this.setGroup(null, null)
     }
 
     /** The other Macs of a group this Mac's is not, or null: it has none, or one that can become this one. */
@@ -460,7 +484,7 @@ export class MacGroup {
             const said = this.kept.seen[mac.id!]?.info
             return {
                 id: mac.id!, name: mac.name, hostIds: mac.hostIds, otherNames: mac.otherNames, off: !mac.reachable, update: mac.reachable && mac.mark === null,
-                reachesBack: said ? said.reaches.includes(me) : null, otherGroup: this.elsewhere(mac.id!),
+                reachesBack: said ? said.reaches.includes(me) : null, reaches: said?.reaches ?? null, otherGroup: this.elsewhere(mac.id!),
                 needs: needs.filter((login) => login.from === mac.id || login.to === mac.id).filter((login) => [login.from, login.to].find((id) => listed.some((other) => other.id === id)) === mac.id)
                     .map((login) => ({ from: names.get(login.from)!, to: names.get(login.to)! }))
             }
@@ -476,14 +500,16 @@ export class MacGroup {
             address: reach && !reach.problem && reach.hosts.length ? `${reach.user}@${reach.hosts[0]}` : null, fingerprint: reach?.hostKey ? keyFingerprint(reach.hostKey) : null,
             problem: this.problems[0] ?? null, off: reach?.problem === 'remote_login_off' || reach?.problem === 'user_not_allowed'
         }
-        return { me: { ...me, ...own }, macs: this.kept.group ? this.memberViews(this.kept.group, me) : null, candidates, dismissed }
+        return { me: { ...me, ...own }, macs: this.kept.group ? this.memberViews(this.kept.group, me) : null, candidates, dismissed, apiOff: this.deps.apiOn?.() === false }
     }
 
     private memberViews(group: GroupData, me: { id: string; name: string }): GroupMacView[] {
         const direct = new Map(this.deps.macs().flatMap((mac): Array<[string, GroupDirectMac]> => (mac.id ? [[mac.id, mac]] : [])))
         const members = liveRows(group)
         const nameOf = (row: GroupRow): string => (row.id === me.id ? me.name : direct.get(row.id)?.name ?? row.name)
-        const isOff = (id: string): boolean => id !== me.id && direct.get(id)?.reachable !== true
+        const isOff = (id: string): boolean => direct.get(id)?.reachable === false && !direct.get(id)!.appClosed
+        // an app too old for groups does not say whom it reaches: that is not a «no»
+        const known = (id: string): boolean => id === me.id || !!this.kept.seen[id]
         // an entry here is known here; what another Mac lists is what it last said
         const reaches = (from: string, to: string): boolean => (from === me.id ? direct.has(to) : this.kept.seen[from]?.info.reaches.includes(to) ?? false)
         return members.filter((row) => row.id !== me.id).map((row) => {
@@ -494,9 +520,10 @@ export class MacGroup {
             return {
                 id: row.id, name: nameOf(row), hostIds: mac?.hostIds ?? [],
                 off: isOff(row.id) ? { asOf: mac?.asOf ?? null } : null,
+                appClosed: mac?.appClosed === true,
                 update: mac?.reachable === true && mac.mark === null,
                 bothWith: both.map(nameOf),
-                without: others.filter((other) => !both.includes(other)).map((other) => ({ name: nameOf(other), off: isOff(other.id) })),
+                without: others.filter((other) => !both.includes(other) && ((known(row.id) && known(other.id)) || isOff(other.id))).map((other) => ({ name: nameOf(other), off: isOff(other.id) })),
                 notTold: missing.filter((other) => other.id !== me.id || !this.kept.seen[row.id]?.info.group).map(nameOf),
                 otherGroup: this.elsewhere(row.id),
                 setting: others.some((other) => (appLogin(group, row.id, other.id) && !reaches(row.id, other.id)) || (appLogin(group, other.id, row.id) && !reaches(other.id, row.id))),

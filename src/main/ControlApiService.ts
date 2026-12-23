@@ -3207,7 +3207,6 @@ export class ControlApiService {
     /** `POST /v1/notice-copies`: the notices made on another Mac that this one should have; the rest of its copies go. */
     keepNoticeCopies(body: Record<string, unknown>): { copies: Array<{ id: string; version: number; sessions: NoticeSessionView[] }> } {
         const origin = noticeOrigin(body.origin)
-        this.checkNoticeSender(origin.id)
         const keep = body.keep
         if (!Array.isArray(keep) || keep.length > NOTICE_LIST_MAX || keep.some((id) => typeof id !== 'string')) throw badNotice('keep must be a list of ids')
         const kept = this.noticeStore().keepCopies(origin, new Set(keep as string[]))
@@ -3219,8 +3218,9 @@ export class ControlApiService {
     receiveNotice(id: string, body: Record<string, unknown>): { sessions: NoticeSessionView[] } {
         const store = this.noticeStore()
         const origin = noticeOrigin(body.origin)
-        this.checkNoticeSender(origin.id)
         const sent = (body.notice && typeof body.notice === 'object' ? body.notice : {}) as Record<string, unknown>
+        // the end of a notice it was given before is taken from any Mac it had it from
+        if (sent.releasedAt === undefined || !store.hadCopy(id, origin)) this.checkNoticeSender(origin.id)
         if (!NOTICE_ID.test(id)) throw badNotice('id is not a notice id')
         const text = checkNoticeText(sent.text)
         if (!text.ok) throw badNotice(text.message)
@@ -3265,7 +3265,7 @@ export class ControlApiService {
      * Mac only. Chosen sessions go to the Macs they run on, so the others are not shown a notice for nobody of theirs.
      */
     private checkMacs(value: unknown, target: NoticeTarget): NoticeMacs {
-        const macs = this.deps.noticeMacs?.() ?? []
+        const macs = (this.deps.noticeMacs?.() ?? []).filter((mac) => !mac.outside)
         if (target.folderIds?.length) {
             if (value !== undefined && value !== 'this') throw new ControlApiError(400, 'bad_target', FOLDERS_ARE_LOCAL)
             return 'this'

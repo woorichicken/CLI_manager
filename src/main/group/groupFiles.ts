@@ -62,6 +62,10 @@ export async function ensureGroupKey(dir = groupDir()): Promise<string> {
     return making
 }
 
+export function forgetGroupKey(dir = groupDir()): void {
+    for (const name of ['id_ed25519', 'id_ed25519.pub']) fs.rmSync(path.join(dir, name), { force: true })
+}
+
 /**
  * What sshd runs in place of every command of a member (`command=` in our line): is that Mac still one, then the command
  * or a login shell, as sshd itself would. It also writes down the connection, so removing the Mac can end it — also one

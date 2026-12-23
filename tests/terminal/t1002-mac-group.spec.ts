@@ -91,7 +91,7 @@ test('T1002 the Macs already registered become one group', async () => {
         await expect(page.getByTestId('remote-host-runs-cli-manager')).toHaveCount(0)
         await page.getByTestId('remote-host-save').click()
         expect(MacBook.config().remoteHosts.find((host: { id: string }) => host.id === 'h-office-client')).toMatchObject({ runsCliManager: true, claudeAccount: { name: 'client' } })
-        const posted = await MacBook.call('POST', '/v1/notices', { text: 'hello', target: 'all', until: null })
+        const posted = await MacBook.call('POST', '/v1/notices', { text: 'hello', to: { all: true }, days: 1 })
         expect(posted.status, JSON.stringify(posted.json)).toBe(201)
         for (const mac of [office, june]) {
             await expect.poll(async () => (await mac.call('GET', '/v1/notices')).json.notices.map((n: { text: string }) => n.text), { timeout: 30_000 }).toEqual(['hello'])
