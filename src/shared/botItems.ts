@@ -29,6 +29,12 @@ export interface BotItemSections {
     doneMore: number
 }
 
+/** A part of a bot's items list; the sidebar's counts open the list at one. */
+export type BotItemsPart = 'needs-you' | 'up-next' | 'done'
+export const BOT_ITEMS_PARTS: readonly BotItemsPart[] = ['needs-you', 'up-next', 'done']
+
+/** Questions shown before «Show all»: with more, what is up next would be off the list's foot (d1831b21). */
+export const BOT_ITEMS_QUESTIONS_SHOWN = 3
 /** How many done or canceled items the list shows. */
 export const BOT_ITEMS_DONE_SHOWN = 3
 /** Items one answer from another Mac may carry — its checklists hold at most 100 checklists of 100 items. */

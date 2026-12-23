@@ -64,8 +64,9 @@ import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
-import { ControlApiError, ControlApiService } from './ControlApiService'
+import { CONTROL_API_SESSION_CHANNEL, ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
+import { AgentStarts, FirstPromptFiles, isProcessAlive, readClaudeRegistry } from './firstPrompt'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
 import { remoteBotKey } from '../shared/remoteBots'
 import { allChatThreads, chatThreadParentIds, chatThreadsFor, pollChatThreadChanges, ReplyCounter } from './chatThreads'
@@ -74,6 +75,7 @@ import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
 import { StarStore } from './StarStore'
+import { ClosedMemos } from './ClosedMemos'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
@@ -92,7 +94,9 @@ import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from 
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
+import { ApprovalAlerts, type ApprovalAlert, type ShownAlert } from './ApprovalAlerts'
 import { personAtDesk } from './atDesk'
+import { SizeHandover } from './sizeHandover'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -106,7 +110,7 @@ import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
+import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -383,7 +387,7 @@ const conversationResumeCommand = async (agent: ChatAgent, id: string, savedComm
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
-terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id) })
+terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id); agentStarts.forget(id) })
 terminalManager.events.on('restoreInputFinished', (id: string) => pendingSessionRestores.delete(id))
 terminalManager.beforeRestoredInput = (id) => {
     const pending = cliSessionTracker.getPendingInput(id)
@@ -578,7 +582,8 @@ terminalManager.setHistoryProvider({
 
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
-    entry: path.join(__dirname, 'ptyDaemon.js')
+    entry: path.join(__dirname, 'ptyDaemon.js'),
+    appVersion: app.getVersion()
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
@@ -1026,6 +1031,9 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
+const workspaceNameOf = (sessionId: string): string =>
+    (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
+const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -1046,6 +1054,18 @@ const loopLauncher = new LoopLauncher({
     end: (id) => terminalManager.killTerminal(id),
     typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
     changed: () => sharedWorkChanged('loop')
+})
+const firstPromptFiles = new FirstPromptFiles(path.join(app.getPath('userData'), 'first-prompts'))
+const agentStarts: AgentStarts = new AgentStarts({
+    files: firstPromptFiles,
+    shellName: (id) => terminalManager.shellName(id),
+    front: (id) => terminalManager.foregroundKind(id),
+    registry: (pid) => readClaudeRegistry(claudeConfigDir(), pid),
+    conversationId: (id) => sessionById(id)?.cliSessionId,
+    spokeSince: (id, since) => conversationService.spokeSince(id, since),
+    screen: terminalMirror,
+    hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id),
+    isAlive: isProcessAlive
 })
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
@@ -1085,6 +1105,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
     remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
+    sizes: () => sizeHandover,
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -1106,6 +1127,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
+    starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
     hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller),
     noteApiInput: (sessionId, text, origin, at) => {
@@ -1117,7 +1139,10 @@ const controlApiService: ControlApiService = new ControlApiService({
         await ensureShellAliases()
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
+    closedMemos,
     onSessionForgotten: (sessionId) => {
+        closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
+        approvalAlerts.forget(sessionId)
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
         botService.noteSession(sessionById(sessionId))
         browserService?.forgetSession(sessionId)
@@ -1138,6 +1163,7 @@ const controlApiService: ControlApiService = new ControlApiService({
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
+        agentStarts.forget(sessionId)
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -1525,8 +1551,9 @@ const cronService: CronService = new CronService({
             if (screen.question) return { kind: 'question', question: screen.question }
             // a background shell or agent the screen counts is still work in progress
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
-            return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }
+            return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
+        discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         close: (sessionId) => {
             const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
@@ -1964,6 +1991,20 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
+const sizeHandover = new SizeHandover({
+    terminals: terminalManager,
+    personHere: () => (process.env.CLIMANGER_TEST_USERDATA ? (globalThis as { __atDesk?: boolean }).__atDesk ?? true : personAtDesk()),
+    askHost: (sessionId, size) => {
+        const remote = sessionById(sessionId)?.remote
+        const host = remote?.hostOwned && hostSessionsHosts(remoteHostStore.list()).find((entry) => entry.target === remote.host)
+        if (!host) return null
+        return remoteControlApi.forward(host.target, host.name, {
+            method: 'POST', path: `/v1/sessions/${encodeURIComponent(sessionId)}/size`, body: Buffer.from(JSON.stringify(size)),
+            contentType: 'application/json', client: 'host-size'
+        }).then((answer) => ({ status: answer.status, body: answer.body.toString() }))
+    }
+})
+sizeHandover.registerIpc()
 // "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac (main/atDesk.ts, the same
 // idle rule as the phone's alerts), and the session is on its screen. Test windows are never shown, so they can never
 // be focused: tests set both by hand (main only, test builds) — `__mainWindowFocused`, and `__atDesk` (default true)
@@ -1995,6 +2036,65 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
         : undefined
 })
 
+/** Test windows never put an alert on the person's screen: tests read these instead. */
+interface TestApprovalAlert extends ApprovalAlert { sessionId: string; closed: boolean; click(): void }
+const testApprovalAlerts: TestApprovalAlert[] = []
+if (isTestHeadless) (globalThis as { __approvalAlerts?: TestApprovalAlert[] }).__approvalAlerts = testApprovalAlerts
+
+function showApprovalAlert(sessionId: string, alert: ApprovalAlert): ShownAlert {
+    const click = (): void => showSessionForPerson(sessionId)
+    if (isTestHeadless) {
+        const entry: TestApprovalAlert = { ...alert, sessionId, closed: false, click }
+        testApprovalAlerts.push(entry)
+        return { close: () => { entry.closed = true } }
+    }
+    if (!Notification.isSupported()) return { close: () => undefined }
+    const notification = new Notification({ ...alert, icon: logoIcon })
+    notification.on('click', click)
+    notification.show()
+    return notification
+}
+
+/** The person pressed an alert: their session comes to the front. No AI mark — no AI asked for it. */
+function showSessionForPerson(sessionId: string): void {
+    const workspace = storedWorkspaces().find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
+    if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
+        showLoopPage(sessionId)
+    } else if (workspace) {
+        controlApiService.revealSession(sessionId)
+        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId } satisfies ControlApiSessionEvent)
+    }
+    if (isBackgroundMode) showFromBackground()
+    else bringMainWindowForward()
+}
+
+/**
+ * Another Mac may show this session as well: it runs on one, came from one, or lives in this Mac's daemon, which other
+ * Macs read. All of them show the banner; only a Mac someone touched in the last two minutes makes the sound.
+ */
+function mayShowOnAnotherMac(sessionId: string): boolean {
+    const session = sessionById(sessionId)
+    return session?.remote?.via === 'daemon' || Boolean(session?.fromOtherMac) || terminalManager.ptyOwner(sessionId) === 'daemon'
+}
+
+const approvalAlertsWanted = (settings: UserSettings | undefined): boolean => settings?.notifications?.enabled !== false
+// kept in memory: a store read parses config.json, too much for every second
+let approvalAlertsOn = approvalAlertsWanted(store.get('settings') as UserSettings | undefined)
+store.onDidChange('settings', () => {
+    approvalAlertsOn = approvalAlertsWanted(store.get('settings') as UserSettings | undefined)
+})
+
+const approvalAlerts = new ApprovalAlerts({
+    mirror: terminalMirror,
+    sessionName: (id) => sessionNameOf(id) ?? null,
+    hookWaits: (id) => shownHookStatus(id)?.awaitingInput === true,
+    isSeen: (id) => unseenDone.isSeen(id),
+    isSilentHere: (id) => mayShowOnAnotherMac(id) && !personAtDesk(),
+    enabled: () => approvalAlertsOn,
+    show: showApprovalAlert,
+    phone: (id, alert) => phone?.server.approvalWaits(id, alert)
+})
+
 // The poller runs for any of its reasons: the sidebar's dots or a Board / Map tab open in the main window
 // (agent visualisation ③ ④ — main/statusPollerReasons.ts).
 const statusPollerReasons = new StatusPollerReasons()
@@ -2022,6 +2122,7 @@ const getControlApiSettings = (): ControlApiSettings => {
 }
 
 agentHookBridge.on('agent-event', (event) => {
+    agentStarts.noteEvent(event)
     agentStatusResolver.applyEvent(event)
 })
 
@@ -2031,24 +2132,9 @@ agentHookBridge.on('claude-statusline', (payload) => {
 
 agentStatusResolver.on('status', (update: AgentStatusUpdate) => {
     broadcast('agent-status-update', update)
-
-    // A permission prompt is the one state where the agent cannot make progress
-    // without the user, so it is worth an OS notification even when the app is
-    // in the background.
-    if (update.awaitingInput && Notification.isSupported()) {
-        const settings = store.get('settings') as UserSettings | undefined
-        if (settings?.notifications?.enabled === false) return
-
-        const session = listTerminals().find((t) => t.terminalId === update.terminalId)
-        new Notification({
-            title: 'Agent needs you',
-            body: update.detail
-                ? `Waiting for approval: ${update.detail}`
-                : `An agent is waiting for your input${session ? ` in ${path.basename(session.cwd)}` : ''}`,
-            icon: logoIcon
-        }).show()
-    }
 })
+
+agentStatusResolver.on('ask', ({ terminalId, detail }) => approvalAlerts.hookAsked(terminalId, detail))
 
 usageTracker.on('update', (snapshot: UsageSnapshot) => {
     broadcast('usage-update', snapshot)
@@ -2107,6 +2193,7 @@ function ensureHomeWorkspace(): Workspace | null {
         if (!showHomeWorkspace) {
             // Remove existing home workspace if disabled
             if (existingHome) {
+                for (const session of existingHome.sessions ?? []) closedMemos.keep(session, existingHome.name)
                 const filtered = workspaces.filter(w => !w.isHome)
                 store.set('workspaces', filtered)
                 console.log('[Home Workspace] Removed (disabled in settings)')
@@ -3154,6 +3241,7 @@ app.whenReady().then(async () => {
         agySessionSync.forget(id)
         opencodeSessionSync.forget(id)
     }
+    firstPromptFiles.clear()
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()
@@ -3193,6 +3281,8 @@ app.whenReady().then(async () => {
     })
 
     // Rewrite a command through CLISessionTracker (for template/initialCommand)
+    ipcMain.handle('take-first-prompt', (event, sessionId: unknown): Promise<string> | string =>
+        event.sender === mainWindow?.webContents && typeof sessionId === 'string' ? agentStarts.take(sessionId) : '')
     ipcMain.handle('rewrite-cli-command', async (_, command: string): Promise< { command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null> => {
         await ensureShellAliases()
         const result = cliSessionTracker.rewriteCommand(command)
@@ -3540,10 +3630,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
-        if (!workspace) return false
-
-        const session = workspace.sessions.find(s => s.id === sessionId)
-        if (!session) return false
+        const session = workspace?.sessions.find(s => s.id === sessionId)
+        if (!workspace || !session) return closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
 
         session.memo = memo
         if (Array.isArray(morePages)) {
@@ -5570,10 +5658,13 @@ app.whenReady().then(async () => {
     refreshChatThreadSubscriptions = (): void => {
         try { refreshThreads() } catch (error) { console.warn('[chat-threads] Refresh failed:', error) }
     }
+    ipcMain.handle('closed-memos-list', () => closedMemos.list())
+    ipcMain.handle('closed-memos-remove', (_e, sessionId: unknown) => typeof sessionId === 'string' && closedMemos.remove(sessionId))
     ipcMain.handle('stars-list', () => starredMessages.list())
     ipcMain.handle('stars-star', (_e, sessionId: string, ref: StarTurnRef) => starredMessages.star(sessionId, ref))
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
+    ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
     ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))
@@ -5872,6 +5963,7 @@ app.whenReady().then(async () => {
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
+    approvalAlerts.start()
 
     // apply() never throws; a port conflict shows up in Settings instead of blocking boot.
     void controlApiServer.apply(getControlApiSettings()).then((state) => {
@@ -5892,6 +5984,7 @@ app.whenReady().then(async () => {
     phone = setupPhone({
         store,
         remoteState: (id) => remoteSessions.state(id),
+        toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,
@@ -5976,6 +6069,7 @@ app.whenReady().then(async () => {
         userDataDir: app.getPath('userData'),
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
+        isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
@@ -6044,6 +6138,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    approvalAlerts.stop()
     noticeDelivery?.stop()
     foreignSessions.stop()
     hostSessions.stop()
@@ -6310,6 +6405,7 @@ ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
 })
 
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('pty-daemon-running', () => ptyDaemon.running())
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {
     await terminalManager.endDaemonTerminals()

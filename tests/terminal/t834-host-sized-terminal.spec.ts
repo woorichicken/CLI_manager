@@ -6,8 +6,8 @@ import { sandbox } from './fixtures/fake-ssh-host'
 import { launchAppWithWorkspaces, closeApp, resizeMainWindow, chooseSidebarView, termText, type LaunchResult, APP_ROOT } from './helpers'
 
 /**
- * T834 — fb-1222 5653fe95: another Mac's own session in a window of another size. The pty keeps its Mac's size
- * (decision 0024, slice 3b), so a view fitted to its own window folds the lines and draws repaints on the wrong
+ * T834 — fb-1222 5653fe95: another Mac's own session in a window of another size, when that Mac's app cannot be asked for
+ * this window's size (its Control API is off — T912 is the other case). The pty keeps its Mac's size (decision 0024), so a view fitted to its own window folds the lines and draws repaints on the wrong
  * rows. Two real apps, as T481. T834_SHOTS=<dir> · T834_LABEL.
  */
 
@@ -46,7 +46,7 @@ test('T834 another Mac\'s session keeps its lines whole in a narrower and a wide
         fs.writeFileSync(path.join(work, 'agent.cjs'), PROGRAM)
         const api = path.join(box.home, '.climanager')
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: work, name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini agent' }] }], {
-            settings: { controlApi: { enabled: true, port: 0 } },
+            settings: { controlApi: { enabled: false } },
             env: { HOME: box.home, CLIMANAGER_HOME: api, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { sessionsFromOtherMacs: { enabled: true } }
         })

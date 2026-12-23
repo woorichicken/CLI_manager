@@ -7,12 +7,13 @@ import { useInbox } from '../../hooks/useInbox'
 import { screenChoiceCount } from '../../utils/screenChoice'
 import { InboxPopover } from './InboxPopover'
 import { badgeText } from './inboxFormat'
+import { RAIL_ICON_SIZE, RAIL_ITEM } from '../Sidebar/SidebarRail'
 
 const COMING_MS = 5_000
 
 interface InboxButtonProps {
-    /** Where it sits: the sidebar header, or the main header while the sidebar is closed. */
-    placement: 'sidebar' | 'header'
+    /** Where it sits: the sidebar header, or — the sidebar closed — its rail, or the main header in a narrow window. */
+    placement: 'sidebar' | 'header' | 'rail'
     workspaces: Workspace[]
     linkSchemes?: string[]
     /** Show the session a request came from (the same path as a session link). */
@@ -83,7 +84,8 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
         void window.api.openExternal(request.url)
     }
 
-    const iconSize = compact ? 13 : 14
+    const rail = placement === 'rail'
+    const iconSize = rail ? RAIL_ICON_SIZE : compact ? 13 : 14
     return (
         <>
             <button
@@ -93,17 +95,18 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
                 data-unread={unread}
                 onClick={toggle}
                 className={clsx(
-                    'relative rounded transition-colors no-drag hover:bg-white/10',
-                    compact ? 'p-0.5' : placement === 'header' ? 'p-1.5' : 'p-1',
+                    rail ? `${RAIL_ITEM} text-gray-400 hover:bg-white/10 hover:text-gray-100` : 'relative rounded transition-colors no-drag hover:bg-white/10',
+                    rail ? '' : compact ? 'p-0.5' : placement === 'header' ? 'p-1.5' : 'p-1',
                     anchor && 'bg-white/10'
                 )}
                 title={unread > 0 ? `Inbox — ${unread} unread request${unread === 1 ? '' : 's'}` : 'Inbox — no unread requests'}
             >
-                <Bell size={iconSize} className={unread > 0 ? 'text-gray-200' : 'text-gray-500'} />
+                <Bell size={iconSize} className={unread > 0 ? 'text-gray-200' : rail ? undefined : 'text-gray-500'} />
+                {rail && <span>Inbox</span>}
                 {unread > 0 && (
                     <span
                         data-testid="inbox-count"
-                        className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-[3px] rounded-full bg-red-500 text-[9px] leading-[14px] font-semibold text-white text-center"
+                        className={clsx(rail ? 'absolute top-[2px] left-1/2 ml-[5px]' : 'absolute -top-1 -right-1', 'min-w-[14px] h-[14px] px-[3px] rounded-full bg-red-500 text-[9px] leading-[14px] font-semibold text-white text-center')}
                     >
                         {badgeText(unread)}
                     </span>

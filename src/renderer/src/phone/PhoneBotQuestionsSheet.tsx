@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Send, X } from 'lucide-react'
-import { PHONE_API, type PhoneBotAnswerResponse, type PhoneBotQuestion, type PhoneBotQuestionsResponse } from '../../../shared/phone'
-import { ITEM_WORK_LIMITS } from '../../../shared/bots'
+import { ChevronDown, ChevronRight, Send, X } from 'lucide-react'
+import { PHONE_API, type PhoneBotAnswerResponse, type PhoneBotQuestion, type PhoneBotQuestionsResponse, type PhoneBotTodo } from '../../../shared/phone'
+import { ITEM_WORK_LIMITS, type ItemState } from '../../../shared/bots'
+import { BOT_ITEMS_QUESTIONS_SHOWN, type BotItemsPart } from '../../../shared/botItems'
+import { useFoldedBotItems } from '../hooks/useFoldedBotItems'
 import { getJson, PhoneApiError, postJson } from './api'
 import { useSheetDrag } from './useSheetDrag'
 
@@ -10,18 +12,40 @@ export const BOT_QUESTIONS_ENTRY = 'phone-bot-questions'
 
 const questionKey = (question: PhoneBotQuestion): string => `${question.checklistId}:${question.itemId}:${question.askId ?? ''}`
 
+const TODO_STATE: Partial<Record<ItemState, string>> = { working: 'Working', waiting: 'Waiting', planned: 'Planned' }
+
+function Part({ name, label, count, folded, onToggle, children }: { name: BotItemsPart; label: string; count: number; folded: boolean; onToggle: (part: BotItemsPart) => void; children: ReactNode }) {
+    return (
+        <section className="phone-bot-part" data-testid={`phone-bot-part-${name}`} data-folded={folded ? 'true' : undefined}>
+            <button type="button" className="phone-bot-part-head" aria-expanded={!folded} onClick={() => onToggle(name)}>
+                {folded ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                <span>{label} ({count})</span>
+            </button>
+            {!folded && children}
+        </section>
+    )
+}
+
+/** What a bot asks and what it has to do — the Mac's list without its done items, folded the same way (d1831b21). */
 export function PhoneBotQuestionsSheet({
     bot,
+    openedAt,
     canAnswer,
     onClose,
     onAnswered
 }: {
     bot: string
+    /** the part whose count was tapped */
+    openedAt: BotItemsPart
     canAnswer: boolean
     onClose: () => void
     onAnswered: () => void
 }) {
     const [questions, setQuestions] = useState<PhoneBotQuestion[] | null>(null)
+    const [upNext, setUpNext] = useState<PhoneBotTodo[]>([])
+    const [allQuestions, setAllQuestions] = useState(false)
+    const { isFolded, toggle } = useFoldedBotItems(openedAt)
+    const body = useRef<HTMLDivElement>(null)
     const [loadFailed, setLoadFailed] = useState(false)
     const [drafts, setDrafts] = useState<Record<string, string>>({})
     const [sending, setSending] = useState<string | null>(null)
@@ -44,8 +68,9 @@ export function PhoneBotQuestionsSheet({
 
     const load = useCallback(async (): Promise<void> => {
         try {
-            const body = await getJson<PhoneBotQuestionsResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot)}/questions`)
-            setQuestions(body.questions)
+            const answer = await getJson<PhoneBotQuestionsResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot)}/questions`)
+            setQuestions(answer.questions)
+            setUpNext(answer.upNext)
             setLoadFailed(false)
         } catch {
             setLoadFailed(true)
@@ -55,6 +80,11 @@ export function PhoneBotQuestionsSheet({
     useEffect(() => {
         void load()
     }, [load])
+
+    const loaded = questions !== null
+    useEffect(() => {
+        if (loaded && openedAt === 'up-next') body.current?.querySelector('[data-testid="phone-bot-part-up-next"]')?.scrollIntoView({ block: 'nearest' })
+    }, [loaded, openedAt])
 
     useEffect(() => {
         closeButton.current?.focus()
@@ -96,7 +126,7 @@ export function PhoneBotQuestionsSheet({
                     <div className="phone-sheet-handle" aria-hidden="true" />
                     <div className="phone-bot-sheet-title-row">
                         <h2 id="phone-bot-sheet-title" className="phone-end-title">
-                            <strong>{bot}</strong> asks
+                            <strong>{bot}</strong>
                         </h2>
                         <button ref={closeButton} type="button" className="phone-bot-sheet-close" aria-label="Close" data-testid="phone-bot-questions-close" onClick={dismiss}>
                             <X size={18} />
@@ -108,72 +138,95 @@ export function PhoneBotQuestionsSheet({
                         {notice}
                     </p>
                 )}
-                <div className="phone-bot-sheet-body">
+                <div ref={body} className="phone-bot-sheet-body">
                     {!questions && !loadFailed && <p className="phone-end-note">Loading…</p>}
                     {loadFailed && <p className="phone-end-error" role="alert">Couldn't read the questions — the Mac did not answer.</p>}
-                    {questions && questions.length === 0 && (
-                        <p className="phone-end-note" data-testid="phone-bot-questions-empty">
-                            Nothing waiting for you.
-                        </p>
-                    )}
-                    {questions?.map((question) => {
-                        const key = questionKey(question)
-                        const draft = drafts[key] ?? ''
-                        const busy = sending !== null
-                        return (
-                            <article key={key} className="phone-bot-ask" data-testid="phone-bot-question" data-item-id={question.itemId}>
-                                <p className="phone-bot-ask-item">
-                                    {question.checklistTitle} · #{question.n} {question.text}
+                    {questions && (
+                        <Part name="needs-you" label="Needs you" count={questions.length} folded={isFolded('needs-you')} onToggle={toggle}>
+                            {questions.length === 0 && (
+                                <p className="phone-end-note" data-testid="phone-bot-questions-empty">
+                                    Nothing waiting for you.
                                 </p>
-                                <p className="phone-bot-ask-text" data-testid="phone-bot-question-text">
-                                    {question.question}
-                                </p>
-                                {canAnswer && question.replies.length > 0 && (
-                                    <div className="phone-bot-ask-replies">
-                                        {question.replies.map((reply) => (
-                                            <button
-                                                key={reply}
-                                                type="button"
-                                                className="phone-bot-ask-reply"
-                                                data-testid="phone-bot-reply"
-                                                disabled={busy}
-                                                onClick={() => void answer(question, reply)}
+                            )}
+                            {(allQuestions ? questions : questions.slice(0, BOT_ITEMS_QUESTIONS_SHOWN)).map((question) => {
+                                const key = questionKey(question)
+                                const draft = drafts[key] ?? ''
+                                const busy = sending !== null
+                                return (
+                                    <article key={key} className="phone-bot-ask" data-testid="phone-bot-question" data-item-id={question.itemId}>
+                                        <p className="phone-bot-ask-item">
+                                            {question.checklistTitle} · #{question.n} {question.text}
+                                        </p>
+                                        <p className="phone-bot-ask-text" data-testid="phone-bot-question-text">
+                                            {question.question}
+                                        </p>
+                                        {canAnswer && question.replies.length > 0 && (
+                                            <div className="phone-bot-ask-replies">
+                                                {question.replies.map((reply) => (
+                                                    <button
+                                                        key={reply}
+                                                        type="button"
+                                                        className="phone-bot-ask-reply"
+                                                        data-testid="phone-bot-reply"
+                                                        disabled={busy}
+                                                        onClick={() => void answer(question, reply)}
+                                                    >
+                                                        {reply}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                        {canAnswer ? (
+                                            <form
+                                                className="phone-bot-ask-own"
+                                                onSubmit={(event) => {
+                                                    event.preventDefault()
+                                                    void answer(question, draft)
+                                                }}
                                             >
-                                                {reply}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                                {canAnswer ? (
-                                    <form
-                                        className="phone-bot-ask-own"
-                                        onSubmit={(event) => {
-                                            event.preventDefault()
-                                            void answer(question, draft)
-                                        }}
-                                    >
-                                        <textarea
-                                            rows={1}
-                                            value={draft}
-                                            maxLength={ITEM_WORK_LIMITS.answer}
-                                            placeholder="Answer in your own words…"
-                                            aria-label="Your answer"
-                                            data-testid="phone-bot-answer-input"
-                                            onChange={(event) => {
-                                                const value = event.target.value
-                                                setDrafts((before) => ({ ...before, [key]: value }))
-                                            }}
-                                        />
-                                        <button type="submit" className="phone-bot-ask-send" aria-label="Send answer" data-testid="phone-bot-answer-send" disabled={busy || !draft.trim()}>
-                                            <Send size={16} />
-                                        </button>
-                                    </form>
-                                ) : (
-                                    <p className="phone-end-note">This device can only watch — answer from the Mac or a device that can type.</p>
-                                )}
-                            </article>
-                        )
-                    })}
+                                                <textarea
+                                                    rows={1}
+                                                    value={draft}
+                                                    maxLength={ITEM_WORK_LIMITS.answer}
+                                                    placeholder="Answer in your own words…"
+                                                    aria-label="Your answer"
+                                                    data-testid="phone-bot-answer-input"
+                                                    onChange={(event) => {
+                                                        const value = event.target.value
+                                                        setDrafts((before) => ({ ...before, [key]: value }))
+                                                    }}
+                                                />
+                                                <button type="submit" className="phone-bot-ask-send" aria-label="Send answer" data-testid="phone-bot-answer-send" disabled={busy || !draft.trim()}>
+                                                    <Send size={16} />
+                                                </button>
+                                            </form>
+                                        ) : (
+                                            <p className="phone-end-note">This device can only watch — answer from the Mac or a device that can type.</p>
+                                        )}
+                                    </article>
+                                )
+                            })}
+                            {!allQuestions && questions.length > BOT_ITEMS_QUESTIONS_SHOWN && (
+                                <button type="button" className="phone-bot-all" data-testid="phone-bot-all-questions" onClick={() => setAllQuestions(true)}>
+                                    Show all {questions.length} questions
+                                </button>
+                            )}
+                        </Part>
+                    )}
+                    {questions && (
+                        <Part name="up-next" label="Up next" count={upNext.length} folded={isFolded('up-next')} onToggle={toggle}>
+                            {upNext.length === 0 && <p className="phone-end-note">Nothing to do yet.</p>}
+                            {upNext.map((item) => (
+                                <div key={`${item.checklistId}:${item.itemId}`} className="phone-bot-todo-row" data-testid="phone-bot-todo-row">
+                                    <span className="phone-bot-todo-state" data-state={item.state}>{TODO_STATE[item.state]}</span>
+                                    <span className="phone-bot-todo-text">
+                                        #{item.n} {item.text}
+                                        <span className="phone-bot-todo-where">{item.checklistTitle}{item.state === 'waiting' && item.wait ? ` · waiting on ${item.wait}` : ''}</span>
+                                    </span>
+                                </div>
+                            ))}
+                        </Part>
+                    )}
                 </div>
             </section>
         </div>,

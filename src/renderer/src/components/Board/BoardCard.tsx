@@ -30,22 +30,30 @@ export const BOARD_STATE_LABELS: Record<SessionScreenState, string> = {
 export const EXITED_LABEL = 'Exited'
 
 /** Five shapes, so the state reads without colour too (mock `stIcon`): half-filled ring · ! · × · ✓ · dashed ring. */
-export function BoardStatusIcon({ state, size = 13 }: { state: SessionScreenState; size?: number }): React.ReactElement {
-    const c = BOARD_STATE_COLOURS[state]
+export interface StatusIconColours {
+    states: Record<SessionScreenState, string>
+    /** the !, × and ✓ inside the filled ones */
+    mark: string
+}
+
+const DARK_GROUND: StatusIconColours = { states: { ...BOARD_STATE_COLOURS, idle: '#5c5c66' }, mark: '#111' }
+
+export function BoardStatusIcon({ state, size = 13, colours = DARK_GROUND }: { state: SessionScreenState; size?: number; colours?: StatusIconColours }): React.ReactElement {
+    const c = colours.states[state]
     const common = { width: size, height: size, viewBox: '0 0 14 14', className: 'shrink-0', 'data-board-status-icon': state, 'aria-label': BOARD_STATE_LABELS[state], role: 'img' as const }
     if (state === 'working') {
         return <svg {...common}><circle cx="7" cy="7" r="5.5" fill="none" stroke={c} strokeWidth="1.6" /><path d="M7 3.2A3.8 3.8 0 0 1 7 10.8z" fill={c} /></svg>
     }
     if (state === 'waiting') {
-        return <svg {...common}><circle cx="7" cy="7" r="6" fill={c} /><path d="M7 3.6v4.2M7 9.8v.6" stroke="#111" strokeWidth="1.7" strokeLinecap="round" /></svg>
+        return <svg {...common}><circle cx="7" cy="7" r="6" fill={c} /><path d="M7 3.6v4.2M7 9.8v.6" stroke={colours.mark} strokeWidth="1.7" strokeLinecap="round" /></svg>
     }
     if (state === 'error') {
-        return <svg {...common}><circle cx="7" cy="7" r="6" fill={c} /><path d="m4.8 4.8 4.4 4.4M9.2 4.8 4.8 9.2" stroke="#111" strokeWidth="1.6" strokeLinecap="round" /></svg>
+        return <svg {...common}><circle cx="7" cy="7" r="6" fill={c} /><path d="m4.8 4.8 4.4 4.4M9.2 4.8 4.8 9.2" stroke={colours.mark} strokeWidth="1.6" strokeLinecap="round" /></svg>
     }
     if (state === 'done') {
-        return <svg {...common}><circle cx="7" cy="7" r="6" fill={c} /><path d="m4.3 7.2 1.9 1.9 3.6-3.8" stroke="#111" strokeWidth="1.6" fill="none" strokeLinecap="round" /></svg>
+        return <svg {...common}><circle cx="7" cy="7" r="6" fill={c} /><path d="m4.3 7.2 1.9 1.9 3.6-3.8" stroke={colours.mark} strokeWidth="1.6" fill="none" strokeLinecap="round" /></svg>
     }
-    return <svg {...common}><circle cx="7" cy="7" r="5.5" fill="none" stroke="#5c5c66" strokeWidth="1.5" strokeDasharray="2.2 2" /></svg>
+    return <svg {...common}><circle cx="7" cy="7" r="5.5" fill="none" stroke={c} strokeWidth="1.5" strokeDasharray="2.2 2" /></svg>
 }
 
 /** The agent's mark on a card: the template's logo when it has one, else the agent's, else nothing (a shell). */

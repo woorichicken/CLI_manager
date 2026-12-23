@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Code, Copy, ExternalLink, FolderOpen, MessageSquareQuote } from 'lucide-react'
+import { Code, Copy, ExternalLink, FolderOpen, Globe, MessageSquareQuote } from 'lucide-react'
 import type { ChatTransport } from '../../../../shared/conversation'
+import { webAddressOf } from '../../utils/terminalLinks'
 
 /**
  * The chat's right-click menu (62653864): what the terminal's gives a picked path — Open in Editor, Reveal in
- * Finder, Open as Link — and Copy. On the words picked, or with nothing picked, on the inline code under the
- * pointer (a path an answer put in backticks). Mac only: a touch screen keeps its own long-press menu.
+ * Finder, Open as Link, Open in App — and Copy. On the words picked, or with nothing picked, on the link or the
+ * inline code under the pointer (a path an answer put in backticks). Mac only: a touch screen keeps its own long-press menu.
  */
 export interface ChatMenuTarget {
     x: number
@@ -25,10 +26,12 @@ export function chatMenuText(target: EventTarget | null, scope: Element): string
     const picked = selection?.toString().trim() ?? ''
     const element = target instanceof Element ? target : null
     const code = element?.closest('code')
+    const link = element?.closest<HTMLAnchorElement>('a[href]')
     // words picked here (not a selection left in another pane), and the click on them: a right-click on other inline
     // code acts on that code, not on words picked a while ago
-    const onPicked = !code || (selection?.containsNode(code, true) ?? false)
+    const onPicked = !(code ?? link) || (selection?.containsNode((code ?? link)!, true) ?? false)
     if (picked && selection?.anchorNode && scope.contains(selection.anchorNode) && onPicked) return picked
+    if (link) return webAddressOf(link.href)
     // a code block's line is not one path: only inline code
     if (!code || code.closest('pre')) return null
     const text = code.textContent?.trim() ?? ''
@@ -40,20 +43,15 @@ function oneLine(text: string): boolean {
     return !/\n/.test(text) && text.length <= 1024
 }
 
-/**
- * An address: one that says so — a scheme, or `www.`. A bare `README.md` or `app.py` is a file (`.md`, `.py` are
- * country domains too), so a host without either is not opened as a link.
- */
-const LINK_LIKE = /^(?:https?:\/\/\S+|www\.(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?)$/i
-
 export function ChatContextMenu({ target, sessionId, transport, onClose, onComment }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void; onComment?: (text: string) => void }) {
     const menu = useRef<HTMLDivElement>(null)
     const [place, setPlace] = useState({ left: target.x, top: target.y })
     const [copied, setCopied] = useState(false)
     const single = oneLine(target.text)
-    const reveal = single ? transport.revealPath : undefined
-    const editor = single ? transport.openPathInEditor : undefined
-    const link = single && LINK_LIKE.test(target.text)
+    const link = single ? webAddressOf(target.text) : null
+    const reveal = single && !link ? transport.revealPath : undefined
+    const editor = single && !link ? transport.openPathInEditor : undefined
+    const inApp = link ? transport.openLinkInApp : undefined
 
     // kept inside the window: a right-click near an edge opens the menu toward the middle
     useLayoutEffect(() => {
@@ -124,8 +122,14 @@ export function ChatContextMenu({ target, sessionId, transport, onClose, onComme
             )}
             {link && (
                 <button type="button" role="menuitem" className={item} data-testid="chat-menu-link"
-                    onClick={() => run(() => transport.openLink(/^https?:\/\//i.test(target.text) ? target.text : `https://${target.text}`))}>
+                    onClick={() => run(() => transport.openLink(link))}>
                     <ExternalLink size={14} /> Open as Link
+                </button>
+            )}
+            {link && inApp && (
+                <button type="button" role="menuitem" className={item} data-testid="chat-menu-link-in-app" title="In the Browser tab, inside CLI Manager"
+                    onClick={() => run(() => inApp(sessionId, link))}>
+                    <Globe size={14} /> Open in App
                 </button>
             )}
         </div>,
