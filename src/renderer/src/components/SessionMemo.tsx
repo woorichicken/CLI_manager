@@ -1,13 +1,16 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, StickyNote, Trash2, X } from 'lucide-react'
-import type { MemoShortcutAction } from '../../../shared/types'
+import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, LayoutGrid, StickyNote, Trash2, X } from 'lucide-react'
+import type { MemoPaper, MemoShortcutAction } from '../../../shared/types'
 import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
+import { memoWriteOf, noteMemoWrite, subscribeMemoWrites } from '../utils/memoWrites'
+import { MEMOS_TAB_ID, requestAppPageTab } from '../hooks/usePluginTabs'
 import { memoDrawnAt, useMemoHost } from './memoHosts'
 import { pageTabInFront } from '../hooks/usePageTabFocus'
 import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
 import { commandPieces } from './ChatView/chatLib'
 import type { ChatCommand } from '../../../shared/conversation'
+import './Memos/memoPaper.css'
 
 interface SessionMemoProps {
     sessionId: string
@@ -17,6 +20,7 @@ interface SessionMemoProps {
     /** Pages 2..n (`TerminalSession.memoPages`). */
     initialMemoPages?: string[]
     visible: boolean
+    paper: MemoPaper
 }
 
 export interface SessionMemoHandle {
@@ -133,36 +137,6 @@ export function deleteMemoPage(pages: string[], index: number): { pages: string[
 }
 
 /**
- * Memos written from the phone (decision 0009 amendment 2026-12-02). The pad saves over IPC without telling
- * App, so App's copy of a session can be older than the pad — and a phone write that puts that older text
- * back would look like no change through `initialMemo`. The event says outright that the pad changed.
- * One listener for every pad (a listener per pad would be one per session on the same channel).
- */
-interface MemoWrite {
-    seq: number
-    pages: string[]
-}
-const memoWrites = new Map<string, MemoWrite>()
-const memoWriteListeners = new Set<() => void>()
-let memoWriteSeq = 0
-let memoWritesHeard = false
-
-function subscribeMemoWrites(listener: () => void): () => void {
-    if (!memoWritesHeard && typeof window !== 'undefined' && window.api?.onControlApiSession) {
-        memoWritesHeard = true
-        window.api.onControlApiSession((event) => {
-            if (event.type !== 'updated' || !event.memoWritten || !event.session) return
-            memoWrites.set(event.sessionId, { seq: ++memoWriteSeq, pages: memoPagesOf(event.session.memo, event.session.memoPages) })
-            for (const notify of memoWriteListeners) notify()
-        })
-    }
-    memoWriteListeners.add(listener)
-    return () => {
-        memoWriteListeners.delete(listener)
-    }
-}
-
-/**
  * The box to type in after the memo closes where it was drawn in a chat: the thread card's chat box, or the parent
  * chat's own beside the card (`.chat-main` holds that chat's box, not the card's). The terminal under it is hidden.
  */
@@ -178,7 +152,7 @@ function focusTerminal(sessionId: string): void {
 }
 
 export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
-    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible }, ref) {
+    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper }, ref) {
         const [isOpen, setIsOpen] = useState(false)
         const hint = useShortcutHint()
         // fb-1204 7d23416f: with a thread card open, the parent's memo is drawn in its chat left of the card ('main',
@@ -230,18 +204,18 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             setConfirmingDelete(false)
         }, [storedPagesKey, sessionId])
 
-        // Written from the phone: shown at once — unless this pad is about to save, and then the Mac's typing wins.
-        const phoneWrite = useSyncExternalStore(subscribeMemoWrites, () => memoWrites.get(sessionId))
+        // Written from the phone or the Memos tab: shown at once — unless this pad is about to save, and then its typing wins.
+        const write = useSyncExternalStore(subscribeMemoWrites, () => memoWriteOf(sessionId))
         // a write heard before this pad was made is already in what it started from
-        const seenWriteSeqRef = useRef(phoneWrite?.seq ?? 0)
+        const seenWriteSeqRef = useRef(write?.seq ?? 0)
         useEffect(() => {
-            if (!phoneWrite || phoneWrite.seq <= seenWriteSeqRef.current) return
-            seenWriteSeqRef.current = phoneWrite.seq
-            if (saveTimerRef.current) return
-            setPages(phoneWrite.pages)
-            setPageIndex(index => Math.min(index, phoneWrite.pages.length - 1))
+            if (!write || write.seq <= seenWriteSeqRef.current) return
+            seenWriteSeqRef.current = write.seq
+            if (write.by === 'pad' || saveTimerRef.current) return
+            setPages(write.pages)
+            setPageIndex(index => Math.min(index, write.pages.length - 1))
             setConfirmingDelete(false)
-        }, [phoneWrite])
+        }, [write])
 
         // Auto-save memo with debounce. Every save sends all pages, so the last one written wins whole.
         // What is waiting is kept, so a pad that goes away before the timer still saves it.
@@ -254,6 +228,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                 saveTimerRef.current = null
                 pendingSaveRef.current = null
                 window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1))
+                noteMemoWrite(sessionId, next, 'pad')
             }
             pendingSaveRef.current = save
             saveTimerRef.current = setTimeout(save, SAVE_DEBOUNCE_MS)
@@ -496,11 +471,11 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                 {/* Memo panel */}
                 {isOpen && (
                     // the `/` menu hangs below the box, so the box clips its own corners but the frame clips nothing
-                    <div data-session-memo-panel={sessionId} className="absolute top-1 right-1 z-[46] w-72">
-                    <div className="bg-gray-900/95 backdrop-blur-sm border border-gray-700/50 rounded-lg shadow-2xl flex flex-col overflow-hidden">
+                    <div data-session-memo-panel={sessionId} data-memo-paper={paper} className="absolute top-1 right-1 z-[46] w-72">
+                    <div className="memo-pad rounded-[3px] shadow-2xl flex flex-col overflow-hidden">
                         {/* Header */}
-                        <div className="flex items-center justify-between px-3 py-2 border-b border-gray-700/50">
-                            <span className="text-xs text-gray-400 font-medium">Memo</span>
+                        <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--memo-line)]">
+                            <span className="text-xs font-medium">Memo</span>
                             <div className="flex items-center gap-2">
                                 {/* Header buttons keep the textarea focused (mousedown is cancelled): a blur would switch it to the reading view. */}
                                 {pages.length > 1 && (
@@ -509,20 +484,20 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                             data-testid="session-memo-prev"
                                             onClick={() => turnPage(-1)}
                                             onMouseDown={(e) => e.preventDefault()}
-                                            className="text-gray-500 hover:text-gray-300 transition-colors"
+                                            className="memo-tool transition-colors"
                                             title={hint('Previous page', 'memoPrevPage')}
                                             aria-label="Previous page"
                                         >
                                             <ChevronLeft size={12} />
                                         </button>
-                                        <span data-testid="session-memo-page" className="text-[10px] text-gray-400 tabular-nums min-w-[2.25rem] text-center">
+                                        <span data-testid="session-memo-page" className="text-[10px] tabular-nums min-w-[2.25rem] text-center">
                                             {pageIndex + 1} / {pages.length}
                                         </span>
                                         <button
                                             data-testid="session-memo-next"
                                             onClick={() => turnPage(1)}
                                             onMouseDown={(e) => e.preventDefault()}
-                                            className="text-gray-500 hover:text-gray-300 transition-colors"
+                                            className="memo-tool transition-colors"
                                             title={hint('Next page', 'memoNextPage')}
                                             aria-label="Next page"
                                         >
@@ -531,10 +506,19 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                     </div>
                                 )}
                                 <button
+                                    data-testid="session-memo-all"
+                                    onClick={() => requestAppPageTab(MEMOS_TAB_ID, 'Memos')}
+                                    className="memo-tool transition-colors"
+                                    title={hint('All memos', 'openMemos')}
+                                    aria-label="All memos"
+                                >
+                                    <LayoutGrid size={12} />
+                                </button>
+                                <button
                                     data-testid="session-memo-new-page"
                                     onClick={addPage}
                                     onMouseDown={(e) => e.preventDefault()}
-                                    className="text-gray-500 hover:text-gray-300 transition-colors"
+                                    className="memo-tool transition-colors"
                                     title={hint('New page', 'memoNewPage')}
                                     aria-label="New page"
                                 >
@@ -546,7 +530,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                         data-state={confirmingDelete ? 'confirm' : 'idle'}
                                         onClick={deletePage}
                                         onMouseDown={(e) => e.preventDefault()}
-                                        className={`transition-colors ${confirmingDelete ? 'text-red-400' : 'text-gray-500 hover:text-gray-300'}`}
+                                        data-tone={confirmingDelete ? 'warn' : undefined}
+                                        className="memo-tool transition-colors"
                                         title={confirmingDelete ? 'Click again to delete this page' : hint('Delete this page', 'memoDeletePage')}
                                         aria-label={confirmingDelete ? 'Click again to delete this page' : 'Delete this page'}
                                     >
@@ -559,9 +544,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                     // Keep the textarea focused: a blur would switch it to the reading view.
                                     onMouseDown={(e) => e.preventDefault()}
                                     disabled={!memo}
-                                    className={`transition-colors disabled:opacity-30 disabled:cursor-default ${
-                                        copied ? 'text-emerald-400' : 'text-gray-500 hover:text-gray-300'
-                                    }`}
+                                    data-tone={copied ? 'ok' : undefined}
+                                    className="memo-tool transition-colors disabled:opacity-30 disabled:cursor-default"
                                     title={copied ? 'Copied' : hint(pages.length > 1 ? 'Copy this page' : 'Copy memo', 'memoCopyPage')}
                                     aria-label={copied ? 'Copied' : pages.length > 1 ? 'Copy this page' : 'Copy memo'}
                                 >
@@ -569,7 +553,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 </button>
                                 <button
                                     onClick={closeMemo}
-                                    className="text-gray-500 hover:text-gray-300 transition-colors"
+                                    className="memo-tool transition-colors"
                                     title={hint('Close memo', 'toggleMemo')}
                                     aria-label="Close memo"
                                 >
@@ -590,7 +574,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 // Leaving the window blurs the textarea too; that is not "done editing".
                                 onBlur={() => { if (document.hasFocus()) setIsEditing(false) }}
                                 placeholder="Quick notes..."
-                                className="w-full h-32 px-3 py-2 bg-transparent text-sm text-gray-200 placeholder-gray-600 resize-none outline-none"
+                                className="w-full h-32 px-3 py-2 bg-transparent text-sm resize-none outline-none"
                                 spellCheck={false}
                             />
                         ) : (
@@ -600,12 +584,12 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 tabIndex={0}
                                 onClick={handleReadViewClick}
                                 onKeyDown={handleReadViewKeyDown}
-                                className="w-full h-32 px-3 py-2 text-sm text-gray-200 whitespace-pre-wrap break-words overflow-y-auto cursor-text outline-none"
+                                className="w-full h-32 px-3 py-2 text-sm whitespace-pre-wrap break-words overflow-y-auto cursor-text outline-none"
                             >
                                 {memoReadPieces(memo, readCommands.commands, readCommands.codex).map((segment, index) => segment.type === 'text' ? (
                                     <React.Fragment key={index}>{segment.text}</React.Fragment>
                                 ) : segment.type === 'command' ? (
-                                    <span key={index} data-memo-command className="text-blue-300">{segment.text}</span>
+                                    <span key={index} data-memo-command className="text-[var(--memo-link)]">{segment.text}</span>
                                 ) : (
                                     <a
                                         key={index}
@@ -613,7 +597,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                         href={segment.url}
                                         title={segment.url}
                                         onClick={(e) => openLink(e, segment.url)}
-                                        className="text-blue-400 underline decoration-blue-400/40 hover:text-blue-300 cursor-pointer break-all"
+                                        className="text-[var(--memo-link)] underline cursor-pointer break-all"
                                     >
                                         {shortenUrl(segment.url)}
                                     </a>

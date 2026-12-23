@@ -11,6 +11,11 @@ export function hasPrimaryModifier(e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey'>
     return isMac ? e.metaKey : e.ctrlKey
 }
 
+/** The press that opens a context menu: the right button, or Ctrl-click on macOS. */
+export function isMenuPress(e: Pick<MouseEvent, 'button' | 'ctrlKey'>): boolean {
+    return e.button === 2 || (isMac && e.ctrlKey)
+}
+
 /** Ctrl on macOS — a key meant for the terminal, never an app shortcut. */
 export function hasTerminalOnlyModifier(e: KeyboardEvent): boolean {
     return isMac && e.ctrlKey

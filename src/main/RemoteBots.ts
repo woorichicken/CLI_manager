@@ -4,7 +4,7 @@ import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } 
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
 import type { BotWebhook, BotWebhookList } from '../shared/botWebhooks'
 import type { HostSessionsHost } from './HostSessions'
-import { RemoteApiError } from './RemoteControlApi'
+import { remoteAnswerError, RemoteApiError } from './RemoteControlApi'
 
 /** After a failed read a host is not asked again before this — the sidebar asks every few seconds. */
 export const REMOTE_BOTS_RETRY_MS = 30_000
@@ -92,19 +92,6 @@ function errorText(error: unknown): string {
     if (error instanceof RemoteApiError) return error.message
     return error instanceof Error ? error.message : String(error)
 }
-
-function answerMessage(body: Buffer, status: number): { code: string; message: string; details?: Record<string, unknown> } {
-    try {
-        const parsed = JSON.parse(body.toString('utf-8')) as { error?: { code?: unknown; message?: unknown } }
-        const { code: rawCode, message: rawMessage, ...details } = parsed.error ?? {}
-        const code = typeof rawCode === 'string' ? rawCode : ''
-        const message = typeof rawMessage === 'string' ? rawMessage.slice(0, 300) : `HTTP ${status}`
-        return { code, message, details }
-    } catch {
-        return { code: '', message: `HTTP ${status}` }
-    }
-}
-
 
 const CRON_ID = /^[A-Za-z0-9_-]{1,64}$/
 /** The bot screen lists at most this many of a bot's jobs from another Mac. */
@@ -299,7 +286,7 @@ export class RemoteBots {
         } catch (error) {
             return { ok: false, message: errorText(error) }
         }
-        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${answerMessage(answer.body, answer.status).message}` }
+        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
         let opened: { sessionId?: unknown; status?: unknown }
         try {
             opened = JSON.parse(answer.body.toString('utf-8')) as typeof opened
@@ -357,7 +344,7 @@ export class RemoteBots {
         }
         try {
             const answer = await this.deps.call(host, { method: 'GET', path: `/v1/checklist-items?assignee=${encodeURIComponent(`bot:${name}`)}` })
-            if (answer.status !== 200) return failed(`${host.name}: ${answerMessage(answer.body, answer.status).message}`)
+            if (answer.status !== 200) return failed(`${host.name}: ${remoteAnswerError(answer.body, answer.status).message}`)
             const list = { items: parseRemoteBotItems(JSON.parse(answer.body.toString('utf-8')), name), problem: null, readAt: this.deps.now?.() ?? Date.now() }
             this.itemLists.set(key, list)
             return list
@@ -393,7 +380,7 @@ export class RemoteBots {
             return { ok: false, message: errorText(error) }
         }
         if (answer.status >= 500) return unknown()
-        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${answerMessage(answer.body, answer.status).message}` }
+        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
         return { ok: true }
     }
 
@@ -406,7 +393,7 @@ export class RemoteBots {
         try {
             const answer = await this.deps.call(host, { method: 'GET', path })
             if (answer.status !== 200) {
-                const { code, message } = answerMessage(answer.body, answer.status)
+                const { code, message } = remoteAnswerError(answer.body, answer.status)
                 return { ok: false, problem: answer.status === 404 && code === 'no_route' ? older : `${host.name}: ${message}` }
             }
             return { ok: true, body: JSON.parse(answer.body.toString('utf-8')) }
@@ -474,7 +461,7 @@ export class RemoteBots {
             const answer = await this.deps.call(host, { method: 'POST', path, ...(body === undefined ? {} : { body }) })
             if (answer.status === 200 || answer.status === 201) return { ok: true, body: answer.body }
             if (answer.status >= 500) return { ok: false, message: `No clear answer came back from ${host.name} (HTTP ${answer.status}) — look there before trying again.` }
-            const { code, message } = answerMessage(answer.body, answer.status)
+            const { code, message } = remoteAnswerError(answer.body, answer.status)
             return { ok: false, code, message: `${host.name}: ${message}` }
         } catch (error) {
             if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) {
@@ -591,7 +578,7 @@ export class RemoteBots {
         }
         if (answer.status >= 500) throw unknown()
         if (answer.status !== 200) {
-            const { code, message, details } = answerMessage(answer.body, answer.status)
+            const { code, message, details } = remoteAnswerError(answer.body, answer.status)
             throw new RemoteApiError(answer.status, code || 'remote_refused', `${owed.host.name}: ${message}`, details)
         }
         let woke: { promptSent?: unknown; sessionId?: unknown }
@@ -634,7 +621,7 @@ export class RemoteBots {
                 }
                 return
             }
-            const { code, message } = answerMessage(answer.body, answer.status)
+            const { code, message } = remoteAnswerError(answer.body, answer.status)
             // an app from before bots: no bots there, nothing to say
             if (answer.status === 404 && code === 'no_route') keep([], null, false)
             else keep(last, `${host.name}: ${message}`, true)

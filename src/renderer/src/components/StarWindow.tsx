@@ -96,6 +96,7 @@ function StarDialog({ shown }: { shown: Shown }) {
                 <div className="text-sm font-semibold text-white">{title}</div>
                 <div className="mt-3 border-l-2 border-amber-400 pl-2.5 py-0.5">
                     <div className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-normal text-gray-200 select-text" data-testid="star-window-text">{text}</div>
+                    {star.note && <div className="mt-1.5 text-[12px] text-amber-200/90 break-words" data-testid="star-window-note">{star.note}</div>}
                     <StarredWhere star={star} />
                 </div>
                 <p className="mt-2.5 text-[12.5px] leading-[1.55] text-gray-400 break-words">{body}</p>

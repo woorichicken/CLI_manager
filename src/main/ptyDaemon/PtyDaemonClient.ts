@@ -26,6 +26,7 @@ import {
     socketFileName,
     takeLines
 } from './protocol'
+import type { PtyDaemonRunning } from '../../shared/types'
 
 /** `sun_path` is 104 bytes on macOS including the terminating NUL. */
 const MAX_SOCKET_PATH_BYTES = 103
@@ -485,6 +486,7 @@ export interface PtyDaemonLaunch {
     execPath: string
     /** Bundled daemon entry (out/main/ptyDaemon.js). */
     entry: string
+    appVersion?: string
 }
 
 /**
@@ -618,6 +620,18 @@ export class PtyDaemonClient {
         const running = processIdentity(pid)
         if (!running) return true
         return running.command.includes(this.launch.entry) && Math.abs(running.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
+    }
+
+    /** The running daemon, which outlives app updates: null when none runs. `version` is null for one that did not note it. */
+    running(): PtyDaemonRunning | null {
+        if (!this.daemonAlive()) return null
+        try {
+            const identity = JSON.parse(fs.readFileSync(path.join(this.paths.dir, 'daemon.identity'), 'utf8')) as { appVersion?: unknown; startedAtMs?: unknown }
+            const version = typeof identity.appVersion === 'string' && /^[\w.+-]{1,40}$/.test(identity.appVersion) ? identity.appVersion : null
+            return { version, startedAtMs: Number(identity.startedAtMs) }
+        } catch {
+            return null
+        }
     }
 
     /**
@@ -1277,7 +1291,8 @@ export class PtyDaemonClient {
                     ...process.env,
                     ELECTRON_RUN_AS_NODE: '1',
                     CLIMANAGER_PTY_DAEMON_DIR: this.paths.dir,
-                    CLIMANAGER_PTY_DAEMON_SOCKET: this.paths.socket
+                    CLIMANAGER_PTY_DAEMON_SOCKET: this.paths.socket,
+                    CLIMANAGER_PTY_DAEMON_APP_VERSION: this.launch.appVersion ?? ''
                 }
             })
             child.unref()

@@ -14,19 +14,24 @@ const isWork = (part: ConversationPart): boolean => part.kind !== 'text' || (isP
 export type TurnSegment =
     | { kind: 'work'; start: number; parts: ConversationPart[] }
     | { kind: 'answer'; start: number; parts: TextPart[] }
+    | { kind: 'report'; start: number; parts: TextPart[] }
 
 /**
  * The turn in the agent's own order, as its terminal shows it: each run of work
  * (tool calls, reasoning, progress narration) between two answers is its own
- * block, so words written before a tool call stay above it.
+ * block, so words written before a tool call stay above it. `reports`: progress narration is a run of
+ * its own too, between the work (Settings › Chat «Show progress reports»).
  */
-export function turnSegments(parts: ConversationPart[]): TurnSegment[] {
+export function turnSegments(parts: ConversationPart[], reports = false): TurnSegment[] {
     const segments: TurnSegment[] = []
     parts.forEach((part, index) => {
         const last = segments.at(-1)
         if (isAnswer(part)) {
             if (last?.kind === 'answer') last.parts.push(part)
             else segments.push({ kind: 'answer', start: index, parts: [part] })
+        } else if (reports && isProse(part)) {
+            if (last?.kind === 'report') last.parts.push(part)
+            else segments.push({ kind: 'report', start: index, parts: [part] })
         } else if (isWork(part)) {
             if (last?.kind === 'work') last.parts.push(part)
             else segments.push({ kind: 'work', start: index, parts: [part] })
