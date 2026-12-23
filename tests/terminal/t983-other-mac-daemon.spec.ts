@@ -211,7 +211,7 @@ test('T983 daemon: &Mac puts the task in once, under this session, and keeps it 
 
 for (const { mode, why } of [
     { mode: 'silent' as const, why: 'could not reach mini-host (ssh: connect to host mini-host port 22: Operation timed out)' },
-    { mode: 'old' as const, why: 'CLI Manager on mini-host is an older version — update it there' }
+    { mode: 'old' as const, why: 'CLI Manager on mini-host was updated, but the part that holds its terminals (its daemon) is still the older version' }
 ]) {
     test(`T983 daemon: a Mac that starts nothing (${mode}) gives the words back and says why`, async () => {
         test.setTimeout(150_000)

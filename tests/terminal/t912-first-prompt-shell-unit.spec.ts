@@ -32,8 +32,8 @@ const TEXT = 'touch /tmp/x'
 type Front = string | { shellSince: number } | null
 
 /** A service over one terminal; `front` answers who is in front, given what was written so far. */
-function harness(front: (writes: string[]) => Front) {
-    const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', initialCommand: 'claude', cliToolName: 'claude' }] }] }
+function harness(front: (writes: string[]) => Front, session: object = {}) {
+    const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', initialCommand: 'claude', cliToolName: 'claude', ...session }] }] }
     const writes: string[] = []
     const asked: Array<string | undefined> = []
     const service = new ControlApiService({
@@ -95,6 +95,13 @@ test('T912 /input asks only for requireAgent, and then a lone key too', async ()
         // a session whose own command is a shell has no agent either: its command is not passed as an excuse
         expect(guarded.asked[0]).toBeUndefined()
     }
+})
+
+test('T912 a session on another machine: the shell this Mac sees is the script that keeps its connection up', async () => {
+    const { service, writes } = harness(() => LONG_AGO, { remote: { host: 'mini' } })
+    await service.sendInput('s', { text: TEXT, requireForeground: 'not-shell' })
+    expect(writes).toEqual([TEXT, '\r'])
+    await expect(service.sendInput('s', { text: TEXT, requireForeground: true }), 'a webhook still needs to see its bot').rejects.toMatchObject({ code: 'no_foreground' })
 })
 
 test('T912 a command that runs its agent through a shell is guarded like the agent; a plain shell is not', async () => {
