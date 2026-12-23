@@ -48,6 +48,7 @@ test.describe('T1005 taking a Mac out, over real ssh', () => {
         await net.macs.get('Book')!.group.confirm([], net.newMac('Studio', { door: { destination: 'nowhere', address: 'nowhere', seen: null } }))
         // the first word reaches it over the person's sign-in; the test hands it over
         const { group } = net.macs.get('Book')!
+        await group.applyLogins()
         net.macs.get('Studio')!.group.take({ ...group.group!, from: net.id('Book'), to: net.id('Studio') })
         await net.round(7)
         for (const [from, to] of [['Studio', 'Book'], ['Studio', 'Office'], ['Book', 'Studio'], ['Office', 'Studio']]) expect(app(from, to), `${from} → ${to}`).toEqual({ code: 0, text: 'in' })

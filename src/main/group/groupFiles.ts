@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'child_process'
+import { execFile, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -93,7 +93,7 @@ export function writeGate(macIds: readonly string[], dir = groupDir()): void {
 }
 
 /** The connections the gate wrote down, by the Mac that signed in; one whose process is another one by now is forgotten. */
-export function openConnections(dir = groupDir()): Array<{ macId: string; pid: number }> {
+export function openConnections(dir = groupDir()): Array<{ macId: string; pid: number; started: string }> {
     const open = path.join(dir, 'open')
     let names: string[]
     try {
@@ -101,29 +101,33 @@ export function openConnections(dir = groupDir()): Array<{ macId: string; pid: n
     } catch {
         return []
     }
-    return names.flatMap((name) => {
+    const noted = names.flatMap((name) => {
         const match = /^([A-Za-z0-9-]{1,64})\.([1-9][0-9]{0,9})$/.exec(name)
-        const file = path.join(open, name)
-        const pid = Number(match?.[2])
-        let started = ''
         try {
-            started = fs.readFileSync(file, 'utf8').trim()
+            return match ? [{ name, macId: match[1], pid: Number(match[2]), started: fs.readFileSync(path.join(open, name), 'utf8').trim() }] : []
         } catch {
-            // gone meanwhile
+            return []
         }
-        if (match && started && started === startOf(pid)) return [{ macId: match[1], pid }]
-        fs.rmSync(file, { force: true })
+    })
+    const starts = startsOf(noted.map((entry) => entry.pid))
+    return noted.flatMap(({ name, macId, pid, started }) => {
+        // empty: the gate is writing it right now
+        if (!started) return []
+        if (starts.get(pid) === started) return [{ macId, pid, started }]
+        fs.rmSync(path.join(open, name), { force: true })
         return []
     })
 }
 
-/** When a process started, as the gate writes it; empty: there is none. A number used again starts at another time. */
-function startOf(pid: number): string {
-    try {
-        return execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000, env: { LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-    } catch {
-        return ''
-    }
+/** When each process started, as the gate writes it. A number used again starts at another time. */
+function startsOf(pids: readonly number[]): Map<number, string> {
+    if (!pids.length) return new Map()
+    // ps ends with 1 when one of them is gone, and still says the rest
+    const { stdout } = spawnSync('/bin/ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5_000, env: { LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] })
+    return new Map((stdout ?? '').split('\n').flatMap((line): Array<[number, string]> => {
+        const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line)
+        return match ? [[Number(match[1]), match[2]]] : []
+    }))
 }
 
 const END_GRACE_MS = 2_000
@@ -131,9 +135,8 @@ const END_GRACE_MS = 2_000
 /** Ends the open connections of every Mac but `kept`: taking its line out stops only the next login. */
 export function endConnections(kept: readonly string[], dir = groupDir()): number {
     let ended = 0
-    for (const { macId, pid } of openConnections(dir)) {
+    for (const { macId, pid, started } of openConnections(dir)) {
         if (kept.includes(macId)) continue
-        const started = startOf(pid)
         try {
             process.kill(pid, 'SIGTERM')
             ended += 1
@@ -141,7 +144,7 @@ export function endConnections(kept: readonly string[], dir = groupDir()): numbe
             continue // ended by itself
         }
         setTimeout(() => {
-            if (started && startOf(pid) === started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+            if (startsOf([pid]).get(pid) === started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
         }, END_GRACE_MS).unref()
     }
     return ended
