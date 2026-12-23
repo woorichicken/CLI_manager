@@ -11,10 +11,12 @@ import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { CronStore } from '../../src/main/CronStore'
 import { RemoteSessions } from '../../src/main/RemoteSessions'
+import { ScreenWipeGuard } from '../../src/main/screenWipeGuard'
 import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import * as remoteResume from '../../src/main/remoteResume'
+import { RemoteStateScanner } from '../../src/shared/remoteSession'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 import { REPO_ROOT } from './helpers'
 
@@ -858,6 +860,77 @@ test('T865 tmux: a marker that comes while the screen is laid down again is newe
     await expect.poll(() => laidDown).toBe(true)
     await wait(LOOK_MS)
     await past(() => expect(a.state()).toBe('starting'))
+})
+
+/** What this Mac's terminal daemon keeps of the launcher's markers, by its own lines (the entry starts a daemon when loaded). */
+const daemonEntry = readFileSync(path.join(REPO_ROOT, 'src/main/ptyDaemon/ptyDaemonEntry.ts'), 'utf8')
+const noteRemoteMarkers = new Function(ts.transpile(
+    daemonEntry.slice(daemonEntry.indexOf('function noteRemoteMarkers'), daemonEntry.indexOf('/** A queued item:')), { target: ts.ScriptTarget.ES2022 }
+) + '\nreturn noteRemoteMarkers')() as (kept: object, data: string) => void
+
+/** A session the launcher runs in: `reads` is what the pty prints, `keeps` what of it the daemon alone has seen. */
+async function launched(up: boolean) {
+    const a = await tmux('tmuxServer', 'connected', ...(up ? ['waiting:1', 'connecting'] : []))
+    const kept = { remoteScanner: new RemoteStateScanner(), remote: null as OtherMac['remote'] }
+    const guard = new ScreenWipeGuard(24)
+    const pty = a.tm.terminals.get(SESSION)
+    const send = (m: object) => a.client.dispatch({ id: SESSION, gen: pty.gen, ...m })
+    const keeps = (data: string): string => {
+        noteRemoteMarkers(kept, data)
+        a.mac.remote = kept.remote
+        return guard.push(data)
+    }
+    const reads = (data: string): void => { const passed = keeps(data); if (passed) send({ t: 'output', data: passed }) }
+    keeps(marker('connected') + (up ? marker('waiting:1') + marker('connecting') : ''))
+    const settled = () => expect.poll(() => pty.reattaching, { intervals: [5] }).toBe(false)
+    return { a, send, keeps, reads, settled, reattach: { socket: a.reconnect, gap: async () => send({ t: 'gap', dropped: 85_000 }) } }
+}
+
+for (const up of [true, false]) for (const how of ['socket', 'gap'] as const) for (const cut of [0, 4, 12, 24, -1, 99]) {
+    test(`T865 tmux: the ${up ? '«connected»' : '«waiting»'} marker cut at ${cut} by a reattach (${how}) is read`, async () => {
+        const { a, keeps, reads, send, settled, reattach } = await launched(up)
+        const whole = marker(up ? 'connected' : 'waiting:30')
+        if (how === 'socket') {
+            reads(whole.slice(0, cut))
+            await reattach.socket()
+        } else {
+            const passed = keeps(whole.slice(0, cut))
+            // the tail follows the notice at once, before the reattach is answered
+            void reattach.gap()
+            if (passed) send({ t: 'output', data: passed })
+        }
+        await settled()
+        reads(whole.slice(cut) + (up ? 'ready\r\n$ ' : '\r\nConnection lost.\r\n'))
+        const answer = await a.api(text('hello'))
+        if (up) expect(answer).toBe('sent')
+        else expect(answer).toMatchObject({ code: 'remote_disconnected' })
+        expect(a.typed()).toEqual(up ? ['hello'] : [])
+    })
+}
+
+for (const how of ['socket', 'gap'] as const) {
+    test(`T865 tmux: the start of a marker whose end went by unseen (${how}) joins nothing that comes later`, async () => {
+        const { a, keeps, reads, settled, reattach } = await launched(false)
+        reads(marker('waiting:1').slice(0, -1))
+        await wait(5)
+        keeps('\x07' + marker('connecting') + marker('connected'))
+        await reattach[how]()
+        await settled()
+        reads('\x07$ ')
+        expect(await a.api(text('hello'))).toBe('sent')
+    })
+}
+
+test('T865 tmux: a marker left out before the start of the next one does not lose that next one', async () => {
+    const { a, keeps, reads, send, settled, reattach } = await launched(true)
+    keeps(marker('waiting:2'))
+    await wait(5)
+    const passed = keeps(marker('connected').slice(0, 12))
+    void reattach.gap()
+    send({ t: 'output', data: passed })
+    await settled()
+    reads(marker('connected').slice(12))
+    expect(await a.api(text('hello'))).toBe('sent')
 })
 
 test('T865 tmux: just connected again, before the host has drawn its screen, is not at rest', async () => {

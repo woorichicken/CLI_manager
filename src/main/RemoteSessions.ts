@@ -65,6 +65,8 @@ interface LiveRemote {
     markerAt?: number
     /** a reconnect found the host's session gone and started it anew */
     restartedAt?: number
+    /** when its output was last read here: once the daemon has read a marker to its end after that, a start the scanner still holds is over */
+    readAt?: number
     /**
      * The launcher is in its wait between tries (its last marker was `waiting:<s>`, no `connecting` since) — the
      * only time a retry-now flag may be left for it: one left during a try would outlive a connection that then
@@ -121,6 +123,7 @@ export class RemoteSessions {
     noteOutput(sessionId: string, data: string): boolean {
         const found = this.live.get(sessionId)
         if (!found) return false
+        found.readAt = Date.now()
         let fresh = false
         let entry: LiveRemote = found
         // each marker moves on from the one before it in the same chunk (review: a connect then a drop
@@ -169,10 +172,10 @@ export class RemoteSessions {
             const state = nextRemoteState(before?.state, held.state, held.everConnected)
             const retryAt = held.state === 'waiting' && held.retryIn !== undefined ? held.at + held.retryIn * 1000 : undefined
             this.setState(sessionId, {
-                ...(before?.restartedAt !== undefined ? { restartedAt: before.restartedAt } : {}),
+                ...(before ? { restartedAt: before.restartedAt, readAt: before.readAt } : {}),
                 state,
                 everConnected: held.everConnected,
-                scanner: new RemoteStateScanner(),
+                scanner: before && held.at <= (before.readAt ?? held.at) ? before.scanner : new RemoteStateScanner(),
                 since: before?.state === state ? before.since : held.at,
                 markerAt: held.at,
                 ...(retryAt !== undefined ? { retryAt } : {}),
