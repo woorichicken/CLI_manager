@@ -3,7 +3,7 @@ description: When changing where a session another Mac opened on this Mac runs (
 authority: Rationale for running a remote session in the host's own terminal daemon — so both Macs' apps hold the same pty — and for letting the phone try the Macs in an order set in Settings
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-23
 ---
 
 # 0024. A remote session lives in the host's terminal daemon; the phone tries Macs in order
@@ -111,7 +111,7 @@ own app opened** (no `meta.from`):
 
 | May | May not |
 |---|---|
-| list it (`hostOwn` in its list, with the name and opener this app put in `meta`) · attach and read its screen · type into it · detach | end it (`kill`) · resize it · clear its history · end the daemon (`shutdown`) · spawn under its id (running, or ended and kept as this Mac's last screen) · attach to it once ended |
+| list it (`hostOwn` in its list, with the name and opener this app put in `meta`) · attach and read its screen · type into it · detach | end it (`kill`) · resize it (this Mac's app does, when asked — below) · clear its history · end the daemon (`shutdown`) · spawn under its id (running, or ended and kept as this Mac's last screen) · attach to it once ended |
 
 - **Typing is inside the ssh boundary already:** the same person can `ssh` in and run a shell as this user. The bridge adds
   no power over the Mac, only a view of a shell that is running anyway — the same reason the bridge exists at all.
@@ -119,11 +119,36 @@ own app opened** (no `meta.from`):
   applied to the session itself. Closing it on the other Mac (or quitting there) lets go of it; it runs on here. The
   daemon refuses these and writes one line in `daemon.log`; a refused resize is answered with the size the pty has, never
   with an `exit` (which would read as the session ending).
-- **This Mac's view keeps its size:** the other Mac's view of such a session does not resize it. Since fb-1222
-  (5653fe95) that view draws the pty's own grid — a smaller window shrinks the text, a larger one leaves room and says
-  «Sized by its own Mac» — and hears a new size at once (`size` to watching Macs; a host daemon before that release
-  tells it only at the next attach). Fitted to its own window it folded the lines and drew repaints on the wrong rows (T834).
+- **Its size is whoever looked last** (2026-12-23, below). Until then this Mac's view kept it, and the other Mac drew
+  that grid (fb-1222, 5653fe95): a smaller window shrank the text, a larger one left room beside it. That stays the way
+  when this Mac's app cannot be asked.
 - An ended own pty heard only by the other Mac stays this Mac's tombstone (its last screen for this app's next run).
+
+### Whose size a session has (2026-12-23)
+
+The person hardly looks at the Mini's own screen, and on the MacBook its sessions sat in a 103-column grid with room
+beside them (361e4b77). Decided: seen from the MacBook, they take the MacBook's window.
+
+**The rule, for two Macs or more: a session has the size of the Mac where a person last brought its terminal on screen.**
+A Mac nobody sits at (`atDesk.ts`, two minutes without input) changes no size. The other Macs draw that grid, as before.
+
+- **The host's app changes the size, not its daemon.** The other Mac asks its Control API over the existing ssh
+  (`POST /v1/sessions/:id/size`, forwarded calls only); the app resizes its own pty as a local client of its daemon.
+  The daemon still refuses another Mac's `resize`. Why: a daemon outlives app updates — the Mini's was started by 1.58.0
+  and still runs under 1.60.0 — so a change there would cost every session on it. Updating both apps is enough.
+- **When it is asked:** the terminal comes on screen (not under Chat, Board, Map or another page; not in the grid window;
+  still there 300 ms later), its box changes while on screen (once, 300 ms after the last change), or the window comes to
+  the front with the session at another size. Hidden tabs, status reads and reconnects ask for nothing.
+- **When the host takes it back:** its own app brings the terminal on screen with a person there, or «Fit here» on the
+  note is pressed. Not when the other Mac leaves, switches sessions or quits: every change of width makes Claude
+  redraw and leaves a copy at the old width in the scrollback.
+- **Where the new size starts in the output:** a daemon from 1.59.0 says it in its place (`size`). An older one says
+  nothing, so when no `size` came with the answer (500 ms), the view attaches again and is drawn from the daemon's copy.
+  The size is also compared with the daemon's list at each look (10 s), for a change nobody told this Mac about.
+- **No answer** (an older app there, its API off, ssh down): the host's grid with the note, as before.
+- The phone still changes no size (0009). A session the other Mac itself opened (3a) is unchanged: `heldSize`.
+- Not kept: who has the size is in the host app's memory. After its restart the session on its screen is sized by it
+  once; the others keep the size they have.
 
 ### When a remote session does not start (2026-12-11)
 
