@@ -95,11 +95,11 @@ const AWAITING_INPUT_PATTERNS = [
 ]
 
 /**
- * Codex 0.17x's own selection menus — «Switch to gpt-6-luna?» after a usage-limit failure, the /model and effort
+ * Codex 0.17x's own selection menus — the update offer, «Switch to gpt-6-luna?», the /model and effort
  * pickers — end on this footer and may name no question words above; their `› 1.` row read as typed text
  * (fb-1123 0adc1255). Only as the screen's last line: an answer quoting the words is no menu.
  */
-const CODEX_MENU_FOOTER = /^\s*enter (?:select|default)\b.*\besc back\s*$/i
+const CODEX_MENU_FOOTER = /^\s*enter (?:(?:select|default)\b.*\besc back|continue · esc skip)\s*$/i
 
 /** Parsing normally finishes in milliseconds; this only guards against a disposed mirror. */
 const FLUSH_TIMEOUT_MS = 1000

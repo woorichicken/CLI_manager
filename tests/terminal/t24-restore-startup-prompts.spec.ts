@@ -65,6 +65,58 @@ test.describe('T24 restore startup prompts', () => {
         ])).toEqual(['\r'])
     })
 
+    test('Codex 0.178 skips the update menu and leaves the banner alone', () => {
+        const screen = (name: string) =>
+            fs.readFileSync(path.join(__dirname, 'fixtures/codex-178', name), 'utf8').trimEnd().split(/\r?\n/)
+        const menu = screen('update-menu.txt')
+        expect(startupPromptAnswer(menu)).toEqual(['2'])
+        expect(startupPromptAnswer(menu.slice(0, 3))).toBeNull()
+        expect(startupPromptAnswer(screen('after-skip.txt'))).toBeNull()
+    })
+
+    // Recorded in a Git repository with Codex 0.178.0. The path is replaced and right padding removed.
+    for (const cols of [40, 60, 100]) {
+        test(`Codex 0.178 Git trust at ${cols} columns needs the live footer`, () => {
+            const file = path.join(__dirname, 'fixtures/codex-178', `git-trust-${cols}.txt`)
+            const lines = fs.readFileSync(file, 'utf8').trimEnd().split(/\r?\n/)
+            expect(startupPromptAnswer([...lines, '› Ask Codex to do anything'])).toBeNull()
+            expect(startupPromptAnswer([...lines, 'More text below.'])).toBeNull()
+            expect(startupPromptAnswer(lines.slice(0, -1))).toBeNull()
+            expect(startupPromptAnswer(lines)).toEqual(['\r'])
+        })
+    }
+
+    test('Codex 0.166 folder trust still works and hooks are left for review', () => {
+        expect(startupPromptAnswer([
+            '  Trust this folder? Codex can read, edit, and run files here.',
+            '› 1. Trust and continue',
+            '  2. Quit',
+            '  enter continue · esc quit'
+        ])).toEqual(['\r'])
+        expect(startupPromptAnswer([
+            '  Hooks need review',
+            '› 1. Review hooks',
+            '  2. Trust all and continue',
+            '  3. Continue without trusting'
+        ])).toBeNull()
+    })
+
+    test('Codex answers only the last dialog at the bottom of the screen', () => {
+        const update = ['Update available · 0.178.0 → 0.179.0', '› 1. Update now', '  2. Skip', '  enter continue · esc skip']
+        const trust = ['Trust this folder?', '› 1. Trust and continue', '  2. Quit', '  enter continue · esc quit']
+        const oldUpdate = ['Update available!', '› 1. Update now', '  2. Skip', '  Press enter to continue']
+        const oldTrust = ['Do you trust the contents of this directory?', '› 1. Yes, continue', '  2. No, quit', '  Press enter to continue']
+        for (const dialog of [update, trust, oldUpdate, oldTrust]) {
+            expect(startupPromptAnswer([...dialog, '', '› Ask Codex to do anything'])).toBeNull()
+            expect(startupPromptAnswer([...dialog, 'More text below.'])).toBeNull()
+            expect(startupPromptAnswer(dialog.slice(0, -1))).toBeNull()
+        }
+        expect(startupPromptAnswer(['Trust this folder?', '  1. Trust and continue', '', '› Ask Codex to do anything'])).toBeNull()
+        expect(startupPromptAnswer([...update, '', '  '])).toEqual(['2'])
+        expect(startupPromptAnswer([...update, ...trust, ''])).toEqual(['\r'])
+        expect(startupPromptAnswer([...oldUpdate, ...oldTrust])).toEqual(['\r'])
+    })
+
     test('a restored session answers Yes; a fresh start is left to the user', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t22-'))
         temps.push(dir)
