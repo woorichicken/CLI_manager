@@ -65,7 +65,8 @@ import {
     removeLeftoverStates,
     stateFile,
     stateProblem,
-    takeState,
+    readState,
+    removeState,
     targetPrint,
     writeState,
     type HandoffPty,
@@ -817,12 +818,12 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'handoff-check':
-            void checkHandoff(m).then(
+            void checkHandoff(client, m).then(
                 (problem) => send(client, problem === null ? { t: 'reply', rid: m.rid, ok: true } : { t: 'reply', rid: m.rid, ok: false, error: problem })
             )
             return
         case 'handoff':
-            void handOff().then((problem) => send(client, { t: 'reply', rid: m.rid, ok: false, error: problem }))
+            void handOff(client).then((problem) => send(client, { t: 'reply', rid: m.rid, ok: false, error: problem }))
             return
         case 'shutdown': {
             shuttingDown = true
@@ -1148,7 +1149,16 @@ let republishing = false
 let startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
 
 let handoffBusy = false
-let checked: { target: HandoffTarget; print: string; at: number } | null = null
+/** What each connection's last check passed for: another app's check must not decide what this one's handoff starts. */
+const checked = new WeakMap<net.Socket, { target: HandoffTarget; print: string; at: number }>()
+/** A state this daemon has read and could not remove yet: terminal text is in it. */
+let stateLeft: string | null = null
+
+function discardState(file: string): void {
+    const problem = removeState(file)
+    if (problem && stateLeft !== file) log(problem)
+    stateLeft = problem ? file : stateLeft === file ? null : stateLeft
+}
 
 /** Why this daemon cannot be handed over just now, whatever the new code is. */
 function handoffBlocked(): string | null {
@@ -1264,9 +1274,17 @@ function restorePtys(state: HandoffState): number {
     return restored
 }
 
+class NewBuildChanged extends Error {
+    constructor() {
+        super('the new build changed after its check')
+    }
+}
+
 /** Replaces this process with the new build. Returns only when that did not happen, with the errno. */
-function become(target: HandoffTarget, variable: string, file: string, state: HandoffState): number {
+function become(target: HandoffTarget, variable: string, file: string, state: HandoffState, print?: string): number {
     writeState(file, state)
+    // Last thing before the exec: writing out many terminals takes long enough for another update to land.
+    if (print !== undefined && targetPrint(target) !== print) throw new NewBuildChanged()
     const keep = [state.listenFd, ...state.ptys.flatMap((p) => (p.fd === null ? [] : [p.fd]))]
     return handoffNative!.replaceProcess(
         target.execPath,
@@ -1280,13 +1298,13 @@ function become(target: HandoffTarget, variable: string, file: string, state: Ha
 }
 
 /** Runs the new code on a copy of what this daemon holds. Null when it could take over. Nothing here stops meanwhile. */
-async function checkHandoff(m: { execPath: string; entry: string; appVersion: string }): Promise<string | null> {
+async function checkHandoff(client: net.Socket, m: { execPath: string; entry: string; appVersion: string }): Promise<string | null> {
     const blocked = handoffBlocked()
     if (blocked) return blocked
     if (!isHandoffTarget(m)) return 'not a build to hand over to'
     if (handoffBusy) return 'busy'
     handoffBusy = true
-    checked = null
+    checked.delete(client)
     const file = stateFile(dir, true)
     try {
         const target: HandoffTarget = { execPath: m.execPath, entry: m.entry, appVersion: m.appVersion }
@@ -1301,14 +1319,14 @@ async function checkHandoff(m: { execPath: string; entry: string; appVersion: st
         const from = Date.now()
         const problem = await rehearse(target, file)
         log(`handoff to ${target.appVersion}: rehearsal ${problem ?? 'passed'} in ${Date.now() - from}ms with ${ptys.length} terminals`)
-        if (problem === null) checked = { target, print, at: Date.now() }
+        if (problem === null) checked.set(client, { target, print, at: Date.now() })
         return problem
     } catch (e) {
         log(`handoff check failed: ${(e as Error)?.stack ?? String(e)}`)
         return `check failed: ${(e as Error)?.message ?? String(e)}`
     } finally {
-        fs.rmSync(file, { force: true })
         handoffBusy = false
+        discardState(file)
     }
 }
 
@@ -1322,13 +1340,15 @@ async function settle(limit: number): Promise<string | null> {
     for (;;) {
         let busy = false
         for (const h of [...hosted.values(), ...ending]) {
+            // Also what an ended one printed last: its record crosses with its last screen.
+            if (!h.gone && h.mirrorPending > 0) busy = true
             if (h.exited) continue
             // Its last output is still to be read, and only node-pty knows how it ended.
             if (h.pty.settling) {
                 h.pty.thaw()
                 busy = true
             } else if (h.pty.freeze()) busy = true
-            if (!h.gone && (h.mirrorPending > 0 || h.mirror.cols !== h.cols || h.mirror.rows !== h.rows)) busy = true
+            if (!h.gone && (h.mirror.cols !== h.cols || h.mirror.rows !== h.rows)) busy = true
         }
         if (Date.now() < outgoingUntil && [...clients.keys()].some((c) => c.writableLength > 0)) busy = true
         if (!busy) return null
@@ -1339,12 +1359,12 @@ async function settle(limit: number): Promise<string | null> {
 }
 
 /** Answers only when the handoff did not happen: why, with everything running as before. */
-async function handOff(): Promise<string> {
-    const passed = checked
+async function handOff(client: net.Socket): Promise<string> {
+    const passed = checked.get(client)
     if (handoffBusy) return 'busy'
     if (!passed || Date.now() - passed.at > CHECK_VALID_MS) return 'not checked'
     handoffBusy = true
-    checked = null
+    checked.delete(client)
     const file = stateFile(dir, false)
     const stoppedAt = Date.now()
     try {
@@ -1352,18 +1372,19 @@ async function handOff(): Promise<string> {
         if (restless) return restless
         const blocked = handoffBlocked()
         if (blocked) return blocked
-        if (targetPrint(passed.target) !== passed.print) return 'the new build changed after its check'
+        if (targetPrint(passed.target) !== passed.print) throw new NewBuildChanged()
         const ptys = [...hosted.values(), ...ending].map((h) => saveHosted(h, true))
         log(`handoff to ${passed.target.appVersion}: ${ptys.length} terminals, stopped for ${Date.now() - stoppedAt}ms so far`)
-        const errno = become(passed.target, HANDOFF_ENV, file, saveState(ptys, server!, stoppedAt))
+        const errno = become(passed.target, HANDOFF_ENV, file, saveState(ptys, server!, stoppedAt), passed.print)
         return `the new build could not be started (errno ${errno})`
     } catch (e) {
+        if (e instanceof NewBuildChanged) return e.message
         log(`handoff failed: ${(e as Error)?.stack ?? String(e)}`)
         return `handoff failed: ${(e as Error)?.message ?? String(e)}`
     } finally {
         for (const h of [...hosted.values(), ...ending]) h.pty.thaw()
-        fs.rmSync(file, { force: true })
         handoffBusy = false
+        discardState(file)
         log(`handoff did not happen; reading again after ${Date.now() - stoppedAt}ms`)
     }
 }
@@ -1381,7 +1402,8 @@ async function rehearseHere(file: string): Promise<void> {
         log(`rehearsal: ${e?.stack ?? String(e)}`)
         process.exit(REHEARSAL_EXIT.failed)
     })
-    const state = takeState(file)
+    const state = readState(file)
+    removeState(file)
     const problem = stateProblem(state, PTY_DAEMON_PROTOCOL)
     if (problem || !handoffNative) {
         log(`rehearsal: ${problem ?? 'no native calls to hand over with'}`)
@@ -1480,7 +1502,8 @@ function listenOn(fd: number): Promise<net.Server> {
 
 /** The daemon goes on in this code: same process, same ptys, same address. */
 async function takeOver(file: string): Promise<void> {
-    const state = takeState(file)
+    const state = readState(file)
+    discardState(file)
     const problem = stateProblem(state, PTY_DAEMON_PROTOCOL)
     if (problem) log(`taking over anyway: ${problem}`)
     generation = state.generation
@@ -1494,7 +1517,8 @@ async function takeOver(file: string): Promise<void> {
     } catch (e) {
         // The name is there and nobody answers on it: gone, it is listened under again.
         log(`the listener could not be taken over: ${String(e)}`)
-        fs.rmSync(socketPath, { force: true })
+        const left = removeState(socketPath)
+        if (left) log(left)
     }
     log(`took over as ${appVersion || 'unknown version'}: ${restored} of ${state.ptys.length} terminals, stopped for ${Date.now() - state.stoppedAt}ms`)
 }
@@ -1633,7 +1657,15 @@ async function main(): Promise<void> {
         writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs, relisten: 'SIGUSR1', ...(appVersion ? { appVersion } : {}) }) + '\n')
         writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
     }
-    writeIdentity()
+    // Whose code runs is all that changed in it, and the terminals must be served either way.
+    let identityStale = false
+    try {
+        writeIdentity()
+    } catch (e) {
+        if (!handoffFile) throw e
+        identityStale = true
+        log(`daemon.identity still names the version before: ${String(e)}`)
+    }
     if (!handoffFile) publishToken()
     process.on('exit', unpublishOwned)
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
@@ -1657,14 +1689,17 @@ async function main(): Promise<void> {
         // An exited pty does not keep the daemon up (G11): with no app to tell, its exit has no one to reach, and the
         // next app starts that session anew as it would without the daemon.
         // Deleted by hand while this daemon serves: put back, or no app could reach its terminals again.
-        if (!fs.existsSync(`${dir}/daemon.pid`) && !retiring) {
+        const pidGone = !fs.existsSync(`${dir}/daemon.pid`)
+        if ((pidGone || identityStale) && !retiring) {
             try {
                 restoreFolders()
                 writeIdentity()
+                identityStale = false
             } catch (e) {
-                log(`daemon.pid could not be written again: ${String(e)}`)
+                if (pidGone) log(`daemon.pid could not be written again: ${String(e)}`)
             }
         }
+        if (stateLeft && !handoffBusy) discardState(stateLeft)
         if (tokenFileHolds() === null) {
             try {
                 publishToken()

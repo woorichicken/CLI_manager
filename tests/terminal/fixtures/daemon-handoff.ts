@@ -80,7 +80,7 @@ export class Bench {
     }
 
     client(paths: PtyDaemonPaths, appVersion: string | undefined, entry = daemonEntry, execPath = electronBinary): PtyDaemonClient {
-        const client = new PtyDaemonClient(paths, { execPath, entry, ...(appVersion ? { appVersion } : {}) })
+        const client = new PtyDaemonClient(paths, { execPath, entry, handsOver: true, ...(appVersion ? { appVersion } : {}) })
         this.clients.push(client)
         return client
     }
@@ -164,7 +164,7 @@ export class Bench {
         for (const s of this.sockets.splice(0)) s.destroy()
         this.own.stop()
         for (const dir of this.dirs.splice(0)) {
-            fs.chmodSync(dir, 0o700)
+            for (const d of [dir, path.join(dir, 'pty-daemon')]) if (fs.existsSync(d)) fs.chmodSync(d, 0o700)
             fs.rmSync(dir, { recursive: true, force: true })
         }
     }
@@ -175,6 +175,11 @@ export function entryWith(dir: string, name: string, before: string, real = daem
     const file = path.join(dir, `${name}.js`)
     fs.writeFileSync(file, `${before}\nrequire(${JSON.stringify(real)})\n`)
     return file
+}
+
+/** Blocks the new code for `ms` in the real start, before it can say hello. */
+export function slowStart(ms: number): string {
+    return `if (process.env.CLIMANAGER_PTY_DAEMON_HANDOFF) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})`
 }
 
 export function shell(id: string, script: string, size = { cols: 80, rows: 24 }): Omit<Extract<ClientMessage, { t: 'spawn' }>, 't' | 'rid'> {

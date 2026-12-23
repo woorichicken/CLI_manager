@@ -354,7 +354,11 @@ finds both working on the other side. Then, when nothing is half asked or half a
 daemon stops reading its ptys, lets what it has read run through its mirrors, writes what only its memory holds to a
 0600 file, and execs. The process, its children, the pty descriptors and the listener stay; connections drop, and the
 app attaches again to the same `generation` and takes a snapshot, by the path a dropped connection already had. Input
-typed meanwhile is kept by the app and sent first on the other side.
+typed meanwhile is kept by the app and sent first on the other side; if that took so long that a terminal's last key is
+over 5 s old, none of that terminal's goes in — never only the end of a line, which could be another command.
+
+**Who asks**: the installed app, never a checkout (`handsOverFrom`). `pnpm dev` uses the installed app's user data, and the
+sessions a person works in would go on inside that checkout's `node_modules`.
 
 | Way | Why not |
 | --- | --- |
@@ -391,6 +395,8 @@ new code at its first start, and the rehearsal takes that wait instead of the te
   behind on its own socket. The release that bumps the number has to add listening under the new name here first.
 - *New code that passes the rehearsal and still dies in the real start* ends every shell, as a crash of the daemon does
   today. The app then says «Terminal host stopped» and starts a daemon.
+- *An update in the last instant.* The build is compared with the one that was checked right before the exec, after the
+  state is written. What replaces the files between that look and the new code having loaded (tens of ms) is not seen.
 - *Another app on the daemon* (another Mac) did not ask and keeps no input: what is typed there in that instant is
   refused or lost, as when its connection drops. It attaches again by itself.
 - *A hangup in about 30 ms of that start.* Node sets every signal back to its default as it starts, after the exec and

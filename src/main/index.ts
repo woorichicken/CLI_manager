@@ -16,7 +16,7 @@ import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
-import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { PtyDaemonClient, handsOverFrom, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -593,7 +593,8 @@ terminalManager.setHistoryProvider({
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
     entry: path.join(__dirname, 'ptyDaemon.js'),
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    handsOver: handsOverFrom({ packaged: app.isPackaged, ownUserData: Boolean(process.env.CLIMANGER_TEST_USERDATA) })
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||

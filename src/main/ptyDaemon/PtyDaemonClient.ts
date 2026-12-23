@@ -117,7 +117,10 @@ const HANDOFF_QUIET_WAIT_MS = 4 * 60_000
 /** The new code starting: connections wait in the listener meanwhile, so these are only for one that timed out. */
 const HANDOFF_RECOVER_ATTEMPTS = 15
 const HANDOFF_RETRY_MS = 100
-/** Input typed while the daemon changes its code is kept this long at most — past it the screen has moved on. */
+/**
+ * Input typed while the daemon changes its code goes in when it is back, unless the last of it for that terminal is older
+ * than this: the screen has moved on. All of a terminal's or none — the end of a line without its start is another command.
+ */
 const HANDOFF_INPUT_KEPT_MS = 5_000
 
 /** `ps` reports elapsed time in whole seconds. */
@@ -503,6 +506,15 @@ export interface PtyDaemonLaunch {
     /** Bundled daemon entry (out/main/ptyDaemon.js). */
     entry: string
     appVersion?: string
+    /**
+     * Ask a daemon of another version to change to this build. Not from a checkout: it shares the installed app's user
+     * data, and the sessions a person works in would go on inside its node_modules.
+     */
+    handsOver?: boolean
+}
+
+export function handsOverFrom(app: { packaged: boolean; ownUserData: boolean }): boolean {
+    return app.packaged || app.ownUserData
 }
 
 /**
@@ -734,8 +746,8 @@ export class PtyDaemonClient {
     shutdown(options: { keepForeign?: boolean } = {}): Promise<void> {
         if (this.kept) {
             // On its way into new code: it hears this on the other side, or its terminals would outlive «Terminate All».
-            const there = (this.leaving ?? Promise.resolve()).then(() => this.connectExisting()).then(() => this.shutdown(options))
-            return Promise.race([there.catch(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))])
+            const there = this.backFromHandoff(Date.now() + SHUTDOWN_WAIT_MS).then((back) => (back ? this.shutdown(options) : undefined))
+            return Promise.race([there, new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))])
         }
         if (!this.socket || this.socket.destroyed) return Promise.resolve()
         const keepForeign = options.keepForeign === true && this.features.includes('foreign')
@@ -743,6 +755,20 @@ export class PtyDaemonClient {
             this.request({ t: 'shutdown', rid: 0, ...(keepForeign ? { keepForeign: true } : {}) }).then(() => undefined),
             new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))
         ])
+    }
+
+    /** The new code may take longer to say hello than one attempt waits. */
+    private async backFromHandoff(until: number): Promise<boolean> {
+        while (Date.now() < until) {
+            try {
+                await this.connectExisting()
+                return true
+            } catch (e) {
+                if (daemonGone(e)) return false
+                await new Promise((resolve) => setTimeout(resolve, HANDOFF_RETRY_MS))
+            }
+        }
+        return false
     }
 
     /** The app is going away; the daemon and its ptys stay. */
@@ -757,7 +783,7 @@ export class PtyDaemonClient {
     /** False when there is no connection to write it to (it is dropped). */
     send(message: ClientMessage): boolean {
         if (this.kept && KEPT_WHILE_HANDING_OVER.has(message.t)) {
-            this.kept.messages.push(message)
+            this.kept.push({ at: Date.now(), message })
             return true
         }
         if (!this.socket || this.socket.destroyed) return false
@@ -875,7 +901,7 @@ export class PtyDaemonClient {
     /** From the moment the daemon is told to change its code until this connection drops, or it says it did not. */
     private leaving: Promise<void> | null = null
     /** What this client would have sent meanwhile, in order: the same ptys take it on the other side. */
-    private kept: { since: number; messages: ClientMessage[] } | null = null
+    private kept: Array<{ at: number; message: ClientMessage }> | null = null
     /** The daemon `kept` is for. */
     private keptFor: string | null = null
     /** Daemons this client has connected to, by generation. */
@@ -892,8 +918,11 @@ export class PtyDaemonClient {
         const kept = this.kept
         this.kept = null
         if (!kept || !sameDaemon) return
-        const stale = Date.now() - kept.since > HANDOFF_INPUT_KEPT_MS
-        for (const message of kept.messages) if (!stale || message.t !== 'input') this.send(message)
+        const typedLast = new Map<string, number>()
+        for (const { at, message } of kept) if (message.t === 'input') typedLast.set(message.id, at)
+        for (const { message } of kept) {
+            if (message.t !== 'input' || Date.now() - typedLast.get(message.id)! <= HANDOFF_INPUT_KEPT_MS) this.send(message)
+        }
     }
 
     /**
@@ -906,7 +935,7 @@ export class PtyDaemonClient {
         if (this.met.has(generation)) return
         this.met.add(generation)
         const version = this.launch.appVersion
-        if (this.options.transport || !version || !this.daemonVersion || this.daemonVersion === version) return
+        if (this.options.transport || !this.launch.handsOver || !version || !this.daemonVersion || this.daemonVersion === version) return
         if (!this.features.includes(PTY_DAEMON_HANDOFF_FEATURE)) return
         void this.handOver(version).then((problem) => {
             this.handoffProblem = problem
@@ -922,7 +951,7 @@ export class PtyDaemonClient {
         )
         if (!check.ok) return check.error
         if (!(await this.quiet(connection))) return 'the connection was never at rest'
-        this.kept = { since: Date.now(), messages: [] }
+        this.kept = []
         const answer = this.request({ t: 'handoff', rid: 0 })
         this.leaving = answer.then(() => {
             this.leaving = null

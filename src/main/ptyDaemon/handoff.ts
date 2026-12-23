@@ -63,7 +63,7 @@ export interface HandoffState {
     rehearsalSocket?: string
 }
 
-const STATE_FILE = /^handoff-\d+(-rehearsal)?\.json$/
+const STATE_FILE = /^handoff-(\d+)(-rehearsal)?\.json$/
 
 export function stateFile(dir: string, rehearsal: boolean): string {
     return path.join(dir, `handoff-${process.pid}${rehearsal ? '-rehearsal' : ''}.json`)
@@ -77,20 +77,39 @@ export function writeState(file: string, state: HandoffState): void {
     if (fs.readFileSync(file, 'utf8') !== text) throw new Error('the state did not reach the disk whole')
 }
 
-export function takeState(file: string): HandoffState {
+/** Why the file is still there, or null. Never throws: every shell may hang on what comes after it. */
+export function removeState(file: string): string | null {
     try {
-        return JSON.parse(fs.readFileSync(file, 'utf8')) as HandoffState
-    } finally {
         fs.rmSync(file, { force: true })
+        return null
+    } catch (e) {
+        return `${path.basename(file)} could not be removed: ${String(e)}`
     }
 }
 
+export function readState(file: string): HandoffState {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as HandoffState
+}
+
+function running(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'EPERM'
+    }
+}
+
+/** States of daemons that are gone. One that runs may be between its exec and reading its own (another protocol's). */
 export function removeLeftoverStates(dir: string): void {
     let names: string[] = []
     try {
         names = fs.readdirSync(dir)
     } catch { /* no folder, nothing left in it */ }
-    for (const name of names) if (STATE_FILE.test(name)) fs.rmSync(path.join(dir, name), { force: true })
+    for (const name of names) {
+        const pid = STATE_FILE.exec(name)?.[1]
+        if (pid && !running(Number(pid))) removeState(path.join(dir, name))
+    }
 }
 
 export function stateProblem(state: HandoffState, protocol: number): string | null {
@@ -170,6 +189,9 @@ export function environmentFor(target: HandoffTarget, variable: string, file: st
     return Object.entries(env).map(([key, value]) => `${key}=${value}`)
 }
 
+/** ESC, and the C1 controls that open a sequence without it: DCS, SOS, CSI, OSC, PM, APC. */
+const SEQUENCE_STARTS = ['\x1b', '\x90', '\x98', '\x9b', '\x9d', '\x9e', '\x9f']
+
 /**
  * Follows a terminal's output for a sequence that a read cut in half. The terminal has taken its start and shows nothing
  * for it; the rest alone, given to another terminal, would be printed as text.
@@ -185,7 +207,7 @@ export class OpenEscape {
             this.open = ''
             return
         }
-        const start = data.lastIndexOf('\x1b')
+        const start = Math.max(...SEQUENCE_STARTS.map((c) => data.lastIndexOf(c)))
         this.open = start >= 0 ? data.slice(start) : this.open + data
     }
 
