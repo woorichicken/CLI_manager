@@ -29,6 +29,15 @@ test('T885 posted on the MacBook: once in each session of both Macs, later on on
     test.setTimeout(240_000)
     await withTwoMacs(undefined, async ({ mini, mac, miniCall, macCall, miniSession, macSession, root }) => {
         const { page } = mac
+        if (process.env.T885_BEFORE === '1') {
+            await openNotices(page)
+            await page.locator('[data-notice-new]').click()
+            await page.locator('[data-notice-text]').fill('Use the work account today')
+            await shot(page, '1-form')
+            await page.locator('[data-notice-post]').click()
+            await page.waitForTimeout(6000)
+            return shot(page, '2-sent')
+        }
         await expect.poll(async () => (await page.evaluate(() => window.api.getNoticeMacs())).map((entry) => entry.name), { timeout: 30_000 }).toEqual(['Mini'])
         await openNotices(page)
         await page.locator('[data-notice-new]').click()
