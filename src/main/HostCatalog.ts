@@ -333,11 +333,28 @@ export class HostCatalog {
 
     /** The Remote hosts entry that reaches a Mac — one that answers before one that does not — or null: known only through another. */
     hostOf(macId: string): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
-        const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
-        const found = this.deps.hosts()
-            .filter((host) => this.entries.get(host.hostId)?.macId === macId)
-            .map((host) => ({ host, reachable: views.get(host.hostId)?.unreachable !== true, older: !this.entries.get(host.hostId)!.kinds.length && this.entries.get(host.hostId)!.catalog === 'ok' }))
-        return found.find((entry) => entry.reachable) ?? found[0] ?? null
+        return this.bestHost(this.hostsOf(macId), this.views())
+    }
+
+    /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
+    hostsOf(macId: string): HostSessionsHost[] {
+        return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
+    }
+
+    nameOf(macId: string): string | undefined {
+        return this.store.mac(macId)?.name
+    }
+
+    private views(): Map<string, HostReachView> {
+        return new Map(this.state().hosts.map((view) => [view.hostId, view]))
+    }
+
+    private bestHost(hosts: HostSessionsHost[], views: Map<string, HostReachView>): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
+        const found = hosts.map((host) => {
+            const entry = this.entries.get(host.hostId)!
+            return { host, reachable: views.get(host.hostId)?.unreachable !== true, older: !entry.kinds.length && entry.catalog === 'ok' }
+        })
+        return found.find((entry) => entry.reachable && !this.apiDown(entry.host.hostId)) ?? found.find((entry) => entry.reachable) ?? found[0] ?? null
     }
 
     /**
@@ -399,13 +416,18 @@ export class HostCatalog {
 
     /** The other Macs whose items may be here, and how each stands: a listed one, or one known through another. */
     otherMacs(): OwnerMac[] {
-        const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
+        const views = this.views()
+        const hosts = this.deps.hosts()
         return this.store.macIds().filter((id) => id !== this.store.me.id).map((id) => {
-            const direct = this.hostOf(id)
+            const entries = hosts.filter((host) => this.entries.get(host.hostId)?.macId === id)
+            const direct = this.bestHost(entries, views)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
-            return { id, name: this.store.mac(id)?.name ?? '', direct: !!direct, ...(direct ? { hostId: direct.host.hostId, target: direct.host.target } : {}), ...(direct && this.apiDown(direct.host.hostId)
-                ? { reachable: false, asOf: view?.asOf ?? this.entries.get(direct.host.hostId)!.readAt }
-                : { reachable: !!view && !view.unreachable, asOf: view?.asOf ?? null }) }
+            const appClosed = !!direct && this.apiDown(direct.host.hostId)
+            return {
+                id, name: this.store.mac(id)?.name ?? '', direct: !!direct, hostIds: entries.map((host) => host.hostId), older: direct?.older ?? false,
+                reachable: !!view && !view.unreachable && !appClosed,
+                asOf: view?.asOf ?? (appClosed ? this.entries.get(direct!.host.hostId)!.readAt : null)
+            }
         })
     }
 

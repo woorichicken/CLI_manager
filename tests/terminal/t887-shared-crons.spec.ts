@@ -63,6 +63,11 @@ test('T887 the Mini\'s jobs, looked at and changed on the MacBook', async () => 
         await expect(form).toContainText('Edit job on Mini')
         await expect(form.getByTestId('autocron-prompt')).toHaveValue(/THE END$/)
         await form.getByTestId('autocron-name').fill('Morning list, short')
+        // someone changes it on the Mini while it is edited here: said, and only a second Save puts this over it
+        await miniCall('POST', `/v1/crons/${id}`, { schedule: '5 8 1 1 *' })
+        await form.getByTestId('autocron-save').click()
+        await expect(form.getByTestId('autocron-error')).toContainText('its schedule was changed meanwhile', { timeout: 20_000 })
+        expect(await there()).toMatchObject({ name: 'Morning list', schedule: '5 8 1 1 *' })
         await form.getByTestId('autocron-save').click()
         await expect.poll(async () => (await there()).name).toBe('Morning list, short')
         expect((await there()).prompt).toMatch(/THE END$/)
@@ -89,8 +94,10 @@ test('T887 the Mini\'s jobs, looked at and changed on the MacBook', async () => 
         await form.getByTestId('autocron-cwd').fill(miniHome)
         await form.getByTestId('autocron-prompt').fill('hello')
         await shot(page, '3-new-on-mini')
-        await form.getByTestId('autocron-save').click()
+        await form.getByTestId('autocron-save-run').click()
         await expect(detail).toContainText('Made from the MacBook', { timeout: 20_000 })
+        const madeId = (await miniCall('GET', '/v1/crons')).json.crons.find((cron: { name: string }) => cron.name === 'Made from the MacBook').id as string
+        await expect.poll(async () => (await runsThere(madeId)).length, { timeout: 60_000 }).toBe(1)
         const names = async (call: typeof miniCall): Promise<string[]> => (await call('GET', '/v1/crons')).json.crons.map((cron: { name: string }) => cron.name).sort()
         expect(await names(miniCall)).toEqual(['Made from the MacBook', 'Morning list, short'])
         // nothing of the Mini's is a job here

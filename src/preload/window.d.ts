@@ -59,7 +59,8 @@ declare global {
             /** `cronId` null: a new job on that Mac. */
             saveOwnerCron: (macId: string, cronId: string | null, input: CronInput, rev?: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronDetail>>
             getOwnerCronChoices: (macId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<import('../shared/sharedCrons').OwnerCronChoices>>
-            openOwnerCronRun: (macId: string, cronId: string, sessionId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<string>>
+            /** Opens a run's session there and waits for it here; the answer is the session to show. */
+            openOwnerCronRun: (macId: string, cronId: string, runId: string) => Promise<import('../shared/sharedCrons').OwnerAnswer<string>>
             getHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
             retryHostCatalog: () => Promise<import('../shared/hostCatalog').HostCatalogState>
             onHostCatalog: (callback: (state: import('../shared/hostCatalog').HostCatalogState) => void) => () => void

@@ -94,6 +94,13 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
     const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults; there?: { mac: OwnerMac; cron?: CronView; rev?: string } } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
+    // only the last Edit pressed on the bot in view opens a form
+    const editAsked = useRef(0)
+    const [notRun, setNotRun] = useState<{ cronId: string; message: string } | null>(null)
+    useEffect(() => {
+        editAsked.current++
+        setNotRun(null)
+    }, [target])
     const { bot, refresh } = useBotScreen(target, active, bots, hosts, reload)
 
     // a row's «Bot settings…» / «View memory…»: the bot it named, the part it asked for
@@ -139,7 +146,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
         const newCronFor = (task: 'prompt' | 'tidy'): CronFormDefaults => task === 'tidy'
             ? { name: `Tidy ${target.name}'s memory`, mode: 'bot', bot: target.name, task: 'tidy' }
             : { name: `Wake ${target.name}`, mode: 'bot', bot: target.name, task: 'prompt', prompt: wakeJobPrompt(target.name) }
-        const mac = remote ? otherMacs.find((entry) => entry.hostId === remote && entry.reachable) : undefined
+        const mac = remote ? otherMacs.find((entry) => entry.hostIds.includes(remote) && entry.reachable && !entry.older) : undefined
         const cronAction = async (cron: BotCronView, action: BotCronAction): Promise<string | null> => {
             if (remote) {
                 const result = await window.api.remoteBotCron(remote, cron.id, action)
@@ -183,7 +190,9 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             ...(mac ? {
                 // the job is read whole from its Mac first: what is shown here is cut
                 onEditCron: async (cron: BotCronView) => {
+                    const asked = ++editAsked.current
                     const answer = await window.api.getOwnerCron(mac.id, cron.id)
+                    if (asked !== editAsked.current) return null
                     if (!answer.ok) return answer.message
                     setEditing({ cronId: cron.id, there: { mac, cron: answer.value.cron, rev: answer.value.rev } })
                     return null
@@ -257,11 +266,11 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                         defaults={editing.defaults}
                         loopProjects={[]}
                         onCancel={() => setEditing(null)}
-                        onSaved={(cron, runNow) => {
+                        onSaved={(cron, runNow, there) => {
                             setEditing(null)
-                            if (editing.there) {
-                                const ran = runNow ? window.api.actOnOwnerCron(editing.there.mac.id, cron.id, 'run', '') : Promise.resolve()
-                                void ran.then(() => refresh())
+                            if (there) {
+                                setNotRun(there.problem ? { cronId: cron.id, message: there.problem } : null)
+                                void refresh()
                             } else {
                                 reloadLocalCrons()
                                 if (runNow) void window.api.runCron(cron.id).then(reloadLocalCrons)
@@ -270,7 +279,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                         }}
                     />
                 ) : bot && actions ? (
-                    <BotDetail key={bot.key} bot={bot} actions={actions} section={section} />
+                    <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
                 ) : (
                     <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
                         <Bot size={32} className="text-gray-600" />

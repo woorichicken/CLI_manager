@@ -100,7 +100,7 @@ function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: s
  * One bot on the bot screen (decision 0027, 2026-12-22): talk and Wake…, then what it holds — the command a wake
  * starts, its memory and soul (read and edited here), its items, the Autocron jobs that wake it, and its webhooks.
  */
-export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null }): React.ReactElement {
+export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null; cronMessage?: { cronId: string; message: string } | null }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState<'talk' | 'wake' | 'undo' | null>(null)
@@ -236,6 +236,7 @@ export function BotDetail({ bot, actions, section }: { bot: BotScreenBot; action
                 onAction={actions.onCronAction}
                 onEdit={actions.onEditCron}
                 onNew={actions.onNewCron}
+                message={cronMessage}
                 editWhy={bot.host ? `${bot.host.hostName} can't be asked to change its jobs now — it does not answer, or runs an older CLI Manager.` : undefined}
             />
 
