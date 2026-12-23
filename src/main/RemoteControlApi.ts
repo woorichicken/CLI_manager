@@ -1,3 +1,4 @@
+import { groupSshArgs } from './group/groupFiles'
 import http from 'http'
 import { spawn, type ChildProcess } from 'child_process'
 import { mkdirSync } from 'fs'
@@ -285,6 +286,7 @@ export class RemoteControlApi {
             let stderr = ''
             let settled = false
             const child = this.spawnSsh([
+                ...groupSshArgs(destination),
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${REMOTE_API_CONNECT_TIMEOUT_SECONDS}`,
                 '-o', 'ControlMaster=auto',
@@ -350,14 +352,16 @@ export class RemoteControlApi {
             let settled = false
             let req: http.ClientRequest | undefined
             let pipe: Duplex | undefined
+            const group = groupSshArgs(destination)
             const child = this.spawnSsh([
+                ...group,
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${REMOTE_API_CONNECT_TIMEOUT_SECONDS}`,
                 // a client of the kept connection when there is one; never a master itself
                 '-o', 'ControlMaster=no',
                 '-o', `ControlPath=${join(this.options.controlDir, '%C')}`,
-                '-W', `127.0.0.1:${credentials.port}`,
-                destination
+                // the app's own line for a member allows no forwarding: a forward would pass the gate unseen (decision 0035)
+                ...(group.length ? [destination, `/usr/bin/nc 127.0.0.1 ${credentials.port}`] : ['-W', `127.0.0.1:${credentials.port}`, destination])
             ], 'pipe')
             const finish = (run: () => void): void => {
                 if (settled) return
@@ -427,7 +431,8 @@ export class RemoteControlApi {
                 if (settled) return
                 // the HTTP side broke before an answer: what ssh said decides why
                 void Promise.race([closed, new Promise((done) => setTimeout(done, SSH_EXIT_GRACE_MS))]).then(() => {
-                    if (FORWARD_REFUSED.test(stderr)) finish(() => resolve({ kind: 'refused' }))
+                    // nc says nothing when the port is closed, and ends with 1; ssh's own failure is 255, the gate's 77
+                    if (group.length ? child.exitCode === 1 : FORWARD_REFUSED.test(stderr)) finish(() => resolve({ kind: 'refused' }))
                     else finish(() => reject(this.sshFailure(label, stderr, child.exitCode, true)))
                 })
             })

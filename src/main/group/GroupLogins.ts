@@ -1,0 +1,165 @@
+import path from 'path'
+import { spawn } from 'child_process'
+import os from 'os'
+import { appLogin, groupAlias, GROUP_HOSTS_MAX, isGroupHost, liveRows, type GroupCard, type GroupData, type GroupProblem, type GroupTold } from '../../shared/macGroup'
+import type { RemoteHost, RemoteHostInput } from '../../shared/remoteHosts'
+import { KeysFileError, setOurLines } from './authorizedKeys'
+import fs from 'fs'
+import { ensureGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
+import type { SelfReach } from './selfReach'
+
+/** A member that does not answer is looked for under its other names this often. */
+export const LOOK_FOR_MS = 60_000
+const TRY_SECONDS = 5
+
+export interface GroupLoginsDeps {
+    me(): string
+    reach(): Promise<SelfReach>
+    hosts: { list(): RemoteHost[]; add(input: RemoteHostInput): { ok: boolean }; update(id: string, input: RemoteHostInput): { ok: boolean } }
+    /** Other Macs may open sessions here (decision 0024): off, a member's new session would be refused. */
+    letSessionsIn(): void
+    sshBinary?: string
+    dir?: string
+    keysFile?: string
+    now?(): number
+}
+
+/** What a round here came to: this Mac's own card when it changed, and what stands in the way. */
+export interface AppliedLogins {
+    card: GroupCard | null
+    problems: GroupProblem[]
+}
+
+const sameCard = (a: GroupCard | undefined, b: Omit<GroupCard, 'rev'>): boolean => !!a && a.user === b.user && a.port === b.port && a.hostKey === b.hostKey && a.key === b.key && a.hosts.join() === b.hosts.join()
+
+/**
+ * This Mac's half of the logins the group makes (decision 0035 slice 2). Every Mac writes only on itself: its key, its
+ * lines in `~/.ssh/authorized_keys`, the other Macs' host keys, and a Remote hosts entry for each Mac it had none for.
+ * Run again it changes nothing, so it runs after every change and again after a failure.
+ */
+export class GroupLogins {
+    private readonly dir: string
+    private readonly keysFile: string
+    private chosen: Record<string, string> = {}
+    private readonly lookedAt = new Map<string, number>()
+    private running: Promise<unknown> = Promise.resolve()
+
+    constructor(private readonly deps: GroupLoginsDeps) {
+        this.dir = deps.dir ?? groupDir()
+        this.keysFile = deps.keysFile ?? path.join(os.homedir(), '.ssh', 'authorized_keys')
+    }
+
+    /** `heard`: what the confirming Mac said along with the group. */
+    apply(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<AppliedLogins> {
+        const next = this.running.then(() => this.write(group, heard), () => this.write(group, heard))
+        this.running = next.catch(() => undefined)
+        return next
+    }
+
+    private async write(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<AppliedLogins> {
+        const me = this.deps.me()
+        const others = liveRows(group).filter((row) => row.id !== me).map((row) => row.id)
+        const letsIn = group ? others.filter((id) => appLogin(group, id, me)) : []
+        const signsIn = group ? others.filter((id) => appLogin(group, me, id)) : []
+        const problems: GroupProblem[] = []
+        let card: GroupCard | null = null
+        if (group && letsIn.length + signsIn.length > 0) {
+            const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)
+            if (own && !sameCard(group.cards?.[me], own)) card = { ...own, rev: (group.cards?.[me]?.rev ?? 0) + 1 }
+            if (letsIn.length) this.deps.letSessionsIn()
+        }
+        this.letIn(group, letsIn, problems)
+        writeSshConfig(group, me, this.chosen, this.dir)
+        if (group) this.enter(group, signsIn, heard?.entries ?? {})
+        return { card, problems }
+    }
+
+    private async ownCard(kept: GroupCard | undefined, isOpened: boolean, seen: GroupTold['seen'], problems: GroupProblem[]): Promise<Omit<GroupCard, 'rev'> | null> {
+        const reach = await this.deps.reach()
+        if (isOpened && reach.problem) problems.push(reach.problem)
+        let key: string
+        try {
+            key = await ensureGroupKey(this.dir)
+        } catch (error) {
+            console.warn('[group] could not make an ssh key:', error)
+            problems.push('no_key')
+            return null
+        }
+        const hostKey = reach.hostKey ?? kept?.hostKey
+        // the address it was added by comes last: it may be of one network only
+        const hosts = [...new Set([...reach.hosts, ...(seen ? [seen.host] : []), ...(kept?.hosts ?? [])])].filter(isGroupHost).slice(0, GROUP_HOSTS_MAX)
+        if (!hostKey || !hosts.length) return null
+        return { user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? kept?.port ?? reach.port, hosts, hostKey, key }
+    }
+
+    /** The gate first: a line without it would let nobody in, and one more member at the gate lets nobody in without a line. */
+    private letIn(group: GroupData | null, macIds: string[], problems: GroupProblem[]): void {
+        // a group that made no login here never looks at the person's file
+        if (!macIds.length && !fs.existsSync(gatePath(this.dir))) return
+        const lines = macIds.flatMap((id) => {
+            const key = group!.cards?.[id]?.key
+            const line = key ? gateLine(group!.id, id, key, this.dir) : null
+            return line ? [line] : []
+        })
+        try {
+            if (macIds.length) writeGate(macIds, this.dir)
+            setOurLines(this.keysFile, lines)
+            if (!macIds.length) writeGate([], this.dir)
+        } catch (error) {
+            console.warn(`[group] ~/.ssh/authorized_keys was left as it is: ${error instanceof KeysFileError ? error.message : error}`)
+            problems.push('keys_file')
+        }
+    }
+
+    /** An entry for each member this Mac signs in to with the app's key and has none for. */
+    private enter(group: GroupData, macIds: string[], told: NonNullable<GroupTold['entries']>): void {
+        for (const row of group.rows) {
+            // the same Mac under a new id: its entry follows, with its name and account
+            const moved = row.now && group.cards?.[row.now] ? this.deps.hosts.list().find((host) => host.target === groupAlias(row.id)) : undefined
+            if (moved) this.deps.hosts.update(moved.id, { target: groupAlias(row.now!) })
+        }
+        for (const id of macIds) {
+            if (!group.cards?.[id] || this.deps.hosts.list().some((host) => host.target === groupAlias(id))) continue
+            const name = group.rows.find((row) => row.id === id)!.name
+            const { defaultCwd, account } = told[id] ?? {}
+            const input: RemoteHostInput = { target: groupAlias(id), enabled: true, runsCliManager: true }
+            const more: RemoteHostInput = { ...(defaultCwd ? { defaultCwd } : {}), ...(account ? { claudeAccount: { mode: 'fixed', name: account } } : {}) }
+            const names = [name, ...Array.from({ length: 8 }, (_, index) => `${name.slice(0, 58)} (${index + 2})`)]
+            // what was told is checked by Settings' own rules: refused, the entry is made without it
+            names.some((unique) => this.deps.hosts.add({ ...input, name: unique, ...more }).ok || this.deps.hosts.add({ ...input, name: unique }).ok)
+        }
+    }
+
+    /**
+     * Which of a member's names answers here: a Mac away from home is found by its Tailscale name, one at home by the
+     * local one. Another machine at that name shows another host key and is refused by ssh.
+     */
+    async find(group: GroupData, macId: string): Promise<boolean> {
+        const card = group.cards?.[macId]
+        const now = this.deps.now?.() ?? Date.now()
+        if (!card || card.hosts.length < 2 || now - (this.lookedAt.get(macId) ?? 0) < LOOK_FOR_MS) return false
+        this.lookedAt.set(macId, now)
+        for (const host of card.hosts) {
+            if (!(await this.answers(groupAlias(macId), host))) continue
+            if ((this.chosen[macId] ?? card.hosts[0]) === host) return false
+            this.chosen = { ...this.chosen, [macId]: host }
+            writeSshConfig(group, this.deps.me(), this.chosen, this.dir)
+            return true
+        }
+        return false
+    }
+
+    private answers(alias: string, host: string): Promise<boolean> {
+        return new Promise((resolve) => {
+            const child = spawn(this.deps.sshBinary ?? 'ssh', [
+                ...groupSshArgs(alias, this.dir), '-o', `HostName=${host}`, '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${TRY_SECONDS}`, '-o', 'ControlMaster=no', '-o', 'ControlPath=none', alias, 'exit 0'
+            ], { stdio: 'ignore' })
+            const timer = setTimeout(() => child.kill('SIGKILL'), TRY_SECONDS * 2_000)
+            child.once('error', () => resolve(false))
+            child.once('close', (code) => {
+                clearTimeout(timer)
+                resolve(code === 0)
+            })
+        })
+    }
+}

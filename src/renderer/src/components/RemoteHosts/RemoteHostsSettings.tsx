@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { RemoteHost } from '../../../../shared/remoteHosts'
+import { aliasMac } from '../../../../shared/macGroup'
 import { MyMacs, useMacGroup } from './MyMacs'
 import { RemoteHostForm } from './RemoteHostForm'
 import { RemoteHostRow } from './RemoteHostRow'
@@ -29,7 +30,7 @@ export function RemoteHostsSettings() {
     const hosts = useRemoteHosts()
     const group = useMacGroup()
     const mine = new Set(group?.macs?.flatMap((mac) => mac.hostIds))
-    const others = (hosts ?? []).filter((host) => !mine.has(host.id))
+    const others = (hosts ?? []).filter((host) => !mine.has(host.id) && !(group?.macs?.some((mac) => mac.id === aliasMac(host.target))))
     const [adding, setAdding] = useState<{ target?: string } | null>(null)
     const [aliases, setAliases] = useState<string[]>([])
 

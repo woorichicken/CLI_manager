@@ -1,3 +1,4 @@
+import { groupSshArgs } from './group/groupFiles'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable, Writable } from 'stream'
 import { createHash, randomBytes } from 'crypto'
@@ -121,6 +122,7 @@ export class RemoteFiles {
             const chunks: Buffer[] = []
             let size = 0
             const child = spawn(this.deps.sshBinary ?? 'ssh', [
+                ...groupSshArgs(host),
                 '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=5',
                 '-o', 'ControlMaster=auto',

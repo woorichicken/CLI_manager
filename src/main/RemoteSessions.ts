@@ -1,3 +1,4 @@
+import { groupSshArgs } from './group/groupFiles'
 import { execFileSync, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
@@ -108,7 +109,7 @@ export class RemoteSessions {
         mkdirSync(this.dir, { recursive: true, mode: 0o700 })
         chmodSync(this.dir, 0o700)
         const path = this.scriptPath(sessionId)
-        const script = remoteLauncherScript(target, sessionId, this.ssh)
+        const script = remoteLauncherScript(target, sessionId, this.ssh, groupSshArgs(target.host))
         writeFileSync(path, script, { mode: 0o700 })
         chmodSync(path, 0o700)
         this.setState(sessionId, { state: 'connecting', everConnected: false, scanner: new RemoteStateScanner(), since: Date.now() })
@@ -346,6 +347,7 @@ export class RemoteSessions {
         if (kill === null) return
         try {
             const child = spawn(this.ssh, [
+                ...groupSshArgs(target.host),
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${KILL_CONNECT_TIMEOUT_SECONDS}`,
                 target.host,
@@ -375,7 +377,7 @@ export class RemoteSessions {
         ].join('\n')
         return new Promise((resolve) => {
             let out = ''
-            const child = spawn(this.ssh, ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, remoteSyncCommand(script)], { stdio: ['ignore', 'pipe', 'ignore'] })
+            const child = spawn(this.ssh, [...groupSshArgs(host), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, remoteSyncCommand(script)], { stdio: ['ignore', 'pipe', 'ignore'] })
             const timer = setTimeout(() => child.kill('SIGKILL'), LIST_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => { if (out.length < 256 * 1024) out += chunk.toString('utf8') })
             child.on('error', () => {

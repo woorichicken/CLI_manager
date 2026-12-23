@@ -1,3 +1,4 @@
+import { groupSshArgs } from './groupFiles'
 import { spawn } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
@@ -46,6 +47,7 @@ export function tellOverSsh(destination: string, told: GroupTold, options: TellO
     mkdirSync(options.controlDir, { recursive: true, mode: 0o700 })
     return new Promise((resolve, reject) => {
         const child = spawn(options.sshBinary ?? 'ssh', [
+            ...groupSshArgs(destination),
             '-o', 'BatchMode=yes',
             '-o', `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
             '-o', 'ControlMaster=auto',

@@ -442,12 +442,12 @@ export function remoteSshCommand(target: RemoteTarget, sessionId: string): strin
  * so the launcher ends too, and with it the terminal: it never falls back to a shell on this Mac
  * that would still carry the host's mark.
  */
-export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh'): string {
+export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh', sshArgs: readonly string[] = []): string {
     // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
     if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
     const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in %ss (Ctrl-C stops).`
     const ssh = [
-        sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), '-t',
+        sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), ...sshArgs.map(shQuote), '-t',
         '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
         shQuote(target.host), shQuote(remoteSshCommand(target, sessionId))
     ].join(' ')

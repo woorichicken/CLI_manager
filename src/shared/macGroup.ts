@@ -22,17 +22,60 @@ export interface GroupRow {
     at: number
     /** The Mac the person confirmed this change on: that one tells the others. */
     by: string
+    /**
+     * Set when it joined with logins made by the app: the members it could already open (`to`) and that could already open
+     * it (`from`), with a login of the person's own. Every other direction between it and a member is the app's to set up.
+     */
+    hasLogin?: { to: string[]; from: string[] }
+    /** The same Mac under the id it has now (removed rows only). */
+    now?: string
+}
+
+/** How one Mac is reached, as it says itself: names, its ssh host key, and the key it signs in to the others with. */
+export interface GroupCard {
+    /** Goes up when the Mac changes any of it; 0: written by the Mac that added it, before it said so itself. */
+    rev: number
+    user: string
+    port: number
+    /** Tried in this order. */
+    hosts: string[]
+    /** `ssh-ed25519 …`, no comment. */
+    hostKey: string
+    key?: string
 }
 
 export interface GroupData {
     id: string
     rows: GroupRow[]
+    /** Only for Macs with a login made by the app. */
+    cards?: Record<string, GroupCard>
+}
+
+/** What keeps a Mac from being signed in to, as it says itself. */
+export type GroupProblem = 'remote_login_off' | 'user_not_allowed' | 'keys_file' | 'no_host_key' | 'no_key'
+export const GROUP_PROBLEMS: readonly GroupProblem[] = ['remote_login_off', 'user_not_allowed', 'keys_file', 'no_host_key', 'no_key']
+
+export const GROUP_PROBLEM_TEXT: Record<GroupProblem, string> = {
+    remote_login_off: 'Remote Login is off there: System Settings › General › Sharing. The rest goes on once it is on.',
+    user_not_allowed: 'Remote Login is on there, but not for this user: System Settings › General › Sharing › Remote Login (i).',
+    keys_file: 'Its ~/.ssh/authorized_keys could not be read whole or written, so it was left as it is.',
+    no_host_key: 'Its ssh host key could not be read.',
+    no_key: 'No ssh key could be made there.'
+}
+
+/** How a Mac is signed in to, for the one that is adding it: nothing here is secret. */
+export interface GroupReach {
+    user: string
+    port: number
+    hosts: string[]
+    hostKey: string | null
+    problem: GroupProblem | null
 }
 
 /** What one Mac says of itself and the group when it is asked directly (`GET /v1/group`). */
 export interface GroupInfo {
     /** `was`: the id the group knows it by, when its own has changed since. */
-    mac: { id: string; name: string; was?: string }
+    mac: { id: string; name: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach }
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
@@ -43,6 +86,10 @@ export interface GroupTold extends GroupData {
     from: string
     /** The Mac it is meant for: an entry that leads elsewhere by now tells the wrong Mac nothing. */
     to: string
+    /** What the confirming Mac's own entries say, for the ones its reader makes: by Mac id. */
+    entries?: Record<string, { defaultCwd?: string; account?: string }>
+    /** Where the reader was reached: an address of its own it may not know. */
+    seen?: { host: string; port: number }
 }
 
 const isCount = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max
@@ -56,7 +103,33 @@ function readRow(value: unknown): GroupRow | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     if (typeof raw.id !== 'string' || !GROUP_MAC_ID.test(raw.id) || typeof raw.by !== 'string' || !GROUP_MAC_ID.test(raw.by)) return null
     if (!isCount(raw.version, GROUP_VERSION_MAX) || raw.version < 1 || !isCount(raw.at, Number.MAX_SAFE_INTEGER)) return null
-    return { id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by }
+    const login = (raw.hasLogin && typeof raw.hasLogin === 'object' ? raw.hasLogin : null) as Record<string, unknown> | null
+    return {
+        id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by,
+        ...(login ? { hasLogin: { to: readIds(login.to), from: readIds(login.from) } } : {}),
+        ...(raw.removed === true && typeof raw.now === 'string' && GROUP_MAC_ID.test(raw.now) ? { now: raw.now } : {})
+    }
+}
+
+const readIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, GROUP_ROWS_MAX) : [])
+
+export const GROUP_HOSTS_MAX = 4
+const USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/
+/** An ed25519 public key and nothing else: 32 bytes under the type's own prefix. */
+const ED25519 = /^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$/
+
+export const isEd25519Key = (value: unknown): value is string => typeof value === 'string' && ED25519.test(value)
+export const isGroupHost = (value: unknown): value is string => typeof value === 'string' && HOST_NAME.test(value)
+export const isGroupUser = (value: unknown): value is string => typeof value === 'string' && USER.test(value)
+export const isPort = (value: unknown): value is number => isCount(value, 65_535) && value > 0
+
+export function readGroupCard(value: unknown): GroupCard | null {
+    const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    if (!isCount(raw.rev, GROUP_VERSION_MAX) || !isGroupUser(raw.user) || !isPort(raw.port) || !isEd25519Key(raw.hostKey)) return null
+    if (!Array.isArray(raw.hosts) || !raw.hosts.length || raw.hosts.length > GROUP_HOSTS_MAX || !raw.hosts.every(isGroupHost)) return null
+    if (raw.key !== undefined && !isEd25519Key(raw.key)) return null
+    return { rev: raw.rev, user: raw.user, port: raw.port, hosts: [...raw.hosts] as string[], hostKey: raw.hostKey, ...(raw.key ? { key: raw.key as string } : {}) }
 }
 
 /** A group as another Mac or the disk gives it, or null when any part of it is not one: half a group is not taken. */
@@ -65,7 +138,60 @@ export function readGroupData(value: unknown): GroupData | null {
     if (typeof raw.id !== 'string' || !GROUP_ID.test(raw.id) || !Array.isArray(raw.rows) || raw.rows.length > GROUP_ROWS_MAX) return null
     const rows = raw.rows.map(readRow)
     if (rows.some((row) => !row) || new Set(rows.map((row) => row!.id)).size !== rows.length) return null
-    return { id: raw.id, rows: rows as GroupRow[] }
+    const cards: Record<string, GroupCard> = {}
+    if (raw.cards !== undefined) {
+        if (!raw.cards || typeof raw.cards !== 'object') return null
+        for (const [id, entry] of Object.entries(raw.cards)) {
+            const card = readGroupCard(entry)
+            if (!card || !rows.some((row) => row!.id === id)) return null
+            cards[id] = card
+        }
+    }
+    return { id: raw.id, rows: rows as GroupRow[], ...(Object.keys(cards).length ? { cards } : {}) }
+}
+
+/** For each member the newer word about how it is reached; a removed one's goes. */
+export function mergeCards(rows: readonly GroupRow[], ...from: Array<Record<string, GroupCard> | undefined>): Record<string, GroupCard> | undefined {
+    const cards: Record<string, GroupCard> = {}
+    for (const row of rows) {
+        if (row.removed) continue
+        for (const some of from) {
+            const card = some?.[row.id]
+            if (card && (!cards[row.id] || card.rev > cards[row.id].rev)) cards[row.id] = card
+        }
+    }
+    return Object.keys(cards).length ? cards : undefined
+}
+
+export function groupOf(id: string, rows: GroupRow[], ...cards: Array<Record<string, GroupCard> | undefined>): GroupData {
+    const merged = mergeCards(rows, ...cards)
+    return { id, rows, ...(merged ? { cards: merged } : {}) }
+}
+
+/** `from` signs in to `to` with the key the app made: one of the two joined that way, and the person's own login does not cover it. */
+export function appLogin(group: GroupData, from: string, to: string): boolean {
+    const row = (id: string): GroupRow | undefined => group.rows.find((entry) => entry.id === id && !entry.removed)
+    const [a, b] = [row(from), row(to)]
+    if (from === to || !a || !b || (!a.hasLogin && !b.hasLogin)) return false
+    return !a.hasLogin?.to.includes(to) && !b.hasLogin?.from.includes(from)
+}
+
+/** The name ssh knows a member by in the app's own config: `~/.climanager/group/config`, never the person's. */
+export const GROUP_ALIAS_PREFIX = 'climanager-'
+export const groupAlias = (macId: string): string => `${GROUP_ALIAS_PREFIX}${macId}`
+/** The member an entry's ssh target names, or null: an entry of the person's own. */
+export function aliasMac(target: string): string | null {
+    const id = target.startsWith(GROUP_ALIAS_PREFIX) ? target.slice(GROUP_ALIAS_PREFIX.length) : ''
+    return GROUP_MAC_ID.test(id) && id.length >= 8 ? id : null
+}
+
+function readReach(value: unknown): GroupReach | null {
+    const raw = (value && typeof value === 'object' ? value : null) as Record<string, unknown> | null
+    if (!raw || !isGroupUser(raw.user) || !isPort(raw.port) || !Array.isArray(raw.hosts)) return null
+    return {
+        user: raw.user, port: raw.port, hosts: raw.hosts.filter(isGroupHost).slice(0, GROUP_HOSTS_MAX), hostKey: isEd25519Key(raw.hostKey) ? raw.hostKey : null,
+        problem: GROUP_PROBLEMS.find((problem) => problem === raw.problem) ?? null
+    }
 }
 
 export function readGroupInfo(value: unknown): GroupInfo | null {
@@ -75,8 +201,13 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     const group = raw.group === null || raw.group === undefined ? null : readGroupData(raw.group)
     if (raw.group && !group) return null
     const reaches = Array.isArray(raw.reaches) ? raw.reaches.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64) : []
+    const reach = readReach(mac.reach)
+    const problems = Array.isArray(mac.problems) ? GROUP_PROBLEMS.filter((problem) => (mac.problems as unknown[]).includes(problem)) : []
     return {
-        mac: { id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}) },
+        mac: {
+            id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
+            ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {})
+        },
         group, reaches
     }
 }
@@ -85,7 +216,17 @@ export function readGroupTold(value: unknown): GroupTold | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const group = readGroupData(raw)
     if (!group || typeof raw.from !== 'string' || !GROUP_MAC_ID.test(raw.from) || typeof raw.to !== 'string' || !GROUP_MAC_ID.test(raw.to)) return null
-    return { ...group, from: raw.from, to: raw.to }
+    const entries: NonNullable<GroupTold['entries']> = {}
+    for (const [id, value] of Object.entries((raw.entries && typeof raw.entries === 'object' ? raw.entries : {}) as Record<string, Record<string, unknown>>).slice(0, GROUP_ROWS_MAX)) {
+        if (!GROUP_MAC_ID.test(id) || !value || typeof value !== 'object') continue
+        // checked again where the entry is made, by the rules of Settings
+        entries[id] = { ...(typeof value.defaultCwd === 'string' ? { defaultCwd: value.defaultCwd.slice(0, 1024) } : {}), ...(typeof value.account === 'string' ? { account: value.account.slice(0, 64) } : {}) }
+    }
+    const seen = (raw.seen && typeof raw.seen === 'object' ? raw.seen : {}) as Record<string, unknown>
+    return {
+        ...group, from: raw.from, to: raw.to, ...(Object.keys(entries).length ? { entries } : {}),
+        ...(isGroupHost(seen.host) && isPort(seen.port) ? { seen: { host: seen.host, port: seen.port } } : {})
+    }
 }
 
 export const liveRows = (group: GroupData | null): GroupRow[] => (group?.rows ?? []).filter((row) => !row.removed)
@@ -142,6 +283,14 @@ export interface GroupMacView {
     notTold: string[]
     /** It is in another group, with these Macs. */
     otherGroup: string[] | null
+    /** Its logins are made by the app, and some are still to come. */
+    setting: boolean
+    /** It never answered under the name the app gave it: the person may sign in again. */
+    signIn: string | null
+    /** What it says stands in the way there. */
+    problems: GroupProblem[]
+    /** Found only on this network: it gave no Tailscale name. */
+    sameNetwork: boolean
 }
 
 /** A Mac the person could take into the group: listed here, and its app told its id when asked directly. */
@@ -156,16 +305,38 @@ export interface GroupCandidate {
     /** It has an entry for this Mac too; null: not known. */
     reachesBack: boolean | null
     otherGroup: string[] | null
+    /** Directions that need a login made by the app: who will sign in to whom. */
+    needs: Array<{ from: string; to: string }>
 }
 
 export interface MacGroupView {
-    me: { id: string; name: string }
+    me: { id: string; name: string; address: string | null; fingerprint: string | null; problem: GroupProblem | null; /** Remote Login does not let anyone in as this user. */ off: boolean }
     /** null: no group yet — decision 0034's range stands. */
     macs: GroupMacView[] | null
     candidates: GroupCandidate[]
     /** «Not now» was pressed for just these candidates. */
     dismissed: boolean
 }
+
+/** What adding a Mac would change, before the person confirms it. */
+export interface GroupAddPlan {
+    name: string
+    address: string
+    version: string
+    fingerprint: string
+    sameNetwork: boolean
+    /** Everyone who will be able to open each other's terminals, the new one last. */
+    macs: string[]
+    /** Lines `~/.ssh/authorized_keys` gets, by Mac. */
+    lines: Array<{ name: string; count: number }>
+    off: string[]
+}
+
+export type GroupAddStep =
+    | { step: 'signin' }
+    | { step: 'confirm'; plan: GroupAddPlan }
+    /** `again`: looking once more may help. `remoteLogin`: it may be off there. */
+    | { step: 'error'; message: string; again?: boolean; remoteLogin?: boolean }
 
 export type GroupChip = { tone: 'ok' | 'wait' | 'off' | 'warn'; text: string }
 
@@ -183,16 +354,24 @@ export function groupMacWords(mac: GroupMacView, clock: (at: number) => string):
     if (mac.update) {
         return { chip: { tone: 'warn', text: 'Update needed' }, notes, warnings: ['Its CLI Manager is too old for groups. This Mac can open sessions there; the rest follows after the update.'] }
     }
+    warnings.push(...mac.problems.map((problem) => GROUP_PROBLEM_TEXT[problem]))
+    if (mac.sameNetwork) notes.push('Reached on the same network only.')
+    if (mac.setting && mac.off?.asOf === null) {
+        return { chip: { tone: 'wait', text: `Registering · 0 of ${total}` }, notes, warnings: ['It has not answered under its new login yet.', ...warnings] }
+    }
     if (mac.off) {
-        if (mac.notTold.length) notes.push(`Has not been told about ${list(mac.notTold)} yet. It is when it is on.`)
+        if (mac.notTold.length) notes.push(`Has not been told about ${list(mac.notTold)} yet. It hears of it when it is on.`)
         return { chip: { tone: 'off', text: mac.off.asOf === null ? 'Off' : `Off · as of ${clock(mac.off.asOf)}` }, notes, warnings }
     }
-    if (!mac.without.length && !mac.notTold.length) return { chip: { tone: 'ok', text: 'Registered both ways' }, notes, warnings }
+    if (!mac.without.length && !mac.notTold.length && !mac.problems.length) return { chip: { tone: 'ok', text: 'Registered both ways' }, notes, warnings }
     if (mac.bothWith.length) notes.push(`Registered both ways with ${list(mac.bothWith)}.`)
     const waiting = mac.without.filter((other) => other.off).map((other) => other.name)
     const missing = mac.without.filter((other) => !other.off).map((other) => other.name)
     if (missing.length) warnings.push(`Not registered both ways with ${list(missing)}.`)
-    if (waiting.length) warnings.push(`${list(waiting)} ${waiting.length > 1 ? 'are' : 'is'} off.`)
+    if (waiting.length) {
+        const one = waiting.length === 1
+        warnings.push(mac.setting ? `${list(waiting)} ${one ? 'is' : 'are'} off — ${one ? 'it registers by itself when it is' : 'they register by themselves when they are'} on.` : `${list(waiting)} ${one ? 'is' : 'are'} off.`)
+    }
     if (mac.notTold.length) warnings.push('It has not heard of the group yet.')
-    return { chip: { tone: 'wait', text: `Registered · ${mac.bothWith.length} of ${total}` }, notes, warnings }
+    return { chip: { tone: 'wait', text: `${mac.setting ? 'Registering' : 'Registered'} · ${mac.bothWith.length} of ${total}` }, notes, warnings }
 }

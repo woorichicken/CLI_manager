@@ -1,3 +1,4 @@
+import { groupSshArgs } from './group/groupFiles'
 import { spawn } from 'child_process'
 import type { CliManagerSessions, RemoteHostCheckResult } from '../shared/remoteHosts'
 import { REMOTE_CLAUDE_TOKEN_DIR, isValidClaudeAccountName, isValidRemoteHost, shQuote } from '../shared/remoteSession'
@@ -149,6 +150,7 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
             resolve({ ...result, tookMs: Date.now() - started })
         }
         const child = spawn(options.sshBinary ?? 'ssh', [
+            ...groupSshArgs(destination),
             '-o', 'BatchMode=yes',
             '-o', `ConnectTimeout=${CHECK_CONNECT_TIMEOUT_SECONDS}`,
             destination,

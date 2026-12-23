@@ -1,3 +1,4 @@
+import { groupSshArgs } from './group/groupFiles'
 import { spawn } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
@@ -243,6 +244,7 @@ export class RemoteCommands {
             let size = 0
             let timedOut = false
             const child = spawn(this.deps.sshBinary ?? 'ssh', [
+                ...groupSshArgs(host),
                 '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=5',
                 '-o', 'ControlMaster=auto',
