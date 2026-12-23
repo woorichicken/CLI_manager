@@ -12,6 +12,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
+import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import { applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
@@ -646,6 +647,8 @@ export interface ControlApiDeps {
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** CLI Manager's Control API on another Mac, over ssh to its destination; `label` is the entry's name. */
     remoteApi?: (destination: string, label: string, request: RemoteApiRequest) => Promise<RemoteApiResponse>
+    /** Whose size a session has when two Macs show it (decision 0024). */
+    sizes?: () => SizeHandover
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
     sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
     /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
@@ -1962,6 +1965,15 @@ export class ControlApiService {
             delete session.hostAiControl
             return true
         })
+    }
+
+    /** Another Mac's app, showing a session of this Mac, asks for its own window's size. */
+    sizeForAnotherMac(sessionId: string, body: Record<string, unknown>, client: string, forwarded: boolean): SizeAnswer {
+        this.requireSession(sessionId)
+        const answer = this.deps.sizes?.().lend(sessionId, body.cols, body.rows, client, forwarded)
+        if (!answer) throw new ControlApiError(503, 'unavailable', 'Sizes cannot be changed in this build.')
+        if ('status' in answer) throw new ControlApiError(answer.status, answer.code, answer.message)
+        return answer
     }
 
     private updateHostRows(update: (session: TerminalSession) => boolean): void {

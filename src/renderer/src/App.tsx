@@ -3070,6 +3070,8 @@ function App() {
                                             id={session.id}
                                             cwd={session.cwd}
                                             visible={isVisible && !isInGridView}
+                                            covered={Boolean(pluginTabs.activeId)}
+                                            hasChat={isAgentSession(session)}
                                             shouldFocusOnShow={() => !apiFocusSessionIds.current.delete(session.id)}
                                             onSessionStatusChange={handleSessionStatusChange}
                                             onFocus={(sessionId) => {

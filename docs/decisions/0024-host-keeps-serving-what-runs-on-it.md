@@ -1,5 +1,5 @@
 ---
-description: When changing where a session another Mac opened on this Mac runs (the host's terminal daemon instead of ssh + tmux), how a Mac reaches another Mac's daemon, what the host's own app does with those sessions, or the order a phone tries Macs in
+description: When changing where a session another Mac opened on this Mac runs (the host's terminal daemon instead of ssh + tmux), how a Mac reaches another Mac's daemon, what the host's own app does with those sessions, whose size a session shown on two Macs has, or the order a phone tries Macs in
 authority: Rationale for running a remote session in the host's own terminal daemon — so both Macs' apps hold the same pty — and for letting the phone try the Macs in an order set in Settings
 status: proposed
 owner: maintainer
@@ -145,6 +145,10 @@ A Mac nobody sits at (`atDesk.ts`, two minutes without input) changes no size. T
 - **Where the new size starts in the output:** a daemon from 1.59.0 says it in its place (`size`). An older one says
   nothing, so when no `size` came with the answer (500 ms), the view attaches again and is drawn from the daemon's copy.
   The size is also compared with the daemon's list at each look (10 s), for a change nobody told this Mac about.
+- **Measured** (T911 — T366's recordings of a real Claude 2.1.337, 200 numbered lines): 6–16 changes while it answered
+  lose no line on the other Mac, with a daemon of 1.58.0 too; the copies left at an old width are as many as on one Mac
+  alone. Attaching again brings the daemon's last 2,000 lines, so with an older daemon 130–150 changes in a row push the
+  first lines out — as they do for the host's own app after a restart.
 - **No answer** (an older app there, its API off, ssh down): the host's grid with the note, as before.
 - The phone still changes no size (0009). A session the other Mac itself opened (3a) is unchanged: `heldSize`.
 - Not kept: who has the size is in the host app's memory. After its restart the session on its screen is sized by it

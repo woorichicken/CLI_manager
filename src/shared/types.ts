@@ -1230,9 +1230,26 @@ export interface TerminalAttachResult {
      * at another row count, history lands on screen where the next agent repaint erases it.
      */
     snapshotSize: { cols: number; rows: number } | null
-    /** Another Mac's own session: that Mac sizes the pty, and the view draws at this size instead of its box's. */
-    hostSize?: { cols: number; rows: number }
+    /** The size another Mac gave this session: the view draws it instead of its box's (decision 0024). */
+    hostSize?: HostSize
     attachToken: number
+}
+
+export interface GridSize {
+    cols: number
+    rows: number
+}
+
+/** `lentTo`: a session of this Mac at the size of that Mac; absent for a session that runs on another Mac. */
+export interface HostSize extends GridSize {
+    lentTo?: string
+}
+
+export type FitHereReason = 'shown' | 'box' | 'focus' | 'asked'
+
+export interface FitHereResult {
+    fitted: boolean
+    why?: 'nobody-here' | 'no-answer' | 'older-app' | 'refused' | 'bad-size'
 }
 
 /**

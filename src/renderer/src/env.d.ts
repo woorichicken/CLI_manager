@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import type { FitHereReason, FitHereResult, HostSize } from '../../shared/types'
 import type { BotWebhookChange, BotWebhookState } from '../../shared/botWebhooks'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, PortInfo, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource } from '../../shared/types'
@@ -106,7 +107,8 @@ declare global {
             writeTerminal: (id: string, data: string, source?: 'startup') => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
             onTerminalRedraw: (id: string, callback: () => void) => () => void
-            onTerminalHostSize: (id: string, callback: (size: { cols: number; rows: number }) => void) => () => void
+            fitTerminalHere: (id: string, cols: number, rows: number, reason: FitHereReason) => Promise<FitHereResult>
+            onTerminalHostSize: (id: string, callback: (size: HostSize | null) => void) => () => void
 
             // Ports
             onPortUpdate: (callback: (ports: PortInfo[]) => void) => () => void
