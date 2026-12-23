@@ -221,3 +221,17 @@ test('a worktree reached through a symlink still takes its branch with it', asyn
     await call('remove-workspace', child.id)
     expect(deletedBranches).toEqual(['topic'])
 })
+
+// macOS can hand over Korean names decomposed (NFD); Git lists them composed (NFC).
+for (const [what, saved, listed] of [
+    ['folder', { path: '/한글/tree'.normalize('NFD') }, 'worktree /한글/tree\nbranch refs/heads/topic\n\n'],
+    ['branch', { branchName: '기능'.normalize('NFD') }, 'worktree /tree\nbranch refs/heads/기능\n\n']
+] as const) {
+    test(`a worktree whose ${what} name was saved decomposed still takes its branch with it`, async () => {
+        const row = { ...child, ...saved }
+        const { state, call, deletedBranches } = editFixture([parent, row], () => undefined, false, listed.normalize('NFC'))
+        await call('remove-workspace', row.id)
+        expect(state.workspaces).toEqual([parent])
+        expect(deletedBranches).toEqual([row.branchName])
+    })
+}

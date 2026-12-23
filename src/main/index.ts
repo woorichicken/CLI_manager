@@ -3226,7 +3226,7 @@ app.whenReady().then(async () => {
 
                 const treePath = existsSync(workspace.path) ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
                 const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
-                const onSavedBranch = trees.some((tree) => tree.path === treePath && tree.branchName === workspace.branchName)
+                const onSavedBranch = trees.some((tree) => tree.path.normalize() === treePath.normalize() && tree.branchName?.normalize() === workspace.branchName?.normalize())
                 try {
                     // 1. git worktree remove <path>
                     await git.raw(['worktree', 'remove', workspace.path, '--force'])
