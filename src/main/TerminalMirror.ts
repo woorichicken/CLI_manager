@@ -11,7 +11,7 @@ import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
 import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
-import { readPrompt } from './promptScreen'
+import { readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
@@ -902,6 +902,10 @@ export class TerminalMirror {
      */
     asksQuestion(id: string): boolean {
         return this.screenStatus(id).question !== null
+    }
+
+    timedApproval(id: string): TimedApproval | null {
+        return readTimedApproval(this.screen(id))
     }
 
     /** Every mirrored terminal id. */

@@ -219,7 +219,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
         access: 'read-only',
         reason: 'Filled in by Settings › GitHub «Check Git Config» from git config — not a choice a person makes. Change git config instead.'
     },
-    notifications: { access: 'read-only', reason: 'No Settings control: the Notifications panel was removed and nothing reads this.' },
+    notifications: { access: 'read-only', reason: 'No Settings control: the Notifications panel was removed. A saved `enabled: false` still turns approval alerts off.' },
     ignoredPorts: { access: 'open', check: list(port) },
     ignoredProcesses: { access: 'open', check: list(text(200)) },
     portActionLogs: { access: 'read-only', reason: 'A log the status bar writes when a port is killed or ignored.' },

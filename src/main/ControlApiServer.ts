@@ -13,6 +13,8 @@ import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
+import { ITEM_CHANGED_CODE } from './OwnerCalls'
+import { cronRev } from './sharedWorkRows'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -66,6 +68,20 @@ function route(method: string, template: string, handler: JsonHandler): Route {
         }) + '$'
     )
     return { method, pattern, keys, handler }
+}
+
+/**
+ * `?rev=` names the item as the caller saw it (decision 0034): one that differs now is not touched. Checked in the same
+ * turn of the event loop the edit starts in, so nothing changes it in between.
+ */
+function onRev(revNow: (params: Record<string, string>) => string, handler: JsonHandler): JsonHandler {
+    return (ctx) => {
+        const seen = ctx.query.get('rev')
+        if (seen !== null && seen !== revNow(ctx.params)) {
+            throw new ControlApiError(409, ITEM_CHANGED_CODE, 'It changed since you last read it. Read it again, then edit.')
+        }
+        return handler(ctx)
+    }
 }
 
 function sanitizeClient(value: string | string[] | undefined, fallback: string): string {
@@ -419,6 +435,8 @@ export class ControlApiServer {
 
     private buildRoutes(): Route[] {
         const service = this.options.service
+        const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
+        const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
                 ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', ...FIRST_PROMPT_FEATURES]
@@ -700,32 +718,32 @@ export class ControlApiServer {
                 return result.created ? created(result) : result
             }),
             route('GET', '/v1/checklists/:checklist', ({ params }) => ({ checklist: service.getChecklist(params.checklist) })),
-            route('POST', '/v1/checklists/:checklist', ({ params, body }) => ({
+            route('POST', '/v1/checklists/:checklist', onRev(checklistNow, ({ params, body }) => ({
                 checklist: service.updateChecklist(params.checklist, { title: body.title, due: body.due, project: body.project })
-            })),
-            route('DELETE', '/v1/checklists/:checklist', ({ params }) => {
+            }))),
+            route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {
                 service.removeChecklist(params.checklist)
                 return { ok: true }
-            }),
+            })),
             route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
                 service.addChecklistItems(
                     params.checklist,
                     body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
                 )
             ),
-            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body, caller }) => ({
+            route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
                 checklist: service.updateChecklistItem(
                     params.checklist,
                     params.item,
                     { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
                     caller
                 )
-            })),
-            route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client, caller }) => {
+            }))),
+            route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
                 service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
                 const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
                 return { checklist: service.getChecklist(params.checklist), wake }
-            }),
+            })),
             route('GET', '/v1/checklist-items', ({ query }) => {
                 const open = query.get('open')
                 if (open !== null && !OPEN_FILTER_WORDS.has(open)) {
@@ -737,9 +755,9 @@ export class ControlApiServer {
                     open: open === '1' || open === 'true'
                 })
             }),
-            route('DELETE', '/v1/checklists/:checklist/items/:item', ({ params }) => ({
+            route('DELETE', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params }) => ({
                 checklist: service.removeChecklistItem(params.checklist, params.item)
-            })),
+            }))),
             ...this.cronRoutes(),
             ...this.queueRoutes()
         ]
@@ -760,6 +778,7 @@ export class ControlApiServer {
             if (!result.ok) throw new ControlApiError(400, 'bad_request', result.message)
             return result
         }
+        const jobNow = ({ cron }: Record<string, string>): string => cronRev(job(cron))
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
             cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
@@ -779,10 +798,10 @@ export class ControlApiServer {
                 return created({ cron: crons().get(cron.id) ?? cron, run })
             }),
             route('GET', '/v1/crons/:cron', ({ params }) => ({ cron: job(params.cron) })),
-            route('POST', '/v1/crons/:cron', ({ params, body }) => ({ cron: checked(crons().update(job(params.cron).id, input(body))).cron })),
-            route('DELETE', '/v1/crons/:cron', ({ params }) => ({ removed: crons().remove(job(params.cron).id) })),
+            route('POST', '/v1/crons/:cron', onRev(jobNow, ({ params, body }) => ({ cron: checked(crons().update(job(params.cron).id, input(body))).cron }))),
+            route('DELETE', '/v1/crons/:cron', onRev(jobNow, ({ params }) => ({ removed: crons().remove(job(params.cron).id) }))),
             route('GET', '/v1/crons/:cron/runs', ({ params }) => ({ runs: crons().runs(job(params.cron).id) ?? [] })),
-            route('POST', '/v1/crons/:cron/run', async ({ params, body }) => {
+            route('POST', '/v1/crons/:cron/run', onRev(jobNow, async ({ params, body }) => {
                 if (!('expect' in body)) return { run: await crons().runNow(job(params.cron).id) }
                 const expected = cronExpectation(body.expect)
                 try {
@@ -796,9 +815,9 @@ export class ControlApiServer {
                     }
                     throw error
                 }
-            }),
-            route('POST', '/v1/crons/:cron/pause', ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron })),
-            route('POST', '/v1/crons/:cron/resume', ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron }))
+            })),
+            route('POST', '/v1/crons/:cron/pause', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron }))),
+            route('POST', '/v1/crons/:cron/resume', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron })))
         ]
     }
 

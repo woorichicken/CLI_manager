@@ -608,7 +608,7 @@ export class CronService {
     // Reading and editing — the window and the Control API share these
     // ------------------------------------------------------------------
 
-    view(job: CronJob): CronView {
+    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id)): CronView {
         const parsed = parseCron(job.schedule)
         const apiOff = this.waitsForApi(job)
         let problem: string | undefined
@@ -623,14 +623,20 @@ export class CronService {
         return {
             ...job,
             nextRunAt: parsed.ok && job.enabled && !apiOff ? nextRun(parsed.schedule, this.now()) : null,
-            lastRun: this.deps.store.lastRun(job.id),
+            lastRun,
             ...(problem ? { problem } : {}),
             ...(apiOff ? { apiOff: true } : {})
         }
     }
 
+    /** Every job, the runs read once: each read of the store reads all of config.json. */
+    views(runs = this.deps.store.runs()): CronView[] {
+        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null))
+    }
+
     state(): CronState {
-        return { crons: this.deps.store.list().map((j) => this.view(j)), runs: this.deps.store.runs().slice(0, 100) }
+        const runs = this.deps.store.runs()
+        return { crons: this.views(runs), runs: runs.slice(0, 100) }
     }
 
     create(input: CronInput, createdBy: string): Checked<{ cron: CronView }> {

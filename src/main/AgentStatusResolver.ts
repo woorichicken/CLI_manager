@@ -65,6 +65,8 @@ export interface TerminalLookupEntry {
 
 export declare interface AgentStatusResolver {
     on(event: 'status', listener: (update: AgentStatusUpdate) => void): this
+    /** The agent asks the person for something: every permission request, and a nudge while nothing was waiting. */
+    on(event: 'ask', listener: (ask: { terminalId: string; detail?: string }) => void): this
 }
 
 export class AgentStatusResolver extends EventEmitter {
@@ -120,13 +122,13 @@ export class AgentStatusResolver extends EventEmitter {
         const status = EVENT_STATUS[event.kind]
         if (!status) return
 
-        this.commit(terminalId, {
-            status,
-            source: 'hook',
-            detail: event.detail,
-            awaitingInput: AWAITING_INPUT_EVENTS.includes(event.kind),
-            at: event.at
-        })
+        // Claude calls no hook when a permission prompt is answered, so the turn's next prompt finds the status
+        // unchanged — still a new question. A notification after one is the nudge for the prompt already told.
+        const alreadyAsked = this.statuses.get(terminalId)?.awaitingInput === true
+        const awaitingInput = AWAITING_INPUT_EVENTS.includes(event.kind)
+
+        this.commit(terminalId, { status, source: 'hook', detail: event.detail, awaitingInput, at: event.at })
+        if (event.kind === 'permission' || (awaitingInput && !alreadyAsked)) this.emit('ask', { terminalId, detail: event.detail })
     }
 
     /**
