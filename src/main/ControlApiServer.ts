@@ -6,6 +6,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
+import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
@@ -765,7 +766,10 @@ export class ControlApiServer {
                 }
                 const { cron } = checked(crons().create(input(body), cronOwnerOf(client)))
                 if (body.runNow !== true) return created({ cron })
-                const run = await crons().runNow(cron.id)
+                const run = await crons().runNow(cron.id).catch((error) => {
+                    if (error instanceof ControlApiError && error.code === AGENT_STARTING_CODE) return crons().runs(cron.id)?.[0]
+                    throw error
+                })
                 return created({ cron: crons().get(cron.id) ?? cron, run })
             }),
             route('GET', '/v1/crons/:cron', ({ params }) => ({ cron: job(params.cron) })),

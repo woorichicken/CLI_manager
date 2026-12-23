@@ -154,6 +154,14 @@ export function commandAgent(command: string | undefined, resolveAlias?: AliasRe
     return executableAgent(executable.text) ?? commandAgent(resolveAlias?.(executable.text), resolveAlias, depth + 1)
 }
 
+/** The words of a line's last command from its program on: without the `X=…`, `env` or `node` before it and what follows a pipe or a redirection. */
+export function commandWords(command: string): string[] {
+    const { tokens } = lex(command)
+    const words = tokens.slice(commandStart(tokens))
+    const end = words.findIndex((token) => token.kind !== 'word')
+    return (end < 0 ? words : words.slice(0, end)).map((token) => token.text)
+}
+
 /**
  * Whether a new session starts on Chat: the template's «Open in», else Settings › Chat «Open new sessions in». Only a
  * local Claude Code or Codex command can — the agents whose Chat takes a first message before the conversation exists.

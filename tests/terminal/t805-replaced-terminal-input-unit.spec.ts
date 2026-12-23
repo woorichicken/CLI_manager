@@ -10,10 +10,12 @@ import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../s
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
+import { phoneQueueHooks } from '../../src/main/phone/phoneQueue'
 import { readPrompt } from '../../src/main/promptScreen'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { RemoteBots } from '../../src/main/RemoteBots'
 import { RemoteApiError } from '../../src/main/RemoteControlApi'
+import { REMOTE_AGENT_STARTING } from '../../src/main/remoteResume'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
 
@@ -1156,6 +1158,129 @@ for (const during of ['look', 'lane'] as const) {
         expect(c.host.typed()).toEqual([])
     })
 }
+
+test('T805 a message whose shell is replaced as it goes out, by one whose agent is still starting, goes there first and once', async () => {
+    const c = await chatting('viewer')
+    const ready = c.a.service['waitForPty'].bind(c.a.service)
+    c.a.service['waitForPty'] = async (id, ms) => {
+        if (c.a.pty()?.gen === c.first) {
+            expect(await c.chat.send(SESSION, 'SECOND')).toEqual({ status: 'queued' })
+            await replaceShell(c)
+            c.state.refusal = REMOTE_AGENT_STARTING
+        }
+        return ready(id, ms)
+    }
+    expect.soft(await c.chat.send(SESSION, 'FIRST')).toMatchObject(waitsInNewTerminal)
+    for (let i = 0; i < 3; i++) await c.poll()
+    expect.soft(words((await c.chat.getConversation(SESSION)).queued)).toEqual(['FIRST', 'SECOND'])
+    expect(c.host.typed()).toEqual([])
+    c.state.refusal = null
+    for (let i = 0; i < 3; i++) await c.poll()
+    expect(c.sent()).toEqual(['FIRST', 'SECOND'])
+    expect(await c.unsent()).toEqual([])
+})
+
+/** A phone that can be switched off: what it left waiting goes then, and its access is asked again at each step. */
+function phoneOf(c: Chatting) {
+    const phone = { on: true, from: { origin: 'device:one', allowed: () => phone.on }, off: () => { phone.on = false; phoneQueueHooks(c.chat).phoneOff() } }
+    return phone
+}
+const phoneWays: { sent: string; go: (c: Chatting, from: ReturnType<typeof phoneOf>['from']) => Promise<unknown> }[] = [
+    { sent: 'at rest', go: (c, from) => c.chat.send(SESSION, 'FIRST', from) },
+    ...(['by itself', 'with Send now', 'with Send now on this Mac'] as const).map((sent) => ({
+        sent,
+        go: async (c: Chatting, from: ReturnType<typeof phoneOf>['from']) => {
+            c.state.working = true
+            expect(await c.chat.send(SESSION, 'FIRST', from)).toEqual({ status: 'queued' })
+            c.state.working = false
+            if (sent === 'by itself') return c.poll()
+            return c.chat.sendQueuedNow(SESSION, (await c.chat.getConversation(SESSION)).queued[0].id, sent === 'with Send now' ? from : undefined)
+        }
+    }))
+]
+for (const { sent, go } of phoneWays) for (const off of [true, false]) {
+    test(`T805 a phone's message (${sent}) on its way as another shell comes whose agent is still starting: ${off ? 'gone with the phone switched off, also once it is on again' : 'typed once, before the one sent after it'}`, async () => {
+        const c = await chatting('viewer')
+        const phone = phoneOf(c)
+        const ready = c.a.service['waitForPty'].bind(c.a.service)
+        c.a.service['waitForPty'] = async (id, ms) => {
+            if (c.a.pty()?.gen === c.first) {
+                expect(await c.chat.send(SESSION, 'SECOND', phone.from)).toEqual({ status: 'queued' })
+                await replaceShell(c)
+                c.state.refusal = REMOTE_AGENT_STARTING
+                c.state.inputShown = false
+                if (off) phone.off()
+            }
+            return ready(id, ms)
+        }
+        await go(c, phone.from)
+        expect.soft(words((await c.chat.getConversation(SESSION)).queued)).toEqual(off ? [] : ['FIRST', 'SECOND'])
+        for (let i = 0; i < 3; i++) await c.poll()
+        phone.on = true
+        c.state.refusal = null
+        c.state.inputShown = true
+        for (let i = 0; i < 3; i++) await c.poll()
+        expect.soft(await c.unsent()).toEqual([])
+        expect(c.sent()).toEqual(off ? [] : ['FIRST', 'SECOND'])
+        if (off) expect(c.host.typed()).toEqual([])
+    })
+}
+
+for (const whose of ['this Mac', 'the phone'] as const) {
+    test(`T805 a waiting message of ${whose} that a phone sends now, switched off before its Enter, is not typed again`, async () => {
+        const c = await chatting('viewer')
+        const phone = phoneOf(c)
+        c.state.working = true
+        expect(await c.chat.send(SESSION, WORDS, whose === 'the phone' ? phone.from : undefined)).toEqual({ status: 'queued' })
+        c.state.working = false
+        atWrite(c, WORDS, 'after', phone.off)
+        const { id } = (await c.chat.getConversation(SESSION)).queued[0]
+        expect.soft(await c.chat.sendQueuedNow(SESSION, id, phone.from)).toEqual({ status: 'rejected', reason: 'revoked', message: 'This device was disconnected from the Mac.' })
+        expect.soft((await c.chat.getConversation(SESSION)).queued).toEqual([])
+        expect.soft(await c.unsent()).toMatchObject(whose === 'the phone' ? [] : [{ id, reason: 'failed', message: expect.stringContaining('already typed') }])
+        phone.on = true
+        await replaceShell(c)
+        for (let i = 0; i < 3; i++) await c.poll()
+        expect(c.host.typed()).toEqual([`${c.first}:${WORDS}`])
+    })
+}
+
+for (const sent of ['by itself', 'with Send now'] as const) {
+    test(`T805 a waiting message held for the input line of a new shell, then refused ${sent} while its agent starts, stays queued once`, async () => {
+        const c = await chatting('viewer')
+        const id = await c.queue()
+        c.state.working = false
+        const second = await replaceShell(c)
+        c.state.refusal = REMOTE_AGENT_STARTING
+        const send = () => sent === 'by itself' ? c.poll() : c.chat.sendQueuedNow(SESSION, id)
+        for (const inputShown of [false, true, false]) {
+            c.state.inputShown = inputShown
+            c.state.screen = inputShown ? null : () => ['mini:~ june$ ']
+            await send()
+            expect((await c.chat.getConversation(SESSION)).queued).toMatchObject([{ id }])
+            expect(await c.unsent()).toEqual([])
+        }
+        expect(c.host.typed()).toEqual([])
+        c.state.inputShown = true
+        c.state.screen = c.state.refusal = null
+        await send()
+        await c.poll()
+        expect(c.host.typed()).toEqual([`${second}:${WORDS}`, `${second}:\r`])
+    })
+}
+
+test('T805 Stop in a shell that was replaced says so, also while the agent of the new one starts', async () => {
+    const c = await chatting('viewer')
+    c.state.working = true
+    const flush = c.a.mirror.flush.bind(c.a.mirror)
+    c.a.mirror.flush = async (id: string) => {
+        if (c.a.pty()?.gen === c.first) await replaceShell(c)
+        c.state.refusal = REMOTE_AGENT_STARTING
+        return flush(id)
+    }
+    expect(await c.chat.interrupt(SESSION)).toMatchObject({ status: 'rejected', message: expect.stringContaining('replaced by a new one') })
+    expect(c.host.typed()).toEqual([])
+})
 
 for (const agent of ['claude', 'opencode']) for (const sent of ['by itself', 'with Send now'] as const) {
     if (agent === 'claude' && sent === 'by itself') continue

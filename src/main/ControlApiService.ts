@@ -23,6 +23,7 @@ import { AgentConversations, AgentConversationError } from './agentConversations
 import { CronChangedError, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
+import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
 import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
@@ -435,7 +436,7 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
-    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release or a terminal that did not take it (`written`: part of it was typed). The session stays open. */
+    /** What kept the first message from being sent: any refusal with promptGuard or refuseDraft; without, a release, a terminal that did not take it or an agent started again (`written`: part of it was typed). The session stays open. */
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
@@ -1299,7 +1300,7 @@ export class ControlApiService {
                         ...(input.bot ? { botPreamble: true } : {})
                     })
                 } catch (error) {
-                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || error.code === 'disconnected' || error.code === 'not_started')) throw error
+                    if (!(error instanceof ControlApiError) || !(input.promptGuard || input.refuseDraft || ['disconnected', 'not_started', AGENT_STARTING_CODE].includes(error.code))) throw error
                     refuse(error)
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
@@ -1496,8 +1497,11 @@ export class ControlApiService {
     ): Promise<boolean> {
         let written = false
         let typed = false
+        const refuseRevoked = (): void => {
+            if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', `This device was disconnected from the Mac.${written ? ' Part of it was already typed; read the screen before sending again.' : ''}`, { written })
+        }
         const stillAllowed = (): void => {
-            if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+            refuseRevoked()
             input.checkCronTarget?.()
             if (released()) {
                 this.requireSession(sessionId)
@@ -1516,14 +1520,15 @@ export class ControlApiService {
             throw new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
 
-        if (!(await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS))) {
+        const started = await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS)
+        refuseRevoked()
+        if (!started) {
             throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
         }
         if (this.deps.mirror.hasExited(sessionId)) {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
-        const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw inputStopped('remote_disconnected', remoteRefusal, written)
+        this.refuseRemote(sessionId, written)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
@@ -1642,9 +1647,13 @@ export class ControlApiService {
         }
     }
 
+    private refuseRemote(sessionId: string, written: boolean): void {
+        const refusal = this.deps.remoteInputRefusal?.(sessionId)
+        if (refusal) throw inputStopped(refusal === REMOTE_AGENT_STARTING ? AGENT_STARTING_CODE : 'remote_disconnected', refusal, written)
+    }
+
     private write(sessionId: string, data: string, begun: boolean): boolean {
-        const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
-        if (remoteRefusal) throw inputStopped('remote_disconnected', remoteRefusal, begun)
+        this.refuseRemote(sessionId, begun)
         const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
         return written !== false

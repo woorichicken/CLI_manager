@@ -39,6 +39,7 @@ import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './
 import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
+import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -702,7 +703,7 @@ export class ConversationService {
         try {
             return await this.deps.type(sessionId, text, allowed, agent, { ...options, pty: this.lanePtys.get(sessionId) })
         } catch (error) {
-            if (wasTyped(error) && (error as { code?: string }).code !== 'disconnected') return false
+            if (wasTyped(error) && !['disconnected', 'revoked'].includes((error as { code?: string }).code ?? '')) return false
             throw error
         }
     }
@@ -1165,7 +1166,8 @@ export class ConversationService {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
             // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
             const code = (error as { code?: string }).code
-            if (wasTyped(error) || code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
+            if (!(message.allowed?.() ?? true)) console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
+            else if (wasTyped(error) || code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
                 this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
             } else {
                 entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
@@ -1243,7 +1245,7 @@ export class ConversationService {
 
     /** Refused because the terminal was replaced, with nothing of it typed: the message still waits for its conversation. */
     private keptByReplaced(sessionId: string, error: unknown): boolean {
-        return this.replaced(sessionId) && !wasTyped(error) && (error as { code?: string }).code === 'disconnected'
+        return this.replaced(sessionId) && !wasTyped(error) && ['disconnected', AGENT_STARTING_CODE].includes((error as { code?: string }).code ?? '')
     }
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
@@ -1635,10 +1637,11 @@ export class ConversationService {
      */
     async deliverNotice(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt> {
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
+        const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
         if (!this.deps.session(sessionId)) return { status: 'gone' }
         if (!this.deps.hasTerminal(sessionId)) return wait('not_running')
         if (this.deps.mirror.hasExited(sessionId)) return wait('exited')
-        if (this.refusal(sessionId)) return wait('remote_disconnected')
+        if (this.refusal(sessionId)) return away()
         const entry = this.entry(sessionId)
         const pty = this.deps.attachedPty?.(sessionId)
         try {
@@ -1649,7 +1652,7 @@ export class ConversationService {
             if (Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs) return wait('working')
             if (!this.agentInputShown(sessionId)) return wait('starting')
             if ((await this.agentInFront(sessionId)) === null) return wait('no_agent')
-            if (this.refusal(sessionId)) return wait('remote_disconnected')
+            if (this.refusal(sessionId)) return away()
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
@@ -1660,6 +1663,7 @@ export class ConversationService {
                     if (code === 'awaiting_input') return wait('awaiting_input')
                     if (code === 'exited') return wait('exited')
                     if (code === 'remote_disconnected') return wait('remote_disconnected')
+                    if (code === AGENT_STARTING_CODE) return wait('starting')
                     if (code === 'not_started') return wait('not_running')
                     console.warn('[notices] typing failed', sessionId, error)
                     return wait('failed')
@@ -2000,9 +2004,9 @@ export class ConversationService {
                 if (!(await this.typeChat(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
                 else this.noteTerminalCommand(sessionId, entry, message)
             } catch (error) {
-                // A question appeared between the check and the typing, or the terminal was replaced: put it back and wait.
+                // A question appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
-                if (code === 'awaiting_input' || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
+                if (code === 'awaiting_input' || code === AGENT_STARTING_CODE || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
                 else if (code === 'revoked') console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
                 else {
                     console.error('[conversation] queued send failed', sessionId, error)

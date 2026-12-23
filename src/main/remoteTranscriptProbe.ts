@@ -1,6 +1,10 @@
 import { REMOTE_TMUX_SOCKET } from '../shared/remoteSession'
 import { MAX_SESSION_BYTES, MAX_SESSION_ROWS } from './transcript/opencodeStore'
 
+/** The command lines sent for a session with no conversation: longer ones, and those past the count, are left out. */
+export const FRONT_LINE_CHARS = 1024
+export const FRONT_LINES = 16
+
 export const remoteTranscriptProbe = String.raw`
 import collections, contextlib, hashlib, json, os, pathlib, re, shutil, subprocess, sys
 
@@ -196,6 +200,10 @@ def snapshot(row, pid):
             return key, version, data
 
 def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b''):
+    if key == '-':
+        lines = [line for line in (' '.join(commands[pid]) for pid in row['tree']) if len(line) <= ${FRONT_LINE_CHARS}]
+        data = '\n'.join(lines[:${FRONT_LINES}]).encode()
+        size = len(data)
     header = '@@ %s %s %s %d %d %d %s\n' % (row['sessionId'], agent, key, size, offset, len(data), version)
     sys.stdout.buffer.write(header.encode())
     sys.stdout.buffer.write(data)
