@@ -256,3 +256,67 @@ test('T925 a bot session: the same rule goes with its wake', async () => {
     expect(wake).not.toHaveProperty('resend')
     expect(writes).toHaveLength(1)
 })
+
+const BELOW = ['Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' Esc to cancel · Tab to amend']
+const CODEX_MENU = ['  Would you like to run the following command?', '', '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel']
+const codexBox = (words = '\x1b[2mAsk Codex to do anything\x1b[0m') => ['• Ready', '', `› ${words}`, '', '  ? for shortcuts']
+const busyBox = (words = '') => ['✻ Working… (3s · ↓ 12 tokens)', '', ...inputBox(words).slice(2)]
+const LONG = 'hidden '.repeat(450)
+/** The end of a long answer: its first words are above what the box, or Codex's screen, shows. */
+const tail = (words: string) => ['  ' + words.slice(-120, -60), '  ' + words.slice(-60)]
+const clippedBox = (words: string) => ['─── ↑ 27 more ' + '─'.repeat(70), ...tail(words), RULE]
+
+for (const [name, agent, answer, after, enters] of [
+    ['Claude: a menu under the box', 'claude', 'blue', (words) => [...inputBox(words), '', ...BELOW], 0],
+    ['Claude: a menu under the box while it works', 'claude', 'blue', (words) => [...busyBox(words), '', ...BELOW], 0],
+    ['Claude: a menu under the box asks the answer’s own words', 'claude', 'Do you want to proceed?', (words) => [...inputBox(words), '', ...BELOW], 0],
+    ['Claude: a menu under a long answer', 'claude', `${LONG}Do you want to run the build?`, (words) => [...clippedBox(words), ...BELOW], 0],
+    ['Codex: a menu instead of the box', 'codex', 'blue', () => CODEX_MENU, 0],
+    ['Codex: a menu under the box', 'codex', 'blue', (words) => [...codexBox(words), ...CODEX_MENU], 0],
+    ['Claude: a long answer that ends like a question', 'claude', `${LONG}Do you want to run the build?`, clippedBox, 1],
+    ['Codex: a long answer whose first rows left the screen', 'codex', `${LONG}Do you want to run the build?`, tail, 1],
+    ['Claude: a short answer like a question', 'claude', 'Do you want to run the build?', inputBox, 1],
+    ['Codex: a short answer like a question', 'codex', 'Would you like to run it? Yes, proceed', codexBox, 1]
+] as Array<[string, string, string, (words: string) => string[], number]>) {
+    test(`T925 before Enter — ${name}: ${enters ? 'typed and sent' : 'no Enter'}`, async () => {
+        const it = setup()
+        const { writes, paint, mirror } = await withScreen(it)
+        const idle = agent === 'codex' ? codexBox() : inputBox()
+        paint(idle)
+        await mirror.flush(WORKER)
+        const deps = it.api['deps'] as unknown as { pendingAgent: () => string; terminals: { writeInput: (id: string, data: string) => void } }
+        deps.pendingAgent = () => agent
+        deps.terminals.writeInput = (_id, data) => {
+            writes.push(data)
+            paint(data === '\r' ? idle : after(data))
+        }
+        const wake = await it.answer(answer)
+        expect(writes.map((data) => (data === '\r' ? 'enter' : 'text'))).toEqual(enters ? ['text', 'enter'] : ['text'])
+        expect(wake).toMatchObject(enters ? { status: 'typed' } : { status: 'failed', note: expect.stringContaining('awaiting_input') })
+    })
+}
+
+test('T925 app start: a save that fails while settling interrupted answers is logged, and the next answer is still settled', () => {
+    const it = setup()
+    it.api.createChecklist({ title: 'Later', items: [{ text: 'Second', assignee: `session:${OTHER}` }], client: 't925' })
+    it.api.updateChecklistItem('Later', 1, { ask: { text: 'When?' } }, OTHER)
+    for (const title of ['Trip', 'Later']) it.api.answerChecklistItem(title, 1, 'blue', 'app')
+    const store = it.api['deps'].store as { set: (key: string, value: unknown) => void }
+    const save = store.set
+    let saves = 0
+    store.set = (key, value) => {
+        if (++saves === 1) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        save(key, value)
+    }
+    const logged: unknown[][] = []
+    const error = console.error
+    console.error = (...args) => void logged.push(args)
+    try {
+        it.api['deps'].checklists.settleInterruptedAnswers()
+    } finally {
+        console.error = error
+    }
+    const states = (it.data[CHECKLISTS_KEY] as Checklist[]).map((list) => list.items[0].answer?.wake?.status)
+    expect(states.sort()).toEqual(['failed', 'pending'])
+    expect(logged).toHaveLength(1)
+})

@@ -1682,8 +1682,7 @@ export class ControlApiService {
         const refuseNewQuestion = async (text: string): Promise<void> => {
             if (!input.refuseNewQuestion) return
             await this.deps.mirror.flush(sessionId)
-            // words of the text itself, seen in the input box, are no question
-            if (asks(sessionId) && !(written && this.promptBox(sessionId, agent)?.typed.includes(text.slice(0, SUBMIT_HEAD_CHARS)))) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
+            if (written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text) : asks(sessionId)) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
         }
         let submitted = true
         if (input.text !== undefined) {

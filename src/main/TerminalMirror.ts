@@ -850,11 +850,12 @@ export class TerminalMirror {
      * The screen currently shows a prompt only a human (or the driving AI) can
      * answer. Only the bottom of the screen counts: an open question sits where
      * the input would be, while one that was already answered and scrolled up
-     * is history.
+     * is history. Rows holding only words of `typed`, the text just typed, ask nothing.
      */
-    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard'): boolean {
+    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard', typed?: string): boolean {
         const lines = this.screen(id)
-        const region = questionRegion(lines)
+        const own = typed?.replace(/[\s│┃]+/g, '')
+        const region = questionRegion(lines).filter((row) => !own?.includes(row.replace(/^[\s│┃]*[❯›>]|[\s│┃]+/g, '')))
         if (codexQuestion(lines, region) !== null) return true
         if (!showsQuestion(region)) return false
         if (purpose === 'guard') return true

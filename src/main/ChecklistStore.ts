@@ -346,7 +346,12 @@ export class ChecklistStore {
     settleInterruptedAnswers(): void {
         for (const { checklist, item } of this.items()) {
             const wake = item.answer?.wake
-            if (wake?.status === 'pending') this.noteAnswerWake(checklist.id, item.id, { ...wake, status: 'failed', note: 'CLI Manager quit while sending it.' })
+            if (wake?.status !== 'pending') continue
+            try {
+                this.noteAnswerWake(checklist.id, item.id, { ...wake, status: 'failed', note: 'CLI Manager quit while sending it.' })
+            } catch (error) {
+                console.error(`[checklists] an interrupted answer of ${checklist.id} stays «on its way»:`, error)
+            }
         }
     }
 
