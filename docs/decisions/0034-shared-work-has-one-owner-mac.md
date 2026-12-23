@@ -56,7 +56,11 @@ checklist a lead made on one Mac is not in another's header.
    | It was not sent (the Mac is off, its API is off, ssh did not connect, its app is from before this decision and would not look at `rev`) | «<Mac> can't be reached — nothing was changed» |
    | Sent, and the answer was lost | «It may or may not have been changed on <Mac>», and the row is read again. **Never sent a second time** |
 
-   A Mac known only through another Mac is read only: there is no way to ask it.
+   A Mac known only through another Mac is read only: there is no way to ask it. So is one whose app is closed though its
+   terminals still run (0024): the row needs the app, not the daemon (`HostCatalog.otherMacs`).
+
+   `rev` is taken when an edit begins, not when it is sent. A form that was refused says what the other person changed and
+   may then be saved over it, by the person who has now been told.
 6. **Notices are the exception: every Mac delivers, each into its own sessions.**
    - The Mac that makes a notice sends it to each chosen Mac **directly**, under one notice id. It is never passed on by
      a third Mac: a notice is typed into an agent's input, and anyone holding a token can put a row of another owner
@@ -85,7 +89,7 @@ checklist a lead made on one Mac is not in another's header.
 |---|---|---|
 | 1 | Kinds in the exchange, the one way to ask an owner, `rev` | An older app sees sessions only; an edit is sent once whatever happens to its answer; measured load below |
 | 2 | Notices | A session visible on both Macs gets a notice exactly once; an off Mac gets it late; release |
-| 3 | Autocron | A job runs on one Mac only, with copies of it on the others |
+| 3 | Autocron: listed, paused, run, edited, made and its runs opened from any Mac | A job runs on one Mac only, with copies of it on the others; «Save & run now» runs it as it was saved or not at all |
 | 4 | Checklists, and `clim checklist` for a list another Mac owns (two owners with one title: refused, choose) | A check on one Mac shows on the others |
 | 5 | Loops: seen first, then made, restarted and removed — needs main to start a loop's terminal with no Loop page open | — |
 | 6 | Inbox: asked on one Mac, seen and marked read on any | — |
