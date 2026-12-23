@@ -12,11 +12,11 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { memory, owner, type Owner } from './fixtures/owner-mac'
 
 /**
- * T892 — decision 0034 slice 6: another Mac's inbox requests in this Mac's bell. Read here is read there: at once when it
+ * T900 — decision 0034 slice 6: another Mac's inbox requests in this Mac's bell. Read here is read there: at once when it
  * answers, later when it is off, and never for something asked again since.
  */
 
-test.describe('T892 another Mac\'s requests', () => {
+test.describe('T900 another Mac\'s requests', () => {
     let box: Sandbox
     let mini: Owner
     let theirs: InboxStore
