@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { codexResumeFromArgv, CodexSessionLocator, isInteractiveCodex, parseCodexRolloutHead, parseCodexResume, parseAgentProcesses, classifyAgentProcess, selectForegroundAgentProcess, findCodexProcess, readAgentProcesses, heldCodexRollouts } from '../../src/main/CodexSessionLocator'
+import { codexResumeFromArgv, CodexSessionLocator, isInteractiveCodex, parseCodexRolloutHead, parseCodexResume, parseAgentProcesses, classifyAgentProcess, selectForegroundAgentProcess, findCodexProcess, readAgentProcesses, heldCodexRollouts, type AgentCommandRunner } from '../../src/main/CodexSessionLocator'
 import { CLISessionTracker } from '../../src/main/CLISessionTracker'
 
 const IDS = Array.from({ length: 8 }, (_, n) => `00000000-0000-0000-0000-${String(n + 1).padStart(12, '0')}`)
@@ -51,6 +51,210 @@ test.describe('T25 Codex session locator', () => {
         expect(parseCodexResume(split(`codex --model gpt-5 resume ${IDS[0]} --dangerously-bypass-approvals-and-sandbox`))).toEqual({ id: IDS[0], baseCommand: 'codex --model gpt-5 --dangerously-bypass-approvals-and-sandbox' })
         expect(parseCodexResume(split(`codex resume ${IDS[0]} --config resume=true`))).toEqual({ id: IDS[0], baseCommand: 'codex --config resume=true' })
         for (const command of ['codex resume --last', 'codex resume name', 'codex resume invalid;touch', `claude resume ${IDS[0]}`, `codex exec resume ${IDS[0]}`, 'codex --config resume=value', `codex resume ${IDS[0]} extra`, 'codex resume']) expect(parseCodexResume(split(command))).toBeNull()
+    })
+
+    test.describe('f289 a linked Codex that changed its conversation', () => {
+        const TERMINAL = 'term'
+        /** One shell (100) with a Codex (200) in front that started at `f.started`, holding `held`. */
+        function linked(f: ReturnType<typeof fixture>, held: string[], options: { codexPid?: number; front?: string } = {}) {
+            const calls: string[] = []
+            const pid = options.codexPid ?? 200
+            const at = new Date(Math.floor(f.started / 1000) * 1000).toString().slice(0, 24)
+            const run: AgentCommandRunner = async (file, args) => {
+                calls.push(file)
+                if (file.endsWith('ps')) return { stdout: `100 1 100 ${pid} ${at} -zsh\n${pid} 100 ${pid} ${pid} ${at} ${options.front ?? 'codex --no-daemon'}\n300 1 300 0 ${at} codex app-server --listen unix://\n` }
+                expect(args).toContain(String(pid))
+                return { stdout: `p${pid}\nfcwd\nn${f.folder}\n${held.map((name) => `f9\nn${name}\n`).join('')}` }
+            }
+            const moved: string[][] = []
+            const follow = (id: string, pinnedAt?: number) => f.locator.follow(() => [{ terminalId: TERMINAL, shellPid: 100, cwd: f.folder, id, pinnedAt }], (...args) => moved.push(args), run)
+            return { calls, moved, follow, run }
+        }
+        const record = (at: number, payload: object, type = 'response_item'): string => JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
+        const spoken = (at: number): string => record(at, { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] })
+        /** The records say `at`; the file's own time says nothing (every file here was touched just now). */
+        const written = (file: string, at: number): string => { fs.appendFileSync(file, spoken(at)); return file }
+
+        test('/new, /fork and /resume move the link to the conversation written last', async () => {
+            const f = fixture()
+            try {
+                const first = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const next = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                const older = written(writeRollout(f.home, IDS[2], f.folder, f.started - 86_400_000), f.started + 30_000)
+                const fresh = linked(f, [first, next])
+                await fresh.follow(IDS[0])
+                expect(fresh.moved).toEqual([[TERMINAL, IDS[1]]])
+                expect(fresh.calls).toEqual(['/bin/ps', '/usr/sbin/lsof'])
+                const resumed = linked(f, [first, next, older])
+                await resumed.follow(IDS[1])
+                expect(resumed.moved).toEqual([[TERMINAL, IDS[2]]])
+                await resumed.follow(IDS[2])
+                expect(resumed.moved).toHaveLength(1)
+            } finally { f.cleanup() }
+        })
+
+        test('a conversation only opened to look at does not take the link', async () => {
+            const f = fixture()
+            try {
+                const saved = written(writeRollout(f.home, IDS[0], f.folder, f.started - 90_000), f.started - 80_000)
+                const looked = written(writeRollout(f.home, IDS[1], f.folder, f.started - 70_000), f.started - 60_000)
+                const t = linked(f, [saved, looked])
+                await t.follow(IDS[0])
+                expect(t.moved).toEqual([])
+            } finally { f.cleanup() }
+        })
+
+        test('subagents, other folders, linked conversations and unheld files are left alone', async () => {
+            const f = fixture()
+            try {
+                const root = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const child = written(writeRollout(f.home, IDS[1], f.folder, f.started + 2_000, { subagent: { thread_spawn: { parent_thread_id: IDS[0], depth: 1 } } }), f.started + 9_000)
+                const elsewhere = written(writeRollout(f.home, IDS[2], os.tmpdir(), f.started + 3_000), f.started + 10_000)
+                const taken = written(writeRollout(f.home, IDS[3], f.folder, f.started + 4_000), f.started + 11_000)
+                for (const held of [[root, child], [root, elsewhere], []]) {
+                    const t = linked(f, held)
+                    await t.follow(IDS[0])
+                    expect(t.moved).toEqual([])
+                }
+                const t = linked(f, [root, taken])
+                ;(f.locator as unknown as { deps: { isClaimed: (id: string) => boolean } }).deps.isClaimed = (id) => id === IDS[3]
+                await t.follow(IDS[0])
+                expect(t.moved).toEqual([])
+            } finally { f.cleanup() }
+        })
+
+        test('a link the person made holds until a conversation started after it, or another Codex', async () => {
+            const f = fixture()
+            try {
+                const running = written(writeRollout(f.home, IDS[1], f.folder, f.started + 1_000), f.started + 60_000)
+                const t = linked(f, [running])
+                await t.follow(IDS[0], f.started + 30_000)
+                expect(t.moved).toEqual([])
+                const later = written(writeRollout(f.home, IDS[2], f.folder, f.started + 40_000), f.started + 61_000)
+                const next = linked(f, [running, later])
+                await next.follow(IDS[0], f.started + 30_000)
+                expect(next.moved).toEqual([[TERMINAL, IDS[2]]])
+                await t.follow(IDS[0], f.started - 30_000)
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        test('f309 a file touched without a new message, or given only settings, does not take the link back', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                fs.utimesSync(now, f.started / 1000, f.started / 1000)
+                fs.utimesSync(old, f.started / 1000 + 600, f.started / 1000 + 600)
+                const t = linked(f, [old, now])
+                await t.follow(IDS[1])
+                fs.appendFileSync(old, record(f.started + 90_000, { type: 'thread_settings_applied' }, 'event_msg') + record(f.started + 91_000, { type: 'message', role: 'developer', content: [] }))
+                await t.follow(IDS[1])
+                expect(t.moved).toEqual([])
+            } finally { f.cleanup() }
+        })
+
+        test('f309 a half-written last record is skipped', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                fs.appendFileSync(now, spoken(f.started + 30_000).slice(0, 60))
+                const t = linked(f, [old, now])
+                await t.follow(IDS[0])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        // The shapes Codex 0.178 left at the end of a conversation before /new (r315): each is longer than the first 256 KB read.
+        const LONG = 'x'.repeat(300_000)
+        for (const [ending, tail] of [
+            ['a tool result, then Esc', (at: number) => record(at, { type: 'custom_tool_call_output', output: LONG }) + record(at + 1, { type: 'message', role: 'developer', content: [] })],
+            ['a compaction', (at: number) => record(at, { message: LONG }, 'compacted')],
+            ['a long answer', (at: number) => record(at, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: LONG }] }) + record(at + 1, { type: 'task_complete', last_agent_message: LONG }, 'event_msg')]
+        ] as const) test(`f319 a conversation that ends in ${ending} does not hold the link`, async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                fs.appendFileSync(old, tail(f.started + 6_000))
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                const t = linked(f, [old, now])
+                await t.follow(IDS[0])
+                await t.follow(IDS[1])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        test('f319 a tool result that arrives late in the old conversation does not take the link back', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const now = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                fs.appendFileSync(old, record(f.started + 90_000, { type: 'function_call_output', output: 'done' }))
+                const t = linked(f, [old, now])
+                await t.follow(IDS[1])
+                expect(t.moved).toEqual([])
+            } finally { f.cleanup() }
+        })
+
+        test('f319 a file with no words within reach counts as the oldest; when none has any, nothing moves', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 90_000)
+                fs.truncateSync(old, 80 * 1024 * 1024)
+                const now = writeRollout(f.home, IDS[1], f.folder, f.started + 20_000)
+                const t = linked(f, [old, now])
+                const timed = async (id: string) => { const from = performance.now(); await t.follow(id); return performance.now() - from }
+                const first = await timed(IDS[0])
+                expect(await timed(IDS[1]), 'a file that did not grow is not read again').toBeLessThan(first / 2)
+                expect(t.moved).toEqual([])
+                written(now, f.started + 21_000)
+                await t.follow(IDS[0])
+                expect(t.moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        test('f309 what the person did while lsof ran wins over the lookup', async () => {
+            const f = fixture()
+            try {
+                const old = written(writeRollout(f.home, IDS[0], f.folder, f.started + 1_000), f.started + 5_000)
+                const next = written(writeRollout(f.home, IDS[1], f.folder, f.started + 20_000), f.started + 21_000)
+                const { run, moved } = linked(f, [old, next])
+                const before = { terminalId: TERMINAL, shellPid: 100, cwd: f.folder, id: IDS[0] }
+                for (const after of [[{ ...before, pinnedAt: f.started + 25_000 }], [{ ...before, id: IDS[4] }], [{ ...before, shellPid: 101 }], []]) {
+                    let links = [before]
+                    await f.locator.follow(() => links, (...args) => moved.push(args), async (file, args, options) => {
+                        const result = await run(file, args, options)
+                        if (file.endsWith('lsof')) links = after
+                        return result
+                    })
+                }
+                expect(moved).toEqual([])
+                await f.locator.follow(() => [before], (...args) => moved.push(args), run)
+                expect(moved).toEqual([[TERMINAL, IDS[1]]])
+            } finally { f.cleanup() }
+        })
+
+        test('no Codex in front asks lsof nothing; twenty linked sessions cost one ps and one lsof', async () => {
+            const f = fixture()
+            try {
+                const idle = linked(f, [], { front: 'vim notes' })
+                await idle.follow(IDS[0])
+                expect(idle.calls).toEqual(['/bin/ps'])
+                const calls: string[][] = []
+                const at = new Date(f.started).toString().slice(0, 24)
+                const links = Array.from({ length: 20 }, (_, n) => ({ terminalId: `t${n}`, shellPid: 1000 + n, cwd: f.folder, id: IDS[0] }))
+                await f.locator.follow(() => links, () => undefined, async (file, args) => {
+                    calls.push([file, ...args])
+                    return { stdout: file.endsWith('ps') ? links.map((l, n) => `${l.shellPid} 1 ${l.shellPid} ${2000 + n} ${at} -zsh\n${2000 + n} ${l.shellPid} ${2000 + n} ${2000 + n} ${at} codex\n`).join('') : '' }
+                })
+                expect(calls).toHaveLength(2)
+                expect(calls[1]).toContain(links.map((_, n) => 2000 + n).join(','))
+                calls.length = 0
+                await f.locator.follow(() => [], () => undefined, async (file) => { calls.push([file]); return { stdout: '' } })
+                expect(calls).toEqual([])
+            } finally { f.cleanup() }
+        })
     })
 
     test('typed and template resumes report the id without injecting flags', () => {
