@@ -1812,15 +1812,17 @@ export class ControlApiService {
         return this.deps.mirror.inputBox(sessionId)
     }
 
-    private async pastePlaceholders(sessionId: string, agent?: string): Promise<number> {
+    /** null: the program reads no keys yet — no input box drawn, no bracketed paste asked for. */
+    private async pastePlaceholders(sessionId: string, agent?: string): Promise<number | null> {
         await this.deps.mirror.flush(sessionId)
-        return countPastePlaceholders(this.promptBox(sessionId, agent)?.typed ?? '')
+        const box = this.promptBox(sessionId, agent)
+        return box || this.deps.mirror.bracketedPaste(sessionId) ? countPastePlaceholders(box?.typed ?? '') : null
     }
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
         sessionId: string, text: string, pressEnter: () => Promise<boolean | void>,
-        placeholdersBefore = 0, agent?: string, plainLoop?: string[]
+        placeholdersBefore: number | null = 0, agent?: string, plainLoop?: string[]
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
@@ -1830,20 +1832,21 @@ export class ControlApiService {
             return this.promptBox(sessionId, kind)
         }
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
-            box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
+            box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
         if (kind === 'opencode') {
             return this.confirmOpencodeSubmitted(sessionId, input, holds, pressEnter)
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
         let sawTail = false
+        let started = placeholdersBefore !== null
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             const box = await input()
             // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
-            // working, a question, or a `/` command's panel. A blank or unread screen proves nothing, and Enter is not
-            // pressed into it again.
+            // working, a question, or a `/` command's panel (not from an agent still starting).
+            // A blank or unread screen proves nothing, and Enter is not pressed into it again.
             if (box === null) {
-                if (!boxRead || head.startsWith('/') || this.screenMovedOn(sessionId)) return 'gone'
+                if (!boxRead || (started && head.startsWith('/')) || this.screenMovedOn(sessionId)) return 'gone'
                 if (plainLoop) {
                     const rows = this.deps.mirror.screen(sessionId)
                     const echo = `> ${head}`
@@ -1851,6 +1854,7 @@ export class ControlApiService {
                 }
                 return 'unread'
             }
+            started = true
             const tail = showsTailOf(box, text)
             sawTail ||= tail
             return tail ? 'unread' : holds(box) ? 'in' : 'gone'

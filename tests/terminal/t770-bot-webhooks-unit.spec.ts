@@ -227,7 +227,7 @@ test('T770 a bot exiting during the last mirror flush receives no webhook bytes'
             attach: () => {},
             hasExited: () => false,
             showsAwaitingInput: () => false,
-            inputBox: () => null,
+            inputBox: () => null, bracketedPaste: () => false,
             flush: async () => { flushes++ }
         }
     } as unknown as ControlApiDeps)

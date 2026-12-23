@@ -64,7 +64,7 @@ function fixture(releaseAt?: 'flush' | 'afterFirstWrite' | 'afterFirstEnter', { 
             attach: (id: string) => attached.push(id),
             detach() {},
             flush() { if (releaseAt === 'flush') release() },
-            inputBox: box,
+            inputBox: box, bracketedPaste: () => false,
             opencodeInput: box,
             hasExited: () => false,
             lastOutputAt: () => 0, lastScreenChangeAt: () => 0,

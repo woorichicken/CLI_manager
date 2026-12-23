@@ -647,6 +647,10 @@ after that: the response says `submitted: false` (MCP: `"submitted": false` and 
 do not send it again**: press Enter with `keys: ["enter"]`, or clear it. A program without such a box (a shell,
 Codex's `›` line) is taken as submitted, as before.
 
+A `/` command may cover the box with its panel, so for `/…` no box after Enter also reads as submitted — except when the
+agent was still starting as the text was typed (no box, bracketed paste off). Its early Enter is lost and the text waits
+in the box, so the box has to be seen first (T973). The same goes for `promptSent` of a new session.
+
 | HTTP | Code | Details |
 |---|---|---|
 | 400 | `invalid_id` | Invalid UUID or agent |

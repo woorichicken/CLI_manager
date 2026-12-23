@@ -29,7 +29,7 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
             forgetSession: () => undefined
         },
         mirror: {
-            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null,
+            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null, bracketedPaste: () => false,
             hasExited: (id: string) => id === live.exited,
             lastOutputAt: () => 0,
             lastScreenChangeAt: () => 0,
