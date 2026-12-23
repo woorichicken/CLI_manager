@@ -1,0 +1,198 @@
+[data-memo-paper] {
+    --memo-paper: #f4e29a;
+    --memo-fold: #d9c26c;
+    --memo-ink: #2a230d;
+    --memo-ink-2: #6a5a26;
+    --memo-line: rgba(90, 72, 16, 0.22);
+    --memo-link: #1d4ed8;
+    --memo-found: #ffb454;
+    --memo-warn: #b91c1c;
+    --memo-ok: #15803d;
+    --memo-host: #0f5f58;
+    --memo-host-wait: #92400e;
+    --memo-ground: rgba(15, 95, 88, 0.1);
+}
+[data-memo-paper='dark'] {
+    --memo-paper: #3a3219;
+    --memo-fold: #5b4e26;
+    --memo-ink: #f7ecc4;
+    --memo-ink-2: #c4b27a;
+    --memo-line: rgba(247, 236, 196, 0.16);
+    --memo-link: #93c5fd;
+    --memo-found: rgba(250, 204, 21, 0.4);
+    --memo-warn: #fca5a5;
+    --memo-ok: #6ee7b7;
+    --memo-host: #7ce3d5;
+    --memo-host-wait: #fcd34d;
+    --memo-ground: rgba(45, 212, 191, 0.12);
+}
+
+.memo-pad {
+    background: var(--memo-paper);
+    color: var(--memo-ink);
+}
+.memo-pad .memo-tool,
+.memo-card .memo-tool {
+    color: var(--memo-ink-2);
+    border-radius: 3px;
+}
+.memo-pad .memo-tool:hover,
+.memo-card .memo-tool:hover,
+.memo-card .memo-tool:focus-visible {
+    color: var(--memo-ink);
+}
+.memo-pad .memo-tool[data-tone='ok'],
+.memo-card .memo-tool[data-tone='ok'] {
+    color: var(--memo-ok);
+}
+.memo-pad .memo-tool[data-tone='warn'],
+.memo-card .memo-tool[data-tone='warn'] {
+    color: var(--memo-warn);
+}
+.memo-pad textarea::placeholder,
+.memo-card textarea::placeholder {
+    color: var(--memo-ink-2);
+    opacity: 0.8;
+}
+
+.memo-columns {
+    columns: 177px 4;
+    column-gap: 10px;
+}
+.memo-card {
+    position: relative;
+    break-inside: avoid;
+    margin-bottom: 8px;
+    padding: 9px 10px 7px;
+    border-radius: 2px;
+    color: var(--memo-ink);
+    background: linear-gradient(225deg, transparent 8.4px, var(--memo-fold) 8.5px, var(--memo-fold) 9.5px, var(--memo-paper) 9.5px);
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35)) drop-shadow(0 3px 5px rgba(0, 0, 0, 0.28));
+}
+.memo-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 12px;
+    height: 12px;
+    background: linear-gradient(45deg, var(--memo-fold) 50%, transparent 50%);
+    border-bottom-left-radius: 2px;
+}
+.memo-card[data-closed] {
+    --memo-paper: #cfc7ab;
+    --memo-fold: #aaa283;
+}
+[data-memo-paper='dark'] .memo-card[data-closed] {
+    --memo-paper: #2b2820;
+    --memo-fold: #454033;
+}
+.memo-card[data-goes]:not([data-editing]) {
+    cursor: pointer;
+}
+.memo-card[data-goes]:not([data-editing]):hover {
+    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.4)) drop-shadow(0 7px 12px rgba(0, 0, 0, 0.45));
+}
+.memo-card[data-goes]:hover .memo-name,
+.memo-name:focus-visible {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.memo-card[data-editing] {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+}
+.memo-text {
+    font-size: 13px;
+    line-height: 1.5;
+    font-weight: 450;
+    white-space: pre-wrap;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+.memo-text[data-folded] {
+    display: -webkit-box;
+    -webkit-line-clamp: 10;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.memo-text mark {
+    background: var(--memo-found);
+    color: inherit;
+    border-radius: 2px;
+}
+.memo-link {
+    color: var(--memo-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    overflow-wrap: anywhere;
+}
+.memo-foot {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+    min-width: 0;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--memo-ink-2);
+}
+.memo-folder {
+    /* so much more than the name's 1 that the name loses nothing: a part of a pixel already draws its … */
+    flex: 0 100000 auto;
+    min-width: 11px;
+}
+.memo-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    color: var(--memo-ink);
+    outline: none;
+}
+.memo-end {
+    position: relative;
+    margin-left: auto;
+    padding-left: 4px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-variant-numeric: tabular-nums;
+}
+/* over the end of the names, not beside them: a card that is not pointed at gives that room to its names */
+.memo-hover-tool {
+    position: absolute;
+    right: 100%;
+    top: 0;
+    bottom: 0;
+    padding: 0 2px 0 6px;
+    background: var(--memo-paper);
+    display: flex;
+    align-items: center;
+    opacity: 0;
+    pointer-events: none;
+}
+.memo-card:hover .memo-hover-tool,
+.memo-hover-tool:focus-within,
+.memo-hover-tool[data-asking] {
+    opacity: 1;
+    pointer-events: auto;
+}
+.memo-card [data-session-host] {
+    color: var(--memo-host);
+    border-color: currentColor;
+    background: var(--memo-ground);
+}
+.memo-card [data-session-host][data-remote-state='waiting'] {
+    color: var(--memo-host-wait);
+}
+.memo-card [data-session-host][data-remote-state='failing'] {
+    color: var(--memo-warn);
+}
+.memo-card [data-session-host][data-remote-state='unreachable'] {
+    color: var(--memo-ink-2);
+}
+.memo-foot[data-gives~='folder'] .memo-folder,
+.memo-foot[data-gives~='folder'] .memo-sep,
+.memo-foot[data-gives~='mark'] .memo-closed {
+    display: none;
+}

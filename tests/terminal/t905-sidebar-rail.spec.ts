@@ -94,7 +94,7 @@ test('T905 the closed sidebar leaves a rail: ways in, pages, counts; the lights 
 
         // ① the rail: its lines, one way in each — nothing of it is left in the main header
         await expect(rail).toBeVisible()
-        expect((await rail.locator('button').allInnerTexts()).map((text) => text.split('\n')[0])).toEqual(['Sessions', 'Search', 'Inbox', 'Board', 'Map', 'Bots', '0 on'])
+        expect((await rail.locator('button').allInnerTexts()).map((text) => text.split('\n')[0])).toEqual(['Sessions', 'Search', 'Inbox', 'Board', 'Map', 'Bots', 'Memos', '0 on'])
         await expect(open).toHaveCount(1)
         await expect(page.getByTestId('inbox-button')).toHaveCount(1)
         await expect(page.getByTestId('inbox-count')).toHaveText('1')
@@ -125,7 +125,7 @@ test('T905 the closed sidebar leaves a rail: ways in, pages, counts; the lights 
             const extra = bots.cloneNode(true) as HTMLElement
             extra.dataset.testid = 't905-extra'
             extra.querySelector('[data-rail-waiting]')?.remove()
-            extra.querySelector('span')!.textContent = 'Memos'
+            extra.querySelector('span')!.textContent = 'Extra'
             bots.after(extra)
         })
         await expect(page.getByTestId('t905-extra')).toBeInViewport({ ratio: 1 })
