@@ -4,6 +4,15 @@ import { indexAfter, placeInList, type EndedSessionRow, type PlaceInList, type R
 /** The sessions whose end waits: kept on disk, so an app that dies meanwhile ends them at its next start. */
 export const ENDED_SESSIONS_KEY = 'endedSessions'
 
+/** Page 1 and, when the caller sends them, pages 2..n of a session's memo. */
+export function writeMemo(session: TerminalSession, memo: string, morePages?: unknown): void {
+    session.memo = memo
+    if (!Array.isArray(morePages)) return
+    const pages = morePages.filter((page): page is string => typeof page === 'string')
+    if (pages.length > 0) session.memoPages = pages
+    else delete session.memoPages
+}
+
 interface WaitingEnd extends PlaceInList {
     workspaceId: string
     session: TerminalSession
@@ -75,6 +84,15 @@ export class EndedSessions {
         this.deps.store.set('workspaces', workspaces)
         this.timers.set(sessionId, setTimeout(() => this.finish(sessionId), this.deps.waitMs))
         this.deps.changed(this.rows())
+        return true
+    }
+
+    /** The memo pad's last save, which can arrive after ⌘W took the session out of the list. False: it does not wait here. */
+    saveMemo(sessionId: string, memo: string, morePages?: unknown): boolean {
+        const entry = this.waiting.get(sessionId)
+        if (!entry) return false
+        writeMemo(entry.session, memo, morePages)
+        this.save()
         return true
     }
 

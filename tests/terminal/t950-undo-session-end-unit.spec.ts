@@ -154,6 +154,20 @@ test.describe('T950 an ended session waits, and Undo puts it back', () => {
         expect(w.ended.rows()).toEqual([])
     })
 
+    test('a memo saved after the session left the list comes back with it, or goes with the ordinary close', async () => {
+        const w = world({ w1: [session('a', { memo: 'old', memoPages: ['two'] }), session('b')] })
+        expect(w.ended.saveMemo('a', 'nobody waits')).toBe(false)
+        w.ended.end('w1', 'a')
+        expect(w.ended.saveMemo('a', 'typed last')).toBe(true)
+        w.ended.undo('a')
+        expect(w.restored[0].session).toMatchObject({ memo: 'typed last', memoPages: ['two'] })
+        w.ended.end('w1', 'a')
+        w.ended.saveMemo('a', 'typed again', [])
+        w.ended.finish('a')
+        expect(w.closed[0].memo).toBe('typed again')
+        expect(w.closed[0].memoPages).toBeUndefined()
+    })
+
     test('its workspace went meanwhile: no Undo, and the end still runs', () => {
         const w = world({ w: [session('a')], v: [session('c')] })
         w.ended.end('w', 'a')

@@ -98,7 +98,7 @@ import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
-import { EndedSessions } from './EndedSessions'
+import { EndedSessions, writeMemo } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
 import type { ControlApiSessionEvent, FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
@@ -3521,14 +3521,11 @@ app.whenReady().then(async () => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
         const session = workspace?.sessions.find(s => s.id === sessionId)
-        if (!workspace || !session) return closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
-
-        session.memo = memo
-        if (Array.isArray(morePages)) {
-            const pages = morePages.filter((page): page is string => typeof page === 'string')
-            if (pages.length > 0) session.memoPages = pages
-            else delete session.memoPages
+        if (!workspace || !session) {
+            return endedSessions.saveMemo(sessionId, memo, morePages) || closedMemos.lateSave(sessionId, [memo, ...(Array.isArray(morePages) ? morePages : [])])
         }
+
+        writeMemo(session, memo, morePages)
 
         store.set('workspaces', workspaces.map(w =>
             w.id === workspaceId ? workspace : w

@@ -273,3 +273,31 @@ test('T951 quitting ends what waits; after a crash the next start does, the daem
     expect(config(second.c).endedSessions).toEqual([])
     await expect(page.getByTestId('ended-sessions')).toHaveCount(0)
 })
+
+test('T951 a memo typed right before ⌘W is there after Undo, and with the closed memos when nobody undoes', async () => {
+    test.setTimeout(90_000)
+    const { c } = await start({ wait: '5000' })
+    const { page } = c
+    const kept = (): unknown[] => ((config(c) as { closedMemos?: Array<{ sessionId: string; folder: string; pages: string[] }> }).closedMemos ?? []).map((m) => [m.sessionId, m.folder, m.pages])
+    const typeAndClose = async (text: string): Promise<void> => {
+        await show(page, B)
+        const pad = page.locator(`[data-session-memo-panel="${B}"] textarea`)
+        if (!(await pad.isVisible())) await page.locator(`[data-session-memo-toggle="${B}"]`).click()
+        await pad.fill(text)
+        await page.keyboard.press('Meta+w')
+        await expect(bandRow(page, B)).toBeVisible()
+    }
+
+    await typeAndClose('before the undo')
+    await page.waitForTimeout(1200)
+    await bandRow(page, B).getByRole('button', { name: /Undo/ }).click()
+    await expect(page.locator(`[data-session-item="${B}"]`)).toHaveCount(1)
+    await show(page, B)
+    if (!(await page.locator(`[data-session-memo-panel="${B}"]`).isVisible())) await page.locator(`[data-session-memo-toggle="${B}"]`).click()
+    await expect(page.locator(`[data-session-memo-panel="${B}"]`)).toContainText('before the undo')
+    expect(kept()).toEqual([])
+
+    await typeAndClose('kept for later')
+    await expect(band(page)).toHaveCount(0, { timeout: 12_000 })
+    await expect.poll(kept).toEqual([[B, '쇼핑몰', ['kept for later']]])
+})
