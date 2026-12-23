@@ -91,7 +91,7 @@ import type { ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotPictureView, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
 import type { BotWebhookList, BotWebhookState } from '../shared/botWebhooks'
 import type { BotService } from './BotService'
@@ -2576,6 +2576,16 @@ export class ControlApiService {
         const bots = this.botService()
         const details = await bots.saveCommand(name, input)
         return { bot: bots.view(details.name), details }
+    }
+
+    /** `POST /v1/bots/:name/profile` — the shown name and picture. */
+    async saveBotProfile(name: unknown, input: { displayName?: unknown; picture?: unknown; picturePath?: unknown }): Promise<{ bot: BotView }> {
+        return { bot: await this.botService().saveProfile(name, input) }
+    }
+
+    /** `GET /v1/bots/:name/picture` — the picture as a data URL, its version and what it is; both null without one. */
+    botPicture(name: unknown): (BotPictureView & { picture: string }) | { revision: null; picture: null } {
+        return this.botService().picture(name) ?? { revision: null, picture: null }
     }
 
     botMemory(name: string): { memory: BotMemoryView } {

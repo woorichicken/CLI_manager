@@ -204,13 +204,17 @@ test.describe('T146 the document scheme', () => {
         expect(DOC_PREVIEW_BRIDGE).not.toContain('location.replace(url.href)')
     })
 
-    test('tokens: one per open, the oldest go past 32', async () => {
+    test('tokens: one per document, the ones not opened for longest go past 128', async () => {
         const report = write('report.html', '<p>x')
         const first = await opened(report)
-        const second = await opened(report)
-        expect(first).not.toBe(second)
-        for (let i = 0; i < 32; i++) await opened(report)
-        expect((await get(first)).status).toBe(404)
+        expect(await opened(report)).toBe(first)
+        const old = await opened(write('old.html', '<p>x'))
+        for (let i = 0; i < 126; i++) await opened(write(`n${i}.html`, '<p>x'))
+        expect((await get(old)).status).toBe(200)
+        await opened(report)
+        await opened(write('one-more.html', '<p>x'))
+        expect((await get(first)).status).toBe(200)
+        expect((await get(old)).status).toBe(404)
         expect(docPreviewBase('T')).toBe('climanager-doc://doc/T/')
     })
 })

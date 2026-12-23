@@ -18,7 +18,9 @@ import type { TreeGuide } from '../../utils/relatedSessions'
 import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
-import { useRemoteBotOf } from '../../hooks/useRemoteBots'
+import { botSessionTitle } from '../../../../shared/bots'
+import { useBotFaceOf } from '../../hooks/useBotFaces'
+import { BotFace } from '../BotFace'
 import { useUnreachableHostOf } from '../../hooks/useHostCatalog'
 
 // Session status colors (claude-squad 방식)
@@ -296,7 +298,8 @@ export function SessionItem({
     treeBranch,
     treeGuide
 }: SessionItemProps) {
-    const remoteBot = useRemoteBotOf(session)
+    const botFace = useBotFaceOf(session)
+    const title = botSessionTitle(session.name, botFace)
     const hostReach = useUnreachableHostOf(session.remote?.host, session.id)
     const nameAtEditStart = useRef<string | null>(null)
     const [previewLines, setPreviewLines] = useState<string[] | null>(null)
@@ -312,7 +315,7 @@ export function SessionItem({
     const templateLogo = useTemplateLogo(session.templateId)
     const labelsTitle = describeSessionLabels(session)
     const tagsText = session.tags?.length ? `#${session.tags[0]}${session.tags.length > 1 ? ` +${session.tags.length - 1}` : ''}` : ''
-    const roleIcon = session.role ? (
+    const plainIcon = session.role ? (
         // The session's role (decision 0015) takes the slot ahead of the template logo and the robot:
         // it says what the session is for. The row's colour still says AI.
         <span
@@ -345,6 +348,8 @@ export function SessionItem({
     ) : (
         <Terminal size={14} className="shrink-0" />
     )
+    // a bot's picture says who it is: it takes the slot, the role stays in its tooltip
+    const roleIcon = botFace ? <span className="shrink-0 flex" title={labelsTitle || undefined}><BotFace bot={botFace} size={14} fallback={plainIcon} /></span> : plainIcon
     const rowClasses = ROW_CLASSES[role]
     // Another session dropped on this row joins its Related sessions (report 269168e4).
     const drop = useSessionDrop()
@@ -664,18 +669,13 @@ export function SessionItem({
                             onClick={(e) => e.stopPropagation()}
                         />
                     ) : workspaceLabel && workspaceLabelFromEnd ? (
-                        <NameWithPath name={session.name} path={workspaceLabel} fontSize={fontSize} />
+                        <NameWithPath name={title} path={workspaceLabel} fontSize={fontSize} />
                     ) : (
-                        <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{session.name}</span>
+                        <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{title}</span>
                     )}
                     {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} />}
-                    {!session.bot && remoteBot && !isRenaming && (
-                        <span title={`Bot: ${remoteBot.name} on ${remoteBot.hostName}`} data-session-bot={remoteBot.name} data-session-bot-host={remoteBot.hostName} className="shrink-0">
-                            <BotMessageSquare size={10} className="text-violet-400" />
-                        </span>
-                    )}
-                    {session.bot && !isRenaming && (
-                        <span title={`Bot: ${session.bot}`} data-session-bot={session.bot} className="shrink-0">
+                    {botFace && !isRenaming && (
+                        <span title={`Bot: ${botFace.name}${botFace.hostName ? ` on ${botFace.hostName}` : ''}`} data-session-bot={botFace.name} data-session-bot-host={botFace.hostName} className="shrink-0">
                             <BotMessageSquare size={10} className="text-violet-400" />
                         </span>
                     )}
@@ -742,7 +742,7 @@ export function SessionItem({
                                     <div className="px-3 py-1.5 bg-gray-800/50 border-b border-gray-700/50 flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-2 min-w-0">
                                             <Terminal size={12} className="text-gray-400 shrink-0" />
-                                            <span className="text-xs text-gray-400 truncate">{session.name}</span>
+                                            <span className="text-xs text-gray-400 truncate">{title}</span>
                                         </div>
                                         <span className="text-[10px] text-gray-500 shrink-0">Disable in Settings → Terminal</span>
                                     </div>

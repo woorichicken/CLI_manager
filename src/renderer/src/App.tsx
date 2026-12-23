@@ -21,6 +21,7 @@ import { SidebarRail } from './components/Sidebar/SidebarRail'
 import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
+import { useBotFaces } from './hooks/useBotFaces'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
 import { noteScreenChoice } from './utils/screenChoice'
 import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
@@ -396,7 +397,7 @@ function App() {
         }
     })
     const memoPaper = settings.memoPaper ?? DEFAULT_MEMO_PAPER
-    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports, macMention: settings.macMention }), [settings.chat, settings.showProgressReports, settings.macMention])
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports, macMention: settings.macMention, showDocumentsInChat: settings.showDocumentsInChat }), [settings.chat, settings.showProgressReports, settings.macMention, settings.showDocumentsInChat])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,
@@ -1126,10 +1127,11 @@ function App() {
         if (owner) handleSelect(owner.workspace, owner.session)
     }, [sessionsRestored, sessionTabs.loaded, sessionTabsEnabled])
 
+    const botFaces = useBotFaces()
     const sessionTabEntries: SessionTabEntry[] = useMemo(() => sessionTabs.ids.flatMap((id) => {
         const owner = sessionOwnerById.get(id)
-        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
-    }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById])
+        return owner ? [{ id, name: owner.session.name, title: botFaces.titleOf(owner.session), bot: botFaces.faceOf(owner.session), workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
+    }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById, botFaces])
 
     const handleResumePrepared = (sessionId: string): void => {
         showSessions([sessionId])
@@ -1838,9 +1840,10 @@ function App() {
             currentActiveWorkspace,
             sortedWorkspaces,
             folders,
-            sessionFolders
+            sessionFolders,
+            botFaces.titleOf
         ),
-        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders, sessionFolders]
+        [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders, sessionFolders, botFaces]
     )
     // ⌘[ ] walks the Folders view as drawn: the bot homes its Bots section draws come after the list (decision 0027)
     const knownBots = useKnownBots()
@@ -3069,7 +3072,7 @@ function App() {
                                                 <SplitTerminalHeader
                                                     session={foundSession}
                                                     workspace={foundWorkspace}
-                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders, sessionFolders)}
+                                                    breadcrumb={buildSessionBreadcrumb(foundSession, foundWorkspace, workspaces, folders, sessionFolders, botFaces.titleOf)}
                                                     isActive={index === activeSplitIndex}
                                                     onRemove={handleRemoveFromSplit}
                                                     onOpenSearch={handleOpenSearchForWorkspace}

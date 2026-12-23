@@ -24,7 +24,8 @@ export function buildSessionBreadcrumb(
     workspace: Workspace | null | undefined,
     workspaces: Workspace[],
     folders: WorkspaceFolder[],
-    sessionFolders: SessionFolder[] = []
+    sessionFolders: SessionFolder[] = [],
+    titleOf: (session: TerminalSession) => string = (s) => s.name
 ): BreadcrumbSegment[] {
     const segments: BreadcrumbSegment[] = []
 
@@ -39,7 +40,7 @@ export function buildSessionBreadcrumb(
     if (workspace) segments.push({ kind: 'project', label: workspace.name, ...(workspace.isHome ? { isHome: true } : {}) })
     const sessionFolder = session?.sessionFolderId ? sessionFolders.find(f => f.id === session.sessionFolderId) : undefined
     if (sessionFolder) segments.push({ kind: 'sessionFolder', label: sessionFolder.name })
-    if (session) segments.push({ kind: 'session', label: session.name })
+    if (session) segments.push({ kind: 'session', label: titleOf(session) })
 
     return segments
 }

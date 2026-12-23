@@ -71,6 +71,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Open new sessions in', keywords: 'default view new session open start terminal gui' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },
     { category: 'chat', title: 'Collapse work', keywords: 'collapse fold tools work' },
+    { category: 'chat', title: 'Show documents in the chat', keywords: 'html report page inline embed draw preview document' },
     { category: 'chat', title: 'Show progress reports', keywords: 'progress interim report commentary codex between steps work narration' },
     { category: 'chat', title: 'Send to a Mac', keywords: 'mac host remote ampersand & symbol trigger session open' },
     { category: 'chat', title: 'Messages from other sessions', keywords: 'other session api control autocron dim hide from mine' },

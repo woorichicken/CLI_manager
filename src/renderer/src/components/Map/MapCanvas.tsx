@@ -4,6 +4,8 @@ import { MAP_CLICK_DELAY_MS, MAP_PADDING, type BotGround, type MapEdge, type Map
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
+import type { BotFaceInfo } from '../../hooks/useBotFaces'
+import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
 
@@ -62,6 +64,8 @@ interface MapCanvasProps {
     remotes?: ReadonlyMap<string, Pick<RemoteTarget, 'host' | 'cwd'>>
     /** Another Mac's sessions this Mac cannot open (decision 0030), with that Mac's name: dimmed, and a press only shows the card. */
     others?: ReadonlyMap<string, string>
+    /** Bots with a picture: it stands before the pill's name. */
+    bots?: ReadonlyMap<string, BotFaceInfo>
     stateOf: (id: string) => SessionScreenState
     notes?: MapCanvasNotes
     hoverId: string | null
@@ -124,7 +128,7 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * first half of a double-click does not open the session's panel. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes, others, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes, others, bots, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
     const finding = Boolean(found && found.size > 0)
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
@@ -254,6 +258,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
                     nodeHeight={nodeHeight}
                     state={stateOf(node.id)}
                     name={names.get(node.id) ?? node.id}
+                    bot={bots?.get(node.id)}
                     remoteHost={remotes?.get(node.id)?.host}
                     remoteCwd={remotes?.get(node.id)?.cwd}
                     otherMac={others?.get(node.id)}
@@ -297,6 +302,7 @@ interface MapPillProps {
     nodeHeight: number
     state: SessionScreenState
     name: string
+    bot?: BotFaceInfo
     /** a remote session's host and folder there: plain values, so the memo still holds */
     remoteHost?: string
     remoteCwd?: string
@@ -319,12 +325,13 @@ const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
 }
 
 /** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
-const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHost, remoteCwd, otherMac, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+const MapPill = memo(function MapPill({ node, nodeHeight, state, name, bot, remoteHost, remoteCwd, otherMac, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
     const colour = BOARD_STATE_COLOURS[state]
     return (
         <button
             type="button"
             data-map-node={node.id}
+            title={bot && botFaceTitle(bot)}
             data-map-state={state}
             data-map-other-mac={otherMac}
             data-map-center={center ? 'true' : undefined}
@@ -351,6 +358,7 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHos
             }}
         >
             <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
+            {bot && <BotFace bot={bot} size={16} fallback={null} />}
             <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
             {/* icon-only as on session tabs (fb-1206 01accd6f): keeps the pill's width for the session name */}
             {remoteHost && <RemoteHostMark host={remoteHost} sessionId={node.id} cwd={remoteCwd} iconOnly />}

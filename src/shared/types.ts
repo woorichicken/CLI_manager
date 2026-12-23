@@ -257,6 +257,11 @@ export interface UserSettings {
     /** Settings › Chat «Send to a Mac» (63b0b7c9): `&Mini fix it` starts a session on that remote host. Default on, `&`. */
     macMention?: MacMentionSetting
     /**
+     * Settings › Chat «Show documents in the chat» (65d6475e, Preview, default off): an HTML document an answer names is
+     * drawn under that answer, folded, in the same sandboxed frame as the preview (decision 0013). The Mac only.
+     */
+    showDocumentsInChat?: boolean
+    /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
      * the JSON is there (`queues status --json` exits 3 when something is blocked). Empty or unset

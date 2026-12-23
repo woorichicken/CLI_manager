@@ -35,6 +35,7 @@ import type { BoardCardModel } from './BoardCard'
 import { LeadLanes, StatusColumns } from './BoardLanes'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
+import { useBotFaces } from '../../hooks/useBotFaces'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { BoardToolbar } from './BoardToolbar'
 
@@ -133,6 +134,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const fullLead = useMemo(() => leadBoard(treeRows, forest.unlinked.map(entry => entry.session.id), stateOf, isLead), [treeRows, forest, stateOf, isLead])
     const leads = useMemo(() => leadIndex(fullLead), [fullLead])
 
+    const botFaces = useBotFaces()
     const [clock, setClock] = useState(0)
     useEffect(() => {
         if (!active) return
@@ -155,14 +157,15 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
             const model: BoardCardModel = {
                 id: session.id,
-                name: session.name,
+                name: botFaces.titleOf(session),
+                bot: botFaces.faceOf(session),
                 state,
                 ...line,
                 ago: formatAgo(peek?.lastOutputAt, now),
                 agent: chatAgentOf(session.cliToolName) ?? session.remote?.conversation?.agent ?? agentOfCommand(session.cliCommand ?? session.initialCommand ?? session.remote?.command),
                 templateId: session.templateId,
                 sub: subProgress(nodes.get(session.id), stateOf),
-                leadName: leadId && leadId !== session.id ? sessionById.get(leadId)?.name ?? null : null,
+                leadName: leadId && leadId !== session.id ? (lead => lead ? botFaces.titleOf(lead) : null)(sessionById.get(leadId)) : null,
                 tags: session.tags ?? [],
                 workspaceName: workspace.name,
                 remoteHost: session.remote?.host,
@@ -176,7 +179,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         return map
     // `now` is read again when the peeks or the clock move; read on every render it would rebuild for nothing
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [entries, sessionById, statuses, peeks, leads, nodes, stateOf, clock])
+    }, [entries, sessionById, statuses, peeks, leads, nodes, stateOf, clock, botFaces])
 
     const passes = useCallback((id: string): boolean => {
         const card = cards.get(id)
@@ -334,6 +337,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
     return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
         && a.agent === b.agent && a.templateId === b.templateId && a.leadName === b.leadName && a.workspaceName === b.workspaceName
-        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd && a.exited === b.exited
+        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd && a.exited === b.exited && a.bot?.name === b.bot?.name && a.bot?.picture === b.bot?.picture
         && a.sub?.finished === b.sub?.finished && a.sub?.total === b.sub?.total && a.tags.join('\n') === b.tags.join('\n')
 }

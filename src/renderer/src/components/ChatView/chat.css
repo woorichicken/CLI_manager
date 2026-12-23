@@ -764,3 +764,20 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .chat-thread-origin .chat-link-button { font-size: inherit; }
 .chat-thread-origin-text { min-width: 0; overflow-wrap: anywhere; }
 .chat-thread-origin-text .chat-link-button { display: inline; text-align: left; }
+
+/* HTML documents an answer names, drawn under it (65d6475e). Every height here is fixed: nothing moves as pages load. */
+.chat-docs { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 10px 0 6px; }
+.chat-doc { width: 100%; border: 1px solid var(--chat-line); border-radius: 8px; overflow: hidden; background: var(--chat-soft); }
+.chat-doc-head { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 6px 0 10px; font-size: 0.8em; color: var(--chat-dim); }
+.chat-doc-head > svg { flex-shrink: 0; }
+.chat-doc-name { flex: 0 1 auto; min-width: 60px; margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--chat-fg); }
+.chat-doc-folder { color: var(--chat-dim); }
+.chat-doc-why { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-doc-head button { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 6px; border-radius: 5px; flex-shrink: 0; }
+.chat-doc-head button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+.chat-doc-body { position: relative; height: 240px; border-top: 1px solid var(--chat-line); }
+.chat-doc-page { position: absolute; inset: 0; }
+.chat-doc-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--chat-dim); }
+.chat-doc-cover { position: absolute; inset: 0; cursor: zoom-in; background: linear-gradient(to bottom, transparent 70%, rgba(0, 0, 0, 0.28)); }
+.chat-doc-cover:hover { box-shadow: inset 0 0 0 2px rgba(96, 165, 250, 0.6); }
+.chat-doc-note { margin: 0; padding: 5px 10px; border-top: 1px solid var(--chat-line); font-size: 0.76em; color: #fcd34d; }

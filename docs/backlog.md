@@ -141,6 +141,13 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 — 폰 List·Tree 에 다른 맥 줄을 어둡게 그리고 누르면 그 맥 폰 페이지로 가는 것까지 있다(`phone/phoneOtherMacs.ts`, T960 · T961 ③ fixme). 이 맥하고만 짝지은 폰이 다른 맥의 세션 이름과 마지막 줄을 읽게 되는 일이라 사람이 그 화면을 승인한 뒤에 켠다.
 - 트리거 — 사람이 승인하면 `src/main/index.ts` `setupPhone` 에 `otherMacs: () => { hostCatalog.looked(); return hostCatalog.state().hosts }` 를 넣고 T961 ③ 의 fixme 를 푼다.
 
+### 봇 사진 · 봇 이름 — 머지 전 검토에서 남긴 것 둘 (2026-12-24 decided2 검토, 코드로만 읽음)
+
+- 관찰
+  - Control API 로 큰 PNG(8192×8192 · 10MB 까지)를 넣으면 main 이 한 번에 풀어(RGBA 약 268MB) 그동안 모든 터미널 출력이 설 수 있다(`src/main/index.ts` `shrinkPicture`, 멈추는 시간은 재지 않음). 앱 화면은 미리 줄여 보낸다.
+  - 폰에서 봇 이름이 두 가지로 보인다: 목록은 보여 줄 이름, 푸시 알림은 진짜 이름. 봇 세션 이름을 진짜 이름으로 바꾸면 그 화면만 진짜 이름으로 남는다(`phoneSetup.ts`, `phone/SessionScreen.tsx`).
+- 트리거 — API 로 봇 사진을 넣다 앱이 멈췄다는 말, 또는 폰의 봇 이름 제보.
+
 ### Loop 탭의 × 와 Restart 를 새 길(`LoopLauncher`)로
 
 - 관찰 — 이 맥 Loop 탭의 × 는 목록에서만 빼고 터미널(과 그 안의 Claude)은 남긴다: 어디서도 안 보인 채 앱이 꺼질 때까지 돈다. Restart 는 Ctrl-C 한 번 뒤 곧바로 `claude --resume …` 을 친다 — Claude 가 살아 있으면 그 줄이 말로 들어갈 수 있다. API·다른 맥에서 부르는 길(결정 0034 조각 5)은 끝난 것을 보고 치고, 지우면 끝낸다.
@@ -273,6 +280,16 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 폰에서 세션을 다른 에이전트에게 넘기고 싶다는 요청.
 - Fix direction: `/api/phone/chat/<id>/mentions` 가 이미 같은 목록을 준다. 정보 줄은 main 이 만들고 가린 뒤 보낸다. 보내기는 폰 Chat 보내기 길, drive 기기만.
 - Owner: 없음
+
+### 폰 ↔ Mac 격차 — 답에 나온 HTML 문서를 폰 Chat 안에 그리기 (Mac 짝: 65d6475e, 결정 0013 「In the chat」)
+
+- 관찰 (2026-12-23) — Mac Chat 은 Settings › Chat 「Show documents in the chat」를 켜면 문서를 답 아래에 그린다. 폰은 링크 그대로다: `phoneChatTransport` 에 `openDocument` 가 없어 카드가 안 뜬다. 폰 문서 칸은 기기마다 토큰 8개(0011)이고, 스크롤되는 Chat 안의 칸이 손가락 스크롤을 가져간다.
+- 트리거 — Mac 에서 써 보고 폰에서도 원할 때. 0011 의 토큰 수·한 번에 뜨는 칸 수(1~2)·접힌 칸만 그릴지를 같이 정한다.
+
+### 폰 ↔ Mac 격차 — 다른 맥 봇 세션의 사진 (Mac 짝: 55b297f1, 결정 0027 「A bot's shown name and picture」)
+
+- 관찰 (2026-12-23) — 폰 목록의 다른 맥 봇 세션은 보여 줄 이름만 따라오고 사진 자리는 예전 아이콘이다(`/api/phone/bots/<name>/picture` 는 그 맥 자기 봇만).
+- 트리거 — 다른 맥 봇이 폰 Bots 묶음에 들어올 때(아래 항목) 같이.
 
 ### 폰 ↔ Mac 격차 — 다른 맥의 봇이 폰 Bots 묶음에 없음 (Mac 짝: 결정 0027 「Bots on another Mac」)
 - Discovered: 2026-12-20 #415(폰 봇)를 main 에 합치며 — main 의 remote-bots-1219 가 Mac Bots 구역에 다른 맥 봇 줄(호스트 표지·누르면 그 맥에서 열어 3b 세션 Chat)을 더했다.
