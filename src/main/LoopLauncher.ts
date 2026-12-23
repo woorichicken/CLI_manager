@@ -7,6 +7,8 @@ const POLL_MS = 150
 /** An agent at work takes one Ctrl-C to stop and two more to leave. */
 const INTERRUPTS = 5
 const INTERRUPT_GAP_MS = 400
+/** After the last Ctrl-C: an agent with work to put away leaves late, and then nothing would start it again. */
+const LEAVING_MS = 8_000
 const CTRL_C = '\x03'
 
 export type LoopLaunchRefusal = 'unknown_loop' | 'loop_running' | 'loop_starting' | 'loop_not_ending' | 'loop_not_started'
@@ -19,9 +21,12 @@ export class LoopLaunchError extends Error {
 
 export interface LoopLauncherDeps {
     loops: Pick<LoopManager, 'getState' | 'promote' | 'openTerminal' | 'relaunch' | 'remove'>
-    hasTerminal(terminalId: string): boolean
-    /** Starts its shell though no window shows it. */
-    startTerminal(terminalId: string, cwd: string): Promise<void>
+    /** Whether its shell runs: false also for one that exited, whose terminal is still there. */
+    alive(terminalId: string): boolean
+    /** Starts its shell though no window shows it; true when it took over one the terminal daemon had kept. */
+    startTerminal(terminalId: string, cwd: string): Promise<boolean>
+    /** Runs `work` when nothing else types into that terminal, and lets nothing in meanwhile. */
+    alone<T>(terminalId: string, work: () => Promise<T>): Promise<T>
     /** What is in front of the shell: null for the shell alone, 'unknown' when it cannot be told. */
     foreground(terminalId: string): Promise<string | null>
     /** When it last printed something (ms), 0 for never. */
@@ -42,12 +47,24 @@ export interface LoopLauncherDeps {
  */
 export class LoopLauncher {
     private readonly starting = new Set<string>()
-    private readonly problems = new Map<string, string>()
+    private readonly problems = new Map<string, { text: string; at: number }>()
+    /** The start whose first prompt is still to be typed, by terminal. */
+    private readonly prompting = new Map<string, object>()
 
     constructor(private readonly deps: LoopLauncherDeps) {}
 
     problem(projectId: string): string | null {
-        return this.problems.get(projectId) ?? null
+        const problem = this.problems.get(projectId)
+        if (!problem) return null
+        // it turns: whatever stopped it, someone has seen to it
+        return (this.sessionOf(projectId)?.lastLoopAt ?? 0) > problem.at ? null : problem.text
+    }
+
+    /** Started again or removed, here or on the page: what went wrong before, and a prompt still to come, are of no use. */
+    forget(terminalId: string): void {
+        this.prompting.delete(terminalId)
+        const session = this.deps.loops.getState().sessions.find((entry) => entry.terminalId === terminalId)
+        if (session) this.setProblem(session.loopProjectId, null)
     }
 
     async create(workspaceId: string, prompt?: string): Promise<LoopProject> {
@@ -66,11 +83,13 @@ export class LoopLauncher {
         this.starting.add(projectId)
         try {
             const session = this.deps.loops.openTerminal(projectId)!
-            await this.freeShell(project, session, options.restart === true)
-            const command = this.deps.loops.relaunch(session.id)
-            if (!command) throw new LoopLaunchError('unknown_loop', `"${project.name}" was removed meanwhile.`)
-            this.setProblem(projectId, null)
-            this.deps.write(session.terminalId, `${command}\r`)
+            await this.deps.alone(session.terminalId, async () => {
+                await this.freeShell(project, session, options.restart === true)
+                // from here on a job that asked while the agent was leaving is refused: relaunch ends its turn to type
+                const command = this.deps.loops.relaunch(session.id)
+                if (!command) throw new LoopLaunchError('unknown_loop', `"${project.name}" was removed meanwhile.`)
+                this.deps.write(session.terminalId, `${command}\r`)
+            })
             if (options.prompt?.trim()) void this.firstPrompt(projectId, session.terminalId, options.prompt.trim())
         } finally {
             this.starting.delete(projectId)
@@ -92,35 +111,42 @@ export class LoopLauncher {
     /** Leaves the loop's shell waiting for a command: started when it was not, and with no agent in front. */
     private async freeShell(project: LoopProject, session: LoopSession, endAgent: boolean): Promise<void> {
         const { terminalId } = session
-        const fresh = !this.deps.hasTerminal(terminalId)
-        if (fresh) await this.deps.startTerminal(terminalId, project.path)
-        else if ((await this.deps.foreground(terminalId)) !== null) {
+        const fresh = !this.deps.alive(terminalId) && !(await this.deps.startTerminal(terminalId, project.path))
+        if (!fresh && (await this.deps.foreground(terminalId)) !== null) {
             if (!endAgent) throw new LoopLaunchError('loop_running', `"${project.name}" is running. Restart it to begin again.`)
             for (let i = 0; i < INTERRUPTS && (await this.deps.foreground(terminalId)) !== null; i++) {
                 this.deps.write(terminalId, CTRL_C)
                 await this.sleep(INTERRUPT_GAP_MS)
             }
+            const leaving = this.now() + LEAVING_MS
+            while (this.now() < leaving && (await this.deps.foreground(terminalId)) !== null) await this.sleep(POLL_MS)
             if ((await this.deps.foreground(terminalId)) !== null) throw new LoopLaunchError('loop_not_ending', `What runs in "${project.name}" did not end, so nothing was typed. End it in its terminal.`)
         }
+        // half a command left at the prompt would become the start of this one
+        if (!fresh) this.deps.write(terminalId, CTRL_C)
         const deadline = this.now() + SHELL_READY_MS
         while (this.now() < deadline) {
-            if (!this.deps.hasTerminal(terminalId)) break
+            if (!this.deps.alive(terminalId)) break
             const last = this.deps.lastOutputAt(terminalId)
-            // a new shell has read its profile once it printed a prompt
-            if ((last > 0 || !fresh) && this.now() - last >= SHELL_QUIET_MS && (await this.deps.foreground(terminalId)) === null) return
+            // a new shell has read its profile once it printed a prompt; an old one prints one after the Ctrl-C
+            if (last > 0 && this.now() - last >= SHELL_QUIET_MS && (await this.deps.foreground(terminalId)) === null) return
             await this.sleep(POLL_MS)
         }
         throw new LoopLaunchError('loop_not_started', `The shell of "${project.name}" was not ready, so nothing was typed.`)
     }
 
     private async firstPrompt(projectId: string, terminalId: string, prompt: string): Promise<void> {
+        const turn = {}
+        this.prompting.set(terminalId, turn)
         const problem = await this.deps.typePrompt(terminalId, prompt).catch((error) => `The prompt was not typed: ${error instanceof Error ? error.message : String(error)}`)
-        if (this.sessionOf(projectId)?.terminalId === terminalId) this.setProblem(projectId, problem)
+        if (this.prompting.get(terminalId) !== turn) return
+        this.prompting.delete(terminalId)
+        this.setProblem(projectId, problem)
     }
 
     private setProblem(projectId: string, problem: string | null): void {
-        if (this.problem(projectId) === problem) return
-        if (problem) this.problems.set(projectId, problem)
+        if ((this.problems.get(projectId)?.text ?? null) === problem) return
+        if (problem) this.problems.set(projectId, { text: problem, at: this.now() })
         else this.problems.delete(projectId)
         this.deps.changed()
     }

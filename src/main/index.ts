@@ -437,7 +437,11 @@ const loopManager = new LoopManager(
         sharedWorkChanged('loop')
         sendToLoopPage(LOOP_CHANNELS.update, payload)
     },
-    (id) => controlApiService.endControlGeneration(id),
+    (id) => {
+        controlApiService.endControlGeneration(id)
+        loopLauncher.forget(id)
+    },
+    (id) => claudeConversationExists(id)
 )
 
 // ---------------------------------------------------------------------------
@@ -1009,7 +1013,8 @@ let browserService: BrowserService | null = null
 // Decision 0034 slice 5: a loop begins, on this Mac or asked for by another, with no Loop page open.
 const loopLauncher = new LoopLauncher({
     loops: loopManager,
-    hasTerminal: (id) => terminalManager.hasTerminal(id),
+    alive: (id) => terminalManager.isAlive(id),
+    alone: (id, work) => controlApiService.inTypingLane(id, work),
     startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
     foreground: (id) => terminalManager.foregroundProgram(id),
     lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
@@ -1200,7 +1205,7 @@ const sharedWorkRows = new SharedWorkRows({
     crons: () => cronService.views(),
     checklists: () => checklists.list(),
     loops: () => loopManager.getState(),
-    loopRunning: (terminalId) => terminalManager.hasTerminal(terminalId),
+    loopRunning: (terminalId) => terminalManager.isAlive(terminalId),
     loopProblem: (projectId) => loopLauncher.problem(projectId),
     inbox: () => inbox.list(),
     names: () => {
@@ -2492,6 +2497,16 @@ function createFullscreenTerminalWindow(sessionIds: string[]): void {
 
 // Validate cliSessionIds on startup against Claude's actual session storage.
 // If the JSONL file doesn't exist, the session was never saved — clear the stale ID.
+/** True when it cannot be told: a storage that cannot be read proves nothing. */
+function claudeConversationExists(id: string): boolean {
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')
+    try {
+        return readdirSync(projects).some((project) => existsSync(path.join(projects, project, `${id}.jsonl`)))
+    } catch {
+        return true
+    }
+}
+
 function validateCliSessionIds(): void {
     console.log('[validateCliSessionIds] Starting validation...')
     const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
@@ -5803,6 +5818,11 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
+    const kept = loopManager.getState()
+    void terminalManager.takeOverKept(kept.sessions.map((loop) => ({ id: loop.terminalId, cwd: kept.projects.find((project) => project.id === loop.loopProjectId)?.path ?? os.homedir() })))
+        .then(() => sharedWorkChanged('loop'))
+        .catch((error) => console.warn('[loops] kept terminals were not taken over:', error))
     noticeShare?.start()
 
     phone = setupPhone({

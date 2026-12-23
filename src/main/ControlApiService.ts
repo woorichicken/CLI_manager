@@ -764,7 +764,7 @@ export class ControlApiService {
         return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
     }
 
-    private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
+    inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
         const run = previous.then(work)
         const tail = run.then(() => undefined, () => undefined)
@@ -935,9 +935,12 @@ export class ControlApiService {
 
     /** The first prompt of a loop just started: waits for its agent, and says what went wrong. */
     async typeFirstLoopPrompt(terminalId: string, prompt: string): Promise<string | null> {
+        const generation = this.controlGeneration(terminalId)
         if (!(await this.waitForStartup(terminalId, true))) return 'The agent did not finish starting within a minute, so the prompt was not typed.'
         if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'It asks a question first (for example whether to trust this folder), so the prompt was not typed. Answer it in the Loop tab.'
-        const typed = await this.typeIntoLoop(terminalId, prompt, 'claude')
+        // something may run behind the shell while Claude did not start: the prompt would be a command
+        if ((await this.deps.terminals.foregroundProgram(terminalId)) === null) return 'Claude did not start, so the prompt was not typed. Look at the loop in the Loop tab.'
+        const typed = await this.typeIntoLoop(terminalId, prompt, 'claude', undefined, generation)
         return typed === 'submitted' ? null : `The prompt was not sent (${typed}). Look at the loop in the Loop tab.`
     }
 
@@ -980,7 +983,7 @@ export class ControlApiService {
             id: project.id,
             name: project.name,
             cwd: project.path,
-            running: !!loop && this.deps.terminals.hasTerminal(loop.terminalId),
+            running: !!loop && this.deps.terminals.isAlive(loop.terminalId),
             status: loop?.status ?? null,
             loopCount: loop?.loopCount ?? 0,
             lastLoopAt: loop?.lastLoopAt ? new Date(loop.lastLoopAt).toISOString() : null,

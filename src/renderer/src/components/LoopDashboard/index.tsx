@@ -114,17 +114,14 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
     const { macs, copies: otherLoops } = useOwnerCopies('loop', active)
     const [pickedThere, setPickedThere] = useState<string | null>(null)
     const [making, setMaking] = useState(false)
-    const there = otherLoops.find((entry) => entry.key === pickedThere) ?? null
+    // nothing of this Mac's to show: the first of another's, until there is
+    const there = otherLoops.find((entry) => entry.key === pickedThere) ?? (projects.length === 0 && !making ? otherLoops[0] : null) ?? null
     const makers = macs.filter((mac) => mac.direct)
     const paneTaken = making || there !== null
     const pickThere = useCallback((key: string) => {
         setMaking(false)
         setPickedThere(key)
     }, [])
-    // nothing of this Mac's to show: the first of another's
-    useEffect(() => {
-        if (projects.length === 0 && !making && !there && otherLoops[0]) setPickedThere(otherLoops[0].key)
-    }, [projects.length, making, there, otherLoops])
 
     // Map from projectId → terminalId (the id passed to TerminalView)
     // When a loop session is created by the main process, it carries a terminalId.

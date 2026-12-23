@@ -17,20 +17,28 @@ import { memory, owner } from './fixtures/owner-mac'
 
 interface Shell { alive: boolean; agent: string | null; printed: number; typed: string[]; ignores: number }
 
-function bench(options: { startMs?: number; ignores?: number; neverReady?: boolean; prompt?: () => Promise<string | null> } = {}) {
+function bench(options: { kept?: { agent: string | null }; spoken?: () => boolean; startMs?: number; ignores?: number; neverReady?: boolean; prompt?: () => Promise<string | null> } = {}) {
     let now = 1_000_000
     const shells = new Map<string, Shell>()
     const store = memory({ workspaces: [{ id: 'w', name: 'Company', path: '/w', sessions: [] }] })
     const ended: string[] = []
     const prompts: string[] = []
     let told = 0
-    const loops = new LoopManager(store as never, { writeToTerminal: () => undefined } as never, { rewriteCommand: () => ({ command: 'claude --session-id abc', cliSessionId: 'abc', cliToolName: 'claude' }) } as never, () => undefined)
+    let later: { at: number; run: () => void } | null = null
+    const loops = new LoopManager(store as never, { writeToTerminal: () => undefined } as never, { rewriteCommand: () => ({ command: 'claude --session-id abc', cliSessionId: 'abc', cliToolName: 'claude' }) } as never, () => undefined,
+        (id) => launcher.forget(id), () => options.spoken?.() ?? true)
     const deps: LoopLauncherDeps = {
         loops,
-        hasTerminal: (id) => shells.get(id)?.alive === true,
+        alive: (id) => shells.get(id)?.alive === true,
+        alone: (_id, work) => work(),
         startTerminal: async (id) => {
             now += options.startMs ?? 0
+            if (options.kept && !shells.has(id)) {
+                shells.set(id, { alive: true, agent: options.kept.agent, printed: 0, typed: [], ignores: 0 })
+                return true
+            }
             shells.set(id, { alive: true, agent: null, printed: options.neverReady ? 0 : now, typed: [], ignores: options.ignores ?? 0 })
+            return false
         },
         foreground: async (id) => shells.get(id)?.agent ?? null,
         lastOutputAt: (id) => shells.get(id)?.printed ?? 0,
@@ -52,11 +60,14 @@ function bench(options: { startMs?: number; ignores?: number; neverReady?: boole
         },
         changed: () => void (told += 1),
         now: () => now,
-        sleep: async (ms) => void (now += ms)
+        sleep: async (ms) => {
+            now += ms
+            if (later && now >= later.at) later.run()
+        }
     }
-    const launcher = new LoopLauncher(deps)
+    const launcher: LoopLauncher = new LoopLauncher(deps)
     const only = (): Shell => [...shells.values()][0]
-    return { launcher, loops, shells, ended, prompts, only, told: () => told }
+    return { launcher, loops, shells, ended, prompts, only, told: () => told, at: (ms: number, run: () => void) => void (later = { at: now + ms, run }) }
 }
 
 test.describe('T890 a loop with no page', () => {
@@ -84,7 +95,7 @@ test.describe('T890 a loop with no page', () => {
         const b = bench({ ignores: 2 })
         const project = await b.launcher.create('w')
         await b.launcher.launch(project.id, { restart: true })
-        expect(b.only().typed.slice(1)).toEqual(['agent:\x03', 'agent:\x03', 'agent:\x03', 'claude --resume abc\r'])
+        expect(b.only().typed.slice(1)).toEqual(['agent:\x03', 'agent:\x03', 'agent:\x03', '\x03', 'claude --resume abc\r'])
 
         b.only().ignores = 50
         await expect(b.launcher.launch(project.id, { restart: true })).rejects.toMatchObject({ code: 'loop_not_ending' })
@@ -96,9 +107,52 @@ test.describe('T890 a loop with no page', () => {
         const b = bench({ neverReady: true })
         await expect(b.launcher.create('w')).rejects.toMatchObject({ code: 'loop_not_started' })
         expect(b.only().typed).toEqual([])
-        b.only().printed = 1
         await b.launcher.create('w')
-        expect(b.only().typed).toEqual(['claude --session-id abc\r'])
+        expect(b.only().typed).toEqual(['\x03', 'claude --session-id abc\r'])
+    })
+
+    test('one that takes seconds to leave is waited for, then started again', async () => {
+        const b = bench()
+        const project = await b.launcher.create('w')
+        b.only().ignores = 1_000
+        b.at(6_000, () => void (b.only().agent = null))
+        await b.launcher.launch(project.id, { restart: true })
+        expect(b.only().typed.at(-1)).toBe('claude --resume abc\r')
+    })
+
+    test('nothing was ever said in it: begun anew, not resumed', async () => {
+        const b = bench({ spoken: () => false })
+        const project = await b.launcher.create('w')
+        await b.launcher.launch(project.id, { restart: true })
+        expect(b.only().typed.at(-1)).toBe('claude --session-id abc\r')
+    })
+
+    test('its shell exited: a new one, and Claude in it', async () => {
+        const b = bench()
+        const project = await b.launcher.create('w')
+        b.only().alive = false
+        await b.launcher.launch(project.id)
+        expect(b.only().typed).toEqual(['claude --resume abc\r'])
+    })
+
+    test('kept by the terminal daemon: at work it is running, an idle shell is used at once', async () => {
+        const busy = bench({ kept: { agent: '77' } })
+        await expect(busy.launcher.create('w')).rejects.toMatchObject({ code: 'loop_running' })
+        expect(busy.only().typed).toEqual([])
+        const idle = bench({ kept: { agent: null } })
+        await idle.launcher.create('w')
+        expect(idle.only().typed).toEqual(['\x03', 'claude --session-id abc\r'])
+    })
+
+    test('started again before the first prompt went in: only the new one counts', async () => {
+        const answers: Array<(problem: string | null) => void> = []
+        const b = bench({ prompt: () => new Promise((resolve) => answers.push(resolve)) })
+        const project = await b.launcher.create('w', 'one')
+        await b.launcher.launch(project.id, { restart: true, prompt: 'two' })
+        answers[1](null)
+        answers[0]('released')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(b.launcher.problem(project.id)).toBeNull()
     })
 
     test('a prompt that did not go in is said until the next start; removed, its terminal is ended', async () => {
