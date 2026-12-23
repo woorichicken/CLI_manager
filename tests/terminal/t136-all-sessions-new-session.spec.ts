@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, termText, toggleSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, termText, toggleSidebarView, pickProject } from './helpers'
 import type { SessionRelation, Workspace } from '../../src/shared/types'
 
 /**
@@ -91,7 +91,7 @@ test.describe('T136 All sessions New session (c63a93c0)', () => {
         await newButton(page).click()
         await expect(form(page)).toBeVisible()
         // Starts in the project of the session on screen.
-        await expect(form(page).locator('[data-related-new-workspace]')).toHaveValue('ws-t136')
+        await expect(form(page).locator('[data-related-new-workspace]')).toHaveAttribute('data-related-new-workspace', 'ws-t136')
         await expect(form(page).locator('[data-related-new-name]')).toBeFocused()
 
         // Esc leaves without making anything.
@@ -100,7 +100,7 @@ test.describe('T136 All sessions New session (c63a93c0)', () => {
         expect(sessionCount()).toBe(countBefore)
 
         await newButton(page).click()
-        await form(page).locator('[data-related-new-workspace]').selectOption('ws-t136-other')
+        await pickProject(form(page), 'ws-t136-other')
         await form(page).locator('[data-related-new-template]').selectOption(TEMPLATE.id)
         await form(page).locator('[data-related-new-name]').fill('T136 created')
         if (shots) await page.screenshot({ path: path.join(shots, `new-session-dialog-1280-${label()}.png`) })

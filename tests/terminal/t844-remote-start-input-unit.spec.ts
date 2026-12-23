@@ -70,7 +70,7 @@ function lines(from: string, to: string): string {
 const wiring = ts.transpile([
     lines('const remoteTranscripts = new RemoteTranscripts(', 'for (const session of'),
     lines('const remoteStarts =', 'const allSessionIds ='),
-    lines('const remoteRefusal =', 'const sessionById ='),
+    lines('const remoteRefusal =', 'const workspaceNameOf ='),
     lines('terminalManager.onRemoteConnection =', "// This Mac's own daemon"),
     lines("terminalManager.events.on('output', (id: string, data: string) =>", 'const remoteTranscripts = new RemoteTranscripts('),
     lines("ipcMain.handle('get-remote-launch-command'", '    ipcMain.handle('),

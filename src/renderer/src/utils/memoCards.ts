@@ -10,6 +10,7 @@ export interface MemoCardItem {
     folder: string
     pages: string[]
     remote?: TerminalSession['remote']
+    hostMemo?: TerminalSession['hostMemo']
     /** set for a closed session: when it was closed */
     closedAt?: number
 }
@@ -31,7 +32,7 @@ export function memoCardsOf(
     return ordered.flatMap((workspace) => (workspace.sessions ?? []).flatMap((session) => {
         const pages = pagesOf(session)
         if (!hasWords(pages) && session.id !== editingId) return []
-        return [{ sessionId: session.id, workspaceId: workspace.id, name: session.name, folder: workspace.name, pages, ...(session.remote ? { remote: session.remote } : {}) }]
+        return [{ sessionId: session.id, workspaceId: workspace.id, name: session.name, folder: workspace.name, pages, ...(session.remote ? { remote: session.remote, hostMemo: session.hostMemo } : {}) }]
     }))
 }
 

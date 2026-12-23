@@ -96,6 +96,7 @@ test.describe('T618 bot wake', () => {
         const draftFile = path.join(bin, 'draft.txt')
         const fake = fakeAgentShell(tempDir('climanger-t618-fake-'))
         // the process list must show an agent, not chat-mock.cjs: a run with `expect` checks who is in front
+        fs.cpSync(path.dirname(MOCK), bin, { recursive: true }) // the mock requires files beside it
         fs.copyFileSync(MOCK, `${agent}.js`)
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${agent}.js --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
 

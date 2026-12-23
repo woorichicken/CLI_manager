@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, LayoutGrid, StickyNote, Trash2, X } from 'lucide-react'
-import type { MemoPaper, MemoShortcutAction } from '../../../shared/types'
+import type { MemoPaper, MemoShortcutAction, TerminalSession } from '../../../shared/types'
 import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
 import { memoWriteOf, noteMemoWrite, subscribeMemoWrites } from '../utils/memoWrites'
@@ -10,6 +10,8 @@ import { pageTabInFront } from '../hooks/usePageTabFocus'
 import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
 import { commandPieces } from './ChatView/chatLib'
 import type { ChatCommand } from '../../../shared/conversation'
+import { followPage, lostEmptyPage, type HostMemo } from '../../../shared/hostMemo'
+import { HostMemoNote } from './Memos/HostMemoNote'
 import './Memos/memoPaper.css'
 
 interface SessionMemoProps {
@@ -21,6 +23,8 @@ interface SessionMemoProps {
     initialMemoPages?: string[]
     visible: boolean
     paper: MemoPaper
+    remote?: TerminalSession['remote']
+    hostMemo?: HostMemo
 }
 
 export interface SessionMemoHandle {
@@ -152,7 +156,7 @@ function focusTerminal(sessionId: string): void {
 }
 
 export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
-    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper }, ref) {
+    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper, remote, hostMemo }, ref) {
         const [isOpen, setIsOpen] = useState(false)
         const hint = useShortcutHint()
         // fb-1204 7d23416f: with a thread card open, the parent's memo is drawn in its chat left of the card ('main',
@@ -168,7 +172,25 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         isOpenRef.current = isOpen
         // Pages instead of one sheet split by "-----" lines (report 533a22ba). Page 1 is what older builds show.
         const [pages, setPages] = useState<string[]>(() => memoPagesOf(initialMemo, initialMemoPages))
+        // The memo as it was before what is typed now: main keeps words another Mac wrote since beside these.
+        const seenPages = useRef(pages)
         const [pageIndex, setPageIndex] = useState(0)
+        const pagesRef = useRef(pages)
+        pagesRef.current = pages
+        const shownRef = useRef({ index: 0, typing: false })
+        /** Pages from outside this pad. The page on screen stays the one it was, wherever it is in them now. */
+        const showPages = (next: string[]): void => {
+            const before = pagesRef.current
+            seenPages.current = next
+            const shown = shownRef.current
+            const typingInEmpty = shown.typing && lostEmptyPage(before, shown.index, next)
+            const drawn = typingInEmpty ? [...next, ''] : next
+            pagesRef.current = drawn
+            setPages(drawn)
+            shownRef.current.index = typingInEmpty ? drawn.length - 1 : followPage(before, shown.index, next)
+            setPageIndex(shownRef.current.index)
+            if (typingInEmpty) savePages(drawn)
+        }
         const [confirmingDelete, setConfirmingDelete] = useState(false)
         const confirmTimerRef = useRef<NodeJS.Timeout | null>(null)
         const memo = pages[pageIndex] ?? ''
@@ -176,6 +198,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // Typing happens in the textarea; while the memo is not being edited it is shown as text
         // so its links can be clicked. An empty memo has nothing to read, so it stays the textarea.
         const [isEditing, setIsEditing] = useState(true)
+        shownRef.current = { index: pageIndex, typing: isOpen && isEditing }
         const saveTimerRef = useRef<NodeJS.Timeout | null>(null)
         const textareaRef = useRef<HTMLTextAreaElement>(null)
         // Moving between places draws a new text box (a portal is a new subtree). Read while the old box is still in
@@ -199,8 +222,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         useEffect(() => {
             if (saveTimerRef.current) return
             const stored = JSON.parse(storedPagesKey) as string[]
-            setPages(stored)
-            setPageIndex(index => Math.min(index, stored.length - 1))
+            showPages(stored)
             setConfirmingDelete(false)
         }, [storedPagesKey, sessionId])
 
@@ -212,8 +234,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             if (!write || write.seq <= seenWriteSeqRef.current) return
             seenWriteSeqRef.current = write.seq
             if (write.by === 'pad' || saveTimerRef.current) return
-            setPages(write.pages)
-            setPageIndex(index => Math.min(index, write.pages.length - 1))
+            showPages(write.pages)
             setConfirmingDelete(false)
         }, [write])
 
@@ -227,7 +248,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             const save = (): void => {
                 saveTimerRef.current = null
                 pendingSaveRef.current = null
-                window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1))
+                window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1), seenPages.current)
+                seenPages.current = next
                 noteMemoWrite(sessionId, next, 'pad')
             }
             pendingSaveRef.current = save
@@ -604,6 +626,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 ))}
                             </div>
                         )}
+                        <HostMemoNote sessionId={sessionId} remote={remote} hostMemo={hostMemo} className="px-3 pb-2" />
                     </div>
                     <MemoCommandMenu sessionId={sessionId} menu={commandMenu} />
                     </div>

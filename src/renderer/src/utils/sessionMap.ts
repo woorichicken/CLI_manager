@@ -20,6 +20,10 @@ export const FOREST_ROW_STEP = 25
 export const FOREST_FAMILY_GAP = 6
 /** Extra room above the sessions in no tree. */
 export const FOREST_LOOSE_GAP = 30
+/** Room above and below the pills on a bot's ground. */
+export const FOREST_BOT_PAD = 8
+/** Between one bot's ground and the next. */
+export const FOREST_BOT_GAP = 6
 export const MAP_PADDING = 20
 
 /** Around one session (mock graphFocus): bigger pills, the session in the middle. */
@@ -69,6 +73,15 @@ export interface ForestMapLayout extends MapLayout {
     looseTop: number | null
     /** Top of the bots' band (for its label), or null when no bot session is drawn. */
     botsTop: number | null
+    /** The ground under each bot and all it opened, in the band's order. */
+    botGrounds: BotGround[]
+}
+
+export interface BotGround {
+    /** The bot's session. */
+    id: string
+    top: number
+    bottom: number
 }
 
 /** The whole forest's pairs with nothing above a bot's session: it stands in the Bots band, what it opened follows it. */
@@ -140,10 +153,21 @@ export function forestMapLayout(
     for (const root of roots) if (!banded.has(root)) place(root)
 
     let botsTop: number | null = null
+    const botGrounds: BotGround[] = []
     if (banded.size > 0) {
         if (nodes.length > 0) cursor += FOREST_LOOSE_GAP
         botsTop = cursor - FOREST_NODE_HEIGHT / 2
-        for (const id of banded) place(id)
+        for (const id of banded) {
+            const first = nodes.length
+            const top = cursor - FOREST_NODE_HEIGHT / 2
+            cursor += FOREST_BOT_PAD
+            place(id)
+            const lowest = Math.max(...nodes.slice(first).map(node => node.y))
+            const bottom = lowest + FOREST_NODE_HEIGHT / 2 + FOREST_BOT_PAD
+            botGrounds.push({ id, top, bottom })
+            cursor = bottom + FOREST_BOT_GAP + FOREST_NODE_HEIGHT / 2
+        }
+        cursor = botGrounds[botGrounds.length - 1].bottom + FOREST_ROW_STEP - FOREST_NODE_HEIGHT / 2
     }
 
     const loose = unlinked.filter(id => !banded.has(id))
@@ -179,7 +203,8 @@ export function forestMapLayout(
         width: MAP_PADDING * 2 + maxDepth * FOREST_COLUMN_STEP + FOREST_NODE_WIDTH,
         height: nodes.length === 0 ? 0 : cursor - FOREST_ROW_STEP + FOREST_NODE_HEIGHT / 2 + MAP_PADDING,
         looseTop,
-        botsTop
+        botsTop,
+        botGrounds
     }
 }
 

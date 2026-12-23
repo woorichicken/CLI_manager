@@ -79,6 +79,8 @@ export interface BotServiceDeps {
     exited(sessionId: string): boolean
     /** Closes a session the way the Control API does (its conversation reaches the home first — noteSession). */
     close(sessionId: string): void
+    /** Ends for good a session of `bot` that still waits for Undo (decision 0036): one bot, one session. */
+    endWaiting?(bot: string): void
     /** The folders of the registered top-level workspaces at `home` — the same folder through a link too (samePlace). */
     homeWorkspacePaths?(home: string): string[]
     /**
@@ -462,6 +464,7 @@ export class BotService {
 
     private async wakeNow(bot: string, prompt: string, why: BotWakeWhy, origin: { client: string; caller?: string }, guard: BotTypeGuard, rechecks: number): Promise<BotWakeResult> {
         console.log(`[bots] wake ${bot} (${why}, ${origin.client})`)
+        this.deps.endWaiting?.(bot)
         this.releaseStrayOf(bot)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
@@ -509,6 +512,7 @@ export class BotService {
 
     private async openNow(bot: string, origin: { client: string; caller?: string }, rechecks: number): Promise<BotOpenResult> {
         console.log(`[bots] open ${bot} (${origin.client})`)
+        this.deps.endWaiting?.(bot)
         this.releaseStrayOf(bot)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
