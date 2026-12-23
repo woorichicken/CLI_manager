@@ -40,7 +40,7 @@ function setup() {
     const events = new EventEmitter()
     const writes: string[] = []
     const terminals = {
-        events, getSize: () => size, hasTerminal: () => true,
+        events, getSize: () => size, hasTerminal: () => true, hasChildProcess: async () => true,
         writeInput: (_id: string, data: string) => { writes.push(data) }
     }
     const mirror = new TerminalMirror(terminals as never)

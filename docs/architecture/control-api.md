@@ -667,7 +667,7 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `state` | Meaning |
 |---|---|
 | `starting` | Session exists, the renderer has not spawned its pty yet — or a session on another machine cannot take input now, by the same check that refuses it: its connection is not up (409 `remote_disconnected` — connecting, dropped or failing, for as long as that lasts), or its new shell or tmux session still waits for its agent (409 `agent_starting`, 20s at most). `/wait` does not end on it: it goes on, or times out with `state: starting`, and `remote.connection` is how its pipe stands — `connecting`, `waiting` (dropped, reconnecting), `failing` (never reached), `connected` (the agent is starting, or the app holds that Mac for unreachable, decision 0030), null before the terminal has begun to connect and after it ended. Attaching to a tmux session that already runs waits for nothing: an agent that is not up there yet reads `idle` |
-| `busy` | Output, or a session on another machine connecting, within the last 1.5s, **or** "esc to interrupt" on screen, **or** a hook reports a running turn |
+| `busy` | Output, or a session on another machine connecting, within the last 1.5s, **or** "esc to interrupt" on screen, **or** a hook reports a running turn — the last two not once only the shell is left (a killed agent leaves its row there; the first look after the last output still says `busy`) |
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 

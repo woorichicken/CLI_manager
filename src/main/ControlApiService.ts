@@ -755,6 +755,7 @@ export class ControlApiService {
 
     private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
     private readonly openedBy = new Map<string, { caller: string; intervened: boolean }>()
+    private readonly quietFronts = new Map<string, { since: number; shell: boolean }>()
     private sweepTimer: NodeJS.Timeout | null = null
 
     async listAgentConversations(sessionId: string): Promise<AgentConversationList> {
@@ -3574,10 +3575,15 @@ export class ControlApiService {
         const connectedAt = remote ? this.deps.remoteConnection?.(sessionId)?.since ?? 0 : 0
         const recentOutput = Date.now() - Math.max(lastActivity, connectedAt) < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
-        if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
-            return 'busy'
+        if (recentOutput) return 'busy'
+        if (!this.deps.mirror.showsBusy(sessionId) && !hookRunning) return 'idle'
+        // A killed agent leaves its busy row on the screen. Looked up once per quiet spell; until that answers, still busy.
+        let quiet = this.quietFronts.get(sessionId)
+        if (quiet?.since !== lastActivity) {
+            this.quietFronts.set(sessionId, (quiet = { since: lastActivity, shell: false }))
+            void this.onlyShellLeft(sessionId).then((shell) => this.quietFronts.set(sessionId, { since: lastActivity, shell }))
         }
-        return 'idle'
+        return quiet.shell ? 'idle' : 'busy'
     }
 
     /** Decision 0030: the sessions that run on this Mac, as another Mac keeps a copy of them — no memo, no path. */
