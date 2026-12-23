@@ -86,7 +86,7 @@ type AnsweredQuestion = { question: string; at: number; seenAt: number; watch?: 
 
 /** A question's words and options — not which option is highlighted: the answer's own keys move that. */
 function questionOf(menu: PromptMenu): string {
-    return JSON.stringify([menu.agent, menu.kind, menu.question, menu.context, menu.options.map((option) => option.label), menu.steps?.map((step) => step.label) ?? null])
+    return JSON.stringify([menu.dialog, menu.steps?.map((step) => step.label) ?? null])
 }
 /**
  * Before a card's Enter (or its typed answer) the screen must show the option it meant highlighted.
@@ -1510,7 +1510,7 @@ export class ConversationService {
     }
 
     /**
-     * Whether the screen shows `menu` (same question and options) with option `target` highlighted
+     * Whether the screen shows `menu` (the same dialog) with option `target` highlighted
      * (-1: a multiple choice's Next/Submit row), waiting up to CONFIRM_MS for the agent to draw the
      * keys already sent. Ticks may differ: the keys sent so far tick rows.
      */
@@ -1523,6 +1523,8 @@ export class ConversationService {
             const same =
                 now !== null &&
                 now.question === menu.question &&
+                // an approval of another command asks the same question with the same options
+                (now.kind !== 'permission' || now.dialog === menu.dialog) &&
                 now.options.length === menu.options.length &&
                 now.options.every((option, index) => option.label === menu.options[index].label)
             if (!same) return false

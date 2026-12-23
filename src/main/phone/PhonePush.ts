@@ -55,7 +55,7 @@ export interface PhonePushDeps {
     macInUse(): boolean
     /** the session's name and whether it runs an agent, for the alert text */
     session(id: string): { name: string; agent: boolean } | null
-    /** the question on screen blocks itself when its countdown ends: approvalWaits tells it, not onStatus */
+    /** the question on screen blocks itself when its countdown ends, and ApprovalAlerts tells it (approvalWaits), not onStatus */
     hasCountdown?(id: string): boolean
     now?: () => number
     /** tests: a shorter wait than PUSH_TIMEOUT_MS */

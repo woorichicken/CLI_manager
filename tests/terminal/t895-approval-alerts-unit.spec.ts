@@ -324,6 +324,18 @@ test.describe('T895 the phone', () => {
         expect(t.titles()).toHaveLength(2)
     })
 
+    test('alerts switched off: the phone\'s own question alert comes back', () => {
+        const alerts = setup()
+        alerts.step(at('1:59'))
+        const t = push(() => alerts.alerts.tells('s1'))
+        t.phone.onStatus([{ sessionId: 's1', state: 'waiting', question: 'Do you want to proceed?' }])
+        expect(t.titles()).toEqual([])
+        t.phone.forgetSession('s1')
+        alerts.setEnabled(false)
+        t.phone.onStatus([{ sessionId: 's1', state: 'waiting', question: 'Do you want to proceed?' }])
+        expect(t.titles()).toEqual(['OPS X needs you'])
+    })
+
     test('a question without a deadline goes as before', () => {
         const t = push(() => false)
         t.phone.onStatus([{ sessionId: 's1', state: 'waiting', question: 'Which one?' }])

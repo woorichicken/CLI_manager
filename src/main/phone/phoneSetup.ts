@@ -48,6 +48,8 @@ export const PHONE_STATE_CHANNEL = 'phone-state-changed'
 export interface PhoneSetupDeps {
     /** A remote session's connection (decision 0018): the phone's host tag shows it. */
     remoteState?: (sessionId: string) => RemoteConnectionState | undefined
+    /** ApprovalAlerts tells the phone about this session's question itself */
+    toldByApprovalAlerts(sessionId: string): boolean
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     store: { get(key: keyof AppConfig): any; set(key: 'settings', value: UserSettings): void }
     terminals: TerminalManager
@@ -150,7 +152,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             return front && personAtDesk()
         },
         session: findSession,
-        hasCountdown: (id) => deps.mirror.timedApproval(id) !== null
+        hasCountdown: deps.toldByApprovalAlerts
     })
 
     // A status poller of the phone's own: alerts and the list's dots, while the server runs —

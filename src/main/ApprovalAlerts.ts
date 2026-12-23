@@ -83,6 +83,11 @@ export class ApprovalAlerts {
         this.pendingHooks.set(id, { at: this.now(), detail })
     }
 
+    /** This session's question reaches the phone from here; switched off, the phone's own question alert stands. */
+    tells(id: string): boolean {
+        return this.deps.enabled() && this.deps.mirror.timedApproval(id) !== null
+    }
+
     forget(id: string): void {
         this.windows.get(id)?.alert?.close()
         this.windows.delete(id)

@@ -163,7 +163,7 @@ const MCP_PANEL_ROWS = 16
  * (2.1.281 on; recorded on 2.1.357, 2026-12-23): `⚠ Claude Code will automatically block this request in 1:59, to
  * avoid holding up an unattended session`, over «Do you want to proceed?». A narrow pane wraps it.
  */
-const BLOCK_COUNTDOWN = /⚠?\s*Claude Code will automatically block this request in (\d+):(\d\d)(?:, to avoid holding up an unattended session)?/
+const BLOCK_COUNTDOWN = /⚠?\s*Claude\s+Code\s+will\s+automatically\s+block\s+this\s+request\s+in\s+(\d+):(\d\d)(?:,\s+to\s+avoid\s+holding\s+up\s+an\s+unattended\s+session)?/
 
 const QUESTION_MAX = 300
 /** AskUserQuestion's own question: the agent wrote it to be read whole, and its end is often the ask */
@@ -171,6 +171,13 @@ const ASKED_QUESTION_MAX = 1500
 /** a row of a question Claude draws behind a quote bar (2.1.322 on) */
 const QUOTE_BAR_ROW = /^\s*[│┃]\s/
 const CONTEXT_MAX_LINES = 6
+/** An approval's card shows the whole command it asks about — the card scrolls. */
+const APPROVAL_MAX_LINES = 60
+/**
+ * The top edge of Claude's dialog: a rule from the pane's first column. A rule a command prints on a row of its own is
+ * indented like the rest of the dialog's words (recorded, 2.1.357), so it is no edge.
+ */
+const DIALOG_TOP = /^[─━]{8,}\s*$/
 
 function clean(line: string): string {
     return line.replace(BOX_BORDER, ' ').replace(/\s+$/, '')
@@ -549,9 +556,12 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
 
     const multi = options.some((option) => option.checked !== undefined || CHECKBOX.test(option.label))
     const kind: PromptKind = review ? 'review' : plan ? 'plan' : kindOf([text, ...options.map((option) => option.label)].join('\n'), options)
+    const approval = agent === 'claude' && kind === 'permission' ? readApproval(below) : null
+    if (approval) context.splice(0, context.length, ...approval.context)
     const highlighted = options.some((option) => option.selected)
     // A multiple choice is answered only in the layout captured: tick boxes and the Next/Submit row under them.
-    const claudeAnswerable = agent === 'claude' && options.length > 0 && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
+    // a delete whose command the card cannot show whole is answered in the terminal, where it can be read
+    const claudeAnswerable = agent === 'claude' && options.length > 0 && !(approval?.deletes && !approval.whole) && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
     // Codex: its command and edit approvals, closed by their own hint and nothing after it (ovis codex.ts:147-166)
     // (the hint alone under the options, wrapped by a narrow pane perhaps)
     const codexAnswerable = agent === 'codex' && kind === 'permission' && codexAt >= 0 && highlighted &&
@@ -564,17 +574,68 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     // A hash, not the words: the card goes to a phone with its words masked (maskSnapshot), and a plain
     // JSON signature carried the unmasked command — a key in it — right beside them (ovis dialogs/shared.ts:331).
     // Ticks are left out: the answer names the rows to leave ticked, read again when it is sent.
-    const signature = createHash('sha256')
-        .update(JSON.stringify([agent, kind, question, withoutCountdown(context), options.map((option) => option.label), selected, submitRow?.selected ?? null]))
-        .digest('hex')
+    const dialog = hashOf([agent, kind, question, approval ? approval.words : context, options.map((option) => approval ? [option.label, option.description ?? ''].join(' ').trim() : option.label)])
+    const signature = hashOf([dialog, selected, submitRow?.selected ?? null])
     const shownPreview = preview && previewLines.length > 0 ? { preview: previewLines } : {}
-    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, signature }
+    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, dialog, signature }
 }
 
-/** The time left changes every second: a card drawn a second ago still answers the same dialog. */
-function withoutCountdown(lines: string[]): string[] {
-    const text = lines.join(' ').replace(/\s+/g, ' ')
-    return BLOCK_COUNTDOWN.test(text) ? [text.replace(BLOCK_COUNTDOWN, '')] : lines
+function hashOf(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+}
+
+interface Approval {
+    /** What the card shows: the dialog's rows over the question. */
+    context: string[]
+    /** Every word of the dialog over its options, its lines as they were before the pane wrapped them, no countdown. */
+    words: string
+    /** The dialog is all on screen and all in `context`. */
+    whole: boolean
+    deletes: boolean
+}
+
+/** Claude's approval dialog as a whole: the rows between its top edge and its first option. */
+function readApproval(screen: string[]): Approval {
+    const optionAt = (row: string): string | undefined => NUMBERED_OPTION.exec(clean(row).trim())?.[2]
+    const firstOption = findLast(screen, (row) => optionAt(row) === '1')
+    const body = firstOption < 0 ? screen : screen.slice(0, firstOption)
+    const top = findLast(body, (row) => DIALOG_TOP.test(row))
+    const drawn = body.slice(top + 1)
+    const rows = drawn.map((row) => clean(row)).filter((row) => row.trim() && !SEPARATOR.test(row.trim()))
+    const words = unwrap(drawn)
+    const asked = findLast(rows, (row) => /^Do you want to\b/i.test(row.trim()))
+    const lines = rows.slice(0, asked < 0 ? rows.length : asked).map((row) => row.trim()).filter((row) => !/^Tip:/i.test(row))
+    return {
+        context: lines.slice(-APPROVAL_MAX_LINES),
+        words: words.replace(BLOCK_COUNTDOWN, ''),
+        whole: top >= 0 && lines.length <= APPROVAL_MAX_LINES,
+        deletes: BLOCK_COUNTDOWN.test(words) || /\bDangerous rm operation\b/.test(words)
+    }
+}
+
+/**
+ * The rows as lines again. A row whose next word would not have fitted in the pane was wrapped there; any other break
+ * is the command's own, and `rm -rf a` over `b` is not `rm -rf a b`. Nothing wraps over a blank row, a rule or into
+ * and out of the bar Claude draws beside a command of several lines.
+ */
+function unwrap(rows: string[]): string {
+    // the rules beside the command run the whole pane
+    const width = Math.max(0, ...rows.map((row) => row.trimEnd().length))
+    const lines: string[] = []
+    let above: { length: number; barred: boolean } | null = null
+    for (const row of rows) {
+        const line = clean(row).trim().replace(/\s+/g, ' ')
+        if (!line || SEPARATOR.test(line)) {
+            above = null
+            continue
+        }
+        const barred = QUOTE_BAR_ROW.test(row)
+        const wrapped = above !== null && above.barred === barred && above.length + 1 + line.split(' ')[0].length >= width
+        if (wrapped) lines[lines.length - 1] += ` ${line}`
+        else lines.push(line)
+        above = { length: row.trimEnd().length, barred }
+    }
+    return lines.join('\n')
 }
 
 export interface TimedApproval {
@@ -629,9 +690,7 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
         { index: 2, number: null, label: 'Cancel', selected: false, escape: true }
     ]
     const selected = options.findIndex((option) => option.selected)
-    const signature = createHash('sha256')
-        .update(JSON.stringify(['claude', 'mcp', question, context, options.map((option) => option.label), selected]))
-        .digest('hex')
+    const dialog = hashOf(['claude', 'mcp', header, panel, options.map((option) => option.label)])
     return {
         agent: 'claude',
         kind: 'permission',
@@ -640,7 +699,8 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
         options,
         multi: false,
         answerable: options.filter((option) => option.selected).length === 1,
-        signature
+        dialog,
+        signature: hashOf([dialog, selected])
     }
 }
 

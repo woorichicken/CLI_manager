@@ -1848,11 +1848,10 @@ function showApprovalAlert(sessionId: string, alert: ApprovalAlert): ShownAlert 
 
 /** The person pressed an alert: their session comes to the front. No AI mark — no AI asked for it. */
 function showSessionForPerson(sessionId: string): void {
+    const workspace = storedWorkspaces().find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
     if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
         showLoopPage(sessionId)
-    } else {
-        const workspace = storedWorkspaces().find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
-        if (!workspace) return
+    } else if (workspace) {
         controlApiService.revealSession(sessionId)
         broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId } satisfies ControlApiSessionEvent)
     }
@@ -5718,6 +5717,7 @@ app.whenReady().then(async () => {
     phone = setupPhone({
         store,
         remoteState: (id) => remoteSessions.state(id),
+        toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,
