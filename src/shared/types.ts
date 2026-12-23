@@ -303,6 +303,8 @@ export interface UserSettings {
      * Off only hides it; running sessions are left alone.
      */
     showPlayground?: boolean
+    /** Type one line into the session that gave the work when a session is done (decision 0037) — unset reads as on. */
+    tellParentWhenDone?: boolean
     /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
     showBots?: boolean
     /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
@@ -1792,6 +1794,12 @@ export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> |
 
 export function sessionStatusShown(settings: Pick<UserSettings, 'showSessionStatus'> | null | undefined): boolean {
     return settings?.showSessionStatus ?? true
+}
+
+export const TELL_PARENT_WHEN_DONE_DEFAULT = true
+
+export function tellsParentWhenDone(settings: Pick<UserSettings, 'tellParentWhenDone'> | null | undefined): boolean {
+    return settings?.tellParentWhenDone ?? TELL_PARENT_WHEN_DONE_DEFAULT
 }
 
 export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {

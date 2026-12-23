@@ -3,7 +3,7 @@ import { sessionStatusShown, type UserSettings } from '../../src/shared/types'
 import { applySettingsPatch } from '../../src/main/settingsApi'
 
 /**
- * T810 — fb-1222 4e0e385f: «클로드코드 등 질문으로 멈춰 있다면 다른 색상으로» — the sidebar's status dots are on unless the
+ * T973 — fb-1222 4e0e385f: «클로드코드 등 질문으로 멈춰 있다면 다른 색상으로» — the sidebar's status dots are on unless the
  * person turned them off (person, 2026-12-22). A saved false stays off.
  *
  * Fails on origin/main: there is no sessionStatusShown, and an unset value read as off.

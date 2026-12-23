@@ -5,7 +5,7 @@ import path from 'path'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, openMapAround, resizeMainWindow, writeToTerminal, type LaunchResult, REPO_ROOT } from './helpers'
 
 /**
- * T813 — fb-1222 6781dcc3 «잠깐, 비활성화하는 기능 필요함, 아래 관련 세션까지»: hide a session with every session under it,
+ * T974 — fb-1222 6781dcc3 «잠깐, 비활성화하는 기능 필요함, 아래 관련 세션까지»: hide a session with every session under it,
  * without ending anything.
  *
  * chief → lead → w1 · w2(asks a question) in another project, chief → other. Right-click lead › «Hide with 2 below»:
@@ -14,25 +14,31 @@ import { chooseSidebarView, closeApp, launchAppWithWorkspaces, openMapAround, re
  * back while it is on screen, and it stays hidden); a session opened under lead later is listed. After a restart they are
  * still hidden. «Show» on lead brings the three back. A single session says «Hide», and a tab's menu has it too.
  *
- * Fails on origin/main: the session menu has no Hide. `T813_SHOTS=<dir>` + `T813_LABEL` leave 1200×800 and 390 screens;
- * `T813_BEFORE=1` only captures (the build before this change).
+ * Fails on origin/main: the session menu has no Hide. `T974_SHOTS=<dir>` + `T974_LABEL` leave 1200×800 and 390 screens;
+ * `T974_BEFORE=1` only captures (the build before this change).
  */
 
 const AGENT = `node ${path.join(REPO_ROOT, 'scripts/mock-cli/agent-mock.cjs')} --box`
-const SHOTS = process.env.T813_SHOTS
-const LABEL = process.env.T813_LABEL ?? 'after'
-const BEFORE_ONLY = process.env.T813_BEFORE === '1'
-const OWNER = 'owner-t813@example.com'
+const SHOTS = process.env.T974_SHOTS
+const LABEL = process.env.T974_LABEL ?? 'after'
+const BEFORE_ONLY = process.env.T974_BEFORE === '1'
+const OWNER = 'owner-t974@example.com'
 const PORT = 47957
-const CHIEF = 't813-chief'
-const LEAD = 't813-lead'
-const W1 = 't813-w1'
-const W2 = 't813-w2'
-const OTHER = 't813-other'
+const CHIEF = 't974-chief'
+const LEAD = 't974-lead'
+const W1 = 't974-w1'
+const W2 = 't974-w2'
+const OTHER = 't974-other'
 const GROUP = [LEAD, W1, W2]
 
 let ctx: LaunchResult | null = null
 const temps: string[] = []
+/** An app that reads nothing of this Mac's own: its bots, conversations, usage or shell profile. */
+const isolated = (home: string): Record<string, string> => {
+    fs.writeFileSync(path.join(home, '.zshrc'), '')
+    return { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex') }
+}
+
 test.afterEach(async () => {
     if (ctx) await closeApp(ctx)
     ctx = null
@@ -56,11 +62,11 @@ const stored = (c: LaunchResult): Record<string, { putAway?: string; hidden?: bo
 async function openPhone(app: ElectronApplication, url: string): Promise<Page> {
     const opened = app.waitForEvent('window')
     await app.evaluate(({ BrowserWindow, session }, o) => {
-        const jar = session.fromPartition('t813')
+        const jar = session.fromPartition('t974')
         jar.webRequest.onBeforeSendHeaders((details, callback) => {
             callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
         })
-        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: 't813', backgroundThrottling: false } })
+        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: 't974', backgroundThrottling: false } })
         void win.loadURL(o.url)
     }, { url, owner: OWNER })
     const phone = await opened
@@ -75,7 +81,7 @@ async function openPhone(app: ElectronApplication, url: string): Promise<Page> {
 
 test('hide a lead with its workers, bring them back', async () => {
     test.setTimeout(240_000)
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t813-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t974-'))
     temps.push(home)
     const dirs = ['a', 'b'].map((name) => {
         fs.mkdirSync(path.join(home, name))
@@ -83,7 +89,7 @@ test('hide a lead with its workers, bring them back', async () => {
     })
     const statusFile = path.join(home, 'tailscale.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
-    const env = { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager') }
+    const env = { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, ...isolated(home) }
     ctx = await launchAppWithWorkspaces([
         { id: 'ws-a', name: 'Company', path: dirs[0], sessions: [{ id: CHIEF, name: '총괄' }, { id: LEAD, name: '결제 팀장', role: 'lead' }, { id: OTHER, name: '배포 작업' }] },
         { id: 'ws-b', name: 'Payments', path: dirs[1], sessions: [{ id: W1, name: '결제 작업' }, { id: W2, name: '결제 검수', initialCommand: AGENT }] }
@@ -178,14 +184,14 @@ test('hide a lead with its workers, bring them back', async () => {
 
 test('hidden at launch (a restart): still hidden, search finds it, a later child is listed, Show all', async () => {
     test.setTimeout(120_000)
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t813-'))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t974-'))
     temps.push(dir)
     ctx = await launchAppWithWorkspaces([
         { id: 'ws-a', name: 'Company', path: dir, sessions: [
             { id: CHIEF, name: 'chief' }, { id: LEAD, name: 'pay lead', putAway: LEAD }, { id: W1, name: 'pay worker', putAway: LEAD },
             { id: W2, name: 'late child' }, { id: OTHER, name: 'solo', putAway: OTHER }
         ] }
-    ], { settings: { showHomeWorkspace: false, showBots: false }, env: { CLIMANAGER_HOME: path.join(dir, 'climanager') }, config: { sessionRelations: [
+    ], { settings: { showHomeWorkspace: false, showBots: false }, env: isolated(dir), config: { sessionRelations: [
         { from: CHIEF, to: LEAD, kind: 'opened', at: 1 }, { from: LEAD, to: W1, kind: 'opened', at: 2 }, { from: LEAD, to: W2, kind: 'opened', at: 3 }
     ] } })
     const { page } = ctx

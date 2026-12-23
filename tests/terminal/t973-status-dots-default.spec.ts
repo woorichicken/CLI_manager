@@ -5,19 +5,20 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, writeToTerminal, chooseSidebarView, resizeMainWindow, REPO_ROOT, type LaunchResult } from './helpers'
 
 /**
- * T811 — fb-1222 4e0e385f: with nothing saved, a session stopped on a question gets its yellow dot in the sidebar and
+ * T973 — fb-1222 4e0e385f: with nothing saved, a session stopped on a question gets its yellow dot in the sidebar and
  * a working one its blue dot. The helpers seed `showSessionStatus: false`, so this launches with the key left out.
  * Settings shows the switch on; a saved false starts with no dot and no reader.
  *
- * Fails on origin/main: no row has data-session-status. `T811_SHOTS=<dir>` + `T811_LABEL` leave 1200×800 screens.
+ * Fails on origin/main: no row has data-session-status. `T973_SHOTS=<dir>` + `T973_LABEL` leave 1200×800 screens.
  */
 
 const AGENT = `node ${path.join(REPO_ROOT, 'scripts/mock-cli/agent-mock.cjs')} --box`
-const SHOTS = process.env.T811_SHOTS
-const LABEL = process.env.T811_LABEL ?? 'after'
+const SHOTS = process.env.T973_SHOTS
+const LABEL = process.env.T973_LABEL ?? 'after'
 
 let ctx: LaunchResult | null = null
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t811-'))
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t973-'))
+fs.writeFileSync(path.join(home, '.zshrc'), '')
 test.afterEach(async () => {
     if (ctx) await closeApp(ctx)
     ctx = null
@@ -25,15 +26,15 @@ test.afterEach(async () => {
 test.afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
 
 const launch = (showSessionStatus: boolean | undefined): Promise<LaunchResult> => launchAppWithWorkspaces([{
-    id: 'w-t811',
-    name: 'T811',
+    id: 'w-t973',
+    name: 'T973',
     sessions: [
-        { id: 't811-home', name: '팀장' },
-        { id: 't811-ask', name: '결제 작업', initialCommand: AGENT },
-        { id: 't811-work', name: '배포 작업', initialCommand: `${AGENT} --work-ms 600000` }
+        { id: 't973-home', name: '팀장' },
+        { id: 't973-ask', name: '결제 작업', initialCommand: AGENT },
+        { id: 't973-work', name: '배포 작업', initialCommand: `${AGENT} --work-ms 600000` }
     ]
 }], {
-    env: { CLIMANAGER_HOME: home },
+    env: { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex') },
     settings: {
         showSessionStatus,
         showHomeWorkspace: false,
@@ -46,10 +47,10 @@ const text = (page: Page, id: string): Promise<string> =>
     page.evaluate((sid) => (window as unknown as { __termDebug: { text: (id: string) => string } }).__termDebug.text(sid), id)
 
 async function ask(page: Page): Promise<void> {
-    for (const id of ['t811-ask', 't811-work']) await expect.poll(() => text(page, id), { timeout: 20_000 }).toContain('❯')
-    await writeToTerminal(page, 't811-work', 'go\r')
-    await writeToTerminal(page, 't811-ask', 'ASK\r')
-    await expect.poll(() => text(page, 't811-ask'), { timeout: 15_000 }).toContain('proceed')
+    for (const id of ['t973-ask', 't973-work']) await expect.poll(() => text(page, id), { timeout: 20_000 }).toContain('❯')
+    await writeToTerminal(page, 't973-work', 'go\r')
+    await writeToTerminal(page, 't973-ask', 'ASK\r')
+    await expect.poll(() => text(page, 't973-ask'), { timeout: 15_000 }).toContain('proceed')
 }
 
 test('nothing saved: a question is yellow, work is blue, Settings says on', async () => {
@@ -63,9 +64,9 @@ test('nothing saved: a question is yellow, work is blue, Settings says on', asyn
         fs.mkdirSync(SHOTS, { recursive: true })
         await page.screenshot({ path: path.join(SHOTS, `4e0e385f-sidebar-dots-${LABEL}.png`) })
     }
-    await expect(dot(page, 't811-ask')).toHaveAttribute('data-session-status', 'waiting', { timeout: 10_000 })
-    await expect(dot(page, 't811-ask')).toHaveCSS('background-color', 'rgb(251, 191, 36)')
-    await expect(dot(page, 't811-work')).toHaveAttribute('data-session-status', 'working')
+    await expect(dot(page, 't973-ask')).toHaveAttribute('data-session-status', 'waiting', { timeout: 10_000 })
+    await expect(dot(page, 't973-ask')).toHaveCSS('background-color', 'rgb(251, 191, 36)')
+    await expect(dot(page, 't973-work')).toHaveAttribute('data-session-status', 'working')
     await page.locator('button[title^="Settings"]').click()
     await page.getByTestId('settings-category-sidebar').click()
     await expect(page.getByTestId('settings-show-session-status')).toHaveAttribute('aria-pressed', 'true')

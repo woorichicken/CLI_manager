@@ -640,6 +640,7 @@ export interface ControlApiDeps {
     onSessionForgotten?: (sessionId: string) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
+    noteSessionRead?: (sessionId: string, caller?: string) => void
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
@@ -829,6 +830,7 @@ export class ControlApiService {
         const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
+        this.deps.noteSessionRead?.(sessionId, options.caller)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)

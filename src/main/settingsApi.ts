@@ -225,6 +225,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     botsFolder: { access: 'open', check: botsFolder },
     showWorktrees: { access: 'open', check: boolean },
     showPlayground: { access: 'open', check: boolean },
+    tellParentWhenDone: { access: 'open', check: boolean },
     showBots: { access: 'open', check: boolean },
     hiddenBots: { access: 'open', check: hiddenBots },
     showSourceControl: { access: 'open', check: boolean },

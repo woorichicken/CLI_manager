@@ -43,21 +43,13 @@ Any session may append to `## Open` without running a curation skill.
 - **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
 - **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
 
-### 만들어 두고 미룬 기능 다섯 — 제보 회차 12-22 (2026-12-22 사람 결정: 백로그)
+### 폰에서 스레드를 세션으로 열면 갈라진 뒤만 — 만들어 두고 미룸 (2026-12-22 사람 결정: 백로그)
 
-사람이 리뷰 페이지(20항목)에서 쓸 것만 고르고 「나머지는 일단 백로그로」라고 했다. 다섯 다 구현·시험까지 끝난 커밋이 있다. 브랜치는 june 의 로컬에만 있고 push 하지 않았다(1.58.0 기준이라 꺼낼 때 새 main 과 합쳐야 한다). 화면은 june `~/briefs/fb-tidy-1222/review/data-r2.html`(결정할 때 본 20항목 그대로).
+제보 회차 12-22 에 만들어 둔 다섯 가운데 남은 하나다. 넷(4e0e385f · 6781dcc3 · 516830ad · 70031d35)은 2026-12-23 사람 결정으로 들어갔다(T973–T978).
 
-| 제보 | 무엇 | 커밋(브랜치) | 시험 |
-| --- | --- | --- | --- |
-| 4e0e385f | 사이드바 상태 점을 기본으로 켬. 직접 끈 사람은 그대로 | `9c94b1b0`(`feat/fb-1222-ui`) | T810 · T811 |
-| 6781dcc3 | 세션을 그 아래 세션까지 끝내지 않고 숨김 + 목록 아래 「Hidden (N)」, 폰도 따라감 | `4e8de884`(`feat/fb-1222-ui`) | T812 · T813 |
-| 516830ad | 헤더 경로에 세션 폴더 이름. 좁으면 아이콘만, 나란히 보기·Grid 창도 | `1aade84a`(`feat/fb-1222-decided`)의 `SessionBreadcrumb`·`sessionBreadcrumb`·`FullscreenTerminalView`·`App.tsx` | T840 앞 둘 · T841 |
-| 72bfaead 폰 | 폰에서도 스레드를 세션으로 열면 갈라진 뒤만. Mac 은 T842 로 들어감 | `1aade84a` 의 `phoneSetup.ts`·`shared/phone.ts`·`SessionScreen.tsx`·`chat.css` 의 44px 줄 | T843 · T263 고침 |
-| 70031d35 | 맡긴 세션이 끝나면 위 세션에 한 줄, Settings › Agents 스위치 | `a33119f0`(`feat/fb-1222-notify`, 결정 0032 초안) | T820 · T821 |
-
-- 정할 것 — 70031d35 는 기본으로 켤지(알림 한 줄마다 위 세션에 턴이 하나 생긴다)와 아래 세션이 질문에 멈춘 것도 알릴지. 6781dcc3 은 숨긴 하위 세션이 부모의 End All 로 끝나지 않고, 숨겨도 질문 알림은 폰에 온다.
-- 꺼낼 때 — `feat/fb-1222-notify` 는 827985fc 와 `ControlApiService.ts`·`index.ts` 가 충돌한다. 시험 번호가 그사이 쓰였는지 먼저 본다.
-- 트리거 — 같은 제보가 다시 오거나 사람이 번호를 짚을 때. 폰 줄은 폰에서 스레드를 여는 것을 다시 만질 때.
+- 무엇 — 72bfaead 의 폰 몫. Mac 은 T842 로 들어갔다.
+- 커밋 — `1aade84a`(june 로컬 브랜치 `feat/fb-1222-decided`, 1.58.0 기준·push 안 함)의 `phoneSetup.ts`·`shared/phone.ts`·`SessionScreen.tsx`·`chat.css` 의 44px 줄. 시험은 그 커밋의 T843 과 T263 고침. 꺼낼 때 번호가 그사이 쓰였는지 먼저 본다.
+- 트리거 — 같은 제보가 다시 오거나 폰에서 스레드를 여는 것을 다시 만질 때.
 
 ### 스레드를 세션으로 연 Chat — 검수가 남긴 것 (2026-12-22 #464 검수, report-b)
 

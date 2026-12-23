@@ -11,6 +11,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
+import { FinishedSessionsSetting } from './FinishedSessionsSetting'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { BotWebhookSettings } from './Bots/BotWebhookSettings'
 import { BotsFolderSetting } from './BotsFolderSetting'
@@ -1441,6 +1442,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'agents' && (
                                 <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
+                            {activeCategory === 'agents' && <FinishedSessionsSetting settings={settings} setSettings={setSettings} />}
                             {activeCategory === 'agents' && <LocalClaudeAccountSetting draft={claudeAccount} />}
                             {activeCategory === 'agents' && (
                                 <BotsFolderSetting

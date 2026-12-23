@@ -8,7 +8,7 @@ import type { PhoneSession } from '../../src/shared/phone'
 import type { SessionRelation, TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
- * T812 — fb-1222 6781dcc3: hiding a session with what is under it. A hidden session (`putAway`) is left out of the lists
+ * T974 — fb-1222 6781dcc3: hiding a session with what is under it. A hidden session (`putAway`) is left out of the lists
  * the way a reply thread is, one on screen keeps its row, and the groups for «Hidden (N)» keep who was hidden with whom.
  *
  * Fails on origin/main: nothing reads `putAway`.

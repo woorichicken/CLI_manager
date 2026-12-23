@@ -5,17 +5,17 @@ import path from 'path'
 import { activateSession, chooseSidebarView, closeApp, launchAppWithWorkspaces, openMapAround, resizeMainWindow, type LaunchResult } from './helpers'
 
 /**
- * T841 — 516830ad: the header shows the session folder a session sits in, before its name — in the main header,
+ * T975 — 516830ad: the header shows the session folder a session sits in, before its name — in the main header,
  * in split panes and in the grid window; when the row is narrow the workspace folder and the project go first.
  * Taking the session out of the folder in the sidebar takes it off the header at once.
  *
- * T841_SHOTS=<dir> + T841_LABEL save captures; T841_BEFORE=1 only takes them (the old build).
+ * T975_SHOTS=<dir> + T975_LABEL save captures; T975_BEFORE=1 only takes them (the old build).
  */
 
-const LABEL = process.env.T841_LABEL ?? 'run'
-const BEFORE = process.env.T841_BEFORE === '1'
-const FILED = 't841-filed-4000-8000-000000000001'
-const LOOSE = 't841-loose-4000-8000-000000000002'
+const LABEL = process.env.T975_LABEL ?? 'run'
+const BEFORE = process.env.T975_BEFORE === '1'
+const FILED = 't975-filed-4000-8000-000000000001'
+const LOOSE = 't975-loose-4000-8000-000000000002'
 
 let result: LaunchResult | null = null
 let dir = ''
@@ -26,7 +26,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const out = process.env.T841_SHOTS
+    const out = process.env.T975_SHOTS
     if (!out) return
     fs.mkdirSync(out, { recursive: true })
     await page.mouse.move(600, 500)
@@ -37,15 +37,17 @@ async function shot(page: Page, name: string): Promise<void> {
 const crumbs = (page: Page, root = ''): Promise<string[]> =>
     page.locator(`${root} [data-session-breadcrumb]:visible [data-crumb]`).evaluateAll((els) => els.map((el) => `${el.getAttribute('data-crumb')}:${el.textContent}`))
 
-test('T841 516830ad: the header names the session folder', async () => {
+test('T975 516830ad: the header names the session folder', async () => {
     test.setTimeout(150_000)
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t841-'))
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t975-'))
+    fs.writeFileSync(path.join(dir, '.zshrc'), '')
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t841', name: 'content-ops-platform', path: dir, folderId: 'wf', sessions: [
+        [{ id: 'w-t975', name: 'content-ops-platform', path: dir, folderId: 'wf', sessions: [
             { id: FILED, name: '틱톡 등록·추적', sessionFolderId: 'sf', role: 'talk' },
             { id: LOOSE, name: '콘텐츠 팀장', role: 'lead' }
         ] }],
         {
+            env: { HOME: dir, CLIMANAGER_HOME: path.join(dir, '.climanager'), CLAUDE_CONFIG_DIR: path.join(dir, '.claude'), CODEX_HOME: path.join(dir, '.codex') },
             folders: [{ id: 'wf', name: 'AI Work', isExpanded: true, createdAt: 1 }],
             config: {
                 sessionFolders: [{ id: 'sf', name: '콘텐츠 구체화', isExpanded: true, createdAt: 1 }],
