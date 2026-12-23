@@ -1582,7 +1582,7 @@ export class TerminalManager {
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
-        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid) && !SHELL_NAMES.test(expected) ? { shellSince: front.startedAt } : null
+        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid) && (front.pid === pty.pid || !SHELL_NAMES.test(expected)) ? { shellSince: front.startedAt } : null
         const agent = classifyAgentProcess(front)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null

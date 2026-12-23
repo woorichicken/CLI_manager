@@ -800,7 +800,9 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 An agent that did not start, or ended, leaves its shell in front, and a line typed there runs as a command. The app
 asks who is in front (`TerminalManager.isShellInput`) before the text, before each Enter and once more after it:
 
-- The first `prompt` of `POST /v1/sessions`, when the session's command is an agent (an alias counts): HTTP 200 with
+- The first `prompt` of `POST /v1/sessions` when it is typed (Claude Code usually takes it with its start command, see
+  «Opening with a prompt») and the session's command is an agent (an alias counts) or a shell that runs something
+  (`zsh -ic claude`, `/bin/sh bot.sh`): HTTP 200 with
   the `session`, `promptSent: false` and `promptRefused: { code: "no_foreground", written }`. Autocron's new
   sessions take the same path, and a loop's prompt the same check: the run is recorded `failed`.
 - `POST /v1/sessions/:id/input` with `requireAgent: true` (text and `keys`): `409 no_foreground` with `written`. Off
@@ -808,6 +810,8 @@ asks who is in front (`TerminalManager.isShellInput`) before the text, before ea
   `"input-require-agent"`; older servers ignore it.
 - `written: false`: nothing was typed. `written: true`: the text went in and the agent ended before or right after Enter,
   so it may have been taken; read the screen before sending it again.
+- The terminal's own shell in front always means the command has ended. Another shell in front does not when the bot's
+  own command is a shell.
 - A shell younger than 20 seconds is waited for, since its agent may still be starting. What the app cannot tell
   (no process list, a session on another Mac) is typed into as before.
 

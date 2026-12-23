@@ -97,6 +97,8 @@ const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
 
 const WAIT_POLL_MS = 200
+/** `zsh -ic claude`, `/bin/sh bot.sh`: a shell that runs something, and leaves the terminal's own shell in front when that ends. */
+const SHELL_RUNS_PROGRAM = /^\s*(?:\S*\/)?(?:zsh|bash|sh|dash|ksh)(?:\s+-[^\sc]+)*\s+(?:-\S*c|[^-\s])/
 /** A shell this new may still be starting its agent. */
 const AGENT_START_MS = 20_000
 const READY_ASK_MS = 500
@@ -1327,7 +1329,7 @@ export class ControlApiService {
                     submitted = await this.typeAndSubmit(session.id, {
                         text: input.prompt, submit: true, generation, caller,
                         refuseDraft: input.refuseDraft,
-                        ...(commandAgent(command, this.deps.resolveAlias) ?? agentOfCommand(command) ? { requireForeground: 'not-shell' as const } : {}),
+                        ...(commandAgent(command, this.deps.resolveAlias) ?? agentOfCommand(command) ?? SHELL_RUNS_PROGRAM.test(command ?? '') ? { requireForeground: 'not-shell' as const } : {}),
                         ...input.promptGuard,
                         ...(input.bot ? { botPreamble: true } : {})
                     })

@@ -1,6 +1,21 @@
 import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'node:events'
+import Module from 'node:module'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import type { AgentProcess } from '../../src/main/CodexSessionLocator'
+
+let rows: AgentProcess[] = []
+const moduleWithLoad = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown }
+const realLoad = moduleWithLoad._load
+moduleWithLoad._load = function (request, parent, isMain) {
+    if (request === 'node-pty') return {}
+    if (request === 'electron') return { ipcMain: { handle: () => {}, on: () => {} }, BrowserWindow: { getAllWindows: () => [] } }
+    const loaded = realLoad.call(this, request, parent, isMain)
+    return request === './CodexSessionLocator' ? { ...(loaded as object), readAgentProcesses: async () => rows } : loaded
+}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+moduleWithLoad._load = realLoad
 
 /**
  * T912 — an agent that did not start, or ended, leaves its shell in front (t300: 77 of 216 lines ran as shell commands,
@@ -76,4 +91,34 @@ test('T912 /input asks only for requireAgent, and then a lone key too', async ()
         // a session whose own command is a shell has no agent either: its command is not passed as an excuse
         expect(guarded.asked[0]).toBeUndefined()
     }
+})
+
+test('T912 a command that runs its agent through a shell is guarded like the agent; a plain shell is not', async () => {
+    await Promise.all(['zsh -ic /x/claude', '/bin/sh /x/bot', 'bash -l run.sh'].map(async (command) => {
+        const { service, writes } = harness(() => LONG_AGO)
+        expect(await service.openSession({ path: '/', command, prompt: TEXT, client: 'test' }), command).toMatchObject({ promptSent: false, promptRefused: { code: 'no_foreground', written: false } })
+        expect(writes).toEqual([])
+    }))
+    const { service, writes } = harness(() => LONG_AGO)
+    expect(await service.openSession({ path: '/', command: 'bash -il', prompt: TEXT, client: 'test' })).toMatchObject({ promptSent: true })
+    expect(writes).toEqual([TEXT, '\r'])
+})
+
+test("T912 the terminal's own shell in front means the command has ended, whatever the command", async () => {
+    const terminals = new TerminalManager()
+    ;(terminals as unknown as { terminals: Map<string, unknown> }).terminals.set('s', { pid: 100 })
+    const inFront = (pid: number, argv = ''): void => {
+        rows = [{ pid: 100, ppid: 1, pgid: 100, tpgid: pid, startedAt: 1, command: 'zsh', argv: '-zsh' }]
+        if (pid !== 100) rows.push({ pid, ppid: 100, pgid: pid, tpgid: pid, startedAt: 2, command: argv.split(' ')[0], argv })
+    }
+    for (const command of ['claude', '/x/bot', 'zsh -ic /x/claude', '/bin/sh /x/bot', 'zsh']) {
+        inFront(100)
+        expect(await terminals.foregroundBotProcess('s', command), command).toEqual({ shellSince: 1 })
+    }
+    for (const [command, argv] of [['zsh -ic /x/claude', 'zsh -ic /x/claude'], ['/bin/sh /x/bot', '/bin/sh /x/bot'], ['zsh', 'zsh'], ['bash -il', 'bash -il']]) {
+        inFront(200, argv)
+        expect(await terminals.foregroundBotProcess('s', command), `${command} still runs`).toBeNull()
+    }
+    inFront(200, '/x/claude')
+    expect(await terminals.foregroundBotProcess('s', 'zsh -ic /x/claude')).toBe('200:2')
 })
