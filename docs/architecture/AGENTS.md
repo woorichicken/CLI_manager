@@ -88,7 +88,10 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - 500ms 디바운스 자동 저장 (electron-store에 세션 데이터와 함께 저장)
 - 메모가 있으면 아이콘이 노란색으로 변경되어 내용 존재를 표시
 - Escape 키로 즉시 닫기
-- 세션 삭제 시 메모도 자동 삭제 (TerminalSession.memo 필드)
+- 세션을 닫아도 메모는 남는다(2026-12-23 사람 결정, 그 전엔 함께 지워졌다) — `ClosedMemos` 가 닫는 모든 길(`onSessionForgotten`)에서 글 있는 쪽을 config.json `closedMemos` 로 옮긴다(최근 500개, 넘치면 오래된 것부터). 사람이 지울 때까지 남고, 다른 맥 세션이 같은 id 로 다시 보이면 메모도 돌아간다. 닫기 직전 0.5초 안에 친 글은 `update-session-memo` 가 늦게 와도 받는다
+- **Memos 탭**(`app:memos`, ⌘6 · View ▾ › Memos → · 메모 창의 네모 넷 버튼 · 접힌 사이드바 줄): 글 있는 모든 세션(스레드·숨긴 세션도)의 메모를 사이드바 순서로 카드 한 장씩 — 누르면 그 세션, 연필은 카드 안 편집, 복사는 보이는 쪽, ⌘F 는 모든 쪽·세션·폴더 이름. 맨 아래 「Closed sessions」. `components/Memos/` · 순수 함수 `utils/memoCards.ts`
+  - 메모 창과 Memos 탭은 `utils/memoWrites.ts` 로 서로의 저장을 바로 듣는다(App 의 세션 사본은 메모 저장을 따라가지 않는다). 저장 전 타자가 있으면 그쪽이 이긴다
+  - 종이 색은 Settings › General 「Memo paper」(`settings.memoPaper` yellow·dark, 없으면 yellow) — 두 화면이 `memoPaper.css` 의 같은 변수를 쓴다
 - **페이지**(1.20, 제보 533a22ba): 머리 줄 「새 페이지」(맨 끝에 빈 쪽) · ‹ ›(양 끝에서 돌아 감) · `n / N` · 쪽 지우기(글이 있는 쪽은 두 번 눌러야). 쪽이 하나면 넘김·지우기 버튼은 숨는다. 복사는 **보고 있는 쪽**만
   - 저장: 1쪽은 그대로 `memo`, 2쪽부터 `memoPages`. 1.19 이전 앱은 `memo` 만 읽고 쓰므로 그 판으로 열어도 1쪽은 그대로 보이고, 옛 판이 1쪽을 고쳐도 `memoPages` 는 남는다(옛 main 은 세션 객체의 모르는 칸을 지우지 않는다). `update-session-memo` 는 네 번째 인자(2쪽부터)를 보낼 때만 `memoPages` 를 바꾼다
   - 예전 한 장 메모의 `-----` 구분선은 자동으로 쪼개지 않는다 — 1쪽에 그대로
@@ -388,7 +391,8 @@ User Action (Renderer)
 - `remove-session`: 터미널 세션 삭제
 - `toggle-folder-expanded`: 사이드바 폴더 하나 펼침/접힘 전환(저장됨)
 - `set-folders-expanded`: 여러 폴더의 펼침 상태를 한 번에 저장 — 전체 접기/복원용
-- `update-session-memo`: 세션 메모 저장
+- `update-session-memo`: 세션 메모 저장(닫힌 세션이면 `closedMemos` 의 그 메모)
+- `closed-memos-list` → `ClosedMemo[]`(최근에 닫은 순서) · `closed-memos-remove(sessionId)` · `closed-memos-changed` (main → 모든 창): 바뀔 때마다 전체 목록
 - `toggle-pin-session`: 세션 고정(All sessions 맨 위) 켜기/끄기 — 새 값을 돌려준다
 - `get-session-folders` · `create-session-folder` · `rename-session-folder` · `remove-session-folder`(세션은 그대로) · `set-session-folders-expanded` · `move-session-to-session-folder`(`null` = 폴더에서 뺌) · `reorder-session-folders`(머리 줄 끌기 — 부른 순서, 창이 몰랐던 폴더는 뒤에 남음, fb-1204 d1e412b7): All sessions 세션 폴더(`SessionFolders`). 창이 바꾼 것은 방송하지 않고 렌더러가 제 사본을 고친다. Control API 가 바꾼 목록은 `session-folders`(main → renderer, 새 목록)로 알린다(`useSessionFolders` 가 구독)
 

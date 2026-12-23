@@ -195,7 +195,7 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(badge).toHaveText('1', { timeout: 10_000 })
         await expect(badge).toHaveAttribute('title', '1 waiting for you — show items')
         await expect(row('scribe').locator('[data-sidebar-bot-needs]')).toHaveCount(0)
-        await expect(row('scribe').locator('[data-sidebar-bot-open-items="1"]')).toHaveText('1')
+        await expect(row('scribe').locator('[data-sidebar-bot-todo="1"]')).toHaveText('1')
         await shot(page, 'rows')
         await badge.click()
         const itemsList = page.locator('[data-bot-items="triage"]')

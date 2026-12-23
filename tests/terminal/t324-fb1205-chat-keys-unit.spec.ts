@@ -132,7 +132,7 @@ test.describe('T324 2b12a31d: «Agents hidden» is one choice for every chat', (
     })
 })
 
-const VIEW_ACTIONS = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap'] as const
+const VIEW_ACTIONS = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap', 'openMemos'] as const
 
 test.describe('T324 f23569f9: a key for each view', () => {
     const defaults = types.DEFAULT_SHORTCUTS as unknown as Record<string, { key: string; modifiers: string[]; code: string }>
@@ -140,7 +140,7 @@ test.describe('T324 f23569f9: a key for each view', () => {
     const same = (a: { code: string; modifiers: string[] }, b: { code: string; modifiers: string[] }): boolean =>
         a.code.toLowerCase() === b.code.toLowerCase() && a.modifiers.length === b.modifiers.length && a.modifiers.every((m) => b.modifiers.includes(m))
 
-    test('five actions on ⌘1–⌘5, in order, in their own group with a name', () => {
+    test('six actions on ⌘1–⌘6, in order, in their own group with a name', () => {
         VIEW_ACTIONS.forEach((action, i) => {
             expect(defaults[action], action).toEqual({ key: String(i + 1), modifiers: ['mod'], code: String(i + 1) })
             expect(labels[action]?.group, action).toBe('views')
@@ -180,6 +180,7 @@ test.describe('T324 f23569f9: a key for each view', () => {
         expect(target('viewList', false)).toEqual({ kind: 'sidebar', view: 'list' })
         expect(target('openBoard', false)).toEqual({ kind: 'page', page: 'board' })
         expect(target('openMap', true)).toEqual({ kind: 'page', page: 'map' })
+        expect(target('openMemos', false)).toEqual({ kind: 'page', page: 'memos' })
         expect(target('nextSession', true)).toBeNull()
     })
 

@@ -422,7 +422,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         gate.down = true
         pipes[0].destroy()
         await expect.poll(connection).toBe(false)
-        expect.soft(state(), 'its last screen still reads idle').toBe('idle')
+        expect.soft(state(), 'its last screen is at rest, but the host may work on').toBe('starting')
         expect.soft(close(), 'the host cannot be reached').toMatchObject(refused)
 
         gate.arm()

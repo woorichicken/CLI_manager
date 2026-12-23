@@ -58,7 +58,7 @@ Entries that already reach each other become the group after one confirmation, *
 
 | Step | What happens | Where |
 |---|---|---|
-| Sign in once | ssh runs in a terminal in the window: ssh itself shows the fingerprint and asks for the password. The app stores neither. Skipped when a key already lets this Mac in | this Mac |
+| Sign in once | ssh runs in a terminal in the window: ssh itself shows the fingerprint and asks for the password. The app stores neither; My Macs on the new Mac shows its fingerprint to compare. Skipped when a key already lets this Mac in | this Mac |
 | Look | CLI Manager's version, Remote Login, the user name, the Mac's names, its ssh **host** key (`/etc/ssh/ssh_host_ed25519_key.pub`, readable by any user), its group | the new Mac, over that login |
 | Confirm | A window names the Macs that will be able to open each other's terminals, and the file that gets a line on each. Nothing was changed before this | the person |
 | Write | An ssh key made there if it has none, one marked line per member in `~/.ssh/authorized_keys`, and a file its app reads to register the others | each Mac |

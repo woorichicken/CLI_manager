@@ -65,6 +65,8 @@ interface LiveRemote {
     markerAt?: number
     /** a reconnect found the host's session gone and started it anew */
     restartedAt?: number
+    /** when its output was last read here: once the daemon has read a marker to its end after that, a start the scanner still holds is over */
+    readAt?: number
     /**
      * The launcher is in its wait between tries (its last marker was `waiting:<s>`, no `connecting` since) — the
      * only time a retry-now flag may be left for it: one left during a try would outlive a connection that then
@@ -115,16 +117,20 @@ export class RemoteSessions {
 
     /**
      * A remote terminal's live output (never a restored snapshot: the markers in old scrollback say
-     * nothing about now). The launcher and the host's script print the state as it changes.
+     * nothing about now). The launcher and the host's script print the state as it changes. True when the host
+     * starts the session's command now instead of reattaching to where it already runs.
      */
-    noteOutput(sessionId: string, data: string): void {
+    noteOutput(sessionId: string, data: string): boolean {
         const found = this.live.get(sessionId)
-        if (!found) return
+        if (!found) return false
+        found.readAt = Date.now()
+        let fresh = false
         let entry: LiveRemote = found
         // each marker moves on from the one before it in the same chunk (review: a connect then a drop
         // in one chunk was compared with the state before both, and ended as connected)
         for (const marker of entry.scanner.feedMarkers(data)) {
             if (marker.state === 'fresh') {
+                fresh = true
                 // the first start is fresh too (its `fresh` comes before its first `connected`); after a connection
                 // held in this run it means the host lost the session
                 if (entry.everConnected) {
@@ -146,6 +152,7 @@ export class RemoteSessions {
             entry = { ...entry, state, everConnected, retryAt, sleeping, markerAt: Date.now(), since: state === entry.state ? entry.since : Date.now() }
             this.setState(sessionId, entry)
         }
+        return fresh
     }
 
     /**
@@ -154,19 +161,22 @@ export class RemoteSessions {
      * the state is read from what runs: ssh — by the pid the launcher
      * wrote for it (`$0.ssh`, removed before each try) — still under the launcher means connected (or, for a moment,
      * connecting: its next marker corrects it); none means the launcher waits between tries. From then on its live
-     * output reports changes as for a terminal started in this run (QA-07).
+     * output reports changes as for a terminal started in this run (QA-07). Attached again within one run, `held` is newer
+     * than what was read here: the markers in between went by unseen.
      */
     adopt(sessionId: string, launcherPid: number | undefined, held?: PtyDaemonRemoteState | null, processes?: () => string): void {
-        if (this.live.has(sessionId) || !isValidRemoteSessionId(sessionId)) return
+        const before = this.live.get(sessionId)
+        if ((before && !held) || !isValidRemoteSessionId(sessionId)) return
         if (held) {
             // The daemon kept the launcher's last marker (QA-07, Orca daemon-create-or-attach-result.ts).
-            const state = nextRemoteState(undefined, held.state, held.everConnected)
+            const state = nextRemoteState(before?.state, held.state, held.everConnected)
             const retryAt = held.state === 'waiting' && held.retryIn !== undefined ? held.at + held.retryIn * 1000 : undefined
             this.setState(sessionId, {
+                ...(before ? { restartedAt: before.restartedAt, readAt: before.readAt } : {}),
                 state,
                 everConnected: held.everConnected,
-                scanner: new RemoteStateScanner(),
-                since: held.at,
+                scanner: before && held.at <= (before.readAt ?? held.at) ? before.scanner : new RemoteStateScanner(),
+                since: before?.state === state ? before.since : held.at,
                 markerAt: held.at,
                 ...(retryAt !== undefined ? { retryAt } : {}),
                 ...(held.state === 'waiting' ? { sleeping: (held.retryIn ?? 0) > 0 } : {})

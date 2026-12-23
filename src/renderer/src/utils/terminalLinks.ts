@@ -104,3 +104,12 @@ export function buildLinkSchemeRegex(extraSchemes: readonly string[]): RegExp | 
         'i'
     )
 }
+
+/** A web address says so — a scheme, or `www.`. A bare `README.md` or `app.py` is a file (`.md`, `.py` are country domains too). */
+const WEB_ADDRESS = /^(?:https?:\/\/\S+|www\.(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?)$/i
+
+/** The address `text` is, with its scheme, or null when it is not one. */
+export function webAddressOf(text: string): string | null {
+    if (!WEB_ADDRESS.test(text)) return null
+    return /^https?:\/\//i.test(text) ? text : `https://${text}`
+}
