@@ -70,15 +70,19 @@ export function startupPromptAnswer(screenLines: string[]): string[] | null {
     const claudeYes = screenLines.findIndex((line) => CLAUDE_TRUST_YES.test(line))
     if (claudeYes >= 0) return moveToAndConfirm(screenLines, claudeYes)
 
-    if (screenLines.some((line) => CODEX_UPDATE.test(line)) && screenLines.some((line) => CODEX_UPDATE_SKIP.test(line))) {
-        return [CODEX_SKIP_KEY]
+    // Only the last dialog can be live. A quoted menu above the composer must never receive keys.
+    const start = screenLines.findLastIndex((line) => CODEX_UPDATE.test(line) || CODEX_TRUST.test(line))
+    if (start < 0) return null
+    const menu = screenLines.slice(start)
+    const footer = menu.findLast((line) => line.trim())?.trim() ?? ''
+    if (CODEX_UPDATE.test(menu[0])) {
+        return /^(?:Press enter to continue|enter continue · esc skip)$/i.test(footer) &&
+            menu.some((line) => CODEX_UPDATE_SKIP.test(line)) ? [CODEX_SKIP_KEY] : null
     }
 
-    if (screenLines.some((line) => CODEX_TRUST.test(line))) {
-        const yes = screenLines.findIndex((line) => CODEX_TRUST_YES.test(line))
-        if (yes >= 0) return moveToAndConfirm(screenLines, yes)
-    }
-    return null
+    if (!/^(?:Press enter to continue|enter continue · esc quit)$/i.test(footer)) return null
+    const yes = menu.findIndex((line) => CODEX_TRUST_YES.test(line))
+    return yes >= 0 ? moveToAndConfirm(menu, yes) : null
 }
 
 /** The slice of an xterm Terminal the watcher reads. */

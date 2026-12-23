@@ -89,6 +89,22 @@ test.describe('T24 restore startup prompts', () => {
         ])).toBeNull()
     })
 
+    test('Codex answers only the last dialog at the bottom of the screen', () => {
+        const update = ['Update available · 0.178.0 → 0.179.0', '› 1. Update now', '  2. Skip', '  enter continue · esc skip']
+        const trust = ['Trust this folder?', '› 1. Trust and continue', '  2. Quit', '  enter continue · esc quit']
+        const oldUpdate = ['Update available!', '› 1. Update now', '  2. Skip', '  Press enter to continue']
+        const oldTrust = ['Do you trust the contents of this directory?', '› 1. Yes, continue', '  2. No, quit', '  Press enter to continue']
+        for (const dialog of [update, trust, oldUpdate, oldTrust]) {
+            expect(startupPromptAnswer([...dialog, '', '› Ask Codex to do anything'])).toBeNull()
+            expect(startupPromptAnswer([...dialog, 'More text below.'])).toBeNull()
+            expect(startupPromptAnswer(dialog.slice(0, -1))).toBeNull()
+        }
+        expect(startupPromptAnswer(['Trust this folder?', '  1. Trust and continue', '', '› Ask Codex to do anything'])).toBeNull()
+        expect(startupPromptAnswer([...update, '', '  '])).toEqual(['2'])
+        expect(startupPromptAnswer([...update, ...trust, ''])).toEqual(['\r'])
+        expect(startupPromptAnswer([...oldUpdate, ...oldTrust])).toEqual(['\r'])
+    })
+
     test('a restored session answers Yes; a fresh start is left to the user', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t22-'))
         temps.push(dir)
