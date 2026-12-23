@@ -917,6 +917,92 @@ test.describe('QA-02 race: the socket deleted and the app launched within a seco
         })
     }
 
+    for (const afterList of [false, true]) {
+        test(`reclaim clock: moving forward a minute after ${afterList ? 'a second client lists the shell' : 'the socket returns'} keeps the shell`, async () => {
+            const { client, paths } = await startDaemon()
+            const p = await client.spawn(shell('clock', 'exec sleep 120'))
+            pids.push(p.pid)
+            const daemon = client.daemon!.pid
+            client.disconnect()
+            const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+            const now = Date.now
+            process.kill(daemon, 'SIGSTOP')
+            fs.renameSync(paths.socket, paths.socket + '.old')
+            const pending = next['reclaim']()
+            process.kill(daemon, 'SIGCONT')
+            try {
+                const until = now() + 2_000
+                while (!fs.existsSync(paths.socket) && now() < until) await sleep(1)
+                expect(fs.existsSync(paths.socket)).toBe(true)
+                if (afterList) {
+                    const observer = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+                    try {
+                        expect(await observer.list()).toContainEqual(expect.objectContaining({ pid: p.pid }))
+                    } finally {
+                        observer.disconnect()
+                    }
+                }
+                Date.now = () => now() + 60_000
+                expect(await pending).toBe(true)
+                expect(await next.listForTakeover()).toContainEqual(expect.objectContaining({ pid: p.pid }))
+                expect(next.daemon?.pid).toBe(daemon)
+                expect(alive(p.pid)).toBe(true)
+            } finally {
+                Date.now = now
+                next.disconnect()
+            }
+        })
+    }
+
+    test('reclaim clock: moving back a minute cannot keep an unresponsive daemon past the retry budget', async () => {
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        client.disconnect()
+        const now = Date.now
+        process.kill(daemon, 'SIGSTOP')
+        fs.renameSync(paths.socket, paths.socket + '.old')
+        const pending = client['reclaim']()
+        Date.now = () => now() - 60_000
+        try {
+            await sleep(4_500)
+            if (alive(daemon)) process.kill(daemon, 'SIGCONT')
+            expect(await pending).toBe(false)
+            expect(alive(daemon)).toBe(false)
+        } finally {
+            Date.now = now
+        }
+    })
+
+    test('reclaim clock: a socket that returns during the last retry delay saves the daemon', async () => {
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        client.disconnect()
+        // Hide the socket for all 30 probes without relying on the scheduler to hit the last 100 ms.
+        let probes = 0
+        const next = new PtyDaemonClient({
+            ...paths,
+            get socket() { return ++probes <= 30 ? paths.socket + '.missing' : paths.socket }
+        }, { execPath: electronBinary, entry })
+        expect(await next['reclaim']()).toBe(true)
+        expect(alive(daemon)).toBe(true)
+    })
+
+    test('reclaim clock: a stale socket with no listener still gives no takeover and leaves the host alone', async () => {
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        client.disconnect()
+        const server = net.createServer()
+        const name = path.join(path.dirname(paths.socket), 'stale')
+        await new Promise<void>((resolve, reject) => server.once('error', reject).listen(name, resolve))
+        fs.linkSync(name, paths.socket + '.old')
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+        fs.renameSync(paths.socket + '.old', paths.socket)
+        const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        expect(await next.listForTakeover()).toBeNull()
+        expect(next.replacedHostAt).toBeNull()
+        expect(alive(daemon)).toBe(true)
+    })
+
     test('a daemon that does not listen again within 3 s is ended — its shell with it — before the new one starts; none is left outside the app', async () => {
         test.setTimeout(60_000)
         const { client, paths } = await startDaemon()
