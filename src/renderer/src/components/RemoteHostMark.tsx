@@ -38,8 +38,11 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; icon: string; dot
     failing: { box: 'border-red-400/40 bg-red-500/10 text-red-300', icon: 'text-red-300', dot: 'bg-red-400', words: 'cannot connect — ssh does not get through' }
 }
 
-/** Shrinks long before the flexible text beside it, down to about its first letter; its title says the whole name. */
-const YIELDING = 'min-w-[18px] shrink-[1000]'
+/**
+ * Shrinks before the flexible text beside it, down to about its first letter; its title says the whole name. The factor
+ * is this large so the text's share rounds to nothing: a 30th of a pixel less already draws it with «…» (Chromium).
+ */
+const YIELDING = 'min-w-[18px] shrink-[100000]'
 
 /**
  * The host a remote session runs on (decision 0018): the only thing that sets it apart in the

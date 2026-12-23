@@ -128,7 +128,12 @@ test('T893 copy a star, tell a bot in the @ list, open bot settings, read the da
     const remote = page.locator('[data-sidebar-remote-bot="h-mini/content"]')
     await expect(remote).toBeVisible({ timeout: 25_000 })
     const own = page.locator('[data-sidebar-bot="scout"]')
-    const nameCut = (): Promise<boolean> => remote.locator('[data-sidebar-bot-name]').evaluate((el) => el.scrollWidth > el.clientWidth)
+    const nameCut = (): Promise<boolean> => remote.locator('[data-sidebar-bot-name]').evaluate((el) => {
+        // scrollWidth is whole pixels: a name short of a fraction is drawn with «…» and would pass
+        const words = document.createRange()
+        words.selectNodeContents(el)
+        return words.getBoundingClientRect().width > el.getBoundingClientRect().width
+    })
     await remote.locator('[data-sidebar-bot-row]').hover()
     await shot(page, '652eb059')
     if (!BEFORE) {
