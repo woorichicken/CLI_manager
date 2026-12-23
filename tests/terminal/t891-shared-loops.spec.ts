@@ -110,13 +110,14 @@ test('T891 a loop the terminal daemon kept while the app was gone runs, though n
     let next: ElectronApplication | null = null
     const first = await launchAppWithWorkspaces([{ id: 'ws', path: work, name: 'Kept work', sessions: [] }], { settings: { controlApi: { enabled: true, port: 0 } }, env })
     temps.push(first.userDataDir)
+    const firstProcess = first.app.process()
     try {
         const call = await controlApi(env.CLIMANAGER_HOME)
         const made = await call('POST', '/v1/loops', { project: 'Kept work' })
         expect(made.status, JSON.stringify(made.json)).toBe(201)
         daemonPid = Number(fs.readFileSync(path.join(first.userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8').split('\n')[0])
-        const gone = new Promise((resolve) => first.app.process().once('exit', resolve))
-        first.app.process().kill('SIGKILL')
+        const gone = new Promise((resolve) => firstProcess.once('exit', resolve))
+        firstProcess.kill('SIGKILL')
         await gone
         fs.rmSync(path.join(env.CLIMANAGER_HOME, 'control-api.json'))
 
@@ -135,7 +136,7 @@ test('T891 a loop the terminal daemon kept while the app was gone runs, though n
         await expect.poll(() => spawnSync('pgrep', ['-f', `chat-mock.cjs --transcript ${home}`], { encoding: 'utf8' }).stdout.trim(), { timeout: 10_000 }).toBe('')
     } finally {
         await next?.close().catch(() => undefined)
-        if (first.app.process().exitCode === null && first.app.process().signalCode === null) first.app.process().kill('SIGKILL')
+        if (firstProcess.exitCode === null && firstProcess.signalCode === null) firstProcess.kill('SIGKILL')
         if (daemonPid) try { process.kill(daemonPid, 'SIGKILL') } catch { /* gone */ }
         for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true })
     }
