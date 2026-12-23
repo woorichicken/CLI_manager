@@ -282,7 +282,10 @@ test('T951 a memo typed right before ⌘W is there after Undo, and with the clos
     const typeAndClose = async (text: string): Promise<void> => {
         await show(page, B)
         const pad = page.locator(`[data-session-memo-panel="${B}"] textarea`)
-        if (!(await pad.isVisible())) await page.locator(`[data-session-memo-toggle="${B}"]`).click()
+        if (!(await page.locator(`[data-session-memo-panel="${B}"]`).isVisible())) await page.locator(`[data-session-memo-toggle="${B}"]`).click()
+        // written before: it shows as a read view until a click
+        const read = page.locator(`[data-session-memo-panel="${B}"]`).getByTestId('session-memo-read')
+        if (await read.isVisible()) await read.click()
         await pad.fill(text)
         await page.keyboard.press('Meta+w')
         await expect(bandRow(page, B)).toBeVisible()
