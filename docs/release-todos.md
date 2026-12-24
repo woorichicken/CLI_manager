@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim send` says why input waits after a restart** (branch `fix/restore-input-1224`)
+  - **Waits for**: the release that carries it. No API field marks it; compare the `version` of `GET /v1/health`.
+  - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` `send`, the `agent_starting` line says a remote agent is
+    starting. Since this change a session on this Mac answers it too, while its agent opens again: drop 「원격」.
+  - **Not before**: an older app sends the code only for a session on another Mac, so the line is right there.
+
 - **`clim open` gives the first prompt to the app** (branch `feat/native-first-prompt-1223`, decision 0033 — orch-lab has the skill side)
   - **Waits for**: `GET /v1/health` `features` holds `first-prompt-in-command:<agent>` for the command's agent. Ask per agent.
   - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` `open`, keep `prompt` in the body for that agent (today it is taken
