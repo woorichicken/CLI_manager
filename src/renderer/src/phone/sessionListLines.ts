@@ -174,7 +174,8 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
     const lines: ListLine[] = []
     // The rows come depth-first, so a row's ancestors are the open levels above it. Filtering, the Mac rebuilds its
     // forest from the sessions left; the phone has only main's rows, so a kept row sits as deep as its kept
-    // ancestors — a row whose lead was filtered out moves left under the nearest kept one, or to the edge.
+    // ancestors — a row whose lead was filtered out moves left under the nearest kept one, or to the edge. So does a row
+    // whose lead was ended here: it left the sessions at once, and main's rows still have it until the next read.
     const open: Array<{ depth: number; kept: boolean }> = []
     // filtering, another Mac's rows go and this Mac's sessions among them stay
     const rows = filter ? [...data.tree.rows, ...(data.otherMacs ?? []).flatMap((mac) => mac.tree)] : data.tree.rows
@@ -182,10 +183,11 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
         while (open.length > 0 && open[open.length - 1].depth >= depth) open.pop()
         const session = byId.get(id)
         const kept = !!session && !session.thread && passes(session, filter)
-        if (kept) lines.push({ kind: 'row', key: id, session: session!, depth: filter ? open.filter((level) => level.kept).length : depth })
-        const other = filter ? undefined : others.get(id)
-        if (!session && other) lines.push({ kind: 'other', key: id, ...other, depth, underOwnHeading: false })
-        open.push({ depth, kept })
+        const at = open.filter((level) => level.kept).length
+        if (kept) lines.push({ kind: 'row', key: id, session: session!, depth: at })
+        const other = filter || session ? undefined : others.get(id)
+        if (other) lines.push({ kind: 'other', key: id, ...other, depth: at, underOwnHeading: false })
+        open.push({ depth, kept: kept || !!other })
     }
     const unlinked = data.tree.unlinked.flatMap((id) => (byId.has(id) && !byId.get(id)!.thread && passes(byId.get(id)!, filter) ? [byId.get(id)!] : []))
     if (unlinked.length > 0 && lines.length > 0) lines.push({ kind: 'folder', key: 'tree-unlinked', title: 'Not in a tree', folderId: null })
