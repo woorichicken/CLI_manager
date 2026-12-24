@@ -349,9 +349,16 @@ function parseTable(lines: string[], start: number, within = 0): { block: Markdo
 }
 
 
+/** A line that opens a fence: its indent, its backticks, and what follows them. With a backtick in that, it is a line of text. */
+const fenceOpen = /^( {0,3})(`{3,})([^`]*)$/;
+/** A fence of `ticks` backticks ends at a line of as many, or more. */
+function closesFence(line: string, ticks: number): boolean {
+  return (/^\s{0,3}(`{3,})\s*$/.exec(line)?.[1]?.length ?? 0) >= ticks;
+}
+
 function startsBlock(lines: string[], index: number, html = false): boolean {
   const line = lines[index] ?? "";
-  return (html && startsHtml(line)) || /^\s*(?:\\\[|\$\$)/.test(line) || /^\s{0,3}```/.test(line) || /^#{1,6}\s+/.test(line) || /^\s*>/.test(line) || /^(?:\s*[-*_]){3,}\s*$/.test(line) || listLine.test(line)
+  return (html && startsHtml(line)) || /^\s*(?:\\\[|\$\$)/.test(line) || fenceOpen.test(line) || /^#{1,6}\s+/.test(line) || /^\s*>/.test(line) || /^(?:\s*[-*_]){3,}\s*$/.test(line) || listLine.test(line)
     || startsTable(lines, index);
 }
 
@@ -390,7 +397,7 @@ function parseList(lines: string[], start: number): { block: ListBlock; next: nu
         index = table.next;
         continue;
       }
-      if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !/^\s*```/.test(line)) {
+      if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !/^\s*`{3,}[^`]*$/.test(line)) {
         const item = block.items.at(-1)!;
         const last = item.blocks?.at(-1);
         if (last === undefined) {
@@ -479,17 +486,18 @@ export function parseMarkdown(source: string, depth = 0, html = false): Markdown
     if (line.trim() === "") { index += 1; continue; }
 
     // a fence may be indented (inside a list item, as agents write them): its lines lose that indent
-    const fence = /^( {0,3})```\s*([^\s`]*)/.exec(line);
+    const fence = fenceOpen.exec(line);
     if (fence !== null) {
       const indent = fence[1] ?? "";
+      const ticks = (fence[2] ?? "").length;
       const body: string[] = [];
       index += 1;
-      while (index < lines.length && !/^\s{0,3}```\s*$/.test(lineAt(lines, index))) {
+      while (index < lines.length && !closesFence(lineAt(lines, index), ticks)) {
         const bodyLine = lineAt(lines, index++);
         body.push(bodyLine.startsWith(indent) ? bodyLine.slice(indent.length) : bodyLine.trimStart());
       }
       if (index < lines.length) index += 1;
-      blocks.push({ type: "code", language: fence[2] ?? "", value: body.join("\n") });
+      blocks.push({ type: "code", language: /\S+/.exec(fence[3] ?? "")?.[0] ?? "", value: body.join("\n") });
       continue;
     }
 
@@ -518,7 +526,7 @@ export function parseMarkdown(source: string, depth = 0, html = false): Markdown
         // a blank line (display math holds none) or a fence ends the search, and so does a line
         // that is a whole formula of its own, or one opening a formula with the other delimiter: it
         // is drawn as one, rather than closing this one or being hidden by it
-        if (next >= lines.length || lineAt(lines, next).trim() === "" || /^\s{0,3}```/.test(lineAt(lines, next)) || wholeFormula(lineAt(lines, next))
+        if (next >= lines.length || lineAt(lines, next).trim() === "" || fenceOpen.test(lineAt(lines, next)) || wholeFormula(lineAt(lines, next))
           || (open === "$$" ? /^\s*\\\[/ : /^\s*\$\$/).test(lineAt(lines, next))) break;
         part = lineAt(lines, next);
       }
