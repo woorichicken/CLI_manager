@@ -4,7 +4,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1474 — while the mic listens, text the app puts back into the Chat's box (a waiting message taken back with Edit, a
  * refused one, the prompt Claude gives back after Stop) is still there after the next words, and after Esc. What was sent or
- * wiped meanwhile does not come back.
+ * wiped meanwhile does not come back. The quote of a reply stays a quote: once, and never among the words.
  */
 
 const ENTRY = `
@@ -26,7 +26,7 @@ let answer = async () => ({ status: 'sent' })
 const box = createRef()
 const common = {
     transport, agentName: 'Claude', codex: false, working: false, promptOptions: null, pendingPick: false, autoFocus: false, preferences: {},
-    onPick() {}, onConfirmPick() {}, onCancelPick() {}, onInterrupt: async () => null, onSend: () => answer()
+    onPick() {}, onConfirmPick() {}, onCancelPick() {}, onInterrupt: async () => null, onSend: (text) => { window.sent = text; return answer() }
 }
 const root = createRoot(document.getElementById('root')!)
 root.render(<i />)
@@ -39,7 +39,8 @@ Object.assign(window, {
     edit: (text: string, session: string) => box.current.editText(text, session),
     giveBack: (text: string, session: string) => replaceDraft(session, readDraft(session) + '\\n' + text),
     refuseSends: () => { answer = () => new Promise((resolve) => { refuse = () => resolve({ status: 'rejected', reason: 'not_submitted', message: 'It did not go in.' }) }) },
-    refuse: () => refuse()
+    refuse: () => refuse(),
+    replyTo: (quote: string) => box.current.replyTo({ at: null, quote })
 })
 `
 
@@ -50,6 +51,8 @@ interface Page {
     giveBack(text: string, session: string): void
     refuseSends(): void
     refuse(): void
+    replyTo(quote: string): void
+    sent?: string
 }
 const RETURNED = 'fix the login page first'
 
@@ -133,4 +136,85 @@ test('T1474 with nothing put in between, each phrase replaces the last at the cu
     await expect(box()).toHaveValue('Change this and the footer')
     await box().press('Escape')
     await expect(box()).toHaveValue('Change this')
+})
+
+const QUOTE = 'The login page is fixed.'
+const card = () => view.page.locator('#main [data-testid="chat-reply-card"]')
+const replyTo = (quote: string): Promise<void> => view.page.evaluate((words) => (window as unknown as Page).replyTo(words), quote)
+const stopListening = (heard: string): Promise<void> => view.page.evaluate((text) => {
+    const page = window as unknown as Page
+    page.tell({ type: 'final', text })
+    page.tell({ type: 'ended' })
+}, heard)
+
+test('T1474 a reply with nothing written yet: the words alone go in the box', async () => {
+    await replyTo(QUOTE)
+    await listen()
+    await hear('and')
+    await hear('and the')
+    await hear('and the footer')
+    await expect(box()).toHaveValue('and the footer')
+    await expect(card()).toHaveCount(1)
+})
+
+test('T1474 a reply with words written: the words heard go behind them, and Esc leaves both as they were', async () => {
+    await replyTo(QUOTE)
+    await box().fill('Change this')
+    await listen()
+    await hear('and')
+    await hear('and the footer')
+    await expect(box()).toHaveValue('Change this and the footer')
+    await box().press('Escape')
+    await expect(box()).toHaveValue('Change this')
+    await expect(card()).toHaveCount(1)
+})
+
+test('T1474 a reply spoken in two goes: the second goes on behind the first', async () => {
+    await replyTo(QUOTE)
+    await listen()
+    await hear('and the', 'and the footer')
+    await stopListening('and the footer')
+    await expect(box()).not.toHaveAttribute('data-dictating', 'true')
+    await listen()
+    await hear('then')
+    await hear('then the menu')
+    await expect(box()).toHaveValue('and the footer then the menu')
+    await expect(card()).toHaveCount(1)
+})
+
+test('T1474 a quote taken off or picked while the mic listens leaves the words', async () => {
+    await replyTo(QUOTE)
+    await listen()
+    await hear('and')
+    await view.page.locator('#main [data-testid="chat-reply-remove"]').click()
+    await expect(card()).toHaveCount(0)
+    await hear('and the')
+    await expect(box()).toHaveValue('and the')
+    await replyTo(QUOTE)
+    await hear('and the footer')
+    await expect(box()).toHaveValue('and the footer')
+    await expect(card()).toHaveCount(1)
+})
+
+test('T1474 a spoken reply is sent with its quote once', async () => {
+    await replyTo(QUOTE)
+    await listen()
+    await hear('and the')
+    await hear('and the footer')
+    await stopListening('and the footer')
+    await expect(box()).not.toHaveAttribute('data-dictating', 'true')
+    await box().press('Enter')
+    await expect(box()).toHaveValue('')
+    expect(await view.page.evaluate(() => (window as unknown as Page).sent)).toBe(`[Reply] To your answer:\n> ${QUOTE}\n\nand the footer`)
+})
+
+test('T1474 words written to look like a quote stay in the box', async () => {
+    const written = `[Reply] To your answer:\n> ${QUOTE}\n\nWhat is this?`
+    await box().fill(written)
+    await listen()
+    await hear('and')
+    await hear('and that')
+    await expect(box()).toHaveValue(`${written} and that`)
+    await box().press('Escape')
+    await expect(box()).toHaveValue(written)
 })

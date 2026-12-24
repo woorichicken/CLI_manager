@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { dictationAnchor, placeDictation } from '../../src/renderer/src/components/ChatView/dictationText'
+import { withReply } from '../../src/shared/replyTo'
 import { followBox, wordsAfter, type DictatedPlace } from '../../src/renderer/src/components/ChatView/useDictation'
 
 /** T1474 (unit) — where dictated words go once the box holds something the mic did not put there. */
@@ -50,6 +51,17 @@ test('T1474 punctuation added to what is settled moves nothing', () => {
 test('T1474 spaces changed in what is settled move nothing', () => {
     expect(wordsAfter('로그인 페이지를 고쳐 줘 그리고 푸터도', '로그인페이지를 고쳐줘')).toBe('그리고 푸터도')
     expect(wordsAfter('로그인페이지를 고쳐줘 그리고 푸터도', '로그인 페이지를 고쳐 줘')).toBe('그리고 푸터도')
+})
+
+test('T1474 the quote saved in front of the words is not one of them', () => {
+    const reply = { at: null, quote: 'It is fixed.' }
+    const place = run('see', 'also')
+    expect(followBox(place, withReply(reply, 'see also'))).toBe(place)
+    expect(next(followBox(place, withReply(reply, 'see also\nfix this')), 'also that')).toBe('see also that\nfix this')
+    const bare = run('', '')
+    expect(followBox(bare, withReply(reply, ''))).toBe(bare)
+    const written = run(withReply(reply, 'see'), 'also')
+    expect(followBox(written, written.box)).toBe(written)
 })
 
 test('T1474 a box nobody touched is as before', () => {

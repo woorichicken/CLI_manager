@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatDictation, DictationAgent, DictationEvent } from '../../../../shared/dictation'
 import { dictationAnchor, placeDictation, type DictationAnchor } from './dictationText'
 import { readDraft } from './draftStore'
+import { splitReply } from '../../../../shared/replyTo'
 
 /**
  * The Chat view's mic: speech to text into the message box (Orca-style dictation — it types, the
@@ -73,11 +74,14 @@ export interface DictatedPlace {
 }
 
 /**
- * Where the words go once the box holds `now`. Text that came in on lines of its own, above or below, stays there. After
+ * Where the words go once the session's draft is `saved`. A reply's quote is saved in front of the words and is not in the
+ * box; words that only look like one are, and stay. Text that came in on lines of its own, above or below, stays there. After
  * any other change (the same session's other box was sent, emptied or typed in) what is there is the person's: the run
  * goes on behind it, with what it hears from then on.
  */
-export function followBox(place: DictatedPlace, now: string): DictatedPlace {
+export function followBox(place: DictatedPlace, saved: string): DictatedPlace {
+    if (saved === place.box) return place
+    const now = splitReply(saved).words
     if (now === place.box) return place
     for (let at = place.box ? now.indexOf(place.box) : -1; at !== -1; at = now.indexOf(place.box, at + 1)) {
         const above = now.slice(0, at)
