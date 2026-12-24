@@ -78,6 +78,17 @@ export function controlCharacter(text: string): string | null {
     return null
 }
 
+/** The one character that turned `before` into `after`, wherever the caret stood or whatever it replaced; null for any other change. */
+export function typedCharacter(before: string, after: string): string | null {
+    const shorter = Math.min(before.length, after.length)
+    let start = 0
+    while (start < shorter && before[start] === after[start]) start++
+    let end = 0
+    while (end < shorter - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++
+    const typed = after.slice(start, after.length - end)
+    return typed.length === 1 ? typed : null
+}
+
 // ---- hold to repeat (ovis keyRepeat.ts; checked there by scripts/key-bar-hold-repeat-regression.ts) ----
 
 export const KEY_REPEAT_DELAY_MS = 400

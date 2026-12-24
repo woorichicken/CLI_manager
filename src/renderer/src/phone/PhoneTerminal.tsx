@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDownToLine, ChevronsDown, ChevronsUp, Eye, Keyboard, Maximize2, Minus, Plus, Send, WrapText } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import type { PhoneRole } from '../../../shared/phone'
-import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, type KeyBarItem } from './keyBar'
+import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, typedCharacter, type KeyBarItem } from './keyBar'
 import { PhoneSecretInput } from './PhoneSecretInput'
 import { PhoneTerminalFold } from './PhoneTerminalFold'
 import { PhoneTerminalHistory } from './PhoneTerminalHistory'
@@ -194,13 +194,12 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
 
     const onLineChange = (next: string): void => {
         // Ctrl held + one typed character = that control key (Ctrl+R, Ctrl+D …), sent at once
-        if (ctrl && next.length === line.length + 1 && next.startsWith(line)) {
-            const control = controlCharacter(next.slice(-1))
-            if (control) {
-                term.send(control)
-                setCtrl(false)
-                return
-            }
+        const typed = ctrl ? typedCharacter(line, next) : null
+        const control = typed && controlCharacter(typed)
+        if (control) {
+            term.send(control)
+            setCtrl(false)
+            return
         }
         setLine(next)
     }
