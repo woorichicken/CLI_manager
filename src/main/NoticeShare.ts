@@ -1,7 +1,7 @@
 import type { Notice, NoticeSessionView } from '../shared/types'
 import type { HostSessionsHost } from './HostSessions'
 import { remoteAnswerError } from './RemoteControlApi'
-import { noticeActive, noticeMacWanted, REACHED_MAX, reachedSessions, type NoticeFromMac, type NoticeMac, type NoticeOrigin, type NoticeStore } from './NoticeStore'
+import { noticeActive, noticeGoesTo, REACHED_MAX, reachedSessions, type NoticeFromMac, type NoticeMac, type NoticeOrigin, type NoticeStore } from './NoticeStore'
 
 export const NOTICE_SHARE_TICK_MS = 10_000
 /** An app that has no route for notices is asked again after this: it may have been updated. */
@@ -159,7 +159,7 @@ export class NoticeShare {
 
     private belongs(notice: Notice, mac: NoticeShareMac): boolean {
         if (mac.outside) return !notice.origin && notice.releasedAt !== undefined && !!notice.delivered?.[mac.id!]
-        return !notice.origin && noticeMacWanted(notice, mac) && (noticeActive(notice, new Date(this.now())) || !!notice.delivered?.[mac.id!])
+        return !notice.origin && noticeGoesTo(notice, mac.id!) && (noticeActive(notice, new Date(this.now())) || !!notice.delivered?.[mac.id!])
     }
 
     private origin(): NoticeOrigin {
@@ -169,6 +169,7 @@ export class NoticeShare {
 
     private async bring(mac: NoticeShareMac, macId: string, rows: boolean): Promise<void> {
         const { store } = this.deps
+        if (!(await this.readLeaving(mac, macId))) return
         const meant = store.list().filter((notice) => this.belongs(notice, mac))
         const ids = new Set(meant.map((notice) => notice.id))
         const told = this.told.get(macId)
@@ -196,6 +197,25 @@ export class NoticeShare {
             if (!body) continue
             store.noteDelivered(id, macId, { name: mac.name, version, rows: readRows(body) })
         }
+    }
+
+    /**
+     * Notices no longer for that Mac: how its sessions stand is asked once more before it is told to drop them, or one
+     * the line went into since the last answer would be known to nobody here. False when it did not answer.
+     */
+    private async readLeaving(mac: NoticeShareMac, macId: string): Promise<boolean> {
+        if (mac.outside) return true
+        const told = this.told.get(macId)
+        const mine = this.deps.store.list().filter((notice) => !notice.origin && notice.delivered?.[macId])
+        const leaving = mine.filter((notice) => !this.belongs(notice, mac) && (!told || told.has(notice.id)))
+        if (!leaving.length) return true
+        const there = await this.keep(mac, macId, [...mine.filter((notice) => this.belongs(notice, mac)), ...leaving].map(({ id }) => id))
+        if (!there) return false
+        for (const { id } of leaving) {
+            const copy = there.get(id)
+            if (copy) this.deps.store.noteDelivered(id, macId, { name: mac.name, ...copy })
+        }
+        return true
     }
 
     /** What that Mac says of one notice; it has none (lost, or dropped when this was not for it): sent again while it is in effect. */

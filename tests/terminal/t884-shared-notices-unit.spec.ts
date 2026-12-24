@@ -38,6 +38,8 @@ class Net {
     /** Awaited before a call arrives, to change something while it is under way. */
     onCall: ((to: string, path: string) => void | Promise<void>) | null = null
     readonly apiOff = new Set<string>()
+    /** Sessions at work: nothing is typed into them yet. */
+    readonly working = new Set<string>()
     loseAnswers = false
     now = new Date(2026, 11, 23, 10, 0).getTime()
 
@@ -59,6 +61,7 @@ class Net {
         mac.delivery = new NoticeDelivery({
             store, sessions: () => mac.sessions, macs: () => mac.share.macs(), now: () => new Date(this.now),
             attempt: async (id, text): Promise<NoticeAttempt> => {
+                if (this.working.has(id)) return { status: 'waiting', reason: 'working' }
                 this.typed.set(id, [...(this.typed.get(id) ?? []), text])
                 return { status: 'sent' }
             }
@@ -459,6 +462,90 @@ test.describe('T884 a notice on every Mac', () => {
         const chosen = post(june, { all: true }, { macs: ['book'] })
         june.service.updateNotice(chosen, { to: { roles: ['lead'] } })
         expect(june.store.get(chosen)!.macs).toEqual(['id-book'])
+    })
+
+    test('narrowed to this Mac: a session there that has it stays listed, and the end is told to it once', async () => {
+        const id = post(june)
+        await net.round(3)
+        june.service.updateNotice(id, { to: { sessions: ['j1'] } })
+        await net.round(2)
+        expect(june.store.get(id)!.macs).toBe('this')
+        expect(book.store.get(id)).toBeNull()
+        expect(viewOf(june, id).sessions.map((row) => [row.sessionId, row.state]).sort()).toEqual([['b1', 'sent'], ['b2', 'sent'], ['j1', 'sent'], ['m1', 'sent']])
+        // opened there meanwhile: the notice is not for it any more
+        book.sessions.push({ id: 'b3', name: 'b3', workspaceName: 'x', agent: true })
+        june.service.releaseNotice(id, { sessions: ['b1'], text: 'Back to normal' })
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 2, b2: 1, j1: 1, m1: 1 })
+        expect(net.typed.get('b1')![1]).toContain('[Notice released] Back to normal')
+        await june.share.tick(true)
+        expect(viewOf(june, id).sessions.find((row) => row.sessionId === 'b1')!.release).toMatchObject({ state: 'sent' })
+        expect(mini.store.get(id)).toBeNull()
+        june = net.restart('june')
+        book = net.restart('book')
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 2, b2: 1, j1: 1, m1: 1 })
+    })
+
+    test('narrowed before a session of another Mac that got it is known here: it is listed, and its end is told to it once', async () => {
+        const id = post(june)
+        await net.round(3)
+        book.sessions.push({ id: 'b3', name: 'b3', workspaceName: 'book work', agent: true })
+        net.show('b3', 'book', 'june')
+        await net.round()
+        expect(net.counts().b3).toBe(1)
+        june.service.updateNotice(id, { to: { sessions: ['j1'] } })
+        await net.round(2)
+        expect(viewOf(june, id).sessions.find((row) => row.sessionId === 'b3')).toMatchObject({ state: 'sent' })
+        expect(book.store.get(id)).toBeNull()
+        june.service.releaseNotice(id, { sessions: ['b3'] })
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, b3: 2, j1: 1, m1: 1 })
+    })
+
+    test('narrowed while that Mac is off, and this one restarted: read when it answers, then dropped there', async () => {
+        const id = post(june)
+        await net.round(3)
+        book.off = true
+        june.service.updateNotice(id, { to: { sessions: ['j1'] } })
+        await net.round(2)
+        june = net.restart('june')
+        await net.round(2)
+        book.off = false
+        await net.round(2)
+        expect(book.store.get(id)).toBeNull()
+        expect(viewOf(june, id).sessions.map((row) => row.sessionId).sort()).toEqual(['b1', 'b2', 'j1', 'm1'])
+        net.calls.length = 0
+        await net.round(3)
+        expect(net.calls, 'nothing more to say').toEqual([])
+    })
+
+    test('narrowed and released to a session at work there, its row here closed meanwhile: it is told once it rests', async () => {
+        const id = post(june)
+        await net.round(3)
+        june.service.updateNotice(id, { to: { sessions: ['j1'] } })
+        await net.round(2)
+        net.working.add('b1')
+        june.service.releaseNotice(id, { sessions: ['b1'] })
+        await net.round(2)
+        june.sessions = june.sessions.filter((session) => session.id !== 'b1')
+        june.store.forget('b1')
+        await net.round(3)
+        expect(net.counts().b1).toBe(1)
+        net.working.delete('b1')
+        await net.round(3)
+        expect(net.counts()).toEqual({ b1: 2, b2: 1, j1: 1, m1: 1 })
+    })
+
+    test('narrowed and released with nobody to tell: nothing goes to the other Macs', async () => {
+        const id = post(june)
+        await net.round(3)
+        june.service.updateNotice(id, { macs: 'this' })
+        await net.round(2)
+        june.service.releaseNotice(id, {})
+        await net.round(2)
+        expect(book.store.get(id)).toBeNull()
+        expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
     })
 
     test('an older app on the same file reads no copy, and sees which sessions were reached', async () => {

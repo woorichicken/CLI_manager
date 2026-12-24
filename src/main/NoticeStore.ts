@@ -129,6 +129,16 @@ export function noticeMacWanted(notice: Pick<Notice, 'macs'>, mac: Pick<NoticeMa
     return notice.macs === 'all' || (Array.isArray(notice.macs) && mac.id !== null && notice.macs.includes(mac.id))
 }
 
+/**
+ * …and its end to a Mac it is no longer for, when that Mac has a session the end is told to: nobody else types there.
+ * Once that Mac has the end it keeps it: the line may still wait there when the session's row here is closed.
+ */
+export function noticeGoesTo(notice: Pick<Notice, 'macs' | 'updatedAt' | 'releasedAt' | 'releaseTo' | 'delivered'>, macId: string): boolean {
+    if (noticeMacWanted(notice, { id: macId })) return true
+    const there = notice.releasedAt === undefined ? undefined : notice.delivered?.[macId]
+    return !!there && (there.version === notice.updatedAt || there.rows.some((row) => notice.releaseTo?.includes(row.sessionId)))
+}
+
 const runsOnMac = (session: NoticeSessionInfo, macs: readonly NoticeMac[]): NoticeMac | undefined => macs.find((mac) => mac.targets.includes(session.runsOn!))
 
 /**
@@ -301,7 +311,7 @@ export function viewNotice(
     for (const session of sessions) {
         const record = notice.sessions[session.id]
         // its own Mac says how it stands, below
-        if (session.runsOn && Object.values(notice.delivered ?? {}).some((mac) => mac.rows.some((entry) => entry.sessionId === session.id))) continue
+        if (session.runsOn && Object.entries(notice.delivered ?? {}).some(([id, mac]) => noticeGoesTo(notice, id) && mac.rows.some((entry) => entry.sessionId === session.id))) continue
         if (!wasReached(notice, session.id) && !typedFromHere(notice, session, macs)) continue
         if (!record && (status !== 'active' || !targetMatches(notice.target, session))) continue
         const row: NoticeSessionView = { sessionId: session.id, name: session.name, workspaceName: session.workspaceName, state: 'pending' }
@@ -331,7 +341,7 @@ export function viewNotice(
         rows.push(row)
     }
     for (const [id, mac] of Object.entries(notice.delivered ?? {})) {
-        if (!noticeMacWanted(notice, { id })) continue
+        if (!noticeGoesTo(notice, id)) continue
         for (const row of mac.rows) if (!rows.some((kept) => kept.sessionId === row.sessionId)) rows.push({ ...row, mac: mac.name })
     }
     if (!notice.origin && status === 'active') {
