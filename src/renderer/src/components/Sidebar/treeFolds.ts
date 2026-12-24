@@ -16,7 +16,10 @@ function readCollapsed(): Set<string> {
 
 export interface TreeFolds {
     collapsed: Set<string>
-    /** `present` says which saved ids still name a session: the rest are dropped, so the list does not grow forever. */
+    /**
+     * `present` says which saved ids still name a session: the rest are dropped, so the list does not grow forever.
+     * Every view saves the same list: one that does not know all the sessions of all the Macs drops none.
+     */
     toggle: (sessionId: string, present: (id: string) => boolean) => void
 }
 

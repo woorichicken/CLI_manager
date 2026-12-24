@@ -3,6 +3,7 @@ import { Reorder } from 'framer-motion'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import type { TreeGuide } from '../../utils/relatedSessions'
 import type { MergedForest, MergedRow } from '../../utils/otherMacs'
+import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
 import { SessionItem, type TreeBranch } from './SessionItem'
 import { MacGroup, OtherMacRow } from './SidebarHostCatalog'
 import { foldRows, useTreeFolds } from './treeFolds'
@@ -36,9 +37,11 @@ type ShownRow = MergedRow<SessionEntry> & { branch: TreeBranch | null | undefine
 export function SidebarSessionTree({ forest, listProps, knownIds }: SidebarSessionTreeProps) {
     const { activeSessionId, sessionStatuses, hooksSettings } = listProps
     const folds = useTreeFolds()
+    const otherMacs = useHostCatalogHosts()
     const drawn = new Set([...forest.rows, ...forest.macs.flatMap(group => group.rows)].map(row => row.id))
-    // Not the rows a filter hides: they keep their folds.
-    const toggle = (sessionId: string): void => folds.toggle(sessionId, id => knownIds?.has(id) === true || drawn.has(id))
+    // Not the rows a filter hides, this Mac's or another's: they keep their folds.
+    const toggle = (sessionId: string): void => folds.toggle(sessionId, id =>
+        knownIds?.has(id) === true || drawn.has(id) || otherMacs.some(host => host.rows.some(row => row.id === id)))
     const folded = (rows: MergedRow<SessionEntry>[]): ShownRow[] => foldRows(rows, folds.collapsed, activeSessionId, toggle)
 
     // SessionItem is a Reorder.Item and needs a group; the order is computed, so a drop is ignored.
