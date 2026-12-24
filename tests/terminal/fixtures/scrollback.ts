@@ -13,6 +13,7 @@ export function scrollback(dir = path.join(mkdtempSync(path.join(tmpdir(), 'scro
     const reads: string[] = []
     let unreadable: Error | null = null
     const mirror = {
+        has: (id: string) => screens.has(id),
         snapshot: async (id: string) => {
             reads.push(id)
             const data = screens.get(id)
@@ -34,7 +35,7 @@ export function scrollback(dir = path.join(mkdtempSync(path.join(tmpdir(), 'scro
         print: (id: string, text: string) => { kept.add(id); screens.set(id, (screens.get(id) ?? '') + text); events.emit('output', id) },
         /** The settings file cannot be read (`null`: it can again). */
         settingsFail: (error: Error | null) => { unreadable = error },
-        close: (id: string) => { kept.delete(id); store.forget(id) },
+        close: (id: string) => { kept.delete(id); screens.delete(id); store.forget(id) },
         file: (id: string) => { const file = path.join(dir, `${id}.ans`); return existsSync(file) ? readFileSync(file, 'utf8') : null }
     }
 }
