@@ -2,26 +2,45 @@ import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'node:events'
 import fs from 'fs'
 import http from 'http'
+import Module from 'module'
 import os from 'os'
 import path from 'path'
 import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { InboxStore } from '../../src/main/InboxStore'
+import { SharedInbox } from '../../src/main/SharedInbox'
 import { maskSecretLines } from '../../src/main/maskSecrets'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { phoneInbox, phoneOwnerMac, sentAnswers, type PhoneBell } from '../../src/main/phone/phoneInboxRows'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import type { HostReachView } from '../../src/shared/hostCatalog'
+import type { PhoneSessionsResponse } from '../../src/shared/phone'
 import type { PhoneInboxResponse } from '../../src/shared/phoneInbox'
 import type { OwnerMac } from '../../src/shared/sharedCrons'
 import type { InboxRow } from '../../src/shared/sharedInbox'
+import type { SharedInbox as SharedItem } from '../../src/shared/sharedWork'
 import type { Checklist } from '../../src/shared/types'
 
 /**
  * T1030 — the Mac's inbox on the phone (decision 0009 amendment 2026-12-24), over a real PhoneServer, inbox store and
- * answer path: who may read and mark it, what of it leaves the Mac, where another Mac's row leads, the bell's count, and
+ * answer path: who may read and mark it, what of it leaves the Mac, where another Mac's row leads, what the bell's count costs, and
  * an answer that never reached its bot sent again once. Fails on the code before: the routes answer 404.
  */
+
+/** phoneSetup registers its IPC with Electron as it is built. */
+function loadPhoneSetup(): typeof import('../../src/main/phone/phoneSetup') {
+    const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
+    const real = loader._load
+    loader._load = function (request, ...rest) {
+        return request === 'electron' ? { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] }, powerMonitor: { getSystemIdleTime: () => 0 } } : real.call(this, request, ...rest)
+    }
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require('../../src/main/phone/phoneSetup')
+    } finally {
+        loader._load = real
+    }
+}
 
 const KEY = `sk-${'a1B2'.repeat(6)}`
 const ROUTE = '/api/phone/inbox'
@@ -35,19 +54,15 @@ const memory = (data: Record<string, unknown> = {}) => ({ data, get: (key: strin
 function setup() {
     const store = memory({ workspaces: [{ id: 'w', name: 'W', path: '/tmp/w', sessions: [{ id: 's1', name: 'Shop' }, { id: 'bot-1', name: 'scout', bot: 'scout' }] }] })
     const own = new InboxStore(store)
-    const theirs: InboxRow[] = []
+    const theirs: SharedItem[] = []
+    const shared = new SharedInbox({ store, copies: () => theirs.map((item) => ({ owner: 'm', item })), macs: () => [MINI], ask: async () => ({ ok: true, body: {} }) as never })
+    const rows = (): InboxRow[] => [...own.list(), ...shared.rows()].sort((a, b) => b.at - a.at)
     const bell: PhoneBell = {
-        rows: () => [...own.list(), ...theirs].sort((a, b) => b.at - a.at),
-        markRead: (id) => {
-            const row = theirs.find((entry) => entry.id === id && !entry.readAt)
-            if (row) row.readAt = 9
-            return !!row || !!own.markRead(id)
-        },
-        markAllRead: () => {
-            own.markAllRead()
-            for (const row of theirs) row.readAt ??= 9
-        },
-        clearRead: () => own.clearRead()
+        rows, unread: () => rows().filter((row) => !row.readAt).length,
+        markSeen: (requests) => {
+            shared.markSeen(requests)
+            own.markSeen(requests)
+        }
     }
     const quiet = new Proxy({}, { get: () => () => false })
     const wakes: string[] = []
@@ -79,7 +94,7 @@ function setup() {
             return { status: 'answered', bot: 'scout', n: 1, sessionId: 'bot-1' }
         }
     })
-    return { store, own, theirs, inbox, api, lane, wakes, checklists, settled: () => done }
+    return { store, own, theirs, bell, inbox, api, lane, wakes, checklists, settled: () => done }
 }
 
 test.describe('T1030 phone inbox', () => {
@@ -107,7 +122,7 @@ test.describe('T1030 phone inbox', () => {
         server = new PhoneServer({
             devices, push: { forgetOwner: () => undefined, publicKey: () => 'key', keysProblem: () => null, count: () => 0, onStatus: () => undefined },
             tailscale: { read: async () => ({ found: false, owner: null, dnsName: null }), peek: () => null }, staticDir: data, onStateChange: () => undefined,
-            statusPoller: { start: () => undefined, stop: () => undefined }, listSessions: () => ({ sessions: [], sessionFolders: [], needs: it.inbox.needs() }), sessionExists: () => false,
+            statusPoller: { start: () => undefined, stop: () => undefined }, listSessions: () => ({ sessions: [], sessionFolders: [] }), sessionExists: () => false,
             conversation: {}, saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }), maskLine: (text: string) => maskSecretLines([text], {}).lines[0],
             recordPhoneInput: (id: string, detail: string) => recorded.push(`${id} ${detail}`), terminals: {}, subscribeConversation: () => () => undefined, inbox: it.inbox,
             botQuestions: (name: string) => (name === 'scout' ? [] : null), botSentAnswers: (name: string) => sentAnswers(it.checklists(), () => ['scout']).filter((row) => row.bot === name)
@@ -150,33 +165,64 @@ test.describe('T1030 phone inbox', () => {
         expect(requests[0]).toMatchObject({ mac: null, sessionId: 's1', sessionName: 'Shop [REDACTED]', kind: 'login', at: 5 })
     })
 
-    test('read: drive only, one, all, or the read ones dropped; the bell counts what is left', async () => {
+    test('read: drive only, and only as the phone showed it — what came or was asked again since stays', async () => {
         const drive = pairAs('drive')
         const watch = pairAs('watch')
-        const id = ask('one')
-        ask('two')
-        it.theirs.push({ id: 'far', sessionId: 'sm', sessionName: 'Mini lead', kind: 'review', text: 'three', at: 1, createdAt: 1, client: '', owner: MINI })
-        const needs = async (): Promise<number> => ((await (await fetch(`${base}/api/phone/sessions`, { headers: { cookie: drive.cookie } })).json()) as { needs: number }).needs
-        expect(await needs()).toBe(3)
-        for (const [cookie, status] of [[undefined, 401], [watch.cookie, 403]] as const) expect((await post('read', { all: true }, cookie)).status).toBe(status)
-        expect((await post('read', { all: true }, drive.cookie, 'https://evil.example')).status).toBe(403)
-        for (const bad of [{}, { id: 7 }, { all: false }, { id, all: true }, []]) expect((await post('read', bad, drive.cookie)).status, JSON.stringify(bad)).toBe(400)
-        expect((await post('read', { id: 'nope' }, drive.cookie)).status).toBe(404)
-        expect(await needs()).toBe(3)
+        const far = (id: string, at: number): SharedItem => ({ kind: 'inbox', id, rev: '0'.repeat(16), sessionId: 'sm', sessionName: 'Mini lead', wants: 'review', text: id, url: null, at, readAt: null })
+        ask('one', undefined, 10)
+        const again = ask('asked again', undefined, 11)
+        it.theirs.push(far('far', 12), far('far again', 13))
+        const seen = (await read(drive.cookie)).requests.map(({ id, at }) => ({ id, seenAt: at }))
+        expect(seen).toHaveLength(4)
+        // while the phone still shows those four
+        ask('asked again', undefined, 20)
+        ask('new', undefined, 21)
+        it.theirs[1] = far('far again', 22)
+        it.theirs.push(far('far new', 23))
 
-        for (const which of [id, 'far', 'far']) expect((await post('read', { id: which }, drive.cookie)).status, 'a second tap says the same').toBe(200)
-        expect(await needs()).toBe(1)
-        const left = (await (await post('read', { clear: true }, drive.cookie)).json()) as PhoneInboxResponse
-        expect(left.requests.map((row) => [row.text, !!row.readAt])).toEqual([['two', false], ['three', true]])
-        await post('read', { all: true }, drive.cookie)
-        expect(await needs()).toBe(0)
+        for (const [cookie, status] of [[undefined, 401], [watch.cookie, 403]] as const) expect((await post('read', { requests: seen }, cookie)).status).toBe(status)
+        expect((await post('read', { requests: seen }, drive.cookie, 'https://evil.example')).status).toBe(403)
+        for (const bad of [{}, { all: true }, { requests: [] }, { requests: 'x' }, { requests: [{ id: again }] }, { requests: [{ id: 7, seenAt: 1 }] }, { requests: [null] }])
+            expect((await post('read', bad, drive.cookie)).status, JSON.stringify(bad)).toBe(400)
+        expect(it.bell.unread()).toBe(6)
+
+        for (let taps = 0; taps < 2; taps++) expect((await post('read', { requests: seen }, drive.cookie)).status).toBe(200)
+        const unread = async (): Promise<string[]> => (await read(drive.cookie)).requests.filter((row) => !row.readAt).map((row) => row.text)
+        expect(await unread()).toEqual(['far new', 'far again', 'new', 'asked again'])
+
+        // Clear read: the two shown under Read, not one read elsewhere since
+        const done = (await read(drive.cookie)).requests.filter((row) => row.readAt).map(({ id, at }) => ({ id, seenAt: at, clear: true }))
+        expect(done.map((row) => row.id)).toContain('far')
+        it.own.markRead(it.own.list().find((row) => row.text === 'new')!.id)
+        expect((await post('read', { requests: done }, drive.cookie)).status).toBe(200)
+        expect((await read(drive.cookie)).requests.map((row) => [row.text, !!row.readAt])).toEqual([['far new', false], ['far again', false], ['new', true], ['asked again', false]])
+    })
+
+    test('a link to the Mac itself is none for a phone, and a view-only phone gets none that may sign it in', async () => {
+        const drive = pairAs('drive')
+        const watch = pairAs('watch')
+        const mac = ['http://localhost:3000/review', 'http://127.0.0.1:8080/', 'http://[::1]:5173/', 'http://0.0.0.0:3000/', 'https://junes-mac-mini.local/x', 'http://app.localhost/']
+        const signIn = ['https://app.example.com/cb?code=abc123&state=x', 'https://app.example.com/auth/magic/Zx81', 'https://b.s3.amazonaws.com/a.pdf?X-Amz-Signature=0f9e', 'https://app.example.com/invite/42', 'https://app.example.com/reset?u=1']
+        const plain = ['https://github.com/a/b/pull/12', 'https://www.coupang.com/np/login']
+        for (const url of [...mac, ...signIn, ...plain]) ask(url.slice(0, 40), url)
+        const written = 'Open app.example.com/cb?code=abc123 or https://app.example.com/invite/42, see https://github.com/a/b and climanager://session/1a2b3c4d'
+        ask(written)
+        const words = async (cookie: string): Promise<string | undefined> => (await read(cookie)).requests.find((row) => row.text.startsWith('Open '))?.text
+        expect(await words(drive.cookie)).toBe(written)
+        expect(await words(watch.cookie)).toBe('Open (link) or (link) see https://github.com/a/b and climanager://session/1a2b3c4d')
+        const links = async (cookie: string): Promise<{ given: string[]; hidden: number }> => {
+            const { requests } = await read(cookie)
+            return { given: requests.flatMap((row) => row.url ?? []).sort(), hidden: requests.filter((row) => row.linkHidden).length }
+        }
+        expect(await links(drive.cookie)).toEqual({ given: [...signIn, ...plain].sort(), hidden: mac.length })
+        expect(await links(watch.cookie)).toEqual({ given: [...plain].sort(), hidden: mac.length + signIn.length })
     })
 
     test('a device disconnected while its request is on the way marks nothing', async () => {
         const { cookie, id } = pairAs('drive')
         ask('one')
         const status = await new Promise<number | undefined>((resolve, reject) => {
-            const body = JSON.stringify({ all: true })
+            const body = JSON.stringify({ requests: it.own.list().map(({ id, at }) => ({ id, seenAt: at })) })
             const req = http.request(`${base}${ROUTE}/read`, { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json', 'content-length': body.length } }, (res) => {
                 res.resume()
                 resolve(res.statusCode)
@@ -221,7 +267,6 @@ test.describe('T1030 phone inbox', () => {
         const answerId = it.checklists()[0].items[0].answer!.id!
         expect(seen.undelivered).toEqual([{ answerId, checklistId: 'c1', checklistTitle: 'Trip', itemId: 'i1', n: 1, bot: 'scout', text: 'Colour', answer: 'use [REDACTED]', note: 'input_busy: its box has text' }])
         expect(seen.pending?.map((row) => [row.itemId, row.state])).toEqual([['i4', 'unconfirmed']])
-        expect(it.inbox.needs(), 'only what can be acted on').toBe(1)
         const sheet = (await (await fetch(`${base}/api/phone/bots/scout/questions`, { headers: { cookie: watch.cookie } })).json()) as { sent: Array<{ itemId: string; state: string; answer: string }> }
         expect(sheet.sent.map((row) => [row.itemId, row.state, row.answer])).toEqual([['i1', 'undelivered', 'use [REDACTED]'], ['i4', 'unconfirmed', 'x']])
 
@@ -243,4 +288,35 @@ test.describe('T1030 phone inbox', () => {
         expect((await read(drive.cookie)).undelivered).toEqual([])
         expect(recorded).toEqual(["bot-1 sent the answer to scout's question again (item #1)"])
     })
+})
+
+test('T1030 the count on the bell costs the list no read of the store', () => {
+    const { setupPhone } = loadPhoneSetup()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't1030-setup-'))
+    try {
+        const undelivered = { id: 'n', text: 'x', at: 1, client: 'app', wake: { status: 'failed', resend: true, at: 1 } }
+        const data: Record<string, unknown> = {
+            settings: {}, workspaces: [{ id: 'w', name: 'W', path: '/tmp/w', sessions: [{ id: 's1', name: 'Shop' }] }],
+            checklists: [{ id: 'c1', title: 'Trip', client: 'x', createdAt: 1, updatedAt: 1, items: ['scout', 'hushed'].map((name) => ({ id: name, text: name, createdAt: 1, assignee: { kind: 'bot', name }, status: 'working', answer: undelivered })) }]
+        }
+        const poll = (bell: ((get: (key: string) => unknown) => PhoneBell) | undefined): { reads: string[]; needs: number | undefined } => {
+            const reads: string[] = []
+            const store = { get: (key: string) => (reads.push(key), structuredClone(data[key])), set: () => undefined }
+            const phone = setupPhone({
+                store, inbox: bell?.(store.get), userDataDir: dir, staticDir: dir, mask: {}, broadcast: () => undefined, recentSessions: () => [], sidebarSessionOrder: () => null, toldByApprovalAlerts: () => false, hookStatus: () => null,
+                terminals: { hasTerminal: () => true }, mirror: { hasExited: () => false }, eventLog: {}, conversation: { onQueueChange: () => undefined },
+                bots: { homes: () => [{ name: 'scout', home: '/tmp/scout', homeWorkspacePaths: [] }], checklists: () => store.get('checklists') ?? [] }
+            } as never)
+            reads.length = 0
+            const { needs } = (phone.server as unknown as { deps: { listSessions(): PhoneSessionsResponse } }).deps.listSessions()
+            return { reads, needs }
+        }
+        const without = poll(undefined)
+        const bell = poll((get) => ({ rows: () => (get('inbox'), get('remoteHosts'), []), unread: () => 3, markSeen: () => undefined }))
+        expect(without.reads.length, 'the harness counts them').toBeGreaterThan(3)
+        expect(bell.reads).toEqual(without.reads)
+        expect([without.needs, bell.needs]).toEqual([undefined, 4])
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
 })

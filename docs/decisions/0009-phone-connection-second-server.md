@@ -213,17 +213,24 @@ has to be seen there, and an answer given there must not be lost without a word.
 - **Seeing.** `GET /api/phone/inbox` is the Mac's bell — this Mac's requests and the other Macs' copies
   ([0034](0034-shared-work-has-one-owner-mac.md) slice 6) — and the answers to bots' questions that never reached the bot
   (`canSendAnswerAgain`; only the bots the phone shows). Watch and drive read it, from the phone page only (another site 403). Every
-  text is masked. A link goes along only when it is a web address the mask leaves alone; else the row says that there is one. The
-  list's poll carries `needs`, the count on the bell in the list's head; the same button holds the alerts switch now.
-- **Marking.** `POST /api/phone/inbox/read` `{ id }`, `{ all: true }` or `{ clear: true }`, `drive` only, asked again after the
-  body. A request of another Mac is told to that Mac by `SharedInbox`. Opening a session reads nothing, as on the Mac (b165acc4).
+  text is masked. A link goes along only when it is a web address the mask leaves alone and is not the Mac itself (`localhost`,
+  `127.*`, `[::1]`, `0.0.0.0`, `*.local`); a view-only device gets none that may sign it in (`visitUrl`: codes,
+  invites, resets), nor one written in the words. Else the row says that there is one. The list's
+  poll carries `needs`, the count on the bell in the list's head: the number the Mac's bell last counted and the checklists that
+  poll has read, no read of its own. The same button holds the alerts switch now.
+- **Marking.** `POST /api/phone/inbox/read` `{ requests: [{ id, seenAt, clear? }] }`, `drive` only, asked again after the
+  body. The phone names what it showed: «Mark all read» and «Clear read» leave a request that came, or was asked again, since.
+  A request of another Mac is told to that Mac by `SharedInbox`. Opening a session reads nothing, as on the Mac (b165acc4).
 - **Opening.** A row opens its session's Chat. One of another Mac that is no session here opens on that Mac's own phone page, by the
-  rule of its list rows: only an address the person's Mac order has switched on, else a line says why not.
+  rule of its list rows: only an address the person's Mac order has switched on, else a line says why not. So does one of this Mac's
+  that its lists leave out (Show Worktrees or Show Playground off).
 - **Sending again.** `POST /api/phone/inbox/send-again` `{ checklistId, itemId, answerId? }`, `drive` only. The phone names the
   answer, the Mac has its words, and it goes the way of the checklist panel's Send again: an answer on its way, one that arrived, or
   one that may have arrived is refused (409). A bot's question sheet shows what became of an answer the same way.
 - **Alerts.** A session's new request (never a repeat of an unread one) is a push: «<session> asks you», the masked text cut at 120
-  characters without links. It goes out whatever that session's last alert was, and not while someone uses the Mac. The other Macs'
+  characters without addresses. The first goes out at once, whatever that session's last alert was, and not while someone uses the
+  Mac; its others within the minute are one «N more requests» at the end of it, dropped with the session or the phone switched off.
+  In that minute the end of the session's turn is not told on top; a question on its screen is. The other Macs'
   requests are told by those Macs. «A session finished» to its lead (0037) stays off the phone.
 - **Still on the Mac.** Replying in the row, links of other apps, and Send anyway for an answer that may have arrived.
 
@@ -239,7 +246,7 @@ has to be seen there, and an answer given there must not be lost without a word.
   terminal stream does not — the phone sees the terminal as the Mac does.
 - Alerts (Web Push, `web-push`, MPL-2.0) carry the session name and the question or request line to Apple's or
   Google's push service, encrypted for the device. Never while someone uses the app at the Mac; once a
-  minute per session, besides a session's own inbox requests.
+  minute per session, and a session's inbox requests apart from that: the first, then one line for the rest of the minute.
 - Text the phone types goes in like typed keys; the session's event log records `phone-input` with
   what happened (never the text). Two people typing at once is not arbitrated — no more than today.
 - An iPhone needs the Home Screen app and iOS 16.4+ for alerts.

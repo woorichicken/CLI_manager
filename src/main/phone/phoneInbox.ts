@@ -1,44 +1,71 @@
 import type http from 'http'
-import { PHONE_API, type PhoneBotAnswerResponse } from '../../shared/phone'
+import { PHONE_API, type PhoneBotAnswerResponse, type PhoneRole } from '../../shared/phone'
 import type { PhoneInboxRequest, PhoneInboxResponse, PhoneUndeliveredAnswer } from '../../shared/phoneInbox'
+import type { ReadRequest } from '../../shared/sharedInbox'
+import { visitUrl } from '../browser/BrowserVisits'
 import { askedByThePage, refuseRevoked, type PhoneApiDeps } from './phoneApi'
+import { ADDRESS } from './PhonePush'
 import { readJson, send } from './PhoneServer'
 
 type Mask = Pick<PhoneApiDeps, 'maskLine' | 'maskLines'>
+/** More than the inbox ever lists. */
+const READS_MAX = 1_000
 
 export function maskSentAnswer<T extends PhoneUndeliveredAnswer>(row: T, mask: Mask): T {
     const lines = (text: string): string => (mask.maskLines?.(text.split('\n')) ?? text.split('\n').map(mask.maskLine)).join('\n')
     return { ...row, checklistTitle: mask.maskLine(row.checklistTitle), text: mask.maskLine(row.text), answer: lines(row.answer), note: row.note === null ? null : lines(row.note) }
 }
 
-const isWebAddress = (url: string): boolean => /^https?:$/.test(URL.canParse(url) ? new URL(url).protocol : '')
+const MAC_ITSELF = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]|.+\.local)\.?$/
 
-function maskRequest({ url, linkHidden, ...request }: PhoneInboxRequest, mask: Mask): PhoneInboxRequest {
-    const link = url !== undefined && isWebAddress(url) && mask.maskLine(url) === url ? url : undefined
+/** The link as this phone gets it, or null: `localhost` on a phone is the phone. A view-only device gets none that may sign it in. */
+function linkFor(url: string, role: PhoneRole, mask: Mask): string | null {
+    if (!URL.canParse(url)) return null
+    const { protocol, hostname } = new URL(url)
+    if (!/^https?:$/.test(protocol) || MAC_ITSELF.test(hostname) || mask.maskLine(url) !== url) return null
+    return role === 'drive' ? url : visitUrl(url)
+}
+
+/** The same for an address written in the words. */
+const withoutSignIns = (text: string): string => text.replace(ADDRESS, (found) => {
+    const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(found) ? found : `https://${found}`
+    return /^https?:/i.test(address) && visitUrl(address) === null ? '(link)' : found
+})
+
+function maskRequest({ url, linkHidden, ...request }: PhoneInboxRequest, role: PhoneRole, mask: Mask): PhoneInboxRequest {
+    const link = url === undefined ? null : linkFor(url, role, mask)
+    const words = mask.maskLine(request.text)
     return {
-        ...request, sessionName: request.sessionName === null ? null : mask.maskLine(request.sessionName), text: mask.maskLine(request.text),
-        ...(link !== undefined ? { url: link } : url !== undefined || linkHidden ? { linkHidden: true as const } : {})
+        ...request, sessionName: request.sessionName === null ? null : mask.maskLine(request.sessionName), text: role === 'drive' ? words : withoutSignIns(words),
+        ...(link !== null ? { url: link } : url !== undefined || linkHidden ? { linkHidden: true as const } : {})
     }
+}
+
+function readRequests(raw: unknown): ReadRequest[] | null {
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > READS_MAX) return null
+    const requests = raw.flatMap((entry): ReadRequest[] => {
+        const { id, seenAt, clear } = (entry ?? {}) as Record<string, unknown>
+        return typeof id === 'string' && id && Number.isFinite(seenAt) ? [{ id, seenAt: seenAt as number, ...(clear === true ? { clear } : {}) }] : []
+    })
+    return requests.length === raw.length ? requests : null
 }
 
 /** The inbox routes; false when the path is none of them. */
 export async function handlePhoneInbox(req: http.IncomingMessage, res: http.ServerResponse, path: string, method: string, deps: PhoneApiDeps): Promise<boolean> {
     const inbox = deps.inbox
     if (!inbox) return false
-    const answerInbox = (): void => {
-        const { requests, undelivered, pending } = inbox.read()
-        const reply: PhoneInboxResponse = {
-            requests: requests.map((request) => maskRequest(request, deps)),
-            undelivered: undelivered.map((row) => maskSentAnswer(row, deps)),
-            ...(pending ? { pending: pending.map((row) => maskSentAnswer(row, deps)) } : {})
-        }
-        send(res, 200, reply)
-    }
-
     if (path === PHONE_API.inbox && method === 'GET') {
         if (!askedByThePage(req)) send(res, 403, { error: 'cross_site' })
         else if (!deps.stillAllowed()) refuseRevoked(res)
-        else answerInbox()
+        else {
+            const { requests, undelivered, pending } = inbox.read()
+            const reply: PhoneInboxResponse = {
+                requests: requests.map((request) => maskRequest(request, deps.access.role, deps)),
+                undelivered: undelivered.map((row) => maskSentAnswer(row, deps)),
+                ...(pending ? { pending: pending.map((row) => maskSentAnswer(row, deps)) } : {})
+            }
+            send(res, 200, reply)
+        }
         return true
     }
 
@@ -53,24 +80,18 @@ export async function handlePhoneInbox(req: http.IncomingMessage, res: http.Serv
         refuseRevoked(res)
         return true
     }
-    const id = (key: string): string | undefined => (typeof body?.[key] === 'string' && body[key] ? (body[key] as string) : undefined)
-
     if (action === 'read') {
-        const asked = [id('id') !== undefined, body?.all === true, body?.clear === true].filter(Boolean).length
-        if (asked !== 1) {
-            send(res, 400, { error: 'bad_request', message: 'Send one of id, all: true or clear: true.' })
+        const requests = readRequests(body?.requests)
+        if (!requests) {
+            send(res, 400, { error: 'bad_request', message: 'Send requests: a list of { id, seenAt, clear? }.' })
             return true
         }
-        if (body?.all === true) inbox.markAllRead()
-        else if (body?.clear === true) inbox.clearRead()
-        else if (!inbox.markRead(id('id')!)) {
-            send(res, 404, { error: 'unknown_request', message: 'That request is gone.' })
-            return true
-        }
-        answerInbox()
+        inbox.markSeen(requests)
+        send(res, 200, { status: 'read' })
         return true
     }
 
+    const id = (key: string): string | undefined => (typeof body?.[key] === 'string' && body[key] ? (body[key] as string) : undefined)
     const checklistId = id('checklistId')
     const itemId = id('itemId')
     if (!checklistId || !itemId || (body?.answerId !== undefined && !id('answerId'))) {

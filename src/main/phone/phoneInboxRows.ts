@@ -2,7 +2,7 @@ import type { PhoneInboxRequest, PhoneInboxResponse, PhoneOwnerMac, PhoneSentAns
 import { canSendAnswerAgain, isItemClosed } from '../../shared/bots'
 import type { HostReachView } from '../../shared/hostCatalog'
 import type { OwnerMac } from '../../shared/sharedCrons'
-import type { InboxRow } from '../../shared/sharedInbox'
+import type { InboxRow, ReadRequest } from '../../shared/sharedInbox'
 import type { Checklist, PhoneMacItem } from '../../shared/types'
 import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
 import { phoneAddressOf } from './phoneOtherMacs'
@@ -10,14 +10,13 @@ import { phoneAddressOf } from './phoneOtherMacs'
 /** The Mac's bell, every Mac's requests in it (InboxStore and SharedInbox). */
 export interface PhoneBell {
     rows(): InboxRow[]
-    /** False: no such request. */
-    markRead(id: string): boolean
-    markAllRead(): void
-    clearRead(): number
+    /** How many are unread, as the bell last counted them: asked at every poll of the list, so it reads nothing. */
+    unread(): number
+    markSeen(requests: ReadRequest[]): void
 }
 
 /** What the inbox routes answer from, unmasked: the routes mask it. */
-export interface PhoneInboxDeps extends Omit<PhoneBell, 'rows'> {
+export interface PhoneInboxDeps extends Pick<PhoneBell, 'markSeen'> {
     read(): PhoneInboxResponse
     sendAgain(checklistId: string, itemId: string, answerId: string | undefined): PhoneBotAnswered | PhoneRefusal
 }
@@ -64,10 +63,9 @@ export function sentAnswers(checklists: readonly Checklist[], botNames: () => re
 const withoutState = ({ state: _state, ...row }: PhoneSentAnswer): PhoneUndeliveredAnswer => row
 const NOT_WAITING: PhoneRefusal = { refused: { status: 409, code: 'not_undelivered', message: 'This answer is not waiting to be sent again — it is on its way or has arrived.' } }
 
-export function phoneInbox(parts: PhoneInboxParts): PhoneInboxDeps & { /** `PhoneSessionsResponse.needs` */ needs(): number } {
+export function phoneInbox(parts: PhoneInboxParts): PhoneInboxDeps {
     const sent = (): PhoneSentAnswer[] => sentAnswers(parts.checklists(), parts.botNames)
     return {
-        needs: () => parts.bell.rows().filter((row) => !row.readAt).length + sent().filter((row) => row.state === 'undelivered').length,
         read() {
             const rows = parts.bell.rows()
             const hosts = rows.some((row) => row.owner) ? parts.hosts() : []
@@ -85,12 +83,7 @@ export function phoneInbox(parts: PhoneInboxParts): PhoneInboxDeps & { /** `Phon
                 ...(pending.length > 0 ? { pending } : {})
             }
         },
-        markRead(id) {
-            const row = parts.bell.rows().find((entry) => entry.id === id)
-            return !!row && (row.readAt !== undefined || parts.bell.markRead(id))
-        },
-        markAllRead: () => parts.bell.markAllRead(),
-        clearRead: () => parts.bell.clearRead(),
+        markSeen: (requests) => parts.bell.markSeen(requests),
         sendAgain(checklistId, itemId, answerId) {
             const row = sent().find((entry) => entry.checklistId === checklistId && entry.itemId === itemId)
             if (row?.state !== 'undelivered' || row.answerId !== answerId) return NOT_WAITING

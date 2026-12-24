@@ -1,3 +1,4 @@
+import type { ReadRequest } from './sharedInbox'
 import type { InboxKind } from './types'
 
 /** Another Mac a row belongs to; `url` is its own phone page, null when this phone cannot be sent there. */
@@ -19,7 +20,7 @@ export interface PhoneInboxRequest {
     kind: InboxKind
     text: string
     url?: string
-    /** It has a link this phone is not given: not a web address, or one that holds a key. */
+    /** It has a link this phone is not given: not a web address, one of the Mac itself, one that holds a key, or, for a view-only device, one that may sign someone in. */
     linkHidden?: true
     at: number
     readAt?: number
@@ -52,8 +53,10 @@ export interface PhoneInboxResponse {
     pending?: PhoneSentAnswer[]
 }
 
-/** POST /api/phone/inbox/read: one request, or every one; `clear` drops the read ones. */
-export type PhoneInboxReadRequest = { id: string } | { all: true } | { clear: true }
+/** POST /api/phone/inbox/read: the requests as the phone shows them (`seenAt`: their `at`); one asked again since is a new one, and stays. */
+export interface PhoneInboxReadRequest {
+    requests: ReadRequest[]
+}
 
 /** POST /api/phone/inbox/send-again: the words stay on the Mac, which has them whole. */
 export type PhoneSendAgainRequest = Pick<PhoneUndeliveredAnswer, 'checklistId' | 'itemId' | 'answerId'>
