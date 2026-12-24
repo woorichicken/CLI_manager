@@ -206,7 +206,9 @@ passes one call on to the Control API of CLI Manager on that host — `GET /v1/h
   that is cut here), `503 unavailable` (a build without it). The request body limit is the server's 1 MB.
 - When no usable answer came back but the host may have done what a POST, PATCH, PUT or DELETE asked, the error also has
   `mayHaveReached: true` and its message ends with «The request may have reached it — look before sending it again.» (MCP:
-  the message only). Without the field nothing was carried out there; a GET never has it.
+  the message only). Without the field, an error of this side's own means that nothing was carried out there; an error the
+  host answered itself comes as it gave it, and its own words say what is known. A GET never has the field. A `wait` cut at
+  30 s has it too, and can be sent again as it is.
 
 ## Browser
 
