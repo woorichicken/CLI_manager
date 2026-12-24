@@ -145,7 +145,7 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
             role="dialog"
             aria-label={`${bot}'s items`}
             data-bot-items={host ? `${host.hostName}/${bot}` : bot}
-            className="fixed rounded-lg border border-white/10 bg-[#1b1b22] shadow-2xl overflow-y-auto p-2 text-gray-200"
+            className="fixed no-drag rounded-lg border border-white/10 bg-[#1b1b22] shadow-2xl overflow-y-auto p-2 text-gray-200"
             style={{ left, top, width, maxHeight: window.innerHeight - VIEWPORT_MARGIN_PX * 2, zIndex: MENU_Z_INDEX }}
         >
             <div className="flex items-center gap-1.5 px-1">

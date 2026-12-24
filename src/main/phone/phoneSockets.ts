@@ -31,6 +31,8 @@ export interface PhoneSocketDeps {
         events: TerminalEventBus
     }
     recordPhoneInput(sessionId: string, detail: string): void
+    /** see PhoneApiDeps.personWrites */
+    personWrites?(sessionId: string): void
     /** ConversationService subscription for one socket; returns the unsubscribe */
     subscribeConversation(sessionId: string, onChange: (revision: number) => void): () => void
     /** the thread chips' tick for one parent (main chatThreads.ts); returns the unsubscribe. Absent: no thread events */
@@ -101,6 +103,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     ws.on('close', cleanup)
     ws.on('error', cleanup)
 
+    let typed = false
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
         if (closed || ws.readyState !== ws.OPEN || !stillAllowed()) return
@@ -132,6 +135,10 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         if (message.data.length > PHONE_MAX_INPUT_LENGTH) {
             sendMessage({ type: 'error', reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
             return
+        }
+        if (!typed) {
+            typed = true
+            deps.personWrites?.(sessionId)
         }
         if (deps.terminals.writeInput(sessionId, message.data)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
     })

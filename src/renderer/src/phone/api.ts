@@ -31,7 +31,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const postJson = <T>(path: string, body: unknown, init?: RequestInit): Promise<T> =>
     request<T>(path, { ...init, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
-export const getJson = <T>(path: string): Promise<T> => request<T>(path)
+export const getJson = <T>(path: string, init?: RequestInit): Promise<T> => request<T>(path, init)
 
 export const getMe = (): Promise<PhoneMe> => getJson<PhoneMe>(PHONE_API.me)
 

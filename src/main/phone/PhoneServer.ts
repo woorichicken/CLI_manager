@@ -7,7 +7,7 @@ import { extname, join, normalize } from 'path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { PhoneMac, PhoneMe, PhoneRole } from '../../shared/phone'
 import { PHONE_API } from '../../shared/phone'
-import type { PhoneMacItem, PhoneSettings, PhoneState, SessionScreenStatus } from '../../shared/types'
+import type { InboxRequest, PhoneMacItem, PhoneSettings, PhoneState, SessionScreenStatus } from '../../shared/types'
 import { DEFAULT_PHONE } from '../../shared/types'
 import { decidePhoneAccess, hostAllowed, isLoopbackAddress, isLoopbackHost, sameOrigin, type PhoneAccess } from './phoneAccess'
 import { describeBrowser, PhoneConnections } from './phoneConnections'
@@ -274,6 +274,11 @@ export class PhoneServer {
 
     approvalWaits(sessionId: string, text: { title: string; body: string }): void {
         if (this.server) this.deps.push.approvalWaits(sessionId, text)
+    }
+
+    /** A session of this Mac put a new request in the inbox. */
+    inboxAsks(request: Pick<InboxRequest, 'id' | 'sessionId' | 'text'>): void {
+        if (this.server) this.deps.push.inboxAsks({ ...request, text: this.deps.maskLine(request.text) })
     }
 
     /**

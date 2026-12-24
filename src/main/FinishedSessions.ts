@@ -87,7 +87,7 @@ export class FinishedSessions {
         if (!caller || !this.requests.some((request) => request.parent === caller && request.child === target)) return
         const { state, changedAt } = this.deps.activity(target)
         const now = this.now()
-        if (state !== 'exited' && (state !== 'resting' || now - changedAt < READ_QUIET_MS)) return
+        if (state !== 'exited' && (state !== 'resting' || now - changedAt < READ_QUIET_MS || this.waitsBelow(target))) return
         this.drop((request) => request.parent === caller && request.child === target && now - request.at >= READ_QUIET_MS)
     }
 
@@ -143,11 +143,15 @@ export class FinishedSessions {
             if (state !== 'exited' && (state !== 'resting' || now - changedAt < quietMs || !this.runsAgent(child))) continue
             const settled = this.requests.filter((request) => request.child === child && now - request.at >= quietMs)
             this.drop((request) => settled.includes(request) && !this.deps.related(request.parent, child))
-            const waitsBelow = this.requests.some((request) => request.parent === child && this.runsAgent(request.child) && this.deps.related(child, request.child))
-            if (state !== 'exited' && waitsBelow) continue
+            if (state !== 'exited' && this.waitsBelow(child)) continue
             finished.push(...settled.filter((request) => this.requests.includes(request)))
         }
         return finished
+    }
+
+    /** It rests only because work it gave is still out. */
+    private waitsBelow(id: string): boolean {
+        return this.requests.some((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
     }
 
     /** A plain terminal is never «at rest»: a command that prints nothing looks the same as a prompt. */

@@ -261,9 +261,9 @@ test('T498 capture: the phone page, flow by flow (390 touch)', async () => {
     await tap(cdp, phone, '[data-testid="phone-settings-button"]')
     await shot(phone, '12-settings-menu')
     await tap(cdp, phone, '[data-testid="phone-settings-button"]')
+    await tap(cdp, phone, '[data-testid="phone-inbox-button"]')
     await tap(cdp, phone, '[data-testid="phone-alerts-button"]')
     await shot(phone, '13-alerts-menu')
-    await tap(cdp, phone, '[data-testid="phone-alerts-button"]')
 
     // 14 Board — from the list page itself
     await phone.goto(`http://127.0.0.1:${port}/`)

@@ -71,8 +71,19 @@ export class SharedInbox {
     }
 
     /** Drops what is read, here at once; how many went. */
-    clearRead(): number {
-        return this.note(this.rows().filter((row) => row.readAt).map((row) => ({ macId: row.owner!.id, id: row.id, seenAt: row.at, clear: true as const })))
+    clearRead(match: (row: InboxRow) => boolean = () => true): number {
+        return this.note(this.rows().filter((row) => row.readAt && match(row)).map((row) => ({ macId: row.owner!.id, id: row.id, seenAt: row.at, clear: true as const })))
+    }
+
+    /** Read, or dropped, on a phone, as it showed them: one asked again since stays unread. False: nothing changed. */
+    markSeen(requests: ReadRequest[]): boolean {
+        const seen = new Map(requests.map((request) => [request.id, request]))
+        const shown = (clear: boolean) => (row: InboxRow): boolean => {
+            const there = seen.get(row.id)
+            return !!there && !!there.clear === clear && row.at <= there.seenAt
+        }
+        const marked = this.markRead(shown(false))
+        return this.clearRead(shown(true)) > 0 || marked
     }
 
     private note(fresh: PendingRead[]): number {
