@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { ResourceLog } from '../../src/main/resources/ResourceLog'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
@@ -15,24 +16,28 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const GB = 1000 ** 3
 let ctx: LaunchResult | null = null
+let dir = ''
+test.beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1501-')) })
 test.afterEach(async () => {
     if (ctx) await closeApp(ctx)
     ctx = null
+    fs.rmSync(dir, { recursive: true, force: true })
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T1501_SHOTS
-    if (!dir) return
-    fs.mkdirSync(dir, { recursive: true })
-    await page.screenshot({ path: path.join(dir, `${name}-${process.env.T1501_LABEL ?? 'after'}.png`) })
+    const shots = process.env.T1501_SHOTS
+    if (!shots) return
+    fs.mkdirSync(shots, { recursive: true })
+    await page.screenshot({ path: path.join(shots, `${name}-${process.env.T1501_LABEL ?? 'after'}.png`) })
 }
 
 interface Recorded { from: number; to: number; everyMs: number; cpu(at: number): number; event?: number }
 
 /** An app whose history holds this, and which records nothing itself. */
 async function openWith({ from, to, everyMs, cpu, event }: Recorded): Promise<Page> {
-    ctx = await launchAppWithWorkspaces([{ id: 'w', name: 'T1501', sessions: [{ id: 's-1', name: 'One' }] }], {
+    ctx = await launchAppWithWorkspaces([{ id: 'w', name: 'T1501', path: dir, sessions: [{ id: 's-1', name: 'One' }] }], {
         settings: { resourceHistory: false },
+        env: { CLIMANAGER_HOME: dir },
         beforeLaunch: async (userData) => {
             const log = new ResourceLog(path.join(userData, 'resource-history'))
             log.open()
