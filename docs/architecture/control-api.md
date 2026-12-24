@@ -392,8 +392,8 @@ target agent session while it rests ([decision 0025](../decisions/0025-session-n
 A session that gave work to a session under it in the Tree (`X-Caller-Session` on `POST /v1/sessions` with a `prompt`, or
 on `…/input` with text) gets one line typed into it when that session is at rest — no route of its own
 ([decision 0037](../decisions/0037-finished-sessions-tell-the-one-above.md), `src/main/FinishedSessions.ts`, T976–T978).
-Not sent when the caller waited (`…/wait`) or read its screen at rest, or when the finished session typed into the caller
-itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
+Not sent when the caller waited (`…/wait`) or read its screen at rest while that session had no work of its own out, or
+when the finished session typed into the caller itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
 ## Checklists
 
