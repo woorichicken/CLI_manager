@@ -178,6 +178,7 @@ const api = {
     removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean | { notice: string }> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
     removeSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('remove-session', workspaceId, sessionId),
     endSessionWithUndo: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('end-session-with-undo', workspaceId, sessionId),
+    openAppLogFolder: (): Promise<boolean> => ipcRenderer.invoke('app-log-open-folder'),
     undoSessionEnd: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('undo-session-end', sessionId),
     getEndedSessions: (): Promise<EndedSessionRow[]> => ipcRenderer.invoke('get-ended-sessions'),
     onEndedSessionsChanged: (callback: (rows: EndedSessionRow[]) => void) => {

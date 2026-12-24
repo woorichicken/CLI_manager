@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim send` says why input waits after a restart** (branch `fix/restore-input-1224`)
+  - **Waits for**: the release that carries it. No API field marks it; compare the `version` of `GET /v1/health`.
+  - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` `send`, the `agent_starting` line says a remote agent is
+    starting. Since this change a session on this Mac answers it too, while its agent opens again: drop 「원격」.
+  - **Not before**: an older app sends the code only for a session on another Mac, so the line is right there.
 - **Try the Mac group on the person's three Macs** (decision 0035 — #518, #522, #523)
   - **Waits for**: all three Macs on the release that carries it — `GET /v1/group` answers there (an older app: 404 `no_route`).
   - **Do**: the person presses «Make a group of 3 Macs» once, on the MacBook (Settings › Remote hosts › My Macs). Then look: each row

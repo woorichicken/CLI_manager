@@ -271,6 +271,8 @@ test('T318 f5f1634e at 344: the chat\'s row has no chip over another and pans si
     await tap(cdp, phone, `[data-testid="chat-view"][data-session-id="${LEAD}"] [data-testid="chat-send"]`)
     await waitForBufferText(page, LEAD, 'ANSWER[1]: hello from the phone', 15_000)
     await expect(view.getByTestId('chat-model-chip')).toBeVisible({ timeout: 15_000 })
+    // the answer's usage may come most of a second after the model: the row is measured with both
+    await expect(view.getByTestId('chat-context-chip')).toBeVisible({ timeout: 15_000 })
     await shot(phone, 'f5f1634e', 'phone-344')
     const row = view.locator('.chat-composer-status')
     const measure = () => row.evaluate((el) => {

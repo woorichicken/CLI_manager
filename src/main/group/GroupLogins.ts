@@ -1,7 +1,7 @@
 import path from 'path'
 import { spawn } from 'child_process'
 import os from 'os'
-import { appLogin, groupAlias, GROUP_HOSTS_MAX, GROUP_VERSION_MAX, isGroupHost, liveRows, type GroupCard, type GroupData, type GroupProblem, type GroupTold } from '../../shared/macGroup'
+import { appLogin, groupAlias, GROUP_HOSTS_MAX, GROUP_VERSION_MAX, isGroupHost, isGroupUser, liveRows, type GroupCard, type GroupData, type GroupProblem, type GroupTold } from '../../shared/macGroup'
 import type { RemoteHost, RemoteHostInput } from '../../shared/remoteHosts'
 import { KeysFileError, setOurLines } from './authorizedKeys'
 import fs from 'fs'
@@ -35,6 +35,8 @@ const sameCard = (a: GroupCard | undefined, b: Omit<GroupCard, 'rev'>): boolean 
 /** Changes whenever a Mac is taken in or out. */
 const standing = (group: GroupData | null, macId: string): string => (group ? `${group.id} ${group.rows.find((row) => row.id === macId)?.version ?? ''}` : '')
 
+type Heard = Pick<GroupTold, 'entries' | 'seen'>
+
 /**
  * This Mac's half of the logins the group makes (decision 0035 slice 2). Every Mac writes only on itself: its key, its
  * lines in `~/.ssh/authorized_keys`, the other Macs' host keys, and a Remote hosts entry for each Mac it had none for.
@@ -46,6 +48,8 @@ export class GroupLogins {
     private chosen: Record<string, string> = {}
     private readonly looked = new Map<string, { at: number; as: string }>()
     private running: Promise<unknown> = Promise.resolve()
+    /** Heard, and not written yet: by the standing of the Mac it is about. */
+    private unwritten: { entries: Record<string, { of: string; said: NonNullable<GroupTold['entries']>[string] }>; seen?: { of: string; said: NonNullable<GroupTold['seen']> } } = { entries: {} }
 
     constructor(private readonly deps: GroupLoginsDeps) {
         this.dir = deps.dir ?? groupDir()
@@ -56,14 +60,30 @@ export class GroupLogins {
      * `heard`: what the confirming Mac said along with the group. `leaving`: Macs taken out here that have not heard yet,
      * reached with the app's login until then. `isCurrent`: the group did not change while this Mac's own state was read.
      */
-    apply(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>, leaving: Readonly<Record<string, GroupCard>> = {}, isCurrent = (): boolean => true): Promise<AppliedLogins> {
+    apply(group: GroupData | null, heard?: Heard, leaving: Readonly<Record<string, GroupCard>> = {}, isCurrent = (): boolean => true): Promise<AppliedLogins> {
         const run = (): Promise<AppliedLogins> => this.write(group, heard, leaving, isCurrent)
         const next = this.running.then(run, run)
         this.running = next.catch(() => undefined)
         return next
     }
 
-    private async write(group: GroupData | null, heard: Pick<GroupTold, 'entries' | 'seen'> | undefined, leaving: Readonly<Record<string, GroupCard>>, isCurrent: () => boolean): Promise<AppliedLogins> {
+    /**
+     * With what a run before heard and did not write, the group having changed under it. Not of a Mac that has been out
+     * since, or of another group.
+     */
+    private withUnwritten(group: GroupData | null, heard: Heard | undefined): Heard {
+        const of = (id: string): string => standing(group, id)
+        const me = this.deps.me()
+        const entries = Object.fromEntries(Object.entries(this.unwritten.entries).filter(([id, kept]) => group && kept.of === of(id)))
+        for (const [id, said] of Object.entries((group && heard?.entries) ?? {})) entries[id] = { of: of(id), said }
+        const before = group && this.unwritten.seen?.of === of(me) ? this.unwritten.seen : undefined
+        const seen = group && heard?.seen ? { of: of(me), said: heard.seen } : before
+        this.unwritten = { entries, ...(seen ? { seen } : {}) }
+        return { entries: Object.fromEntries(Object.entries(entries).map(([id, { said }]) => [id, said])), ...(seen ? { seen: seen.said } : {}) }
+    }
+
+    private async write(group: GroupData | null, justHeard: Heard | undefined, leaving: Readonly<Record<string, GroupCard>>, isCurrent: () => boolean): Promise<AppliedLogins> {
+        const heard = this.withUnwritten(group, justHeard)
         const me = this.deps.me()
         const others = liveRows(group).filter((row) => row.id !== me).map((row) => row.id)
         const letsIn = group ? others.filter((id) => appLogin(group, id, me)) : []
@@ -77,18 +97,24 @@ export class GroupLogins {
         this.letIn(group, letsIn, problems)
         let card: GroupCard | null = null
         if (group && letsIn.length + signsIn.length > 0) {
-            const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)
+            const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard.seen, problems)
             if (own && !sameCard(group.cards?.[me], own)) card = { ...own, rev: ((group.cards?.[me]?.rev ?? 0) % GROUP_VERSION_MAX) + 1 }
         }
         // what was read is of a group that is gone: the next run writes the one that is
         if (!isCurrent()) return { card: null, problems }
         writeSshConfig(group, me, this.chosen, this.dir, leaving)
-        if (group) this.enter(group, signsIn, heard?.entries ?? {})
+        if (group) this.enter(group, signsIn, heard.entries ?? {})
+        this.unwritten = { entries: {} }
         return { card, problems }
     }
 
     private async ownCard(kept: GroupCard | undefined, isOpened: boolean, seen: GroupTold['seen'], problems: GroupProblem[]): Promise<Omit<GroupCard, 'rev'> | null> {
         const reach = await this.deps.reach()
+        // no other Mac would read a card with it, nor this one when it starts again
+        if (!isGroupUser(reach.user)) {
+            problems.push('user_name')
+            return null
+        }
         if (isOpened && reach.problem) problems.push(reach.problem)
         let key: string
         try {

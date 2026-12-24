@@ -1,9 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { entry, withSshMacs } from './fixtures/group-macs'
 import { keygen, ownLogin } from './fixtures/ssh-box'
+import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
 
 /**
  * T1004 — decision 0035 slice 2 in real apps over real ssh, one throwaway sshd per Mac: «Add a Mac» signs in once in a
@@ -118,5 +120,89 @@ test('T1004 a new Mac is signed in to once, and registered on all', async () => 
         const posted = await Studio.call('POST', '/v1/notices', { text: 'from the new Mac', to: { all: true }, days: 1 })
         expect(posted.status, JSON.stringify(posted.json)).toBe(201)
         for (const mac of [MacBook, office]) await expect.poll(async () => (await mac.call('GET', '/v1/notices')).json.notices.length, { timeout: 40_000 }).toBe(1)
+    })
+})
+
+/** One app with no other Mac, on «Add a Mac». */
+async function atTheAddress(run: (ctx: LaunchResult) => Promise<void>): Promise<void> {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 't1004-'))
+    const ssh = path.join(root, 'ssh')
+    fs.writeFileSync(ssh, '#!/bin/sh\necho called >> "$0.log"\necho "Permission denied (publickey)." >&2\nexit 255\n', { mode: 0o755 })
+    const key = keygen(path.join(root, 'host'))
+    fs.writeFileSync(path.join(root, 'self.json'), JSON.stringify({ user: 'corp+kim', port: 22, hosts: ['me.local'], hostKey: key }))
+    let ctx: LaunchResult | undefined
+    try {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1004', path: root, name: 'T1004', sessions: [] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { HOME: root, CLIMANAGER_HOME: path.join(root, '.climanager'), CLIMANAGER_TEST_SSH: ssh, CLIMANAGER_TEST_SSH_CONTROL_DIR: path.join(root, 'c'), CLIMANAGER_TEST_GROUP_SELF: path.join(root, 'self.json') }
+        })
+        await resizeMainWindow(ctx.app, 1200, 800)
+        const { page } = ctx
+        await page.locator('button[title^="Settings"]').first().click()
+        await page.getByRole('button', { name: 'Remote hosts' }).click()
+        await page.getByTestId('add-mac').click()
+        await run(ctx)
+    } finally {
+        if (ctx) await closeApp(ctx)
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }
+}
+
+test('T1004 while a Mac is looked for its address stays, and the terminal says which Mac asks', async () => {
+    test.setTimeout(90_000)
+    await atTheAddress(async ({ app, page }) => {
+        // main answers when the test says so
+        await app.evaluate(({ ipcMain }) => {
+            const held: Array<(step: unknown) => void> = []
+            Object.assign(globalThis, { t1004: { held, calls: [] as string[] } })
+            const { calls } = (globalThis as any).t1004
+            for (const name of ['mac-add-start', 'mac-add-sign-in', 'mac-add-cancel']) ipcMain.removeHandler(name)
+            ipcMain.handle('mac-add-start', (_event, address: string) => { calls.push(`start ${address}`); return new Promise((resolve) => held.push(resolve)) })
+            ipcMain.handle('mac-add-sign-in', () => { calls.push('sign in'); return true })
+            ipcMain.handle('mac-add-cancel', () => { calls.push('cancel') })
+        })
+        const answer = (): Promise<void> => app.evaluate(() => { (globalThis as any).t1004.held.shift()({ step: 'signin' }) })
+        const calls = (): Promise<string[]> => app.evaluate(() => (globalThis as any).t1004.calls)
+        const address = page.getByTestId('add-mac-address')
+        await address.fill('me@first.local')
+        await page.getByTestId('add-mac-continue').click()
+        await expect(page.getByTestId('add-mac-continue')).toHaveText('Looking…')
+        await address.click()
+        await page.keyboard.press('Meta+A')
+        await page.keyboard.type('me@second.local')
+        await shot(page, 'looking')
+        await answer()
+        await expect(page.getByTestId('add-mac-terminal')).toBeVisible()
+        await shot(page, 'asks-for-first')
+        expect(await address.inputValue()).toBe('me@first.local')
+        await expect(page.getByTestId('add-mac-signing-in')).toContainText('cannot sign in to me@first.local yet')
+
+        // found again: another address is another try
+        await address.fill('me@second.local')
+        await expect(page.getByTestId('add-mac-terminal')).toHaveCount(0)
+        await address.press('Enter')
+        await answer()
+        await expect(page.getByTestId('add-mac-signing-in')).toContainText('cannot sign in to me@second.local yet')
+
+        // Esc while it looks closes this window, and not Settings behind it
+        await address.fill('me@third.local')
+        await address.press('Enter')
+        await expect(page.getByTestId('add-mac-continue')).toHaveText('Looking…')
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('add-mac-dialog')).toHaveCount(0)
+        await expect(page.getByTestId('add-mac')).toBeVisible()
+        expect(await calls()).toEqual(['start me@first.local', 'sign in', 'start me@second.local', 'sign in', 'start me@third.local', 'cancel'])
+    })
+})
+
+test('T1004 an account name no login can be made for is said before ssh asks for anything', async () => {
+    test.setTimeout(90_000)
+    await atTheAddress(async ({ page }) => {
+        await page.getByTestId('add-mac-address').fill('me@studio.local')
+        await page.getByTestId('add-mac-continue').click()
+        await expect(page.getByTestId('add-mac-error')).toContainText('The macOS account name on this Mac has characters that CLI Manager cannot use', { timeout: 20_000 })
+        await expect(page.getByTestId('add-mac-error')).toContainText('Nothing was changed.')
+        await shot(page, 'account-name')
+        await expect(page.getByTestId('add-mac-terminal')).toHaveCount(0)
     })
 })
