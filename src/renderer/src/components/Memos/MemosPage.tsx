@@ -66,18 +66,22 @@ function useStoredMemos(): { pages: Map<string, string[]>; seq: number } | null 
 }
 
 /** The closed ones, and for each session seen closed the writes made before that: what this page read or heard until then is over. */
-function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, number> } {
+function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, number>; read: boolean } {
     const [memos, setMemos] = useState<ClosedMemo[]>([])
+    const [read, setRead] = useState(false)
     const closedAt = useRef(new Map<string, number>())
     useEffect(() => {
         const off = window.api.onClosedMemosChanged((next) => {
             for (const { sessionId } of next) if (!closedAt.current.has(sessionId)) closedAt.current.set(sessionId, lastMemoWriteSeq())
             setMemos(next)
         })
-        window.api.listClosedMemos().then(setMemos).catch((error) => console.error('[memos] closed ones could not be read', error))
+        window.api.listClosedMemos().then((now) => {
+            setMemos(now)
+            setRead(true)
+        }).catch((error) => console.error('[memos] closed ones could not be read', error))
         return off
     }, [])
-    return { memos, closedAt: closedAt.current }
+    return { memos, closedAt: closedAt.current, read }
 }
 
 interface MemosBodyProps extends Omit<MemosPageProps, 'active' | 'onBack'> {
@@ -92,7 +96,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const keys = useShortcutKeys()
     const stored = useStoredMemos()
     const writeSeq = useMemoWriteSeq()
-    const { memos: closedMemos, closedAt } = useClosedMemos()
+    const { memos: closedMemos, closedAt, read: closedRead } = useClosedMemos()
     const [editing, setEditing] = useState<{ id: string; columnStarts: ReadonlySet<string> | null } | null>(null)
 
     const live = useMemo(() => {
@@ -118,9 +122,14 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const closedShown = closedOpen || finding || live.length === 0
 
     const list = useRef<HTMLDivElement>(null)
+    // Until everything is read the page can be too short for the place it was left at, and `scrollTop` takes the shorter one.
+    const leftAt = useRef<number | null>(scrollTop.current)
+    const allRead = stored !== null && closedRead
     useLayoutEffect(() => {
-        if (list.current) list.current.scrollTop = scrollTop.current
-    }, [scrollTop])
+        if (leftAt.current === null || !list.current) return
+        list.current.scrollTop = leftAt.current
+        if (allRead) leftAt.current = null
+    }, [allRead])
 
     // The columns even out their heights: a card growing under the typing would send others, or itself, to the next
     // column. While one is edited each column starts at the card it started with.
