@@ -3,7 +3,7 @@ description: When changing which Macs are in a group, how adding one on a Mac re
 authority: Rationale for one group of Macs confirmed by the person, told to each Mac directly instead of through the exchange, with a key of its own per Mac
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-24
 ---
 
 # 0035. The person's Macs are one group: added on one, registered on all
@@ -165,6 +165,18 @@ The same day, how to tell a removed Mac's open connections from the person's own
 So My Macs on the new Mac says «Remote Login is on, but not for this user» in its own row, next to the fingerprint. The
 Mac that signs in shows ssh's words and points there.
 
+Set to «All users» there is no such group: so it was on a real Mac (macOS 15.6), and the app read it as no problem.
+
+### On two real Macs (2026-12-24, macOS 26.7 and 15.6, the system's own sshd)
+
+| Question | Result |
+|---|---|
+| The gate's parent process | an `sshd-session` that belongs to the user, so the app may end it |
+| A Mac taken out: a command, a terminal and a shared connection that were open | ended |
+| A bare `-N` connection, which the gate never saw | stays open, and a new command on it is refused |
+| A connection made with the person's own key | goes on |
+| Added and taken out twice | the other Mac was clean within 2 s each time; the person's login still worked and both `authorized_keys` were the same bytes as before |
+
 ## Load at 2, 5 and 10 Macs (worked out before building)
 
 | | 2 | 5 | 10 |
@@ -204,10 +216,8 @@ More than one group · someone else's Mac · a server such as the Spark in the g
 
 ## Not known yet
 
-- That the group is absent when Remote Login is set to «All users», and what ssh prints for a user who is left out. Both
-  need the setting changed on a Mac, so they wait for one that may be changed.
-- The gate under the system's own sshd (started by launchd, one process as root and one as the user) instead of the
-  throwaway one. A real Mac shows a child process there that belongs to the user; ending it was not tried. Before slice 3.
+- What ssh prints for a user whom Remote Login leaves out. It needs the setting changed on a Mac, so it waits for one that
+  may be changed.
 
 ## Reversal
 

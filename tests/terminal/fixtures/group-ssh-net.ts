@@ -26,6 +26,8 @@ export interface SshMac {
     problem: Extract<GroupProblem, 'remote_login_off' | 'user_not_allowed'> | null
     /** Remote Login was never on: it has no host key. */
     unreachable?: boolean
+    /** What it says of itself leads nowhere from the other Macs. */
+    behind?: boolean
     /** «Sessions from other Macs» was switched on. */
     letIn: boolean
     /** Destinations whose connection was ended. */
@@ -39,6 +41,8 @@ export interface SshMac {
 export class GroupSshNet {
     readonly net = new CatalogNet()
     readonly macs = new Map<string, SshMac>()
+
+    private made = 0
 
     constructor() {
         this.net.extras = (sim) => ({
@@ -80,7 +84,7 @@ export class GroupSshNet {
         const store = { get: (key: string) => structuredClone(config.get(key)), set: (key: string, value: unknown) => void config.set(key, structuredClone(value)) }
         const mac = { box, sim, config, problem: null, letIn: false, closed: [] } as unknown as SshMac
         mac.hosts = new RemoteHostStore(store)
-        const reach = () => ({ user: os.userInfo().username, port: box.port, hosts: ['127.0.0.1'], hostKey: mac.unreachable ? null : box.hostKey(), problem: mac.unreachable ? 'remote_login_off' as const : mac.problem })
+        const reach = () => ({ user: os.userInfo().username, port: mac.behind ? 1 : box.port, hosts: ['127.0.0.1'], hostKey: mac.unreachable ? null : box.hostKey(), problem: mac.unreachable ? 'remote_login_off' as const : mac.problem })
         Object.defineProperty(sim, 'hosts', { get: () => hostSessionsHosts(mac.hosts.list()) })
         mac.logins = new GroupLogins({
             me: () => this.id(name), hosts: mac.hosts, letSessionsIn: () => { mac.letIn = true }, sshBinary: box.ssh, dir: box.groupDir, keysFile: box.keysFile, now: () => this.net.now,
@@ -109,8 +113,9 @@ export class GroupSshNet {
                 return there.id && own ? [[there.id, { ...(own.defaultCwd ? { defaultCwd: own.defaultCwd } : {}), ...(own.claudeAccount?.mode === 'fixed' ? { account: own.claudeAccount.name } : {}) }]] : []
             })),
             ask: async (host) => JSON.parse(JSON.stringify(this.signIn(mac, host).group.info())),
+            drop: (entries) => { for (const { hostId } of entries) mac.hosts.remove(hostId) },
             closeDoor: (destination) => { mac.closed.push(destination) },
-            onRange: () => this.catalog(name).rangeChanged(), onChange: () => undefined, now: () => this.net.now, newGroupId: () => `group-of-${name}`
+            onRange: () => this.catalog(name).rangeChanged(), onChange: () => undefined, now: () => this.net.now, newGroupId: () => `group-of-${name}${this.made++ ? `-${this.made}` : ''}`
         })
         mac.folder = new ToldFolder(path.join(box.groupDir, 'told'), (told) => mac.group.take(told))
         this.macs.set(name, mac)
@@ -123,7 +128,7 @@ export class GroupSshNet {
             const own = entries.filter((host) => there.targets.includes(remoteHostDestination(host.target)!))
             const made = there.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
             return {
-                id: there.id ?? made, name: own[0]?.name ?? there.name, host: there.host, hostIds: own.map((host) => host.id), otherNames: own.slice(1).map((host) => host.name),
+                id: there.id ?? made, name: own[0]?.name ?? there.name, host: there.host, hostIds: own.map((host) => host.id), entries: own.map((host) => ({ hostId: host.id, destination: remoteHostDestination(host.target)! })), otherNames: own.slice(1).map((host) => host.name),
                 reachable: there.reachable, appClosed: there.apiOff, asOf: there.asOf, mark: there.groupMark, was: there.was ?? (there.id !== null && made !== there.id ? made : null)
             }
         })

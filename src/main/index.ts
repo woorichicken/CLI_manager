@@ -1095,6 +1095,8 @@ const agentStarts: AgentStarts = new AgentStarts({
     hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id),
     isAlive: isProcessAlive
 })
+/** Set while a Mac is being taken out: the ends that are sent to it then. */
+let endsGoing: Array<Promise<void>> | null = null
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
@@ -1186,17 +1188,19 @@ const controlApiService: ControlApiService = new ControlApiService({
         remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
-        hostSessions.noteForgotten(sessionById(sessionId))
+        if (!runningOn.has(sessionId)) hostSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
-            terminalManager.endRemoteSession(sessionId)
+            const went = runningOn.has(sessionId) ? null : terminalManager.endRemoteSession(sessionId)
+            if (went) endsGoing?.push(went)
             remoteSessions.noteExited(sessionId)
             // its Chat copy goes too: a host session shown here again under the same id (slice 3b, a bot's press) finds
             // its conversation afresh — a kept copy made the next look see nothing new, and the Chat never came back
             remoteTranscripts.forget(sessionId)
         } else if (remote) {
-            remoteSessions.end(sessionId, remote)
+            const went = remoteSessions.end(sessionId, remote, { runsOn: runningOn.has(sessionId) })
+            endsGoing?.push(went)
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
@@ -1422,12 +1426,17 @@ const macGroup: MacGroup = new MacGroup({
     apiOn: () => controlApiServer.state().running,
     machine: machineMark,
     macs: () => groupMacs(),
-    ask: (host) => askOverSsh(host.target, { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    ask: (host) => askOverSsh(host.target, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
     // a test writes only into a home of its own
     say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
     closeDoor: (destination) => addMac.closeConnection(destination),
     // a Mac that was signed in to by hand is told over that connection
-    tell: (host, told) => tellOverSsh(host.target, told, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    tell: async (host, told) => {
+        // it closes this Mac's way in as soon as it reads that it is out
+        await lastEnds.get(told.to)
+        await tellOverSsh(host.target, told, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir })
+    },
+    drop: dropGroupEntries,
     onRange: () => {
         hostCatalog.rangeChanged()
         dropNoticesOutside()
@@ -1436,6 +1445,52 @@ const macGroup: MacGroup = new MacGroup({
     },
     onChange: () => broadcast(MAC_GROUP_CHANNEL, null)
 })
+/** Being closed here because their Mac was taken out of the group: they run on there. */
+const runningOn = new Set<string>()
+/** A Mac that is taken out hears it only after what ends there first went, for this long at most. */
+const LAST_ENDS_MS = 5_000
+const lastEnds = new Map<string, Promise<unknown>>()
+/** Their Mac is out: its entries go, and its sessions leave the list. */
+function dropGroupEntries(entries: Array<{ hostId: string; destination: string }>, macIds: readonly string[]): void {
+    const destinations = new Set(entries.map((entry) => entry.destination))
+    const isAnswering = groupMacs().some((mac) => mac.reachable && mac.entries.some((entry) => destinations.has(entry.destination)))
+    // one the person ended and can still undo ends now, while its Mac is reached; an Undo later would list it again
+    const ends: Array<Promise<void>> = []
+    endsGoing = ends
+    endedSessions.finishWhere((session) => session.remote !== undefined && destinations.has(session.remote.host))
+    endsGoing = null
+    const sessions = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => workspace.sessions ?? []).filter((session) => session.remote && destinations.has(session.remote.host))
+    for (const { id } of sessions) {
+        runningOn.add(id)
+        try {
+            terminalManager.letGoOfRemote(id)
+            controlApiService.closeSession(id)
+        } catch (error) {
+            console.warn(`[group] could not let go of session ${id}:`, error)
+        } finally {
+            runningOn.delete(id)
+        }
+    }
+    for (const { hostId } of entries) remoteHostStore.remove(hostId)
+    const leaveHosts = (): void => {
+        const listed = new Set(remoteHostStore.list().map((entry) => remoteHostDestination(entry.target)))
+        for (const destination of destinations) if (!listed.has(destination)) terminalManager.leaveHost(destination)
+    }
+    const allWent = Promise.allSettled(ends)
+    if (ends.length && isAnswering) {
+        const went = Promise.race([allWent, new Promise((resolve) => setTimeout(resolve, LAST_ENDS_MS))])
+        for (const id of macIds) lastEnds.set(id, went)
+        void went.then(() => {
+            for (const id of macIds) if (lastEnds.get(id) === went) lastEnds.delete(id)
+            leaveHosts()
+        })
+    } else leaveHosts()
+    // asking a Mac that did not answer in time may have opened its connection again
+    if (ends.length) void allWent.then(leaveHosts)
+    for (const destination of destinations) hostSessions.forgetHost(destination)
+    // not by who is shared with: with no group left that is everyone, and this Mac could never take them back
+    if (macIds.length) notices.dropCopiesFrom((id) => macIds.includes(id))
+}
 /** The Macs with an entry here. One the group made an entry for is known by it before it answered once. */
 function groupMacs(): GroupDirectMac[] {
     const entries = remoteHostStore.list().map((entry) => ({ id: entry.id, name: entry.name, destination: remoteHostDestination(entry.target) }))
@@ -1443,7 +1498,7 @@ function groupMacs(): GroupDirectMac[] {
         const own = entries.filter((entry) => entry.destination !== null && mac.targets.includes(entry.destination))
         const made = mac.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
         return {
-            id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), otherNames: own.slice(1).map((entry) => entry.name),
+            id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), entries: own.map((entry) => ({ hostId: entry.id, destination: entry.destination! })), otherNames: own.slice(1).map((entry) => entry.name),
             reachable: mac.reachable, appClosed: mac.apiOff, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
         }
     })
@@ -3400,6 +3455,15 @@ app.whenReady().then(async () => {
     ipcMain.handle('mac-group-get', () => {
         void readOwnReach().catch((error) => console.warn('[group] could not read how this Mac is reached:', error))
         return macGroup.view()
+    })
+    ipcMain.handle('mac-group-remove-plan', (_e, macId: unknown) => (typeof macId === 'string' ? macGroup.removePlan(macId) : null))
+    ipcMain.handle('mac-group-remove', (event, macId: unknown) => {
+        fromMainWindow(event)
+        return macGroup.remove(typeof macId === 'string' ? macId : '')
+    })
+    ipcMain.handle('mac-group-stop-waiting', (event, macId: unknown) => {
+        fromMainWindow(event)
+        if (typeof macId === 'string') macGroup.stopWaiting(macId)
     })
     ipcMain.handle('mac-add-start', (event, address: unknown, newKey: unknown) => {
         fromMainWindow(event)

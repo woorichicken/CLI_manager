@@ -79,6 +79,8 @@ export interface GroupInfo {
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
+    /** Groups it is out of, by id, with the version of its row that did it. */
+    left?: Record<string, number>
 }
 
 /** What the confirming Mac writes on another one, over its own ssh. */
@@ -230,6 +232,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     const group = raw.group === null || raw.group === undefined ? null : readGroupData(raw.group)
     if (raw.group && !group) return null
     const reaches = Array.isArray(raw.reaches) ? raw.reaches.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64) : []
+    const left = Object.fromEntries(Object.entries((raw.left && typeof raw.left === 'object' ? raw.left : {}) as Record<string, unknown>).filter((entry): entry is [string, number] => GROUP_ID.test(entry[0]) && isCount(entry[1], GROUP_VERSION_MAX)).slice(0, GROUP_ROWS_MAX))
     const reach = readReach(mac.reach)
     const problems = Array.isArray(mac.problems) ? GROUP_PROBLEMS.filter((problem) => (mac.problems as unknown[]).includes(problem)) : []
     return {
@@ -237,7 +240,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
             id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(mac.version) ? { version: mac.version } : {}), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
             ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {})
         },
-        group, reaches
+        group, reaches, ...(Object.keys(left).length ? { left } : {})
     }
 }
 
@@ -275,6 +278,12 @@ export function mergeRows(a: readonly GroupRow[], b: readonly GroupRow[]): Group
     const removed = all.filter((row) => row.removed).sort((x, y) => y.at - x.at || (x.id < y.id ? -1 : 1))
     const live = all.filter((row) => !row.removed)
     return [...live, ...removed.slice(0, Math.max(0, GROUP_ROWS_MAX - live.length))].sort((x, y) => (x.id < y.id ? -1 : 1))
+}
+
+/** Macs that were members in `before` and are not in `after`; one under a new id is still one. */
+export function goneFrom(before: GroupData | null, after: GroupData | null): string[] {
+    const now = new Set(liveRows(after).map((row) => row.id))
+    return liveRows(before).filter((row) => !now.has(idNow(after?.rows ?? [], row.id))).map((row) => row.id)
 }
 
 /** What `rows` say that `known` does not. */
@@ -326,6 +335,37 @@ export interface GroupMacView {
     sameNetwork: boolean
 }
 
+/** A Mac that was taken out on this one, until it and every member have heard. */
+export interface LeavingMacView {
+    id: string
+    name: string
+    /** `told`: over ssh, and its app has not read it; `done`: it has, and cleaned its side; `no_way`: this Mac cannot reach it. */
+    itself: 'waiting' | 'told' | 'done' | 'no_way'
+    /** Members that have it off, this Mac first. */
+    doneOn: string[]
+    waiting: string[]
+}
+
+/** What taking a Mac out would do, before the person confirms it. */
+export interface GroupRemovePlan {
+    id: string
+    name: string
+    /** The other members, this Mac first. */
+    from: string[]
+    /** How many names it has here: every one goes. */
+    names: number
+    /** CLI Manager made logins between it and some of them: those lines and keys go. */
+    madeLogins: boolean
+    /** Members it can still sign in on with a key the person set up, and members that can on it. */
+    ownInto: string[]
+    ownFrom: string[]
+    /** Members of which it is not known whether it can: it has not said. */
+    unknownInto: string[]
+    off: boolean
+    /** Members that are off: they take it off when they are on. */
+    offMembers: string[]
+}
+
 /** A Mac the person could take into the group: listed here, and its app told its id when asked directly. */
 export interface GroupCandidate {
     id: string
@@ -348,6 +388,8 @@ export interface MacGroupView {
     me: { id: string; name: string; address: string | null; fingerprint: string | null; problem: GroupProblem | null; /** Remote Login does not let anyone in as this user. */ off: boolean }
     /** null: no group yet — decision 0034's range stands. */
     macs: GroupMacView[] | null
+    /** Macs taken out here that some Mac has not heard of yet. */
+    leaving: LeavingMacView[]
     candidates: GroupCandidate[]
     /** «Not now» was pressed for just these candidates. */
     dismissed: boolean

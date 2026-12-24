@@ -5,7 +5,7 @@ import { appLogin, groupAlias, GROUP_HOSTS_MAX, GROUP_VERSION_MAX, isGroupHost, 
 import type { RemoteHost, RemoteHostInput } from '../../shared/remoteHosts'
 import { KeysFileError, setOurLines } from './authorizedKeys'
 import fs from 'fs'
-import { ensureGroupKey, forgetGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
+import { endConnections, ensureGroupKey, forgetGroupKey, gateLine, gatePath, groupDir, groupSshArgs, writeGate, writeSshConfig } from './groupFiles'
 import type { SelfReach } from './selfReach'
 
 /** A member that does not answer is looked for under its other names this often. */
@@ -32,6 +32,8 @@ export interface AppliedLogins {
 }
 
 const sameCard = (a: GroupCard | undefined, b: Omit<GroupCard, 'rev'>): boolean => !!a && a.user === b.user && a.port === b.port && a.hostKey === b.hostKey && a.key === b.key && a.hosts.join() === b.hosts.join()
+/** Changes whenever a Mac is taken in or out. */
+const standing = (group: GroupData | null, macId: string): string => (group ? `${group.id} ${group.rows.find((row) => row.id === macId)?.version ?? ''}` : '')
 
 /**
  * This Mac's half of the logins the group makes (decision 0035 slice 2). Every Mac writes only on itself: its key, its
@@ -42,7 +44,7 @@ export class GroupLogins {
     private readonly dir: string
     private readonly keysFile: string
     private chosen: Record<string, string> = {}
-    private readonly lookedAt = new Map<string, number>()
+    private readonly looked = new Map<string, { at: number; as: string }>()
     private running: Promise<unknown> = Promise.resolve()
 
     constructor(private readonly deps: GroupLoginsDeps) {
@@ -50,28 +52,37 @@ export class GroupLogins {
         this.keysFile = deps.keysFile ?? path.join(os.homedir(), '.ssh', 'authorized_keys')
     }
 
-    /** `heard`: what the confirming Mac said along with the group. */
-    apply(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<AppliedLogins> {
-        const next = this.running.then(() => this.write(group, heard), () => this.write(group, heard))
+    /**
+     * `heard`: what the confirming Mac said along with the group. `leaving`: Macs taken out here that have not heard yet,
+     * reached with the app's login until then. `isCurrent`: the group did not change while this Mac's own state was read.
+     */
+    apply(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>, leaving: Readonly<Record<string, GroupCard>> = {}, isCurrent = (): boolean => true): Promise<AppliedLogins> {
+        const run = (): Promise<AppliedLogins> => this.write(group, heard, leaving, isCurrent)
+        const next = this.running.then(run, run)
         this.running = next.catch(() => undefined)
         return next
     }
 
-    private async write(group: GroupData | null, heard?: Pick<GroupTold, 'entries' | 'seen'>): Promise<AppliedLogins> {
+    private async write(group: GroupData | null, heard: Pick<GroupTold, 'entries' | 'seen'> | undefined, leaving: Readonly<Record<string, GroupCard>>, isCurrent: () => boolean): Promise<AppliedLogins> {
         const me = this.deps.me()
         const others = liveRows(group).filter((row) => row.id !== me).map((row) => row.id)
         const letsIn = group ? others.filter((id) => appLogin(group, id, me)) : []
         const signsIn = group ? others.filter((id) => appLogin(group, me, id)) : []
         const problems: GroupProblem[] = []
+        // in or out since: its names are tried again without waiting
+        for (const [id, { as }] of this.looked) if (as !== standing(group, id)) this.looked.delete(id)
         // a key outlives no group: also on a disk copied to another Mac, which would hold the first one's
-        if (!group) forgetGroupKey(this.dir)
+        if (!group && !Object.keys(leaving).length) forgetGroupKey(this.dir)
+        // first of all: reading this Mac's own state may take seconds, and a Mac that is out must not have them
+        this.letIn(group, letsIn, problems)
         let card: GroupCard | null = null
         if (group && letsIn.length + signsIn.length > 0) {
             const own = await this.ownCard(group.cards?.[me], letsIn.length > 0, heard?.seen, problems)
             if (own && !sameCard(group.cards?.[me], own)) card = { ...own, rev: ((group.cards?.[me]?.rev ?? 0) % GROUP_VERSION_MAX) + 1 }
         }
-        this.letIn(group, letsIn, problems)
-        writeSshConfig(group, me, this.chosen, this.dir)
+        // what was read is of a group that is gone: the next run writes the one that is
+        if (!isCurrent()) return { card: null, problems }
+        writeSshConfig(group, me, this.chosen, this.dir, leaving)
         if (group) this.enter(group, signsIn, heard?.entries ?? {})
         return { card, problems }
     }
@@ -95,7 +106,10 @@ export class GroupLogins {
         return { user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? kept?.port ?? reach.port, hosts, hostKey, key }
     }
 
-    /** The gate first: a line without it lets nobody in, and a Mac off its list is out also when the person's file cannot be written now. */
+    /**
+     * The gate first: a line without it lets nobody in, and a Mac off its list is out also when the person's file cannot be
+     * written now. Then the lines, then the connections that are still open.
+     */
     private letIn(group: GroupData | null, macIds: string[], problems: GroupProblem[]): void {
         // a group that made no login here never looks at the person's file
         if (!macIds.length && !fs.existsSync(gatePath(this.dir))) return
@@ -113,6 +127,7 @@ export class GroupLogins {
             console.warn(`[group] ~/.ssh/authorized_keys was left as it is: ${error instanceof KeysFileError ? error.message : error}`)
             problems.push('keys_file')
         }
+        endConnections(macIds, this.dir)
     }
 
     /** An entry for each member this Mac signs in to with the app's key and has none for. */
@@ -146,11 +161,11 @@ export class GroupLogins {
      * Which of a member's names answers here: a Mac away from home is found by its Tailscale name, one at home by the
      * local one. Another machine at that name shows another host key and is refused by ssh.
      */
-    async find(group: GroupData, macId: string): Promise<boolean> {
-        const card = group.cards?.[macId]
+    async find(group: GroupData | null, macId: string, leaving: Readonly<Record<string, GroupCard>> = {}): Promise<boolean> {
+        const card = group?.cards?.[macId] ?? leaving[macId]
         const now = this.deps.now?.() ?? Date.now()
-        if (!card || card.hosts.length < 2 || now - (this.lookedAt.get(macId) ?? 0) < LOOK_FOR_MS) return false
-        this.lookedAt.set(macId, now)
+        if (!card || card.hosts.length < 2 || now - (this.looked.get(macId)?.at ?? 0) < LOOK_FOR_MS) return false
+        this.looked.set(macId, { at: now, as: standing(group, macId) })
         for (const host of card.hosts) {
             if (!(await this.answers(groupAlias(macId), host))) continue
             if ((this.chosen[macId] ?? card.hosts[0]) === host) return false

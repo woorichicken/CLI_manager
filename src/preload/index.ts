@@ -10,7 +10,7 @@ import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
-import type { GroupAddStep, MacGroupView } from '../shared/macGroup'
+import type { GroupAddStep, GroupRemovePlan, MacGroupView } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
@@ -119,6 +119,9 @@ const api = {
         ipcRenderer.on('mac-sign-in', handler)
         return () => ipcRenderer.removeListener('mac-sign-in', handler)
     },
+    planMacRemoval: (macId: string): Promise<GroupRemovePlan | null> => ipcRenderer.invoke('mac-group-remove-plan', macId),
+    removeFromMacGroup: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-remove', macId),
+    stopWaitingForMac: (macId: string): Promise<void> => ipcRenderer.invoke('mac-group-stop-waiting', macId),
     makeMacLogins: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-make-logins', macId),
     macGroupNotNow: (): Promise<void> => ipcRenderer.invoke('mac-group-not-now'),
     onMacGroupChanged: (callback: () => void): (() => void) => {

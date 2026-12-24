@@ -35,6 +35,9 @@ declare global {
             confirmAddMac: () => Promise<{ ok: true } | { ok: false; message: string }>
             cancelAddMac: () => Promise<void>
             onMacSignIn: (callback: (said: { data?: string; signedIn?: boolean }) => void) => () => void
+            planMacRemoval: (macId: string) => Promise<import('../../shared/macGroup').GroupRemovePlan | null>
+            removeFromMacGroup: (macId: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            stopWaitingForMac: (macId: string) => Promise<void>
             macGroupNotNow: () => Promise<void>
             makeMacLogins: (macId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             onMacGroupChanged: (callback: () => void) => () => void
