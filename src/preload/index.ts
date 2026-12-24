@@ -436,7 +436,7 @@ const api = {
         ipcRenderer.invoke('download-update'),
     installUpdate: (): Promise<void> =>
         ipcRenderer.invoke('install-update'),
-    onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string }) => void): () => void => {
+    onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean }) => void): () => void => {
         const listener = (_: any, data: any) => callback(data)
         ipcRenderer.on('update-status', listener)
         return () => ipcRenderer.removeListener('update-status', listener)

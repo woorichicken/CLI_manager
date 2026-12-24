@@ -132,7 +132,7 @@ declare global {
             checkForUpdate: () => Promise<{ success: boolean; version?: string; hasUpdate?: boolean; error?: string }>
             downloadUpdate: () => Promise<{ success: boolean; error?: string }>
             installUpdate: () => Promise<void>
-            onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string }) => void) => () => void
+            onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean }) => void) => () => void
 
             // Agent hook integration
             getHookState: () => Promise<HookInstallState>

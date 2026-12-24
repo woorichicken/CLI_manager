@@ -6572,6 +6572,7 @@ ipcMain.handle('download-update', async () => {
         return { success: true }
     } catch (error: any) {
         console.error('Download update error:', error)
+        sendUpdateStatus('error', { message: error.message, downloadFailed: true })
         return { success: false, error: error.message }
     }
 })

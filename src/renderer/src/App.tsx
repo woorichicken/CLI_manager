@@ -451,8 +451,14 @@ function App() {
     // Update notification state
     const [showUpdateNotification, setShowUpdateNotification] = useState(false)
     const [updateVersion, setUpdateVersion] = useState<string>('')
-    const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('available')
+    const [updateStatus, setUpdateStatusState] = useState<UpdateStatus>('available')
+    const updateStatusRef = useRef<UpdateStatus>('available')
+    const setUpdateStatus = useCallback((status: UpdateStatus) => {
+        updateStatusRef.current = status
+        setUpdateStatusState(status)
+    }, [])
     const [updatePercent, setUpdatePercent] = useState(0)
+    const [updateError, setUpdateError] = useState('')
     // Installing an update closes every terminal and relaunches; that can take seconds.
     const [installingUpdate, setInstallingUpdate] = useState(false)
     // Until the stored sessions are on screen. Mounting many terminals at once
@@ -847,13 +853,17 @@ function App() {
                 setUpdateVersion(data.version)
                 setUpdateStatus('ready')
                 setShowUpdateNotification(true)
+            } else if (data.downloadFailed && updateStatusRef.current !== 'ready') {
+                setUpdateError(data.message || '')
+                setUpdateStatus('failed')
+                setShowUpdateNotification(true)
             } else if (data.status === 'installing') {
                 // Also covers an install started from Settings.
                 setInstallingUpdate(true)
             }
         })
         return cleanup
-    }, [])
+    }, [setUpdateStatus])
 
     // Cmd+/- 터미널 폰트 크기 조정 (Main process에서 IPC로 전달받음)
     // settings.fontSize는 UI용이므로 별도의 terminalFontSize 상태를 조절
@@ -3423,7 +3433,9 @@ function App() {
                     status={updateStatus}
                     version={updateVersion}
                     percent={updatePercent}
+                    error={updateError}
                     onDownload={() => {
+                        setUpdatePercent(0)
                         setUpdateStatus('downloading')
                         window.api.downloadUpdate()
                     }}
@@ -3433,6 +3445,7 @@ function App() {
                     }}
                     onLater={() => {
                         setShowUpdateNotification(false)
+                        if (updateStatus === 'failed') setUpdateStatus('available')
                     }}
                 />
             )}
