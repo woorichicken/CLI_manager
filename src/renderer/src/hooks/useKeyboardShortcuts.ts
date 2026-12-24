@@ -18,6 +18,7 @@ import {
 import { isMac } from '../utils/platform'
 import { CHORD_TIMEOUT_MS, keyFromCode, shortcutMatches } from '../../../shared/shortcutKeys'
 import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
+import { inputOf } from '../utils/sessionInputFocus'
 
 interface UseKeyboardShortcutsConfig {
     settings: UserSettings
@@ -195,7 +196,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         // The highlight alone would leave the caret in the old pane, so the next
         // keystrokes would go to a terminal the user just moved away from.
         const target = splitLayout.sessionIds[nextIndex]
-        const textarea = document.querySelector<HTMLElement>(`[data-session-id="${target}"] .xterm-helper-textarea`)
+        const textarea = inputOf(target)
             // a document pane (`doc:`): its page, or the pane itself while the page loads
             ?? document.querySelector<HTMLElement>(`[data-doc-pane="${target}"] iframe, [data-doc-pane="${target}"]`)
         textarea?.focus()

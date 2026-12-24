@@ -16,6 +16,7 @@ const SESSION_INPUT = '.xterm-helper-textarea, .chat-view textarea[data-app-shor
  * the keyboard goes back to. They leave with the page, and a record of them hid the session's own input (review #303).
  */
 const PAGE_AREA = '[data-board-page], [data-map-page], [data-loop-page], [data-plugins-page], [data-plugin-tab-page], [data-system-monitor-page], [data-session-peek]'
+const THREAD_CARD = '[data-testid="chat-thread-panel"]'
 const RETRY_MS = 50
 const TRIES = 20
 
@@ -91,10 +92,10 @@ function sessionOf(input: HTMLElement): string | null {
     return input.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null
 }
 
-/** A session's input on screen, its Chat box first — never one on a page tab. */
-function inputOf(sessionId: string): HTMLElement | null {
+/** A session's input on screen, its Chat box first — never one on a page tab, nor in the card its thread has in another session's Chat. */
+export function inputOf(sessionId: string): HTMLElement | null {
     const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
-        .filter((input) => !input.closest(PAGE_AREA) && sessionOf(input) === sessionId)
+        .filter((input) => !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
     return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
 }
 
