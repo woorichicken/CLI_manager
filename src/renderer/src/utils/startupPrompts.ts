@@ -67,10 +67,15 @@ function moveToAndConfirm(lines: string[], target: number): string[] | null {
  * none of the known startup questions is showing.
  */
 export function startupPromptAnswer(screenLines: string[]): string[] | null {
-    const claudeYes = screenLines.findIndex((line) => CLAUDE_TRUST_YES.test(line))
-    if (claudeYes >= 0) return moveToAndConfirm(screenLines, claudeYes)
-
     // Only the last dialog can be live. A quoted menu above the composer must never receive keys.
+    const claudeYes = screenLines.findLastIndex((line) => CLAUDE_TRUST_YES.test(line))
+    if (claudeYes >= 0) {
+        const composerBelow = screenLines.slice(claudeYes + 2).some((line) => OPTION_CURSOR.test(line))
+        const options = screenLines.slice(Math.max(0, claudeYes - 1), claudeYes + 2)
+        const highlighted = options.some((line) => OPTION_CURSOR.test(line))
+        return highlighted && !composerBelow ? moveToAndConfirm(screenLines, claudeYes) : null
+    }
+
     const start = screenLines.findLastIndex((line) => CODEX_UPDATE.test(line) || CODEX_TRUST.test(line))
     if (start < 0) return null
     const menu = screenLines.slice(start)
