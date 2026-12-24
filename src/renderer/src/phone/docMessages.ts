@@ -70,7 +70,8 @@ export type SendOutcome =
 
 /** What a send's answer means for the sheet. Everything but `done` keeps the words on screen. */
 export function sendOutcome(result: ChatSendResult, target: PhoneDocTarget): SendOutcome {
-    if (result.status === 'sent') return { kind: 'done', notice: `Sent to ${target.name}` }
+    // with a notice the Mac does not know whether they went in: only the chat tells, and sending again could put them there twice
+    if (result.status === 'sent') return result.notice ? { kind: 'refused', message: result.notice, retry: false, pick: false, openChat: true } : { kind: 'done', notice: `Sent to ${target.name}` }
     if (result.status === 'queued') return { kind: 'done', notice: result.notice ?? `${CHAT_AGENT_NAMES[target.agent]} is working — it gets this when the turn ends.` }
     const refused = (retry: boolean, pick = false, openChat = false, message = result.message): SendOutcome => ({ kind: 'refused', message, retry, pick, openChat })
     switch (result.reason) {
