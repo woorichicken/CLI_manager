@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { aliasMac, isGroupHost, isPort, readGroupInfo, GROUP_PROBLEM_TEXT, liveRows, userRefusedText, type GroupAddPlan, type GroupAddStep, type GroupCard, type GroupInfo } from '../../shared/macGroup'
+import { aliasMac, isGroupHost, isPort, readGroupInfo, GROUP_PROBLEM_TEXT, liveRows, userRefusedText, type GroupAddPlan, type GroupAddStep, type GroupCard, type GroupData, type GroupInfo } from '../../shared/macGroup'
 import { remoteHostDestination } from '../../shared/remoteHosts'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
 import type { Door, GroupAnswer, NewMac } from './MacGroup'
@@ -39,6 +39,8 @@ export interface AddMacDeps {
     /** A member that still waits for a sign-in, and taking this one for it. */
     waitsForSignIn(macId: string): boolean
     signedInAgain(macId: string, hostKey: string, door: Door, own: boolean): GroupAnswer
+    /** `group`, as that Mac says it, is one this Mac's cannot become. */
+    isInAnotherGroup(macId: string, group: GroupData): boolean
     /** Why no Mac can be added here now, whichever it is. */
     cannotAdd(): string | null
     /** Macs listed here that a first group would leave out. */
@@ -240,7 +242,8 @@ export class AddMac {
         if (id === me.id) return { step: 'error', message: `${label} is this Mac.` }
         const again = this.deps.waitsForSignIn(id)
         if (!again && macs.some((mac) => mac.id === id)) return { step: 'error', message: `${name} is one of your Macs already.` }
-        if (!again && info.group && liveRows(info.group).some((row) => row.id === id)) {
+        // one that was taken out here while nothing reached it still says it is in this group
+        if (!again && info.group && this.deps.isInAnotherGroup(id, info.group)) {
             const others = liveRows(info.group).filter((row) => row.id !== id).map((row) => row.name)
             return { step: 'error', message: `${name} is in a group with ${others.join(', ') || 'other Macs'}. Take it out there first.` }
         }
@@ -260,7 +263,7 @@ export class AddMac {
         const hosts = [...new Set([...reach.hosts, ...(seen ? [seen.host] : [])])].slice(0, 4)
         if (!hosts.length) return { step: 'error', message: `${name} gave no address the other Macs could use.`, again: true }
         const card: GroupCard = { rev: 0, user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? reach.port, hosts, hostKey: reach.hostKey }
-        going.added = { id, name, ownLogin: going.ownLogin, card, door }
+        going.added = { id, name, ownLogin: going.ownLogin, card, door, group: info.group }
         going.shown = this.members()
         const all = [{ id: me.id, name: me.name, off: false }, ...macs.filter((mac) => mac.id !== me.id)]
         const plan: GroupAddPlan = {

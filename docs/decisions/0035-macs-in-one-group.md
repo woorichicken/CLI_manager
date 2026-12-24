@@ -107,7 +107,10 @@ Entries that already reach each other become the group after one confirmation, *
 ### Removing a Mac
 
 Every Mac drops it: the entry and, where we wrote one, our line, known host and its connections. The removed Mac's own
-side is cleaned last, by the Mac that removed it, and when it is off, once it answers.
+side is cleaned last, by the Mac that removed it, and when it is off, once it answers. One that nothing reached (its
+address changed) still says it is in the group: «Add a Mac» takes it in again when that group is this one, or holds nobody
+that is not in this one, and the new row is above every version that Mac or a waiting word has. An entry whose address the
+person changed is no longer the Mac that answered at the old one, so it stays when that Mac is taken out.
 
 - **Taking the line out does not end a connection that is open** (measured below). Each member also takes the Mac off the
   gate's list, so the next command on such a connection is refused, and ends the connections the gate wrote down for it: only

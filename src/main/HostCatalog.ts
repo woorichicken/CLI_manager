@@ -46,7 +46,7 @@ export type DaemonLook = 'ok' | 'down' | 'unsupported'
 interface HostEntry {
     /** The Mac at that address, once it answered an exchange. */
     macId: string | null
-    /** The address `macId` answered at: the entry can lead elsewhere since. Null until it answers after this app started. */
+    /** The address `macId` answered at: the entry can lead elsewhere since. Null: not known (an older app kept the store). */
     macTarget: string | null
     /** The host's counter in its last answer: what it is asked after next time. */
     since: number
@@ -259,6 +259,7 @@ export class HostCatalog {
                 if (!HOST_ID.test(hostId) || !hosts.has(hostId) || !peer || typeof peer !== 'object') continue
                 const entry = this.entry(hostId)
                 entry.macId = typeof peer.macId === 'string' && MAC_ID.test(peer.macId) ? peer.macId : null
+                entry.macTarget = typeof peer.target === 'string' ? peer.target : null
                 entry.since = isCount(peer.since) ? peer.since : 0
                 entry.pushed = isCount(peer.pushed) && peer.pushed <= this.store.seq ? peer.pushed : 0
                 entry.was = typeof peer.was === 'string' && MAC_ID.test(peer.was) ? peer.was : null
@@ -314,7 +315,7 @@ export class HostCatalog {
 
     private async look(force: boolean): Promise<void> {
         const hosts = this.deps.hosts()
-        this.forgetGone(new Set(hosts.map((host) => host.hostId)))
+        this.forgetGone(hosts)
         const now = this.now()
         if (this.store.forget(now)) this.markDirty(true)
         const looking = force || this.looking(now)
@@ -775,8 +776,8 @@ export class HostCatalog {
     }
 
     private save(): void {
-        const peers: Record<string, { macId: string | null; since: number; pushed: number; was?: string }> = {}
-        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.needFull ? 0 : entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}) }
+        const peers: Record<string, { macId: string | null; since: number; pushed: number; was?: string; target?: string }> = {}
+        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.needFull ? 0 : entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}), ...(entry.macTarget !== null ? { target: entry.macTarget } : {}) }
         try {
             this.saveItems()
             this.writeFile(STORE_FILE, { store: this.store.toJSON(), peers })
@@ -804,10 +805,17 @@ export class HostCatalog {
         fs.renameSync(temp, file)
     }
 
-    private forgetGone(hostIds: Set<string>): void {
-        for (const hostId of [...this.entries.keys()]) {
-            if (hostIds.has(hostId)) continue
-            const macId = this.entries.get(hostId)!.macId
+    /** Remote hosts was edited: who an entry leads to is known at once, not at the next look. */
+    hostsChanged(): void {
+        this.forgetGone(this.deps.hosts())
+    }
+
+    /** Entries that are gone, and ones that lead elsewhere now: whoever answered at the old address is not at the new one. */
+    private forgetGone(hosts: readonly HostSessionsHost[]): void {
+        const targets = new Map(hosts.map((host) => [host.hostId, host.target]))
+        for (const [hostId, { macId, macTarget }] of [...this.entries]) {
+            const target = targets.get(hostId)
+            if (target !== undefined && (macId === null || macTarget === null || macTarget === target)) continue
             this.entries.delete(hostId)
             if (macId) this.away.delete(macId)
             if (macId && this.store.forgetMac(macId)) this.markDirty(true)

@@ -856,6 +856,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
     controlApiService.expireHostAiMarks()
+    hostCatalog.hostsChanged()
     hostCatalog.emit()
     broadcast(MAC_GROUP_CHANNEL, null)
 })
@@ -1585,6 +1586,7 @@ const addMac = new AddMac({
     signedInAgain: (id, hostKey, door, own) => macGroup.signedInAgain(id, hostKey, door, own),
     cannotAdd: () => macGroup.cannotAdd(),
     leftOut: () => macGroup.leftOut(),
+    isInAnotherGroup: (id, group) => macGroup.isInAnotherGroup(id, group),
     me: () => hostCatalog.me,
     macs: () => {
         const members = macGroup.members()

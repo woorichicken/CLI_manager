@@ -142,6 +142,8 @@ export interface NewMac {
     ownLogin: boolean
     card: GroupCard
     door: Door
+    /** The group it says it is in, when it was taken out and has not heard. */
+    group?: GroupData | null
 }
 
 function readDoor(value: unknown): KeptDoor | null {
@@ -342,8 +344,11 @@ export class MacGroup {
         const now = this.now()
         // read again: a Mac may have told this one of a group while the others were asked
         const group: GroupData = this.kept.group ?? { id: this.deps.newGroupId?.() ?? randomUUID(), rows: [] }
+        // what a Mac that did not hear it was out still has, and what it was to be told: the new word is above both
+        const joining = [...adding, ...(added ? [added.id] : [])]
+        const known = [group.rows, added?.group?.rows, ...joining.flatMap((id) => [this.kept.leaving[id]?.group.rows, this.kept.seen[id]?.info.group?.rows])].flatMap((rows) => rows ?? [])
         const put = (id: string, name: string, hasLogin?: GroupRow['hasLogin']): GroupRow => {
-            const had = group.rows.find((row) => row.id === id)?.version ?? 0
+            const had = Math.max(0, ...known.filter((row) => row.id === id).map((row) => row.version))
             return { id, name: groupMacName(name) || id.slice(0, 8), version: Math.min(had + 1, GROUP_VERSION_MAX), at: now, by: me.id, ...(hasLogin ? { hasLogin } : {}) }
         }
         const all = [me.id, ...members, ...adding]
@@ -353,7 +358,7 @@ export class MacGroup {
         const next = groupOf(group.id, mergeRows(group.rows, rows), group.cards, added ? { [added.id]: added.card } : undefined)
         const refused = this.userRefused(next, added)
         if (refused) return no(refused)
-        for (const id of [...adding, ...(added ? [added.id] : [])]) delete this.kept.leaving[id]
+        for (const id of joining) delete this.kept.leaving[id]
         if (added) {
             this.kept.doors = { ...this.kept.doors, [added.id]: { ...added.door, own: added.ownLogin, at: now } }
         }
@@ -766,11 +771,20 @@ export class MacGroup {
     /** The other Macs of a group this Mac's is not, or null: it has none, or one that can become this one. */
     private elsewhere(macId: string): string[] | null {
         const theirs = this.kept.seen[macId]?.info.group
-        if (!theirs || !liveRows(theirs).some((row) => row.id === macId)) return null
+        if (!theirs || !this.isInAnotherGroup(macId, theirs)) return null
+        return liveRows(theirs).filter((row) => row.id !== macId).map((row) => row.name)
+    }
+
+    /** `theirs`, as that Mac says it, is a group this Mac's is not and cannot become. */
+    isInAnotherGroup(macId: string, theirs: GroupData): boolean {
+        const rows = liveRows(theirs)
+        if (!rows.some((row) => row.id === macId)) return false
         const mine = this.kept.group
         const me = this.deps.me().id
-        if (mine && (mine.id === theirs.id || eachHasTheOther(mine, me, theirs, macId))) return null
-        return liveRows(theirs).filter((row) => row.id !== macId).map((row) => row.name)
+        if (mine && (mine.id === theirs.id || eachHasTheOther(mine, me, theirs, macId))) return false
+        // it was in one with this Mac and has not heard that it is out: nobody is in it that is not in this one
+        const members = new Set(this.members())
+        return !rows.some((row) => row.id === me) || rows.some((row) => row.id !== macId && row.id !== me && !members.has(row.id))
     }
 
     private lacks(macId: string): GroupRow[] {
