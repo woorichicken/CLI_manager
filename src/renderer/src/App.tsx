@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { setRemoteHostNames } from '../../shared/remoteSession'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
 import { SendToAgentHost } from './components/SendToAgentDialog'
@@ -103,6 +104,7 @@ import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
+import { zoomFocusedChat } from './components/ChatView/chatZoom'
 import { zoomFocusedBrowser } from './components/Browser/browserZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
@@ -182,6 +184,16 @@ function App() {
     useEffect(() => {
         activeSessionIdRef.current = activeSession?.id ?? null
     }, [activeSession])
+    // what a Mac of the group is called, for every place that shows where a session runs
+    const [, setHostNamesRead] = useState(0)
+    useEffect(() => {
+        const read = (hosts: Parameters<typeof setRemoteHostNames>[0]): void => {
+            setRemoteHostNames(hosts)
+            setHostNamesRead((times) => times + 1)
+        }
+        void window.api.listRemoteHosts().then(read).catch(() => undefined)
+        return window.api.onRemoteHostsChanged(read)
+    }, [])
     const [settingsOpen, setSettingsOpen] = useState(false)
     useEffect(() => {
         if (settingsOpen) noteScreenChoice()
@@ -451,8 +463,14 @@ function App() {
     // Update notification state
     const [showUpdateNotification, setShowUpdateNotification] = useState(false)
     const [updateVersion, setUpdateVersion] = useState<string>('')
-    const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('available')
+    const [updateStatus, setUpdateStatusState] = useState<UpdateStatus>('available')
+    const updateStatusRef = useRef<UpdateStatus>('available')
+    const setUpdateStatus = useCallback((status: UpdateStatus) => {
+        updateStatusRef.current = status
+        setUpdateStatusState(status)
+    }, [])
     const [updatePercent, setUpdatePercent] = useState(0)
+    const [updateError, setUpdateError] = useState('')
     // Installing an update closes every terminal and relaunches; that can take seconds.
     const [installingUpdate, setInstallingUpdate] = useState(false)
     // Until the stored sessions are on screen. Mounting many terminals at once
@@ -847,20 +865,24 @@ function App() {
                 setUpdateVersion(data.version)
                 setUpdateStatus('ready')
                 setShowUpdateNotification(true)
+            } else if (data.downloadFailed && updateStatusRef.current !== 'ready') {
+                setUpdateError(data.message || '')
+                setUpdateStatus('failed')
+                setShowUpdateNotification(true)
             } else if (data.status === 'installing') {
                 // Also covers an install started from Settings.
                 setInstallingUpdate(true)
             }
         })
         return cleanup
-    }, [])
+    }, [setUpdateStatus])
 
     // Cmd+/- 터미널 폰트 크기 조정 (Main process에서 IPC로 전달받음)
     // settings.fontSize는 UI용이므로 별도의 terminalFontSize 상태를 조절
     useEffect(() => {
         const cleanup = window.api.onTerminalZoom((key: string) => {
-            // a document or the Map with the focus zooms itself, not the terminals (5c6ddf8f · fb-1203 942dddd9)
-            if (zoomFocusedDocument(key) || zoomFocusedMap(key) || zoomFocusedBrowser(key)) return
+            // the chat comes before the Map: the Map's side panel holds one
+            if (zoomFocusedDocument(key) || zoomFocusedChat(key) || zoomFocusedMap(key) || zoomFocusedBrowser(key)) return
             // Cmd/Ctrl + = 또는 + (확대)
             if (key === '=' || key === '+') {
                 setTerminalFontSize(prev => Math.min(prev + FONT_SIZE_STEP, MAX_FONT_SIZE))
@@ -3423,7 +3445,9 @@ function App() {
                     status={updateStatus}
                     version={updateVersion}
                     percent={updatePercent}
+                    error={updateError}
                     onDownload={() => {
+                        setUpdatePercent(0)
                         setUpdateStatus('downloading')
                         window.api.downloadUpdate()
                     }}
@@ -3433,6 +3457,7 @@ function App() {
                     }}
                     onLater={() => {
                         setShowUpdateNotification(false)
+                        if (updateStatus === 'failed') setUpdateStatus('available')
                     }}
                 />
             )}

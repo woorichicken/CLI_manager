@@ -309,6 +309,8 @@ export interface ConversationSnapshot {
      * links here, and nothing that would start on this Mac (Reply in thread, attachments) is offered.
      */
     remoteHost?: string
+    /** That machine's name, while the turns here have been behind its conversation for some seconds (decision 0028). */
+    catchingUpWith?: string
     /** the session's working folder: relative paths in the chat resolve against it */
     cwd?: string
     /** the home folder of the Mac running the agent: `~/` paths resolve against it */

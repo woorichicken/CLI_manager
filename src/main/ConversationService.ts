@@ -102,6 +102,7 @@ const NOT_SUBMITTED: ChatSendResult = {
     reason: 'not_submitted',
     message: 'The message is in the terminal input line but was not submitted. Press Enter there, or clear it.'
 }
+const NOT_TAKING_INPUT = 'The terminal is not taking input right now. Look at it, then try again.'
 /** A phone device disconnected (or the phone switched off) while its request waited (F02). */
 const REVOKED = {
     status: 'rejected',
@@ -241,7 +242,8 @@ export interface ConversationServiceDeps {
     hasTerminal(id: string): boolean
     /** the terminal host took the session's shell down and Enter there starts a new one (TerminalManager) */
     awaitsNewShell?(id: string): boolean
-    writeInput(id: string, data: string): void
+    /** false: the terminal did not take it */
+    writeInput(id: string, data: string): boolean | void
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -268,6 +270,8 @@ export interface ConversationServiceDeps {
     /** Seconds since the terminal's shell started, or null when it cannot be read. */
     shellAgeSeconds?(id: string): Promise<number | null>
     onChange(sessionId: string, revision: number): void
+    /** ConversationSnapshot.catchingUpWith */
+    catchingUpWith?(id: string): string | undefined
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
     listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
     /**
@@ -314,6 +318,8 @@ interface Watched {
     inputShown?: boolean
     /** the terminal's program ended, and how (ConversationSnapshot.exited) */
     exited?: 'shell' | 'host' | 'resumable'
+    /** ConversationSnapshot.catchingUpWith */
+    catchingUpWith?: string
     /** the agent retries its API request inside the turn (ConversationSnapshot.retry), or null */
     retry?: AgentRetry | null
     /** the mode the screen shows under the input box; null: it shows none */
@@ -444,6 +450,11 @@ export class ConversationService {
         if (entry) this.bump(sessionId, entry)
     }
 
+    /** A Chat of it is open, on this Mac or a phone. */
+    isWatched(sessionId: string): boolean {
+        return (this.watched.get(sessionId)?.subscribers ?? 0) > 0
+    }
+
     unsubscribe(sessionId: string): void {
         const entry = this.watched.get(sessionId)
         if (!entry) return
@@ -490,6 +501,7 @@ export class ConversationService {
             sessionId,
             ...(info?.name ? { sessionName: info.name } : {}),
             ...(info?.remoteHost ? { remoteHost: info.remoteHost } : {}),
+            ...(entry.catchingUpWith ? { catchingUpWith: entry.catchingUpWith } : {}),
             ...(info?.cwd ? { cwd: info.cwd } : {}),
             // `~/` in a remote session's chat is the host's home, not this Mac's
             ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
@@ -1235,7 +1247,10 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return { status: 'rejected', reason: 'not_running', message: refusal }
         }
-        this.deps.writeInput(sessionId, INTERRUPT_KEY)
+        if (!this.write(sessionId, INTERRUPT_KEY)) {
+            this.dropIfIdle(sessionId, entry)
+            return { status: 'rejected', reason: 'not_running', message: NOT_TAKING_INPUT }
+        }
         if (opencode && !armed) await this.secondEsc(sessionId, sender)
         this.bump(sessionId, entry)
         this.dropIfIdle(sessionId, entry)
@@ -1254,9 +1269,14 @@ export class ConversationService {
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
             if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
-            this.deps.writeInput(sessionId, INTERRUPT_KEY)
+            this.write(sessionId, INTERRUPT_KEY)
             return
         }
+    }
+
+    /** Whether the terminal took the keys. One that waits for a new shell takes none, and Enter there would start it. */
+    private write(sessionId: string, data: string): boolean {
+        return !this.deps.awaitsNewShell?.(sessionId) && this.deps.writeInput(sessionId, data) !== false
     }
 
     private refusal(sessionId: string): string | null {
@@ -1522,8 +1542,11 @@ export class ConversationService {
                 }
                 // checked before every key: a drop between two keys must not send the rest to this Mac
                 const refusal = this.refusal(sessionId)
-                if (refusal) return { status: 'rejected', reason: 'not_running', message: refusal }
-                this.deps.writeInput(sessionId, 'key' in step ? step.key : step.text)
+                if (refusal || !this.write(sessionId, 'key' in step ? step.key : step.text)) {
+                    this.letAnswerGo(sessionId)
+                    this.bump(sessionId, entry)
+                    return { status: 'rejected', reason: 'not_running', message: refusal ?? NOT_TAKING_INPUT }
+                }
             }
         } finally {
             entry.sending = false
@@ -1640,9 +1663,9 @@ export class ConversationService {
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
                 // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
                 if (refused()) return false
-                this.deps.writeInput(sessionId, BACKSPACE)
+                if (!this.write(sessionId, BACKSPACE)) return false
             }
-            for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
+            for (const key of CLEAR_INPUT_KEYS) if (!this.write(sessionId, key)) return false
             if (rounds > 1) await sleep(CLEAR_POLL_MS)
         }
         const deadline = Date.now() + CLEAR_WAIT_MS
@@ -1749,8 +1772,7 @@ export class ConversationService {
         if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
         if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
         const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
-        this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
-        return { status: 'placed' }
+        return this.write(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text) ? { status: 'placed' } : { status: 'refused', reason: 'not_running' }
     }
 
     /**
@@ -1927,7 +1949,8 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        entry.catchingUpWith = this.deps.catchingUpWith?.(sessionId)
+        const key = JSON.stringify([entry.catchingUpWith ?? null, this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)

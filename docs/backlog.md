@@ -17,10 +17,12 @@ Any session may append to `## Open` without running a curation skill.
 
 - **T405 「QA-04」가 가끔 실패한다 — 시험의 경합** (2026-12-24 데몬 제자리 교체 작업 중 1번, 다시 10번은 통과) — 시험은 데몬을 죽인 뒤 소켓 폴더를 0777 로 여는데, 앱이 그보다 먼저 데몬을 다시 띄우면 새 세션이 데몬에 들어가 안내가 안 나온다. 폴더를 여는 때를 2초 늦추면 이 작업이 없는 main 빌드에서도 실패한다. 트리거: 릴리즈 전 전체 시험에서 이 시험이 빨간불일 때. 방향: 폴더를 먼저 열고 데몬을 죽인다.
 - **데몬이 넘겨받은 셸을 지켜볼 스레드를 못 만들면 그 셸이 끝난 것을 모른다** (2026-12-24 데몬 제자리 교체 검수, 코드로만 확인) — `patches/node-pty@1.0.0.patch` 의 `watch` 는 node-pty 의 `fork` 처럼 `uv_thread_create` 의 실패를 안 본다. 던지게만 바꾸면 살아 있는 세션이 목록에서 사라져 더 나쁘다. 트리거: 패치를 다시 만질 때. 방향: 실패를 돌려주고 `AdoptedPty` 가 세션을 쥔 채 다시 시도한다.
-- **june 에서 T400·T409 가 늘 실패한다 — 시험의 표식이 줄 끝에서 접힌다** (2026-12-24 데몬 제자리 교체 작업 중 확인, main 빌드에서도 같음) — zsh 프롬프트에 임시 폴더 전체 경로가 들어 있어, 프롬프트 뒤에 찍힌 `T409-WHILE-AWAY-5` 가 두 줄로 나뉘고 `termText` 에 이어진 글로 없다. 트리거: 릴리즈 전 전체 시험을 june 에서 돌릴 때. 방향: 시험이 짧은 프롬프트(`PROMPT='% '`)를 쓰거나 접힌 줄을 이어 읽는다.
 - **뷰가 붙는 순간 이스케이프가 반으로 잘려 있으면 나머지가 글자로 찍힌다** (2026-12-24 데몬 제자리 교체 작업 중 코드로 확인, 화면에서 본 적 없음 · 전부터) — `src/main/TerminalMirror.ts` `snapshot` 은 xterm 이 받아 둔 앞 조각(`\x1b[3`)을 싣지 않아, 이어 온 `1m` 이 새 뷰에 글자로 보인다. 데몬 쪽(상태 파일·attach 답)은 `handoff.ts` `OpenEscape` 로 막았다(T996). 트리거: 창을 다시 열거나 업데이트한 직후 화면에 `1m`·`38;5;…m` 같은 조각이 보인다는 제보. 방향: `OpenEscape` 를 미러에도 달아 스냅샷 끝에 붙인다.
 - **교체가 점검을 통과하고도 진짜 시작에서 죽으면 셸을 모두 잃는다** (2026-12-24, 결정 0023 2단계의 남은 위험) — 리허설(진짜 상태 사본 + 진짜 exec)로 줄였지만 0 은 아니다. 트리거: 실제 업데이트에서 교체 뒤 「Terminal host stopped」가 한 번이라도 나옴. 방향: exec 동안 이미 떠 있는 새 코드 프로세스 하나가 pty fd 사본을 쥐고 있다가, 데몬이 죽으면 이어받는다(이때만 종료 코드를 `kqueue` 로 읽음).
 
+- **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
+- **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. T400 도 같은 까닭으로 떨어진다(june). 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
+- **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
 - **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
 - **눈이 오는 화면의 「마지막 줄」·재시도 이유가 눈송이로 읽힐 수 있음** (2026-12-23 같은 고침, 코드로만 확인) — `src/main/screenLines.ts` `lastMeaningfulLine`(`NOTHING_TO_READ` 에 점자·`*`·`✻` 없음)·`screenRetry`(상자 바로 위 줄만 봄). 표시만 틀리고 입력·닫기 판정에는 안 쓴다. 트리거: 목록에 점자 한 줄이 보인다는 제보.
@@ -103,6 +105,7 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 — `POST /v1/host-catalog`(조각 5, `feat/host-catalog-upsert-1222`)는 Control API 토큰만 보고, 밀어 넣은 줄의 `owner` 가 보낸 맥인지 묻지 않는다(전달이 남의 줄을 넘기는 일이라 묶을 수 없다). 그 토큰을 가진 에이전트 세션이 가짜 맥·가짜 줄·큰 `pulse`·`purgedUpTo` 를 넣으면 모든 맥으로 퍼진다. 조각 5 에서 막은 것: 하루 넘게 앞선 시각은 거절 · 자기 id 를 앞질러 알려지면 그 맥이 새 id 로 갈아탐(`yourPulse`·`formerIds`) · 살아 있는 줄 상한 1000. 안 막은 것: 남의 `owner` 로 줄을 꾸미기, 남의 `purgedUpTo` 를 키워 그 맥 줄을 지우기. 16MB 본문 10만 줄의 가리기 시간은 안 쟀다.
 - 근거 — 독립 리뷰 6번(12-22). `src/main/hostCatalogStore.ts` `merge` · `src/main/ControlApiServer.ts` `HOST_CATALOG_ROUTE`.
 - 트리거 — 다른 사람의 맥이 이 교환에 들어올 때, 또는 에이전트 세션에 토큰을 넘기는 범위가 넓어질 때. 방향: 주인 맥이 자기 줄에 서명(맥마다 키 한 쌍, 공개키는 Remote hosts 항목·첫 교환에)하고 받는 쪽은 서명이 맞는 줄만 넘긴다. 가리기 시간은 T802 에 10만 줄 경우를 더해 먼저 잰다.
+- 2026-12-23 결정 0035 조각 1 — 그룹이 있으면 그룹 밖 주인의 예약·체크리스트·Loop·인박스·공지는 안 받는다. 세션 줄은 그대로이고, 멤버의 토큰으로 다른 멤버의 줄을 꾸미는 것은 여전히 된다.
 
 ### 다른 맥 세션 줄 — 서로 다 등록한 맥이 늘면 같은 줄이 여러 번 간다 (2026-12-23 결정 0034 조각 1 작업 중 발견)
 
@@ -142,11 +145,6 @@ Any session may append to `## Open` without running a curation skill.
   - Browser 탭의 세션 고르개는 숨긴(`putAway`) 세션을 그대로 보인다(`App.tsx`).
 - 트리거 — 첫 줄은 공지가 뜻하지 않은 맥에 갔다는 말이 나오거나 폼을 다시 만질 때, 나머지는 제보가 올 때.
 
-### 폰에 다른 맥 세션 — 만들어 두고 켜지 않음 (2026-12-24, 결정 0030 조각 6 의 5)
-
-- 관찰 — 폰 List·Tree 에 다른 맥 줄을 어둡게 그리고 누르면 그 맥 폰 페이지로 가는 것까지 있다(`phone/phoneOtherMacs.ts`, T960 · T961 ③ fixme). 이 맥하고만 짝지은 폰이 다른 맥의 세션 이름과 마지막 줄을 읽게 되는 일이라 사람이 그 화면을 승인한 뒤에 켠다.
-- 트리거 — 사람이 승인하면 `src/main/index.ts` `setupPhone` 에 `otherMacs: () => { hostCatalog.looked(); return hostCatalog.state().hosts }` 를 넣고 T961 ③ 의 fixme 를 푼다.
-
 ### 봇 사진 · 봇 이름 — 머지 전 검토에서 남긴 것 둘 (2026-12-24 decided2 검토, 코드로만 읽음)
 
 - 관찰
@@ -171,6 +169,22 @@ Any session may append to `## Open` without running a curation skill.
   - Loop 를 지우는 동안 시작이 줄에서 기다리면 새 셸이 남을 수 있다(`LoopLauncher.ts`).
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
+
+### 맥 그룹을 API 로 만들고 빼기 (2026-12-24 사람 결정: 열기 — 다음 그룹 PR)
+
+- 관찰 — 그룹은 API 로 읽기만 된다(`GET /v1/group`). 결정 0035 「Only the person adds or removes」 가 막아 두었고, 멤버의 `DELETE /v1/hosts/:host` 는 409 `in_group` 이다. 사람(12-24): 「당연히 필요하고 관리할 수 있어야」.
+- 방향 — 이미 등록된 맥끼리 묶기와 빼기를 REST·MCP 로. 화면과 같은 함수(`MacGroup.confirm`·`remove`·`removePlan`)를 쓴다. 새 맥 넣기는 암호를 물을 수 있어 화면에서만. 같은 PR 에서 0035 의 그 규칙을 먼저 고친다.
+- 트리거 — 맥 그룹이 든 첫 판(12-25 새벽 릴리즈 예정)이 나간 뒤.
+
+### 폰에서 맥 그룹에 넣기·빼기 (2026-12-24 사람 결정: 백로그)
+
+- 관찰 — My Macs(보기·넣기·빼기)는 Mac 화면에만 있다(결정 0035). 폰에서 맥끼리의 로그인을 바꾸는 길은 없다.
+- 트리거 — 밖에서 맥을 빼야 하는 일(잃어버린 맥 등)이 실제로 생길 때. 방향 — 보기와 빼기부터.
+
+### ssh 연결 폴더 주인 확인을 그룹 밖의 원격 연결에도 (2026-12-24 사람 결정: 보류)
+
+- 관찰 — 이어 둔 연결은 `/tmp/climanager-ssh-<uid>`(`src/main/index.ts` `remoteSshControlDir`)에 있고 이름을 누구나 짐작할 수 있다. 링크나 남의 폴더인지 보는 `privateFolder`(`src/main/group/groupFiles.ts`)는 그룹의 연결(`AddMac.ts`·`groupOverSsh.ts`)만 부른다. 같은 맥에 다른 사용자가 있을 때만 문제가 된다. 코드로만 확인.
+- 트리거 — 여러 사람이 쓰는 맥에서 원격 연결을 쓰거나 `remoteSshControlDir` 를 다시 만질 때. 방향 — 폴더를 만드는 자리마다 `privateFolder` 를 부른다.
 
 ### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
 
@@ -1910,6 +1924,14 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 1.61.0 직전이라 기본값만 끔으로 냈다(`TELL_PARENT_WHEN_DONE_DEFAULT`).
 - Trigger: 이 알림을 기본 켬으로 돌리기 전에 반드시.
 - Fix direction: 마지막 턴이 끊긴 아래 세션은 「멈췄다」고 알리거나 버리고, 끊긴 위 세션에는 다시 말을 걸 때까지 들고 있는다. 진짜 Claude 의 `[Request interrupted by user]` 기록과 답을 쓰다 끊긴 턴으로 시험한다. 같이: 밖에서 `X-Client-Name: finished` 를 쓰면 앱 줄로 보인다(`sanitizeClient`).
+- Owner: 없음
+
+### Chat 입력칸 — 칸 폭이 바뀌면 높이를 다시 안 재고, 칩 줄 스크롤 막대가 흰색이다 (2026-12-24 302a5ede 작업 중 발견)
+- Discovered: 2026-12-24 Chat 확대 작업의 전후 캡처(v1.61.1 빌드에도 같음).
+- Evidence: 창 1280 → 900 분할 두 칸에서 안내 글 「Message Claude (Enter to send)」 둘째 줄이 잘린다 — `Composer.tsx` 높이 계산이 글·배율이 바뀔 때만 돈다. 같은 화면에서 `.chat-composer-status` 가 넘치면 어두운 화면에 흰 가로 스크롤 막대가 뜬다(`scrollbar-width: thin` 이 `::-webkit-scrollbar` 규칙을 끈다 · 스크롤 막대를 늘 보이는 Mac). 확대하면 더 넓은 칸에서도 보인다.
+- Why deferred: 확대와 별개인 기존 결함이고, 칩 줄 CSS 는 폰과 같이 쓴다.
+- Trigger: 입력칸이나 칩 줄을 다시 만질 때, 또는 같은 제보.
+- Fix direction: 입력칸 폭을 `ResizeObserver` 로 보고 높이를 다시 잰다 · 줄에 `scrollbar-color` 를 준다(폰 캡처와 함께).
 - Owner: 없음
 
 ## Blocked

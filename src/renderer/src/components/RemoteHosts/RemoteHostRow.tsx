@@ -54,7 +54,7 @@ function cliManagerLine(result: RemoteHostCheckResult, hostName: string): { valu
     return { value: `${result.cliManager} · ${CLI_MANAGER_SESSIONS_TEXT[sessions]}`, tone: sessions === 'ok' ? 'ok' : 'warn' }
 }
 
-function CheckResult({ result, hostName }: { result: RemoteHostCheckResult; hostName: string }) {
+export function CheckResult({ result, hostName }: { result: RemoteHostCheckResult; hostName: string }) {
     if (!result.connected) {
         return (
             <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="false">
@@ -91,14 +91,38 @@ function CheckResult({ result, hostName }: { result: RemoteHostCheckResult; host
     )
 }
 
+/** Check on one entry: `run` asks, `result` is the last answer about the machine the entry names now. */
+export function useHostCheck(host: Pick<RemoteHost, 'id' | 'target'> | undefined): { checking: boolean; result: RemoteHostCheckResult | null; run: () => void } {
+    const [checking, setChecking] = useState(false)
+    const [result, setResult] = useState<RemoteHostCheckResult | null>(null)
+    // Each Check gets a number; an answer whose number is not the latest is dropped. An edited target makes an
+    // old answer — and one still on its way — about another machine (independent review 2026-12-03).
+    const last = useRef(0)
+    useEffect(() => {
+        last.current += 1
+        setResult(null)
+        setChecking(false)
+    }, [host?.target])
+    const run = (): void => {
+        if (checking || !host) return
+        const number = ++last.current
+        setChecking(true)
+        setResult(null)
+        void window.api.checkRemoteHost(host.id)
+            .then((answer) => { if (number === last.current) setResult(answer) })
+            .catch(() => { if (number === last.current) setResult({ connected: false, error: 'The check did not finish.', tookMs: 0 }) })
+            .finally(() => { if (number === last.current) setChecking(false) })
+    }
+    return { checking, result, run }
+}
+
 /**
  * One entry of Settings › Remote hosts: on/off, Check, Edit, Delete (decision 0021). Turning it off or
  * deleting it never touches a session already open on that host.
  */
 export function RemoteHostRow({ host }: { host: RemoteHost }) {
     const [editing, setEditing] = useState(false)
-    const [checking, setChecking] = useState(false)
-    const [check, setCheck] = useState<RemoteHostCheckResult | null>(null)
+    const { checking, result: check, run: runCheck } = useHostCheck(host)
     const [confirmDelete, setConfirmDelete] = useState(false)
 
     useEffect(() => {
@@ -107,32 +131,12 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
         return () => clearTimeout(timer)
     }, [confirmDelete])
 
-    // Each Check gets a number; an answer whose number is not the latest is dropped. An edited target makes an
-    // old answer — and one still on its way — about another machine (independent review 2026-12-03).
-    const checkRun = useRef(0)
-    useEffect(() => {
-        checkRun.current += 1
-        setCheck(null)
-        setChecking(false)
-    }, [host.target])
-
     if (editing) {
         return (
             <li data-remote-host={host.id}>
                 <RemoteHostForm host={host} onSave={(input) => window.api.updateRemoteHost(host.id, input)} onDone={() => setEditing(false)} />
             </li>
         )
-    }
-
-    const runCheck = (): void => {
-        if (checking) return
-        const run = ++checkRun.current
-        setChecking(true)
-        setCheck(null)
-        void window.api.checkRemoteHost(host.id)
-            .then((result) => { if (run === checkRun.current) setCheck(result) })
-            .catch(() => { if (run === checkRun.current) setCheck({ connected: false, error: 'The check did not finish.', tookMs: 0 }) })
-            .finally(() => { if (run === checkRun.current) setChecking(false) })
     }
 
     const buttonClass = 'px-2 py-1 text-[11px] rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-50'

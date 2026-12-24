@@ -1,3 +1,4 @@
+import { groupSshArgs } from './group/groupFiles'
 import { execFileSync, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
@@ -108,7 +109,7 @@ export class RemoteSessions {
         mkdirSync(this.dir, { recursive: true, mode: 0o700 })
         chmodSync(this.dir, 0o700)
         const path = this.scriptPath(sessionId)
-        const script = remoteLauncherScript(target, sessionId, this.ssh)
+        const script = remoteLauncherScript(target, sessionId, this.ssh, groupSshArgs(target.host))
         writeFileSync(path, script, { mode: 0o700 })
         chmodSync(path, 0o700)
         this.setState(sessionId, { state: 'connecting', everConnected: false, scanner: new RemoteStateScanner(), since: Date.now() })
@@ -334,18 +335,21 @@ export class RemoteSessions {
      * The session was ended (sidebar, tab, the API, the phone, its workspace removed): stop its tmux
      * session on the host in the background, and drop the launcher. Never waits and never throws —
      * an unreachable host leaves the remote session running, which is what a drop would do anyway.
+     * Settles when that ssh is over.
      */
-    end(sessionId: string, target: RemoteTarget): void {
+    end(sessionId: string, target: RemoteTarget, options: { runsOn?: boolean } = {}): Promise<void> {
         rmSync(this.scriptPath(sessionId), { force: true })
         rmSync(this.retryFlag(sessionId), { force: true })
         rmSync(this.sshPidFile(sessionId), { force: true })
         this.noteExited(sessionId)
-        if (!isValidRemoteHost(target.host)) return
+        // it leaves this Mac's list only
+        if (options.runsOn || !isValidRemoteHost(target.host)) return Promise.resolve()
         // attached to the person's own tmux: theirs to keep, it only detaches
         const kill = remoteKillCommand(sessionId, target)
-        if (kill === null) return
+        if (kill === null) return Promise.resolve()
         try {
             const child = spawn(this.ssh, [
+                ...groupSshArgs(target.host),
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${KILL_CONNECT_TIMEOUT_SECONDS}`,
                 target.host,
@@ -353,8 +357,13 @@ export class RemoteSessions {
             ], { stdio: 'ignore', detached: true })
             child.on('error', (error) => console.warn('[remote] could not stop the session on', target.host, error.message))
             child.unref()
+            return new Promise((resolve) => {
+                child.once('error', () => resolve())
+                child.once('close', () => resolve())
+            })
         } catch (error) {
             console.warn('[remote] could not stop the session on', target.host, error)
+            return Promise.resolve()
         }
     }
 
@@ -375,7 +384,7 @@ export class RemoteSessions {
         ].join('\n')
         return new Promise((resolve) => {
             let out = ''
-            const child = spawn(this.ssh, ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, remoteSyncCommand(script)], { stdio: ['ignore', 'pipe', 'ignore'] })
+            const child = spawn(this.ssh, [...groupSshArgs(host), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, remoteSyncCommand(script)], { stdio: ['ignore', 'pipe', 'ignore'] })
             const timer = setTimeout(() => child.kill('SIGKILL'), LIST_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => { if (out.length < 256 * 1024) out += chunk.toString('utf8') })
             child.on('error', () => {

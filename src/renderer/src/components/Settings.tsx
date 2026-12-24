@@ -22,6 +22,7 @@ import { PhoneSettings } from './PhoneSettings'
 import { RemoteHostsSettings } from './RemoteHosts/RemoteHostsSettings'
 import { CHANGELOG_URL } from '../constants/links'
 import { FeedbackModeSetting } from './Feedback/FeedbackModeSetting'
+import { AppLogSetting } from './AppLogSetting'
 import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
 import { StatusCommandSetting } from './StatusCommandSetting'
 import { SessionStatusOptions } from './SessionStatusOptions'
@@ -196,20 +197,21 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             // Get app version
             window.api.getAppVersion().then(setAppVersion)
             window.api.ptyDaemonRunning().then(setDaemon).catch(() => setDaemon(null))
-
-            // Listen for update status
-            const unsubscribe = window.api.onUpdateStatus((data) => {
-                setUpdateState({
-                    status: data.status as UpdateStatus,
-                    version: data.version,
-                    percent: data.percent,
-                    message: data.message
-                })
-            })
-
-            return () => unsubscribe()
         }
     }, [isOpen, initialCategory])
+
+    const isOpenRef = useRef(isOpen)
+    isOpenRef.current = isOpen
+    useEffect(() => window.api.onUpdateStatus((data) => {
+        const followedWhileClosed = data.status === 'downloading' || data.status === 'ready' || data.downloadFailed
+        if (!isOpenRef.current && !followedWhileClosed) return
+        setUpdateState({
+            status: data.status as UpdateStatus,
+            version: data.version,
+            percent: data.percent,
+            message: data.message
+        })
+    }), [])
 
     const handleCheckForUpdate = async () => {
         setUpdateState({ status: 'checking' })
@@ -668,6 +670,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             />
                                         </div>
                                         <FeedbackModeSetting />
+                                        <AppLogSetting on={settings.appLog !== false} onChange={appLog => setSettings(prev => ({ ...prev, appLog }))} />
                                     </div>
 
                                     <div className="mt-6 pt-6 border-t border-white/10">

@@ -1,13 +1,20 @@
 import React from 'react'
-import { Download, Loader2 } from 'lucide-react'
+import { Download, Loader2, RefreshCw } from 'lucide-react'
 
-// Update status: 'available' | 'downloading' | 'ready'
-export type UpdateStatus = 'available' | 'downloading' | 'ready'
+export type UpdateStatus = 'available' | 'downloading' | 'ready' | 'failed'
+
+const TITLES: Record<UpdateStatus, string> = {
+    available: 'Update Available',
+    downloading: 'Update Available',
+    ready: 'Update Ready',
+    failed: 'Download Failed'
+}
 
 interface UpdateNotificationProps {
     status: UpdateStatus
     version?: string
     percent?: number
+    error?: string
     onDownload?: () => void
     onInstall?: () => void
     onLater?: () => void
@@ -17,16 +24,17 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     status,
     version,
     percent = 0,
+    error,
     onDownload = () => {},
     onInstall = () => {},
     onLater = () => {}
 }) => {
     return (
-        <div className="fixed bottom-4 left-4 z-50 animate-fade-in">
+        <div className="fixed bottom-4 left-4 z-50 animate-fade-in" data-update-notification={status}>
             <div className="bg-[#1e1e1e] border border-white/10 rounded-lg shadow-lg p-2.5 w-[240px] flex flex-col gap-2 backdrop-blur-md bg-opacity-90">
                 <div className="flex flex-col gap-0.5 px-0.5">
                     <h3 className="text-sm font-medium text-white">
-                        {status === 'ready' ? 'Update Ready' : 'Update Available'}
+                        {TITLES[status]}
                     </h3>
                     {version && <span className="text-xs text-gray-400">v{version}</span>}
                 </div>
@@ -47,6 +55,12 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                     </div>
                 )}
 
+                {status === 'failed' && error && (
+                    <p className="px-0.5 text-xs text-red-300 line-clamp-2 break-words" title={error} data-update-error>
+                        {error}
+                    </p>
+                )}
+
                 {/* Buttons */}
                 {status !== 'downloading' && (
                     <div className="flex gap-2">
@@ -64,6 +78,16 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                             >
                                 <Download size={12} />
                                 Download
+                            </button>
+                        )}
+
+                        {status === 'failed' && (
+                            <button
+                                onClick={onDownload}
+                                className="flex-1 px-2 py-1.5 rounded text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white transition-colors flex items-center justify-center gap-1"
+                            >
+                                <RefreshCw size={12} />
+                                Try Again
                             </button>
                         )}
 

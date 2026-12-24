@@ -60,9 +60,10 @@ know X".
 | [0032](0032-starred-messages-keep-their-words.md) | A star belongs to a conversation and keeps the message's words, masked, on this Mac only; a message that does not fit is never replaced by another | active |
 | [0033](0033-first-prompt-goes-in-with-the-start-command.md) | A new session's first prompt goes in with the start command, from a private file; it is stored nowhere else and never typed again by the app | proposed |
 | [0034](0034-shared-work-has-one-owner-mac.md) | Notices, Autocron jobs, checklists, loops and the inbox are seen on every Mac; one owner Mac holds and runs each, edits are asked of it once; notices go to each Mac directly | proposed |
-| [0035](0035-macs-in-one-group.md) | The person's Macs are one group: confirmed once on one Mac, told to each directly, a key of its own per Mac; what 0034 shares stays within it | proposed |
+| [0035](0035-macs-in-one-group.md) | The person's Macs are one group: confirmed once on one Mac, told to each directly, a key of its own per Mac; what 0034 shares stays within it | active |
 | [0036](0036-ending-a-session-can-wait.md) | Ending a session can wait 15 seconds: gone from every list at once, its terminal alive until then, Undo puts it back as it was | proposed |
 | [0037](0037-finished-sessions-tell-the-one-above.md) | A finished session tells the one that gave it the work, once — up the Tree, typed like a notice, not when it already knows | proposed |
+| [0039](0039-app-log-says-what-happened-not-what-was-said.md) | The app's own log: on by default, this Mac only, and only events, codes, numbers and places in the code — words have no way in | active |
 
 ## Template
 

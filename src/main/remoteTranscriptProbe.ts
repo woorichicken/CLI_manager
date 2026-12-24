@@ -11,7 +11,7 @@ import collections, contextlib, hashlib, json, os, pathlib, re, shutil, subproce
 Path = pathlib.Path
 home = Path.home()
 uuid = re.compile(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}')
-rows, chunk = json.loads(sys.argv[1])
+rows, chunk, budget = json.loads(sys.argv[1])
 children = collections.defaultdict(list)
 commands = {}
 groups = {}
@@ -209,6 +209,7 @@ def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b''):
     sys.stdout.buffer.write(data)
 
 def copy(row):
+    global budget
     config = Path(os.getenv('CLAUDE_CONFIG_DIR') or home / '.claude')
     for pid in row['tree']:
         agent = program(commands[pid])
@@ -254,7 +255,9 @@ def copy(row):
                     or row.get('version', version) != version or offset > size):
                 offset = 0
             stream.seek(offset)
-            return frame(row, agent, key, version, size, offset, stream.read(min(chunk, size - offset)))
+            data = stream.read(min(chunk, budget, size - offset))
+            budget -= len(data)
+            return frame(row, agent, key, version, size, offset, data)
     frame(row)
 
 for line in command(['ps', '-axww', '-o', 'pid=,ppid=,pgid=,tpgid=,args='], check=False):

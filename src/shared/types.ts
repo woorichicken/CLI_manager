@@ -3,7 +3,7 @@ import type { HostMemo } from './hostMemo'
 import { sameChord } from './shortcutKeys'
 import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
-import type { RemoteTarget } from './remoteSession'
+import { remoteHostLabel, type RemoteTarget } from './remoteSession'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
 
 // Session status for Claude Code monitoring (claude-squad 방식)
@@ -399,6 +399,8 @@ export interface UserSettings {
     usageAlerts?: UsageAlertSettings
     // Feedback email for issue reporting
     feedbackEmail?: string
+    /** The app's own log in userData/app-log — default on; it stays on this Mac (decision 0039). */
+    appLog?: boolean
     // Loop Dashboard: loop-count detection tuning
     loopDetection?: LoopDetectionConfig
     // Local HTTP/MCP API that lets an AI open and drive terminal sessions
@@ -1200,7 +1202,7 @@ export function aiControlTitle(session: TerminalSession): string | undefined {
     const host = session.remote?.hostOwned && session.hostAiControl
     if (host && session.remote) {
         const local = session.aiControl ? ` and ${session.aiControl.client} here` : ''
-        return `AI connected — driven by ${host.client} on ${session.remote.host}${local}.`
+        return `AI connected — driven by ${host.client} on ${remoteHostLabel(session.remote.host)}${local}.`
     }
     if (session.aiControl) return `AI connected — driven by ${session.aiControl.client}. Turn the AI Control API off in Settings to end its access.`
     return undefined
