@@ -1107,6 +1107,13 @@ function str(args: Record<string, unknown>, key: string, required = false): stri
     return value
 }
 
+/** An argument the tool does not read is the caller's mistake (a link sent as `link` is silently lost) — refused, like POST /v1/inbox. */
+function refuseUnknown(tool: string, args: Record<string, unknown>, known: readonly string[]): void {
+    const unknown = Object.keys(args).filter((key) => !known.includes(key))
+    if (unknown.length === 0) return
+    throw new InvalidParams(`Unknown argument${unknown.length > 1 ? 's' : ''} ${unknown.map((key) => `"${key}"`).join(', ')}. ${tool} takes: ${known.join(', ')}.`)
+}
+
 function num(args: Record<string, unknown>, key: string): number | undefined {
     const value = args[key]
     if (value === undefined || value === null) return undefined
@@ -1423,6 +1430,7 @@ async function callTool(
         case 'remove_session_relation':
             return JSON.stringify(service.removeRelation(str(args, 'session_id', true)!, str(args, 'other_id', true)!), null, 1)
         case 'inbox_notify':
+            refuseUnknown(name, args, ['kind', 'text', 'url', 'session_id'])
             return JSON.stringify(
                 service.notifyInbox({
                     kind: args.kind,

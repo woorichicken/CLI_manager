@@ -424,6 +424,14 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
 - Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
 
+### Control API — 인박스 밖의 경로와 도구는 모르는 필드를 조용히 버린다
+- Discovered: 2026-12-17 qa-1217 갈래 A(인박스에서), 2026-12-24 PR #532 리뷰에서 나머지를 확인.
+- Evidence: `POST /v1/inbox` 와 MCP `inbox_notify` 는 이제 모르는 이름을 거절한다. `POST /v1/sessions` · `POST /v1/checklists` 와 다른 MCP 도구는 아무 말 없이 버린다.
+- Why deferred: 경로마다 받는 필드 목록을 세야 하고, 옛 clim·다른 맥이 보내는 칸을 하나라도 빠뜨리면 되던 요청이 막힌다.
+- Trigger: 잘못된 이름으로 보낸 값이 사라진 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
+- Fix direction: 경로마다 받는 필드 목록을 두고 `rejectUnknownFields`(ControlApiServer) · `refuseUnknown`(controlApiMcp)을 쓴다. 옛 판이 보내는 칸은 받는 것으로 적는다.
+- Owner: 없음
+
 ### `record-claude.cjs` 로 메뉴를 한 키씩 밟을 수 없다
 - Discovered: 2026-12-16 fb-1216 — 2.1.348 질문 화면을 녹화하려다 단계마다 Enter 가 두 번 가서(프롬프트 칸이 붙여넣기로 먹는 경우 대비) 질문이 바로 넘어갔다. 세션 스크래치패드에 따로 짠 node-pty 드라이버로 찍었다.
 - Why deferred: 이번엔 한 번 쓰고 버리는 드라이버로 충분했다. 다음 판 화면 녹화가 또 필요하면 같은 걸 다시 짠다.

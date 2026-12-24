@@ -124,7 +124,7 @@ function optionalNumber(value: unknown, key: string): number | undefined {
     return n
 }
 
-/** What POST /v1/inbox reads of a body — every sender (REST agents, the MCP inbox_notify tool, another Mac) sends only these. */
+/** What POST /v1/inbox reads of a body. The MCP tool inbox_notify does not come this way and refuses on its own (controlApiMcp). */
 const INBOX_BODY_FIELDS = ['kind', 'text', 'url', 'sessionId'] as const
 
 /** A body key the route does not read is a caller's mistake (a link sent as `link` is silently lost) — refused, like PATCH /v1/settings refuses an unknown setting. */

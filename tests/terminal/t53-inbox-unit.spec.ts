@@ -17,7 +17,7 @@ import { DEFAULT_CONTROL_API, type InboxRequest } from '../../src/shared/types'
 /**
  * T53 — InboxStore rules, without Electron: input checks, the repeat rule,
  * the 200 cap, read retention, and what goes when a session goes.
- * The last test is POST /v1/inbox's unknown-field refusal, over real HTTP (backlog qa-1217).
+ * The last two are the unknown-field refusals of POST /v1/inbox and the MCP tool inbox_notify, over real HTTP (backlog qa-1217).
  */
 
 function fakeStore(initial: Record<string, unknown> = {}) {
@@ -149,6 +149,47 @@ test.describe('T53 inbox store', () => {
             // what senders send today — kind, text, url, sessionId — still goes through
             const good = await post({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', sessionId: 's1' })
             expect(good.status).toBe(200)
+            expect(calls).toHaveLength(1)
+            expect(calls[0]).toMatchObject({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', sessionId: 's1' })
+        } finally {
+            await server.apply({ ...DEFAULT_CONTROL_API, enabled: false })
+            fs.rmSync(home, { recursive: true, force: true })
+        }
+    })
+
+    test('the MCP tool inbox_notify refuses an argument it does not take; what it takes goes through', async () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t53-'))
+        const calls: Array<Record<string, unknown>> = []
+        const service = {
+            clearOrchestrators: () => {},
+            noteCaller: () => {},
+            onChecklistOwner: async () => null,
+            notifyInbox: (input: Record<string, unknown>) => {
+                calls.push(input)
+                return { request: { id: 'r1' }, created: true }
+            }
+        } as unknown as ControlApiService
+        const server = new ControlApiServer({ service, store: fakeStore(), appVersion: 't53', homeDir: home })
+        try {
+            const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+            expect(state.running, state.error).toBe(true)
+            const notify = async (args: Record<string, unknown>) => {
+                const res = await fetch(state.url + '/mcp', {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Client-Name': 't53' },
+                    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'inbox_notify', arguments: args } })
+                })
+                return JSON.stringify(await res.json())
+            }
+
+            const bad = await notify({ text: 'Sign in', link: 'https://example.com/login' })
+            expect(bad).toContain('Unknown argument')
+            expect(bad).toContain('link')
+            expect(bad).toContain('kind, text, url, session_id')
+            expect(calls).toHaveLength(0)
+
+            const good = await notify({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', session_id: 's1' })
+            expect(good).toContain('r1')
             expect(calls).toHaveLength(1)
             expect(calls[0]).toMatchObject({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', sessionId: 's1' })
         } finally {
