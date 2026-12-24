@@ -73,7 +73,8 @@ test('T1403 a line being written for the bot while Edit waits is still there aft
     await line.fill('look at the queue')
     await answerEdit()
     await expect(view.page.getByTestId('autocron-name')).toHaveValue('Morning round')
-    await expect(line).toBeHidden()
+    // this page has no stylesheet: the class is what hides it in the app
+    await expect(view.page.locator('.hidden [data-bot-wake-input]')).toHaveCount(1)
     await view.page.getByTestId('autocron-form').getByRole('button', { name: 'Cancel' }).click()
     await expect(line).toHaveValue('look at the queue')
 })
