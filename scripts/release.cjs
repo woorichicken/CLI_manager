@@ -31,6 +31,7 @@ const { execFileSync, execSync, spawnSync } = require('child_process')
 const { existsSync, readFileSync, writeFileSync, rmSync, renameSync, readdirSync } = require('fs')
 const { tmpdir } = require('os')
 const { join } = require('path')
+const { checkAppChips, describeWrong } = require('./app-chips.cjs')
 
 const ROOT = join(__dirname, '..')
 const RELEASE_DIR = join(ROOT, 'release')
@@ -426,6 +427,44 @@ function buildMac() {
     return true
 }
 
+// electron-builder names the folder of the x64 app without its chip.
+const BUILT_APPS = [
+    { arch: 'arm64', folder: 'mac-arm64' },
+    { arch: 'x64', folder: 'mac' }
+]
+
+/** Gatekeeper's own verdict on a built app, who signed it, and whether everything in it is built for the app's chip. */
+function verifyBuiltApp(arch, appPath) {
+    if (!existsSync(appPath)) {
+        fail(`${arch} app not found`, appPath)
+        return
+    }
+
+    const spctl = tryRun('spctl', ['-a', '-vvv', '-t', 'install', appPath])
+    if (/source=Notarized Developer ID/.test(spctl.out ?? '')) {
+        pass(`${arch} notarized`, 'Gatekeeper accepts the app')
+    } else {
+        fail(
+            `${arch} app is not notarized`,
+            (spctl.out ?? '').split('\n').slice(0, 2).join(' ').trim(),
+            'do not publish — users would hit a Gatekeeper block on first launch'
+        )
+    }
+
+    const sign = tryRun('codesign', ['-dv', '--verbose=2', appPath])
+    const team = /TeamIdentifier=(\S+)/.exec(sign.out ?? '')?.[1]
+    if (team && team !== 'not set') pass(`${arch} signed`, `team ${team}`)
+    else fail(`${arch} app is not signed`)
+
+    try {
+        const { chip, count, wrong } = checkAppChips(appPath, arch)
+        if (wrong.length === 0) pass(`${arch} programs`, `all ${count} built for ${chip}`)
+        else fail(`${arch} app holds programs for another chip`, describeWrong(wrong), 'see scripts/after-pack.cjs')
+    } catch (error) {
+        fail(`${arch} programs could not be read`, error.message)
+    }
+}
+
 /**
  * Confirms the artifacts are actually publishable.
  *
@@ -467,30 +506,7 @@ function verifyArtifacts(version) {
         }
     }
 
-    // The gate that matters: Gatekeeper's own verdict on the built app.
-    const appPath = join(RELEASE_DIR, 'mac-arm64', 'CLI Manager.app')
-    const fallbackApp = join(RELEASE_DIR, 'mac', 'CLI Manager.app')
-    const target = existsSync(appPath) ? appPath : fallbackApp
-
-    if (existsSync(target)) {
-        const spctl = tryRun('spctl', ['-a', '-vvv', '-t', 'install', target])
-        if (/source=Notarized Developer ID/.test(spctl.out ?? '')) {
-            pass('notarized', 'Gatekeeper accepts the app')
-        } else {
-            fail(
-                'app is not notarized',
-                (spctl.out ?? '').split('\n').slice(0, 2).join(' ').trim(),
-                'do not publish — users would hit a Gatekeeper block on first launch'
-            )
-        }
-
-        const sign = tryRun('codesign', ['-dv', '--verbose=2', target])
-        const team = /TeamIdentifier=(\S+)/.exec(sign.out ?? '')?.[1]
-        if (team && team !== 'not set') pass('signed', `team ${team}`)
-        else fail('app is not signed')
-    } else {
-        fail('built app not found', 'looked in mac-arm64/ and mac/')
-    }
+    for (const { arch, folder } of BUILT_APPS) verifyBuiltApp(arch, join(RELEASE_DIR, folder, 'CLI Manager.app'))
 
     return expected.filter((name) => files.includes(name)).map((name) => join(RELEASE_DIR, name))
 }
@@ -631,4 +647,4 @@ function main() {
 
 if (require.main === module) process.exit(main())
 
-module.exports = { checkInstalledDependencies, hasFailed: () => failed }
+module.exports = { checkInstalledDependencies, verifyArtifacts, hasFailed: () => failed }
