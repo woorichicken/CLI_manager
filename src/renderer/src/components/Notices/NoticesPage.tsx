@@ -26,6 +26,8 @@ export function NoticesPage({ active, workspaces, onShowSession, onBack }: Notic
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active, onBack)
+    const [openForms, setOpenForms] = useState(0)
+    const countForm = useCallback((by: 1 | -1) => setOpenForms((count) => count + by), [])
     return (
         <div
             ref={root}
@@ -35,12 +37,24 @@ export function NoticesPage({ active, workspaces, onShowSession, onBack }: Notic
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            {active && <NoticesBody workspaces={workspaces} onShowSession={onShowSession} />}
+            {(active || openForms > 0) && <NoticesBody active={active} workspaces={workspaces} onShowSession={onShowSession} onForm={countForm} />}
         </div>
     )
 }
 
-function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'active' | 'onBack'>): React.ReactElement {
+type OnForm = (by: 1 | -1) => void
+
+/** While a form is open the page stays mounted behind the sessions too: what is typed in it is nowhere else. */
+function OpenNoticeForm({ onForm, ...form }: React.ComponentProps<typeof NoticeForm> & { onForm: OnForm }): React.ReactElement {
+    useEffect(() => {
+        onForm(1)
+        return () => onForm(-1)
+    }, [onForm])
+    return <NoticeForm {...form} />
+}
+
+/** Behind (`active` off, a form open) it reads nothing. */
+function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omit<NoticesPageProps, 'onBack'> & { onForm: OnForm }): React.ReactElement {
     const [notices, setNotices] = useState<NoticeView[] | null>(null)
     const [folders, setFolders] = useState<SessionFolder[]>([])
     const [composing, setComposing] = useState(false)
@@ -51,22 +65,26 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
         window.api.getNotices().then(setNotices).catch((error) => console.error('[notices] read failed', error))
     }, [])
     useEffect(() => {
+        if (!inFront) return undefined
         load()
         const off = window.api.onNoticesChanged(load)
         return off
-    }, [load])
+    }, [inFront, load])
     useEffect(() => {
+        if (!inFront) return
         window.api.getNoticeMacs().then(setMacs).catch(() => undefined)
         window.api.getMacGroup().then((group) => setGrouped(group.macs !== null)).catch(() => undefined)
-    }, [composing])
+    }, [inFront, composing])
     const elsewhere = (notices ?? []).some((notice) => notice.macs.length > 0)
     useEffect(() => {
-        if (!elsewhere) return undefined
+        if (!inFront || !elsewhere) return undefined
         const timer = setInterval(load, OTHER_MACS_REFRESH_MS)
         return () => clearInterval(timer)
-    }, [elsewhere, load])
+    }, [inFront, elsewhere, load])
     // a session opened, closed or renamed changes who a notice reaches
-    useEffect(load, [workspaces, load])
+    useEffect(() => {
+        if (inFront) load()
+    }, [inFront, workspaces, load])
     useEffect(() => {
         window.api.getSessionFolders().then(setFolders).catch(() => undefined)
         return window.api.onSessionFolders(setFolders)
@@ -94,7 +112,8 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
             key={notice.id}
             notice={notice}
             editForm={(close) => (
-                <NoticeForm
+                <OpenNoticeForm
+                    onForm={onForm}
                     editing={notice}
                     sessions={sessions}
                     folders={folders}
@@ -145,7 +164,8 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
             <div className="flex-1 min-h-0 overflow-y-auto">
                 <div className="mx-auto max-w-[960px] px-4 pb-4 pt-2 space-y-3">
                     {composing && (
-                        <NoticeForm
+                        <OpenNoticeForm
+                            onForm={onForm}
                             sessions={sessions}
                             folders={folders}
                             macs={macs}
