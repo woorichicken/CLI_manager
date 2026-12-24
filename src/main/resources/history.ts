@@ -49,42 +49,83 @@ export function pointsOf(rows: SystemRow[], from: number, to: number, stepMs: nu
     return points
 }
 
-const WHY_STOPPED: Record<StopReason, ResourceGapWhy> = { off: 'recording-off', failed: 'recorder-failed' }
+export type Began = 'going' | StopReason
+export type Next = 'started' | 'resumed after off' | 'resumed after failed' | 'stopped' | 'nothing'
+const always = (why: ResourceGapWhy): Record<Next, ResourceGapWhy> => ({ started: why, 'resumed after off': why, 'resumed after failed': why, stopped: why, nothing: why })
 
-function whyEmpty(marks: RecordingMark[], start: number, end: number): ResourceGapWhy {
-    const before = marks.filter((mark) => mark.at <= start).at(-1)
-    if (before?.kind === 'stopped') return WHY_STOPPED[before.why]
+/**
+ * Why nothing was recorded between two marks: by what the first of them says (`going`: recording went on, or no mark), then
+ * by what comes next. A stop explains all that follows it; with none, the next mark tells what had ended without a word.
+ */
+export const WHY_EMPTY: Record<Began, Record<Next, ResourceGapWhy>> = {
+    off: always('recording-off'),
+    failed: always('recorder-failed'),
+    closed: always('app-closed'),
+    going: { started: 'app-closed', 'resumed after off': 'recording-off', 'resumed after failed': 'recorder-failed', stopped: 'asleep-or-paused', nothing: 'asleep-or-paused' }
+}
+
+function whyEmpty(began: RecordingMark | undefined, next: RecordingMark | undefined): ResourceGapWhy {
+    const then: Next = !next ? 'nothing' : next.kind === 'resumed' ? `resumed after ${next.after}` : next.kind
+    return WHY_EMPTY[began?.kind === 'stopped' ? began.why : 'going'][then]
+}
+
+type Gap = ResourceHistoryView['gaps'][number]
+
+/** One empty stretch, cut at each mark in it; a piece too short to be a gap goes with the one before it, the first with the one after. */
+function explained(marks: RecordingMark[], from: number, to: number, last: SystemRow | undefined): Gap[] {
+    let began = marks.filter((mark) => mark.at <= from).at(-1)
+    // recorded since that mark: whatever stopped it then is over
+    if (began && last && began.at <= last.at - last.ms) began = undefined
+    const pieces: Gap[] = []
+    let start = from
     for (const mark of marks) {
-        if (mark.kind === 'stopped' && mark.at > start && mark.at < end) return WHY_STOPPED[mark.why]
-        if (mark.kind === 'resumed' && mark.at > start && mark.at <= end + SEAM_MS) return WHY_STOPPED[mark.after]
+        if (mark.at <= from || mark.at > to + SEAM_MS || (mark.kind === 'stopped' && mark.at >= to)) continue
+        const end = Math.min(mark.at, to)
+        pieces.push({ from: start, to: end, why: whyEmpty(began, mark) })
+        began = mark
+        start = end
     }
-    return marks.some((mark) => mark.kind === 'started' && mark.at > start && mark.at <= end + GAP_MS) ? 'app-closed' : 'asleep-or-paused'
+    if (start < to) pieces.push({ from: start, to, why: whyEmpty(began, undefined) })
+    const length = (piece: Gap): number => piece.to - piece.from
+    const long = pieces.filter((piece) => length(piece) > GAP_MS)
+    const kept = long.length ? long : [pieces.reduce((most, piece) => (length(piece) > length(most) ? piece : most))]
+    const gaps: Gap[] = []
+    for (const [index, piece] of kept.entries()) {
+        const whole = { from: index ? piece.from : from, to: kept[index + 1]?.from ?? to, why: piece.why }
+        const before = gaps.at(-1)
+        if (before?.why === whole.why) before.to = whole.to
+        else gaps.push(whole)
+    }
+    return gaps
 }
 
 /** Stretches inside [from, to] with no row; `marks` are all there are, in order: one before `from` may say why it is still empty. */
-export function gapsOf(rows: SystemRow[], from: number, to: number, marks: RecordingMark[], since: number | null): ResourceHistoryView['gaps'] {
-    const gaps: ResourceHistoryView['gaps'] = []
+export function gapsOf(rows: SystemRow[], from: number, to: number, marks: RecordingMark[], since: number | null): Gap[] {
+    const gaps: Gap[] = []
     let covered = from
+    let last: SystemRow | undefined
     const add = (start: number, end: number): void => {
         if (end - start <= GAP_MS) return
-        const before = since === null || end <= since + SEAM_MS
-        gaps.push({ from: start, to: end, why: before ? 'before-first-record' : whyEmpty(marks, start, end) })
+        if (since === null || end <= since + SEAM_MS) gaps.push({ from: start, to: end, why: 'before-first-record' })
+        else gaps.push(...explained(marks, start, end, last))
     }
     for (const row of rows) {
         add(covered, Math.min(row.at - row.ms, to))
+        if (row.at >= covered) last = row
         covered = Math.max(covered, row.at)
     }
     add(covered, to)
     return gaps
 }
 
-/** off: the person's switch · failed: the helper kept ending. */
-export type StopReason = 'off' | 'failed'
+/** off: the person's switch · failed: the helper kept ending · closed: CLI Manager quit. */
+export type StopReason = 'off' | 'failed' | 'closed'
 /** When the recording began and stopped, and why: what an empty stretch is explained with. */
 export type RecordingMark =
     | { at: number; kind: 'started'; afterRestart: boolean }
-    | { at: number; kind: 'stopped'; why: StopReason }
-    | { at: number; kind: 'resumed'; after: StopReason }
+    /** `sinceStart`: CLI Manager was started with the recording off. */
+    | { at: number; kind: 'stopped'; why: StopReason; sinceStart?: true }
+    | { at: number; kind: 'resumed'; after: Exclude<StopReason, 'closed'> }
 export type StoredEvent =
     | { at: number; kind: 'opened' | 'ended'; name: string }
     | RecordingMark
@@ -156,11 +197,12 @@ export function pressureSpells(rows: SystemRow[]): ResourceEvent[] {
     })
 }
 
-const STOPPED_WORDS: Record<StopReason, { title: string; detail: string }> = {
+type Told = Exclude<StopReason, 'closed'>
+const STOPPED_WORDS: Record<Told, { title: string; detail: string }> = {
     off: { title: 'Recording was switched off', detail: 'Nothing is recorded while it is off' },
     failed: { title: 'Recording stopped', detail: 'The program that reads this Mac kept ending' }
 }
-const RESUMED_WORDS: Record<StopReason, { title: string; detail: string }> = {
+const RESUMED_WORDS: Record<Told, { title: string; detail: string }> = {
     off: { title: 'Recording was switched on', detail: 'CLI Manager was open, the recording was off' },
     failed: { title: 'Recording went on again', detail: 'The program that reads this Mac runs again' }
 }
@@ -169,7 +211,7 @@ export function eventsOf(rows: SystemRow[], stored: StoredEvent[]): ResourceEven
     const events: ResourceEvent[] = [...bursts(stored, 'opened'), ...bursts(stored, 'ended'), ...diskDrops(rows), ...pressureSpells(rows)]
     for (const event of stored) {
         if (event.kind === 'started') events.push({ at: event.at, kind: 'app-started', title: event.afterRestart ? 'The Mac restarted' : 'CLI Manager started', detail: event.afterRestart ? 'CLI Manager started again after it' : 'Nothing is recorded while it is closed', severe: false })
-        if (event.kind === 'stopped') events.push({ at: event.at, kind: 'recording-stopped', ...STOPPED_WORDS[event.why], severe: false })
+        if (event.kind === 'stopped' && event.why !== 'closed' && !event.sinceStart) events.push({ at: event.at, kind: 'recording-stopped', ...STOPPED_WORDS[event.why], severe: false })
         if (event.kind === 'resumed') events.push({ at: event.at, kind: 'recording-resumed', ...RESUMED_WORDS[event.after], severe: false })
         if (event.kind === 'report') events.push({ at: event.at, kind: 'macos-memory-report', ...memoryReportWords(event), severe: event.verdict === 'mac-short' })
     }

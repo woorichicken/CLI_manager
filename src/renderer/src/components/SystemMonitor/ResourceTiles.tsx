@@ -30,7 +30,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
     const disk = now?.now?.disk
     const short = memory !== undefined && memory.pressure !== 'normal'
     const { cpuPercent, corePercents, sessions } = tilesNow(now, info)
-    const { total, agents, working, waiting, memoryBytes } = sessions ?? { total: 0, agents: 0, working: 0, waiting: 0, memoryBytes: 0 }
+    const { total, agents, working, waiting, unseen, memoryBytes } = sessions ?? { total: 0, agents: 0, working: 0, waiting: 0, unseen: 0, memoryBytes: 0 }
     return (
         <div className={`grid gap-2 ${wide ? 'grid-cols-4' : 'grid-cols-2'}`} data-system-monitor-meters>
             <Tile name="cpu" label="CPU now" value={cpuPercent === null ? '—' : `${Math.round(cpuPercent)}%`} detail={info?.cpu.coreSummary ?? (now?.now ? `${now.now.cores} cores` : info ? `${info.cpu.count} cores` : '')}>
@@ -52,7 +52,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
             />
             <Tile
                 name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : !sessions ? '—' : `${total} session${total === 1 ? '' : 's'}`}
-                title={`${total} session${total === 1 ? '' : 's'}`}
+                title={`${total} session${total === 1 ? '' : 's'}${unseen ? `\n${unseen} opened from another Mac and not shown here: whether ${unseen === 1 ? 'it works' : 'they work'} is not known` : ''}`}
                 detail={(
                     <>
                         <span className="sr-only" data-system-monitor-total>{total}</span>
@@ -60,6 +60,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
                             <span data-system-monitor="activity">
                                 <span className={working ? 'text-blue-300' : undefined} data-system-monitor-working={working}>{working} working</span>{' · '}
                                 <span className={waiting ? 'text-amber-300' : undefined} data-system-monitor-waiting={waiting}>{waiting} waiting</span>
+                                {unseen > 0 && <span data-system-monitor-unseen={unseen}>{` · ${unseen} not known`}</span>}
                             </span>
                         )}
                         {memoryBytes > 0 && ` · ${memoryWords(memoryBytes)} together`}

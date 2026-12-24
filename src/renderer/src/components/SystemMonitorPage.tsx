@@ -61,8 +61,8 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
     const [range, setRange] = useState(lastRange)
     const [chosen, setChosen] = useState(lastMac)
     const [moment, setMoment] = useState<number | null>(null)
-    const { info, loading } = useSystemInfo(refreshKey)
     const { macs, now } = useMacs(refreshKey)
+    const { info, loading } = useSystemInfo(refreshKey, nowOf(now, null).value?.now != null)
     const history = useHistory(chosen, range, refreshKey)
     const users = useUsersAt(chosen, moment, refreshKey)
     const current = nowOf(now, chosen)
@@ -135,9 +135,16 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
     )
 }
 
-function useSystemInfo(refreshKey: number): { info: SystemInfo | null; loading: boolean } {
+/** Read when the page opens, on Refresh, and when the recording stops: from then on the tiles show this. */
+function useSystemInfo(refreshKey: number, recorded: boolean): { info: SystemInfo | null; loading: boolean } {
     const [info, setInfo] = useState<SystemInfo | null>(null)
     const [loading, setLoading] = useState(true)
+    const [stops, setStops] = useState(0)
+    const wasRecorded = useRef(false)
+    useEffect(() => {
+        if (wasRecorded.current && !recorded) setStops((count) => count + 1)
+        wasRecorded.current = recorded
+    }, [recorded])
     useEffect(() => {
         let alive = true
         setLoading(true)
@@ -146,7 +153,7 @@ function useSystemInfo(refreshKey: number): { info: SystemInfo | null; loading: 
             .catch((error) => console.error('Failed to get system info:', error))
             .finally(() => { if (alive) setLoading(false) })
         return () => { alive = false }
-    }, [refreshKey])
+    }, [refreshKey, stops])
     return { info, loading }
 }
 

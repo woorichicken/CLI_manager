@@ -20,7 +20,7 @@ const recording = shape({ state: text, since: orNull(number), sizeBytes: number,
 const isNow = shape({
     mac: text, recording, status: oneOf('ok', 'memory-short', 'disk-low'), now: orNull(shape({ at: number, cpuPercent: number, cores: number, memory, disk })),
     corePercents: orNull(listOf(number, 1_024)),
-    sessions: shape({ count: number, agents: number, working: number, waiting: number, memoryBytes: number })
+    sessions: shape({ count: number, agents: number, working: number, waiting: number, unseen: number, memoryBytes: number })
 })
 const isHistory = shape({
     mac: text, from: number, to: number, stepMs: number, memoryTotalBytes: orNull(number), recording,

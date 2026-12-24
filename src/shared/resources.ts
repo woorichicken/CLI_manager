@@ -87,8 +87,11 @@ export interface ResourcesNow {
     now: ResourceTotals | null
     /** Each core's share over the same stretch as `now.cpuPercent`, 0–100; null on the first reading and without one. */
     corePercents: number[] | null
-    /** The sessions that run on this Mac, at the moment of `now`; `waiting` is for the person. */
-    sessions: { count: number; agents: number; working: number; waiting: number; memoryBytes: number }
+    /**
+     * The sessions that run on this Mac, at the moment of `now`. `waiting` is for the person. `unseen`: those CLI Manager
+     * here has no screen of (another Mac opened them) — whether they work or wait is not known.
+     */
+    sessions: { count: number; agents: number; working: number; waiting: number; unseen: number; memoryBytes: number }
 }
 
 export interface ResourcePoint {

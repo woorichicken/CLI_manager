@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'fs'
-import { cpus } from 'os'
+import { cpus, uptime } from 'os'
 import { join } from 'path'
 import {
     resourceStatus,
@@ -16,7 +16,7 @@ import type { SystemRow } from './condense'
 import { condenseSystem, leastKnown } from './condense'
 import type { HelperTick, SystemReading } from './helperLines'
 import { cpuUsageBetween, type CpuTimes } from '../systemMonitorInfo'
-import { eventsOf, gapsOf, pointsOf, pressureOf, type StopReason } from './history'
+import { eventsOf, gapsOf, pointsOf, pressureOf, type RecordingMark, type StopReason } from './history'
 import { MEMORY_REPORT_FILE, readMemoryReport } from './memoryReport'
 import { OTHERS_EVERY, ResourceHelper, TICK_MS } from './ResourceHelper'
 import { KEEP_DAYS, MIN_FREE_DISK_BYTES, ResourceLog, type UsersAt } from './ResourceLog'
@@ -39,8 +39,8 @@ export const POINTS_MAX = 1000
 /** A record this much older than the moment asked for is another moment. */
 const NEAR_MS = 3 * MINUTE_MS
 
-interface SessionActivity { working: number; waiting: number }
-const NO_ACTIVITY: SessionActivity = { working: 0, waiting: 0 }
+type SessionActivity = Pick<ResourcesNow['sessions'], 'working' | 'waiting' | 'unseen'>
+const NO_ACTIVITY: SessionActivity = { working: 0, waiting: 0, unseen: 0 }
 
 export interface ResourceHistoryOptions {
     dir: string
@@ -77,8 +77,10 @@ export class ResourceHistory {
     private activity = NO_ACTIVITY
     private corePercents: number[] | null = null
     private coresBefore: CpuTimes[] | null = null
-    /** What the next reading ends; null: it is the first since CLI Manager started. */
-    private stoppedBy: StopReason | null = null
+    /** Began, stopped, went on: the last one, written or not, and those not written yet. */
+    private lastMark: RecordingMark | null = null
+    private unwritten: RecordingMark[] = []
+    private launched = false
     private minute: Array<SystemRow> = []
     private lastTickAt: number | null = null
     private live = new Map<string, TallySession>()
@@ -105,6 +107,7 @@ export class ResourceHistory {
             this.expiry = setInterval(() => this.expire(), TIDY_EVERY_MS)
             this.expiry.unref()
         }
+        if (!this.launched) this.noteLaunch()
         if (!this.options.enabled()) {
             this.noteStop('off')
             this.halt()
@@ -157,6 +160,7 @@ export class ResourceHistory {
     stop(): void {
         if (this.expiry) clearInterval(this.expiry)
         this.expiry = null
+        if (this.launched) this.noteStop('closed')
         this.halt()
     }
 
@@ -181,7 +185,6 @@ export class ResourceHistory {
 
     take(tick: HelperTick): void {
         const { system } = tick
-        const first = this.latest === null
         // asleep, or the clock was set: what was before cannot be compared with now
         if (this.lastTickAt !== null && (system.at - this.lastTickAt > this.tickMs * 3 || system.at <= this.lastTickAt)) this.pause()
         const sessions = this.options.sessions()
@@ -192,10 +195,11 @@ export class ResourceHistory {
         this.latestRows = this.tally.running
         this.activity = this.options.activity?.(new Set([...sessions.values()].map((session) => session.id))) ?? NO_ACTIVITY
         this.readCores()
+        if (this.lastMark?.kind === 'stopped' && this.lastMark.why !== 'closed') this.note({ at: system.at, kind: 'resumed', after: this.lastMark.why })
+        else this.writeMarks()
         const roomy = system.diskFree >= MIN_FREE_DISK_BYTES
         this.write(() => {
             if (!roomy) return
-            if (first) this.noteStart(system)
             this.noteSessions(sessions, system.at)
             if (stretch && this.minute.length) {
                 this.log.addMinute(condenseSystem(this.minute), kept(stretch.rows))
@@ -235,17 +239,51 @@ export class ResourceHistory {
         this.coresBefore = null
     }
 
-    private noteStop(why: StopReason): void {
-        this.stoppedBy = why
-        if (!this.latest || this.state !== 'on') return
-        const { at } = this.latest
-        this.write(() => this.log.addEvent(`stopped-${at}`, { at, kind: 'stopped', why }), true)
+    private noteLaunch(): void {
+        this.launched = true
+        const at = this.now()
+        const { mark, lastRow } = this.reading((log) => ({ mark: log.marks().at(-1) ?? null, lastRow: log.lastAt() }), { mark: null, lastRow: null })
+        const enabled = this.options.enabled()
+        // off all along, also while CLI Manager was closed
+        if (!enabled && mark?.kind === 'stopped' && mark.why === 'off') {
+            this.lastMark = mark
+            return
+        }
+        this.note({ at, kind: 'started', afterRestart: lastRow !== null && Date.now() - uptime() * 1000 > lastRow })
+        if (!enabled) this.note({ at, kind: 'stopped', why: 'off', sinceStart: true })
     }
 
-    private noteStart(system: SystemReading): void {
-        if (this.stoppedBy) return this.log.addEvent(`resumed-${system.at}`, { at: system.at, kind: 'resumed', after: this.stoppedBy })
-        const last = this.log.lastAt()
-        this.log.addEvent(`started-${system.at}`, { at: system.at, kind: 'started', afterRestart: last !== null && system.bootAt > last })
+    private noteStop(why: StopReason): void {
+        const last = this.lastMark?.kind === 'stopped' ? this.lastMark.why : null
+        // quit while it is off: still off
+        if (last === why || (last === 'off' && why === 'closed')) return
+        this.note({ at: this.now(), kind: 'stopped', why })
+    }
+
+    private note(mark: RecordingMark): void {
+        this.lastMark = mark
+        this.unwritten.push(mark)
+        this.writeMarks()
+    }
+
+    /**
+     * Also with a nearly full disk, where no minute is written: a mark is some hundred bytes, and without it a later empty
+     * stretch is explained wrongly. One that could not be written waits for the next reading; a mark alone makes no file.
+     */
+    private writeMarks(): void {
+        if (!this.unwritten.length || (!this.helper && !this.log.exists)) return
+        try {
+            this.log.open()
+            while (this.unwritten.length) {
+                const [mark] = this.unwritten
+                this.log.addEvent(`${mark.kind}-${mark.kind === 'stopped' ? `${mark.why}-` : ''}${mark.at}`, mark)
+                this.unwritten.shift()
+            }
+        } catch (error) {
+            if (this.state !== 'failed') console.warn('[resources] could not write when the recording began or stopped:', error)
+        } finally {
+            if (!this.helper) this.log.close()
+        }
     }
 
     private noteSessions(sessions: Map<number, TallySession>, at: number): void {

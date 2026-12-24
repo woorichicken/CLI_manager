@@ -107,6 +107,19 @@ export function countSessionActivity(
     return { working, waiting }
 }
 
+/**
+ * The same for the sessions `ids` that run on this Mac. One with no screen here (another Mac opened it, and this one does
+ * not show it) is `unseen`: whether it works is not known, and that is not «0 working».
+ */
+export function sessionActivityHere(
+    mirror: SessionActivityReader,
+    hookStatus: (id: string) => SessionActivityHook | null,
+    ids: ReadonlySet<string>
+): { working: number; waiting: number; unseen: number } {
+    const seen = new Set(mirror.ids())
+    return { ...countSessionActivity(mirror, hookStatus, ids), unseen: [...ids].filter((id) => !seen.has(id)).length }
+}
+
 /** The per-core counters `os.cpus()` reports (milliseconds since boot). */
 export interface CpuTimes {
     user: number

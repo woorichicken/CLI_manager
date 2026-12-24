@@ -59,7 +59,7 @@ import { ResourceHistory } from './resources/ResourceHistory'
 import { SessionsByPid } from './resources/sessionsByPid'
 import type { ResourceAnswer, ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
-import { countSessionActivity } from './systemMonitorInfo'
+import { countSessionActivity, sessionActivityHere } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -457,7 +457,7 @@ const resourceHistory = new ResourceHistory({
     enabled: () => (store.get('settings') as UserSettings | undefined)?.resourceHistory !== false && (!process.env.CLIMANGER_TEST_USERDATA || testNumber('CLIMANAGER_TEST_RESOURCES_MS') !== undefined),
     macName: thisMacName,
     sessions: () => resourceSessions.read(),
-    activity: (ids) => countSessionActivity(terminalMirror, shownHookStatus, ids),
+    activity: (ids) => sessionActivityHere(terminalMirror, shownHookStatus, ids),
     knownAtStart: () => storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)),
     tickMs: testNumber('CLIMANAGER_TEST_RESOURCES_MS'),
     reportsDir: (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_REPORTS_DIR) || undefined

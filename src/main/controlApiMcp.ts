@@ -547,7 +547,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'get_resources',
         description:
-            "This Mac's computing resources now: CPU (share of all cores), memory — what programs hold, how much of it was moved to disk, and macOS's own pressure level (normal · warning · critical: the one that says whether it is short) — free disk, each core's share, how many sessions run on it, work or wait for the person and what they hold, and whether a history is being kept. For another Mac: host_api with /v1/resources.",
+            "This Mac's computing resources now: CPU (share of all cores), memory — what programs hold, how much of it was moved to disk, and macOS's own pressure level (normal · warning · critical: the one that says whether it is short) — free disk, each core's share, how many sessions run on it, work or wait for the person (`unseen`: not known) and what they hold, and whether a history is being kept. For another Mac: host_api with /v1/resources.",
         inputSchema: { type: 'object', properties: {} }
     },
     {

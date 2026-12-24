@@ -133,7 +133,7 @@ export class ResourceLog {
 
     /** Every beginning and stop of the recording that is kept, oldest first. */
     marks(): RecordingMark[] {
-        return this.all<{ body: string }>("SELECT body FROM events WHERE id GLOB 'started-*' OR id GLOB 'stopped-*' OR id GLOB 'resumed-*' ORDER BY at").map(({ body }) => JSON.parse(body) as RecordingMark)
+        return this.all<{ body: string }>("SELECT body FROM events WHERE id GLOB 'started-*' OR id GLOB 'stopped-*' OR id GLOB 'resumed-*' ORDER BY at, rowid").map(({ body }) => JSON.parse(body) as RecordingMark)
     }
 
     /** The users in the stretch `at` falls in, or in the last one before it that ended within `within` ms. */

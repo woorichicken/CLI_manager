@@ -399,14 +399,23 @@ test.describe('T1100 the recording', () => {
     test.beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1100-')) })
     test.afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
+    /** The service's clock: the last reading fed, or what a test sets. */
+    let clock = T0
+    test.beforeEach(() => { clock = T0 })
+
     /** The real service, fed ticks by hand (its helper is a program that says nothing). */
     function recorder(sessions: () => Map<number, TallySession>, known: string[] = [], more: Partial<ResourceHistoryOptions> = {}): ResourceHistory {
         const silent = path.join(dir, 'silent.sh')
         fs.writeFileSync(silent, '#!/bin/sh\nexec cat >/dev/null\n', { mode: 0o755 })
         const history = new ResourceHistory({
             dir: path.join(dir, 'history'), helperPath: silent, enabled: () => true, macName: () => 'Test Mac', sessions, knownAtStart: () => known,
-            reportsDir: path.join(dir, 'none'), now: () => T0 + 200 * TICK, ...more
+            reportsDir: path.join(dir, 'none'), now: () => clock, ...more
         })
+        const take = history.take.bind(history)
+        history.take = (one) => {
+            clock = one.system.at
+            take(one)
+        }
         history.apply()
         return history
     }
@@ -483,6 +492,7 @@ test.describe('T1100 the recording', () => {
         on = false
         history.apply()
         const stretch = { from: T0, to: T0 + 100 * TICK }
+        clock = T0 + 90 * TICK
         expect(history.history({ from: T0 + 40 * TICK, to: T0 + 80 * TICK }).gaps.map((g) => g.why), 'while it is off').toEqual(['recording-off'])
         on = true
         history.apply()
@@ -505,8 +515,7 @@ test.describe('T1100 the recording', () => {
             const helper = path.join(dir, 'helper.sh')
             const counted = path.join(dir, 'runs')
             fs.writeFileSync(helper, `#!/bin/sh\necho run >> '${counted}'\nexit 1\n`, { mode: 0o755 })
-            let now = T0 + 9 * TICK
-            const history = recorder(() => new Map([[20, TALK]]), [], { helperPath: helper, now: () => now })
+            const history = recorder(() => new Map([[20, TALK]]), [], { helperPath: helper })
             feed(history, 0, 8)
             expect(history.current().now).not.toBeNull()
             await expect.poll(() => history.current().recording.state, { timeout: 10_000 }).toBe('failed')
@@ -514,7 +523,7 @@ test.describe('T1100 the recording', () => {
             expect.soft(history.current(), 'nothing is «now»').toMatchObject({ now: null, corePercents: null, sessions: { count: 0 } })
             expect.soft(history.at(T0 + 8 * TICK).at).toBe(T0 + 8 * TICK)
 
-            now = T0 + 100 * TICK
+            clock = T0 + 91 * TICK
             const again = later.filter((timer) => timer.ms >= 10 * 60_000)
             expect.soft(again, 'one more try, much later').toHaveLength(1)
             fs.writeFileSync(helper, '#!/bin/sh\nexec cat >/dev/null\n', { mode: 0o755 })
@@ -540,11 +549,10 @@ test.describe('T1100 the recording', () => {
             return realInterval(run, ms)
         }) as unknown as typeof setInterval
         try {
-            let now = T0 + 9 * TICK
-            const history = recorder(() => new Map(), [], { helperPath: '/usr/bin/false', now: () => now })
+            const history = recorder(() => new Map(), [], { helperPath: '/usr/bin/false' })
             feed(history, 0, 8)
             await expect.poll(() => history.current().recording.state, { timeout: 10_000 }).toBe('failed')
-            now = T0 + 30 * 86_400_000
+            clock = T0 + 30 * 86_400_000
             hourly()
             expect(history.at(T0 + 8 * TICK).at).toBeNull()
             expect(history.current().recording.since).toBeNull()
@@ -560,11 +568,11 @@ test.describe('T1100 the recording', () => {
         let waiting = 0
         let busy = 0
         const history = recorder(() => new Map([[20, TALK]]), [], {
-            activity: (ids) => { asked.push([...ids]); return { working: 1 - waiting, waiting } },
+            activity: (ids) => { asked.push([...ids]); return { working: 1 - waiting, waiting, unseen: 2 } },
             coreTimes: () => [{ user: busy, nice: 0, sys: 0, idle: 0, irq: 0 }, { user: 0, nice: 0, sys: 0, idle: busy, irq: 0 }]
         })
         feed(history, 0, 0)
-        expect(history.current()).toMatchObject({ corePercents: null, sessions: { count: 1, working: 1, waiting: 0 } })
+        expect(history.current()).toMatchObject({ corePercents: null, sessions: { count: 1, working: 1, waiting: 0, unseen: 2 } })
         // between two minutes: what was once a minute, or only when the page opened
         waiting = 1
         busy = 100
@@ -572,7 +580,7 @@ test.describe('T1100 the recording', () => {
         expect(history.current()).toMatchObject({ now: { at: T0 + TICK }, corePercents: [100, 0], sessions: { count: 1, working: 0, waiting: 1 } })
         expect(asked).toEqual([['s-talk'], ['s-talk']])
         history.stop()
-        expect(history.current()).toMatchObject({ now: null, corePercents: null, sessions: { working: 0, waiting: 0 } })
+        expect(history.current()).toMatchObject({ now: null, corePercents: null, sessions: { working: 0, waiting: 0, unseen: 0 } })
     })
 
     test('a nearly full disk stops the writing, and it goes on when there is room', () => {

@@ -4,7 +4,7 @@ import type { RecordingState, ResourcesNow } from '../../../../shared/resources'
 export interface TilesNow {
     cpuPercent: number | null
     corePercents: number[] | null
-    sessions: { total: number; agents: number; working: number; waiting: number; memoryBytes: number } | null
+    sessions: { total: number; agents: number; working: number; waiting: number; unseen: number; memoryBytes: number } | null
 }
 
 /**
@@ -18,7 +18,7 @@ export function tilesNow(now: ResourcesNow | null, info: SystemInfo | null): Til
     }
     if (!info) return { cpuPercent: null, corePercents: null, sessions: null }
     const { activeSessionCount, workingCount = 0, waitingCount = 0 } = info.terminal
-    return { cpuPercent: info.cpu.usage.total, corePercents: info.cpu.perCore ?? null, sessions: { total: activeSessionCount, agents: 0, working: workingCount, waiting: waitingCount, memoryBytes: 0 } }
+    return { cpuPercent: info.cpu.usage.total, corePercents: info.cpu.perCore ?? null, sessions: { total: activeSessionCount, agents: 0, working: workingCount, waiting: waitingCount, unseen: 0, memoryBytes: 0 } }
 }
 
 const NOT_RECORDING: Partial<Record<RecordingState, string>> = {

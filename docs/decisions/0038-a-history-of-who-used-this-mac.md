@@ -42,13 +42,17 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
 - **Kept: names and numbers.** A session's name and workspace as they were then, a program's name, CPU, memory. No path, no
   arguments: keys travel in arguments. `userData/resource-history/history.sqlite`, 0600 in a 0700 folder.
 - **Seven days**, also after recording is switched off: a row a minute for the last day, then one per five minutes with the highest values beside the averages. A week of 85
-  sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk nothing is written.
+  sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk only when the recording began or stopped is written.
 - **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across, and rows with a hole between them are
   not thinned into one. Why it is empty is written down when it happens: the recording switched off, the helper that kept ending,
-  the app closed. What is left is «asleep, or recording paused».
+  CLI Manager quit, and each time the recording went on. An empty stretch is cut at those marks, and one table (`WHY_EMPTY` in
+  `src/main/resources/history.ts`: what began it × what came next) gives each piece its reason. A mark that could not be written
+  waits for the next reading. What no mark explains is «asleep, or recording paused». Not told apart: an app killed within a
+  minute of the Mac waking is «closed» from before the sleep on.
 - **A helper that ends four times in ten minutes** is left alone for half an hour, then tried again. Until then there is no «now»:
   its last numbers are not shown as such.
 - **«Now» is one reading**: CPU, cores, memory, and the sessions of this Mac that run, work or wait come from the same tick.
+  A session another Mac opened here and this one does not show is counted as not known, never as idle.
 - **Memory in use is the RAM taken plus what was moved to disk.** The first build used the kernel's count of pages before
   they were compressed; on that MacBook it said 78 GB where programs held 47.5 and macOS 5.5. RAM and swap give 55.
 - **Memory is short when macOS says so** (`kern.memorystatus_vm_pressure_level`), not when it is full.
