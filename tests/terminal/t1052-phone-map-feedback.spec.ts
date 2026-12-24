@@ -368,11 +368,17 @@ test('T1054 6af83667: the leads float beside All, land on their sessions, and le
     await phone.getByTestId('phone-map-canvas').evaluate((el) => el.scrollTo({ left: 0, top: 900 }))
     await phone.waitForTimeout(300)
     // a lead picked by name stays marked until the map moves, by a finger that starts on the rail or by a wheel
+    const picked = order.indexOf(LEADS[0])
     for (const move of ['rail', 'wheel'] as const) {
         await tap(cdp, phone, id('phone-map-outline-rail'))
-        await phone.locator(outlineRow(order[0])).scrollIntoViewIfNeeded()
-        await tap(cdp, phone, outlineRow(order[0]))
-        await expect.poll(current, { message: `${move}: the picked lead` }).toBe(0)
+        await phone.locator(outlineRow(LEADS[0])).scrollIntoViewIfNeeded()
+        await tap(cdp, phone, outlineRow(LEADS[0]))
+        await expect.poll(current, { message: `${move}: the picked lead` }).toBe(picked)
+        const landed = await scrolled(phone)
+        await tap(cdp, phone, id('phone-map-outline-rail'))
+        await expect(phone.locator(outlineRow(LEADS[0]))).toHaveAttribute('aria-current', 'true')
+        expect((await scrolled(phone)).top, 'the open list leaves the map where it is').toBe(landed.top)
+        await tap(cdp, phone, id('phone-map-outline-close'))
         for (let i = 0; i < 4; i++) {
             const at = (await rail.boundingBox())!
             const on = { x: at.x + 24, y: at.y + at.height / 2 }
@@ -380,7 +386,8 @@ test('T1054 6af83667: the leads float beside All, land on their sessions, and le
             else await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...on, deltaX: 0, deltaY: 400 })
             await phone.waitForTimeout(150)
         }
-        expect(await current(), `${move}: the mark follows the map`).toBeGreaterThan(0)
+        expect((await scrolled(phone)).top, `${move}: the map moved`).toBeGreaterThan(landed.top + 400)
+        expect(await current(), `${move}: the mark follows the map`).not.toBe(picked)
     }
     await phone.getByTestId('phone-map-canvas').evaluate((el) => el.scrollTo({ left: 0, top: 900 }))
     await phone.waitForTimeout(300)
@@ -409,7 +416,8 @@ test('T1054 6af83667: the leads float beside All, land on their sessions, and le
             const r = node.getBoundingClientRect()
             const x = r.left + 20
             const y = r.top + r.height / 2
-            if (x > 4 && document.elementFromPoint(x, y)?.closest('[data-testid="phone-map-node"]') === node) return { at: { x, y }, id: node.getAttribute('data-session-id')! }
+            const canvas = node.closest('[data-testid="phone-map-canvas"]')!.getBoundingClientRect()
+            if (x > 4 && y > canvas.top + 20 && y < canvas.bottom - 20 && document.elementFromPoint(x, y)?.closest('[data-testid="phone-map-node"]') === node) return { at: { x, y }, id: node.getAttribute('data-session-id')! }
         }
         return null
     })

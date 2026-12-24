@@ -248,3 +248,16 @@ test.describe('T1051 the lead picked by name stays marked until the map shows so
         expect(marked()).toBe(seen(dataWithout(LEADS[2])))
     })
 })
+
+test('T1051 the rail holds a mark for every lead, closer together when there are many', async () => {
+    const { PhoneMapOutline } = await loadComponent<{ PhoneMapOutline: (props: unknown) => unknown }>('src/renderer/src/phone/PhoneMapOutline.tsx')
+    for (const [count, height] of [[5, 560], [30, 560], [60, 560], [30, 250]] as const) {
+        const groups = Array.from({ length: count }, (_, i) => ({ id: `lead-${i}`, level: 0, under: 0, waiting: 0, top: 0, bottom: 0 }))
+        const rail = new ComponentRunner(PhoneMapOutline, { groups, sessions: new Map(), current: null, open: false, width: 344, height }, () => null)
+        const { maxHeight, gap } = rail.all(({ props }) => props.className === 'phone-map-rail-marks')[0].props.style
+        expect(rail.all(({ props }) => props.className === 'phone-map-rail-mark')).toHaveLength(count)
+        expect(16 + count + (count - 1) * gap, `${count} leads in ${height}px`).toBeLessThanOrEqual(maxHeight)
+        expect(gap).toBeLessThanOrEqual(6)
+        if (count === 5) expect(gap).toBe(6)
+    }
+})

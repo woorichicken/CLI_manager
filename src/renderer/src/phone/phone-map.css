@@ -228,7 +228,6 @@ html[data-phone-theme='light'] .phone-map-edges path {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 6px;
     padding: 8px 5px;
     border-radius: 9999px;
     overflow: hidden;

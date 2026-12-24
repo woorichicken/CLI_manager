@@ -7,6 +7,10 @@ import type { LeadGroup } from './mapLeads'
 const ZOOM_CORNER_PX = 80
 const EDGE_PX = 8
 const RAIL_SHARE = 0.45
+/** a mark, the space after it and the rail's own padding (phone-map.css) */
+const MARK_PX = 3
+const MARK_GAP_PX = 6
+const RAIL_PADDING_PX = 16
 
 const underWords = (group: LeadGroup): string => [`${group.under} under it`, ...(group.waiting > 0 ? [`${group.waiting} waiting`] : [])].join(' · ')
 
@@ -42,6 +46,7 @@ export function PhoneMapOutline({
         // not scrollIntoView: the list stands inside the map's scroller, which it would scroll too
         if (rows && row) rows.scrollTop = row.offsetTop - rows.offsetTop - (rows.clientHeight - row.offsetHeight) / 2
     }, [open])
+    const railHeight = Math.round(height * RAIL_SHARE)
     return (
         <div className="phone-map-float" data-testid="phone-map-outline">
             {!open && (
@@ -54,7 +59,7 @@ export function PhoneMapOutline({
                     data-testid="phone-map-outline-rail"
                     onClick={onOpen}
                 >
-                    <span className="phone-map-rail-marks" style={{ maxHeight: Math.round(height * RAIL_SHARE) }}>
+                    <span className="phone-map-rail-marks" style={{ maxHeight: railHeight, gap: Math.max(1, Math.min(MARK_GAP_PX, (railHeight - RAIL_PADDING_PX) / groups.length - MARK_PX)) }}>
                         {groups.map((group) => (
                             <span key={group.id} className="phone-map-rail-mark" data-current={group.id === current || undefined} data-waiting={group.waiting > 0 || undefined} />
                         ))}
