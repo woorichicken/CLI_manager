@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CalendarClock, Gauge, Inbox, Layers, MessageSquareWarning, MoreHorizontal } from 'lucide-react'
+import { Bell, CalendarClock, Gauge, Layers, MessageSquareWarning, MoreHorizontal } from 'lucide-react'
 import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
 import { candidateFallbackMacs, clearOfflineSelfRetry, fallbackTargetUrl, pickFirstReachableMac, probeMacImage, readStoredPhoneMacs, writeStoredPhoneMacs } from './macFallback'
-import { AlertsMenu } from './AlertsMenu'
+import { badgeText } from '../components/Inbox/inboxFormat'
 import { DropletPill } from './DropletPill'
 import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } from './droplets'
 import { PairScreen } from './PairScreen'
@@ -697,6 +697,7 @@ export function PhoneApp() {
     if (session) lastSessionId.current = session.id
     const feedback = phoneFeedbackAvailable(me, phoneFeedbackConfigured())
     const badge = data && chatSettings.alerts ? waitingElsewhere(data.sessions, session?.id ?? null) : 0
+    const needs = data?.needs ?? 0
     // the Mac's say until this phone chose
     const quickRepliesOn = chatSettings.quickReplies ?? me.quickRepliesSet === true
     const pinLastOn = chatSettings.pinLastMessage ?? me.pinLastMessage === true
@@ -759,7 +760,16 @@ export function PhoneApp() {
                             </button>
                         )}
                         <PhoneSettingsMenu quickReplies={me.quickReplies ?? []} quickRepliesOn={quickRepliesOn} pinLastOn={pinLastOn} drives={me.role === 'drive'} />
-                        {me.push && <AlertsMenu publicKey={me.push.publicKey} />}
+                        <button
+                            type="button"
+                            className="phone-icon-button phone-inbox-button"
+                            aria-label={needs > 0 ? `Inbox — ${needs} waiting for you` : 'Inbox'}
+                            data-testid="phone-inbox-button"
+                            onClick={() => openWorkPanel('inbox')}
+                        >
+                            <Bell size={18} />
+                            {needs > 0 && <span className="phone-menu-badge" data-testid="phone-inbox-badge">{badgeText(needs)}</span>}
+                        </button>
                         <div className="phone-alerts phone-list-more" ref={listMoreRoot}>
                             <button
                                 type="button"
@@ -773,9 +783,6 @@ export function PhoneApp() {
                             </button>
                             {listMore && (
                                 <div className="phone-menu" role="menu" data-testid="phone-list-more-menu" onClick={() => setListMore(false)}>
-                                    <button type="button" role="menuitem" className="phone-menu-item" data-testid="phone-inbox-entry" onClick={() => openWorkPanel('inbox')}>
-                                        <Inbox size={15} aria-hidden="true" /> Inbox
-                                    </button>
                                     <button type="button" role="menuitem" className="phone-menu-item" data-testid="phone-jobs-entry" onClick={() => openWorkPanel('jobs')}>
                                         <CalendarClock size={15} aria-hidden="true" /> Autocron
                                     </button>
@@ -828,6 +835,7 @@ export function PhoneApp() {
                         role={me.role}
                         showMenuButton={!wide}
                         menuBadge={badge}
+                        inboxWaiting={chatSettings.alerts ? needs : 0}
                         offline={offline}
                         fallbackBanner={offline && fallbackMac ? <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} /> : null}
                         refreshing={refreshing}
@@ -856,7 +864,17 @@ export function PhoneApp() {
             {/* a row pushes its session after the Board's entry (navigate closes the Board): Back opens it again */}
             {boardOpen && <PhoneBoardPanel data={data} onClose={closeBoard} onOpen={open} />}
             {mapOpen && <PhoneMapPanel data={data} startId={session?.id ?? lastSessionId.current} onClose={closeMap} onOpen={open} />}
-            {workPanel === 'inbox' && <PhoneInboxPanel role={me.role} onClose={closeWorkPanel} onOpenSession={openBotSession} />}
+            {workPanel === 'inbox' && (
+                <PhoneInboxPanel
+                    role={me.role}
+                    bots={data?.bots}
+                    {...(me.push ? { pushKey: me.push.publicKey } : {})}
+                    isHere={(id) => data?.sessions.some((s) => s.id === id) === true}
+                    onClose={closeWorkPanel}
+                    onOpenSession={openBotSession}
+                    onChanged={changedFromList}
+                />
+            )}
             {workPanel === 'jobs' && <PhoneJobsPanel role={me.role} macName={me.macName ?? 'This Mac'} onClose={closeWorkPanel} onOpenSession={openBotSession} />}
             {dockPanelOpen && <PhoneDockPanel onClose={closeDockPanel} onOpenSession={openDockSession} {...(me.role === 'drive' ? { onOpenDoc: openDockDoc } : {})} />}
             {dockPanelOpen && dockFile && me.role === 'drive' && ('dock' in dockFile || opensAsDocument(dockFile) ? (

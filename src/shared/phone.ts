@@ -12,6 +12,7 @@ import type { RemoteConnectionState } from './remoteSession'
 
 import type { ItemState } from './bots'
 import type { ChatAgent } from './conversation'
+import type { PhoneSentAnswer } from './phoneInbox'
 import type { SessionWorkRole } from './sessionLabels'
 
 /** What a request may do: `drive` types and answers, `watch` only reads. */
@@ -182,6 +183,8 @@ export interface PhoneBotQuestionsResponse {
     questions: PhoneBotQuestion[]
     /** what it has to do, as the Mac's list orders it */
     upNext: PhoneBotTodo[]
+    /** Answers given to it that it is not known to have. Absent: none. */
+    sent?: PhoneSentAnswer[]
 }
 
 /** POST /api/phone/bots/<name>/open — the bot's session, opened in its home when it had none */

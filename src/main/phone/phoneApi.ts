@@ -40,7 +40,9 @@ import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
 import { handlePhoneFile, isPhoneFilePath, phoneAttachmentImage, type PhoneFilesDeps } from './phoneFiles'
-import { handlePhoneInbox, type PhoneInboxDeps } from './phoneInbox'
+import { handlePhoneInbox, maskSentAnswer } from './phoneInbox'
+import type { PhoneInboxDeps } from './phoneInboxRows'
+import type { PhoneSentAnswer } from '../../shared/phoneInbox'
 import { handlePhoneJobs, type PhoneJobsDeps } from './phoneJobs'
 import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
@@ -151,6 +153,8 @@ export interface PhoneApiDeps {
     botPicture?(name: string): BotPictureBytes | null
     /** What the same bot has to do (its Mac list's «Up next»), unmasked as well. Null for no such bot. */
     botUpNext?(name: string): PhoneBotTodo[] | null
+    /** Answers the same bot is not known to have, unmasked as well. */
+    botSentAnswers?(name: string): PhoneSentAnswer[]
     /**
      * The bot's own session, opened in its home when it has none — the Mac row's press (BotService.open, nothing
      * typed). Never another session. Absent: no open route.
@@ -479,7 +483,11 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, 404, { error: 'unknown_bot' })
             return
         }
-        const reply: PhoneBotQuestionsResponse = { questions: questions.map((question) => maskQuestion(question, deps)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, deps)) }
+        const sent = deps.botSentAnswers?.(name!) ?? []
+        const reply: PhoneBotQuestionsResponse = {
+            questions: questions.map((question) => maskQuestion(question, deps)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, deps)),
+            ...(sent.length > 0 ? { sent: sent.map((row) => maskSentAnswer(row, deps)) } : {})
+        }
         send(res, 200, reply)
         return
     }

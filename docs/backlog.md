@@ -163,9 +163,9 @@ Any session may append to `## Open` without running a curation skill.
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
-### 폰 — 다른 맥의 체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 4–6)
+### 폰 — 다른 맥의 체크리스트·Loop (Mac 짝: 결정 0034 조각 4–5)
 
-- 관찰 — 폰에는 체크리스트·Loop·인박스 화면이 없다(봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
+- 관찰 — 폰에는 체크리스트·Loop 화면이 없다(인박스·Autocron·봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
 - 트리거 — 밖에서 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.
 
 ### 폰 — 공지 보기·해제, 다른 맥 것까지 (Mac 짝: 결정 0034 조각 2)
@@ -417,12 +417,6 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 사람이 안드로이드 미러를 시작하자고 할 때 · Expo/RN 저장소 QA 를 앱 안에서 하고 싶다는 말이 다시 나올 때.
 - Fix direction: 앱 탭 `app:android` 하나 · adb 는 사람 PATH 의 것(로그인 셸) · scrcpy-server 는 받은 판 고정 · 그림은 WebCodecs · 에이전트는 Browser 와 같은 소유 규칙(자기가 연 기기 칸만) · Pick 은 Browser 의 시트 재사용. 결정 기록 먼저.
 - Owner: 없음
-
-### 폰 — 봇 질문에 답한 것이 안 들어가도 폰에는 안 보인다
-- Discovered: 2026-12-23 체크리스트 「Not delivered」(T925)를 Mac 항목 줄에만 넣으면서.
-- Evidence: 폰의 답은 `answerChecklistItem` 뒤 `startWakeAfterAnswer` 를 부르고 결과를 기다리지 않는다(`src/main/index.ts` 폰 `answer`). 실패는 `answer.wake` 에만 남고 폰 봇 질문 시트는 `needs_you` 만 읽어, 답한 질문은 전해졌든 아니든 사라진다. 코드로만 봤다.
-- Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
-- Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
 
 ### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
 - Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
@@ -1018,11 +1012,11 @@ Any session may append to `## Open` without running a curation skill.
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
-- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기(옮기기는 2026-12-03 넣음 — T264·T265) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
+- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기(옮기기는 2026-12-03 넣음 — T264·T265) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰 페이지 — Mac 기능 전반」(체크리스트).
 - 2회차(11-28, 사람 「꽤 다른점이 있었는데」 → 「이건 수정하면 될거 같은데」): 빨간 점 · 「Collapse work」 · Back to Chat 띠 · 줄 ⋯ Copy Session ID 는 고쳤다(T210). 남은 것:
   - **터미널 링크(http·세션 링크)** — Mac 은 `@xterm/addon-web-links`(`TerminalView.tsx`), 폰 `usePhoneTerminal.ts` 엔 없다. 그냥 붙이면 안 된다: 폰 터미널은 `transform: scale()` 로 그려져(`PhoneTerminal.tsx` `phone-term-host`) xterm 의 칸 계산(`getCoordsRelativeToElement` — `getBoundingClientRect` 를 축소 안 한 칸 폭으로 나눈다)이 틀린 칸을 짚고, 「화면 폭으로 감싸기」·위 히스토리 칸은 xterm 이 아니라 따로 그린다. 세 보기에서 탭 → 칸 → 링크를 직접 풀어야 해서 M. 파일 경로 링크는 0010 밖.
   - ~~**고정(Pin)·세션 폴더로 옮기기**~~ — 2026-12-03 phone-gap-1202 에서 넣음(결정 0009 고침, T264·T265 — 줄 ⋯ Pin to Top·Move to Folder ▸, drive 만). 폴더 만들기·이름·지우기·워크스페이스 옮기기·끌어 놓기는 Mac 만으로 둔다. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
-  - **인박스 요청 → 폰 알림·목록 점** — `PhonePush.onStatus` 는 질문·턴 끝만. 아래 「폰에서 Mac 인박스 보기·바로 답」(사람 11-06 「일단 백로그로」)에 함께 묶는다.
+  - ~~**인박스 요청 → 폰 알림·목록 점**~~ — 2026-12-24 넣음(결정 0009 고침, T1030~T1034). 줄에서 바로 답하는 칸(Mac 의 Reply)은 없다 — 줄을 누르면 그 세션 Chat.
   - **헤더 ‹ › 뒤로·앞으로 · 상위 세션 바로가기 · Search Files · System Monitor(줄 관리)** — 폰은 한 화면이라 ‹ › 는 브라우저 뒤로 가기와 겹친다. Search Files 는 0010(대화가 이름 댄 파일만), 줄 관리는 0014 범위라 결정이 먼저.
 - Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. (`@` 파일·`@` 세션·고정·폴더로 옮기기는 2026-12-03 phone-gap-1202 에서 닫음.)
 - Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
@@ -1375,15 +1369,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 사람 결정.
 - Trigger: 사람이 Muse 를 Chat 으로 쓰자고 할 때.
 - Fix direction: 읽기·보내기 먼저, 질문 카드는 실제 화면 사본을 모은 뒤.
-- Owner: 없음
-
-### 폰에서 Mac 인박스 보기·바로 답
-- Discovered: 2026-11-06 폰 기능 기획 세션. 사람 결정: 「인박스는 자주 사용하지는 않아서, 일단 백로그로」.
-- Evidence: 폰 코드에 인박스가 없다 — `src/renderer/src/phone/` · `src/main/phone/` · `src/shared/phone.ts` 에서 `inbox` 검색 0건(대조: Mac 쪽 `src/main/InboxStore.ts` · `components/Inbox/` · `hooks/useInbox.ts` 는 있다). 사람도 자주 쓰지 않는다(11-06).
-- Why deferred: 쓰는 빈도가 낮고, 넣으려면 폰 서버에 인박스 경로가 새로 필요하다.
-- 2026-11-28 phone-parity-1128 덧붙임: 인박스 요청(login·review)은 폰 **알림**도 안 온다 — `PhonePush.onStatus` 는 화면 상태(질문·턴 끝)만 보고 `InboxStore` 를 모른다. 넣을 때 푸시 한 줄(세션당 1분 규칙 그대로)과 목록 줄 점을 같이.
-- Trigger: 사람이 폰에서 인박스를 찾거나, 리뷰 요청을 Dock·알림으로 놓칠 때.
-- Fix direction: `InboxStore` 를 폰 서버 경로로 내보내 목록을 보이고, 요청을 누르면 그 세션 Chat 으로 가서 답한다. 읽음은 Mac 과 같이 줄의 ✓ 로만 바꾼다(세션을 봐도 안 읽은 채 — 제보 b165acc4).
 - Owner: 없음
 
 ### `scripts/post-release.cjs` — 끝날 때 아직 안 닫은 제보를 알려 주기
