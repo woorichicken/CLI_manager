@@ -1,15 +1,15 @@
 ---
 description: When changing which Macs are in a group, how adding one on a Mac registers it on the others, the ssh keys and authorized_keys lines the app writes, what removing a Mac takes away, or which Macs notices, jobs, checklists, loops and the inbox are shared with
 authority: Rationale for one group of Macs confirmed by the person, told to each Mac directly instead of through the exchange, with a key of its own per Mac
-status: proposed
+status: active
 owner: maintainer
 last-reviewed: 2026-12-24
 ---
 
 # 0035. The person's Macs are one group: added on one, registered on all
 
-Status: **proposed**. The person decided the aim on 2026-12-23; the screens and the way to add a new Mac wait for their
-word. Builds on [0021](0021-remote-hosts-are-a-list-in-the-app.md) (the list),
+Status: **active**. The person decided the aim on 2026-12-23 and had it merged on 2026-12-24, after adding and removing was
+tried on two real Macs (#518, #522, #523). Builds on [0021](0021-remote-hosts-are-a-list-in-the-app.md) (the list),
 [0030](0030-every-mac-shows-every-macs-sessions.md) (the exchange) and
 [0034](0034-shared-work-has-one-owner-mac.md) (what is shared).
 
@@ -26,7 +26,7 @@ Orca (stablyai/orca `80be1660`, MIT, read 2026-12-23) has neither a group nor mu
 that a client pastes, one way (`docs/site/content/docs/remote-servers.mdx`). Taken from it: a key per connection that can be
 taken back alone, and a list of who holds one.
 
-## Decision (proposed)
+## Decision
 
 1. **One group.** A Mac is in one group or in none. Settings › Remote hosts has two parts: **My Macs** (the group) and
    **Other servers** (everything else, as today). Asking a Mac that is in another group is refused, naming that group's Macs.
