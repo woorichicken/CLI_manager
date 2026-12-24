@@ -26,7 +26,7 @@ test('T1443 no line holds the word: an answer without a match', async () => {
     expect(found(await ripgrepJson(rgPath, folder, 'nowhere', []))).toEqual([])
 })
 
-for (const query of ['const', 'const|let']) test(`T1443 a word on every page of a project is found, and the answer says that there is more: ${query}`, async () => {
+for (const query of ['const', 'const|let', '\\d+', 'con.+', '[a-d]onst', '^const']) test(`T1443 a word on every page of a project is found, and the answer says that there is more: ${query}`, async () => {
     for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, PAGE)
     const json = await ripgrepJson(rgPath, folder, query, [])
     expect(found(json).length, 'more lines than the window shows').toBeGreaterThan(200)
@@ -80,13 +80,23 @@ test('T1443 a word that is only in a file git ignores is found, one in a folder 
     expect(found(await ripgrepJson(rgPath, folder, 'needle', ['node_modules']))).toEqual(['needle here\n'])
 })
 
+test('T1443 letters that are on every page too: each line holds them, and the answer says that there is more', async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `const name = names[i] // ${'x'.repeat(300)}\nit is in this line too ${'y'.repeat(300)}\n`.repeat(5))
+    const json = await ripgrepJson(rgPath, folder, '[i]', [])
+    expect(found(json).length).toBeGreaterThan(200)
+    expect(found(json).filter((line) => !line.includes('[i]'))).toEqual([])
+    expect(json.trimEnd().split('\n').at(-1)).toBe(CUT)
+})
+
 test('T1443 what a pattern finds is not mixed with what the letters would find', async () => {
     write('code.ts', 'row0\nrow[0]\n')
     expect(found(await ripgrepJson(rgPath, folder, 'row[0]', []))).toEqual(['row0\n'])
 })
 
-for (const typed of ['i++', 'c++', '||', '/**', '...']) test(`T1443 a word that as a pattern is in every line is found where it stands: ${typed}`, async () => {
-    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `a line of code in a list // ${'x'.repeat(300)}\n`.repeat(5))
+/** Some are meant as patterns more often than others. Where the letters are written, they are what is found, as before. */
+const WIDE = ['i++', 'c++', '||', '/**', '...', '.id', '[i]', 'user?', 'string|', 'string|null', '[data-testid]', 'const|let', '\\d+', 'con.+', '[a-d]onst']
+for (const typed of WIDE) test(`T1443 a word that as a pattern is in every line is found where it stands: ${typed}`, async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `a line of code in a list that we use for a wide string const 1 // ${'x'.repeat(300)}\n`.repeat(5))
     write('code.ts', `here ${typed} is\n`)
     expect(found(await ripgrepJson(rgPath, folder, typed, []))).toEqual([`here ${typed} is\n`])
 })

@@ -11,7 +11,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
  * one function: which of its searches answers may change, what is found may not.
  */
 
-/** Each line matches the pattern `i++`: more than is read of ripgrep's answer. */
+/** Each line matches the patterns `i++` and `[i]`: more than is read of ripgrep's answer. */
 const PAGES = 1_200
 const PRICES = Buffer.concat([Buffer.from([0xb1, 0xe8, 0xc4, 0xa1]), Buffer.from(',discount\n')]) // «김치» in EUC-KR
 const NOTE = '// 표의 둘째 칸 col[1] 입니다'
@@ -28,7 +28,7 @@ test.beforeAll(async () => {
     for (let n = 0; n < PAGES; n++) write(`pages/${n}.txt`, `a line in a list ${'x'.repeat(300)}\n`.repeat(5))
     write('.gitignore', 'local.txt\nprices.csv\n')
     write('prices.csv', PRICES)
-    write('code.ts', 'const first = row[0]\nreturn user?.name\nsee the readme\nfor (;;) i++\n/** a note */\n')
+    write('code.ts', 'const first = row[0]\nreturn user?.name\nsee the readme\nfor (;;) i++\n/** a note */\nconst name = names[i]\n')
     write('note.ts', `${NOTE}\n`)
     write('local.txt', 'only on this machine\n')
     write('node_modules/left-out.ts', 'const first = row[0]\n')
@@ -47,6 +47,7 @@ for (const [typed, found] of [
     ['machine', ['local.txt:1 only on this machine']],
     ['i++', ['code.ts:4 for (;;) i++']],
     ['/**', ['code.ts:5 /** a note */']],
+    ['[i]', ['code.ts:6 const name = names[i]']],
     ['nowhere', []]
 ] as const) test(`T1449 ${typed}`, async () => {
     const answer = await ctx!.page.evaluate(([dir, query]) => window.api.searchContent(dir, query), [folder, typed] as const)
