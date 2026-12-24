@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 업데이트 — 다 받은 뒤 Squirrel 이 거절하면 작은 창은 「Update Ready」 그대로다
+- Date: 2026-12-24
+- Where: `src/main/index.ts` `download-update`(실패를 `downloadFailed` 로 알림) · `App.tsx` 의 `onUpdateStatus`(`ready` 는 안 바꿈) · electron-updater `MacUpdater.js` `updateDownloaded`·`quitAndInstall`.
+- What: electron-updater 는 `update-downloaded` 를 먼저 내고 그 뒤에 Squirrel.Mac 에 파일을 넘긴다. Squirrel 이 거절하면(서명·디스크) 받기는 실패로 끝나지만 창은 Install 을 권한다. 누르면 `quitAndInstall` 이 오지 않을 Squirrel 의 `update-downloaded` 를 기다려 「Installing update…」에 멈출 수 있다 — 터미널은 그 전에 끝난다(데몬 것은 남음). 코드로만 봤고 재현하지 않았다.
+- Surfaced by: 받기가 끊기면 창이 멈추던 고침(#525, T1007).
+- Fix direction: Squirrel 까지 받은 뒤에만 「Update Ready」로 — `download-update` 가 성공으로 끝난 때를 쓴다.
+
 ### 🐛 Electron — 보이지 않는 창에서 자동완성 목록(`<datalist>`)이 뜨면 앱이 죽는다
 - Date: 2026-12-23
 - Where: Electron 자체(본체 프로세스 SIGSEGV). 제품에서 남은 자리는 Autocron 폼의 Agent 칸(`AutocronPanel.tsx` `autocron-agents`) 하나.
@@ -282,23 +289,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
   「0/1🔔」로 보였다. 고치기 전 코드와 고친 코드 캡처가 같아 그 회차 변경(헤더 칩이 프로젝트를 따라감)과는 무관하다.
   캡처 `~/Downloads/_batches/fb-1105/review/solhun-web-page/before-follow/header-follow-other-390.png`. 칩이 들어오며 위 「더 빠듯해진다」가 실제가 됐다 —
   고칠 때 Related 와 칩·종을 한 번에 본다.
-
----
-
-### 🐛 `src/main/index.ts` — 업데이트 확인이 「버전이 다르면 업데이트」라 더 낮은 버전도 권한다
-- Date: 2026-10-21
-- Where: `src/main/index.ts` 의 `check-for-update` 핸들러 — `if (latestVersion && latestVersion !== currentVersion)` 이면
-  `hasUpdate: true`. 받는 쪽은 `App.tsx` 의 주기 확인(토스트)과 `Settings.tsx` 의 수동 확인.
-- What: 크기 비교가 아니라 같은지만 본다. 게시 전 v1.14.2 설치본을 띄우자 왼쪽 아래에 「Update Available v1.14.1」이 떴다 —
-  지금 버전보다 낮은 GitHub 최신 릴리즈를 업데이트로 권한 것이다.
-- Surfaced by: v1.14.2 릴리즈 중 설치본에서 세션 링크를 캡처하다가.
-- Impact: 평소 사용자에겐 안 보인다(게시 뒤엔 최신 = 지금 버전). 릴리즈를 내려 최신이 한 단계 낮아졌을 때와, 게시 전 빌드를 돌릴 때
-  다운그레이드를 권한다. 「Download」를 누르면 무엇이 되는지는 확인하지 않았다(`autoUpdater.allowDowngrade` 는 설정하지 않음).
-- Update 2026-12-24: 「Download」는 받지 못한다 — electron-updater 는 더 낮은 판을 업데이트로 기억하지 않아 「Please check update first」로 거절한다
-  (`AppUpdater.js` `isUpdateAvailable`·`downloadUpdate`, 코드로 확인). T1007 고침부터는 작은 창이 그 이유를 보이지만 Try Again 도 같은 이유로 실패한다.
-- Workaround: 「Later」.
-- Fix direction: semver 로 `latest > current` 일 때만 `hasUpdate`. electron-updater 의 `update-available` 이벤트는 이미 크기를 비교하니
-  그 결과(`result.isUpdateAvailable` 등)를 그대로 쓰는 쪽이 간단하다.
 
 ---
 

@@ -11,9 +11,11 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
  *
  * The app's own electron-updater downloads from a local server that cuts the connection half way. HOME is a
  * temporary folder, so the updater's cache is too; Squirrel is never asked to install (autoInstallOnAppQuit off,
- * quitAndInstall replaced).
+ * quitAndInstall replaced). ELECTRON_FORCE_IS_PACKAGED is Electron's own switch: without it the app answers every
+ * check with "dev mode".
  */
 const NEW_VERSION = '999.0.0'
+const OLDER_VERSION = '0.0.1'
 const ZIP_NAME = 'cli-manager-test-mac.zip'
 const ZIP = randomBytes(2 * 1024 * 1024)
 
@@ -22,6 +24,7 @@ type ServerMode = 'whole' | 'half' | 'offline'
 class UpdateServer {
     /** Offline until a test says otherwise: the app checks by itself two seconds after it opens. */
     mode: ServerMode = 'offline'
+    version = NEW_VERSION
     zipRequests = 0
     private held: http.ServerResponse[] = []
     private readonly server = http.createServer((request, response) => this.answer(request, response))
@@ -48,7 +51,7 @@ class UpdateServer {
         if (url.includes('.yml')) {
             if (this.mode === 'offline') return void response.destroy()
             const sha512 = createHash('sha512').update(ZIP).digest('base64')
-            response.end(`version: ${NEW_VERSION}\nfiles:\n  - url: ${ZIP_NAME}\n    sha512: ${sha512}\n    size: ${ZIP.length}\npath: ${ZIP_NAME}\nsha512: ${sha512}\nreleaseDate: '2026-12-24T00:00:00.000Z'\n`)
+            response.end(`version: ${this.version}\nfiles:\n  - url: ${ZIP_NAME}\n    sha512: ${sha512}\n    size: ${ZIP.length}\npath: ${ZIP_NAME}\nsha512: ${sha512}\nreleaseDate: '2026-12-24T00:00:00.000Z'\n`)
             return
         }
         if (!url.includes(ZIP_NAME) || url.includes('blockmap')) return void response.writeHead(404).end()
@@ -77,30 +80,19 @@ test.describe('T1007 an update download that breaks off', () => {
         fs.writeFileSync(configPath, `provider: generic\nurl: ${url}\nupdaterCacheDirName: cli-manager-updater-test\n`)
         ctx = await launchAppWithWorkspaces(
             [{ id: 'ws-1', name: 'T1007', path: home, sessions: [{ id: 's-1', name: 'T1007A' }] }],
-            { electronArgs: ['-r', path.join(__dirname, 'fixtures/capture-updater.cjs')], env: { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager') } }
+            {
+                electronArgs: ['-r', path.join(__dirname, 'fixtures/capture-updater.cjs')],
+                env: { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager'), T1007_UPDATE_CONFIG: configPath, ELECTRON_FORCE_IS_PACKAGED: '1' }
+            }
         )
-        const cachePath = await ctx.app.evaluate(({ ipcMain }, { configPath, url }) => {
+        const cachePath = await ctx.app.evaluate(() => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const g = globalThis as { __updater?: any; __quitAndInstall?: number }
-            const updater = g.__updater
             g.__quitAndInstall = 0
-            updater.forceDevUpdateConfig = true
-            updater.autoInstallOnAppQuit = false
-            updater.updateConfigPath = configPath
-            updater.setFeedURL({ provider: 'generic', url })
-            updater.quitAndInstall = () => { g.__quitAndInstall!++ }
-            // the app's own handler answers "dev mode" for every build that is not packaged
-            ipcMain.removeHandler('check-for-update')
-            ipcMain.handle('check-for-update', async () => {
-                try {
-                    const result = await updater.checkForUpdates()
-                    return { success: true, version: result.updateInfo.version, hasUpdate: result.isUpdateAvailable }
-                } catch (error) {
-                    return { success: false, error: (error as Error).message }
-                }
-            })
-            return updater.app.baseCachePath as string
-        }, { configPath, url })
+            g.__updater.autoInstallOnAppQuit = false
+            g.__updater.quitAndInstall = () => { g.__quitAndInstall!++ }
+            return g.__updater.app.baseCachePath as string
+        })
         expect(cachePath.startsWith(home), 'the updater writes under the temporary HOME').toBe(true)
     })
 
@@ -111,7 +103,7 @@ test.describe('T1007 an update download that breaks off', () => {
     })
 
     const popup = (page: Page) => page.locator('[data-update-notification], .fixed.bottom-4.left-4').filter({ hasText: /Update|Download/ })
-    const check = (page: Page) => page.evaluate(() => (window as unknown as { api: { checkForUpdate: () => Promise<{ success: boolean }> } }).api.checkForUpdate())
+    const check = (page: Page) => page.evaluate(() => (window as unknown as { api: { checkForUpdate: () => Promise<{ success: boolean; hasUpdate?: boolean; error?: string }> } }).api.checkForUpdate())
     /** The app checks again when its window comes to the front (at most once per 30 minutes, so once per test). */
     const comeBackToTheApp = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event('focus')) })
     const shot = async (page: Page, name: string) => {
@@ -187,6 +179,22 @@ test.describe('T1007 an update download that breaks off', () => {
         expect((await check(page)).success).toBe(false)
         await page.waitForTimeout(500)
         await expect(popup(page)).toHaveCount(0)
+    })
+
+    test('a published version below this one is not offered', async () => {
+        const { page } = ctx
+        server.version = OLDER_VERSION
+        server.mode = 'whole'
+        expect(await check(page)).toMatchObject({ success: true, hasUpdate: false })
+        await comeBackToTheApp(page)
+        await page.waitForTimeout(3000)
+        await expect(popup(page)).toHaveCount(0)
+
+        const settings = page.locator('[data-settings-dialog]')
+        await page.keyboard.press('Meta+,')
+        await settings.getByRole('button', { name: 'Check Updates' }).click()
+        await expect(settings).toContainText('Up to date')
+        await expect(settings.getByRole('button', { name: /^Download/ })).toHaveCount(0)
     })
 
     test('a download started in Settings that fails after Settings closed', async () => {

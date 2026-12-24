@@ -6553,7 +6553,7 @@ ipcMain.handle('check-for-update', async () => {
         console.log('Latest version:', latestVersion)
         console.log('Update info:', JSON.stringify(result?.updateInfo, null, 2))
 
-        if (latestVersion && latestVersion !== currentVersion) {
+        if (latestVersion && result?.isUpdateAvailable) {
             return { success: true, version: latestVersion, hasUpdate: true }
         } else {
             return { success: true, version: currentVersion, hasUpdate: false }
