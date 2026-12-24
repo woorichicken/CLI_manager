@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 봇을 새 대화로 깨운 Autocron·에이전트·웹훅의 첫 줄이 Chat 에서 사람 말로 보인다
+- Date: 2026-12-25
+- Where: `src/main/ConversationService.ts` `turnsAsShown` — 보낸 이 표시(`markApiTurns`)를 단 뒤에 봇 안내(`stripBotPreamble`)를 뗀다.
+- What: 새 대화의 첫 줄에는 안내가 앞에 붙어 있어, 보낼 때 남긴 글의 해시와 안 맞는다. 표시가 없으니 흐려지지 않고 「Mine」에도 남는다. 둘째 줄부터는 맞다. 표시만 틀리고 입력·권한은 그대로다.
+- Surfaced by: Wake 표시 고침(T1402)의 리뷰, 리뷰어가 재현.
+- Fix direction: 안내를 뗀 글로 맞춘다. 스레드 첫 말의 안내(`stripThreadBrief`)도 같은 순서라 함께 본다.
+
 ### 🐛 포트 목록 — 조회가 끝나기 전에 새로고침을 누르면 처음부터 다시 해서, 자주 누르면 끝내 안 뜬다
 - Date: 2026-12-24
 - Where: `src/main/PortManager.ts` `checkPorts`(새 조회가 앞 조회를 버림) · `parseLsof`(처음 보는 프로그램마다 `lsof -a -p <pid> -d cwd` 를 하나씩 차례로).
