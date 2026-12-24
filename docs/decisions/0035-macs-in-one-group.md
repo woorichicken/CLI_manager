@@ -1,15 +1,15 @@
 ---
 description: When changing which Macs are in a group, how adding one on a Mac registers it on the others, the ssh keys and authorized_keys lines the app writes, what removing a Mac takes away, or which Macs notices, jobs, checklists, loops and the inbox are shared with
 authority: Rationale for one group of Macs confirmed by the person, told to each Mac directly instead of through the exchange, with a key of its own per Mac
-status: proposed
+status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-24
 ---
 
 # 0035. The person's Macs are one group: added on one, registered on all
 
-Status: **proposed**. The person decided the aim on 2026-12-23; the screens and the way to add a new Mac wait for their
-word. Builds on [0021](0021-remote-hosts-are-a-list-in-the-app.md) (the list),
+Status: **active**. The person decided the aim on 2026-12-23 and had it merged on 2026-12-24, after adding and removing was
+tried on two real Macs (#518, #522, #523). Builds on [0021](0021-remote-hosts-are-a-list-in-the-app.md) (the list),
 [0030](0030-every-mac-shows-every-macs-sessions.md) (the exchange) and
 [0034](0034-shared-work-has-one-owner-mac.md) (what is shared).
 
@@ -26,7 +26,7 @@ Orca (stablyai/orca `80be1660`, MIT, read 2026-12-23) has neither a group nor mu
 that a client pastes, one way (`docs/site/content/docs/remote-servers.mdx`). Taken from it: a key per connection that can be
 taken back alone, and a list of who holds one.
 
-## Decision (proposed)
+## Decision
 
 1. **One group.** A Mac is in one group or in none. Settings › Remote hosts has two parts: **My Macs** (the group) and
    **Other servers** (everything else, as today). Asking a Mac that is in another group is refused, naming that group's Macs.
@@ -58,11 +58,11 @@ Entries that already reach each other become the group after one confirmation, *
 
 | Step | What happens | Where |
 |---|---|---|
-| Sign in once | ssh runs in a terminal in the window: ssh itself shows the fingerprint and asks for the password. The app stores neither; My Macs on the new Mac shows its fingerprint to compare. Skipped when a key already lets this Mac in | this Mac |
+| Sign in once | ssh runs in a terminal in the window: ssh itself shows the fingerprint and asks for the password. The app stores neither; My Macs on the new Mac shows its fingerprint to compare. Skipped when a key already lets this Mac in; the app makes its own logins all the same | this Mac |
 | Look | CLI Manager's version, Remote Login, the user name, the Mac's names, its ssh **host** key (`/etc/ssh/ssh_host_ed25519_key.pub`, readable by any user), its group | the new Mac, over that login |
 | Confirm | A window names the Macs that will be able to open each other's terminals, and the file that gets a line on each. Nothing was changed before this | the person |
 | Write | An ssh key made there if it has none, one marked line per member in `~/.ssh/authorized_keys`, and a file its app reads to register the others | each Mac |
-| Try | Every new direction is tried once, by the Mac that will use it | each Mac |
+| Try | Every new direction is used by the Mac it is for, by its normal exchange; the row counts the ones that answered | each Mac |
 
 - **Keys.** Each Mac has one key made by the app, `~/.climanager/group/id_ed25519` (0600). The private half never leaves it.
   The other Macs get a line that starts with `restrict,pty,command="<gate> <mac>"` and ends in
@@ -75,20 +75,31 @@ Entries that already reach each other become the group after one confirmation, *
 - **The Control API** of a member goes through a command (`/usr/bin/nc 127.0.0.1 <port>`) in place of `ssh -W`. A forward
   never passes the gate, so it could be neither counted nor stopped; that is why the line allows none. Entries the
   person's own login serves keep `ssh -W`.
-- **Host keys.** The new Mac's host key is read over the login the person just made, and handed to the members by the
+- **Host keys.** The new Mac's host key is read over the login the person just made, must be the one ssh was told yes to for
+  that machine, and is handed to the members by the
   confirming Mac over connections they already trust. Each keeps them in `~/.climanager/group/known_hosts`, under the
   Mac's own name (`HostKeyAlias`), with `StrictHostKeyChecking yes`. No Mac has to accept a key it has not seen, and
   another machine that takes over an address is refused.
 - **Addresses.** An alias in `~/.ssh/config` means nothing on another Mac, so it is never passed on. A Mac gives its own
-  names: its Tailscale name, then `<LocalHostName>.local`, then the address the other side saw (`$SSH_CONNECTION`), with
-  its user name and port. The Mac that will use them tries them in that order, and keeps the first that shows the right
-  host key. A Mac reached only by `.local` or an address is marked «same network only».
-- **ssh options.** Members reached with our key are `Host` blocks in our own file, given to ssh with `-F`; it ends with
-  `Match all` + `Include` of the person's config, so their aliases go on working. `~/.ssh/config` is not written.
-  **Every place that runs ssh has to pass it** — seven modules in main and the session launcher.
+  names: its Tailscale name, then `<LocalHostName>.local`, then the address the adding Mac used (as its own ssh reads it, `ssh -G`), with
+  its user name and port. The Mac that will use them takes the first, and when it does not answer, the first that shows
+  the right host key. A Mac reached only by `.local` or an address is marked «same network only».
+- **ssh options.** Members reached with our key are `Host climanager-<mac id>` blocks in our own file. ssh gets it with `-F`
+  only for such a destination (`groupSshArgs`), so it needs no `Include`, and every other destination goes through the
+  person's config untouched. `~/.ssh/config` is not written. **Every place that runs ssh has to pass it** — seven modules
+  in main and the session launcher.
 - **What an entry made this way holds:** the Mac's name, «Open new sessions in CLI Manager» on, and the confirming Mac's
   folder and fixed Claude account for it (the token is a file on that Mac, so the name is right from anywhere).
   «Follow aswap» is not copied: it means the aswap of the Mac that follows.
+
+- **A login found missing later** (a Mac was off, or too old to say, when the group was made) is offered in that Mac's row,
+  with what would be written; it is made when the person presses the button.
+- **«Sessions from other Macs»** is turned on once for each new login. Turned off afterwards, it stays off.
+- **Whose word counts.** A member's card (names, host key, key) comes from that Mac alone; from another member only the first
+  word counts, which is how a new Mac learns of the others. What a Mac says is read over ssh from a file only its user can
+  write, never from its Control API: while the app is closed any program there can answer on that port.
+- **The connection made for signing in** ends when the new Mac answers under its new login, after ten minutes, or when the
+  app closes.
 
 ### Removing a Mac
 
@@ -105,7 +116,7 @@ side is cleaned last, by the Mac that removed it, and when it is off, once it an
 
 ### When something fails on the way
 
-The confirming Mac keeps what is left to do per Mac: `told → registered → tried`. Every step can be done twice without
+The confirming Mac sees from what each Mac says what is left to do there. Every step can be done twice without
 harm, so it goes on by itself when a Mac answers, also after this app was closed. The rows show how far each Mac is; there
 is no «all or nothing» across machines that can be off. If the confirming Mac itself goes away in between, the rest waits
 for it.
@@ -154,6 +165,18 @@ The same day, how to tell a removed Mac's open connections from the person's own
 So My Macs on the new Mac says «Remote Login is on, but not for this user» in its own row, next to the fingerprint. The
 Mac that signs in shows ssh's words and points there.
 
+Set to «All users» there is no such group: so it was on a real Mac (macOS 15.6), and the app read it as no problem.
+
+### On two real Macs (2026-12-24, macOS 26.7 and 15.6, the system's own sshd)
+
+| Question | Result |
+|---|---|
+| The gate's parent process | an `sshd-session` that belongs to the user, so the app may end it |
+| A Mac taken out: a command, a terminal and a shared connection that were open | ended |
+| A bare `-N` connection, which the gate never saw | stays open, and a new command on it is refused |
+| A connection made with the person's own key | goes on |
+| Added and taken out twice | the other Mac was clean within 2 s each time; the person's login still worked and both `authorized_keys` were the same bytes as before |
+
 ## Load at 2, 5 and 10 Macs (worked out before building)
 
 | | 2 | 5 | 10 |
@@ -166,7 +189,8 @@ Mac that signs in shows ssh's words and points there.
 
 A group is a full mesh, and that has a price the group makes easy to run into: at ten Macs a round is 90 requests, 180 ssh
 and 77 KB (0030, measured), where nine Macs listing one hub cost 9, 18 and 8 KB. Up to ten Macs is measured; **an eleventh is
-refused** until more is. The tries run at most four at a time.
+refused** until more is. A Mac's other names are tried one after
+another, at most four Macs at a time, and nothing waits for it.
 
 ## Slices
 
@@ -192,10 +216,8 @@ More than one group · someone else's Mac · a server such as the Spark in the g
 
 ## Not known yet
 
-- That the group is absent when Remote Login is set to «All users», and what ssh prints for a user who is left out. Both
-  need the setting changed on a Mac, so they wait for one that may be changed.
-- The gate under the system's own sshd (started by launchd, one process as root and one as the user) instead of the
-  throwaway one. A real Mac shows a child process there that belongs to the user; ending it was not tried. Before slice 3.
+- What ssh prints for a user whom Remote Login leaves out. It needs the setting changed on a Mac, so it waits for one that
+  may be changed.
 
 ## Reversal
 

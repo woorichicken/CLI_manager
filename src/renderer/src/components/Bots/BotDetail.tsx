@@ -244,7 +244,7 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                 onEdit={actions.onEditCron}
                 onNew={actions.onNewCron}
                 message={cronMessage}
-                editWhy={bot.host ? `${bot.host.hostName} can't be asked to change its jobs now — it does not answer, or runs an older CLI Manager.` : undefined}
+                editWhy={bot.host ? `${bot.host.hostName} can't be asked to change its jobs now — it does not answer, runs an older CLI Manager, or is not one of your Macs (Settings › Remote hosts).` : undefined}
             />
 
             <section data-bot-section="memory" className="space-y-2">

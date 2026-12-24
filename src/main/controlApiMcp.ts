@@ -461,6 +461,12 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: {} }
     },
     {
+        name: 'get_group',
+        description:
+            "The person's Macs that are one group (Settings › Remote hosts › My Macs): notices, Autocron jobs, checklists, loops and the inbox are shared between them. mac: this Mac's id and name; group: null when there is none, else its rows (id, name; removed: true is one taken out); reaches: the ids of the Macs this one has an entry for. Read only — the person adds and removes Macs, in Settings; there is no call that does, and update_host / remove_host refuse a member (409 in_group).",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
         name: 'add_host',
         description:
             "Add a remote host to CLI Manager's Settings › Remote hosts so sessions can open there (open_session's host). target is an ssh alias, user@host, host:port or user@host:port — it must already connect without a password prompt (check_host tells you). claude_account picks the Claude account new sessions there log in as: none, aswap (the account agent-swap has active on this Mac when a session starts) or a name whose token file ~/.config/climanager-tokens/token-<name> is on the host. The entry is marked as added by the API (Settings shows «Added by API»).",
@@ -1429,6 +1435,8 @@ async function callTool(
                 null,
                 1
             )
+        case 'get_group':
+            return JSON.stringify(service.macGroup(), null, 1)
         case 'list_hosts':
             return JSON.stringify(service.listRemoteHosts(), null, 1)
         case 'add_host':

@@ -706,26 +706,39 @@ export class TerminalManager {
         this.events.emit('exited', id, { by: 'host', exitCode: -1 })
     }
 
+    /** The session leaves this Mac's list and runs on where it runs (its Mac was taken out of the group): what ends it here only lets go. */
+    letGoOfRemote(id: string): void {
+        if (this.remotePtys.has(id)) this.attachOnlyPtys.add(id)
+    }
+
+    /** Nothing here is asked of that host any more: its pipe closes instead of trying again. */
+    leaveHost(target: string): void {
+        this.remoteDaemons.get(target)?.disconnect()
+    }
+
     /**
      * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
      * it over yet (it ran on from an earlier run). Never waits on the network for the caller. Once one was attached here,
      * only that one: the id may be another shell's by the time the host answers.
+     * One that is attached here is ended at once, written to the open pipe; for any other this settles when the host was
+     * asked and the end was sent, or it could not be.
      */
-    endRemoteSession(id: string): void {
+    endRemoteSession(id: string): Promise<void> {
         if (this.terminals.has(id) || this.spawning.has(id)) {
             this.killTerminal(id)
-            return
+            return Promise.resolve()
         }
         this.remoteFailed.delete(id)
         const route = this.remoteRoute?.(id)
-        if (!route || route.attachOnly) return
+        if (!route || route.attachOnly) return Promise.resolve()
         const client = this.remoteClient(route.target)
         const closed = this.attachedPtys.get(id)
-        void client
+        return client
             .list()
             .then((listed) => {
                 const held = listed?.find((t) => t.id === id)
-                if (held && (closed === undefined || held.gen === closed)) client.killDetached(id, held.gen)
+                if (held && (closed === undefined || held.gen === closed)) return client.killDetached(id, held.gen)
+                return undefined
             })
             .catch((e) => console.warn(`[TerminalManager] could not end remote session ${id} on ${route.target}:`, e))
     }

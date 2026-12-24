@@ -196,20 +196,21 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             // Get app version
             window.api.getAppVersion().then(setAppVersion)
             window.api.ptyDaemonRunning().then(setDaemon).catch(() => setDaemon(null))
-
-            // Listen for update status
-            const unsubscribe = window.api.onUpdateStatus((data) => {
-                setUpdateState({
-                    status: data.status as UpdateStatus,
-                    version: data.version,
-                    percent: data.percent,
-                    message: data.message
-                })
-            })
-
-            return () => unsubscribe()
         }
     }, [isOpen, initialCategory])
+
+    const isOpenRef = useRef(isOpen)
+    isOpenRef.current = isOpen
+    useEffect(() => window.api.onUpdateStatus((data) => {
+        const followedWhileClosed = data.status === 'downloading' || data.status === 'ready' || data.downloadFailed
+        if (!isOpenRef.current && !followedWhileClosed) return
+        setUpdateState({
+            status: data.status as UpdateStatus,
+            version: data.version,
+            percent: data.percent,
+            message: data.message
+        })
+    }), [])
 
     const handleCheckForUpdate = async () => {
         setUpdateState({ status: 'checking' })

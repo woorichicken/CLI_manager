@@ -30,6 +30,8 @@ interface NoticeFormProps {
     folders: SessionFolder[]
     /** The other Macs a notice can go to; none: the choice is not shown. */
     macs: Array<{ id: string; name: string }>
+    /** They are the person's group (decision 0035). */
+    grouped: boolean
     onPost: (draft: NoticeDraft) => Promise<string | null>
     onCancel: () => void
     /** Changes this notice instead of making one: `onSave` gets only what is different. */
@@ -56,7 +58,7 @@ function chosenOf(target: NoticeTarget): Chosen {
 const sameSet = (a: ReadonlySet<string>, b: readonly string[]): boolean => a.size === b.length && b.every((id) => a.has(id))
 
 /** A new notice, or a change of one: the words, who gets them, and how long they last. Main types them; nothing is typed here. */
-export function NoticeForm({ sessions: openSessions, folders, macs, onPost, onCancel, editing, onSave }: NoticeFormProps): React.ReactElement {
+export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onPost, onCancel, editing, onSave }: NoticeFormProps): React.ReactElement {
     // as the notice was when the form opened: what is different from this is what gets saved
     const [before] = useState(() => ({ ...(editing ? chosenOf(editing.target) : { who: 'all' as const, picked: [] }), text: editing?.text ?? '', until: editing?.until }))
     const [text, setText] = useState(before.text)
@@ -212,7 +214,7 @@ export function NoticeForm({ sessions: openSessions, folders, macs, onPost, onCa
             {asksMacs && (
                 <div data-notice-macs className="flex flex-wrap items-center gap-1.5" role="group" aria-label="On which Macs">
                     <span className="text-[11px] uppercase tracking-wider text-gray-500 mr-1">On</span>
-                    {([['all', 'All Macs'], ['this', 'This Mac']] as const).map(([option, label]) => (
+                    {([['all', grouped ? 'Whole group' : 'All Macs'], ['this', 'This Mac']] as const).map(([option, label]) => (
                         <button key={option} type="button" aria-pressed={onMacs === option} data-notice-mac={option} onClick={() => setOnMacs(option)} className={choiceClass(onMacs === option)}>{label}</button>
                     ))}
                     {macs.map((mac) => (
