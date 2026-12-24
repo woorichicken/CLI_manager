@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { CalendarClock, Pause, Pencil, Play, Plus, Sparkles } from 'lucide-react'
 import type { BotCronView } from '../../../../shared/remoteBots'
 import { describeSchedule } from '../../../../shared/cron'
@@ -53,33 +53,44 @@ function LastRun({ cron }: { cron: BotCronView }): React.ReactElement {
  */
 export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, editWhy, message }: BotCronSectionProps): React.ReactElement {
     const [busy, setBusy] = useState<string | null>(null)
-    const [messages, setMessages] = useState<Record<string, string>>(message ? { [message.cronId]: message.message } : {})
+    const [messages, setMessages] = useState<Record<string, string>>({})
+    useEffect(() => {
+        if (message) setMessages((current) => ({ ...current, [message.cronId]: message.message }))
+    }, [message])
+    const say = (cron: BotCronView, failed: string | null | void): void => setMessages((current) => {
+        const next = { ...current }
+        if (failed) next[cron.id] = failed
+        else delete next[cron.id]
+        return next
+    })
     const act = async (cron: BotCronView, action: BotCronAction): Promise<void> => {
         setBusy(`${cron.id}:${action}`)
         const failed = await onAction(cron, action)
         setBusy(null)
-        setMessages((current) => {
-            const next = { ...current }
-            if (failed) next[cron.id] = failed
-            else delete next[cron.id]
-            return next
-        })
+        say(cron, failed)
     }
     const edit = async (cron: BotCronView): Promise<void> => {
-        setBusy(`${cron.id}:edit`)
+        const reading = `${cron.id}:edit`
+        setBusy(reading)
+        say(cron, null)
         const failed = await onEdit?.(cron)
-        setBusy(null)
-        if (failed) setMessages((current) => ({ ...current, [cron.id]: failed }))
+        setBusy((current) => (current === reading ? null : current))
+        if (failed) say(cron, failed)
+    }
+    /** A new job instead: an Edit still being read is not waited for any more. */
+    const startNew = (task: 'prompt' | 'tidy'): void => {
+        setBusy((current) => (current?.endsWith(':edit') ? null : current))
+        onNew?.(task)
     }
     return (
         <section data-bot-section="crons" className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[11px] uppercase tracking-wide text-gray-500">Autocron</h3>
                 <div className="flex flex-wrap gap-1.5" title={onNew ? undefined : editWhy}>
-                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => onNew?.('prompt')} data-bot-cron-new="prompt">
+                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => startNew('prompt')} data-bot-cron-new="prompt">
                         <Plus size={11} /> New job that wakes {bot}
                     </button>
-                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => onNew?.('tidy')} data-bot-cron-new="tidy">
+                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => startNew('tidy')} data-bot-cron-new="tidy">
                         <Sparkles size={11} /> New tidy-up job
                     </button>
                 </div>
