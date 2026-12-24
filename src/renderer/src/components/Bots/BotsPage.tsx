@@ -96,7 +96,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const [first] = useState(() => takeBotsPageRequest())
     const [target, setTarget] = useState<BotsPageTarget | null>(first?.target ?? null)
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
-    const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults; there?: { mac: OwnerMac; cron?: CronView; rev?: string } } | null>(null)
+    const [editing, setEditing] = useState<{ cron?: CronView; defaults?: CronFormDefaults; there?: { mac: OwnerMac; rev?: string } } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
     // only the last Edit or New pressed on the bot in view opens a form
     const editAsked = useRef(0)
@@ -186,8 +186,21 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             },
             onCronAction: cronAction,
             ...(remote ? {} : {
-                onEditCron: (cron: BotCronView) => setEditing({ cronId: cron.id }),
-                onNewCron: (task: 'prompt' | 'tidy') => setEditing({ defaults: newCronFor(task) }),
+                // read as Edit is pressed: a form without the job would save a new one
+                onEditCron: async (cron: BotCronView) => {
+                    const asked = ++editAsked.current
+                    const read = await window.api.listCrons().catch(() => null)
+                    if (asked !== editAsked.current) return null
+                    if (!read?.success || !read.data) return 'The job could not be read. Press Edit again.'
+                    const job = read.data.crons.find((entry) => entry.id === cron.id)
+                    if (!job) return 'This job was deleted meanwhile.'
+                    setEditing({ cron: job })
+                    return null
+                },
+                onNewCron: (task: 'prompt' | 'tidy') => {
+                    editAsked.current++
+                    setEditing({ defaults: newCronFor(task) })
+                },
                 onRevealHome: () => { if (bot?.details?.home) void window.api.revealInFinder(bot.details.home) },
                 onOpenFile: (file: string) => { if (bot?.details?.home) void window.api.openChatPath(`${bot.details.home}/${file}`) }
             }),
@@ -198,7 +211,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                     const answer = await window.api.getOwnerCron(mac.id, cron.id)
                     if (asked !== editAsked.current) return null
                     if (!answer.ok) return answer.message
-                    setEditing({ cronId: cron.id, there: { mac, cron: answer.value.cron, rev: answer.value.rev } })
+                    setEditing({ cron: answer.value.cron, there: { mac, rev: answer.value.rev } })
                     return null
                 },
                 onNewCron: (task: 'prompt' | 'tidy') => {
@@ -225,7 +238,6 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
         }
     }, [target, refresh, reload, talkTo, bot?.details?.home, otherMacs])
 
-    const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
     const selectedKey = target ? botsPageKey(target) : null
     const isFormOpen = editing !== null && target !== null && (!target.hostId || Boolean(editing.there))
     const remoteHosts = hosts.filter((host: RemoteBotHost) => host.bots.length > 0 || host.problem)
@@ -283,8 +295,8 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 )}
                 {editing && isFormOpen ? (
                     <CronForm
-                        key={editing.cronId ?? 'new'}
-                        initial={editing.there ? editing.there.cron : editingCron}
+                        key={editing.cron?.id ?? 'new'}
+                        initial={editing.cron}
                         owner={editing.there}
                         defaults={editing.defaults}
                         loopProjects={loops}
