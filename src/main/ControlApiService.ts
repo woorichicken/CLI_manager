@@ -1777,12 +1777,15 @@ export class ControlApiService {
      * Whether the screen a question was last looked for on is still the one there. After an update or a dropped connection
      * the terminal's screen is laid down again: an Enter meant for the one before could answer what is on the new one.
      */
-    private questionLooks(sessionId: string): { outdated(): boolean; see(): Promise<void> } {
+    private questionLooks(sessionId: string): { outdated(): boolean; note(): void; see(): Promise<void> } {
         const { mirror } = this.deps
         const times = (): number => mirror.timesLaidDown?.(sessionId) ?? 0
         let seen: number | null = null
         return {
             outdated: () => seen !== times(),
+            note: () => {
+                seen = times()
+            },
             see: async () => {
                 seen = times()
                 await mirror.flush(sessionId)
@@ -1892,6 +1895,11 @@ export class ControlApiService {
             }
         }
 
+        if (input.text === undefined) {
+            // Keys answer what the caller read on the screen: only while it is that screen.
+            this.refuseBehind(sessionId, written)
+            looks.note()
+        }
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
             this.refuseBehind(sessionId, written)
@@ -2009,6 +2017,10 @@ export class ControlApiService {
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
             if (input.requireForeground === 'not-shell') await checkBot()
+            this.refuseBehind(sessionId, written)
+            if (!input.force && looks.outdated()) {
+                throw inputStopped(HOST_BEHIND.reconnecting.code, "The terminal's screen was drawn again after its connection dropped, so the rest was not typed. Read the screen, then send what is still needed.", written)
+            }
             write(key)
         }
 

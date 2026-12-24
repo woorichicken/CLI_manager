@@ -249,19 +249,23 @@ async function droppedOn(screen: string) {
     return { daemon, ...on, drop, release }
 }
 
-test('after a dropped connection a card is not answered on the screen from before: the question there may be another one', async () => {
-    const [first, second] = [prompt('claude-2.1.322-askuserquestion.txt'), prompt('claude-2.1.348-ask-single.txt')]
-    const { daemon, terminals, mirror, drop, release } = await droppedOn(first)
-    const chat = new ConversationService({
+function chatOn(mirror: TerminalMirror, writeInput: (id: string, data: string) => boolean, front: () => Promise<string> = async () => '42'): ConversationService {
+    return new ConversationService({
         session: () => ({ cwd: '/w', cliToolName: 'claude' }),
         reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
         mirror,
         hasTerminal: () => true,
-        writeInput: (id, data) => terminals.writeInput(id, data),
+        writeInput,
         type: async () => true,
-        agentProcess: async () => '42',
+        agentProcess: front,
         onChange: () => undefined
     })
+}
+
+test('after a dropped connection a card is not answered on the screen from before: the question there may be another one', async () => {
+    const [first, second] = [prompt('claude-2.1.322-askuserquestion.txt'), prompt('claude-2.1.348-ask-single.txt')]
+    const { daemon, terminals, mirror, drop, release } = await droppedOn(first)
+    const chat = chatOn(mirror, (id, data) => terminals.writeInput(id, data))
     const card = async () => (await chat.getConversation('sh')).prompt!
     const shown = await card()
     const highlighted = shown.options.findIndex((option) => option.selected)
@@ -350,6 +354,107 @@ test('a screen that comes back over more output than the parser holds is shown a
     s.events.emit('output', 's', `\x1b[2J\x1b[H${BUSY}`)
     await s.mirror.flush('s')
     expect(s.mirror.showsBusy('s'), 'and what comes next').toBe(true)
+})
+
+test('a shell that had ended before the connection dropped does not read as one coming back', async () => {
+    const { daemon, terminals, mirror, drop, release } = await droppedOn(RESTING)
+    daemon.say({ t: 'exit', id: 'sh', gen: 'one', exitCode: 0 })
+    await expect.poll(() => mirror.hasExited('sh')).toBe(true)
+    daemon.ended = true
+    await drop(RESTING)
+    release()
+    await expect.poll(() => terminals.behind('sh')).toBeNull()
+})
+
+test('a draft for the terminal is not put into a question that came up while it was asked what runs there', async () => {
+    const { daemon, terminals, mirror, drop, release } = await droppedOn(RESTING)
+    let dropped = false
+    const chat = chatOn(mirror, (id, data) => terminals.writeInput(id, data), async () => {
+        if (!dropped) {
+            dropped = true
+            await drop(ASKING)
+            release()
+            await expect.poll(() => mirror.showsAwaitingInput('sh')).toBe(true)
+            await expect.poll(() => terminals.behind('sh')).toBeNull()
+        }
+        return '42'
+    })
+    expect(await chat.placeDraftInTerminal('sh', 'my words')).toEqual({ status: 'refused', reason: 'awaiting_input' })
+    expect(daemon.typed()).toEqual([])
+
+    await drop(RESTING)
+    release()
+    await expect.poll(() => terminals.behind('sh')).toBeNull()
+    expect(await chat.placeDraftInTerminal('sh', 'my words')).toEqual({ status: 'placed' })
+    await expect.poll(() => daemon.typed()).toEqual(['my words'])
+})
+
+test('a typed answer stops before its Enter when the screen was laid down again after its words', async () => {
+    const DOWN = '\x1b[B'
+    for (const redrawn of [false, true]) {
+        const [cols, rows] = [120, 45]
+        const events = new EventEmitter()
+        const mirror = new TerminalMirror({ events, getSize: () => ({ cols, rows }), hasTerminal: () => true } as never)
+        const lines = prompt('claude-2.1.348-ask-single.txt').split('\r\n')
+        const options = lines.flatMap((line, i) => (/^\s+(❯ )?\s*\d\. /.test(line) ? [i] : []))
+        expect(options).toHaveLength(3)
+        let at = 0
+        const draw = (): void => {
+            const shown = lines.map((line, i) => (options.includes(i) ? line.replace(/^\s+(❯ )?\s*(?=\d\. )/, i === options[at] ? '  ❯ ' : '    ') : line))
+            events.emit('output', 's', `\x1b[2J\x1b[H${shown.join('\r\n')}`)
+        }
+        events.emit('created', 's', cols, rows)
+        draw()
+        const pressed: string[] = []
+        const chat = chatOn(mirror, (_id, data) => {
+            pressed.push(data)
+            if (data === DOWN) {
+                at++
+                draw()
+            } else if (data === 'my words' && redrawn) void mirror.adopt('s', { cols, rows }, ASKING)
+            return true
+        })
+        const card = (await chat.getConversation('s')).prompt!
+        const answered = await chat.answerPrompt('s', { signature: card.signature, customText: 'my words' })
+        expect(answered).toMatchObject(redrawn ? { status: 'rejected', reason: 'prompt_changed' } : { status: 'answered' })
+        expect(pressed).toEqual([DOWN, DOWN, 'my words', ...(redrawn ? [] : ['\r'])])
+    }
+})
+
+test('keys sent on their own stop when the screen they were chosen on is gone', async () => {
+    const DOWN = '\x1b[B'
+    for (const when of ['never', 'between two keys', 'before the first'] as const) {
+        const events = new EventEmitter()
+        const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
+        events.emit('created', 's', COLS, ROWS)
+        events.emit('output', 's', ASKING)
+        await mirror.flush('s')
+        const lay = (): Promise<void> => mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+        let behind: HostBehind | null = null
+        if (when === 'before the first') {
+            behind = 'reconnecting'
+            void lay().then(() => (behind = null))
+        }
+        const writes: string[] = []
+        const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', initialCommand: 'claude', cliToolName: 'claude' }] }] }
+        const service = new ControlApiService({
+            store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
+            broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} }, mirror,
+            terminals: {
+                events, hasTerminal: () => true, attachedPty: () => 'pty', hasChildProcess: async () => true,
+                foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:10', behind: () => behind,
+                writeInput: (_id: string, value: string) => {
+                    writes.push(value)
+                    if (when === 'between two keys' && writes.length === 1) void lay()
+                    return true
+                }
+            }
+        } as unknown as ControlApiDeps)
+        const sent = service.sendInput('s', { keys: ['down', 'enter'] })
+        if (when === 'never') await sent
+        else await expect(sent, when).rejects.toMatchObject({ status: 409, code: 'host_reconnecting', details: { written: when === 'between two keys' } })
+        expect(writes, when).toEqual({ never: [DOWN, '\r'], 'between two keys': [DOWN], 'before the first': [] }[when])
+    }
 })
 
 /** Taken with «yes» while its terminal starts, so nobody would hear a «no» when it is typed at last. */

@@ -220,6 +220,8 @@ export interface ConversationMirror {
     lastScreenChangeAt?(id: string): number | null
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
+    /** TerminalMirror.timesLaidDown */
+    timesLaidDown?(id: string): number
     /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
     onParsed?(listener: (id: string) => void): () => void
     hasExited(id: string): boolean
@@ -1521,6 +1523,7 @@ export class ConversationService {
         const target = confirmTarget(current, answer)
         try {
             let confirmed = false
+            let confirmedOn = 0
             for (const [index, step] of steps.entries()) {
                 if (index > 0) await sleep(KEY_GAP_MS)
                 // disconnected between two keys: stop before the next (an Enter would pick an option)
@@ -1538,7 +1541,13 @@ export class ConversationService {
                         return { status: 'rejected', reason: 'prompt_changed', message: 'The highlighted option changed while answering. Look at the question again.' }
                     }
                     confirmed = true
+                    confirmedOn = this.timesLaidDown(sessionId)
                     if (sender && !sender.allowed()) return REVOKED
+                }
+                if (confirmed && confirmedOn !== this.timesLaidDown(sessionId)) {
+                    this.letAnswerGo(sessionId)
+                    this.bump(sessionId, entry)
+                    return { status: 'rejected', reason: 'prompt_changed', message: 'The terminal was drawn again while answering, so the rest was not typed. Look at the question again.' }
                 }
                 // checked before every key: a drop between two keys must not send the rest to this Mac
                 const refusal = this.refusal(sessionId)
@@ -1765,11 +1774,20 @@ export class ConversationService {
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
         const info = this.deps.session(sessionId)
         if (agentOf(info) !== 'claude' || !sameStoredConversation(conversation, info?.cliSessionId ?? null)) return { status: 'refused', reason: 'no_agent' }
-        await this.refreshScreen(sessionId, entry, true)
-        const blocked = this.blockedReason(sessionId, entry)
-        if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
-        if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
+        const inTheWay = async (): Promise<DraftToTerminalResult | null> => {
+            await this.refreshScreen(sessionId, entry, true)
+            const blocked = this.blockedReason(sessionId, entry)
+            if (blocked?.status !== 'rejected') return null
+            if (blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
+            if (blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
+            return null
+        }
+        const before = await inTheWay()
+        if (before) return before
         if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
+        // Asking what runs in front takes a while: a question may have come up, or the screen may be another one.
+        const meanwhile = await inTheWay()
+        if (meanwhile) return meanwhile
         if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
         if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
         const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
@@ -1870,6 +1888,10 @@ export class ConversationService {
         const held = this.lastAnswer.get(sessionId)
         if (held?.watch) clearInterval(held.watch)
         this.lastAnswer.delete(sessionId)
+    }
+
+    private timesLaidDown(sessionId: string): number {
+        return this.deps.mirror.timesLaidDown?.(sessionId) ?? 0
     }
 
     private outputMark(sessionId: string): number {

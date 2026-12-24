@@ -1066,6 +1066,7 @@ While the terminal daemon changes to a new version of the app (decision 0023 —
 on an update), text and keys get 409 `host_updating` with `written`, a Loop's start 409 `loop_not_started`, and a loop job is
 recorded as failed: send it again in a moment. Nothing is kept for later. After a dropped connection to a terminal (often one
 in another Mac's daemon) the same goes for the moment between the reconnect and its screen: 409 `host_reconnecting`.
+`keys` stop with it too when that happened between two of them: the screen they were chosen on is gone, so read the new one.
 
 While this app starts a session's shell again on another Mac and its command (the agent) is not running yet, text, keys,
 a Loop's prompt and Autocron's get 409 `agent_starting` with `written`: send again in a few seconds. It ends once the

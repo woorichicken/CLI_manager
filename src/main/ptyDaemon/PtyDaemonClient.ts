@@ -432,10 +432,10 @@ export class DaemonPty {
 
     /** @internal */
     emitExit(exit: DaemonPtyExit): void {
+        this.dropped = null
         // Once: the daemon may also answer a later message for this id with an exit (G12).
         if (this.exited) return
         this.exited = true
-        this.dropped = null
         if (this.exitListeners.length === 0) this.earlyExit = exit
         for (const listener of this.exitListeners) listener(exit)
     }

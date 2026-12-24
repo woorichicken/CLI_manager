@@ -364,7 +364,8 @@ answer a question that came up in between, on a screen nobody had read (PR revie
 the first key that was refused (`terminal-startup-answer`) and is worked out anew from the next screen. The same holds after
 any dropped connection, to this Mac's daemon or another Mac's (409 `host_reconnecting`): from the reconnect until a
 terminal's own screen is laid down, only a person's keys go in. A question looked for on the screen from before is looked
-for again on the new one before a key is typed (`TerminalMirror.timesLaidDown`).
+for again on the new one before a key is typed (`TerminalMirror.timesLaidDown`). Keys sent on their own, and a card's
+answer once it is being typed, were chosen on that screen: the rest of them is refused instead.
 
 **Who asks**: the installed app, never a checkout (`handsOverFrom`). `pnpm dev` uses the installed app's user data, and the
 sessions a person works in would go on inside that checkout's `node_modules`. Settings › Terminal «Update the Background
@@ -413,6 +414,8 @@ new code at its first start, and the rehearsal takes that wait instead of the te
 - *Another app on the daemon* (another Mac) did not ask and keeps no input: what is typed there in that instant is
   refused or lost, as when its connection drops. It attaches again by itself, and until then types nothing for anyone, as
   after any dropped connection.
+- *A terminal that printed faster than the app reads* is laid down again as after a dropped connection, and what is
+  refused in those milliseconds is told «the connection is coming back», though it never dropped.
 - *A hangup in about 30 ms of that start.* Node sets every signal back to its default as it starts, after the exec and
   before the daemon's first line; a SIGHUP then ends the daemon (measured: from 28 to 60 ms after the exec). Neither
   ignoring nor blocking it before the exec survives that. The daemon has no controlling terminal and nothing here sends
