@@ -33,6 +33,11 @@ function Page() {
         closed = [{ sessionId: first.id, name: first.name, folder: 'W', pages: [first.memo], closedAt: 99 }, ...closed]
         redraw((n) => n + 1)
         tell(closed)
+    }, back: () => {
+        sessions = [session(1), ...sessions]
+        closed = closed.filter((memo) => memo.sessionId !== 's1')
+        redraw((n) => n + 1)
+        tell(closed)
     } })
     return <MemosPage active={active} workspaces={workspaces() as never} folders={[]} paper={'yellow' as never} onShowSession={() => {}} onBack={() => {}} />
 }
@@ -67,5 +72,34 @@ for (const place of [100, 1000]) {
         await view.page.evaluate(() => (window as unknown as { show: (on: boolean) => void }).show(true))
         await expect(view.page.locator('[data-memo-card]')).toHaveCount(16)
         await expect.poll(at).toBe(place)
+    })
+}
+
+test('a memo whose session is closed while it is edited is shown as a closed one, with what was typed saved', async () => {
+    await view.page.locator('[data-memo-card="s1"]').hover()
+    await view.page.locator('[data-memo-card="s1"] [data-memo-edit]').click({ force: true })
+    const box = view.page.locator('[data-memo-card="s1"] [data-memo-box]')
+    await box.fill('memo 1 and more')
+    await view.page.evaluate(() => (window as unknown as { end: () => void }).end())
+    await expect(view.page.locator('[data-memos-closed] [data-memo-card="s1"]')).toHaveCount(1)
+    await expect(view.page.locator('[data-memo-box]')).toHaveCount(0)
+    expect(await view.page.evaluate(() => (window as unknown as { saves: string[][] }).saves)).toEqual([['s1', 'memo 1 and more']])
+})
+
+for (const list of ['open', 'folded']) {
+    test(`that session seen again does not open its memo under the person's hands (closed ones ${list})`, async () => {
+        if (list === 'folded') await view.page.locator('[data-memos-closed-toggle]').click()
+        await view.page.locator('[data-memo-card="s1"]').hover()
+        await view.page.locator('[data-memo-card="s1"] [data-memo-edit]').click({ force: true })
+        await expect(view.page.locator('[data-memo-box]')).toHaveCount(1)
+        await view.page.evaluate(() => (window as unknown as { end: () => void }).end())
+        await expect(view.page.locator('[data-memo-live] [data-memo-card="s1"]')).toHaveCount(0)
+        const find = view.page.locator('[data-memos-find]')
+        await find.focus()
+        await view.page.evaluate(() => (window as unknown as { back: () => void }).back())
+        await expect(view.page.locator('[data-memo-live] [data-memo-card="s1"]')).toHaveCount(1)
+        await view.page.waitForTimeout(100)
+        await expect(view.page.locator('[data-memo-box]')).toHaveCount(0)
+        await expect(find).toBeFocused()
     })
 }

@@ -112,6 +112,10 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [workspaces, folders, stored, writeSeq, closedMemos, editing?.id])
     const closed = useMemo(() => closedMemoCards(closedMemos), [closedMemos])
+    // its session closed: seen again under the same id (another Mac's), it must not open by itself and take the keyboard
+    useEffect(() => {
+        if (editing && !live.some((item) => item.sessionId === editing.id)) setEditing(null)
+    }, [editing, live])
     const finding = query.trim() !== ''
     const shownLive = finding ? live.filter((item) => item.sessionId === editing?.id || memoMatches(item, query)) : live
     const shownClosed = finding ? closed.filter((item) => memoMatches(item, query)) : closed
@@ -206,7 +210,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
             paper={paper}
             ago={item.closedAt === undefined ? undefined : formatAgo(item.closedAt, Date.now())}
             query={query}
-            editing={editing?.id === item.sessionId}
+            editing={item.closedAt === undefined && editing?.id === item.sessionId}
             startsColumn={item.closedAt === undefined ? editing?.columnStarts?.has(item.sessionId) : undefined}
             onGo={onShowSession}
             onEdit={startEdit}
