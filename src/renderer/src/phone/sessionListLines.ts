@@ -75,14 +75,15 @@ export function countStates(data: PhoneSessionsResponse): StateCounts {
     return counts
 }
 
-const passes = (session: PhoneSession, filter: ListFilter | null): boolean => !filter || session.state === filter
+/** `keep`: a session drawn whatever its state — its name is being changed, and a list read must not take the box away. */
+const passes = (session: PhoneSession, filter: ListFilter | null, keep: string | null = null): boolean => !filter || session.state === filter || session.id === keep
 
 /**
  * The rows with the Mac's folder headings and pinned lines between them; the order is untouched.
  * `collapsed` names the parts folded shut (b61af757, as the Mac sidebar's cbc0ee48): their heading stays
  * with its count, their rows and pinned line do not.
  */
-export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<string> = new Set(), filter: ListFilter | null = null): ListLine[] {
+export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<string> = new Set(), filter: ListFilter | null = null, keep: string | null = null): ListLine[] {
     const folderName = new Map(data.sessionFolders.map((folder) => [folder.id, folder.name]))
     const lines: ListLine[] = []
     let part: string | null | undefined
@@ -93,7 +94,7 @@ export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<st
         if (session.thread) continue
         // the status summary's filter (agent visualisation ②): a part with no session in that state gets no heading,
         // and the heading's count is what the filter left — as the Mac sidebar draws its folders while filtering
-        if (!passes(session, filter)) continue
+        if (!passes(session, filter, keep)) continue
         const folderId = session.sessionFolderId && folderName.has(session.sessionFolderId) ? session.sessionFolderId : null
         if (folderId !== part) {
             part = folderId
@@ -167,7 +168,7 @@ function otherSessions(data: PhoneSessionsResponse): Map<string, { session: Phon
  * «Not in a tree» and the rest, as the sidebar's SidebarSessionTree. A session gone since is skipped.
  * No tree in the response (the Mac's «Show Session Tree» off): null.
  */
-export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null = null, collapsed: ReadonlySet<string> = new Set()): ListLine[] | null {
+export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null = null, collapsed: ReadonlySet<string> = new Set(), keep: string | null = null): ListLine[] | null {
     if (!data.tree) return null
     const byId = new Map(data.sessions.map((session) => [session.id, session]))
     const others = otherSessions(data)
@@ -182,14 +183,14 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
     for (const { id, depth } of rows) {
         while (open.length > 0 && open[open.length - 1].depth >= depth) open.pop()
         const session = byId.get(id)
-        const kept = !!session && !session.thread && passes(session, filter)
+        const kept = !!session && !session.thread && passes(session, filter, keep)
         const at = open.filter((level) => level.kept).length
         if (kept) lines.push({ kind: 'row', key: id, session: session!, depth: at })
         const other = filter || session ? undefined : others.get(id)
         if (other) lines.push({ kind: 'other', key: id, ...other, depth: at, underOwnHeading: false })
         open.push({ depth, kept: kept || !!other })
     }
-    const unlinked = data.tree.unlinked.flatMap((id) => (byId.has(id) && !byId.get(id)!.thread && passes(byId.get(id)!, filter) ? [byId.get(id)!] : []))
+    const unlinked = data.tree.unlinked.flatMap((id) => (byId.has(id) && !byId.get(id)!.thread && passes(byId.get(id)!, filter, keep) ? [byId.get(id)!] : []))
     if (unlinked.length > 0 && lines.length > 0) lines.push({ kind: 'folder', key: 'tree-unlinked', title: 'Not in a tree', folderId: null })
     for (const session of unlinked) lines.push({ kind: 'row', key: session.id, session, depth: 0 })
     if (!filter) for (const mac of data.otherMacs ?? []) lines.push(...macLines(data, mac, mac.tree, collapsed))
