@@ -91,14 +91,15 @@ export class GroupSshNet {
         const tell = async (host: HostSessionsHost, told: Parameters<typeof tellOverSsh>[1]): Promise<void> => {
             const before = process.env.CLIMANAGER_HOME
             process.env.CLIMANAGER_HOME = path.dirname(box.groupDir)
+            let sent: Promise<void>
             try {
-                const sent = tellOverSsh(host.target, told, options)
-                process.env.CLIMANAGER_HOME = before
-                await sent
+                sent = tellOverSsh(host.target, told, options)
             } finally {
+                // `= undefined` would leave the word «undefined» there, for every app launched after it
                 if (before === undefined) delete process.env.CLIMANAGER_HOME
                 else process.env.CLIMANAGER_HOME = before
             }
+            await sent
         }
         mac.group = new MacGroup({
             store, me: () => this.catalog(name).me, reached: () => this.catalog(name).reached(), macs: () => this.direct(mac), logins: mac.logins, tell,
