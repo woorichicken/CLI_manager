@@ -42,9 +42,9 @@ const tell = (how: 'answer' | 'fail', ...parts: Part[]): Promise<void> => view.p
 }, [how, parts] as const)
 const saves = (): Promise<Page['saves']> => view.page.evaluate(() => (window as unknown as Page).saves)
 const save = () => view.page.getByRole('button', { name: 'Save', exact: true })
-/** A click as a person makes it: a disabled button takes none. */
+/** A disabled button takes no click. */
 const pressSave = async (): Promise<void> => {
-    await save().click({ force: true })
+    await save().evaluate((button: HTMLButtonElement) => button.click())
     await view.page.waitForTimeout(100)
 }
 const note = () => view.page.getByTestId('settings-save-note')
