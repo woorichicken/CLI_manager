@@ -1,5 +1,5 @@
 diff --git a/src/unix/pty.cc b/src/unix/pty.cc
-index cb5649eff179294c9be25b659eed9dcfc5920cec..a23a4957595fe8240a3972d49f9da60524aed5e4 100644
+index cb5649eff179294c9be25b659eed9dcfc5920cec..80ae837a8aaba7d2b9b174b90669fbc47ee74105 100644
 --- a/src/unix/pty.cc
 +++ b/src/unix/pty.cc
 @@ -58,7 +58,12 @@
@@ -73,8 +73,8 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..a23a4957595fe8240a3972d49f9da605
 +  size_t size = sizeof(info);
 +  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
 +  if (sysctl(name, 4, &info, &size, NULL, 0) == -1 || size == 0) return false;
-+  pid_t parent = (info.kp_proc.p_flag & P_TRACED) ? info.kp_proc.p_oppid : info.kp_eproc.e_ppid;
-+  return parent == getpid();
++  // Either: a child that has ended while the debugger still holds it is no longer marked as traced.
++  return info.kp_eproc.e_ppid == getpid() || info.kp_proc.p_oppid == getpid();
 +}
 +
 +// Whether waiting is over: the child can be reaped, or there is none of ours to wait for. Reaps nothing.

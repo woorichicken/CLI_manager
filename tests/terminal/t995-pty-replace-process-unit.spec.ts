@@ -58,17 +58,25 @@ function debuggee(dir: string): { file: string; libs: string } {
     return { file, libs: path.join(path.dirname(node), '../lib') }
 }
 
-test('a shell with a debugger on it does not read as ended when another shell ends', async () => {
+async function runDebugged(mode: string): Promise<any> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't995-'))
     try {
         const python = execFileSync('/usr/bin/which', ['python3'], { encoding: 'utf8' }).trim()
         const { file, libs } = debuggee(dir)
-        const [answer] = await run('debugged', { PYTHON: python, DEBUGGEE: file, DEBUGGEE_LIBS: libs })
+        const [answer] = await run(mode, { PYTHON: python, DEBUGGEE: file, DEBUGGEE_LIBS: libs })
         test.skip('refused' in answer, `this machine lets no debugger attach: ${answer.refused}`)
-        expect(answer).toEqual({ heardWhileDebugged: null, answered: true, exit: { exitCode: 7, signal: 0 } })
+        return answer
     } finally {
         fs.rmSync(dir, { recursive: true, force: true })
     }
+}
+
+test('a shell with a debugger on it does not read as ended when another shell ends', async () => {
+    expect(await runDebugged('debugged')).toEqual({ heardWhileDebugged: null, answered: true, exit: { exitCode: 7, signal: 0 } })
+})
+
+test('a shell that ended while a debugger holds it gives its exit code across the exec', async () => {
+    expect(await runDebugged('debuggedEnd')).toEqual({ exitCode: 7, signal: 0 })
 })
 
 test('a shell goes on across the exec: same pid, input, output, size and exit code', async () => {
