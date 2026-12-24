@@ -67,3 +67,64 @@ test.describe('T1495 a thread starts in its parent\'s mode', () => {
         expect(thread('newer')).toBe(`claude --permission-mode plan ${WHOLE}`)
     })
 })
+
+test.describe('T1495 an alias named claude', () => {
+    const named = (alias: string) => (name: string): string | undefined => (name === 'claude' ? alias : resolve(name))
+    const threadOf = (alias: string, command: string, mode: string | null = 'plan'): string => forkCommand('claude', command, ID, named(alias), mode)
+    const SKIPS = 'claude --dangerously-skip-permissions --effort high'
+
+    test('it is written out with the program quoted, so the shell does not put it back', () => {
+        expect(threadOf(SKIPS, 'claude')).toBe(`'claude' --effort high --permission-mode plan ${WHOLE}`)
+        expect(threadOf(SKIPS, 'glm-on && A=1 claude --model opus')).toBe(`glm-on && A=1 'claude' --effort high --model opus --permission-mode plan ${WHOLE}`)
+        expect(threadOf('glm-on && REGION=eu claude --dangerously-skip-permissions', 'claude')).toBe(`glm-on && REGION=eu 'claude' --permission-mode plan ${WHOLE}`)
+    })
+
+    test('it is found behind another alias, and when it runs one', () => {
+        expect(threadOf(SKIPS, 'cldo')).toBe(`'claude' --effort high --model opus --permission-mode plan ${WHOLE}`)
+        expect(threadOf(SKIPS, 'cldy')).toBe(`'claude' --effort high --permission-mode plan ${WHOLE}`)
+        expect(threadOf('cldo --dangerously-skip-permissions', 'claude')).toBe(`'claude' --model opus --permission-mode plan ${WHOLE}`)
+    })
+
+    test('a thread of the thread, and its restart, do not get the options twice', () => {
+        const kept = withPermissionMode(forkBaseCommand('claude', 'claude', named(SKIPS)).stored, 'plan', named(SKIPS))
+        expect(kept).toBe("'claude' --effort high --permission-mode plan")
+        expect(forkBaseCommand('claude', kept, named(SKIPS))).toEqual({ input: kept, stored: kept })
+        expect(threadOf(SKIPS, kept, 'default')).toBe(`'claude' --effort high --permission-mode default ${WHOLE}`)
+    })
+
+    test('one that cannot be read to the end leaves the program alone', () => {
+        for (const alias of [`${SKIPS} --an-option-of-tomorrow`, `${SKIPS} "a prompt"`, `${SKIPS} | tee log`]) {
+            expect(threadOf(alias, 'claude --model opus')).toBe(`'claude' --permission-mode plan ${WHOLE}`)
+        }
+    })
+
+    test('one that runs another command after claude leaves the program alone', () => {
+        for (const alias of [`${SKIPS}; say done`, `${SKIPS} && say done`]) {
+            expect(threadOf(alias, 'claude --model opus')).toBe(`'claude' --permission-mode plan ${WHOLE}`)
+            expect(threadOf(alias, 'claude --model opus', 'bypassPermissions')).toBe(`claude --model opus --permission-mode bypassPermissions ${WHOLE}`)
+        }
+        expect(threadOf('claude --effort high; say done', 'claude --model opus')).toBe(`claude --model opus --permission-mode plan ${WHOLE}`)
+    })
+
+    test('one that names no mode stays, and so does every command while the mode is unknown', () => {
+        expect(threadOf('claude --effort high', 'claude --model opus')).toBe(`claude --model opus --permission-mode plan ${WHOLE}`)
+        expect(threadOf('claude --effort high', 'cldy')).toBe(`claude --permission-mode plan ${WHOLE}`)
+        expect(threadOf(SKIPS, 'claude --model opus', null)).toBe(`claude --model opus ${WHOLE}`)
+    })
+
+    test('one that skips the questions stays when the thread skips them too, also when it cannot be read', () => {
+        for (const alias of [SKIPS, `${SKIPS} --an-option-of-tomorrow`]) {
+            expect(threadOf(alias, 'claude --model opus', 'bypassPermissions')).toBe(`claude --model opus --permission-mode bypassPermissions ${WHOLE}`)
+        }
+    })
+
+    test('one that runs claude inside a wrapper keeps the wrapper when the thread skips the questions too', () => {
+        expect(threadOf(`sandbox-exec -f box.sb ${SKIPS}`, 'claude', 'bypassPermissions')).toBe(`claude --permission-mode bypassPermissions ${WHOLE}`)
+    })
+
+    test('one that does not skip the questions stays, also when it cannot be read', () => {
+        for (const alias of ["claude --append-system-prompt '\\''be nice'\\''", 'claude 2>>claude.log', 'claude --permission-mode auto --an-option-of-tomorrow']) {
+            expect(threadOf(alias, 'claude --model opus')).toBe(`claude --model opus --permission-mode plan ${WHOLE}`)
+        }
+    })
+})

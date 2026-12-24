@@ -67,8 +67,12 @@ export function claudePermissionMode(words: string | null | undefined): string |
 
 const SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 const PERMISSION_MODE = '--permission-mode'
+const BYPASS_MODE = 'bypassPermissions'
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+/** Quoted, a name is the program itself: zsh and bash look only a bare word up as an alias. */
+const CLAUDE_ITSELF = "'claude'"
 
+const programAt = (words: { text: string }[]): number => words.findIndex((word) => !ASSIGNMENT.test(word.text))
 const asWritten = (words: { raw: string }[]): string => words.map((word) => word.raw).join(' ')
 
 /** The command's words without the flags that pick a start mode; null when there were none to take out. */
@@ -93,23 +97,32 @@ function withoutModeFlags(words: { text: string; raw: string }[]): { text: strin
 
 /**
  * `command` with the alias it runs written out where the shell would put it: a `NAME=value` before it and what the
- * alias runs first stay in front. `namedMode`: the alias picked a start mode, taken out here. Null: no alias is left.
+ * alias runs first stay in front. A name in its own alias is the program, and is quoted: typed bare, the shell would put
+ * the alias there again. `namedMode`: the alias picked a start mode, taken out here; from an alias named `claude` on, only
+ * the flag that skips the questions counts, as a mode typed after the alias wins over the alias's own. Null: no alias is left.
  */
 function writeOutAlias(command: string, seen: Set<string>, resolveAlias?: AliasResolver): { command: string; namedMode: boolean } | null {
     const last = lastCommandWords(command)
-    const at = last ? last.words.findIndex((word) => !ASSIGNMENT.test(word.text)) : -1
+    const at = last ? programAt(last.words) : -1
     if (!last || at < 0) return null
-    const name = last.words[at].text
-    if (name === 'claude' || seen.has(name)) return null
+    const { text: name, raw } = last.words[at]
+    if (seen.has(name) || (name === 'claude' && raw !== name)) return null
     seen.add(name)
     const expansion = resolveAlias?.(name)
-    const inner = expansion ? lastCommandWords(expansion) : null
-    if (!expansion || !inner) return null
+    if (!expansion) return null
+    const inner = lastCommandWords(expansion)
+    const inClaudeAlias = seen.has('claude')
+    // the flag where it cannot be taken out: in words that do not read, or before the last command
+    if (inClaudeAlias && expansion.slice(0, inner?.start).includes(SKIP_PERMISSIONS)) return { command: CLAUDE_ITSELF, namedMode: true }
+    if (!inner) return null
     const kept = withoutModeFlags(inner.words)
+    const words = kept ?? inner.words
+    const program = programAt(words)
+    const written = words.map((word, i) => (i === program && seen.has(word.text) ? { raw: `'${word.text}'` } : word))
     const before = command.slice(0, last.start) + last.words.slice(0, at).map((word) => `${word.raw} `).join('')
     return {
-        command: before + expansion.slice(0, inner.start) + asWritten([...(kept ?? inner.words), ...last.words.slice(at + 1)]),
-        namedMode: kept !== null
+        command: before + expansion.slice(0, inner.start) + asWritten([...written, ...last.words.slice(at + 1)]),
+        namedMode: inClaudeAlias ? inner.words.some((word) => word.text === SKIP_PERMISSIONS) : kept !== null
     }
 }
 
@@ -121,15 +134,26 @@ function writeOutAlias(command: string, seen: Set<string>, resolveAlias?: AliasR
  * them — so both are taken out of the agent's own words, and out of an alias that hides them (or runs one
  * that does), which is then typed expanded as far as the last that names a mode, before `--permission-mode
  * <mode>` is added. A command it cannot read gets the flag added as it is. `mode` null: the command as it was.
+ * An alias named `claude` that skips the questions counts too, unless the thread skips them as well: it then stays, with
+ * whatever else it does. When what it leaves could not be read again at a restart, which would then type `claude` and get
+ * the alias back, the program alone is typed.
  */
 export function withPermissionMode(command: string, mode: string | null, resolveAlias?: AliasResolver): string {
     if (!mode) return command
     const last = lastCommandWords(command)
     if (!last) return `${command} ${PERMISSION_MODE} ${mode}`
     let typed = command.slice(0, last.start) + asWritten(withoutModeFlags(last.words) ?? last.words)
+    const aliasOf: AliasResolver = (name) => (name === 'claude' && mode === BYPASS_MODE ? undefined : resolveAlias?.(name))
     const seen = new Set<string>()
-    for (let next = writeOutAlias(typed, seen, resolveAlias); next; next = writeOutAlias(next.command, seen, resolveAlias)) {
-        if (next.namedMode) typed = next.command
+    let withoutClaudeAlias = false
+    for (let next = writeOutAlias(typed, seen, aliasOf); next; next = writeOutAlias(next.command, seen, aliasOf)) {
+        if (!next.namedMode && !withoutClaudeAlias) continue
+        typed = next.command
+        withoutClaudeAlias = seen.has('claude')
+    }
+    if (withoutClaudeAlias) {
+        const { confident, stripped } = decideAgentCommand(typed, 'claude', resolveAlias)
+        if (!confident || stripped) typed = CLAUDE_ITSELF
     }
     return `${typed} ${PERMISSION_MODE} ${mode}`
 }
