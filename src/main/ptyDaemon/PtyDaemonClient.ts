@@ -699,11 +699,11 @@ export class PtyDaemonClient {
 
     /**
      * End a pty this client never attached to (a session deleted before any view took it over). Only on a daemon that
-     * already answers: none is started for it.
+     * already answers: none is started for it. Settles when it was sent, or could not be.
      */
-    killDetached(id: string, gen: string): void {
+    killDetached(id: string, gen: string): Promise<void> {
         // Fenced: one another app started under the id since the list was read is not this one.
-        void this.connectExisting().then(() => this.send({ t: 'kill', id, gen }), () => undefined)
+        return this.connectExisting().then(() => void this.send({ t: 'kill', id, gen }), () => undefined)
     }
 
     /**

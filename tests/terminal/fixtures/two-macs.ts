@@ -48,6 +48,10 @@ export interface Pair {
     root: string
     /** The Mini's home folder. */
     miniHome: string
+    /** The MacBook's own `~/.climanager`. */
+    macApi: string
+    /** The Mini's terminal daemon. */
+    daemonPid: number
 }
 
 /** `seeds`: more of each Mac's config.json, and files put in the Mini's userData before it starts. */
@@ -99,7 +103,7 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
         const miniSession = opened.json.session.id as string
         // the Mini's session shows here too: the case in which two Macs could type into it
         await expect.poll(async () => (await macCall('GET', '/v1/sessions?scope=all')).json.map((s: { id: string }) => s.id), { timeout: 40_000 }).toContain(miniSession)
-        await run({ mini, mac, miniCall, macCall, miniSession, macSession: own.json.session.id, root: box.root, miniHome: box.home })
+        await run({ mini, mac, miniCall, macCall, miniSession, macSession: own.json.session.id, root: box.root, miniHome: box.home, macApi, daemonPid })
     } finally {
         for (const ctx of apps.splice(0).reverse()) await closeApp(ctx).catch(() => undefined)
         if (daemonPid) try { process.kill(daemonPid, 'SIGKILL') } catch { /* gone */ }

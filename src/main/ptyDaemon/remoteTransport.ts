@@ -2,6 +2,7 @@
  * How one Mac reaches another Mac's terminal daemon (decision 0024): a child process whose stdin/stdout are the pipe —
  * `ssh <host> <bridge command>` in the app, `sh -c` in tests. No Electron imports.
  */
+import { groupSshArgs } from '../group/groupFiles'
 import { spawn } from 'child_process'
 import { homedir, userInfo } from 'os'
 import { Duplex } from 'stream'
@@ -102,7 +103,7 @@ export function bridgeRemoteCommand(productName = PRODUCT_NAME): string {
 export function sshBridgeTransport(target: string, sshBinary = 'ssh', productName = PRODUCT_NAME): PtyDaemonTransport {
     return commandTransport(
         sshBinary,
-        ['-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '--', target, bridgeRemoteCommand(productName)],
+        [...groupSshArgs(target), '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '--', target, bridgeRemoteCommand(productName)],
         target
     )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT, retryWords } from '../../../../shared/conversation'
@@ -6,7 +6,7 @@ import { isMac } from '../../utils/platform'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
-import { ArtifactsChip, ContextChip, ModeChip, ModelChip, PlanChip } from './ComposerChips'
+import { ArtifactsChip, ContextChip, ModeChip, ModelChip, PlanChip, ZoomBadge } from './ComposerChips'
 import { BackgroundChip } from './BackgroundTasksChip'
 import { ImageLightbox } from './ChatImages'
 import { ChatContextMenu, chatMenuText, type ChatMenuTarget } from './ChatContextMenu'
@@ -21,6 +21,7 @@ import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } f
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
 import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
+import { chatZoom, innermostAtTop, onBeforeChatZoom, scrollToHeldLine, setChatZoom, useChatZoom, type HeldLine } from './chatZoom'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { useStars, useWantedStar } from './useStars'
@@ -143,7 +144,7 @@ const NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy
  * back to the same place, unless it was at the end. Written on every scroll — on unmount the
  * scroller is already gone.
  */
-const scrollMemory = new Map<string, { top: number; pinned: boolean; limit: number }>()
+const scrollMemory = new Map<string, { top: number; pinned: boolean; limit: number; zoom: number }>()
 
 /**
  * Each session's prompt that Stop took back from Claude's input box into the message box (682ea4de): its turn is
@@ -381,6 +382,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         setShowingFork(childId)
         refreshThreads.current?.()
     }, [sidePanel, transport, threads, openThread, onSessionLink])
+    const zoom = useChatZoom()
     const [railRoom, setRailRoom] = useState(false)
     /** the person's last message has scrolled off the top (edf2aef3) */
     const [lastAbove, setLastAbove] = useState(false)
@@ -431,7 +433,16 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             restored.current = sessionId
             const remembered = scrollMemory.get(scrollKey)
             if (remembered && !remembered.pinned) {
-                element.scrollTop = remembered.top
+                const main = chatMain.current
+                if (main && remembered.zoom !== chatZoom()) {
+                    main.style.zoom = String(remembered.zoom)
+                    element.scrollTop = remembered.top
+                    const line = innermostAtTop(element)
+                    main.style.zoom = ''
+                    if (line) scrollToHeldLine(element, line)
+                } else {
+                    element.scrollTop = remembered.top
+                }
                 setShowJump(true)
                 return
             }
@@ -441,7 +452,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
 
     // The turns before a thread's fork come in above what is being read, or leave from there: the reader stays on the
     // same line. Measured from the column's end — the thread's own turns are its tail either way.
-    const columnEnd = (): number => (column.current?.getBoundingClientRect().bottom ?? 0) - (scroller.current?.getBoundingClientRect().top ?? 0)
+    const columnEnd = (): number => ((column.current?.getBoundingClientRect().bottom ?? 0) - (scroller.current?.getBoundingClientRect().top ?? 0)) / chatZoom()
     const keptColumnEnd = useRef<number | null>(null)
     const keepPlace = (): void => { keptColumnEnd.current = columnEnd() }
     useLayoutEffect(() => {
@@ -459,11 +470,32 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         pinned.current = atBottom
         setShowJump(!atBottom)
         measureLastSaid()
-        scrollMemory.set(scrollKey, { top: element.scrollTop, pinned: atBottom, limit: limitRef.current })
+        scrollMemory.set(scrollKey, { top: element.scrollTop, pinned: atBottom, limit: limitRef.current, zoom: chatZoom() })
     }
 
     const onScrollRef = useRef(onScroll)
     onScrollRef.current = onScroll
+
+    const heldLine = useRef<HeldLine | null>(null)
+    const drawnZoom = useRef(zoom)
+    useLayoutEffect(() => onBeforeChatZoom(() => {
+        heldLine.current = scroller.current && !pinned.current ? innermostAtTop(scroller.current) : null
+    }), [])
+    useLayoutEffect(() => {
+        const element = scroller.current
+        if (!element || drawnZoom.current === zoom) return
+        drawnZoom.current = zoom
+        if (heldLine.current) scrollToHeldLine(element, heldLine.current)
+        else element.scrollTop = element.scrollHeight
+        heldLine.current = null
+        onScrollRef.current()
+    }, [zoom])
+
+    const resetZoomKeepingFocus = (): void => {
+        setChatZoom(1)
+        if (composer.current) composer.current.focus()
+        else scroller.current?.focus()
+    }
 
     const jumpToEnd = (): void => {
         const element = scroller.current
@@ -512,7 +544,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const element = scroller.current
         if (!element || typeof ResizeObserver === 'undefined') return
         const measure = (): void => {
-            const columnWidth = column.current?.getBoundingClientRect().width ?? 0
+            const columnWidth = column.current?.offsetWidth ?? 0
             setRailRoom((element.clientWidth - columnWidth) / 2 >= RAIL_MARGIN_PX)
         }
         measure()
@@ -846,7 +878,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             const box = scroller.current
             const room = Math.max(STAR_ROOM_ABOVE_PX, (box.clientHeight - turn.offsetHeight) / 2)
             // near either end the turn cannot reach that height: measured from where it is, it still stays in view
-            box.scrollTop += turn.getBoundingClientRect().top - box.getBoundingClientRect().top - room
+            box.scrollTop += (turn.getBoundingClientRect().top - box.getBoundingClientRect().top) / chatZoom() - room
         }
         turn.classList.remove('chat-turn-found')
         void turn.offsetWidth
@@ -985,7 +1017,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     composer.current?.addFiles(Array.from(event.dataTransfer.files))
                 }}
             >
-                <div className="chat-main" ref={chatMain}>
+                <div
+                    className="chat-main"
+                    ref={chatMain}
+                    data-chat-zoom={zoom === 1 ? undefined : zoom < 1 ? 'out' : 'in'}
+                    style={zoom === 1 ? undefined : ({ '--chat-zoom': zoom } as CSSProperties)}
+                >
                 {railRoom && rail.length >= RAIL_MIN && (
                     <nav className="chat-rail" aria-label="Your messages" data-testid="chat-rail">
                         {rail.slice(-RAIL_MAX).map((item) => (
@@ -1107,6 +1144,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     </button>
                 )}
                 <div className="chat-bottom">
+                    <CatchingUp key={sessionId} host={snapshot?.catchingUpWith} />
                     <div className="chat-column">
                         {prompt && (
                             <PromptCard
@@ -1122,6 +1160,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 customInComposer={typedAnswer !== undefined}
                             />
                         )}
+                        {(snapshot?.exited || readOnly) && <ZoomBadge zoom={zoom} onReset={resetZoomKeepingFocus} />}
                         {snapshot?.exited === 'host' ? (
                             <p className="chat-read-only" data-testid="chat-exited" data-exited="host">
                                 The terminal host stopped this session's shell. Press Enter in the terminal to start a new one here.{' '}
@@ -1171,6 +1210,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             suggestion={agent === 'claude' ? snapshot?.suggestion ?? null : null}
                             status={
                                 <>
+                                    <ZoomBadge zoom={zoom} onReset={resetZoomKeepingFocus} />
                                     <PlanChip items={todos} />
                                     <ArtifactsChip links={artifacts} onOpen={(url) => transport.openLink(url)} />
                                     <ModeChip agent={agent} meta={snapshot?.meta ?? null} />
@@ -1469,6 +1509,27 @@ function Unavailable({ snapshot, onOpenTerminal }: { snapshot: ConversationSnaps
             <button type="button" className="chat-link-button" onClick={onOpenTerminal}>
                 <TerminalIcon size={12} aria-hidden="true" /> Open the terminal
             </button>
+        </div>
+    )
+}
+
+/** Once shown, the line stays at least this long: a copy that catches up right after must not make it blink. */
+const CATCHING_UP_MIN_MS = 1000
+
+/** The turns here are behind the conversation on `host`. It lies on the edge over the message box and moves nothing. */
+function CatchingUp({ host }: { host: string | undefined }) {
+    const [shown, setShown] = useState<{ host: string; at: number } | null>(null)
+    useEffect(() => {
+        if (host) return setShown((current) => (current?.host === host ? current : { host, at: current?.at ?? Date.now() }))
+        if (!shown) return
+        const timer = window.setTimeout(() => setShown(null), shown.at + CATCHING_UP_MIN_MS - Date.now())
+        return () => window.clearTimeout(timer)
+    }, [host, shown])
+    if (!shown) return null
+    return (
+        <div className="chat-catching-up" data-testid="chat-catching-up" role="status">
+            <Loader2 size={10} className="animate-spin text-blue-300 shrink-0" aria-hidden="true" />
+            <span className="truncate">Catching up with {shown.host}…</span>
         </div>
     )
 }

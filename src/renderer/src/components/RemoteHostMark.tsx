@@ -56,7 +56,7 @@ export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly
     if (reach) return <UnreachableHostMark hostName={reach.name} asOf={reach.asOf} target={host} compact={compact} iconOnly={iconOnly} yields={yields} />
     const state = connection?.state ?? sessionState
     const look = connection ? { ...STATE_LOOK[connection.state], words: connection.words } : STATE_LOOK[state ?? 'connected']
-    const title = `Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
+    const title = `Runs on ${host.startsWith('climanager-') ? label : host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
     if (iconOnly) {
         return (
             <span

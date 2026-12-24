@@ -25,6 +25,8 @@ export interface NoticeShareMac {
     current: boolean | null
     /** The Mac is there, its Control API is not. */
     apiOff?: boolean
+    /** Not in the person's group: only the end of a notice it was given before goes there. */
+    outside?: boolean
 }
 
 export interface NoticeShareDeps {
@@ -67,6 +69,7 @@ export class NoticeShare {
     private readonly busy = new Map<string, { again: boolean; run?: Promise<void> }>()
     /** By Mac id: the notices it was told to keep since it last answered. */
     private readonly told = new Map<string, Set<string>>()
+    private wasOutside = new Set<string>()
     private readonly rowsFrom = new Map<string, number>()
     private rowsAt = 0
     private known: { at: number; macs: NoticeMac[] } | null = null
@@ -92,7 +95,7 @@ export class NoticeShare {
         if (this.known && now - this.known.at < MACS_KEPT_MS) return this.known.macs
         const here = this.deps.apiOn?.() === false
         const macs = this.deps.macs().map((mac): NoticeMac => ({
-            id: mac.id, name: mac.name, targets: mac.targets, takes: this.takes(mac), ...(here ? { apiOff: 'here' } : mac.apiOff ? { apiOff: 'there' } : {})
+            id: mac.id, name: mac.name, targets: mac.targets, takes: this.takes(mac), ...(here ? { apiOff: 'here' } : mac.apiOff ? { apiOff: 'there' } : {}), ...(mac.outside ? { outside: true as const } : {})
         }))
         this.known = { at: now, macs }
         return macs
@@ -105,14 +108,20 @@ export class NoticeShare {
 
     async tick(rows = false): Promise<void> {
         if (this.deps.apiOn?.() === false) return
-        await Promise.all(this.deps.macs().map((mac) => {
+        const macs = this.deps.macs()
+        // one that left the group, or comes back, is told from the start: it drops what is not for it
+        const outside = new Set(macs.flatMap((mac) => (mac.outside && mac.id ? [mac.id] : [])))
+        for (const id of this.told.keys()) if (outside.has(id) !== this.wasOutside.has(id) || !macs.some((mac) => mac.id === id)) this.told.delete(id)
+        this.wasOutside = outside
+        await Promise.all(macs.map((mac) => {
             const { id } = mac
             if (id === null) return undefined
-            if (!mac.reachable) {
+            if (!mac.reachable || (mac.outside && !this.deps.store.list().some((notice) => notice.delivered?.[id]))) {
                 this.told.delete(id)
                 return undefined
             }
-            return this.takes(mac) === 'yes' ? this.bringOnce(mac, id, rows) : undefined
+            const outside = mac.outside && (this.older.get(id) ?? 0) <= this.now()
+            return outside || this.takes(mac) === 'yes' ? this.bringOnce(mac, id, rows) : undefined
         }))
     }
 
@@ -149,6 +158,7 @@ export class NoticeShare {
     }
 
     private belongs(notice: Notice, mac: NoticeShareMac): boolean {
+        if (mac.outside) return !notice.origin && notice.releasedAt !== undefined && !!notice.delivered?.[mac.id!]
         return !notice.origin && noticeMacWanted(notice, mac) && (noticeActive(notice, new Date(this.now())) || !!notice.delivered?.[mac.id!])
     }
 
