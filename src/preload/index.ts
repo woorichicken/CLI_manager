@@ -10,6 +10,7 @@ import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
+import type { GroupAddStep, GroupRemovePlan, MacGroupView } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
@@ -105,6 +106,29 @@ const api = {
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),
+    getMacGroup: (): Promise<MacGroupView> => ipcRenderer.invoke('mac-group-get'),
+    confirmMacGroup: (macIds: string[]): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-confirm', macIds),
+    startAddMac: (address: string, newKey?: boolean): Promise<GroupAddStep> => ipcRenderer.invoke('mac-add-start', address, newKey),
+    signInToMac: (cols: number, rows: number): Promise<boolean> => ipcRenderer.invoke('mac-add-sign-in', cols, rows),
+    typeToMac: (data: string): void => ipcRenderer.send('mac-add-type', data),
+    lookAtMac: (): Promise<GroupAddStep> => ipcRenderer.invoke('mac-add-look'),
+    confirmAddMac: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-add-confirm'),
+    cancelAddMac: (): Promise<void> => ipcRenderer.invoke('mac-add-cancel'),
+    onMacSignIn: (callback: (said: { data?: string; signedIn?: boolean }) => void): (() => void) => {
+        const handler = (_: unknown, said: { data?: string; signedIn?: boolean }): void => callback(said)
+        ipcRenderer.on('mac-sign-in', handler)
+        return () => ipcRenderer.removeListener('mac-sign-in', handler)
+    },
+    planMacRemoval: (macId: string): Promise<GroupRemovePlan | null> => ipcRenderer.invoke('mac-group-remove-plan', macId),
+    removeFromMacGroup: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-remove', macId),
+    stopWaitingForMac: (macId: string): Promise<void> => ipcRenderer.invoke('mac-group-stop-waiting', macId),
+    makeMacLogins: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-make-logins', macId),
+    macGroupNotNow: (): Promise<void> => ipcRenderer.invoke('mac-group-not-now'),
+    onMacGroupChanged: (callback: () => void): (() => void) => {
+        const handler = (): void => callback()
+        ipcRenderer.on('mac-group-changed', handler)
+        return () => ipcRenderer.removeListener('mac-group-changed', handler)
+    },
     listChatMacs: (): Promise<ChatMac[]> => ipcRenderer.invoke('chat-macs'),
     openChatOnMac: (sessionId: string, macId: string, task: string): Promise<OpenOnMacResult> => ipcRenderer.invoke('chat-open-on-mac', sessionId, macId, task),
     checkRemoteHost: (id: string): Promise<RemoteHostCheckResult> => ipcRenderer.invoke('remote-hosts-check', id),
@@ -154,6 +178,7 @@ const api = {
     removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean | { notice: string }> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
     removeSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('remove-session', workspaceId, sessionId),
     endSessionWithUndo: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('end-session-with-undo', workspaceId, sessionId),
+    openAppLogFolder: (): Promise<boolean> => ipcRenderer.invoke('app-log-open-folder'),
     undoSessionEnd: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('undo-session-end', sessionId),
     getEndedSessions: (): Promise<EndedSessionRow[]> => ipcRenderer.invoke('get-ended-sessions'),
     onEndedSessionsChanged: (callback: (rows: EndedSessionRow[]) => void) => {
@@ -436,7 +461,7 @@ const api = {
         ipcRenderer.invoke('download-update'),
     installUpdate: (): Promise<void> =>
         ipcRenderer.invoke('install-update'),
-    onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string }) => void): () => void => {
+    onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean }) => void): () => void => {
         const listener = (_: any, data: any) => callback(data)
         ipcRenderer.on('update-status', listener)
         return () => ipcRenderer.removeListener('update-status', listener)

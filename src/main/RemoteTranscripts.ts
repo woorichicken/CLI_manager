@@ -1,11 +1,13 @@
+import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { spawn } from 'child_process'
-import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, rmSync, writeSync } from 'fs'
+import { chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
 import type { RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
 import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
+import { appLog } from './appLog'
 
 type Agent = RemoteConversation['agent']
 
@@ -13,8 +15,28 @@ type Agent = RemoteConversation['agent']
 export const REMOTE_SYNC_CHUNK_BYTES = 4 * 1024 * 1024
 /** Between ticks. The Chat polls its file every 700 ms, so the copy is at most this much behind. */
 export const REMOTE_SYNC_TICK_MS = 1_500
-/** One tick's ssh gives up after this — a host that stops answering must not hold the next tick. */
+/** An ssh that has been silent this long is given up — a host that stops answering must not hold the next tick. */
 const REMOTE_SYNC_TIMEOUT_MS = 20_000
+/**
+ * Log bytes one request brings for all sessions of a host together. It follows the line's speed, so that a request
+ * lasts about REMOTE_SYNC_TRANSFER_MS: the watched session's next answer waits for the request before it.
+ */
+const REMOTE_SYNC_BUDGET = { first: 1024 * 1024, min: 256 * 1024, max: 16 * 1024 * 1024 }
+const REMOTE_SYNC_TRANSFER_MS = 1_000
+/** Fewer bytes than this say nothing about the line's speed. */
+const MEASURED_BYTES = 64 * 1024
+/** Failed requests in a row, and time behind, before the app's log hears of it: a hiccup is not news. */
+const CUTS_TO_LOG = 3
+const LAG_TO_LOG_MS = 60_000
+/** How much of a copy's end is asked for again after a restart, to see that the host's file still goes on from it. */
+const RESUME_OVERLAP_BYTES = 4 * 1024
+/** A copy known to miss bytes of its log is «behind» after this long: a usual answer is taken in within a request or two. */
+export const REMOTE_BEHIND_AFTER_MS = 4_000
+/**
+ * The same when nothing came from the host at all. A healthy request over a slow line takes up to about 4 s with the
+ * tick before it (login shell, `ps`, REMOTE_SYNC_TRANSFER_MS of bytes): counting from less would come and go with each.
+ */
+export const REMOTE_SILENT_AFTER_MS = 8_000
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** a session id we put into the script and a file name: the app makes uuids, anything else stays out */
@@ -47,11 +69,12 @@ export interface RemoteSyncFrame {
     front?: string[]
 }
 
-export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES): string {
-    const request = shQuote(JSON.stringify([rows, chunk]))
+export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES, budget = REMOTE_SYNC_BUDGET.max): string {
+    const request = shQuote(JSON.stringify([rows, chunk, budget]))
     const lines = [
         `printf '%s\\n' ${shQuote(sentinel)}`,
         `if command -v python3 >/dev/null 2>&1; then python3 -I -c ${shQuote(remoteTranscriptProbe)} ${request} && exit 0; fi`,
+        `left=${budget}`,
         'procs=$(ps -A -o pid= -o ppid= 2>/dev/null) || exit 1',
         'conv_of() {',
         // breadth-first under the pane: children before grandchildren, so the agent closest to the shell wins
@@ -83,6 +106,8 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  size=$(wc -c < "$file" | tr -d \' \')',
         '  [ "$size" -lt "$off" ] && off=0',
         `  n=$((size - off)); [ "$n" -gt ${chunk} ] && n=${chunk}`,
+        '  [ "$n" -gt "$left" ] && n=$left',
+        '  left=$((left - n))',
         '  printf \'@@ %s claude %s %s %s %s\\n\' "$sid" "$conv" "$size" "$off" "$n"',
         '  [ "$n" -gt 0 ] && tail -c +$((off + 1)) "$file" | head -c "$n"',
         '  return 0',
@@ -153,6 +178,8 @@ export interface RemoteTranscriptSession {
     pid?: number
     /** The terminal it is attached to (TerminalManager.attachedPty): an answer asked under another one is dropped. */
     pty?: unknown
+    /** Its Chat is open: asked about first. */
+    watched?: boolean
 }
 
 export interface RemoteTranscriptsDeps {
@@ -178,17 +205,52 @@ interface Copy {
     version?: string
     conversation: string | null
     offset: number
+    /** Bytes the host's file held beyond what was brought. */
+    left?: number
+    /** A copy an earlier run left, not compared yet: its end, which starts at `offset`. */
+    end?: Buffer
+}
+
+/** How far a session's copy is known to follow the host, since its connection came up. */
+interface Standing {
+    /** The host last answered about it; before the first answer, when it was first asked. */
+    heardAt: number
+    /** Since when the host's file is known to hold more than the copy. */
+    behindSince?: number
 }
 
 /** Copies remote transcripts to this Mac, one tick at a time (decision 0028). */
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
-    private readonly held = new Map<string, string>()
+    private readonly held = new Map<string, RemoteConversation>()
+    private readonly budgets = new Map<string, number>()
     private readonly pendingProbes = new Map<string, Set<string>>()
     private readonly pendingSnapshots = new Map<string, Set<string>>()
+    private readonly standings = new Map<string, Standing>()
+    private readonly cuts = new Map<string, { since: number; tries: number }>()
+    private readonly lags = new Map<string, { since: number; told: boolean }>()
+    private tickedAt = 0
     private timer: NodeJS.Timeout | null = null
 
     constructor(private readonly deps: RemoteTranscriptsDeps) {}
+
+    /**
+     * Whether the copy has been behind the host's conversation for some seconds: bytes left to bring, or no answer at
+     * all. False while that is not known: not connected, just connected, or this Mac itself did not ask (it slept).
+     */
+    behind(sessionId: string): boolean {
+        const standing = this.standings.get(sessionId)
+        const now = Date.now()
+        if (!standing || now - this.tickedAt >= REMOTE_SILENT_AFTER_MS) return false
+        return now - (standing.behindSince ?? now) >= REMOTE_BEHIND_AFTER_MS || now - standing.heardAt >= REMOTE_SILENT_AFTER_MS
+    }
+
+    private noteLeft(sessionId: string, left: number): void {
+        const standing = this.standings.get(sessionId)
+        if (!standing) return
+        standing.heardAt = Date.now()
+        standing.behindSince = left > 0 ? standing.behindSince ?? standing.heardAt : undefined
+    }
 
     start(): void {
         if (this.timer) return
@@ -203,20 +265,20 @@ export class RemoteTranscripts {
 
     fileFor(conversationId: string, key?: string): string | undefined {
         if (key !== undefined) {
-            const linked = this.copies.get(key)?.conversation ?? this.held.get(key)
+            const linked = this.copies.get(key)?.conversation ?? this.held.get(key)?.id
             return linked === conversationId ? this.copyPath(key) : undefined
         }
         for (const [sessionId, copy] of this.copies) {
             if (copy.conversation === conversationId) return this.copyPath(sessionId)
         }
-        for (const [sessionId, id] of this.held) {
+        for (const [sessionId, { id }] of this.held) {
             if (id === conversationId) return this.copyPath(sessionId)
         }
         return undefined
     }
 
-    remember(sessionId: string, conversationId: string | null): void {
-        if (conversationId) this.held.set(sessionId, conversationId)
+    remember(sessionId: string, conversation: RemoteConversation | null): void {
+        if (conversation) this.held.set(sessionId, conversation)
         else this.held.delete(sessionId)
     }
 
@@ -225,19 +287,57 @@ export class RemoteTranscripts {
         for (const pending of this.pendingProbes.values()) pending.delete(sessionId)
         for (const pending of this.pendingSnapshots.values()) pending.delete(sessionId)
         this.copies.delete(sessionId)
+        this.standings.delete(sessionId)
         this.remember(sessionId, null)
         rmSync(this.copyPath(sessionId), { force: true })
     }
 
     async tick(): Promise<void> {
         const byHost = new Map<string, RemoteTranscriptSession[]>()
-        for (const session of this.deps.sessions()) {
+        const sessions = this.deps.sessions()
+        const now = Date.now()
+        const connected = new Set(now - this.tickedAt < REMOTE_SILENT_AFTER_MS ? sessions.map((session) => session.sessionId) : [])
+        for (const sessionId of this.standings.keys()) if (!connected.has(sessionId)) this.standings.delete(sessionId)
+        this.tickedAt = now
+        for (const session of sessions) {
             if (!isValidRemoteHost(session.target.host)) continue
             const list = byHost.get(session.target.host) ?? []
             list.push(session)
             byHost.set(session.target.host, list)
         }
         await Promise.all([...byHost].map(([host, sessions]) => this.syncHost(host, sessions)))
+        for (const map of [this.cuts, this.lags]) for (const host of map.keys()) if (!byHost.has(host)) map.delete(host)
+        for (const [host, sessions] of byHost) this.logLag(host, sessions)
+    }
+
+    /** The log hears of a host's line when it fails time after time and when it answers again, not of every request. */
+    private logRequest(host: string, session: string, cut: { why: string; bytes: number; kept: number } | null): void {
+        const now = Date.now()
+        const before = this.cuts.get(host)
+        if (!cut) {
+            this.cuts.delete(host)
+            if (before && before.tries >= CUTS_TO_LOG) appLog.event('remote-chat-answers', { session, tries: before.tries, ms: now - before.since })
+            return
+        }
+        const failing = before ?? { since: now, tries: 0 }
+        failing.tries++
+        this.cuts.set(host, failing)
+        if (failing.tries === CUTS_TO_LOG) appLog.event('remote-chat-cut', { session, tries: failing.tries, ms: now - failing.since, ...cut })
+    }
+
+    private logLag(host: string, sessions: RemoteTranscriptSession[]): void {
+        const now = Date.now()
+        const late = sessions.filter(({ sessionId }) => this.behind(sessionId))
+        const lag = this.lags.get(host)
+        if (!late.length) {
+            this.lags.delete(host)
+            if (lag?.told) appLog.event('remote-chat-caught-up', { session: sessions[0].sessionId, ms: now - lag.since })
+        } else if (!lag) this.lags.set(host, { since: now, told: false })
+        else if (!lag.told && now - lag.since >= LAG_TO_LOG_MS) {
+            lag.told = true
+            const left = late.reduce((sum, { sessionId }) => sum + (this.copies.get(sessionId)?.left ?? 0), 0)
+            appLog.event('remote-chat-behind', { session: late[0].sessionId, late: late.length, sessions: sessions.length, bytes: left })
+        }
     }
 
     /**
@@ -260,11 +360,30 @@ export class RemoteTranscripts {
         pending.set(host, wanted)
         try {
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
-            const output = await this.run(host, remoteSyncScript(rows, sentinel))
+            const budget = this.budgets.get(host) ?? REMOTE_SYNC_BUDGET.first
+            let whole = false
+            let ended = { why: 'no-ssh', bytes: 0 }
+            const output = await this.run(host, remoteSyncScript(rows, sentinel, REMOTE_SYNC_CHUNK_BYTES, budget), (complete, bytesPerMs, how) => {
+                whole = complete
+                ended = how
+                if (bytesPerMs === undefined) return
+                const next = Math.min(bytesPerMs * REMOTE_SYNC_TRANSFER_MS, budget * 2, REMOTE_SYNC_BUDGET.max)
+                this.budgets.set(host, Math.floor(Math.max(next, REMOTE_SYNC_BUDGET.min)))
+            })
+            const frames = output ? parseRemoteSync(output, sentinel, wanted) : []
+            const answered = whole && !!output?.includes(sentinel)
+            this.logRequest(host, rows[0].sessionId, answered ? null : { why: whole ? 'no-answer' : ended.why, bytes: ended.bytes, kept: frames.length })
             if (!output) return []
+            // a session it said nothing about is one it cannot tell of (no lsof there), not one it is slow with
+            if (answered) {
+                for (const { sessionId } of rows) {
+                    const standing = this.standings.get(sessionId)
+                    if (standing) standing.heardAt = Date.now()
+                }
+            }
             const asked = new Map(rows.map(row => [row.sessionId, row.pty]))
             const attached = new Map(this.deps.sessions().map(session => [session.sessionId, session.pty]))
-            return parseRemoteSync(output, sentinel, wanted)
+            return frames
                 .filter(({ sessionId }) => attached.has(sessionId) && attached.get(sessionId) === asked.get(sessionId))
         } finally {
             pending.delete(host)
@@ -273,11 +392,14 @@ export class RemoteTranscripts {
 
     private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
         const rows: (RemoteSyncRow & { pty: unknown })[] = []
-        for (const session of sessions) {
+        // the shortest backlog first: a long one would take the whole request, time after time
+        const turn = (session: RemoteTranscriptSession): number => session.watched ? -1 : this.copies.get(session.sessionId)?.left ?? 0
+        for (const session of [...sessions].sort((a, b) => turn(a) - turn(b))) {
             if (this.pendingSnapshots.get(host)?.has(session.sessionId)) continue
             const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
             if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
-            const copy = this.copies.get(session.sessionId)
+            if (!this.standings.has(session.sessionId)) this.standings.set(session.sessionId, { heardAt: Date.now() })
+            const copy = this.copies.get(session.sessionId) ?? this.leftCopy(session.sessionId)
             rows.push({
                 sessionId: session.sessionId, tmux, pid: session.pid, pty: session.pty,
                 title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
@@ -288,8 +410,10 @@ export class RemoteTranscripts {
         const changed = new Set<string>()
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
             this.deps.onAgent?.(frame.sessionId, frame.front)
-            if (frame.agent === 'opencode' && frame.size === 0) changed.add(frame.sessionId)
-            else this.apply(frame)
+            if (frame.agent === 'opencode' && frame.size === 0) {
+                changed.add(frame.sessionId)
+                this.noteLeft(frame.sessionId, 1)
+            } else this.apply(frame)
         }
         if (!changed.size) return
         const snapshots = rows.filter(row => changed.has(row.sessionId)).map(row => ({ ...row, fetchSnapshot: true }))
@@ -297,16 +421,50 @@ export class RemoteTranscripts {
     }
 
     private apply(frame: RemoteSyncFrame): void {
-        const { sessionId, conversation, agent, version, offset, bytes } = frame
+        const { sessionId, conversation, agent, version } = frame
+        let { offset, bytes } = frame
         const previous = this.copies.get(sessionId)
-        const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)))
-        if (empty && this.deps.keeps?.(sessionId)) return
+        const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)?.id))
+        if (empty && this.deps.keeps?.(sessionId)) return this.noteLeft(sessionId, 0)
         const changed = previous ? previous.conversation !== conversation || previous.agent !== agent
             : Boolean(conversation || this.held.has(sessionId))
-        if (offset && (changed || previous?.offset !== offset || previous.version !== version)) return
+        if (offset && (changed || previous?.offset !== offset || (!previous.end && previous.version !== version))) return
+        if (offset && previous?.end) {
+            const { end } = previous
+            if (bytes.length < end.length && offset + bytes.length < frame.size) return this.noteLeft(sessionId, frame.size - offset - end.length)
+            if (!bytes.subarray(0, end.length).equals(end)) {
+                this.copies.set(sessionId, { conversation, agent, version, offset: 0, left: frame.size })
+                return this.noteLeft(sessionId, frame.size)
+            }
+            offset += end.length
+            bytes = bytes.subarray(end.length)
+        }
         if (changed || bytes.length > 0 || (previous && previous.offset !== offset)) this.write(sessionId, offset, bytes)
-        this.copies.set(sessionId, { conversation, agent, version, offset: offset + bytes.length })
+        const left = frame.size - offset - bytes.length
+        this.copies.set(sessionId, { conversation, agent, version, offset: offset + bytes.length, left })
+        this.noteLeft(sessionId, left)
         if (changed) this.deps.onConversation(sessionId, conversation && agent ? { agent, id: conversation } : null)
+    }
+
+    /**
+     * The copy an earlier run of the app left of the conversation the session holds, taken up at its end. A database
+     * snapshot (OpenCode) is not a log that grows: it comes anew.
+     */
+    private leftCopy(sessionId: string): Copy | undefined {
+        const held = this.held.get(sessionId)
+        if (!held || held.agent === 'opencode' || !existsSync(this.copyPath(sessionId))) return undefined
+        const fd = openSync(this.copyPath(sessionId), 'r')
+        try {
+            const offset = fstatSync(fd).size - RESUME_OVERLAP_BYTES
+            if (offset <= 0) return undefined
+            const end = Buffer.alloc(RESUME_OVERLAP_BYTES)
+            if (readSync(fd, end, 0, end.length, offset) !== end.length) return undefined
+            const copy = { conversation: held.id, agent: held.agent, offset, end }
+            this.copies.set(sessionId, copy)
+            return copy
+        } finally {
+            closeSync(fd)
+        }
     }
 
     /** Writes `bytes` at `offset`, cutting the copy there first (0 = start over). 0600 in a 0700 folder. */
@@ -335,7 +493,7 @@ export class RemoteTranscripts {
     dropConnections(hosts: string[]): void {
         for (const host of new Set(hosts)) {
             try {
-                const child = spawn(this.deps.sshBinary ?? 'ssh', ['-O', 'exit', '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`, host], { stdio: 'ignore' })
+                const child = spawn(this.deps.sshBinary ?? 'ssh', [...groupSshArgs(host), '-O', 'exit', '-o', `ControlPath=${sshControlPath(host, this.deps.controlDir)}`, host], { stdio: 'ignore' })
                 child.on('error', () => undefined)
             } catch {
                 // no master there: nothing to drop
@@ -343,28 +501,45 @@ export class RemoteTranscripts {
         }
     }
 
-    /** One ssh, multiplexed over a kept connection; null when it failed (the next tick tries again). */
-    private run(host: string, script: string): Promise<Buffer | null> {
+    /**
+     * One ssh, multiplexed over a kept connection: what the host answered, also when the line was cut or went silent
+     * (parseRemoteSync leaves out the frame that was cut). `ended`: whether it came whole, and how fast when that shows.
+     */
+    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs: number | undefined, how: { why: string; bytes: number }) => void): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
             let size = 0
+            let flood = false
+            let silent = false
+            // from the first bytes on: how long the host looked around before is not the line's speed
+            let first: { at: number; size: number } | null = null
+            let last = 0
             const child = spawn(this.deps.sshBinary ?? 'ssh', [
+                ...groupSshArgs(host),
                 '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=5',
                 '-o', 'ControlMaster=auto',
-                '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`,
+                '-o', `ControlPath=${sshControlPath(host, this.deps.controlDir)}`,
                 '-o', 'ControlPersist=120',
                 '-o', 'ServerAliveInterval=15',
                 host,
                 remoteSyncCommand(script)
             ], { stdio: ['ignore', 'pipe', 'ignore'] })
-            const timer = setTimeout(() => child.kill('SIGKILL'), REMOTE_SYNC_TIMEOUT_MS)
+            const timer = setTimeout(() => {
+                silent = true
+                child.kill('SIGKILL')
+            }, REMOTE_SYNC_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
+                last = Date.now()
+                timer.refresh()
+                if (!first && size >= RESUME_OVERLAP_BYTES) first = { at: last, size }
                 // more than every session's chunk plus headers is not an answer to this script
-                if (size > REMOTE_SYNC_CHUNK_BYTES * 64) child.kill('SIGKILL')
-                else chunks.push(chunk)
+                if (size > REMOTE_SYNC_CHUNK_BYTES * 64) {
+                    flood = true
+                    child.kill('SIGKILL')
+                } else chunks.push(chunk)
             })
             child.on('error', () => {
                 clearTimeout(timer)
@@ -372,7 +547,9 @@ export class RemoteTranscripts {
             })
             child.on('close', (code) => {
                 clearTimeout(timer)
-                resolve(code === 0 ? Buffer.concat(chunks) : null)
+                ended?.(code === 0, first && size - first.size >= MEASURED_BYTES ? (size - first.size) / Math.max(1, last - first.at) : undefined,
+                    { why: flood ? 'too-much' : silent ? 'silent' : `ssh-exit-${code ?? 'signal'}`, bytes: size })
+                resolve(flood ? null : Buffer.concat(chunks))
             })
         })
     }

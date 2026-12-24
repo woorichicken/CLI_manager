@@ -10,11 +10,14 @@ import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '.
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
-import { exec } from 'child_process'
+import { exec, execFile, execFileSync } from 'child_process'
+import { createHash } from 'crypto'
 import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
+import { appLog } from './appLog'
+import { startAppLog } from './appLogSetup'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -24,6 +27,17 @@ import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
+import { createPullRequest, ripgrepJson } from './textCommands'
+import { TailscaleStatus } from './phone/tailscaleStatus'
+import { AddMac } from './group/AddMac'
+import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
+import { groupDir, signInControlPath, signInHostKeys, writePrivate } from './group/groupFiles'
+import { GroupLogins } from './group/GroupLogins'
+import { MacGroup, type GroupDirectMac } from './group/MacGroup'
+import { readSelfReach, type SelfReach } from './group/selfReach'
+import { aliasMac, type GroupTold } from '../shared/macGroup'
+import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
+import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
 import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
@@ -219,6 +233,7 @@ autoUpdater.autoDownload = false
 autoUpdater.autoInstallOnAppQuit = true
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 // Get ripgrep path for development and production modes
 const getRipgrepPath = (): string => {
@@ -261,8 +276,9 @@ const execWithShell = async (command: string, options?: { cwd?: string }): Promi
     const escapedCommand = command.replace(/'/g, "'\\''")
 
     if (options?.cwd) {
-        const escapedCwd = options.cwd.replace(/'/g, "'\\''")
-        return execAsync(`${shell} -l -c 'cd "${escapedCwd}" && ${escapedCommand}'`)
+        // quoted twice: once for the login shell's own line, once for the shell that starts it
+        const quotedCwd = `'${options.cwd.replace(/'/g, "'\\''")}'`.replace(/'/g, "'\\''")
+        return execAsync(`${shell} -l -c 'cd ${quotedCwd} && ${escapedCommand}'`)
     }
     return execAsync(`${shell} -l -c '${escapedCommand}'`)
 }
@@ -306,6 +322,7 @@ const store = new Store<AppConfig>({
         }
     }
 }) as any
+startAppLog((store.get('settings') as UserSettings | undefined)?.appLog !== false)
 
 const cliSessionTracker = new CLISessionTracker()
 const codexSessionLocator = new CodexSessionLocator(undefined, {
@@ -782,20 +799,25 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
 const remoteHostStore = new RemoteHostStore(store, (hosts) => {
+    setRemoteHostNames(hosts)
     broadcast(REMOTE_HOSTS_CHANNEL, hosts)
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
     controlApiService.expireHostAiMarks()
     hostCatalog.emit()
+    broadcast(MAC_GROUP_CHANNEL, null)
 })
+setRemoteHostNames(remoteHostStore.list())
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
+/** ssh's kept connections: short, a unix socket path is at most 104 bytes. Tests with a real ssh have their own. */
+const remoteSshControlDir = (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH_CONTROL_DIR) || path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`)
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
 const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
 /** Calls to CLI Manager's Control API on a listed host: tokens kept in memory only, for entries that are on. */
 const remoteControlApi = new RemoteControlApi({
     sshBinary: remoteSshBinary,
-    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    controlDir: remoteSshControlDir,
     thisMac: os.hostname().replace(/\.local$/, ''),
     liveDestinations: () => controlApiServer.state().running
         ? remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
@@ -885,7 +907,7 @@ const remoteTranscripts = new RemoteTranscripts({
             .flatMap((w) => w.sessions ?? [])
             .filter((s) => s.remote && states[s.id] === 'connected')
             .flatMap((s) => {
-                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id), pty: terminalManager.attachedPty(s.id) }
+                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id), pty: terminalManager.attachedPty(s.id), watched: conversationService.isWatched(s.id) }
                 if (s.remote!.via !== 'daemon') return [row]
                 // in the host's daemon: the pty's pid is the shell there (decision 0024)
                 const pid = terminalManager.remotePtyPid(s.id)
@@ -899,18 +921,18 @@ const remoteTranscripts = new RemoteTranscripts({
     keeps: (sessionId) => keepsRemoteConversation(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
-    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    controlDir: remoteSshControlDir,
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
 })
 for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? [])) {
-    if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation.id)
+    if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation)
 }
 remoteTranscripts.start()
 
 // A remote session's `/` menu: the host's skills and command files, read there over the same kept connection
 // (decision 0018, 2026-12-04). Once per host when a menu first asks, kept 10 minutes.
 const remoteCommands = new RemoteCommands({
-    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    controlDir: remoteSshControlDir,
     macHome: os.homedir(),
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
 })
@@ -1030,7 +1052,7 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         if (session.remote.conversation?.id === conversation?.id && session.remote.conversation?.agent === conversation?.agent) return
         if (conversation) session.remote.conversation = conversation
         else delete session.remote.conversation
-        remoteTranscripts.remember(sessionId, conversation?.id ?? null)
+        remoteTranscripts.remember(sessionId, conversation)
         store.set('workspaces', workspaces)
         broadcast('remote-conversation', { workspaceId: ws.id, sessionId, conversation })
         return
@@ -1079,12 +1101,16 @@ const agentStarts: AgentStarts = new AgentStarts({
     hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id),
     isAlive: isProcessAlive
 })
+/** Set while a Mac is being taken out: the ends that are sent to it then. */
+let endsGoing: Array<Promise<void>> | null = null
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     hostCatalogExchange: (body) => hostCatalog.answer(body),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
+    reopenPending: (id) => pendingSessionRestores.has(id),
+    ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_REOPEN_MS) > 0 ? { reopenMs: Number(process.env.CLIMANAGER_TEST_REOPEN_MS) } : {}),
     store,
     terminals: terminalManager,
     mirror: terminalMirror,
@@ -1098,6 +1124,11 @@ const controlApiService: ControlApiService = new ControlApiService({
     noticeSessions: noticeSessionInfos,
     noticeMacs: () => noticeShare?.macs() ?? [],
     noticesLookedAt: () => noticeShare?.lookedAt(),
+    macGroup: {
+        info: () => macGroup.info(),
+        holds: (hostId) => macGroup.view().macs?.some((mac) => mac.hostIds.includes(hostId)) ?? false,
+        takesFrom: (macId) => hostCatalog.inRange(macId)
+    },
     askOwner: (macId, request) => ownerCalls.ask(macId, request),
     readOwner: (macId, path) => ownerCalls.read(macId, path),
     checklistElsewhere: (ref) => sharedChecklists.find(ref),
@@ -1165,17 +1196,19 @@ const controlApiService: ControlApiService = new ControlApiService({
         remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
-        hostSessions.noteForgotten(sessionById(sessionId))
+        if (!runningOn.has(sessionId)) hostSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
-            terminalManager.endRemoteSession(sessionId)
+            const went = runningOn.has(sessionId) ? null : terminalManager.endRemoteSession(sessionId)
+            if (went) endsGoing?.push(went)
             remoteSessions.noteExited(sessionId)
             // its Chat copy goes too: a host session shown here again under the same id (slice 3b, a bot's press) finds
             // its conversation afresh — a kept copy made the next look see nothing new, and the Chat never came back
             remoteTranscripts.forget(sessionId)
         } else if (remote) {
-            remoteSessions.end(sessionId, remote)
+            const went = remoteSessions.end(sessionId, remote, { runsOn: runningOn.has(sessionId) })
+            endsGoing?.push(went)
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
@@ -1311,7 +1344,7 @@ const sharedWorkRows = new SharedWorkRows({
 })
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
-const hostCatalog = new HostCatalog({
+const hostCatalog: HostCatalog = new HostCatalog({
     dir: path.join(app.getPath('userData'), 'host-catalog'),
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     call: async (host, request, client) => {
@@ -1334,8 +1367,194 @@ const hostCatalog = new HostCatalog({
     phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
+    group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark() },
+    onOutside: () => dropNoticesOutside(),
+    onLooked: () => {
+        void macGroup.look()
+        broadcast(MAC_GROUP_CHANNEL, null)
+    },
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
+/** Settings › Remote hosts › My Macs (decision 0035). */
+const MAC_GROUP_CHANNEL = 'mac-group-changed'
+const MAC_SIGN_IN_CHANNEL = 'mac-sign-in'
+function dropNoticesOutside(): void {
+    notices.dropCopiesFrom((macId) => !hostCatalog.inRange(macId))
+}
+/** How this Mac is signed in to: read at the start, and again when the group or its page needs it. */
+const REACH_KEPT_MS = 30_000
+const REACH_AGAIN_MS = 5 * 60_000
+const groupTailscale = new TailscaleStatus()
+let selfReach: { at: number; reach: SelfReach } | null = null
+async function readOwnReach(): Promise<SelfReach> {
+    if (!selfReach || Date.now() - selfReach.at > REACH_KEPT_MS) {
+        const reach = await readSelfReach(async () => (await groupTailscale.read()).dnsName)
+        selfReach = { at: Date.now(), reach }
+        // another Mac reads it over ssh to add this one: also when this Mac is in no group and nobody looks at Settings here
+        macGroup.keepSaid()
+        broadcast(MAC_GROUP_CHANNEL, null)
+    }
+    return selfReach.reach
+}
+/** A test writes keys and lines only where it has its own home and its own sshd. */
+const groupLogins = process.env.CLIMANGER_TEST_USERDATA && !(process.env.CLIMANAGER_TEST_GROUP_SELF && process.env.CLIMANAGER_HOME) ? undefined : new GroupLogins({
+    me: () => hostCatalog.me.id,
+    reach: readOwnReach,
+    hosts: remoteHostStore,
+    letSessionsIn: () => { if (!foreignSessions.settings().enabled) foreignSessions.setEnabled(true) },
+    sshBinary: remoteSshBinary
+})
+/** The hardware's own id, hashed: kept in config.json only, to tell a copied disk from this Mac. */
+function machineMark(): string {
+    if (process.env.CLIMANGER_TEST_USERDATA) return 'test'
+    try {
+        const uuid = /"IOPlatformUUID" = "([^"]+)"/.exec(execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8', timeout: 3_000 }))?.[1]
+        return uuid ? createHash('sha256').update(uuid).digest('hex').slice(0, 32) : ''
+    } catch {
+        return ''
+    }
+}
+const signInSsh = { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir, controlPath: signInControlPath(remoteSshControlDir), options: signInHostKeys(groupDir(), path.join(os.homedir(), '.ssh', 'known_hosts')) }
+const macGroup: MacGroup = new MacGroup({
+    store,
+    version: app.getVersion(),
+    ...(groupLogins ? { logins: groupLogins } : {}),
+    reach: () => selfReach?.reach ?? null,
+    entries: () => {
+        const entries: NonNullable<GroupTold['entries']> = {}
+        for (const mac of groupMacs()) {
+            const own = remoteHostStore.list().find((entry) => entry.id === mac.hostIds[0])
+            if (!mac.id || !own) continue
+            entries[mac.id] = { ...(own.defaultCwd ? { defaultCwd: own.defaultCwd } : {}), ...(own.claudeAccount?.mode === 'fixed' ? { account: own.claudeAccount.name } : {}) }
+        }
+        return entries
+    },
+    me: () => hostCatalog.me,
+    reached: () => hostCatalog.reached(),
+    apiOn: () => controlApiServer.state().running,
+    machine: machineMark,
+    macs: () => groupMacs(),
+    ask: (host) => askOverSsh(host.target, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    // a test writes only into a home of its own
+    say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
+    closeDoor: (destination) => addMac.closeConnection(destination),
+    // a Mac that was signed in to by hand is told over that connection
+    tell: async (host, told) => {
+        // it closes this Mac's way in as soon as it reads that it is out
+        await lastEnds.get(told.to)
+        await tellOverSsh(host.target, told, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir })
+    },
+    drop: dropGroupEntries,
+    onRange: () => {
+        hostCatalog.rangeChanged()
+        dropNoticesOutside()
+        void noticeShare?.tick()
+        tellSharedWork()
+    },
+    onChange: () => broadcast(MAC_GROUP_CHANNEL, null)
+})
+/** Being closed here because their Mac was taken out of the group: they run on there. */
+const runningOn = new Set<string>()
+/** A Mac that is taken out hears it only after what ends there first went, for this long at most. */
+const LAST_ENDS_MS = 5_000
+const lastEnds = new Map<string, Promise<unknown>>()
+/** Their Mac is out: its entries go, and its sessions leave the list. */
+function dropGroupEntries(entries: Array<{ hostId: string; destination: string }>, macIds: readonly string[]): void {
+    const destinations = new Set(entries.map((entry) => entry.destination))
+    const isAnswering = groupMacs().some((mac) => mac.reachable && mac.entries.some((entry) => destinations.has(entry.destination)))
+    // one the person ended and can still undo ends now, while its Mac is reached; an Undo later would list it again
+    const ends: Array<Promise<void>> = []
+    endsGoing = ends
+    endedSessions.finishWhere((session) => session.remote !== undefined && destinations.has(session.remote.host))
+    endsGoing = null
+    const sessions = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => workspace.sessions ?? []).filter((session) => session.remote && destinations.has(session.remote.host))
+    for (const { id } of sessions) {
+        runningOn.add(id)
+        try {
+            terminalManager.letGoOfRemote(id)
+            controlApiService.closeSession(id)
+        } catch (error) {
+            console.warn(`[group] could not let go of session ${id}:`, error)
+        } finally {
+            runningOn.delete(id)
+        }
+    }
+    for (const { hostId } of entries) remoteHostStore.remove(hostId)
+    const leaveHosts = (): void => {
+        const listed = new Set(remoteHostStore.list().map((entry) => remoteHostDestination(entry.target)))
+        for (const destination of destinations) if (!listed.has(destination)) terminalManager.leaveHost(destination)
+    }
+    const allWent = Promise.allSettled(ends)
+    if (ends.length && isAnswering) {
+        const went = Promise.race([allWent, new Promise((resolve) => setTimeout(resolve, LAST_ENDS_MS))])
+        for (const id of macIds) lastEnds.set(id, went)
+        void went.then(() => {
+            for (const id of macIds) if (lastEnds.get(id) === went) lastEnds.delete(id)
+            leaveHosts()
+        })
+    } else leaveHosts()
+    // asking a Mac that did not answer in time may have opened its connection again
+    if (ends.length) void allWent.then(leaveHosts)
+    for (const destination of destinations) hostSessions.forgetHost(destination)
+    // not by who is shared with: with no group left that is everyone, and this Mac could never take them back
+    if (macIds.length) notices.dropCopiesFrom((id) => macIds.includes(id))
+}
+/** The Macs with an entry here. One the group made an entry for is known by it before it answered once. */
+function groupMacs(): GroupDirectMac[] {
+    const entries = remoteHostStore.list().map((entry) => ({ id: entry.id, name: entry.name, destination: remoteHostDestination(entry.target) }))
+    return hostCatalog.listedMacs().map((mac) => {
+        const own = entries.filter((entry) => entry.destination !== null && mac.targets.includes(entry.destination))
+        const made = mac.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
+        return {
+            id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), entries: own.map((entry) => ({ hostId: entry.id, destination: entry.destination! })), otherNames: own.slice(1).map((entry) => entry.name),
+            reachable: mac.reachable, appClosed: mac.apiOff, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
+        }
+    })
+}
+/** Settings › My Macs › Add a Mac: one ssh in a terminal of the window, and what it says goes to that window alone. */
+const addMac = new AddMac({
+    sshBinary: remoteSshBinary,
+    controlDir: remoteSshControlDir,
+    dir: groupDir(),
+    knownHosts: path.join(os.homedir(), '.ssh', 'known_hosts'),
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    spawnPty: (file, args, size) => (require('node-pty') as typeof import('node-pty')).spawn(file, args, { name: 'xterm-256color', ...size, cwd: os.homedir(), env: process.env as Record<string, string> }),
+    ask: (destination) => askOverSsh(destination, signInSsh),
+    isOpen: (destination) => openOverSsh(destination, signInSsh),
+    waitsForSignIn: (id) => macGroup.waitsForSignIn(id),
+    signedInAgain: (id, hostKey, door, own) => macGroup.signedInAgain(id, hostKey, door, own),
+    cannotAdd: () => macGroup.cannotAdd(),
+    leftOut: () => macGroup.leftOut(),
+    me: () => hostCatalog.me,
+    macs: () => {
+        const members = macGroup.members()
+        const direct = groupMacs()
+        return members.map((id) => ({
+            id, name: id === hostCatalog.me.id ? hostCatalog.me.name : direct.find((mac) => mac.id === id)?.name ?? macGroup.group?.rows.find((row) => row.id === id)?.name ?? 'A Mac',
+            off: id !== hostCatalog.me.id && direct.find((mac) => mac.id === id)?.reachable !== true
+        }))
+    },
+    confirm: (added) => macGroup.confirm([], added),
+    onData: (data) => mainWindow?.webContents.send(MAC_SIGN_IN_CHANNEL, { data }),
+    onSignedIn: (ok) => mainWindow?.webContents.send(MAC_SIGN_IN_CHANNEL, { signedIn: ok })
+})
+/** Where another Mac of the person's says who is in the group: written over ssh, never sent to the Control API. */
+const toldFolder = new ToldFolder(
+    path.join(groupDir(), 'told'),
+    (told) => macGroup.take(told),
+    process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
+)
+/** This Mac can be added from another one that has never been told of it: how it is reached is there to be read. */
+function startSayingReach(): void {
+    if (process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_TEST_GROUP_SELF) return
+    const read = (): void => void readOwnReach().catch((error) => console.warn('[group] could not read how this Mac is reached:', error))
+    read()
+    setInterval(read, REACH_AGAIN_MS).unref()
+}
+/** A test never reads the person's own folder. */
+const startToldFolder = (): void => {
+    if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) toldFolder.start()
+}
 let sharedWorkTold: ReturnType<typeof setTimeout> | null = null
 /** The windows read the lists again; the many changes of one exchange are one message. */
 function tellSharedWork(): void {
@@ -1397,7 +1616,7 @@ const sharedCrons = new SharedCrons({
 noticeShare = new NoticeShare({
     store: notices,
     me: () => hostCatalog.me,
-    macs: () => hostCatalog.listedMacs(),
+    macs: () => hostCatalog.listedMacs().map((mac) => ({ ...mac, outside: !hostCatalog.inRange(mac.id ?? '') })),
     apiOn: () => controlApiServer.state().running,
     typing: () => noticeDelivery?.typing === true,
     call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
@@ -1738,7 +1957,7 @@ const agyConversationExists = (id: string): boolean =>
 const opencodeStore = (): string | null => opencodeDatabasePath(process.env, os.homedir())
 const remoteFiles = new RemoteFiles({
     dir: path.join(app.getPath('userData'), 'remote-files'),
-    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    controlDir: remoteSshControlDir,
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
     session: (sessionId) => {
         const remote = sessionById(sessionId)?.remote
@@ -1790,6 +2009,12 @@ const conversationService: ConversationService = new ConversationService({
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     attachedPty: (id) => terminalManager.attachedPty(id),
     inputRefusal: (id) => remoteRefusal(id),
+    catchingUpWith: (id) => {
+        const remote = remoteTranscripts.behind(id) ? sessionById(id)?.remote : undefined
+        // a host out of reach has its own words over the Chat
+        if (!remote || hostCatalog.inputRefusal(remote) || remoteSessions.inputRefusal(id)) return undefined
+        return remoteHostStore.list().find((host) => remoteHostDestination(host.target) === remote.host)?.name ?? remoteHostLabel(remote.host)
+    },
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote
         return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined
@@ -2214,6 +2439,7 @@ function applySessionStatusSetting(settings: UserSettings | undefined): void {
 /** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
 function commitSettings(settings: UserSettings): void {
     store.set('settings', settings)
+    appLog.setEnabled(settings.appLog !== false)
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
@@ -2855,7 +3081,7 @@ app.whenReady().then(async () => {
         for (const { bot, sessionId } of botService.ownSessions()) sessionRelations.noteBotSession(sessionId, localBotKey(bot), present)
     })
     for (const ws of (store.get('workspaces') as Workspace[])) {
-        for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
+        for (const session of ws.sessions) if ((session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) || (session.initialCommand && !session.remote)) pendingSessionRestores.add(session.id)
     }
 
     // Histories of sessions deleted since the last run; then keep saving.
@@ -3237,6 +3463,60 @@ app.whenReady().then(async () => {
         // a host that is off can still be checked: Check is how the person sees whether to turn it back on
         const destination = remoteHostDestination(entry.target)
         return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+    })
+    // Settings › Remote hosts › My Macs (decision 0035): only the person, in the app's own window
+    const fromMainWindow = (event: Electron.IpcMainInvokeEvent): void => {
+        if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('Open Settings in the main window to change your Macs.')
+    }
+    ipcMain.handle('mac-group-get', () => {
+        void readOwnReach().catch((error) => console.warn('[group] could not read how this Mac is reached:', error))
+        return macGroup.view()
+    })
+    ipcMain.handle('mac-group-remove-plan', (_e, macId: unknown) => (typeof macId === 'string' ? macGroup.removePlan(macId) : null))
+    ipcMain.handle('mac-group-remove', (event, macId: unknown) => {
+        fromMainWindow(event)
+        return macGroup.remove(typeof macId === 'string' ? macId : '')
+    })
+    ipcMain.handle('mac-group-stop-waiting', (event, macId: unknown) => {
+        fromMainWindow(event)
+        if (typeof macId === 'string') macGroup.stopWaiting(macId)
+    })
+    ipcMain.handle('mac-add-start', (event, address: unknown, newKey: unknown) => {
+        fromMainWindow(event)
+        return addMac.start(typeof address === 'string' ? address : '', newKey === true)
+    })
+    ipcMain.handle('mac-add-sign-in', (event, cols: unknown, rows: unknown) => {
+        fromMainWindow(event)
+        const size = (value: unknown, fallback: number): number => (typeof value === 'number' && value >= 2 && value <= 500 ? Math.floor(value) : fallback)
+        return addMac.signIn({ cols: size(cols, 80), rows: size(rows, 10) })
+    })
+    // what is typed here can be a password: it goes to ssh's terminal and nowhere else, no log included
+    ipcMain.on('mac-add-type', (event, data: unknown) => {
+        if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && typeof data === 'string') addMac.type(data)
+    })
+    ipcMain.handle('mac-add-look', (event) => {
+        fromMainWindow(event)
+        return addMac.look()
+    })
+    ipcMain.handle('mac-add-confirm', (event) => {
+        fromMainWindow(event)
+        return addMac.confirm()
+    })
+    ipcMain.handle('mac-add-cancel', (event) => {
+        fromMainWindow(event)
+        addMac.cancel()
+    })
+    ipcMain.handle('mac-group-confirm', (event, macIds: unknown) => {
+        fromMainWindow(event)
+        return macGroup.confirm(Array.isArray(macIds) ? macIds.filter((id): id is string => typeof id === 'string') : [])
+    })
+    ipcMain.handle('mac-group-make-logins', (event, macId: unknown) => {
+        fromMainWindow(event)
+        return macGroup.makeLogins(typeof macId === 'string' ? macId : '')
+    })
+    ipcMain.handle('mac-group-not-now', (event) => {
+        fromMainWindow(event)
+        macGroup.notNow()
     })
     ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
     // ④: the person's «Retry now» on a dropped remote session
@@ -3739,7 +4019,7 @@ app.whenReady().then(async () => {
         if (!(error instanceof ControlApiError)) throw error
         const remote = sessionById(sessionId)?.remote
         if (!remote?.hostOwned) return { error: error.message }
-        const label = hostSessionsHosts(remoteHostStore.list()).find(h => h.target === remote.host)?.name ?? remote.host
+        const label = hostSessionsHosts(remoteHostStore.list()).find(h => h.target === remote.host)?.name ?? remoteHostLabel(remote.host)
         switch (error.code) {
             case 'ssh_failed': return { error: `Could not reach ${label}. Check the SSH connection.` }
             case 'remote_timeout': return { error: `${label} did not respond in time. Check the session there before retrying.` }
@@ -4573,8 +4853,7 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('gh-create-pr', async (_, workspacePath: string, title: string, body: string) => {
         try {
-            const { stdout } = await execWithShell(`gh pr create --title "${title}" --body "${body}"`, { cwd: workspacePath })
-            return { success: true, url: stdout.trim() }
+            return { success: true, url: await createPullRequest(workspacePath, { title, body }) }
         } catch (e: any) {
             console.error('GitHub PR creation error:', e)
             throw new Error(e.message)
@@ -4674,8 +4953,7 @@ app.whenReady().then(async () => {
             }
 
             // Create PR
-            const { stdout } = await execWithShell(`gh pr create --title "${title}" --body "${body}" --head "${branchName}"`, { cwd: workspacePath })
-            return { success: true, data: { url: stdout.trim() } }
+            return { success: true, data: { url: await createPullRequest(workspacePath, { title, body, head: branchName }) } }
         } catch (e: any) {
             console.error('GitHub PR creation error:', e)
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }
@@ -4825,21 +5103,7 @@ app.whenReady().then(async () => {
 
             // Try bundled ripgrep first (fastest, always available)
             const tryRipgrep = async (rgCommand: string, method: string) => {
-                const rgArgs = [
-                    '--json',
-                    '--max-count', '5',  // Max 5 matches per file
-                    '--max-columns', '500',  // Avoid very long lines
-                    '--no-heading',
-                    '--line-number',
-                    '--column',
-                    '--smart-case',  // Case insensitive unless uppercase present
-                    '--hidden',  // Include hidden files
-                    ...excludeDirs.map(dir => `--glob=!${dir}/`),
-                    searchQuery,
-                    '.'  // Search in current directory (will use cwd option)
-                ]
-
-                const { stdout } = await execAsync(`"${rgCommand}" ${rgArgs.join(' ')}`, { cwd: workspacePath })
+                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs)
 
                 const results: Array<{
                     path: string
@@ -5327,8 +5591,8 @@ app.whenReady().then(async () => {
 
     const GIT_MAX_BUFFER = 64 * 1024 * 1024
 
-    const runGit = async (cwd: string, args: string): Promise<string> => {
-        const { stdout } = await execAsync(`git ${args}`, { cwd, maxBuffer: GIT_MAX_BUFFER })
+    const runGit = async (cwd: string, args: string[]): Promise<string> => {
+        const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: GIT_MAX_BUFFER })
         return stdout
     }
 
@@ -5346,7 +5610,7 @@ app.whenReady().then(async () => {
     ): Promise<{ range: string; label: string }> => {
         if (base === 'base-branch' && workspace.baseBranch) {
             try {
-                const mergeBase = (await runGit(workspace.path, `merge-base ${workspace.baseBranch} HEAD`)).trim()
+                const mergeBase = (await runGit(workspace.path, ['merge-base', workspace.baseBranch, 'HEAD'])).trim()
                 if (mergeBase) {
                     return { range: mergeBase, label: `${workspace.baseBranch}...${workspace.branchName ?? 'HEAD'}` }
                 }
@@ -5366,7 +5630,7 @@ app.whenReady().then(async () => {
     /** Untracked files are invisible to `git diff`, but they are exactly what an agent just created. */
     const listUntracked = async (cwd: string): Promise<string[]> => {
         try {
-            const out = await runGit(cwd, 'ls-files --others --exclude-standard -z')
+            const out = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z'])
             return out.split('\0').filter((p) => p.length > 0)
         } catch {
             return []
@@ -5381,8 +5645,8 @@ app.whenReady().then(async () => {
             const { range, label } = await resolveDiffRange(workspace, base)
 
             const [numstat, nameStatus, untracked] = await Promise.all([
-                runGit(workspace.path, `diff --numstat -z ${range}`),
-                runGit(workspace.path, `diff --name-status -z ${range}`),
+                runGit(workspace.path, ['diff', '--numstat', '-z', range]),
+                runGit(workspace.path, ['diff', '--name-status', '-z', range]),
                 listUntracked(workspace.path)
             ])
 
@@ -5427,7 +5691,6 @@ app.whenReady().then(async () => {
                 if (!workspace) return { success: false, error: 'Workspace not found' }
 
                 const { range } = await resolveDiffRange(workspace, base)
-                const quoted = JSON.stringify(filePath)
 
                 let raw: string
                 let status: FileDiff['status'] = 'modified'
@@ -5438,15 +5701,15 @@ app.whenReady().then(async () => {
                     // --no-index exits 1 when the files differ, which is the
                     // normal case here, so the non-zero exit is not an error.
                     try {
-                        raw = await runGit(workspace.path, `diff --no-index --unified=3 -- /dev/null ${quoted}`)
+                        raw = await runGit(workspace.path, ['diff', '--no-index', '--unified=3', '--', '/dev/null', filePath])
                     } catch (e: any) {
                         raw = e?.stdout ?? ''
                     }
                 } else {
-                    raw = await runGit(workspace.path, `diff --unified=3 ${range} -- ${quoted}`)
+                    raw = await runGit(workspace.path, ['diff', '--unified=3', range, '--', filePath])
                     if (!raw.trim()) {
                         // Renames with no content change produce empty output.
-                        raw = await runGit(workspace.path, `diff --unified=3 --find-renames ${range} -- ${quoted}`)
+                        raw = await runGit(workspace.path, ['diff', '--unified=3', '--find-renames', range, '--', filePath])
                     }
                 }
 
@@ -5562,7 +5825,7 @@ app.whenReady().then(async () => {
         noticeShare?.lookedAt()
         return noticeViews()
     })
-    ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id ? [{ id: mac.id, name: mac.name }] : [])))
+    ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id && !mac.outside ? [{ id: mac.id, name: mac.name }] : [])))
     const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
         try {
             work()
@@ -6141,6 +6404,8 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    startToldFolder()
+    startSayingReach()
     // the copies are read from disk now: they count in the badge, and what a Mac was not told yet goes on being told
     tellSharedInbox()
     // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
@@ -6159,6 +6424,10 @@ app.whenReady().then(async () => {
         eventLog: terminalEventLog,
         conversation: conversationService,
         usageSnapshot: () => usageTracker.getSnapshot(),
+        otherMacs: () => {
+            hostCatalog.looked()
+            return hostCatalog.state().hosts
+        },
         // tests: a fake agent-swap (never the user's own accounts). The packaged app ignores it.
         ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_AGENT_SWAP_FAKE
             ? { agentSwapRun: runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE) }
@@ -6309,12 +6578,15 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    addMac.cancel()
+    macGroup.closeDoors()
     approvalAlerts.stop()
     noticeDelivery?.stop()
     finishedSessions?.stop()
     foreignSessions.stop()
     hostSessions.stop()
     hostCatalog.stop()
+    toldFolder.stop()
     noticeShare?.stop()
     cronService.stop()
     botWebhooks.stop()
@@ -6553,7 +6825,7 @@ ipcMain.handle('check-for-update', async () => {
         console.log('Latest version:', latestVersion)
         console.log('Update info:', JSON.stringify(result?.updateInfo, null, 2))
 
-        if (latestVersion && latestVersion !== currentVersion) {
+        if (latestVersion && result?.isUpdateAvailable) {
             return { success: true, version: latestVersion, hasUpdate: true }
         } else {
             return { success: true, version: currentVersion, hasUpdate: false }
@@ -6572,6 +6844,7 @@ ipcMain.handle('download-update', async () => {
         return { success: true }
     } catch (error: any) {
         console.error('Download update error:', error)
+        sendUpdateStatus('error', { message: error.message, downloadFailed: true })
         return { success: false, error: error.message }
     }
 })

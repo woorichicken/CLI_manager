@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { MessagesSquare } from 'lucide-react'
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadStatus } from './threadTurns'
+import { useChatZoom } from './chatZoom'
 
 const TIME_REFRESH_MS = 30_000
 const STATUS_WORDS: Record<ChatThread['status'], string> = { working: 'working', waiting: 'waiting for you', idle: 'idle' }
@@ -45,15 +46,21 @@ export function ThreadChip({ threads, onOpen }: { threads: ChatThread[]; onOpen:
     const anchor = useRef<HTMLDivElement>(null)
     const panel = useRef<HTMLDivElement>(null)
     const [position, setPosition] = useState<CSSProperties>({ visibility: 'hidden' })
+    const zoom = useChatZoom()
     const host = open ? anchor.current?.closest<HTMLElement>('.chat-view') : null
     // Answers can sit at either edge of the scroller. Portal into the view so its scroll
     // clipping cannot hide the list, while retaining that view's theme and stacking order.
     useLayoutEffect(() => {
         if (!open || !host) return
         const place = (): void => {
-            const button = anchor.current?.getBoundingClientRect()
-            const bounds = host.getBoundingClientRect()
-            if (!button) return
+            if (!anchor.current) return
+            // Chromium: getBoundingClientRect is in the window's pixels, left/top in the zoomed list's own
+            const unzoomed = (element: HTMLElement): { left: number; top: number; bottom: number; width: number; height: number } => {
+                const box = element.getBoundingClientRect()
+                return { left: box.left / zoom, top: box.top / zoom, bottom: box.bottom / zoom, width: box.width / zoom, height: box.height / zoom }
+            }
+            const button = unzoomed(anchor.current)
+            const bounds = unzoomed(host)
             const width = Math.min(340, Math.max(0, bounds.width - 16))
             const height = Math.min(panel.current?.scrollHeight ?? 320, 320, Math.max(0, bounds.height - 16))
             const below = button.bottom - bounds.top + 6
@@ -63,7 +70,8 @@ export function ThreadChip({ threads, onOpen }: { threads: ChatThread[]; onOpen:
                 top: Math.max(8, Math.min(preferred, bounds.height - height - 8)),
                 width,
                 maxHeight: Math.min(320, Math.max(0, bounds.height - 16)),
-                visibility: 'visible'
+                visibility: 'visible',
+                ...(zoom === 1 ? {} : { zoom })
             })
         }
         place()
@@ -73,7 +81,7 @@ export function ThreadChip({ threads, onOpen }: { threads: ChatThread[]; onOpen:
             window.removeEventListener('resize', place)
             window.removeEventListener('scroll', place, true)
         }
-    }, [open, host, threads])
+    }, [open, host, threads, zoom])
     useEffect(() => {
         if (!open) return
         const outside = (event: MouseEvent): void => {

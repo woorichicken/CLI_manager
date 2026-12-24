@@ -109,7 +109,6 @@ Retry, and keeps the paired desktop as the source of truth (`HostOfflineBanner.t
 - Whether the person wants the host's session folder in Folders view to go and its sessions mixed in there too (All
   sessions and Tree already mix them).
 - Whether a memo belongs in the copy (left out: memos are the person's notes, and the copy sits on another Mac).
-- The phone: its list is this Mac's; another Mac's copy is not offered to it yet.
 
 ## Slice 5 — copies merge by version and travel on (decided with the person 2026-12-22)
 
@@ -168,9 +167,9 @@ held the MacBook's 48 sessions, **one** of them with an opener; the phone on Jun
 4. **Map as the Tree, Board not.** The Map is the same picture of who opened whom, so it has the rows as dimmed, dashed
    pills. The Board asks what needs a hand here; a card nobody can act on from this Mac only makes its columns longer.
    A status filter leaves the rows out for the same reason.
-5. **The phone has the same trees — built, not switched on.** A phone paired with one Mac would read the names and last
-   lines of the others' sessions, and the person has not approved that screen yet: `index.ts` hands the phone no
-   `otherMacs`, so its list is this Mac's only (2026-12-24). As built: `GET /api/phone/sessions` carries `otherMacs`. A tap opens the session on that Mac's
+5. **The phone has the same trees** (switched on 2026-12-24, after the person saw the screens and said to go ahead). A
+   phone paired with one Mac reads the names and masked last lines of the others' sessions, a view-only one too — the
+   person was told so. `GET /api/phone/sessions` carries `otherMacs`. A tap opens the session on that Mac's
    own phone page (0024's Mac order): each Mac tells the others its page's address with its catalog entry (`phoneUrl`),
    and the phone is given it only when the person's own Mac order has that address switched on. Otherwise the row says
    why. While a phone looks at the list, this Mac asks its hosts as if a window showed.

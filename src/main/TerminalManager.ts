@@ -120,6 +120,8 @@ export interface TerminalEvents {
     startFailed: (id: string) => void
     directInput: (id: string) => void
     restoreInputFinished: (id: string) => void
+    /** The app typed the command that starts or resumes the session's agent. Before `restoreInputFinished`. */
+    startCommandTyped: (id: string) => void
     output: (id: string, data: string) => void
     /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
     resized: (id: string, cols: number, rows: number, afterOutput?: boolean) => void
@@ -222,7 +224,9 @@ const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|
 export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentProcess[]): boolean {
     const reads = (row: AgentProcess): boolean => SHELL_NAMES.test(basename(row.command).replace(/^-/, '')) && (row.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(row.argv))
     // `( agent; more )`: zsh and bash run it in a copy of themselves, which ps shows under its parent's argv, and which waits for the agent
-    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row))
+    // The kernel hands what an ended agent left running to launchd: still in this group, no longer under this terminal's shell
+    const ours = (row: AgentProcess): boolean => row.ppid === shellPid || rows.some((parent) => parent.pid === row.ppid && ours(parent))
+    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row) && ours(row))
     return reads(front) && !waits
 }
 
@@ -702,26 +706,39 @@ export class TerminalManager {
         this.events.emit('exited', id, { by: 'host', exitCode: -1 })
     }
 
+    /** The session leaves this Mac's list and runs on where it runs (its Mac was taken out of the group): what ends it here only lets go. */
+    letGoOfRemote(id: string): void {
+        if (this.remotePtys.has(id)) this.attachOnlyPtys.add(id)
+    }
+
+    /** Nothing here is asked of that host any more: its pipe closes instead of trying again. */
+    leaveHost(target: string): void {
+        this.remoteDaemons.get(target)?.disconnect()
+    }
+
     /**
      * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
      * it over yet (it ran on from an earlier run). Never waits on the network for the caller. Once one was attached here,
      * only that one: the id may be another shell's by the time the host answers.
+     * One that is attached here is ended at once, written to the open pipe; for any other this settles when the host was
+     * asked and the end was sent, or it could not be.
      */
-    endRemoteSession(id: string): void {
+    endRemoteSession(id: string): Promise<void> {
         if (this.terminals.has(id) || this.spawning.has(id)) {
             this.killTerminal(id)
-            return
+            return Promise.resolve()
         }
         this.remoteFailed.delete(id)
         const route = this.remoteRoute?.(id)
-        if (!route || route.attachOnly) return
+        if (!route || route.attachOnly) return Promise.resolve()
         const client = this.remoteClient(route.target)
         const closed = this.attachedPtys.get(id)
-        void client
+        return client
             .list()
             .then((listed) => {
                 const held = listed?.find((t) => t.id === id)
-                if (held && (closed === undefined || held.gen === closed)) client.killDetached(id, held.gen)
+                if (held && (closed === undefined || held.gen === closed)) return client.killDetached(id, held.gen)
+                return undefined
             })
             .catch((e) => console.warn(`[TerminalManager] could not end remote session ${id} on ${route.target}:`, e))
     }
@@ -910,11 +927,16 @@ export class TerminalManager {
         ipcMain.on('terminal-input', (_, id: string, data: string, mode?: boolean | 'startup') => {
             // A restored conversation is already identified. Observing the projected input as
             // a new manual resume would overwrite the original remembered options.
-            if (mode === true) {
-                try {
-                    if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data)
-                } finally { this.events.emit('restoreInputFinished', id) }
-            } else this.writeInput(id, data, mode === 'startup' ? 'startup' : 'direct')
+            if (mode !== true && mode !== 'startup') {
+                this.writeInput(id, data, 'direct')
+                return
+            }
+            try {
+                if (mode === true && this.beforeRestoredInput?.(id) === false) return
+                if (mode === true) this.writeToTerminal(id, data)
+                else this.writeInput(id, data, 'startup')
+                this.events.emit('startCommandTyped', id)
+            } finally { this.events.emit('restoreInputFinished', id) }
         })
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {

@@ -887,6 +887,20 @@ asks who is in front (`TerminalManager.isShellInput`) before the text, before ea
 - A shell younger than 20 seconds is waited for, since its agent may still be starting. What the app cannot tell
   (no process list, a session on another Mac) is typed into as before.
 
+After this app has restarted, it types the resume (or start) command of each agent session into a new shell. Until that
+agent has drawn its input, whatever goes in through the app — `/input` (also with `force`, also `keys`), a bot's wake,
+Autocron, a webhook, an answer, a notice, the Chat — waits, because the shell would run it and the resume would then not
+be typed:
+
+- `/input`, the Chat and a conditional Autocron run wait up to 22 seconds, then get `409 agent_starting` with
+  `written: false`: send it again. The others wait up to 90 seconds.
+- An agent that does not come back within 90 seconds and leaves only its shell: `409 no_foreground`, `written: false`.
+  An Autocron run is recorded `failed` with that reason; its prompt stays in the job, and Run now sends it.
+- A startup question that stays for 5 seconds is a question like any other (`409 awaiting_input`); the app answers the
+  ones it knows itself.
+- Sessions that run no agent, and agents the terminal daemon kept through the restart, are typed into at once. So is a
+  terminal a person typed into first. Loops are not opened by the restart: a job for one that is not running is `failed`.
+
 When a guarded close detects unsent text, the session stays open. Its Related links and AI mark stay
 in place, and no links are copied to an heir.
 
@@ -920,6 +934,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/hosts/:host` | any of the above | `{ host }` — only fields given change, `defaultCwd: ""` clears it. Any entry, whoever added it (0021, 2026-12-11). `404 unknown_host` |
 | DELETE | `/v1/hosts/:host` | | `{ removed, host }` — any entry; sessions open there keep running. `404 unknown_host` |
 | ANY | `/v1/hosts/:host/api/<path>` | the host's own body | the host's status and answer — see «Another Mac's API». `404 unknown_host` · `409 host_disabled` · `409 remote_api_off` · `400 bad_path` |
+| GET | `/v1/group` | | `{ mac: { id, name }, group: null \| { id, rows: [{ id, name, version, removed?, at, by }] }, reaches: [mac id] }` — the person's Macs as one group (decision 0035), read only: no call adds or removes one, and the Macs themselves ask each other over ssh, not here. `POST` that turns a member's entry off, retargets it or takes «Open new sessions in CLI Manager» from it, and `DELETE`, answer `409 in_group`. MCP `get_group` |
 | POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |

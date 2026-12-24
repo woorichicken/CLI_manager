@@ -8,6 +8,7 @@ import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerE
 import { QuickReplyRow } from './QuickReplyRow'
 import { appendDraft, onDraftReplaced, readDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
+import { useChatZoom } from './chatZoom'
 import { useDictation } from './useDictation'
 import { mentionNameFor, sessionMentionText } from '../../utils/sessionMentions'
 import { macMentionTrigger, macMenuQuery, readMacMention } from '../../../../shared/macMention'
@@ -45,6 +46,7 @@ function bumpUsage(name: string): void {
 const FOCUS_DELAY_MS = 150
 /** Taller than this, the box scrolls instead of growing. */
 const MAX_ROWS = 10
+const MAX_WINDOW_SHARE_ZOOMED = 0.4
 /** Wait this long after a keystroke before asking for files. */
 const FILE_SEARCH_DELAY_MS = 120
 /** While the `/` menu shows a notice row (a remote host's skills not read yet), how often it asks again. */
@@ -252,16 +254,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     })
     useEffect(() => onDraftReplaced(sessionId, hearDraft), [sessionId, hearDraft])
 
-    useEffect(() => {
+    const zoom = useChatZoom()
+    useLayoutEffect(() => {
         const element = box.current
         if (!element) return
         element.style.height = 'auto'
         const line = parseFloat(getComputedStyle(element).lineHeight) || 18
-        const max = line * MAX_ROWS + 16
+        const rows = line * MAX_ROWS + 16
+        const max = zoom > 1 ? Math.min(rows, (window.innerHeight * MAX_WINDOW_SHARE_ZOOMED) / zoom) : rows
         element.style.height = `${Math.min(element.scrollHeight, max)}px`
         // a scroll bar only once it stops growing (a fraction of a pixel would show one on every line)
         element.style.overflowY = element.scrollHeight > max ? 'auto' : 'hidden'
-    }, [text])
+    }, [text, zoom])
 
     const pendingCaret = useRef<{ text: string; caret: number } | null>(null)
     const [caretRequest, setCaretRequest] = useState(0)
