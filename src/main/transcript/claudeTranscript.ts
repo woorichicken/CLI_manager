@@ -510,12 +510,16 @@ interface ClaudeParseState {
   noticed: Set<string>;
   lastPrompt: { turn: ConversationTurn; parent: string | null | undefined; answered: boolean } | null;
   peersSeen: Set<string>;
+  /** Messages taken out of Claude's queue whose own records have not come yet. */
+  dequeued: number;
+  /** A prompt came after the last of them left the queue: an answer from here on is to it, not the end of the turn before. */
+  promptSinceDequeue: boolean;
 }
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
     turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
-    noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(),
+    noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), dequeued: 0, promptSinceDequeue: false,
   };
 }
 
@@ -575,6 +579,11 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       const index = turns.indexOf(lastPrompt.turn);
       if (index !== -1) turns.splice(index, 1);
     }
+    if (state.dequeued > 0) {
+      state.dequeued--;
+      turn.dequeued = true;
+    }
+    state.promptSinceDequeue = true;
     turns.push(turn);
     state.lastPrompt = { turn, parent: entry.parentUuid, answered: false };
   };
@@ -602,6 +611,13 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       return;
     }
 
+    if (entry.type === "assistant" && state.promptSinceDequeue) state.dequeued = 0;
+    if (entry.type === "queue-operation" && entry.operation === "dequeue") {
+      state.dequeued++;
+      state.promptSinceDequeue = false;
+      return;
+    }
+
     // A message sent while Claude is working is no `user` entry: it is queued, then recorded
     // as this attachment when the turn takes it in. Background task notices and other agents'
     // messages use the same record, so only a person's prompt counts. The `queue-operation`
@@ -609,6 +625,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     if (entry.type === "queue-operation" && entry.operation === "enqueue" && typeof entry.content === "string" && notified(entry.content, entry.timestamp ?? null)) return;
     const queued = entry.type === "attachment" ? entry.attachment : undefined;
     if (queued?.commandMode === "task-notification" && typeof queued.prompt === "string" && notified(queued.prompt, entry.timestamp ?? null)) return;
+    if (queued?.type === "queued_command") state.dequeued = Math.max(0, state.dequeued - 1);
     if (queued?.type === "queued_command" && queued.commandMode === "prompt" && queued.origin?.kind === "human") {
       if (typeof queued.prompt === "string" && queued.prompt.trim() && !isCommandEntry(queued.prompt.trim(), queued)) {
         turns.push({ role: "user", ts: entry.timestamp ?? null, queued: true, parts: [{ kind: "text", text: unwrapPastes(queued.prompt) }] });
@@ -665,7 +682,10 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     }
 
     if (entry.type === "user" && typeof content === "string") {
-      if (notified(content, entry.timestamp ?? null)) return;
+      if (notified(content, entry.timestamp ?? null)) {
+        state.dequeued = Math.max(0, state.dequeued - 1);
+        return;
+      }
       const invocation = claudeCommandEcho(content);
       if (invocation) {
         pushPrompt({ role: "user", ts: entry.timestamp ?? null, parts: [{ kind: "text", text: invocation.text }, { kind: "skill", skill: invocation.skill }] }, entry);

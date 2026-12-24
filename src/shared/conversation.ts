@@ -102,6 +102,8 @@ export interface ConversationTurn {
     via?: { kind: 'api'; from?: string; client?: string }
     /** Claude took this message in while it worked (`queued_command`): it is in the turn that ran, and starts none. */
     queued?: true
+    /** Claude sent this message out of its queue once a turn was over: it waited there, and nobody stopped the one before it to send it. */
+    dequeued?: true
     /**
      * A thread's first message went with the work-session brief in front (threadBrief.ts, fb-1204 a71d6af7): the
      * parts hold the person's words only, this is the note, and the bubble says a note went with them.

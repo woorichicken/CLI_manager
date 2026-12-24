@@ -429,8 +429,10 @@ function onlyInterruptMarker(turn: ConversationTurn): boolean {
  * a person's prompt whose next turn — past «stopped» markers — is another person's prompt, with nothing of the agent's
  * between. Its markers go with it. A `/command` (answered in the terminal, no model turn) and a message the Control
  * API typed are not the person's prompts. A message Claude took in while it worked was read, not stopped, and so was
- * the prompt it came directly after: that one's turn was running (T1499). The last prompt is not here — still unanswered
- * may mean still working; Stop's latch (`returnedPromptTurns`) covers it while its words sit in the message box.
+ * the prompt it came directly after: that one's turn was running (T1499). A prompt directly before one that came out of
+ * Claude's queue is shown too (T1515), also when Stop ended it with that one waiting: the record cannot tell. The last
+ * prompt is not here — still unanswered may mean still working; Stop's latch (`returnedPromptTurns`) covers it while its
+ * words sit in the message box.
  */
 export function stoppedPromptTurns(turns: ConversationTurn[]): Set<number> {
     const hidden = new Set<number>()
@@ -443,7 +445,7 @@ export function stoppedPromptTurns(turns: ConversationTurn[]): Set<number> {
         while (next < turns.length && onlyInterruptMarker(turns[next])) next++
         const after = turns[next]
         if (!after || after.role !== 'user' || !userTurnWords(after).trim()) continue
-        if (after.queued && next === at + 1) continue
+        if ((after.queued || after.dequeued) && next === at + 1) continue
         for (let marker = at; marker < next; marker++) hidden.add(marker)
     }
     return hidden
