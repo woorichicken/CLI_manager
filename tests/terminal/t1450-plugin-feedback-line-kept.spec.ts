@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -6,7 +6,8 @@ import { activateSession, closeApp, launchAppWithWorkspaces, REPO_ROOT, type Lau
 
 /**
  * T1450 — A line being written about a plugin's panel is still there after a look at a session: the page goes behind the
- * session and comes back, as the other pages do. Esc and Cancel throw it away, as before.
+ * session and comes back, as the other pages do. Esc and Cancel throw it away, as before. While it waits behind, the keys of
+ * the page in front are that page's.
  */
 
 const FIXTURE = path.join(REPO_ROOT, 'tests/fixtures/plugins/hello-todos')
@@ -20,7 +21,8 @@ test.afterEach(async () => {
     for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('T1450 the line waits while a session is looked at', async () => {
+/** The plugin's page in front, a spot picked and the line typed, not saved. */
+async function writeALine(): Promise<{ page: Page; tab: Locator; input: Locator }> {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't1450-')))
     temps.push(root)
     const plugin = path.join(root, 'hello-todos')
@@ -41,6 +43,11 @@ test('T1450 the line waits while a session is looked at', async () => {
     await page.mouse.click(box.x + 20, box.y + box.height / 2)
     const input = page.getByTestId('plugin-feedback-input')
     await input.fill(LINE)
+    return { page, tab, input }
+}
+
+test('T1450 the line waits while a session is looked at', async () => {
+    const { page, tab, input } = await writeALine()
 
     await activateSession(page, 'plugin dev')
     await expect(page.locator('[data-plugin-tab-page="hello-todos"]')).not.toHaveAttribute('data-active', 'true')
@@ -49,4 +56,29 @@ test('T1450 the line waits while a session is looked at', async () => {
 
     await input.press('Escape')
     await expect(input).toHaveCount(0)
+})
+
+test('T1450 while it waits, ⌘F and Esc on the Map and Esc on the System Monitor work as ever', async () => {
+    const { page, tab, input } = await writeALine()
+
+    await page.getByTestId('sidebar-view-menu').click()
+    await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="map"]').click()
+    const map = page.locator('[data-map-page][data-active="true"]')
+    await expect(map).toBeVisible()
+    await map.locator('[data-map-status]').click()
+    await page.keyboard.press('Meta+f')
+    await expect(map.locator('[data-map-find-input]')).toBeFocused()
+    // the keyboard nowhere, as after a row that is gone: there the Map asks whose Esc it is
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await page.keyboard.press('Escape')
+    await expect(map).toHaveCount(0)
+
+    await page.locator('button[title="System Monitor"]').click()
+    const monitor = page.locator('[data-page-tab="app:monitor"]')
+    await expect(monitor).toHaveAttribute('data-active', 'true')
+    await page.keyboard.press('Escape')
+    await expect(monitor).not.toHaveAttribute('data-active', 'true')
+
+    await tab.click()
+    await expect(input).toHaveValue(LINE)
 })
