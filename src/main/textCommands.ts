@@ -79,7 +79,8 @@ const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore'
  *
  * The answer is that of one search, never a mix of two. A word that may be a pattern is read as one, and as the letters that
  * were typed when the pattern finds nothing (`row[0]`), or so much that what is read of it may hold none with the word itself
- * (`.id`). When those letters are nowhere, what the pattern found is the answer (`const|let`).
+ * (`.id`). When those letters are nowhere, what the pattern found is the answer (`const|let`). When they could not be looked
+ * for everywhere, there is no answer: the pattern's would hide that.
  */
 export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[]): Promise<string> {
     const find = (how: readonly string[]): Promise<string> => search(rgPath, folder, query, leftOut, how)
@@ -89,7 +90,7 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
     const pattern = await find(AS_PATTERN)
     if (!pattern) return find(AS_LETTERS_EVERYWHERE)
     if (!wasCut(pattern) || !PATTERN_SIGN.test(query)) return pattern
-    return (await findLetters().catch(() => '')) || pattern
+    return (await findLetters()) || pattern
 }
 
 async function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {

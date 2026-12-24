@@ -112,3 +112,18 @@ for (const [what, target] of [['leads nowhere', 'gone'], ['leads back to its own
         expect([...new Set(await rowsOf(dir, 'Readme'))]).toEqual(['code.ts:1'])
     })
 }
+
+test('T1449 a word with signs in a large folder, beside a folder that may not be read', async () => {
+    const dir = otherFolder()
+    const write = writeIn(dir)
+    for (let n = 0; n < PAGES; n++) write(`page-${n}.txt`, `a line in a list ${'x'.repeat(300)}\n`.repeat(5))
+    write('code.ts', 'const name = names[i]\n')
+    const closed = path.join(dir, 'closed')
+    fs.mkdirSync(closed)
+    fs.chmodSync(closed, 0o000)
+    try {
+        expect(await rowsOf(dir, '[i]')).toEqual(['code.ts:1'])
+    } finally {
+        fs.chmodSync(closed, 0o700)
+    }
+})

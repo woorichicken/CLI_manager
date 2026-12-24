@@ -147,6 +147,19 @@ for (const typed of WIDE) test(`T1443 a word that as a pattern is in every line 
     expect(found(await ripgrepJson(rgPath, folder, typed, []))).toEqual([`here ${typed} is\n`])
 })
 
+test('T1443 the letters could not be looked for in every folder: a failure, not the lines the pattern found', async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `a line in a list ${'x'.repeat(300)}\n`.repeat(5))
+    write('code.ts', 'const name = names[i]\n')
+    const closed = path.join(folder, 'closed')
+    fs.mkdirSync(closed)
+    fs.chmodSync(closed, 0o000)
+    try {
+        await expect(ripgrepJson(rgPath, folder, '[i]', [])).rejects.toMatchObject({ code: 2 })
+    } finally {
+        fs.chmodSync(closed, 0o700)
+    }
+})
+
 for (const [pattern, lines] of [['apple|pear', ['an apple\n', 'a pear\n']], ['\\d+', ['room 12\n']], ['log...error', ['log - error\n', 'logs: error\n']]] as const) {
     test(`T1443 a word that is a pattern is still read as one: ${pattern}`, async () => {
         write('list.txt', 'an apple\na pear\nroom 12\nlog - error\nlogs: error\nlogerror\n')
