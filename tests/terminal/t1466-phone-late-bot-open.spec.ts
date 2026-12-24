@@ -2,34 +2,48 @@ import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
- * T1466 — Waking a bot takes the Mac seconds. A person who opened another session on the phone meanwhile stays there: the late
- * answer does not take the screen, as it does not on the Mac. Closing the list is no such choice: the bot still opens.
+ * T1466 — Waking a bot takes the Mac seconds. A person who opened another session on the phone meanwhile, a view or a bot's
+ * questions, stays there: the late answer does not take the screen, nor an answer being typed. Closing the list is no such
+ * choice: the bot still opens.
  */
 
 const ENTRY = `
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneBotsGroup } from '@r/phone/PhoneBotsGroup'
+import { PhoneBotQuestionsSheet } from '@r/phone/PhoneBotQuestionsSheet'
 
 let answer = () => {}
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+const question = { checklistId: 'c', itemId: 'i', askId: 'a', checklistTitle: 'Plan', n: 1, text: 'Pick a date', question: 'Which day?', replies: [] }
 Object.assign(window, {
     answer: () => answer(),
-    fetch: () => new Promise((resolve) => { answer = () => resolve(new Response(JSON.stringify({ sessionId: 'bot-session', status: 'opened' }), { status: 200 })) })
+    fetch: (address: string) => String(address).endsWith('/open')
+        ? new Promise((resolve) => { answer = () => resolve(json({ sessionId: 'bot-session', status: 'opened' })) })
+        : Promise.resolve(json({ questions: [question], upNext: [], sent: [] }))
 })
 const start = new URLSearchParams(location.search)
 const wide = start.has('wide')
-const bots = [{ name: 'scout', sessionId: null, needsYou: 0, todo: 0 }]
+const bots = [{ name: 'scout', sessionId: null, needsYou: 1, todo: 0 }]
 function Page() {
     const [shown, show] = useState(start.get('session'))
     const [list, setList] = useState(true)
+    const [asked, setAsked] = useState(false)
+    const closeQuestions = useCallback(() => setAsked(false), [])
     // as PhoneApp's navigate: the session goes into the address
     const go = (id: string) => {
         history.pushState(null, '', '?' + new URLSearchParams({ session: id }))
         show(id)
         if (!wide) setList(false)
     }
-    return <><output>{shown}</output><button onClick={() => go('other')}>Other session</button><button onClick={() => setList(false)}>Close the list</button>
-        {list && <PhoneBotsGroup bots={bots as never} activeId={shown} canDrive onOpened={go} onItems={() => {}} />}</>
+    // as PhoneApp's openBoard: an entry of its own at the same address
+    const openBoard = () => {
+        history.pushState('phone-board', '', location.href)
+        setList(false)
+    }
+    return <><output>{shown}</output><button onClick={() => go('other')}>Other session</button><button onClick={() => setList(false)}>Close the list</button><button onClick={openBoard}>Board</button>
+        {list && <PhoneBotsGroup bots={bots as never} activeId={shown} canDrive onOpened={go} onItems={() => setAsked(true)} />}
+        {list && asked && <PhoneBotQuestionsSheet bot="scout" title="scout" openedAt="needs-you" canAnswer onClose={closeQuestions} onAnswered={() => {}} />}</>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
 `
@@ -59,6 +73,30 @@ for (const [screen, search] of [['narrow', '?session=first'], ['wide', '?session
     await view.page.getByRole('button', { name: 'Other session' }).click()
     await answer()
     await expect(shown()).toHaveText('other')
+})
+
+test('T1466 an answer being typed to a bot stays, and the bot opens at the next tap', async () => {
+    await pressBot('?session=first')
+    await view.page.getByTestId('phone-bot-needs').click()
+    const typed = view.page.getByTestId('phone-bot-answer-input')
+    await typed.fill('Friday, if')
+    await answer()
+    await expect(shown()).toHaveText('first')
+    await expect(typed).toHaveValue('Friday, if')
+
+    await typed.press('Escape')
+    await expect(typed).toHaveCount(0)
+    await view.page.getByTestId('phone-bot-row').click()
+    await expect(view.page.getByTestId('phone-bot-sub')).toHaveText('Waking…')
+    await answer()
+    await expect(shown()).toHaveText('bot-session')
+})
+
+test('T1466 a view opened meanwhile stays on screen', async () => {
+    await pressBot('?session=first')
+    await view.page.getByRole('button', { name: 'Board' }).click()
+    await answer()
+    await expect(shown()).toHaveText('first')
 })
 
 test('T1466 with nothing else chosen the bot is shown once it is awake', async () => {
