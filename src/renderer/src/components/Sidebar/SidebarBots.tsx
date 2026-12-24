@@ -6,8 +6,8 @@ import { reloadRemoteBots } from '../../hooks/useRemoteBots'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../../shared/preview'
 import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
-import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
-import { botItemsOf, type BotItemsPart } from '../../../../shared/botItems'
+import { keepsQuestion, useRemoteBotItems } from '../../hooks/useRemoteBotItems'
+import { BOT_ITEMS_QUESTIONS_SHOWN, botItemsOf, type BotItemsPart } from '../../../../shared/botItems'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { botItems, botOwnSession, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
@@ -189,6 +189,10 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
         if (result.ok || result.unknown) {
             remoteItems.reload()
             reloadRemoteBots()
+        } else {
+            // asked again there meanwhile: its new question now. One answered elsewhere waits: its box would go with the reason in it
+            const allShown = document.querySelectorAll('[data-bot-items] [data-testid="checklist-item-ask"]').length > BOT_ITEMS_QUESTIONS_SHOWN
+            remoteItems.reload((list) => keepsQuestion(list.items, item, allShown))
         }
         return result
     }, [itemsFor, remoteItems])
