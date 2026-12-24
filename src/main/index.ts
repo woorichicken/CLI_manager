@@ -1805,6 +1805,7 @@ const cronService: CronService = new CronService({
     bots: {
         wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
         exists: (name) => botService.exists(name),
+        lookup: () => botService.lookup(),
         tidy: {
             print: (name) => botService.tidyDraftPrint(name),
             prompt: (name) => botService.tidyPrompt(name),

@@ -144,6 +144,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
     const [bot, setBot] = useState(initial?.bot ?? defaults?.bot ?? '')
     // a bot job turned into another kind stays with the bot it woke, unless the person picks otherwise
     const [ownerBot, setOwnerBot] = useState((initial ? botOfCron(initial) : defaults?.bot) ?? '')
+    const [ownerBotWhenOpened] = useState((initial?.mode !== 'bot' && initial?.ownerBot) || '')
     const [task, setTask] = useState<'prompt' | 'tidy'>(initial ? (initial.task === 'tidy' ? 'tidy' : 'prompt') : defaults?.task ?? 'prompt')
     const [prompt, setPrompt] = useState(initial?.prompt ?? defaults?.prompt ?? '')
     const [schedule, setSchedule] = useState(initial?.schedule ?? '0 8 * * *')
@@ -204,7 +205,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
             ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
             : mode === 'attach' ? { loopProjectId } : { bot, task }),
         // sent only when it was changed here: the job's digest does not cover it, so an untouched one must not go over another's
-        ...(mode !== 'bot' && ownerBot !== ((initial?.mode !== 'bot' && initial?.ownerBot) || '') ? { ownerBot: ownerBot || null } : {})
+        ...(mode !== 'bot' && ownerBot !== ownerBotWhenOpened ? { ownerBot: ownerBot || null } : {})
     }
 
     const save = async (runNow: boolean) => {
