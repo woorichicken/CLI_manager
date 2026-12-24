@@ -163,7 +163,8 @@ export class HostMemos {
             const base = baseOf(session)
             this.deps.sending(target, sessionId)
             const before = this.unanswered.get(sessionId) ?? []
-            if (!before.some((sent) => sameMemo(sent, pages))) this.unanswered.set(sessionId, [...before, pages].slice(-UNANSWERED_MAX))
+            const sent = before.some((earlier) => sameMemo(earlier, pages)) ? before : [...before, pages].slice(-UNANSWERED_MAX)
+            this.unanswered.set(sessionId, sent)
             const answer = await this.deps.send(target, sessionId, { pages, base })
             this.unanswered.delete(sessionId)
             const error = answer.status === 200 ? null : errorIn(answer.body)
@@ -187,6 +188,8 @@ export class HostMemos {
                 })
                 return
             } else if (answer.status === 413 || error?.code === 'bad_memo') {
+                // this one did not get in, which says nothing of the ones before it
+                if (before.length) this.unanswered.set(sessionId, before)
                 this.update(sessionId, (now) => {
                     now.hostMemo = { base, unsent: true, ...(sameMemo(memoPagesIn(now), pages) ? { tooLong: true as const } : {}) }
                     return 'mark'
@@ -199,6 +202,10 @@ export class HostMemos {
                         delete now.hostMemo
                         return 'mark'
                     })
+                } else {
+                    // not listed there: this one did not get in. Any other answer does not say, no more than one that got lost.
+                    const out = error?.code === 'not_found' ? before : sent
+                    if (out.length) this.unanswered.set(sessionId, out)
                 }
                 return
             }
