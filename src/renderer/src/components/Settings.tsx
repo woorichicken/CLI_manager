@@ -22,6 +22,7 @@ import { PhoneSettings } from './PhoneSettings'
 import { RemoteHostsSettings } from './RemoteHosts/RemoteHostsSettings'
 import { CHANGELOG_URL } from '../constants/links'
 import { FeedbackModeSetting } from './Feedback/FeedbackModeSetting'
+import { AppLogSetting } from './AppLogSetting'
 import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
 import { StatusCommandSetting } from './StatusCommandSetting'
 import { SessionStatusOptions } from './SessionStatusOptions'
@@ -669,6 +670,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             />
                                         </div>
                                         <FeedbackModeSetting />
+                                        <AppLogSetting on={settings.appLog !== false} onChange={appLog => setSettings(prev => ({ ...prev, appLog }))} />
                                     </div>
 
                                     <div className="mt-6 pt-6 border-t border-white/10">

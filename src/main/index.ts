@@ -16,6 +16,8 @@ import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
+import { appLog } from './appLog'
+import { startAppLog } from './appLogSetup'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -317,6 +319,7 @@ const store = new Store<AppConfig>({
         }
     }
 }) as any
+startAppLog((store.get('settings') as UserSettings | undefined)?.appLog !== false)
 
 const cliSessionTracker = new CLISessionTracker()
 const codexSessionLocator = new CodexSessionLocator(undefined, {
@@ -2432,6 +2435,7 @@ function applySessionStatusSetting(settings: UserSettings | undefined): void {
 /** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
 function commitSettings(settings: UserSettings): void {
     store.set('settings', settings)
+    appLog.setEnabled(settings.appLog !== false)
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()

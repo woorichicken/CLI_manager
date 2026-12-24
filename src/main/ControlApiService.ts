@@ -104,6 +104,7 @@ import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
 import { addQuickReply, quickRepliesView, removeQuickReply, updateQuickReply, type ApiQuickReplies, type ApiQuickReply, type QuickReplyChange } from './quickReplyApi'
 import { changeShortcuts, isShortcutAction, shortcutsView, shortcutView, type ApiShortcut, type ApiShortcuts } from './shortcutApi'
+import { appLog, errorKind } from './appLog'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
 
 const DEFAULT_QUIET_MS = 1500
@@ -1771,7 +1772,19 @@ export class ControlApiService {
         const generation = input.generation ?? this.controlGeneration(sessionId)
         const released = (): boolean =>
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
-        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent))
+        return this.logInput(sessionId, this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent)))
+    }
+
+    /** One line for input that did not go to the agent: refused, left unsent, or taken by a shell in front (decision 0039). */
+    private logInput(sessionId: string, typing: Promise<boolean>): Promise<boolean> {
+        if (!appLog.on) return typing
+        void typing.then(async (submitted) => {
+            if (!submitted) return appLog.event('input-not-submitted', { session: sessionId })
+            const session = this.findSession(sessionId)?.session
+            if (session && this.agentOf(sessionId) && await this.shellLeft(sessionId, session.bot ? session.initialCommand : undefined)) appLog.event('input-into-shell', { session: sessionId })
+        }, (error) => appLog.event('input-refused', { session: sessionId, ...errorKind(error), written: error instanceof ControlApiError ? error.details?.written === true : undefined }))
+            .catch(() => undefined)
+        return typing
     }
 
     private async typeAndSubmitNow(
