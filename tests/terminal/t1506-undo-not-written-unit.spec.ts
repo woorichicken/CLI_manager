@@ -3,7 +3,7 @@ import { ENDED_SESSIONS_KEY, EndedSessions } from '../../src/main/EndedSessions'
 import type { EndedSessionRow } from '../../src/shared/endedSessions'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
-/** T1506 — Undo is pressed while the settings file cannot be written (decision 0036): the session is not ended. */
+/** T1506 — Undo is pressed while the settings file cannot be read or written (decision 0036): the session is not ended. */
 
 const WAIT_MS = 40
 const past = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, WAIT_MS * 3))
@@ -13,6 +13,8 @@ interface World {
     ended: EndedSessions
     /** Writes of these keys fail, as on a full disk. */
     failing: Set<string>
+    /** The settings file is not there (every key is undefined), or it is broken (every read and write throws). */
+    unreadable?: 'missing' | 'broken'
     closed: string[]
     restored: string[]
     /** The workspace the window is told for each of them. */
@@ -25,8 +27,12 @@ interface World {
 function world(data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: '/w', sessions: ['a', 'b', 'c'].map((id) => ({ id, name: id })) }] }): World {
     const workspaces = (): Workspace[] => data.workspaces as Workspace[]
     const store = {
-        get: (key: string) => (data[key] === undefined ? undefined : JSON.parse(JSON.stringify(data[key]))),
+        get: (key: string) => {
+            if (w.unreadable === 'broken') throw new SyntaxError('Unexpected end of JSON input')
+            return w.unreadable || data[key] === undefined ? undefined : JSON.parse(JSON.stringify(data[key]))
+        },
         set: (key: string, value: unknown) => {
+            if (w.unreadable === 'broken') throw new SyntaxError('Unexpected end of JSON input')
             if (w.failing.has(key)) throw new Error('ENOSPC: no space left on device')
             data[key] = JSON.parse(JSON.stringify(value))
         }
@@ -186,3 +192,33 @@ test('T1506 the workspace it goes on in: the parent of a worktree, else one the 
     expect(none.ended.undo('w1')).toBe(false)
     expect([none.closed, none.ended.ids(), none.rows, none.data[ENDED_SESSIONS_KEY]]).toEqual([['w1'], [], [], []])
 })
+
+for (const unreadable of ['missing', 'broken'] as const) {
+    test(`T1506 the settings file is ${unreadable} when Undo is pressed: the band is told, nothing ends when the time is up, and the next press or quitting puts it back`, async () => {
+        const w = world()
+        w.ended.end('w', 'b')
+        w.unreadable = unreadable
+        expect(w.ended.undo('b')).toBe(false)
+        expect(w.rows).toMatchObject([{ sessionId: 'b', undoFailed: true }])
+        // it can be read again before the time is up
+        w.unreadable = undefined
+        await past()
+        expect([w.closed, w.ended.ids()]).toEqual([[], ['b']])
+        // and again not at the next press, nor when quitting
+        w.unreadable = unreadable
+        expect(w.ended.undo('b')).toBe(false)
+        w.ended.finishAll()
+        expect([w.closed, w.ended.ids()]).toEqual([[], ['b']])
+        w.unreadable = undefined
+        expect(w.ended.undo('b')).toBe(true)
+        expect([w.closed, w.ids(), w.restored, w.rows]).toEqual([[], ['a', 'b', 'c'], ['b'], []])
+
+        const quit = world()
+        quit.ended.end('w', 'b')
+        quit.unreadable = unreadable
+        quit.ended.undo('b')
+        quit.unreadable = undefined
+        quit.ended.finishAll()
+        expect([quit.closed, quit.ids()]).toEqual([[], ['a', 'b', 'c']])
+    })
+}

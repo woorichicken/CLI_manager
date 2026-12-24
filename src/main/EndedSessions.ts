@@ -114,25 +114,26 @@ export class EndedSessions {
     undo(sessionId: string): boolean {
         const entry = this.waiting.get(sessionId)
         if (!entry) return false
-        const workspaces = this.deps.store.get('workspaces') as Workspace[] | undefined
-        // no list at all: the settings file could not be read just now, which says nothing of the workspace
-        if (!workspaces) return false
-        // the workspace went while it waited: the wait ends the session, unless the person was told that it goes on
-        if (!entry.undoFailed && !workspaces.some((w) => w.id === entry.workspaceId)) return false
-        if (workspaces.length === 0) {
-            this.endWithoutPlace(sessionId)
-            return false
-        }
-        this.stopTimer(sessionId)
         let place: Pick<RestoredSession, 'workspaceId' | 'order'>
         try {
+            const workspaces = this.deps.store.get('workspaces') as Workspace[] | undefined
+            // the settings file is not there just now, which says nothing of the workspace
+            if (!workspaces) throw new Error('the list of workspaces could not be read')
+            // the workspace went while it waited: the wait ends the session, unless the person was told that it goes on
+            if (!entry.undoFailed && !workspaces.some((w) => w.id === entry.workspaceId)) return false
+            if (workspaces.length === 0) {
+                this.endWithoutPlace(sessionId)
+                return false
+            }
             place = this.putBack(entry)
         } catch (error) {
             console.error('[ended-sessions] could not put back', sessionId, error)
+            this.stopTimer(sessionId)
             entry.undoFailed = true
             this.deps.changed(this.rows())
             return false
         }
+        this.stopTimer(sessionId)
         this.takeBack(entry)
         this.deps.restored({ ...place, session: entry.session })
         this.deps.changed(this.rows())

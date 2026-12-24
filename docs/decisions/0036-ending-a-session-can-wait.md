@@ -29,8 +29,9 @@ the agent's turn would be lost, and a plain shell has no conversation to resume.
   answer, and a phone asks with its own sheet. End All, removing a workspace and Settings' End N sessions end at once too.
 - **Nothing outlives the wait.** Quitting or installing an update ends what waits. After a crash the next start ends it, the
   shell a terminal daemon kept included.
-- **An Undo that could not be written keeps the session.** Its end is called off and the band says so, with Undo to try again.
-  Quitting tries once more instead of ending it. When that fails too, the next start ends it: nothing on disk says otherwise.
+- **An Undo that failed keeps the session**: the settings could not be read or written. Its end is called off and the band says
+  so, with Undo to try again. Quitting tries once more instead of ending it. When that fails too, the next start ends it: nothing
+  on disk says otherwise.
   When its workspace went meanwhile, it goes into another one: the parent of a worktree, else Home or the first project folder.
 - **One conversation, one process.** Opening or waking a bot, or opening a starred conversation again, first ends the waiting
   session that holds it.
