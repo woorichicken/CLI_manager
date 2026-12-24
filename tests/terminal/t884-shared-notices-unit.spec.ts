@@ -548,6 +548,31 @@ test.describe('T884 a notice on every Mac', () => {
         expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
     })
 
+    for (const closed of [10, 1_100]) {
+        test(`typed there for an older app, and ${closed} sessions closed since: the open one is not told again`, async () => {
+            book.app = 'no-shared-work'
+            const id = post(june)
+            await net.round(2)
+            expect(net.counts().b1).toBe(1)
+            const close = (from: number, count: number): void => {
+                for (let i = from; i < from + count; i += 1) {
+                    june.store.noteSent(id, `gone-${i}`)
+                    june.store.forget(`gone-${i}`)
+                }
+            }
+            close(0, closed)
+            book.app = 'current'
+            net.now += 11 * 60_000
+            await net.round(3)
+            close(closed, 5)
+            june.service.updateNotice(id, { text: 'Use the personal account' })
+            await net.round(3)
+            expect(book.store.get(id)!.text).toBe('Use the personal account')
+            expect(net.counts()).toMatchObject({ b1: 1, b2: 1 })
+            expect(book.store.get(id)!.reached!.length).toBeLessThanOrEqual(1_000)
+        })
+    }
+
     test('an older app on the same file reads no copy, and sees which sessions were reached', async () => {
         const id = post(june)
         await net.round(9)

@@ -390,6 +390,11 @@ export function reachedSessions(notice: Notice): string[] {
     return [...new Set([...open, ...(notice.reached ?? []).toReversed()])].slice(0, REACHED_MAX)
 }
 
+/** What another Mac named (`reachedSessions`: the open ones first) and what was known here, oldest first as it is kept: too many, the oldest go. */
+function takeReached(named: readonly string[], known: readonly string[]): string[] {
+    return [...new Set([...named, ...known.toReversed()])].slice(0, REACHED_MAX).reverse()
+}
+
 function macViews(notice: Notice, macs: readonly NoticeMac[], active: boolean): NoticeMacView[] {
     const views: NoticeMacView[] = []
     for (const [id, mac] of Object.entries(notice.delivered ?? {})) {
@@ -602,7 +607,7 @@ export class NoticeStore {
         for (const id of toTell) sessions[id] = { ...sessions[id], release: sessions[id]?.release ?? {} }
         const notice: Notice = {
             ...content, client: origin.name, origin: { id: origin.id, name: origin.name }, sessions,
-            reached: [...new Set([...(kept?.reached ?? []), ...sent.reached])].slice(-REACHED_MAX),
+            reached: takeReached(sent.reached, kept?.reached ?? []),
             ...(kept?.stoppedHere ? { stoppedHere: kept.stoppedHere } : {}), ...(toTell.length ? { releaseTo: toTell } : {})
         }
         this.save([notice, ...all.filter((n) => n.id !== sent.id)])
