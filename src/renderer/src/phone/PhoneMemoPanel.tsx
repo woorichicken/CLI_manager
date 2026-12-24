@@ -140,18 +140,20 @@ export function judgeMemoPull(state: MemoPullState, reply: PhoneMemoResponse): M
  * overwritten and the phone asks which to keep. A page that hides a secret is read-only here: what the phone
  * holds is the mask, not the Mac's text.
  */
-export function PhoneMemoPanel({
-    sessionId,
-    name,
-    canWrite,
-    onClose
-}: {
+export function PhoneMemoPanel(props: PhoneMemoPanelProps) {
+    // a pad per session: the one the page moved away from still holds its text and version, and sends the rest itself
+    return <MemoPad key={props.sessionId} {...props} />
+}
+
+interface PhoneMemoPanelProps {
     sessionId: string
     /** the session's name, in the head: the list's ⋯ opens it over the drawer, where nothing else says whose it is */
     name: string
     canWrite: boolean
     onClose: () => void
-}) {
+}
+
+function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
     const [pages, setPages] = useState<string[] | null>(null)
     const [hidden, setHidden] = useState<boolean[]>([])
     const [failed, setFailed] = useState(false)
@@ -179,6 +181,17 @@ export function PhoneMemoPanel({
     const closeAfterSaveRef = useRef(false)
     const onCloseRef = useRef(onClose)
     onCloseRef.current = onClose
+    const onScreenRef = useRef(true)
+    useEffect(() => {
+        onScreenRef.current = true
+        return () => {
+            onScreenRef.current = false
+        }
+    }, [])
+    /** Off the screen, a late answer must not close the pad opened since. */
+    const closeAfterSave = (): void => {
+        if (closeAfterSaveRef.current && onScreenRef.current) onCloseRef.current()
+    }
 
     /** goes up when a save comes back and on Load Mac's / Keep mine: a read that left before is old */
     const generationRef = useRef(0)
@@ -188,9 +201,6 @@ export function PhoneMemoPanel({
     /** this phone's last save, while what the phone knows still comes from it (see memoWriteSurvives) */
     const lastWriteRef = useRef<MemoWrite | null>(null)
     const composingRef = useRef(false)
-    /** the pad's sessions change: answers for the one before are dropped */
-    const sessionRef = useRef(sessionId)
-    sessionRef.current = sessionId
 
     const showPad = useCallback((body: PhoneMemoResponse) => {
         const next = memoPagesShown(body.pages)
@@ -207,11 +217,10 @@ export function PhoneMemoPanel({
         if (pullingSinceRef.current !== null && Date.now() - pullingSinceRef.current < PULL_STALE_MS) return
         pullingSinceRef.current = Date.now()
         const seq = ++pullSeqRef.current
-        const asked = sessionId
         const generationAtStart = generationRef.current
         getJson<PhoneMemoResponse>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`)
             .then((body) => {
-                if (sessionRef.current !== asked || seq !== pullSeqRef.current) return
+                if (seq !== pullSeqRef.current) return
                 // a refusal that carries a status (a device unpaired meanwhile) is not a pad: treated as a failed read
                 if (!Array.isArray(body?.pages) || typeof body?.revision !== 'string') throw new Error('not a memo')
                 const box = textareaRef.current
@@ -264,30 +273,14 @@ export function PhoneMemoPanel({
             })
             .catch(() => {
                 // the first read failing says so; a later one keeps what is on screen and tries again
-                if (sessionRef.current === asked && seq === pullSeqRef.current && pagesRef.current === null) setFailed(true)
+                if (seq === pullSeqRef.current && pagesRef.current === null) setFailed(true)
             })
             .finally(() => {
                 if (seq === pullSeqRef.current) pullingSinceRef.current = null
             })
     }, [sessionId, showPad])
 
-    useEffect(() => {
-        generationRef.current++
-        pullSeqRef.current++
-        pullingSinceRef.current = null
-        pagesRef.current = null
-        revisionRef.current = ''
-        savedRef.current = null
-        lastWriteRef.current = null
-        setPages(null)
-        setFailed(false)
-        setIndex(0)
-        setEditing(false)
-        setSaveState('idle')
-        setConflict(null)
-        conflictRef.current = false
-        pull()
-    }, [sessionId, pull])
+    useEffect(() => pull(), [pull])
 
     // The Mac's pad, again and again while this one is open and the page in front; at once when it comes back.
     // Closed (unmounted) or in the background, nothing is asked.
@@ -312,7 +305,7 @@ export function PhoneMemoPanel({
         if (!canWrite || !snapshot || conflictRef.current) return
         const sent = JSON.stringify(snapshot)
         if (sent === savedRef.current && !inFlightRef.current) {
-            if (closeAfterSaveRef.current) onCloseRef.current()
+            closeAfterSave()
             return
         }
         // one at a time: the next one names the revision this one comes back with
@@ -357,7 +350,7 @@ export function PhoneMemoPanel({
                 return
             }
             setSaveState('saved')
-            if (closeAfterSaveRef.current) onCloseRef.current()
+            closeAfterSave()
             return
         }
         againRef.current = false
