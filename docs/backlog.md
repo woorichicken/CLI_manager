@@ -87,10 +87,11 @@ Any session may append to `## Open` without running a curation skill.
 - 6px 로도 안 맞는 격자의 가장자리에 닿을 수 없다 — 큰 호스트 격자를 좁은 분할 칸에서 열면 넘친 열·행이 잘리고 가로로 옮길 길이 없다(`hostSizedTerminal.ts` `MIN_FONT_SIZE`).
 - 호스트에 살아 있는 자기 터미널이 없을 때 그 데몬이 죽으면 앱이 다시 안 띄운다 — T838 을 쓰다 봄(Mini 의 세션을 Enter 로 살리지 않으면 `daemon.pid` 가 20초 넘게 그대로). `sessionsFromOtherMacs` 가 켜져 있어도 다른 맥은 `no-daemon` 을 본다. 원인 코드는 아직 안 봤다.
 - 재검수(같은 날, 근거 `~/briefs/fb-review-1222/report-r2.md`)에서 뒤로 미룬 것:
-  - 두 봇이 같은 자식을 가졌을 때, 한 봇이 새 세션으로 와 자식을 되찾으면 다른 봇 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 그 봇이 돌아오면 사람이 뺀 짝이 다시 생긴다.
   - AskUserQuestion 의 미리보기 글에 「Esc to interrupt」가 있으면 노랑이 파랑으로 바뀐다 — 미리보기는 마지막 보기 아래에 그려져 `TerminalMirror.ts` `asksInItsOwnWords` 가 도는 턴으로 읽는다.
   - job control 을 끈 셸(`set +m`)에서 백그라운드 작업이 돌면 셸이 바쁘다고 읽혀 대화를 이어 열지 않는다(`RemoteTranscripts.ts` `shellInFront` 가 그룹 인원을 센다). 16번 본 뒤 다시 시도하지 않는다.
   - 사람이 시작 명령에 직접 적은 `--resume`·`-c` 는 앞에 다른 프로그램이 있는지 보지 않고 그대로 들어간다(`remoteResume.ts` `launchStep`, 1.58.0 과 같음).
+  - 같은 봇의 두 세션이 같은 자식을 가졌을 때, 한 세션이 자식을 되찾으면 다른 세션 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 사람이 뺀 짝이 다시 생길 수 있다. 봇이 서로 다르면 나지 않는다(#539).
+  - 자식이 부재 중일 때 `handTo` 로 넘기며 닫으면 그 자식의 짝을 잃는다 — `inherit` 은 살아 있는 짝만 읽고, 이어지는 `forget` 이 기다리는 짝을 버린다(`SessionRelations.ts` `inherit`). 2026-12-24 T1131 작업 중 발견, 이전부터 있음.
   - 부재 세션 둘이 같은 때 만료되고 그 전에 사람이 부모를 바꿨으면, 고리가 아닌 짝 하나가 빠질 수 있다(`SessionRelations.ts` `expired`).
   - 다른 맥이 막 연 세션을 이 맥이 받아 여는 동안 그 맥이 끝내면, 목록에서 최대 15초 늦게 빠진다 — `ForeignSessions.ts` `tick` 이 `openSession` 을 기다리고, 그 안의 터미널 기다림이 `PTY_START_TIMEOUT_MS` 15초다. 1.58.0 도 같다. T421 이 같은 15초를 기다려 드물게 실패한다(12-22 9회 중 1회).
   - 이어 열기를 건너뛴 이유가 화면에 없다 — 빈 셸만 보인다(`index.ts` `remoteCommandToType`).
