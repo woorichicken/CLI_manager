@@ -262,7 +262,7 @@ test.describe('T177 AgySessionSync', () => {
         expect(lockedConversation([lock(ID.toUpperCase())], join(home, 'presence'))).toBe(ID)
     })
 
-    test('no word of a first prompt comes back as an option', () => {
+    test('no word of a first prompt comes back as an option, but for the two that hold agy back', () => {
         for (const made of [resumableCommand, agyStartCommand]) {
             expect(made('agy explain what --no-server does')).toBe('agy')
             expect(made('agy --effort high explain what --mode auto does')).toBe('agy --effort high')

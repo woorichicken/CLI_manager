@@ -178,6 +178,16 @@ test.describe('T194 OpenCode command lines', () => {
             expect(made('opencode --prompt=what --print-logs does')).toBe('opencode')
         }
         expect(opencodeStartCommand('opencode /w/proj --prompt fix it')).toBe('opencode /w/proj')
+    })
+
+    test('a stored command keeps its folder and names no conversation of its own', () => {
+        expect(opencodeStartCommand('opencode ~/proj --model a/b')).toBe('opencode ~/proj --model a/b')
+        expect(opencodeStartCommand('opencode --model a/b /w/proj')).toBe('opencode --model a/b /w/proj')
+        for (const own of ['-s ses_1', '--session ses_1', '--session=ses_1', '-c', '--continue']) {
+            expect(opencodeStartCommand(`opencode /w/proj ${own}`)).toBe('opencode /w/proj')
+        }
+        expect(opencodeStartCommand('opencode run fix it')).toBe('opencode')
+        expect(opencodeStartCommand(opencodeStartCommand('opencode ~/proj -c --prompt fix it'))).toBe('opencode ~/proj')
         expect(isInteractiveOpencode('opencode --prompt run the tests with --help')).toBe(true)
         expect(isInteractiveOpencode('opencode --agent plan --prompt=run the tests')).toBe(true)
         expect(isInteractiveOpencode('opencode --agent plan run hello')).toBe(false)

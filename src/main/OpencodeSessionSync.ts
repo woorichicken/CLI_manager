@@ -289,9 +289,9 @@ export function namedSession(args: string): string | null {
  * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
  * can be added. It ends where the prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told
  * from an option after it. A command line `ps` cannot hand back word for word (quotes, braces) is reduced to `opencode`;
- * a project folder argument is dropped (the restart runs in the session's folder).
+ * a project folder argument is dropped (the restart runs in the session's folder) unless `keepFolder`.
  */
-export function resumableCommand(args: string): string {
+export function resumableCommand(args: string, keepFolder = false): string {
     const rest = opencodeArguments(args)
     if (rest === null || /["'{}\\$`]/.test(args)) return 'opencode'
     const kept: string[] = ['opencode']
@@ -304,7 +304,7 @@ export function resumableCommand(args: string): string {
         }
         if (/^--session=/.test(word)) continue
         if (PROMPT_FLAG.test(word)) break
-        if (!word.startsWith('-')) continue
+        if (!word.startsWith('-') && !keepFolder) continue
         kept.push(word)
         if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
     }
@@ -312,13 +312,14 @@ export function resumableCommand(args: string): string {
 }
 
 /**
- * The stored start command, when it is `opencode` and plain words, up to its first prompt. A folder stays: another
- * Mac's session is opened by the command the person gave, and its conversation is found by that folder.
- * Anything else (it is typed into the shell on restart) falls back to plain `opencode`.
+ * The stored start command, when it is `opencode` and plain words, as `resumableCommand` leaves it. A folder stays:
+ * another Mac's session is opened by the command the person gave, and its conversation is found by that folder.
+ * Anything else, and a subcommand, (it is typed into the shell on restart) falls back to plain `opencode`.
  */
 export function opencodeStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim().replace(/ --prompt(?:[ =].*)?$/, '') : 'opencode'
+    const plain = stored !== undefined && /^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(stored.trim())
+    return plain && isInteractiveOpencode(stored.trim()) ? resumableCommand(stored.trim(), true) : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
