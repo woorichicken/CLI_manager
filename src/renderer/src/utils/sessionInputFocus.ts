@@ -15,7 +15,8 @@ const SESSION_INPUT = '.xterm-helper-textarea, .chat-view textarea[data-app-shor
  * Inputs on a page tab — a Board or Map session's side pane, the Loop tab's Chat and terminals, a plugin's page: not where
  * the keyboard goes back to. They leave with the page, and a record of them hid the session's own input (review #303).
  */
-const PAGE_AREA = '[data-board-page], [data-map-page], [data-loop-page], [data-plugins-page], [data-plugin-tab-page], [data-system-monitor-page], [data-session-peek]'
+export const PAGE_AREA = '[data-board-page], [data-map-page], [data-loop-page], [data-plugins-page], [data-plugin-tab-page], [data-system-monitor-page], [data-session-peek]'
+const THREAD_CARD = '[data-testid="chat-thread-panel"]'
 const RETRY_MS = 50
 const TRIES = 20
 
@@ -56,7 +57,7 @@ export function trackSessionInputFocus(): () => void {
     }
 }
 
-function onScreen(element: Element | null): element is HTMLElement {
+export function onScreen(element: Element | null): element is HTMLElement {
     if (!(element instanceof HTMLElement) || !element.isConnected) return false
     // hidden sessions are `visibility: hidden` (rendering invariant 2), which a size check does not see
     if (typeof element.checkVisibility === 'function') return element.checkVisibility({ visibilityProperty: true })
@@ -91,16 +92,16 @@ function sessionOf(input: HTMLElement): string | null {
     return input.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null
 }
 
-/** A session's input on screen, its Chat box first — never one on a page tab. */
-function inputOf(sessionId: string): HTMLElement | null {
+/** A session's input on screen, its Chat box first — never one on a page tab, nor in the card its thread has in another session's Chat. */
+export function inputOf(sessionId: string): HTMLElement | null {
     const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
-        .filter((input) => !input.closest(PAGE_AREA) && sessionOf(input) === sessionId)
+        .filter((input) => !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
     return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
 }
 
-/** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. */
-function dialogInFront(): boolean {
-    return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
+/** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. One kept in a page tab that is behind does not count. */
+export function dialogInFront(): boolean {
+    return Array.from(document.querySelectorAll('[data-file-preview], [aria-modal="true"]')).some(onScreen)
 }
 
 /** A page tab (Map, Board, Loop…) covers the sessions: their inputs are under it, out of sight. */

@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 import { THREAD_BRIEF, withThreadBrief } from '../../src/main/threadBrief'
+import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 
 /**
  * T309 — a reply thread is a work session (fb-1204 a71d6af7), in the app.
@@ -68,7 +69,7 @@ function freshPrompts(file: string): string[] {
         .filter(Boolean)
         .map((line) => JSON.parse(line))
         .filter((entry) => entry.type === 'user' && typeof entry.message?.content === 'string')
-        .map((entry) => entry.message.content as string)
+        .map((entry) => unwrapPastes(entry.message.content))
 }
 
 /** Reply in thread again from `reply`: the n-th fork, a work session. */

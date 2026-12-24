@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { ReplyTo } from '../../../../shared/replyTo'
 import type { ChatDocumentRequest, ChatDocumentResult, ChatOpenMode, ChatTransport } from '../../../../shared/conversation'
 
 /** One picture of a gallery the lightbox steps through. */
@@ -34,6 +35,8 @@ export interface ChatActions {
         onResized(): void
     } | null
     openGallery(images: GalleryImage[], index: number): void
+    /** for the quote in a reply: whose answers these are, and the way to one */
+    answers: { agentName: string; show(reply: ReplyTo): void }
 }
 
 export const ChatActionsContext = createContext<ChatActions | null>(null)

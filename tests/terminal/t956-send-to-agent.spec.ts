@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, LaunchResult, launchAppWithWorkspaces, REPO_ROOT, resizeMainWindow, termText, writeToTerminal } from './helpers'
+import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 
 /**
  * T956 — «우클릭했을때 에이전트에게 전달 … 세션 선택 & 세션 정보랑 + 단축어 골라서 보낼수 있도록» (6b9dff6e), in the app.
@@ -47,7 +48,7 @@ const agent = (id: string, name: string, n: number) => ({
 const promptsIn = (n: number): string[] => fs.readFileSync(transcriptOf(n), 'utf8').split('\n').filter(Boolean)
     .map((line) => JSON.parse(line) as { type: string; message?: { content?: unknown } })
     .filter((record) => record.type === 'user' && typeof record.message?.content === 'string')
-    .map((record) => record.message!.content as string)
+    .map((record) => unwrapPastes(record.message!.content as string))
 
 async function openFor(page: Page, id: string) {
     await page.locator(`[data-session-item="${id}"]`).first().click({ button: 'right' })

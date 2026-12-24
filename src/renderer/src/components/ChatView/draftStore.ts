@@ -1,5 +1,7 @@
+import { joinMessages } from '../../../../shared/replyTo'
+
 /**
- * A draft per session, kept while the app runs and across restarts
+ * A draft per session (a reply's quote in front of its words, `withReply`), kept while the app runs and across restarts
  * (localStorage `chat-drafts`) — switching sessions or views never loses one.
  * Outside the Composer so the view switch can move text in and out of it
  * (4b9cb0c2) while the Composer is not on screen; a mounted Composer hears it.
@@ -60,8 +62,7 @@ export function onDraftReplaced(sessionId: string, listener: Listener): () => vo
 
 /** Words that did not leave go back, before what was written meanwhile — into the box on screen too, if there is one. */
 export function returnToDraft(sessionId: string, text: string): void {
-    const current = readDraft(sessionId)
-    replaceDraft(sessionId, current.trim() ? `${text}\n${current}` : text)
+    replaceDraft(sessionId, joinMessages(text, readDraft(sessionId)))
 }
 
 /**
@@ -70,6 +71,5 @@ export function returnToDraft(sessionId: string, text: string): void {
  * screen (round2 N01).
  */
 export function appendDraft(sessionId: string, text: string): void {
-    const current = drafts[sessionId] ?? ''
-    saveDraft(sessionId, current.trim() ? `${current}\n${text}` : text)
+    saveDraft(sessionId, joinMessages(readDraft(sessionId), text))
 }

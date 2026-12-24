@@ -246,6 +246,8 @@ export class HostSessions {
                 for (const id of plan.drop) this.letGo(id)
                 for (const info of plan.adopt) {
                     if (!isListed()) break
+                    // closed while the one before it opened
+                    if (this.settings().dismissed[host.target]?.includes(info.id)) continue
                     const isShown = await this.deps.open(info, host).then(() => true, (error) => {
                         console.warn('[host-sessions] could not show', info.id, error)
                         return false
