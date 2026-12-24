@@ -177,6 +177,7 @@ test.describe('T194 OpenCode command lines', () => {
             expect(made('opencode --agent plan --prompt explain what --print-logs does')).toBe('opencode --agent plan')
             expect(made('opencode --prompt=what --print-logs does')).toBe('opencode')
         }
+        expect(opencodeStartCommand('opencode /w/proj --prompt fix it')).toBe('opencode /w/proj')
         expect(isInteractiveOpencode('opencode --prompt run the tests with --help')).toBe(true)
         expect(isInteractiveOpencode('opencode --agent plan --prompt=run the tests')).toBe(true)
         expect(isInteractiveOpencode('opencode --agent plan run hello')).toBe(false)

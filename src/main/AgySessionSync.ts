@@ -59,7 +59,7 @@ const NOT_INTERACTIVE = new Set(['acp', 'agent', 'agents', 'changelog', 'help', 
 /** agy 1.5.16 options that take a value (`agy --help`), so the value is kept with its option. */
 const VALUE_FLAGS = new Set(['--add-dir', '--agent', '--effort', '--input-format', '--json-schema', '--log-file', '--mode', '--model', '--output-format', '--print-timeout', '--project', '--settings'])
 /** What follows is the first prompt. */
-const PROMPT_FLAG = /^(?:-i|--prompt-interactive)(?:=|$)/
+const PROMPT_FLAG = /^(?:--$|(?:-i|--prompt-interactive)(?:=|$))/
 
 export class AgySessionSync {
     private timer: NodeJS.Timeout | null = null
@@ -180,8 +180,8 @@ function agyArguments(args: string): string[] | null {
 
 /**
  * The command that started agy, without the conversation it named, so `--conversation <id>` can be
- * added: `--conversation X` · `--conversation=X` · `-r X` · `--resume X` · `-c` · `--continue` go. It ends where
- * the first prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told from an option after it.
+ * added: `--conversation X` · `--conversation=X` · `-r X` · `--resume X` · `-c` · `--continue` go. From the first
+ * prompt on, `ps` prints no quotes and a word cannot be told from an option: only what holds agy back is kept there.
  * A command line `ps` cannot hand back word for word (quotes, braces) is reduced to plain `agy`.
  */
 export function resumableCommand(args: string): string {
@@ -196,11 +196,19 @@ export function resumableCommand(args: string): string {
             continue
         }
         if (/^--(?:conversation|resume)=/.test(word)) continue
-        if (!word.startsWith('-') || PROMPT_FLAG.test(word)) break
+        if (!word.startsWith('-') || PROMPT_FLAG.test(word)) {
+            kept.push(...restraints(rest.slice(i)))
+            break
+        }
         kept.push(word)
         if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
     }
     return kept.join(' ')
+}
+
+function restraints(rest: readonly string[]): string[] {
+    const plan = rest.some((word, i) => word === '--mode=plan' || (word === '--mode' && rest[i + 1] === 'plan'))
+    return [...(rest.includes('--sandbox') ? ['--sandbox'] : []), ...(plan ? ['--mode', 'plan'] : [])]
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {

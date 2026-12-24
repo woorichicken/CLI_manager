@@ -312,12 +312,13 @@ export function resumableCommand(args: string): string {
 }
 
 /**
- * The stored start command, when it is one `resumableCommand` could have made: `opencode` and plain flags.
+ * The stored start command, when it is `opencode` and plain words, up to its first prompt. A folder stays: another
+ * Mac's session is opened by the command the person gave, and its conversation is found by that folder.
  * Anything else (it is typed into the shell on restart) falls back to plain `opencode`.
  */
 export function opencodeStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? resumableCommand(stored) : 'opencode'
+    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim().replace(/ --prompt(?:[ =].*)?$/, '') : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {

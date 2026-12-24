@@ -264,10 +264,19 @@ test.describe('T177 AgySessionSync', () => {
 
     test('no word of a first prompt comes back as an option', () => {
         for (const made of [resumableCommand, agyStartCommand]) {
-            expect(made('agy explain what --sandbox does')).toBe('agy')
-            expect(made('agy --mode plan explain what --sandbox does')).toBe('agy --mode plan')
-            expect(made('agy --mode plan -i --sandbox is what')).toBe('agy --mode plan')
-            expect(made('agy --prompt-interactive=what --sandbox does')).toBe('agy')
+            expect(made('agy explain what --no-server does')).toBe('agy')
+            expect(made('agy --effort high explain what --mode auto does')).toBe('agy --effort high')
+            expect(made('agy --effort high -i --no-server is what')).toBe('agy --effort high')
+            expect(made('agy --prompt-interactive=what --no-server does')).toBe('agy')
+            expect(made('agy --effort high -- --no-server is what')).toBe('agy --effort high')
+        }
+    })
+
+    test('an option that holds agy back is kept after a value with a space in it', () => {
+        for (const made of [resumableCommand, agyStartCommand]) {
+            expect(made('agy --add-dir /w/My Work --sandbox')).toBe('agy --add-dir /w/My --sandbox')
+            expect(made('agy --project My Project --mode plan --model m')).toBe('agy --project My --mode plan')
+            expect(made('agy --project My Project --mode=plan')).toBe('agy --project My --mode plan')
         }
     })
 
