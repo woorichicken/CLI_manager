@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { ChatTransport } from '../../../../shared/conversation'
+import { joinMessages, splitReply } from '../../../../shared/replyTo'
 import { readDraft, replaceDraft } from './draftStore'
 
 /**
@@ -44,6 +45,7 @@ export function useHandoffNotice(): HandoffNotice | null {
 export const HANDOFF_TEXT = {
     busy: 'The terminal input line already has text — your Chat message stays in Chat.',
     question: 'A question is on screen in the terminal — your Chat message stays in Chat.',
+    reply: 'Your reply stays in Chat, with the answer it quotes.',
     codex: 'Codex: your unsent Chat message stays in Chat — it is not moved to the terminal.',
     severalLines: 'There is text you were writing in the terminal (more than one line) — it stays there.',
     kept: 'There is text you were writing in the terminal — it stays there.'
@@ -53,6 +55,11 @@ export const HANDOFF_TEXT = {
 export async function draftToTerminal(transport: ChatTransport, sessionId: string): Promise<void> {
     const text = readDraft(sessionId)
     if (!text.trim() || !transport.placeDraftInTerminal) return
+    const { reply, words } = splitReply(text)
+    if (reply) {
+        if (words.trim()) showHandoffNotice(sessionId, HANDOFF_TEXT.reply)
+        return
+    }
     const result = await transport.placeDraftInTerminal(sessionId, text).catch(() => null)
     if (!result) return
     if (result.status === 'placed') {
@@ -69,8 +76,7 @@ export async function draftFromTerminal(transport: ChatTransport, sessionId: str
     const result = await transport.takeTerminalDraft(sessionId).catch(() => null)
     if (!result) return
     if (result.status === 'moved') {
-        const before = readDraft(sessionId)
-        replaceDraft(sessionId, before.trim() ? `${before}\n${result.text}` : result.text)
+        replaceDraft(sessionId, joinMessages(readDraft(sessionId), result.text))
     } else if (result.status === 'left') showHandoffNotice(sessionId, result.reason === 'several_lines' ? HANDOFF_TEXT.severalLines : HANDOFF_TEXT.kept)
 }
 
@@ -90,8 +96,7 @@ export async function draftBackAfterStop(transport: ChatTransport, sessionId: st
         return 'other'
     }
     // typed in the chat meanwhile: theirs goes first, the old prompt under it
-    const before = readDraft(sessionId)
-    replaceDraft(sessionId, before.trim() ? `${before}\n${result.text}` : result.text)
+    replaceDraft(sessionId, joinMessages(readDraft(sessionId), result.text))
     return 'moved'
 }
 

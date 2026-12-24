@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 폰 Chat — `@`·`/` 목록의 맨 아랫줄이 뒤의 대화 글과 겹쳐 보인다
+- Date: 2026-12-24
+- Where: `src/renderer/src/phone/phone.css` 의 `.chat-complete` mask.
+- What: 목록 끝을 흐리게 하는 mask 가 배경까지 투명하게 만들어, 마지막 줄 뒤로 대화가 비친다(344 폭 캡처에서 봄).
+- Surfaced by: 답장하기(b7e9d057) 목업을 찍다가.
+- Fix direction: 줄만 흐리게 하고 목록 배경은 불투명하게 둔다.
+
 ### 🐛 포트 목록 — 조회가 끝나기 전에 새로고침을 누르면 처음부터 다시 해서, 자주 누르면 끝내 안 뜬다
 - Date: 2026-12-24
 - Where: `src/main/PortManager.ts` `checkPorts`(새 조회가 앞 조회를 버림) · `parseLsof`(처음 보는 프로그램마다 `lsof -a -p <pid> -d cwd` 를 하나씩 차례로).

@@ -1,12 +1,13 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Bot, Check, Copy, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
+import { AlertTriangle, Bot, Check, Copy, CornerUpLeft, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
+import { splitReply } from '../../../../shared/replyTo'
 import { STAR_NOTE_MAX } from '../../../../shared/stars'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
 import { WorkBlock } from './WorkBlock'
 import { isLiveWorkTurn, turnSegments, workBlockStartsOpen } from './workBlocks'
-import { answerForAgent, answerMeta, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
+import { answerForAgent, answerMeta, clockTime, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
 import { InlineDocuments } from './InlineDocuments'
 import { ThreadChip } from './ThreadChip'
 
@@ -42,7 +43,8 @@ export const ChatTurn = memo(function ChatTurn({
     fromOtherSession = false,
     starred = false,
     onStar,
-    onStarNote
+    onStarNote,
+    onReply
 }: {
     turn: ConversationTurn
     last: boolean
@@ -72,11 +74,13 @@ export const ChatTurn = memo(function ChatTurn({
     onStar?: (index: number) => void
     /** Its star was just made: a line to write a note on it, or `null` to leave it without. Absent: no such line. */
     onStarNote?: (text: string | null) => void
+    /** Absent: nothing can be written here. */
+    onReply?: (index: number) => void
 }) {
     if (turn.role === 'user') {
         // the person's own words, to copy back (16f1402e) — not the «Stopped» marker
         const said = turn.parts
-            .flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [part.text] : []))
+            .flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [splitReply(part.text).words] : []))
             .join('\n\n')
         return (
             <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
@@ -158,6 +162,14 @@ export const ChatTurn = memo(function ChatTurn({
                         </span>
                     </>
                 )}
+                {answer && settled && onReply && <span className="chat-foot-break" aria-hidden="true" />}
+                {answer && settled && onReply && (
+                    <span className="chat-copy-answer chat-reply">
+                        <button type="button" data-testid="chat-reply" title="Reply — quotes this answer in your next message" onMouseDown={(event) => event.preventDefault()} onClick={() => onReply(index)}>
+                            <CornerUpLeft size={12} aria-hidden="true" /> Reply
+                        </button>
+                    </span>
+                )}
                 {answer && settled && onStar && (
                     <span className="chat-copy-answer" data-starred={starred || undefined}>
                         <StarButton starred={starred} onPress={() => onStar(index)} />
@@ -229,14 +241,6 @@ function BotPreambleMark({ preamble }: { preamble: string }) {
             <Bot size={11} aria-hidden="true" /> Sent with the bot preamble
         </div>
     )
-}
-
-/** «2:14 PM» today, «11/9 2:14 PM» another day — the turn-end line's «done» time. */
-function clockTime(ts: string): string {
-    const date = new Date(ts)
-    if (Number.isNaN(date.getTime())) return ''
-    const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}`
 }
 
 /** Keeps this message in the sidebar's ★ list. A double-click is one press. */

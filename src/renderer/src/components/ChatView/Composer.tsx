@@ -4,7 +4,9 @@ import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, Cha
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
-import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, sendsQueuedNow, skillTriggerFor } from './chatLib'
+import { joinMessages, splitReply, withReply, type ReplyTo } from '../../../../shared/replyTo'
+import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyPlace, sendsQueuedNow, skillTriggerFor } from './chatLib'
+import { ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
 import { appendDraft, onDraftReplaced, readDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
@@ -111,6 +113,8 @@ export interface ComposerHandle {
      * text goes to that session's saved draft instead (round2 N01).
      */
     editText(text: string, forSession?: string): void
+    /** the next message replies to this answer; the words already in the box stay */
+    replyTo(reply: ReplyTo): void
     /** the mic: starts listening into the box, or stops (⌘⇧D) — nothing where dictation is unavailable */
     toggleDictation(): void
 }
@@ -174,7 +178,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
-    const [text, setText] = useState(() => readDraft(sessionId))
+    const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
+    const [reply, setReply] = useState(() => splitReply(readDraft(sessionId)).reply)
+    const replyRef = useRef(reply)
+    const showReply = useCallback((next: ReplyTo | null): void => {
+        replyRef.current = next
+        setReply(next)
+    }, [])
     const [caret, setCaret] = useState(0)
     /** messages on their way into the terminal */
     const [sending, setSending] = useState(0)
@@ -222,7 +232,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     textRef.current = text
 
     useEffect(() => {
-        setText(readDraft(sessionId))
+        const draft = splitReply(readDraft(sessionId))
+        setText(draft.words)
+        showReply(draft.reply)
         setNotice(null)
         setBusyDraft(null)
         setCommands(null)
@@ -247,8 +259,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // The caret goes to the end and no `/`·`@` menu opens from text this box did not type: a hidden box with an old
     // caret would read the other box's keys as a command and ask main for its list at every key (#262 review 2, N1).
     const [hearDraft] = useState(() => (next: string) => {
-        setText(next)
-        setCaret(next.length)
+        const { reply: quoted, words } = splitReply(next)
+        showReply(quoted)
+        setText(words)
+        setCaret(words.length)
         setMenuDismissed(true)
         setMenuPick(null)
     })
@@ -281,7 +295,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const setDraft = useCallback(
         (next: string, nextCaret?: number) => {
             setText(next)
-            saveDraft(sessionId, next, hearDraft)
+            saveDraft(sessionId, replyRef.current ? withReply(replyRef.current, next) : next, hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
                 setMenuPick(null)
@@ -292,6 +306,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         },
         [sessionId]
     )
+    /** The box as a message saved or taken back holds it: its quote and its words, the caret after them. */
+    const setMessage = useCallback((message: string): void => {
+        const { reply: quoted, words } = splitReply(message)
+        showReply(quoted)
+        setDraft(words, words.length)
+    }, [setDraft, showReply])
+    const boxMessage = (): string => (replyRef.current ? withReply(replyRef.current, textRef.current) : textRef.current)
 
     // ---- dictation (the mic, macOS) ------------------------------------------------------------
     const readBox = useCallback(() => {
@@ -376,8 +397,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     appendDraft(forSession, incoming)
                     return
                 }
-                const next = text.trim() ? `${text}\n${incoming}` : incoming
-                setDraft(next, next.length)
+                setMessage(joinMessages(boxMessage(), incoming))
+            },
+            replyTo: (next: ReplyTo) => {
+                showReply(next)
+                setNotice(null)
+                setDraft(textRef.current, textRef.current.length)
+                box.current?.focus()
             },
             toggleDictation: () => {
                 if (!dictation.available) return
@@ -385,7 +411,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 dictation.toggle()
             }
         }),
-        [addFiles, setDraft, text, sessionId, dictation]
+        [addFiles, setDraft, setMessage, showReply, sessionId, dictation]
     )
 
     // ---- completion menu -------------------------------------------------------------------
@@ -562,16 +588,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // ---- sending ---------------------------------------------------------------------------
     const ready = attachments.filter((item) => item.state === 'ready' && item.path)
     const attaching = attachments.some((item) => item.state === 'attaching')
-    const message = [ready.map((item) => fileMention(item.path!)).join(' '), text].filter((part) => part.trim()).join(ready.length > 0 && text ? ' ' : '')
-    const over = message.length - MAX_CHAT_TEXT_LENGTH
-    const empty = !message.trim()
+    const typed = [ready.map((item) => fileMention(item.path!)).join(' '), text].filter((part) => part.trim()).join(ready.length > 0 && text ? ' ' : '')
+    const quotesReply = (words: string): string | null => {
+        if (!reply) return words
+        const place = replyPlace(words, commands ?? [])
+        return place && withReply(reply, words, place)
+    }
+    const over = (reply ? withReply(reply, typed) : typed).length - MAX_CHAT_TEXT_LENGTH
+    const empty = !typed.trim()
     /** nothing typed and no file at all — a file still attaching or one that failed is not an empty box (send-now) */
-    const boxEmpty = isComposerEmpty(text, attachments)
+    const boxEmpty = isComposerEmpty(text, attachments) && !reply
     useEffect(() => onEmptyChange?.(boxEmpty), [boxEmpty, onEmptyChange])
     const showStop = working && text.trim() === '' && attachments.length === 0
     // only in an empty box, and not while the agent works, a card asks, or the mic or a menu has the box
     const shownSuggestion =
-        suggestion && text === '' && attachments.length === 0 && !working && promptOptions === null && !pendingPick && !dictation.active && !menuOpen ? suggestion : null
+        suggestion && boxEmpty && attachments.length === 0 && !working && promptOptions === null && !pendingPick && !dictation.active && !menuOpen ? suggestion : null
     /** Fills the box with the suggestion — it is not sent: Enter (or Send) still is the person's. */
     const takeSuggestion = (): void => {
         if (!shownSuggestion) return
@@ -587,15 +618,28 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
      * next went nowhere).
      */
     const send = async (override?: string, options?: ChatSendOptions): Promise<void> => {
-        const outgoing = override ?? message
-        if (!outgoing.trim() || (override === undefined && (attaching || over > 0))) return
+        const words = override ?? typed
+        if (!words.trim() || (override === undefined && (attaching || over > 0))) return
+        if (reply && commands === null && mayNameCommand(words)) {
+            setNotice({ tone: 'error', text: `Reading ${agentName}'s commands… send it again.` })
+            return
+        }
+        const outgoing = quotesReply(words)
+        if (outgoing === null) {
+            setNotice({ tone: 'error', text: `${words.trim().split(/\s/)[0]} runs without a quote — take the quote off (✕) to send it.` })
+            return
+        }
         const taken = override === undefined ? { text, attachments } : null
+        const takenReply = reply
+        showReply(null)
         if (taken) lastBoxSendAt.current = Date.now()
         // dictated words in the box: the log keeps the box as sent next to what was heard
         const dictated = taken ? dictation.takeForSend() : []
         if (taken) {
             setDraft('')
             setAttachments([])
+        } else if (takenReply) {
+            setDraft(textRef.current)
         }
         setSending((count) => count + 1)
         setNotice(null)
@@ -610,16 +654,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (result.status === 'rejected') {
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)
             else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })
-            if (taken && textRef.current === '' && attachmentsRef.current.length === 0) {
+            if (taken && boxMessage() === '' && attachmentsRef.current.length === 0) {
                 dictation.restore(dictated)
+                showReply(takenReply)
                 setDraft(taken.text, taken.text.length)
                 setAttachments(taken.attachments)
             } else if (taken) {
                 // the box holds what was typed since: both stay, the refused words first (the log counts them discarded)
-                const since = textRef.current
-                const joined = taken.text && since ? `${taken.text}\n\n${since}` : taken.text || since
-                setDraft(joined, joined.length)
+                setMessage(joinMessages(takenReply ? withReply(takenReply, taken.text) : taken.text, boxMessage(), '\n\n'))
                 setAttachments([...taken.attachments, ...attachmentsRef.current])
+            } else if (takenReply && !replyRef.current) {
+                showReply(takenReply)
+                setDraft(textRef.current)
             }
             return
         }
@@ -635,6 +681,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const sendToMac = async (target: NonNullable<typeof macTarget>): Promise<void> => {
         if (attachments.length > 0) {
             setNotice({ tone: 'error', text: `Attached files stay on this Mac — take them off to send to ${target.mac.name}.` })
+            return
+        }
+        if (reply) {
+            setNotice({ tone: 'error', text: `${target.mac.name} has not seen this answer — take the quote off (✕) to send there.` })
             return
         }
         if (!target.task) {
@@ -850,8 +900,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ? 'Attaching…'
             : over > 0
               ? `${over.toLocaleString()} characters over the limit`
-              : message.length > MAX_CHAT_TEXT_LENGTH * NEAR_LIMIT
-                ? `${(MAX_CHAT_TEXT_LENGTH - message.length).toLocaleString()} characters left`
+              : over > -MAX_CHAT_TEXT_LENGTH * (1 - NEAR_LIMIT)
+                ? `${(-over).toLocaleString()} characters left`
                 : null
     const placeholder = dictation.active
         ? 'Listening… Enter keeps the words · Esc discards them'
@@ -1028,6 +1078,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </div>
             )}
             <div className="chat-composer-card">
+                {reply && (
+                    <ReplyCard
+                        reply={reply}
+                        agentName={agentName}
+                        onRemove={() => {
+                            showReply(null)
+                            setDraft(textRef.current)
+                            if (!touch) box.current?.focus()
+                        }}
+                    />
+                )}
                 {attachments.length > 0 && (
                     <div className="chat-attachments" aria-label="Attached files" data-testid="chat-attachments">
                         {attachments.map((item) => (

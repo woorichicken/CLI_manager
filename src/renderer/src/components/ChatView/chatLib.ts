@@ -5,6 +5,7 @@
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
 import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
+import type { ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
 
 // ---------------------------------------------------------------- file paths (src/lib/filePaths.ts)
@@ -320,19 +321,41 @@ export function answerMeta(input: AnswerMetaInput): string {
     return [`From ${name} in CLI Manager · climanager://session/${input.sessionId.slice(0, 8)}`, ...(about ? [about] : [])].join('\n')
 }
 
-/** How much of a pick «Comment in chat» quotes: a long one is cut so the message box is not swamped. */
-export const MAX_COMMENT_QUOTE = 1500
+/** «2:14 PM» today, «11/9 2:14 PM» another day. */
+export function clockTime(ts: string): string {
+    const date = new Date(ts)
+    if (Number.isNaN(date.getTime())) return ''
+    const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}`
+}
 
 /**
- * «Comment in chat» (fb-1205b 20c1c93b, experimental): what goes in the message box for words picked in an answer —
- * the answer's metadata, the words quoted line by line (`> `), and a blank line where the comment is written. The
- * blank line keeps the comment out of the quote (a line right under `> …` would continue it).
+ * Where a reply's quote goes around `words`, or null when it cannot go with them: a `!` line is run by the shell and a
+ * built-in command takes the quote as its argument. A skill has to open the message; anything else comes after the quote.
  */
-export function commentInChat(meta: AnswerMetaInput, picked: string): string {
-    const words = picked.trim()
-    const cut = words.length > MAX_COMMENT_QUOTE ? `${words.slice(0, MAX_COMMENT_QUOTE - 1).trimEnd()}…` : words
-    const quote = cut.split('\n').map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
-    return `${answerMeta(meta)}\n\n${quote}\n\n`
+export function replyPlace(words: string, commands: readonly ChatCommand[]): 'before' | 'after' | null {
+    if (/^\s*!/.test(words)) return null
+    const name = /^\s*\/(\S+)/.exec(words)?.[1]
+    const command = name === undefined ? undefined : commands.find((item) => (item.trigger ?? '/') === '/' && item.name === name)
+    if (!command) return 'before'
+    return command.source === 'builtin' ? null : 'after'
+}
+
+const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '')
+const sameSecond = (a: string | null | undefined, b: string): boolean => !!a && Math.floor(Date.parse(a) / 1000) === Math.floor(Date.parse(b) / 1000)
+
+/** The answer a reply quotes among `turns`, or -1, never a near one: by its time, else by its words when one answer alone has them. */
+export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo): number {
+    const answers = turns.flatMap((turn, index) => (turn.role === 'assistant' ? [index] : []))
+    const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
+    const hasWords = (index: number): boolean => {
+        const written = lettersOf(turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n'))
+        return lines.length > 0 && lines.every((line) => written.includes(line))
+    }
+    const timed = reply.at === null ? [] : answers.filter((index) => sameSecond(turns[index].end_ts, reply.at!) || sameSecond(turns[index].ts, reply.at!))
+    if (timed.length === 1) return timed[0]
+    const worded = (timed.length > 0 ? timed : answers).filter(hasWords)
+    return worded.length === 1 ? worded[0] : -1
 }
 
 /** `12s`, `3m 05s`, `1h 02m` — how long a turn has been working. */

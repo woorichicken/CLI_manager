@@ -9,8 +9,6 @@ import type { SessionRelation, Workspace } from '../../src/shared/types'
  *
  *  952d50ec: an answer's metadata alone (`answerMeta`) — the session's name and link, its place, its time; no body.
  *   «Copy for agent» stays the metadata, a blank line, the answer, byte for byte.
- *  20c1c93b: «Comment in chat» (`commentInChat`) — the metadata, a blank line, the picked words quoted (`> `) line by
- *   line, a blank line for the comment; a long pick is cut (…).
  *  lead's decision: the `@` menu leaves out a hidden Autocron session (`hidden`) as the sidebar does
  *   (unlistedSessionIds) — the Mac's group and the phone's (the same function).
  */
@@ -31,21 +29,6 @@ test.describe('T349 an answer\'s metadata (952d50ec)', () => {
         expect(meta).not.toContain('Here is the plan')
         // not all read, no time: one line
         expect(answerMeta({ sessionId: 'abcdef0123456789', at: null } as never)).toBe('From a session in CLI Manager · climanager://session/abcdef01')
-    })
-
-    test('commentInChat: metadata, the picked words quoted line by line, then a blank line for the comment', () => {
-        expect(typeof api.commentInChat).toBe('function')
-        const answerMeta = api.answerMeta as unknown as (value: typeof input) => string
-        const commentInChat = api.commentInChat as unknown as (meta: typeof input, picked: string) => string
-        const meta = answerMeta(input)
-        expect(commentInChat(input, '  first line\n\nthird line  ')).toBe(`${meta}\n\n> first line\n>\n> third line\n\n`)
-        // a long pick is cut so the box is not swamped
-        const long = 'x'.repeat(5000)
-        const block = commentInChat(input, long)
-        const quoted = block.split('\n').find((line) => line.startsWith('> x')) ?? ''
-        expect(quoted.length).toBeLessThan(long.length)
-        expect(quoted.endsWith('…')).toBe(true)
-        expect(block.endsWith('\n\n')).toBe(true)
     })
 })
 
