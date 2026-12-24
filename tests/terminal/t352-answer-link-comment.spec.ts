@@ -10,13 +10,11 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  952d50ec (person, decision 12-04 «메타데이터만 복사»): beside «Copy for agent» (the metadata and the answer) the
  *   answer's foot has «Copy link» — the metadata alone: the session's name and link, «Answer n of m», its time.
  *   It is the first lines of «Copy for agent», word for word.
- *  20c1c93b (person, experimental «드래그 & 코멘트 → 메타 데이터 + 코멘트 채팅으로»): words dragged in an answer, a
- *   right-click → «Comment in chat»: the message box gets that answer's metadata and the words quoted (`> `), then a
- *   blank line with the caret on it — nothing sent. A draft in the box stays, the block goes after it. Words picked in
- *   the person's own bubble get no such item.
+ *  20c1c93b: words picked in an answer, a right-click → «Reply» (b7e9d057; «Comment in chat» before it): they become the
+ *   quote over the message box, a draft in the box stays, nothing is sent. Only for a pick within one answer's words.
  *
  * T352_SHOTS=<dir> (+ T352_LABEL) saves `<report id8>-<label>.png`. Fails on the code before this change: no
- * «Copy link» button, no «Comment in chat» item.
+ * «Copy link» button, no «Reply» item.
  */
 
 const AGENT = '35200000-0000-4000-8000-00000000a352'
@@ -105,7 +103,7 @@ async function pickFromTo(page: Page, from: Edge, to: Edge): Promise<void> {
     await page.mouse.click(point.x, point.y, { button: 'right' })
 }
 
-test('T352: Copy link copies the answer\'s metadata; Comment in chat quotes picked words under it in the box', async () => {
+test('T352: Copy link copies the answer\'s metadata; Reply quotes picked words over the box', async () => {
     test.setTimeout(180_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t352-'))
     const project = path.join(home, 'project')
@@ -128,24 +126,23 @@ test('T352: Copy link copies the answer\'s metadata; Comment in chat quotes pick
     // the message box takes the keyboard a moment after the view opens — that focus would move a selection
     await page.waitForTimeout(1000)
 
-    // 20c1c93b: words picked in the second answer → Comment in chat → the box, not sent
+    // 20c1c93b: words picked in the second answer → Reply → the quote over the box, not sent
     const box = chat.getByTestId('chat-composer')
     await pickAndRightClick(page, `[data-session-id="${AGENT}"] [data-role="assistant"][data-turn-index="3"]`, 'one for the empty case')
     const menu = page.getByTestId('chat-context-menu')
     await expect(menu).toBeVisible()
     await shot(page, '20c1c93b-menu')
     // one line picked: the path items too, as before
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy', 'Comment in chat', 'Open in Editor', 'Reveal in Finder'])
-    await menu.getByTestId('chat-menu-comment').click()
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy', 'Reply', 'Open in Editor', 'Reveal in Finder'])
+    await menu.getByTestId('chat-menu-reply').click()
     await expect(menu).toHaveCount(0)
-    const value = await box.inputValue()
-    const head = /^From "T352 agent" in CLI Manager · climanager:\/\/session\/35200000\nAnswer 2 of 2 · answered [^\n]+\n\n> one for the empty case\n\n$/
-    expect(value, value).toMatch(head)
+    const card = chat.getByTestId('chat-reply-card')
+    await expect(card).toContainText('one for the empty case')
+    await expect(card).toContainText(/Reply to Claude · /)
     await expect(box).toBeFocused()
-    expect(await box.evaluate((element) => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).value.length])).toEqual([value.length, value.length])
     await page.keyboard.type('Make it two lines.')
     await shot(page, '20c1c93b')
-    expect(await box.inputValue()).toBe(`${value}Make it two lines.`)
+    await expect(box).toHaveValue('Make it two lines.')
     // nothing was sent
     await page.waitForTimeout(800)
     expect(await termText(page, AGENT)).not.toContain('ANSWER[')
@@ -171,46 +168,43 @@ test('T352: Copy link copies the answer\'s metadata; Comment in chat quotes pick
         await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved)
     }
 
-    // a draft in the box stays: the block goes after it
+    // a draft in the box stays, and another pick takes the quote's place
     await box.fill('my draft')
     await pickAndRightClick(page, `[data-session-id="${AGENT}"] [data-role="assistant"][data-turn-index="1"]`, 'return early')
-    await page.getByTestId('chat-menu-comment').click()
-    const appended = await box.inputValue()
-    expect(appended.startsWith('my draft\nFrom "T352 agent"'), appended).toBe(true)
-    expect(appended).toContain('Answer 1 of 2')
-    expect(appended.endsWith('> return early\n\n')).toBe(true)
+    await page.getByTestId('chat-menu-reply').click()
+    await expect(box).toHaveValue('my draft')
+    await expect(card).toHaveCount(1)
+    await expect(card).toContainText('return early')
 
     // the person's own bubble: Copy only
     await pickAndRightClick(page, `[data-session-id="${AGENT}"] [data-role="user"][data-turn-index="2"]`, 'the tests')
     await expect(menu).toBeVisible()
-    await expect(menu.getByTestId('chat-menu-comment')).toHaveCount(0)
+    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(0)
     await page.keyboard.press('Escape')
 
     // #302 review: the pick's both ends decide, not where the drag began
     const turn = (index: number): string => `[data-session-id="${AGENT}"] [data-turn-index="${index}"]`
-    // dragged upward inside the second answer's words: Comment, quoting them
+    // dragged upward inside the second answer's words: Reply, quoting them
     await box.fill('')
     await pickFromTo(page, { selector: turn(3), text: 'very long line', at: 'end' }, { selector: turn(3), text: 'one for the empty', at: 'start' })
     await expect(menu).toBeVisible()
-    await expect(menu.getByTestId('chat-menu-comment')).toHaveCount(1)
-    await menu.getByTestId('chat-menu-comment').click()
-    expect(await box.inputValue()).toMatch(/Answer 2 of 2[^\n]*\n\n> one for the empty case and one for a very long line\n\n$/)
-    // the block made the box taller: empty it so the first answer is back on screen
-    await box.fill('')
+    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(1)
+    await menu.getByTestId('chat-menu-reply').click()
+    await expect(card).toContainText('one for the empty case and one for a very long line')
     await chat.getByTestId('chat-scroll').evaluate((element) => { element.scrollTop = 0 })
-    // from the first answer into the second (over the person's question): no Comment — whose words would it quote?
+    // from the first answer into the second (over the person's question): no Reply — whose words would it quote?
     await pickFromTo(page, { selector: turn(1), text: 'return early', at: 'start' }, { selector: turn(3), text: 'one for the empty', at: 'end' })
     await expect(menu).toBeVisible()
-    await expect(menu.getByTestId('chat-menu-comment')).toHaveCount(0)
+    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(0)
     await page.keyboard.press('Escape')
-    // only the foot's words (the agent's name under the answer): not the answer — no Comment
+    // only the foot's words (the agent's name under the answer): not the answer — no Reply
     await pickAndRightClick(page, `${turn(3)} [data-testid="chat-turn-foot"]`, 'Claude')
     await expect(menu).toBeVisible()
-    await expect(menu.getByTestId('chat-menu-comment')).toHaveCount(0)
+    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(0)
     await page.keyboard.press('Escape')
-    // from the answer's words into its foot: the pick leaves the answer — no Comment
+    // from the answer's words into its foot: the pick leaves the answer — no Reply
     await pickFromTo(page, { selector: turn(3), text: 'Both run', at: 'start' }, { selector: `${turn(3)} [data-testid="chat-turn-foot"]`, text: 'Claude', at: 'end' })
     await expect(menu).toBeVisible()
-    await expect(menu.getByTestId('chat-menu-comment')).toHaveCount(0)
+    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(0)
     await page.keyboard.press('Escape')
 })

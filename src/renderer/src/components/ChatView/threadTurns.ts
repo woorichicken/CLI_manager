@@ -1,4 +1,5 @@
 import type { ChatThread, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
+import { cutQuote } from '../../../../shared/replyTo'
 import { turnSegments } from './workBlocks'
 
 /**
@@ -46,6 +47,23 @@ export function replyForThread(snapshot: Pick<ConversationSnapshot, 'turns' | 't
 const QUOTE_MAX_LINES = 3
 const QUOTE_MAX_CHARS = 240
 
+/** A line of Markdown as it reads, without its marks. */
+function plainLine(line: string): string {
+    const code: string[] = []
+    return line.replace(/`+([^`]+)`+/g, (_match, content: string) => {
+        code.push(content)
+        return `\u0000${code.length - 1}\u0000`
+    })
+        .replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')
+        .replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+        .replace(/^>\s?/, '')
+        .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+        .replace(/\*\*|__|~~/g, '')
+        .replace(/(^|[\s(])([*_])(?=\S)(.+?\S|\S)\2(?=$|[\s).,!?:;])/g, '$1$3')
+        .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => code[Number(index)])
+        .trim()
+}
+
 /** A short readable parent paragraph, rather than the answer's Markdown table or source code. */
 export function threadQuote(answer: string): string {
     const paragraph: string[] = []
@@ -69,19 +87,7 @@ export function threadQuote(answer: string): string {
             continue
         }
         if (line.startsWith('|') || /^(?:[-*_]\s*){3,}$/.test(line)) continue
-        const code: string[] = []
-        const plain = line.replace(/`+([^`]+)`+/g, (_match, content: string) => {
-            code.push(content)
-            return `\u0000${code.length - 1}\u0000`
-        })
-            .replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')
-            .replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
-            .replace(/^>\s?/, '')
-            .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
-            .replace(/\*\*|__|~~/g, '')
-            .replace(/(^|[\s(])([*_])(?=\S)(.+?\S|\S)\2(?=$|[\s).,!?:;])/g, '$1$3')
-            .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => code[Number(index)])
-            .trim()
+        const plain = plainLine(line)
         if (plain) paragraph.push(plain)
     }
     if (paragraph.length === 0) return hasCode ? '(code)' : ''
@@ -97,6 +103,19 @@ export function threadQuote(answer: string): string {
 export function answerText(reply: ConversationTurn): string {
     return turnSegments(reply.parts).filter((segment) => segment.kind === 'answer')
         .flatMap((segment) => segment.parts.map((part) => part.text)).join('\n\n')
+}
+
+/** An answer's opening words, as they read: past its first paragraph, unlike `threadQuote`, and without its tables and code. */
+export function answerOpening(answer: string, max: number): string {
+    const lines: string[] = []
+    let inCode = false
+    for (const raw of answer.split(/\r?\n/)) {
+        const line = raw.trim()
+        if (/^(`{3,}|~{3,})/.test(line)) inCode = !inCode
+        else if (!inCode && line && !line.startsWith('|') && !/^(?:[-*_]\s*){3,}$/.test(line)) lines.push(plainLine(line))
+        if (lines.join('\n').length > max) break
+    }
+    return cutQuote(lines.join('\n') || answer, max)
 }
 
 /** The quote of one parent reply: the panel and the sidebar's Threads list both show this. */

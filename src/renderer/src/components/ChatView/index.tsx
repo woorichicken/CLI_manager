@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
-import { CHAT_TURN_LIMIT, retryWords } from '../../../../shared/conversation'
+import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
+import { cutQuote, REPLY_HEAD_MAX, REPLY_PICK_MAX, splitReply, type ReplyTo } from '../../../../shared/replyTo'
+import { MessageWords } from './ReplyCard'
+import { ReplyToSelection } from './ReplyToSelection'
 import { ArtifactsChip, ContextChip, ModeChip, ModelChip, PlanChip, ZoomBadge } from './ComposerChips'
 import { BackgroundChip } from './BackgroundTasksChip'
 import { ImageLightbox } from './ChatImages'
@@ -17,7 +20,7 @@ import { useElapsed } from './WorkBlock'
 import { ChatActionsContext, onChatCommand, type ChatActions, type GalleryImage } from './chatContext'
 import { ForkDialog, ForkNotice, type ForkProgress, type ForkTarget } from './ForkDialog'
 import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadGroups'
-import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
+import { answerOpening, answerText, hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
 import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
@@ -26,7 +29,7 @@ import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThrea
 import { ChatFind } from './ChatFind'
 import { useStars, useWantedStar } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, answerRepliedTo, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -266,8 +269,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     /** the right-click menu over the conversation (62653864) */
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
-    /** «Comment in chat» (20c1c93b): the block goes in this chat's message box — after a draft — never sent */
-    const commentInBox = useCallback((text: string) => composer.current?.editText(text), [])
+    const replyInBox = useCallback((reply: ReplyTo) => composer.current?.replyTo(reply), [])
     /** ⌘F: the find bar over this chat (fb-1201 69b80649); its number bumps to give the box the keyboard again */
     const [find, setFind] = useState<{ open: boolean; focus: number }>({ open: false, focus: 0 })
     /** the Agents chip is in the status row — the shortcut toggles it only then (set where the row decides) */
@@ -597,6 +599,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const cwd = snapshot?.cwd
     const home = snapshot?.home
     const drawsDocuments = preferences.inlineDocuments === true && canOpenFiles && Boolean(transport.openDocument)
+    const snapshotAgent = snapshot?.agent ?? null
+    /** the answer a reply's quote was pressed for, until it is on screen or known to be out of reach */
+    const [wantedAnswer, setWantedAnswer] = useState<ReplyTo | null>(null)
     const actions = useMemo<ChatActions>(
         () => ({
             sessionId,
@@ -632,9 +637,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                       onResized: () => onScrollRef.current()
                   }
                 : null,
-            openGallery: (images, index) => setGallery({ images, index })
+            openGallery: (images, index) => setGallery({ images, index }),
+            answers: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedAnswer }
         }),
-        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments]
+        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments, snapshotAgent]
     )
 
     const sendText = useCallback(
@@ -841,7 +847,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             turns.flatMap((turn, index) => {
                 // the person's own messages: not a stopped prompt, not words the Control API typed (efa3932b)
                 if (turn.role !== 'user' || turn.via || hiddenTurns.has(index)) return []
-                const words = userTurnWords(turn).replace(/\n\n/g, ' ')
+                const words = splitReply(userTurnWords(turn)).words.replace(/\n\n/g, ' ')
                 return words ? [{ index, words }] : []
             }),
         [turns, hiddenTurns]
@@ -859,10 +865,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }
     /** a turn shown and lit a moment — after the next render, when it is one the view has to draw first */
     const revealAt = useRef<number | null>(null)
-    const revealsStar = useRef(false)
-    const revealTurn = (index: number, star = false): void => {
+    const revealAs = useRef<'turn' | 'star' | 'answer'>('turn')
+    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' = 'turn'): void => {
         revealAt.current = index
-        revealsStar.current = star
+        revealAs.current = as
         setRevealTick((tick) => tick + 1)
     }
     const [revealTick, setRevealTick] = useState(0)
@@ -873,8 +879,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         if (!jumpTo(index)) return
         const turn = scroller.current?.querySelector<HTMLElement>(`[data-turn-index="${index}"]`)
         if (!turn) return
-        turn.toggleAttribute('data-star-found', revealsStar.current)
-        if (revealsStar.current && scroller.current) {
+        turn.toggleAttribute('data-star-found', revealAs.current === 'star')
+        turn.toggleAttribute('data-answer-found', revealAs.current === 'answer')
+        if (revealAs.current !== 'turn' && scroller.current) {
             const box = scroller.current
             const room = Math.max(STAR_ROOM_ABOVE_PX, (box.clientHeight - turn.offsetHeight) / 2)
             // near either end the turn cannot reach that height: measured from where it is, it still stays in view
@@ -938,10 +945,35 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             }
             if (index < 0 || !turnShown(turns[index], index, { ...turnFilters, onlyMine: false })) return false
             setOnlyMine(false)
-            revealTurn(index, true)
+            revealTurn(index, 'star')
             return true
         }
     })
+    useEffect(() => setWantedAnswer(null), [sessionId])
+    useEffect(() => {
+        if (!wantedAnswer || !sourceSnapshot) return
+        const found = answerRepliedTo(sourceSnapshot.turns, wantedAnswer, sourceSnapshot.turns.length >= sourceSnapshot.totalTurns && !sourceSnapshot.truncated)
+        const readable = Math.min(sourceSnapshot.totalTurns, CHAT_TURN_MAX)
+        if (found < 0 && sourceSnapshot.turns.length < readable) {
+            setLimit((current) => Math.max(current, readable))
+            return
+        }
+        const index = found < 0 ? -1 : turns.indexOf(sourceSnapshot.turns[found])
+        if (found >= 0 && index < 0 && forkedAt !== undefined && onShowCopied) {
+            onShowCopied()
+            return
+        }
+        setWantedAnswer(null)
+        if (index < 0) {
+            setChatNotice('That answer is not in the part of this conversation that can be shown here.')
+        } else if (!turnShown(turns[index], index, { ...turnFilters, onlyMine: false })) {
+            setChatNotice('That answer is hidden here, with what other sessions sent.')
+        } else {
+            setOnlyMine(false)
+            revealTurn(index, 'answer')
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [wantedAnswer, sourceSnapshot, forkedAt])
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)
@@ -949,28 +981,26 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         return replyQuote(reply)
     }, [selectedThread, sourceSnapshot])
 
-    /**
-     * The block «Comment in chat» puts in the box (20c1c93b): only for words picked in one of the agent's answers
-     * here — both ends of the pick in that answer's words, which name the metadata. Not for inline code under the pointer, not where
-     * nothing can be written (a view-only device).
-     */
-    const commentFor = (text: string, scope: Element): string | undefined => {
-        if (readOnly || !snapshot) return undefined
+    const canReply = !readOnly && !snapshot?.exited
+    const replyToTurn = useCallback((index: number): void => {
+        const turn = snapshotRef.current?.turns[index]
+        if (turn) replyInBox({ at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) })
+    }, [replyInBox])
+    /** The words picked in one of the answers here: both ends of the pick, whichever way it was dragged, in that answer's words. */
+    const readPick = (): { reply: ReplyTo; range: Range; text: string } | null => {
         const selection = window.getSelection()
-        if (!selection || selection.toString().trim() !== text) return undefined
-        // both ends of the pick, whichever way it was dragged (#302 review): in the answer's words (not its foot or
-        // thread chip), and in the same answer — a pick over several turns names no one answer
-        const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null
-        const turnOf = (node: Node | null | undefined): HTMLElement | null => {
-            const element = node instanceof Element ? node : node?.parentElement
+        const text = selection?.toString().trim() ?? ''
+        if (!canReply || !snapshot || !text || !selection || selection.rangeCount === 0) return null
+        const range = selection.getRangeAt(0)
+        const turnOf = (node: Node): HTMLElement | null => {
+            const element = node instanceof Element ? node : node.parentElement
             if (!element?.closest('[data-testid="chat-answer"]')) return null
             return element.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
         }
-        const answer = turnOf(range?.startContainer)
-        if (!answer || turnOf(range?.endContainer) !== answer || !scope.contains(answer)) return undefined
+        const answer = turnOf(range.startContainer)
+        if (!answer || turnOf(range.endContainer) !== answer || !scroller.current?.contains(answer)) return null
         const turn = snapshot.turns[Number(answer.dataset.turnIndex)]
-        if (!turn) return undefined
-        return commentInChat({ sessionName: snapshot.sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber: answerNumbers?.get(turn), answerTotal: answerNumbers?.size }, text)
+        return turn ? { reply: { at: turn.end_ts ?? turn.ts, quote: cutQuote(text, REPLY_PICK_MAX) }, range, text } : null
     }
 
     return (
@@ -1066,8 +1096,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         const text = chatMenuText(event.target, event.currentTarget)
                         if (!text) return
                         event.preventDefault()
-                        const comment = commentFor(text, event.currentTarget)
-                        setChatMenu({ x: event.clientX, y: event.clientY, text, ...(comment ? { comment } : {}) })
+                        const pick = readPick()
+                        setChatMenu({ x: event.clientX, y: event.clientY, text, ...(pick?.text === text ? { reply: pick.reply } : {}) })
                     }}>
                     <div className="chat-column" ref={column}>
                         {typeof lead === 'function' ? lead(keepPlace) : lead}
@@ -1088,7 +1118,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starNoting} onStarNote={noteStar} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starNoting} onStarNote={noteStar} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1096,7 +1126,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 {sent.map((item) => (
                                     <div key={item.id} className="chat-turn chat-turn-user">
                                         <div className="chat-user-bubble is-sending" data-testid="chat-sent-bubble">
-                                            {item.text}
+                                            <MessageWords text={item.text} />
                                             {now - item.at >= CLOCK_MS && <Clock size={11} className="chat-sent-clock" aria-label="Not written yet" data-testid="chat-sent-clock" />}
                                         </div>
                                     </div>
@@ -1138,12 +1168,14 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {showJump && (
-                    <button type="button" className="chat-jump" data-testid="chat-jump" onClick={jumpToEnd} aria-label="Jump to the latest message" title={touch ? 'Jump to the latest message' : `Jump to the latest message (${isMac ? '⌘↓' : 'Ctrl+↓'})`}>
-                        <ArrowDown size={14} />
-                    </button>
-                )}
+                {!touch && <ReplyToSelection scroller={scroller} touch={false} hidden={chatMenu !== null} read={readPick} onReply={replyInBox} />}
                 <div className="chat-bottom">
+                    {showJump && (
+                        <button type="button" className="chat-jump" data-testid="chat-jump" onClick={jumpToEnd} aria-label="Jump to the latest message" title={touch ? 'Jump to the latest message' : `Jump to the latest message (${isMac ? '⌘↓' : 'Ctrl+↓'})`}>
+                            <ArrowDown size={14} />
+                        </button>
+                    )}
+                    {touch && <ReplyToSelection scroller={scroller} touch hidden={false} read={readPick} onReply={replyInBox} />}
                     <CatchingUp key={sessionId} host={snapshot?.catchingUpWith} />
                     <div className="chat-column">
                         {prompt && (
@@ -1188,6 +1220,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             agentName={agentName}
                             codex={agent === 'codex'}
                             builtinsAtStartOnly={agent === 'agy'}
+                            shortSkills={agent === 'claude'}
                             working={working}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
@@ -1237,7 +1270,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
+                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onReply={replyInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {chatNotice && (
                     <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
@@ -1373,7 +1406,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1423,6 +1456,7 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                     starred={starMarks.has(turn)}
                     onStar={onStar}
                     onStarNote={turn === starNoting ? onStarNote : undefined}
+                    onReply={onReply}
                     progressReports={progressReports}
                 />
                 )

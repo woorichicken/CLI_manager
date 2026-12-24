@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 import { withThreadBrief } from '../../src/main/threadBrief'
+import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 
 /**
  * T117 — Chat «Reply in thread» (chat-thread-1114).
@@ -132,7 +133,7 @@ function freshPrompts(file: string): string[] {
         .filter(Boolean)
         .map((line) => JSON.parse(line))
         .filter((entry) => entry.type === 'user' && typeof entry.message?.content === 'string')
-        .map((entry) => entry.message.content as string)
+        .map((entry) => unwrapPastes(entry.message.content))
 }
 
 /** The sessions whose terminal or chat is on screen — what the person sees, not React state (T26). */

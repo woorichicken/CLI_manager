@@ -5,6 +5,7 @@
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
 import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
+import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withReply, withSkillReply, type ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
 
 // ---------------------------------------------------------------- file paths (src/lib/filePaths.ts)
@@ -320,19 +321,71 @@ export function answerMeta(input: AnswerMetaInput): string {
     return [`From ${name} in CLI Manager · climanager://session/${input.sessionId.slice(0, 8)}`, ...(about ? [about] : [])].join('\n')
 }
 
-/** How much of a pick «Comment in chat» quotes: a long one is cut so the message box is not swamped. */
-export const MAX_COMMENT_QUOTE = 1500
+/** «2:14 PM» today, «11/9 2:14 PM» another day. */
+export function clockTime(ts: string): string {
+    const date = new Date(ts)
+    if (Number.isNaN(date.getTime())) return ''
+    const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}`
+}
 
 /**
- * «Comment in chat» (fb-1205b 20c1c93b, experimental): what goes in the message box for words picked in an answer —
- * the answer's metadata, the words quoted line by line (`> `), and a blank line where the comment is written. The
- * blank line keeps the comment out of the quote (a line right under `> …` would continue it).
+ * Where a reply's quote goes around `words`, or null when it cannot go with them: a `!` line is run by the shell and a
+ * built-in command takes the quote as its argument. A skill has to open the message; anything else comes after the quote.
  */
-export function commentInChat(meta: AnswerMetaInput, picked: string): string {
-    const words = picked.trim()
-    const cut = words.length > MAX_COMMENT_QUOTE ? `${words.slice(0, MAX_COMMENT_QUOTE - 1).trimEnd()}…` : words
-    const quote = cut.split('\n').map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
-    return `${answerMeta(meta)}\n\n${quote}\n\n`
+export function replyPlace(words: string, commands: readonly ChatCommand[]): 'before' | 'after' | null {
+    if (/^\s*!/.test(words)) return null
+    const name = /^\s*\/(\S+)/.exec(words)?.[1]
+    const command = name === undefined ? undefined : commands.find((item) => (item.trigger ?? '/') === '/' && item.name === name)
+    if (!command) return 'before'
+    return command.source === 'builtin' ? null : 'after'
+}
+
+/** `words` with the quote as they go to the agent, or why they do not go with it. `commandNotice`: the list is not whole yet; an empty one: this agent's are not known here (OpenCode). */
+export function replyMessage(
+    reply: ReplyTo,
+    words: string,
+    { commands, commandNotice, shortSkills, agentName }: { commands: readonly ChatCommand[] | null; commandNotice: string | null; shortSkills: boolean; agentName: string }
+): { text: string } | { refused: string } {
+    if (commands === null && mayNameCommand(words)) return { refused: `Reading ${agentName}'s commands… send it again.` }
+    const name = /^\s*(\S+)/.exec(words)?.[1] ?? ''
+    const place = replyPlace(words, commands ?? [])
+    if (place === null) return { refused: `${name} runs without a quote — take the quote off (✕) to send it.` }
+    if (place === 'before' && /^\/[\w:.-]+$/.test(name)) {
+        if (commandNotice) return { refused: `${commandNotice} Send it again, or take the quote off (✕).` }
+        if (commands?.length === 0) return { refused: `${name} may be a command of ${agentName}'s — take the quote off (✕) to send it.` }
+    }
+    if (place === 'before' || !shortSkills) return { text: withReply(reply, words, place) }
+    const text = withSkillReply(reply, words)
+    return text === null
+        ? { refused: `${name} runs only from ${SKILL_LINES_MAX} lines and ${SKILL_CHARS_MAX} characters, its quote among them — shorten it or take the quote off (✕).` }
+        : { text }
+}
+
+const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '')
+const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Date.parse(ts) / 1000) : NaN)
+
+/**
+ * The answer a reply quotes among `turns`, or -1, never a near one: the one being given at its time (it may have gone on
+ * since). A quote without a time is found by its words when one answer alone has them, which only the `whole`
+ * conversation can tell.
+ */
+export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
+    const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
+    const hasWords = (index: number): boolean => {
+        const written = lettersOf(turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n'))
+        return lines.length > 0 && lines.every((line) => written.includes(line))
+    }
+    const at = secondOf(reply.at)
+    const answers = turns.flatMap((turn, index) => {
+        if (turn.role !== 'assistant') return []
+        const start = secondOf(turn.ts ?? turn.end_ts)
+        return reply.at === null || (start <= at && at <= secondOf(turn.end_ts ?? turn.ts)) ? [index] : []
+    })
+    if (reply.at !== null && answers.length === 1) return answers[0]
+    if (reply.at === null && !whole) return -1
+    const worded = answers.filter(hasWords)
+    return worded.length === 1 ? worded[0] : -1
 }
 
 /** `12s`, `3m 05s`, `1h 02m` — how long a turn has been working. */
