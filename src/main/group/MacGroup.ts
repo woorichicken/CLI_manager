@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'crypto'
 import {
-    aliasMac, appLogin, eachHasTheOther, goneFrom, GROUP_MAC_ID, GROUP_MACS_MAX, GROUP_VERSION_MAX, groupMacName, groupOf, heardCards, liveRows, macNames, mergeRows, readGroupCard, readGroupData,
-    readGroupInfo, rowsMissing, sameCard, type GroupCandidate, type GroupCard, type GroupData, type GroupInfo, type GroupMacView, type GroupRemovePlan, type GroupProblem, type GroupReach, type GroupRow,
+    aliasMac, appLogin, eachHasTheOther, goneFrom, GROUP_MAC_ID, GROUP_MACS_MAX, GROUP_VERSION_MAX, groupMacName, groupOf, heardCards, isGroupUser, liveRows, macNames, mergeRows, readGroupCard, readGroupData,
+    readGroupInfo, rowsMissing, sameCard, userRefusedText, type GroupCandidate, type GroupCard, type GroupData, type GroupInfo, type GroupMacView, type GroupRemovePlan, type GroupProblem, type GroupReach, type GroupRow,
     type GroupTold, type LeavingMacView, type MacGroupView
 } from '../../shared/macGroup'
 import type { AppliedLogins } from './GroupLogins'
@@ -348,16 +348,44 @@ export class MacGroup {
         }
         const all = [me.id, ...members, ...adding]
         const rows = adding.map((id) => put(id, this.kept.seen[id]?.info.mac.name ?? direct.get(id)!.name, this.ownLogins(id, all)))
+        if (added) rows.push(put(added.id, added.name, { to: [], from: [], ...(added.ownLogin ? { own: [me.id] } : {}) }))
+        if (!liveRows(group).some((row) => row.id === me.id)) rows.push(put(me.id, me.name))
+        const next = groupOf(group.id, mergeRows(group.rows, rows), group.cards, added ? { [added.id]: added.card } : undefined)
+        const refused = this.userRefused(next, added)
+        if (refused) return no(refused)
         for (const id of [...adding, ...(added ? [added.id] : [])]) delete this.kept.leaving[id]
         if (added) {
-            rows.push(put(added.id, added.name, { to: [], from: [], ...(added.ownLogin ? { own: [me.id] } : {}) }))
             this.kept.doors = { ...this.kept.doors, [added.id]: { ...added.door, own: added.ownLogin, at: now } }
         }
-        if (!liveRows(group).some((row) => row.id === me.id)) rows.push(put(me.id, me.name))
         this.kept.notNow = []
-        this.setGroup(groupOf(group.id, mergeRows(group.rows, rows), group.cards, added ? { [added.id]: added.card } : undefined), me.id)
+        this.setGroup(next, me.id)
         void this.look()
         return { ok: true }
+    }
+
+    /**
+     * Why the logins `group` asks for cannot be made: the first Mac that would take part in one with an account name no
+     * card can hold. Among Macs with logins of their own the name is not used, and does not count.
+     */
+    private userRefused(group: GroupData, added?: NewMac): string | null {
+        const me = this.deps.me().id
+        const isRefused = (id: string): boolean => {
+            if (id === added?.id) return !isGroupUser(added.card.user)
+            const own = id === me ? this.deps.reach?.() : null
+            return own ? !isGroupUser(own.user) : this.kept.seen[id]?.info.mac.userRefused === true
+        }
+        const rows = liveRows(group)
+        const row = rows.find(({ id }) => isRefused(id) && rows.some((other) => appLogin(group, id, other.id) || appLogin(group, other.id, id)))
+        return row ? userRefusedText(row.id === me ? 'this Mac' : this.deps.macs().find((mac) => mac.id === row.id)?.name ?? row.name) : null
+    }
+
+    /** Known before anyone signs in: a new Mac gets logins with every member, so each of them needs a card. */
+    cannotAdd(): string | null {
+        const me = this.deps.me()
+        const own = this.deps.reach?.()
+        if (own && !isGroupUser(own.user)) return userRefusedText('this Mac')
+        const row = liveRows(this.kept.group).find(({ id }) => id !== me.id && this.kept.seen[id]?.info.mac.userRefused)
+        return row ? userRefusedText(this.deps.macs().find((mac) => mac.id === row.id)?.name ?? row.name) : null
     }
 
     /** `from` can open `to` with a login of the person's own; null: one of them has not said. */
@@ -405,7 +433,10 @@ export class MacGroup {
             const [to, from] = [login.to.filter((id) => !missing.some((gap) => gap.from === entry.id && gap.to === id)), login.from.filter((id) => !missing.some((gap) => gap.to === entry.id && gap.from === id))]
             return to.length + from.length < login.to.length + login.from.length ? [changed(entry, { ...login, to, from })] : []
         })
-        this.setGroup(groupOf(group.id, mergeRows(group.rows, [changed(row, hasLogin), ...others]), group.cards), this.deps.me().id)
+        const next = groupOf(group.id, mergeRows(group.rows, [changed(row, hasLogin), ...others]), group.cards)
+        const refused = this.userRefused(next)
+        if (refused) return { ok: false, message: refused }
+        this.setGroup(next, this.deps.me().id)
         void this.look()
         return { ok: true }
     }

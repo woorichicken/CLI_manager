@@ -17,7 +17,7 @@ export interface SelfReach {
     hosts: string[]
     hostKey: string | null
     /** Null: it can be signed in to. */
-    problem: Extract<GroupProblem, 'remote_login_off' | 'user_not_allowed' | 'no_host_key'> | null
+    problem: Extract<GroupProblem, 'remote_login_off' | 'user_not_allowed' | 'user_name' | 'no_host_key'> | null
 }
 
 export function keyFingerprint(key: string): string {
@@ -75,6 +75,6 @@ export async function readSelfReach(tailscaleName: () => Promise<string | null>)
     } catch {
         // Remote Login never was on: macOS makes the key when it is first used
     }
-    const problem = !on ? 'remote_login_off' : !allowed ? 'user_not_allowed' : !hostKey || !isGroupUser(user) ? 'no_host_key' : null
+    const problem = !isGroupUser(user) ? 'user_name' : !on ? 'remote_login_off' : !allowed ? 'user_not_allowed' : !hostKey ? 'no_host_key' : null
     return { user, port: SSH_PORT, hosts, hostKey, problem }
 }

@@ -93,6 +93,8 @@ declare global {
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
             /** Ends it after the Undo wait (decision 0036); false when nothing waits here — end it with killTerminal + removeSession. */
             endSessionWithUndo: (workspaceId: string, sessionId: string) => Promise<boolean>
+            /** False when there is no folder yet. */
+            openAppLogFolder: () => Promise<boolean>
             undoSessionEnd: (sessionId: string) => Promise<boolean>
             getEndedSessions: () => Promise<import('../shared/endedSessions').EndedSessionRow[]>
             onEndedSessionsChanged: (callback: (rows: import('../shared/endedSessions').EndedSessionRow[]) => void) => () => void

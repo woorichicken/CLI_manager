@@ -1,0 +1,53 @@
+---
+description: When adding a line to the app's own log, changing what it may hold, where it is kept or for how long, or when tempted to put an error's message in it or send it anywhere (a report, a phone, the Control API, a server)
+authority: Rationale for the app log — on by default, this Mac only, and built so that words have no way in
+status: active
+owner: maintainer
+last-reviewed: 2026-12-24
+---
+
+# 0039. The app log says what happened, not what was said
+
+## Context
+
+Started from Finder, the app's stdout and stderr are `/dev/null`: some 200 `console.warn` / `console.error` lines in main were lost,
+and a bug left nothing to read. Of three bugs of 2026-12-23/24, remote Chat standing still (#524) failed without printing at all,
+a scheduled message run by a shell (#529) was recorded as sent, and only the terminal daemon's log told when an app had died.
+
+What passes through this app is people's conversations, code and keys. A mask finds the shape of a key; it does not
+recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on by default, nothing sent.
+
+## Decision
+
+`src/main/appLog.ts`, written from the first moments of main.
+
+- **Words have no way in.** A line is an event's name, the first 8 characters of a session id, numbers, yes/no, and single plain
+  words (`agent_starting`, `ENOENT`). `AppLog.event` drops every other string, so a caller cannot put a sentence, a path or a command in by mistake —
+  but a single word passes, so never hand it one that came from a person or names a host. No error
+  message, typed text, path, command or host name; a plain word also passes the mask of feedback reports (`maskSecrets.ts`).
+- **A console line is reduced**: its `[tag]`, the error's kind and code, and the place in the app's code (`line`, `from`:
+  function@file:line of that version's `out/main/index.js`). The place stands in for the message. A promise nobody caught is such a
+  line, tagged `unhandled-rejection`.
+- **On by default**, Settings › General › App Log (`appLog`, open in the Control API). Unlike dictation (0012) it holds nothing a
+  person said, and a log switched on after the bug is no use.
+- **This Mac only.** `userData/app-log/YYYY-MM-DD.jsonl`, 0600 in a 0700 folder. The app never reads it back or sends it.
+- **Bounded.** 2 MB a file, 20 MB in all, 14 days. The same line again is counted and told after 1 minute, 10, then hourly
+  (`again`). Under 500 MB of free disk, or after a failed write, it rests for a minute and then says how many lines are missing (`left`).
+- **Reasons use the codes the app already has** (`ControlApiError.code`), so the log and an answer to a caller say the same.
+- **Events are changes, not beats**: `remote-chat-cut` after three failed requests in a row and `remote-chat-answers` once;
+  `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once; `input-refused`, `input-not-submitted` and
+  `input-into-shell` — input that went in is not logged.
+
+`app-start` with no `app-exit` of the same `pid` before the next one: the app was killed, or the Mac went down. A second launch that
+hands over to the first writes both lines too. `input-into-shell` says a shell was in front right after: sending an agent `/exit` does that as well.
+
+## Consequences
+
+- To know what a line means one looks up the place in that version's build. A message would be easier to read; it is the price.
+- A new kind of trouble needs its own event. #524 would still have been silent: nothing had been printed there.
+- The window's own console and the terminal daemon (`pty-daemon/daemon.log`) are not in it.
+
+## Reversal
+
+- Bugs keep needing the message → give that one failure an event with its own numbers and codes; do not open the log to text.
+- People want to send it → an explicit export they see first, or a part of a feedback report, decided on its own.

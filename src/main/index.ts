@@ -10,12 +10,14 @@ import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '.
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
-import { exec, execFileSync } from 'child_process'
+import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
+import { appLog } from './appLog'
+import { startAppLog } from './appLogSetup'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -25,6 +27,7 @@ import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
+import { createPullRequest, ripgrepJson } from './textCommands'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
 import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
@@ -235,6 +238,7 @@ autoUpdater.autoDownload = false
 autoUpdater.autoInstallOnAppQuit = true
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 // Get ripgrep path for development and production modes
 const getRipgrepPath = (): string => {
@@ -277,8 +281,9 @@ const execWithShell = async (command: string, options?: { cwd?: string }): Promi
     const escapedCommand = command.replace(/'/g, "'\\''")
 
     if (options?.cwd) {
-        const escapedCwd = options.cwd.replace(/'/g, "'\\''")
-        return execAsync(`${shell} -l -c 'cd "${escapedCwd}" && ${escapedCommand}'`)
+        // quoted twice: once for the login shell's own line, once for the shell that starts it
+        const quotedCwd = `'${options.cwd.replace(/'/g, "'\\''")}'`.replace(/'/g, "'\\''")
+        return execAsync(`${shell} -l -c 'cd ${quotedCwd} && ${escapedCommand}'`)
     }
     return execAsync(`${shell} -l -c '${escapedCommand}'`)
 }
@@ -322,6 +327,7 @@ const store = new Store<AppConfig>({
         }
     }
 }) as any
+startAppLog((store.get('settings') as UserSettings | undefined)?.appLog !== false)
 
 const cliSessionTracker = new CLISessionTracker()
 const codexSessionLocator = new CodexSessionLocator(undefined, {
@@ -1128,6 +1134,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     hostCatalogExchange: (body) => hostCatalog.answer(body),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
+    reopenPending: (id) => pendingSessionRestores.has(id),
+    ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_REOPEN_MS) > 0 ? { reopenMs: Number(process.env.CLIMANAGER_TEST_REOPEN_MS) } : {}),
     store,
     terminals: terminalManager,
     mirror: terminalMirror,
@@ -1540,6 +1548,7 @@ const addMac = new AddMac({
     isOpen: (destination) => openOverSsh(destination, signInSsh),
     waitsForSignIn: (id) => macGroup.waitsForSignIn(id),
     signedInAgain: (id, hostKey, door, own) => macGroup.signedInAgain(id, hostKey, door, own),
+    cannotAdd: () => macGroup.cannotAdd(),
     leftOut: () => macGroup.leftOut(),
     me: () => hostCatalog.me,
     macs: () => {
@@ -2459,6 +2468,7 @@ function applySessionStatusSetting(settings: UserSettings | undefined): void {
 /** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
 function commitSettings(settings: UserSettings): void {
     store.set('settings', settings)
+    appLog.setEnabled(settings.appLog !== false)
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     resourceHistory.apply()
@@ -3101,7 +3111,7 @@ app.whenReady().then(async () => {
         for (const { bot, sessionId } of botService.ownSessions()) sessionRelations.noteBotSession(sessionId, localBotKey(bot), present)
     })
     for (const ws of (store.get('workspaces') as Workspace[])) {
-        for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
+        for (const session of ws.sessions) if ((session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) || (session.initialCommand && !session.remote)) pendingSessionRestores.add(session.id)
     }
 
     // Histories of sessions deleted since the last run; then keep saving.
@@ -4891,8 +4901,7 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('gh-create-pr', async (_, workspacePath: string, title: string, body: string) => {
         try {
-            const { stdout } = await execWithShell(`gh pr create --title "${title}" --body "${body}"`, { cwd: workspacePath })
-            return { success: true, url: stdout.trim() }
+            return { success: true, url: await createPullRequest(workspacePath, { title, body }) }
         } catch (e: any) {
             console.error('GitHub PR creation error:', e)
             throw new Error(e.message)
@@ -4992,8 +5001,7 @@ app.whenReady().then(async () => {
             }
 
             // Create PR
-            const { stdout } = await execWithShell(`gh pr create --title "${title}" --body "${body}" --head "${branchName}"`, { cwd: workspacePath })
-            return { success: true, data: { url: stdout.trim() } }
+            return { success: true, data: { url: await createPullRequest(workspacePath, { title, body, head: branchName }) } }
         } catch (e: any) {
             console.error('GitHub PR creation error:', e)
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }
@@ -5143,21 +5151,7 @@ app.whenReady().then(async () => {
 
             // Try bundled ripgrep first (fastest, always available)
             const tryRipgrep = async (rgCommand: string, method: string) => {
-                const rgArgs = [
-                    '--json',
-                    '--max-count', '5',  // Max 5 matches per file
-                    '--max-columns', '500',  // Avoid very long lines
-                    '--no-heading',
-                    '--line-number',
-                    '--column',
-                    '--smart-case',  // Case insensitive unless uppercase present
-                    '--hidden',  // Include hidden files
-                    ...excludeDirs.map(dir => `--glob=!${dir}/`),
-                    searchQuery,
-                    '.'  // Search in current directory (will use cwd option)
-                ]
-
-                const { stdout } = await execAsync(`"${rgCommand}" ${rgArgs.join(' ')}`, { cwd: workspacePath })
+                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs)
 
                 const results: Array<{
                     path: string
@@ -5645,8 +5639,8 @@ app.whenReady().then(async () => {
 
     const GIT_MAX_BUFFER = 64 * 1024 * 1024
 
-    const runGit = async (cwd: string, args: string): Promise<string> => {
-        const { stdout } = await execAsync(`git ${args}`, { cwd, maxBuffer: GIT_MAX_BUFFER })
+    const runGit = async (cwd: string, args: string[]): Promise<string> => {
+        const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: GIT_MAX_BUFFER })
         return stdout
     }
 
@@ -5664,7 +5658,7 @@ app.whenReady().then(async () => {
     ): Promise<{ range: string; label: string }> => {
         if (base === 'base-branch' && workspace.baseBranch) {
             try {
-                const mergeBase = (await runGit(workspace.path, `merge-base ${workspace.baseBranch} HEAD`)).trim()
+                const mergeBase = (await runGit(workspace.path, ['merge-base', workspace.baseBranch, 'HEAD'])).trim()
                 if (mergeBase) {
                     return { range: mergeBase, label: `${workspace.baseBranch}...${workspace.branchName ?? 'HEAD'}` }
                 }
@@ -5684,7 +5678,7 @@ app.whenReady().then(async () => {
     /** Untracked files are invisible to `git diff`, but they are exactly what an agent just created. */
     const listUntracked = async (cwd: string): Promise<string[]> => {
         try {
-            const out = await runGit(cwd, 'ls-files --others --exclude-standard -z')
+            const out = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z'])
             return out.split('\0').filter((p) => p.length > 0)
         } catch {
             return []
@@ -5699,8 +5693,8 @@ app.whenReady().then(async () => {
             const { range, label } = await resolveDiffRange(workspace, base)
 
             const [numstat, nameStatus, untracked] = await Promise.all([
-                runGit(workspace.path, `diff --numstat -z ${range}`),
-                runGit(workspace.path, `diff --name-status -z ${range}`),
+                runGit(workspace.path, ['diff', '--numstat', '-z', range]),
+                runGit(workspace.path, ['diff', '--name-status', '-z', range]),
                 listUntracked(workspace.path)
             ])
 
@@ -5745,7 +5739,6 @@ app.whenReady().then(async () => {
                 if (!workspace) return { success: false, error: 'Workspace not found' }
 
                 const { range } = await resolveDiffRange(workspace, base)
-                const quoted = JSON.stringify(filePath)
 
                 let raw: string
                 let status: FileDiff['status'] = 'modified'
@@ -5756,15 +5749,15 @@ app.whenReady().then(async () => {
                     // --no-index exits 1 when the files differ, which is the
                     // normal case here, so the non-zero exit is not an error.
                     try {
-                        raw = await runGit(workspace.path, `diff --no-index --unified=3 -- /dev/null ${quoted}`)
+                        raw = await runGit(workspace.path, ['diff', '--no-index', '--unified=3', '--', '/dev/null', filePath])
                     } catch (e: any) {
                         raw = e?.stdout ?? ''
                     }
                 } else {
-                    raw = await runGit(workspace.path, `diff --unified=3 ${range} -- ${quoted}`)
+                    raw = await runGit(workspace.path, ['diff', '--unified=3', range, '--', filePath])
                     if (!raw.trim()) {
                         // Renames with no content change produce empty output.
-                        raw = await runGit(workspace.path, `diff --unified=3 --find-renames ${range} -- ${quoted}`)
+                        raw = await runGit(workspace.path, ['diff', '--unified=3', '--find-renames', range, '--', filePath])
                     }
                 }
 

@@ -83,11 +83,15 @@ export async function ensureGroupKey(dir = groupDir()): Promise<string> {
         const temp = path.join(dir, `.new-key-${process.pid}`)
         for (const name of [temp, `${temp}.pub`]) fs.rmSync(name, { force: true })
         execFile('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'climanager-group', '-f', temp], { timeout: 20_000 }, (error) => {
-            const key = error ? null : readPublicKey(`${temp}.pub`)
-            if (!key) return reject(new Error('ssh-keygen made no key'))
-            fs.renameSync(`${temp}.pub`, `${file}.pub`)
-            fs.renameSync(temp, file)
-            resolve(key)
+            try {
+                const key = error ? null : readPublicKey(`${temp}.pub`)
+                if (!key) throw new Error('ssh-keygen made no key')
+                fs.renameSync(`${temp}.pub`, `${file}.pub`)
+                fs.renameSync(temp, file)
+                resolve(key)
+            } catch (failed) {
+                reject(failed)
+            }
         })
     }).finally(() => { making = null })
     return making

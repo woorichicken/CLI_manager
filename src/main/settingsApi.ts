@@ -337,6 +337,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
         )
     },
     feedbackEmail: { access: 'open', check: email },
+    appLog: { access: 'open', check: boolean },
     loopDetection: {
         access: 'open',
         check: object(

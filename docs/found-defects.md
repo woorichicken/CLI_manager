@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 포트 목록 — 조회가 끝나기 전에 새로고침을 누르면 처음부터 다시 해서, 자주 누르면 끝내 안 뜬다
+- Date: 2026-12-24
+- Where: `src/main/PortManager.ts` `checkPorts`(새 조회가 앞 조회를 버림) · `parseLsof`(처음 보는 프로그램마다 `lsof -a -p <pid> -d cwd` 를 하나씩 차례로).
+- What: 버린 조회가 알아낸 폴더는 남지 않는다. 듣는 프로그램 67개, 부하가 큰 때 폴더 조회만 12초였다. T489 의 둘째 시험은 포트가 보일 때까지 약 1초마다 새로고침을 눌러서 바쁜 기계에서 30초 안에 「No active ports」 로 끝난다 — 같은 때에 번갈아 5번씩 돌려 main afd4b165 는 4번, 앱 로그 브랜치는 1번 실패했다.
+- Surfaced by: 앱 로그(결정 0039)의 관련 시험.
+- Fix direction: 조회가 도는 동안의 새로고침은 그 조회를 기다리게 하고, 폴더는 여러 pid 를 `lsof` 한 번으로 묻는다.
+
 ### 🐛 업데이트 — 다 받은 뒤 Squirrel 이 거절하면 작은 창은 「Update Ready」 그대로다
 - Date: 2026-12-24
 - Where: `src/main/index.ts` `download-update`(실패를 `downloadFailed` 로 알림) · `App.tsx` 의 `onUpdateStatus`(`ready` 는 안 바꿈) · electron-updater `MacUpdater.js` `updateDownloaded`·`quitAndInstall`.
