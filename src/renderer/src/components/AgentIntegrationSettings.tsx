@@ -66,6 +66,26 @@ function TargetStatus({ state }: { state?: HookTargetState }) {
     )
 }
 
+/** What turning the integration off could not take out of a file: the same words as a connection that failed. */
+function LeftInPlace({ result }: { result: HookInstallState }) {
+    const failed = [
+        { label: 'Claude Code — session events', state: result.claudeHooks },
+        { label: 'Claude Code — usage', state: result.claudeStatusLine },
+        { label: 'Codex — turn completion', state: result.codexNotify }
+    ].filter(({ state }) => state.error)
+    if (failed.length === 0) return null
+    return (
+        <div className="mt-4 space-y-2" role="alert" data-testid="agent-hooks-left">
+            {failed.map(({ label, state }) => (
+                <div key={label}>
+                    <p className="text-sm text-gray-300">{label} — not taken out</p>
+                    <TargetStatus state={state} />
+                </div>
+            ))}
+        </div>
+    )
+}
+
 function ThresholdRow({
     label,
     hint,
@@ -123,6 +143,8 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
     const alerts = { ...DEFAULT_USAGE_ALERTS, ...(usageAlerts ?? {}) }
 
     const [installState, setInstallState] = useState<HookInstallState | null>(null)
+    // Only what a switch-off just answered: `verify()` also reports a broken file to someone who never turned this on.
+    const [offResult, setOffResult] = useState<HookInstallState | null>(null)
     const [busy, setBusy] = useState(false)
 
     const refresh = useCallback(async () => {
@@ -148,6 +170,7 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
             const result = await window.api.setHookIntegration(next)
             if (result.success && result.data) setInstallState(result.data)
             else await refresh()
+            setOffResult(!next.enabled && result.success && result.data ? result.data : null)
             onChange({ agentHooks: next, usageAlerts: alerts })
         } finally {
             setBusy(false)
@@ -181,6 +204,8 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
                         <Toggle on={current.enabled} disabled={busy} onClick={() => void apply({ ...current, enabled: !current.enabled })} />
                     </div>
                 </div>
+
+                {!current.enabled && offResult && <LeftInPlace result={offResult} />}
 
                 {current.enabled && (
                     <div className="mt-6 pt-4 border-t border-white/10 space-y-4">

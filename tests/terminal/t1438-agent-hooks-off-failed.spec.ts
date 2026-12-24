@@ -1,0 +1,56 @@
+import { test, expect } from '@playwright/test'
+import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+
+/**
+ * T1438 — Turning the agent hooks off when a config file could not be changed says so: the switch alone read as «taken out»
+ * while the file still held them.
+ */
+
+const ENTRY = `
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { AgentIntegrationSettings } from '@r/components/AgentIntegrationSettings'
+
+const on = { enabled: true, claudeHooks: true, claudeStatusLine: true, codexNotify: true }
+const installed = { claudeHooks: { installed: true }, claudeStatusLine: { installed: true }, codexNotify: { installed: true } }
+const failed = { installed: false, error: 'settings.json is not valid JSON' }
+const broken = !new URLSearchParams(location.search).has('fine')
+const after = broken ? { ...installed, claudeHooks: failed, claudeStatusLine: failed, codexNotify: { installed: false } }
+    : { claudeHooks: { installed: false }, claudeStatusLine: { installed: false }, codexNotify: { installed: false } }
+Object.assign(window, { api: { getHookState: async () => installed, setHookIntegration: async () => ({ success: true, data: after }), setUsageAlerts: async () => true } })
+function Page() {
+    const [hooks, setHooks] = useState(on)
+    return <AgentIntegrationSettings hooks={hooks as never} onChange={(next) => setHooks(next.agentHooks as never)} />
+}
+createRoot(document.getElementById('root')!).render(<Page />)
+`
+
+let view: ComponentPage
+
+test.beforeAll(async () => {
+    view = await openComponentPage(ENTRY)
+    view.page.setDefaultTimeout(5_000)
+})
+test.afterAll(async () => view.close())
+
+const open = async (query: string): Promise<void> => {
+    const url = new URL(view.page.url())
+    url.search = query
+    await view.page.goto(url.href)
+    await expect(view.page.getByText('Connected').first()).toBeVisible()
+}
+/** The first switch of the panel: Enable Official Integration. */
+const turnOff = () => view.page.locator('button.rounded-full').first().click()
+
+test('a file that could not be changed is named after the switch goes off', async () => {
+    await open('')
+    await turnOff()
+    await expect(view.page.getByText('settings.json is not valid JSON').first()).toBeVisible()
+})
+
+test('a switch that worked says nothing', async () => {
+    await open('?fine')
+    await turnOff()
+    await expect(view.page.getByText('Connections')).toHaveCount(0)
+    await expect(view.page.getByText(/not valid/)).toHaveCount(0)
+})
