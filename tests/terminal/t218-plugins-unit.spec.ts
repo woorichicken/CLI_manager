@@ -276,6 +276,39 @@ test.describe('T218 install', () => {
         }
     })
 
+    test('the manifest is a plain file of the folder, of a bounded size', async () => {
+        const root = tmp()
+        const remotes = path.join(root, 'remotes')
+        const { dir: repo } = makeRepo(remotes)
+        const elsewhere = path.join(root, 'elsewhere.json')
+        fs.copyFileSync(path.join(FIXTURE, 'climanager-plugin.json'), elsewhere)
+        const stagingRoot = path.join(root, 'staging')
+        const installer = new PluginInstaller({ pluginsRoot: path.join(root, 'plugins'), stagingRoot, cloneUrl: (name) => path.join(remotes, name) })
+        const plain = { status: 'refused', message: "climanager-plugin.json must be a plain file in the plugin's folder" }
+
+        const folder = copyPlugin(path.join(root, 'mine'))
+        const manifest = path.join(folder, 'climanager-plugin.json')
+        fs.rmSync(manifest)
+        fs.symlinkSync(elsewhere, manifest)
+        expect(await installer.previewFolder(folder, [])).toEqual(plain)
+        fs.rmSync(manifest)
+        fs.symlinkSync('server.js', manifest)
+        expect(await installer.previewFolder(folder, [])).toEqual(plain)
+        fs.rmSync(manifest)
+        execFileSync('mkfifo', [manifest])
+        expect(await installer.previewFolder(folder, [])).toEqual(plain)
+        fs.rmSync(manifest)
+        fs.writeFileSync(manifest, fs.readFileSync(elsewhere, 'utf8') + ' '.repeat(256 * 1024))
+        expect(await installer.previewFolder(folder, [])).toEqual({ status: 'refused', message: 'climanager-plugin.json is larger than 256 KB' })
+
+        fs.rmSync(path.join(repo, 'climanager-plugin.json'))
+        fs.symlinkSync(elsewhere, path.join(repo, 'climanager-plugin.json'))
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-q', '-m', 'second')
+        expect(await installer.previewGithub('acme/hello-todos', [])).toEqual(plain)
+        expect(fs.readdirSync(stagingRoot)).toEqual([])
+    })
+
     test('GitHub: cloned, pinned to a commit, copied without .git; an update shows the diff; cancel and failure leave nothing', async () => {
         const root = tmp()
         const remotes = path.join(root, 'remotes')
@@ -483,6 +516,22 @@ test.describe('T218 manager', () => {
         execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
             .split('\n')
             .filter((line) => line.includes(path.join(root, 'server.js'))).length
+
+    test('the manifest is held to the same rule each time an installed plugin starts', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        await m.start()
+        const folder = copyPlugin(path.join(root, 'a'))
+        await installFolder(m, folder)
+        await m.setGlobal(true)
+        await until(async () => (await m.overview()).plugins[0].state === 'running')
+        const manifest = path.join(folder, 'climanager-plugin.json')
+        fs.renameSync(manifest, path.join(root, 'elsewhere.json'))
+        fs.symlinkSync(path.join(root, 'elsewhere.json'), manifest)
+        expect(await m.restart('hello-todos')).toEqual({ status: 'refused', message: "climanager-plugin.json must be a plain file in the plugin's folder" })
+        expect((await m.overview()).plugins[0].state).toBe('broken')
+        m.stopAll()
+    })
 
     test('turning an already-running plugin on again leaves one process, not two', async () => {
         const root = tmp()

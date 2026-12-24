@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
-import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'fs/promises'
+import { constants } from 'fs'
+import { cp, lstat, mkdir, open, readdir, realpath, rm, stat, type FileHandle } from 'fs/promises'
 import path from 'path'
 import type { PluginInstallFile, PluginInstallPreview, PluginManifest, PluginPreviewResult, PluginRecord, PluginSource } from '../../shared/plugins'
 import { PLUGIN_GITHUB_SPEC_HINT, PLUGIN_MANIFEST_FILE } from '../../shared/plugins'
@@ -17,6 +18,8 @@ import { parsePluginManifest } from './pluginManifest'
 const MAX_FILES = 5_000
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024
 const MAX_DIFF_CHARS = 200_000
+const MAX_MANIFEST_BYTES = 256 * 1024
+const NOT_A_PLAIN_MANIFEST = `${PLUGIN_MANIFEST_FILE} must be a plain file in the plugin's folder`
 const PREVIEW_TTL_MS = 15 * 60_000
 const GIT_TIMEOUT_MS = 120_000
 
@@ -105,13 +108,22 @@ interface Candidate {
 }
 
 export async function readManifestIn(dir: string): Promise<{ manifest: PluginManifest } | { error: string }> {
-    let raw: string
+    let file: FileHandle
     try {
-        raw = await readFile(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf8')
-    } catch {
-        return { error: `No ${PLUGIN_MANIFEST_FILE} in this folder` }
+        file = await open(path.join(dir, PLUGIN_MANIFEST_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    } catch (error) {
+        return { error: (error as NodeJS.ErrnoException).code === 'ELOOP' ? NOT_A_PLAIN_MANIFEST : `No ${PLUGIN_MANIFEST_FILE} in this folder` }
     }
-    return parsePluginManifest(raw)
+    try {
+        const info = await file.stat()
+        if (!info.isFile()) return { error: NOT_A_PLAIN_MANIFEST }
+        if (info.size > MAX_MANIFEST_BYTES) return { error: `${PLUGIN_MANIFEST_FILE} is larger than ${MAX_MANIFEST_BYTES / 1024} KB` }
+        return parsePluginManifest(await file.readFile('utf8'))
+    } catch {
+        return { error: `Could not read ${PLUGIN_MANIFEST_FILE}` }
+    } finally {
+        await file.close()
+    }
 }
 
 /** Folders listed by name only: `.git` is never kept, and a bundler's `node_modules` would pass the caps by itself. */
