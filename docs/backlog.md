@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **같은 맥이 Remote hosts 에 두 이름으로 있으면, 여기서 한 번 닫은 그 맥의 세션이 다른 이름 아래 다시 뜸** (2026-12-25 리뷰어가 재현, 전부터) — `src/main/HostSessions.ts` 의 닫은 기억(`dismissed`·`ended`)이 ssh 목적지별이다. 트리거: 닫은 세션이 다시 보인다는 제보, 또는 두 이름의 맥을 하나로 묶는 일을 할 때. 방향: 목적지가 아니라 맥 번호로 기억한다.
 - **다른 맥의 앱만 꺼지고 터미널 데몬은 도는 동안, 그 맥의 목록 줄에 언제 것인지가 안 보임** (2026-12-25 리뷰 뒤 확인, 결정 0030 이 정한 동작이라 바꾸지 않음) — `src/shared/hostCatalog.ts` `hostUnreachable` 은 데몬이 답하면 닿는 맥으로 봐서, 앱이 주던 목록 사본을 흐림·「as of」 없이 그린다(T803). 트리거: 다른 맥 목록이 낡아 보인다는 제보.
 - **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
 - **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
