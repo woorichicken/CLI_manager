@@ -207,6 +207,18 @@ test.describe('T803 HostCatalog', () => {
         expect(host).toMatchObject({ unreachable: false, asOf: null })
     })
 
+    test('the ids a host lists are known only from a look it answered', async () => {
+        const t = make()
+        expect(t.catalog.listedIds('h-mini')).toBeNull()
+        await t.catalog.tick()
+        expect([...t.catalog.listedIds('h-mini')!]).toEqual(['a1', 'a2'])
+        t.setNow(2_000_000)
+        expect(t.catalog.listedIds('h-mini'), 'an answer from long ago').toBeNull()
+        t.answer(async () => ({ status: 409, body: Buffer.from('{}') }))
+        await t.catalog.tick()
+        expect(t.catalog.listedIds('h-mini')).toBeNull()
+    })
+
     test('no window showing: the host is told once that this Mac rests, then asked only every five minutes — Retry asks anyway', async () => {
         const t = make({ visible: false })
         await t.catalog.tick()

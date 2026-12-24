@@ -126,6 +126,41 @@ test.describe('T976 a finished session tells the one that gave the work', () => 
         teller.stop()
     })
 
+    test('a read of a session that still waits on its own workers does not count as told', async () => {
+        const w = world(['lead', 'mid', 'leaf'], [['lead', 'mid'], ['mid', 'leaf']])
+        const teller = w.make()
+        teller.noteInput('mid', 'lead', w.now)
+        teller.noteInput('leaf', 'mid', w.now)
+        w.busy('leaf')
+        w.rest('mid')
+        w.later(30_000)
+        teller.noteRead('mid', 'lead')
+        w.rest('leaf')
+        w.later(QUIET)
+        expect(await teller.tick()).toBe(1)
+        w.rest('mid')
+        w.later(QUIET)
+        expect(await teller.tick()).toBe(1)
+        expect(w.typed.map(({ to, children }) => ({ to, children }))).toEqual([{ to: 'mid', children: ['leaf'] }, { to: 'lead', children: ['mid'] }])
+        teller.stop()
+    })
+
+    test('a read counts as told once nothing is out under it, and when its program ended', async () => {
+        const w = world(['lead', 'mid', 'leaf'], [['lead', 'mid'], ['mid', 'leaf']])
+        const teller = w.make()
+        teller.noteInput('mid', 'lead', w.now)
+        w.later(QUIET)
+        teller.noteRead('mid', 'lead')
+        expect(teller.list()).toEqual([])
+        teller.noteInput('mid', 'lead', w.now)
+        teller.noteInput('leaf', 'mid', w.now)
+        w.states.mid = { state: 'exited', changedAt: w.now }
+        w.later(QUIET)
+        teller.noteRead('mid', 'lead')
+        expect(teller.list().map(({ parent }) => parent)).toEqual(['mid'])
+        teller.stop()
+    })
+
     test('a session waiting on its own workers is not finished until they are and it rests again', async () => {
         const w = world(['lead', 'mid', 'leaf'], [['lead', 'mid'], ['mid', 'leaf']])
         const teller = w.make()

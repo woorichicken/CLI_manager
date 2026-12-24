@@ -198,7 +198,7 @@ test.describe('T690 bots on another Mac (unit)', () => {
         expect(owed).toMatchObject({ name: 'event' })
         expect(remote.botOf('macmini-june', 's-new')).toBe('event')
         expect(await remote.sendOwed(owed!, 's-new', 'hello')).toBe(true)
-        expect(calls.at(-1)).toEqual({ path: '/v1/bots/event/wake', body: { prompt: 'hello' } })
+        expect(calls.at(-1)).toEqual({ path: '/v1/bots/event/wake', body: { prompt: 'hello', byPerson: true } })
         expect(remote.owedPreamble('macmini-june', 's-new')).toBeNull()
         // a refusal there comes back with its code
         wakeAnswer = json(409, { error: { code: 'awaiting_input', message: 'The session is asking a question.' } })
@@ -323,7 +323,7 @@ test.describe('T690 bots on another Mac (unit)', () => {
         const first = hostSessions.tick()
         await new Promise((resolve) => setTimeout(resolve, 10))
         hostSessions.reveal('macmini-june', 's-closed')
-        expect(store.get('hostSessions')).toEqual({ dismissed: { 'macmini-june': ['s-other'] } })
+        expect(store.get('hostSessions')).toEqual({ dismissed: { 'macmini-june': ['s-other'] }, ended: {} })
         hold()
         await first
         await expect.poll(() => lists).toBe(2)

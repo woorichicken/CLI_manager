@@ -90,7 +90,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - Escape 키로 즉시 닫기
 - 세션을 닫아도 메모는 남는다(2026-12-23 사람 결정, 그 전엔 함께 지워졌다) — `ClosedMemos` 가 닫는 모든 길(`onSessionForgotten`)에서 글 있는 쪽을 config.json `closedMemos` 로 옮긴다(최근 500개, 넘치면 오래된 것부터). 사람이 지울 때까지 남고, 다른 맥 세션이 같은 id 로 다시 보이면 메모도 돌아간다. 닫기 직전 0.5초 안에 친 글은 `update-session-memo` 가 늦게 와도 받는다
 - 다른 맥에서 도는 세션(`remote.via: 'daemon'`)의 메모는 **그 맥의 것**이다(결정 0029, 2026-12-23) — `HostMemos` 가 10초 목록으로 받고 고치면 바로 보낸다. 안 닿으면 여기 두었다가 닿을 때 보내고, 양쪽이 고쳤으면 둘 다 남긴다. 세션의 `hostMemo` 가 그 상태이고 `HostMemoNote` 가 「Not on … yet」·「Can't reach …」·「too old」 한 줄을 그린다. `update-session-memo` 의 다섯째 인자 `seen` 은 창이 고치기 전에 보던 쪽들
-- **Memos 탭**(`app:memos`, ⌘6 · View ▾ › Memos → · 메모 창의 네모 넷 버튼 · 접힌 사이드바 줄): 글 있는 모든 세션(스레드·숨긴 세션도)의 메모를 사이드바 순서로 카드 한 장씩 — 누르면 그 세션, 연필은 카드 안 편집, 복사는 보이는 쪽, ⌘F 는 모든 쪽·세션·폴더 이름. 맨 아래 「Closed sessions」. `components/Memos/` · 순수 함수 `utils/memoCards.ts`
+- **Memos 탭**(`app:memos`, ⌘6 · View ▾ › Memos → · 메모 창의 네모 넷 버튼 · 접힌 사이드바 줄): 글 있는 모든 세션(스레드·숨긴 세션도)의 메모를 사이드바 순서로 카드 한 장씩 — 누르면 그 세션, 연필은 카드 안 편집, 휴지통은 두 번 눌러 지우기(열린 세션은 보이는 쪽만 — 한 쪽이면 메모, 닫힌 세션은 모든 쪽 · 다른 맥 세션은 아래 0029 길로 그 맥에서도), 복사는 보이는 쪽, ⌘F 는 모든 쪽·세션·폴더 이름. 맨 아래 「Closed sessions」. `components/Memos/` · 순수 함수 `utils/memoCards.ts`
   - 메모 창과 Memos 탭은 `utils/memoWrites.ts` 로 서로의 저장을 바로 듣는다(App 의 세션 사본은 메모 저장을 따라가지 않는다). 저장 전 타자가 있으면 그쪽이 이긴다
   - 종이 색은 Settings › General 「Memo paper」(`settings.memoPaper` yellow·dark, 없으면 yellow) — 두 화면이 `memoPaper.css` 의 같은 변수를 쓴다
 - **페이지**(1.20, 제보 533a22ba): 머리 줄 「새 페이지」(맨 끝에 빈 쪽) · ‹ ›(양 끝에서 돌아 감) · `n / N` · 쪽 지우기(글이 있는 쪽은 두 번 눌러야). 쪽이 하나면 넘김·지우기 버튼은 숨는다. 복사는 **보고 있는 쪽**만
