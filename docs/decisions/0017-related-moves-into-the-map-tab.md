@@ -83,7 +83,8 @@ list (List) or as a small map (Map), with the relation filter shared.
   [0020](0020-reaching-a-session-is-not-a-relation.md)) is drawn like `opened` (solid), and a pair
   that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
   added by hand.
-- The phone has no Map; its session header has its own Related sheet (agent visualisation ④'s phone pair, T247).
+- The phone's session header has its own Related sheet (agent visualisation ④'s phone pair, T247). Its Map view came later
+  (`phone/PhoneMapPanel.tsx`, T499 · T500) and does its own layout, search and list of leads for a 344 px screen (T1050–T1054).
 
 ## Reversal
 

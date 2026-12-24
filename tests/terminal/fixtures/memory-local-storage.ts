@@ -5,6 +5,7 @@ const existing = (globalThis as { localStorage?: { getItem?: unknown } }).localS
 if (typeof existing?.getItem !== 'function') {
     Object.defineProperty(globalThis, 'localStorage', {
         configurable: true,
+        writable: true,
         value: {
             getItem: (key: string) => values.get(key) ?? null,
             setItem: (key: string, value: string) => void values.set(key, String(value)),

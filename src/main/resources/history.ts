@@ -185,7 +185,8 @@ export function diskDrops(rows: SystemRow[]): ResourceEvent[] {
     return drops
 }
 
-export function pressureSpells(rows: SystemRow[]): ResourceEvent[] {
+/** `now` tells a spell that goes on from one at the end of what was asked for, or of what was recorded. */
+export function pressureSpells(rows: SystemRow[], now: number): ResourceEvent[] {
     const spells: SystemRow[][] = []
     for (const row of rows) {
         if (row.pressure < 2) continue
@@ -202,7 +203,7 @@ export function pressureSpells(rows: SystemRow[]): ResourceEvent[] {
         const swap = Math.max(...spell.map((row) => row.swapPeak))
         return {
             at, until, kind: 'memory-pressure' as const, severe: true, title: critical ? 'Memory ran out' : 'Memory ran short',
-            detail: `${until >= newest ? `For ${minutes} min so far` : `For ${minutes} min`} · up to ${memoryWords(swap)} moved to disk`
+            detail: `${until >= newest && now - until <= GAP_MS ? `For ${minutes} min so far` : `For ${minutes} min`} · up to ${memoryWords(swap)} moved to disk`
         }
     })
 }
@@ -217,8 +218,8 @@ const RESUMED_WORDS: Record<Told, { title: string; detail: string }> = {
     failed: { title: 'Recording went on again', detail: 'The program that reads this Mac runs again' }
 }
 
-export function eventsOf(rows: SystemRow[], stored: StoredEvent[]): ResourceEvent[] {
-    const events: ResourceEvent[] = [...bursts(stored, 'opened'), ...bursts(stored, 'ended'), ...diskDrops(rows), ...pressureSpells(rows)]
+export function eventsOf(rows: SystemRow[], stored: StoredEvent[], now: number): ResourceEvent[] {
+    const events: ResourceEvent[] = [...bursts(stored, 'opened'), ...bursts(stored, 'ended'), ...diskDrops(rows), ...pressureSpells(rows, now)]
     for (const event of stored) {
         if (event.kind === 'started') events.push({ at: event.at, kind: 'app-started', title: event.afterRestart ? 'The Mac restarted' : 'CLI Manager started', detail: event.afterRestart ? 'CLI Manager started again after it' : 'Nothing is recorded while it is closed', severe: false })
         if (event.kind === 'stopped' && event.why !== 'closed' && !event.sinceStart) events.push({ at: event.at, kind: 'recording-stopped', ...STOPPED_WORDS[event.why], severe: false })

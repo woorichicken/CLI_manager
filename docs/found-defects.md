@@ -23,6 +23,20 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 4줄 이상인 `/스킬` 메시지는 진짜 Claude Code 가 명령으로 읽지 않는다 — Send to agent 는 늘 그렇다
+- Date: 2026-12-24
+- Where: `src/renderer/src/utils/sendToAgent.ts` `sendToAgentText`(말 + 빈 줄 + 세션 정보 2~3줄) · Chat 에 사람이 직접 쓴 4줄 이상의 `/스킬 …`.
+- What: Claude Code 는 3줄 또는 800자가 넘는 붙여넣기를 `<pasted_content>` 로 감싸 보통 글로 읽는다(2.1.353 기록: 3줄까지 23건은 명령, 5줄·15줄은 아님). Send to agent 로 `/progress-report` 를 보내면 5줄이라 그렇게 된다. 글은 간다. 2.1.358 에 4줄짜리를 하나 보내 보니 감싼 글로 기록됐고, 그때는 모델이 글을 읽고 스킬을 스스로 불렀다 — 늘 그런다는 보장은 없다. Send to agent 자체는 코드로만 봤다. 모의 Claude 도 이제 같은 규칙이다.
+- Surfaced by: 답장하기(b7e9d057)의 PR 리뷰.
+- Fix direction: 스킬이면 `withSkillReply` 처럼 정보를 그 아래 한 줄로. Chat 은 3줄이 넘으면 입력칸에서 스킬 색을 빼거나 알려 준다.
+
+### 🐛 폰 Chat — `@`·`/` 목록의 맨 아랫줄이 뒤의 대화 글과 겹쳐 보인다
+- Date: 2026-12-24
+- Where: `src/renderer/src/phone/phone.css` 의 `.chat-complete` mask.
+- What: 목록 끝을 흐리게 하는 mask 가 배경까지 투명하게 만들어, 마지막 줄 뒤로 대화가 비친다(344 폭 캡처에서 봄).
+- Surfaced by: 답장하기(b7e9d057) 목업을 찍다가.
+- Fix direction: 줄만 흐리게 하고 목록 배경은 불투명하게 둔다.
+
 ### 🐛 봇을 새 대화로 깨운 Autocron·에이전트·웹훅의 첫 줄이 Chat 에서 사람 말로 보인다
 - Date: 2026-12-25
 - Where: `src/main/ConversationService.ts` `turnsAsShown` — 보낸 이 표시(`markApiTurns`)를 단 뒤에 봇 안내(`stripBotPreamble`)를 뗀다.

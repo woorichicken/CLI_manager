@@ -4,6 +4,7 @@ import http from 'http'
 import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
+import { splitReply, withReply } from '../../src/shared/replyTo'
 import { closeApp, launchAppWithWorkspaces, REPO_ROOT, waitForBufferText, writeToTerminal, type LaunchResult } from './helpers'
 
 /**
@@ -104,6 +105,25 @@ test.describe('T1496 a picked element goes into the box on screen', () => {
         await pickInto(page, ONE, 'Make it wider')
         await expectKept(page, ONE.id, ['half a thought', 'Pay now', 'Make it wider'])
         expect(await savedOf(page, ONE.id)).toMatch(/^half a thought\nFrom the in-app browser/)
+    })
+
+    test('among the words of a reply, whose quote stays a quote', async () => {
+        const { page } = app!
+        const reply = { at: null, quote: 'Use the blue one.' }
+        await page.evaluate(([id, draft]) => localStorage.setItem('chat-drafts', JSON.stringify({ [id]: draft })), [ONE.id, withReply(reply, 'half a thought')])
+        await page.reload()
+        await show(page, ONE, 'chat')
+        const box = boxOf(page, ONE.id)
+        const card = page.locator(`[data-testid="chat-view"][data-session-id="${ONE.id}"]:visible`).getByTestId('chat-reply-card')
+        await expect(box).toHaveValue('half a thought')
+        await expect(card).toContainText(reply.quote)
+        await pickInto(page, ONE, 'Make it wider')
+        await expect(box).toHaveValue(/^half a thought\nFrom the in-app browser[\s\S]*Make it wider/)
+        await expect(card).toContainText(reply.quote)
+        await box.click()
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
+        await page.keyboard.type(' typed on')
+        expect(splitReply(await savedOf(page, ONE.id))).toEqual({ reply, words: await box.inputValue() })
     })
 
     test('into an empty box', async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Code, Copy, ExternalLink, FolderOpen, Globe, MessageSquareQuote } from 'lucide-react'
+import { Code, Copy, CornerUpLeft, ExternalLink, FolderOpen, Globe } from 'lucide-react'
+import type { ReplyTo } from '../../../../shared/replyTo'
 import type { ChatTransport } from '../../../../shared/conversation'
 import { webAddressOf } from '../../utils/terminalLinks'
 
@@ -13,11 +14,8 @@ export interface ChatMenuTarget {
     x: number
     y: number
     text: string
-    /**
-     * «Comment in chat» (20c1c93b, experimental): words picked in one of the agent's answers, as they go in the
-     * message box — the answer's metadata and the words quoted (chatLib commentInChat). Absent: no such item.
-     */
-    comment?: string
+    /** The words are picked in one of the agent's answers: they can be replied to. */
+    reply?: ReplyTo
 }
 
 /** The words a right-click in the chat acts on, or null when there are none (no menu then). */
@@ -43,7 +41,7 @@ function oneLine(text: string): boolean {
     return !/\n/.test(text) && text.length <= 1024
 }
 
-export function ChatContextMenu({ target, sessionId, transport, onClose, onComment }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void; onComment?: (text: string) => void }) {
+export function ChatContextMenu({ target, sessionId, transport, onClose, onReply }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void; onReply?: (reply: ReplyTo) => void }) {
     const menu = useRef<HTMLDivElement>(null)
     const [place, setPlace] = useState({ left: target.x, top: target.y })
     const [copied, setCopied] = useState(false)
@@ -101,13 +99,13 @@ export function ChatContextMenu({ target, sessionId, transport, onClose, onComme
             <button type="button" role="menuitem" className={item} data-testid="chat-menu-copy" onClick={() => void copy().catch(() => onClose())}>
                 <Copy size={14} /> {copied ? 'Copied' : 'Copy'}
             </button>
-            {target.comment && onComment && (
-                <button type="button" role="menuitem" className={item} data-testid="chat-menu-comment" title="Put the answer's link and these words in the message box, to comment on them"
+            {target.reply && onReply && (
+                <button type="button" role="menuitem" className={item} data-testid="chat-menu-reply" title="Reply to these words"
                     onClick={() => {
                         onClose()
-                        onComment(target.comment!)
+                        onReply(target.reply!)
                     }}>
-                    <MessageSquareQuote size={14} /> Comment in chat
+                    <CornerUpLeft size={14} /> Reply
                 </button>
             )}
             {editor && (

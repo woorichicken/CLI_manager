@@ -12,7 +12,7 @@ export const KEEP_DAYS = 7
 export const FINE_MS = DAY_MS
 export const COARSE_MS = 5 * MINUTE_MS
 export const MAX_BYTES = 60 * 1024 * 1024
-/** Less free disk than this: nothing more is written, so the log is never what fills it. */
+/** Less free disk than this: no minute is added, so the log is never what fills it. */
 export const MIN_FREE_DISK_BYTES = 2 * 1000 ** 3
 const EVENTS_MAX = 5_000
 /** SQLITE_CORRUPT, SQLITE_NOTADB */
@@ -203,10 +203,17 @@ export class ResourceLog {
             remove('system', group)
             this.putSystem(condenseSystem(group))
         }
+        const who = this.database.prepare('SELECT kind, key FROM who WHERE id = ?')
+        const known = new Map<number, string>()
+        const userOf = (id: number): string => {
+            const row = known.has(id) ? undefined : who.get(id) as Pick<Who, 'kind' | 'key'> | undefined
+            if (row) known.set(id, `${row.kind}:${row.key}`)
+            return known.get(id) ?? String(id)
+        }
         for (const group of groups(this.all<{ at: number; ms: number; rows: string }>('SELECT * FROM users WHERE at <= ? AND ms < ? ORDER BY at', limit, COARSE_MS - MINUTE_MS))) {
             remove('users', group)
             const ms = group.reduce((sum, row) => sum + row.ms, 0)
-            this.putUsers(group[group.length - 1].at, ms, condenseUsers(group.map((row) => ({ ms: row.ms, users: unpackUsers(row.rows) }))))
+            this.putUsers(group[group.length - 1].at, ms, condenseUsers(group.map((row) => ({ ms: row.ms, users: unpackUsers(row.rows) })), userOf))
         }
     }
 
