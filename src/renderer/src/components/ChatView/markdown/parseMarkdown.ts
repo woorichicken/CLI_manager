@@ -327,8 +327,9 @@ export function isTableSeparator(line: string): boolean {
 }
 
 function cells(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
+  // `\|` is a pipe in its cell, in code too (GFM)
+  const trimmed = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  return trimmed.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
 }
 function lineAt(lines: string[], index: number): string {
   return lines[index] ?? "";
