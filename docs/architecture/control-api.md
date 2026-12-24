@@ -556,7 +556,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | GET | `/v1/crons` | `{ crons: CronView[], runs: CronRun[] }` — each job with `nextRunAt`, `lastRun`, `problem` |
 | POST | `/v1/crons` | `{ name, schedule, mode?, agent? \| template?, cwd?, loopProjectId?, bot?, ownerBot?, task?, prompt, missed?: { policy, withinMinutes }, enabled?, runNow? }` → `201 { cron }`; `createdBy` = the client name. `runNow: true` runs the new job once right away (like «Run now», waits until the session is up) → `201 { cron, run }`; a non-boolean `runNow` → `400` and nothing is saved |
 | GET | `/v1/crons/:cron` | `{ cron }` — `:cron` is the id or the name (case ignored); unknown, or a name two old jobs share → `404 cron_not_found` |
-| POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. `ownerBot: null` takes the bot off. Bad input → `400` naming the field |
+| POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`; a part left out of `missed` keeps its value too. `ownerBot: null` takes the bot off. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
 | GET | `/v1/crons/:cron/runs` | `{ runs }`, newest first |
 | POST | `/v1/crons/:cron/run` | Run now → `{ run }`. Optional `expect` restricts delivery to an observed lead session (below). `wait: false`: a refusal within 1.5 s still comes back, else `202 { started: true }` — how it went is the run's row (another Mac asks this way: an agent can take a minute to come up) |
