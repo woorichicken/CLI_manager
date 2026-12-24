@@ -107,6 +107,9 @@ interface FormProps {
     owner?: { mac: Pick<OwnerMac, 'id' | 'name'>; rev?: string }
 }
 
+/** CronStore's own words for a job that is not there. */
+const NO_SUCH_JOB = 'no such job'
+
 /** What another person changed of a job while it was edited here, in words. */
 function changedWords(before: CronView, now: CronView): string {
     const parts: Array<[string, (job: CronView) => unknown]> = [
@@ -117,7 +120,9 @@ function changedWords(before: CronView, now: CronView): string {
     return changed.length ? `its ${changed.join(', ')} ${changed.length === 1 ? 'was' : 'were'} changed` : 'it was changed'
 }
 
-export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, onSaved, macs = [], owner }: FormProps) {
+export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onCancel, onSaved, macs = [], owner }: FormProps) {
+    // the job the form was opened on, also when it leaves the list meanwhile: Save must not make it anew
+    const [initial] = useState(asked)
     const [macId, setMacId] = useState<string | null>(owner?.mac.id ?? null)
     const mac = owner?.mac ?? macs.find((entry) => entry.id === macId) ?? null
     const [read, setThere] = useState<{ macId: string; choices: OwnerCronChoices } | null>(null)
@@ -238,7 +243,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         setSaving(false)
         // nothing runs unless the save went through — a bad form keeps its error and stays open
         if (result.success && result.data) onSaved(result.data, runNow)
-        else setError(result.error ?? 'Could not save')
+        else setError(result.error === NO_SUCH_JOB ? 'This job was deleted meanwhile — nothing was saved.' : result.error ?? 'Could not save')
     }
 
     const label = 'block text-[11px] uppercase tracking-wide text-gray-500 mb-1'
