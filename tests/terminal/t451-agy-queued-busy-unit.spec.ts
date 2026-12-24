@@ -75,7 +75,7 @@ test.describe('T451 the Chat of a queued agy turn', () => {
                 codexInput: () => ({ typed: '' })
             },
             hasTerminal: () => true,
-            writeInput: (_id, data) => writes.push(data),
+            writeInput: (_id, data) => void writes.push(data),
             type: async () => true,
             onChange: () => undefined
         }
