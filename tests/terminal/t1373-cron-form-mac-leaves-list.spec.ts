@@ -4,7 +4,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1373 — A new Autocron job is written for another Mac and that Mac leaves the list meanwhile (its host entry removed,
  * out of the group): Save does not make the job on this Mac, with the other's folder in it. When it is listed again, the
- * job goes to it with nothing of this Mac's in it.
+ * job goes to it with no loop and no bot of this Mac's in it.
  */
 
 const ENTRY = `
@@ -15,8 +15,8 @@ import { CronForm } from '@r/components/LoopDashboard/AutocronPanel'
 const did: string[] = []
 const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
 Object.assign(window, { did, api: {
-    listBots: async () => ({ bots: [], root: '' }),
-    getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: [], loops: [] } }),
+    listBots: async () => ({ bots: [{ name: 'mine' }], root: '' }),
+    getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: ['its-own'], loops: [] } }),
     createCron: async (input: { cwd: string }) => { did.push('here ' + input.cwd); return { success: true, data: { ...input, id: 'new' } } },
     saveOwnerCron: async (mac: string, _id: string | null, input: { cwd: string; loopProjectId?: string }) => { did.push(mac + ' ' + (input.loopProjectId === undefined ? input.cwd : 'loop «' + input.loopProjectId + '»')); return { ok: false, message: 'no answer' } }
 } })
@@ -74,3 +74,18 @@ test('with that Mac gone and listed again, a loop of this Mac is not sent to it'
     await view.page.getByTestId('autocron-save').click()
     await expect.poll(did).toEqual(['mini loop «»'])
 })
+
+for (const [kind, field] of [['new', 'autocron-owner-bot'], ['bot', 'autocron-bot']] as const) {
+    test(`with that Mac gone, the bots to pick from are still that Mac's (${field})`, async () => {
+        const bots = view.page.getByTestId(field)
+        await view.page.getByTestId(`autocron-mode-${kind}`).click()
+        await expect(bots.locator('option[value="its-own"]')).toHaveCount(1)
+        await view.page.evaluate(() => (window as unknown as { leave: () => void }).leave())
+        await view.page.waitForTimeout(200)
+        await expect(bots.locator('option[value="mine"]')).toHaveCount(0)
+        await expect(bots.locator('option[value="its-own"]')).toHaveCount(1)
+        await view.page.getByTestId('autocron-mac').selectOption({ label: 'This Mac' })
+        await expect(bots.locator('option[value="mine"]')).toHaveCount(1)
+        await expect(bots.locator('option[value="its-own"]')).toHaveCount(0)
+    })
+}

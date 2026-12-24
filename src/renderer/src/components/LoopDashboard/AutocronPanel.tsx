@@ -125,6 +125,10 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
     const [initial] = useState(asked)
     const [macId, setMacId] = useState<string | null>(owner?.mac.id ?? null)
     const mac = owner?.mac ?? macs.find((entry) => entry.id === macId) ?? null
+    // the Mac picked as it was last listed: gone from the list, its bots are still the ones to pick from, not this Mac's
+    const lastListed = useRef(mac)
+    if (mac) lastListed.current = mac
+    const picked = macId ? lastListed.current : null
     const [read, setThere] = useState<{ macId: string; choices: OwnerCronChoices } | null>(null)
     // another Mac's choices are never this one's, not even for one render
     const there = read && read.macId === macId ? read.choices : null
@@ -346,7 +350,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                         </div>
                     </>
                 ) : mode === 'bot' ? (
-                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} elsewhere={mac ? there?.bots ?? null : undefined} unread={mac && there && !there.bots ? `${mac.name} did not say which bots it has.` : undefined} />
+                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} elsewhere={picked ? there?.bots ?? null : undefined} unread={picked && there && !there.bots ? `${picked.name} did not say which bots it has.` : undefined} />
                 ) : (
                     <div>
                         <span className={label}>Loop</span>
@@ -365,7 +369,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     </div>
                 )}
 
-                {mode !== 'bot' && <AutocronOwnerBotField value={ownerBot} onChange={setOwnerBot} label={label} field={field} elsewhere={mac ? { name: mac.name, bots: there ? there.bots : undefined } : undefined} />}
+                {mode !== 'bot' && <AutocronOwnerBotField value={ownerBot} onChange={setOwnerBot} label={label} field={field} elsewhere={picked ? { name: picked.name, bots: there ? there.bots : undefined } : undefined} />}
 
                 {!(mode === 'bot' && task === 'tidy') && (
                     <div>
