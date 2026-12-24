@@ -381,4 +381,10 @@ test.describe('T464 the lines shown start inside a private key', () => {
             expect(lines.filter((line) => line.startsWith('after '))).toEqual(after)
         }
     })
+
+    test('a first line alone, before what is shown, hides none of it', async () => {
+        const words = Array.from({ length: SHELL_PEEK_LINES + 50 }, (_, row) => `line ${row}.`)
+        const mirror = await mirrorWith([`notes.md: ${KEY[0]}`, ...words].join('\r\n'), 100)
+        expect((await buildShellPeek(ID, { mirror, mask: {} })).lines.map(lineText)).toEqual(words.slice(-SHELL_PEEK_LINES))
+    })
 })

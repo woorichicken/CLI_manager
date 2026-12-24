@@ -14,7 +14,7 @@ import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhonePush } from '../../src/main/phone/PhonePush'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import { maskSnapshot } from '../../src/main/phone/phoneApi'
-import { keepLastLines, maskSecretLines } from '../../src/main/maskSecrets'
+import { keepLastLines, maskSecretLines, PRIVATE_KEY_LINES } from '../../src/main/maskSecrets'
 import { readPrompt } from '../../src/main/promptScreen'
 import { createChatCommandLister } from '../../src/main/chatCommands'
 import type { ConversationSnapshot } from '../../src/shared/conversation'
@@ -474,6 +474,30 @@ test.describe('T79 a log that keeps its last lines', () => {
             }
             expect(maskSecretLines(kept, { joinLines: false }).lines).toEqual(Array.from({ length: 20 }, (_, row) => `request ${row + 30} took 3 ms`))
         }
+    })
+
+    test('a first line that never ends hides one-word lines no longer than a key is', () => {
+        const kept: string[] = []
+        let stoodFor = 0
+        for (let row = 0; row <= PRIVATE_KEY_LINES + 20; row++) {
+            kept.push(row === 0 ? BEGIN : 'tick')
+            stoodFor = keepLastLines(kept, 20, stoodFor)
+            if (row === PRIVATE_KEY_LINES) expect(maskSecretLines(kept, { joinLines: false }).lines).not.toContain('tick')
+        }
+        expect(maskSecretLines(kept, { joinLines: false }).lines).toEqual(Array(20).fill('tick'))
+    })
+
+    test('a real one, a line at a time through a list shorter than it', () => {
+        const key = crypto.generateKeyPairSync('rsa', { modulusLength: 4096, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trimEnd().split('\n')
+        const kept: string[] = []
+        let stoodFor = 0
+        for (const line of [...key, ...Array.from({ length: 30 }, (_, row) => `then ${row}.`)]) {
+            kept.push(line)
+            stoodFor = keepLastLines(kept, 20, stoodFor)
+            const shown = maskSecretLines(kept, { joinLines: false }).lines
+            for (const row of key.slice(1, -1)) expect(shown).not.toContain(row)
+        }
+        expect(kept).toEqual(Array.from({ length: 20 }, (_, row) => `then ${row + 10}.`))
     })
 
     test('a real one, cut at every line', () => {

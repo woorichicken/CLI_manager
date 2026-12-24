@@ -115,19 +115,27 @@ export const PRIVATE_KEY_LINES = 120
 
 /**
  * Keeps the last `max` lines, in place. The first line of a private key is what hides the rest of it: when that one goes
- * and the key does not, it stands in for the first line kept. Only as long as the lines read like a key: one that never
- * ends (a first line quoted in an error) hides nothing of what comes after it.
+ * and the key does not, it stands in for the first line kept. Only as long as the lines read like a key, and no further
+ * than one reaches (`PRIVATE_KEY_LINES`). A list trimmed again and again passes back what this returned: how far from
+ * the key's first line the one standing in is.
  */
-export function keepLastLines(lines: string[], max: number): void {
-    if (lines.length <= max) return
+export function keepLastLines(lines: string[], max: number, stoodFor = 0): number {
+    if (lines.length <= max) return stoodFor
     let begin: string | null = null
-    for (const line of lines.splice(0, lines.length - max)) {
+    let from = 0
+    lines.splice(0, lines.length - max).forEach((line, i) => {
         const opens = PRIVATE_KEY_BEGIN.exec(line)?.[0]
-        if (opens) begin = opens
-        else if (!PRIVATE_KEY_REST.test(line)) begin = null
+        if (opens) {
+            begin = opens
+            from = i === 0 ? stoodFor : 0
+        } else if (!PRIVATE_KEY_REST.test(line)) begin = null
         if (PRIVATE_KEY_END.test(line)) begin = null
-    }
-    if (begin !== null && lines.length > 0 && !PRIVATE_KEY_BEGIN.test(lines[0]) && PRIVATE_KEY_REST.test(lines[0])) lines[0] = PRIVATE_KEY_END.test(lines[0]) ? `${begin}${lines[0]}` : begin
+        from++
+    })
+    const first = lines[0]
+    if (begin === null || from > PRIVATE_KEY_LINES || first === undefined || PRIVATE_KEY_BEGIN.test(first) || !PRIVATE_KEY_REST.test(first)) return 0
+    lines[0] = PRIVATE_KEY_END.test(first) ? `${begin}${first}` : begin
+    return from
 }
 
 /**

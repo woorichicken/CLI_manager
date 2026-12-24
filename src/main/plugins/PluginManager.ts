@@ -83,6 +83,8 @@ interface Live {
     restartTimer: ReturnType<typeof setTimeout> | null
     /** unified server + `[panel]` log lines, capped at PLUGIN_LOG_LINES */
     log: string[]
+    /** what `keepLastLines` last returned for `log` */
+    logStoodFor: number
 }
 
 const oneLine = (value: unknown, max: number): string | null => {
@@ -472,7 +474,8 @@ export class PluginManager {
                 manifest: null,
                 problem: null,
                 restartTimer: null,
-                log: []
+                log: [],
+                logStoodFor: 0
             }
             this.live.set(id, live)
         }
@@ -535,7 +538,7 @@ export class PluginManager {
 
     private appendLog(live: Live, line: string): void {
         live.log.push(line.slice(0, PLUGIN_LOG_LINE_MAX))
-        keepLastLines(live.log, PLUGIN_LOG_LINES)
+        live.logStoodFor = keepLastLines(live.log, PLUGIN_LOG_LINES, live.logStoodFor)
     }
 
     private onServerExit(id: string, server: PluginServer, why: string): void {
