@@ -159,7 +159,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             if (loadedSettings) {
                 // Auto-fix: trim custom editor path if it has whitespace
                 const trimmedEditorPath = (loadedSettings.customEditorPath || '').trim()
-                const needsAutoFix = loadedSettings.customEditorPath !== trimmedEditorPath
+                const needsAutoFix = !!loadedSettings.customEditorPath && loadedSettings.customEditorPath !== trimmedEditorPath
 
                 // Update settings with trimmed value
                 const cleanedSettings = {
@@ -167,6 +167,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                     customEditorPath: trimmedEditorPath || undefined
                 }
 
+                settingsNowRef.current = cleanedSettings
                 setSettings(cleanedSettings)
                 loadedRef.current.settings = comparableSettings(cleanedSettings)
                 // Check if current shell is a custom path
@@ -191,6 +192,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         if (parts.includes('loop')) readPart('loop', () => window.api.getLoopConfig(), (result) => {
             if (!result?.success || !result.data) throw new Error('no loop settings')
             loadedRef.current.loop = JSON.stringify(result.data)
+            loopNowRef.current = result.data
             setLoopConfig(result.data)
         })
     }
@@ -265,7 +267,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     const loopNowRef = useRef(loopConfig)
     loopNowRef.current = loopConfig
 
-    const handleSave = async () => {
+    /** Save, with `also` set; onSaved runs once everything is saved, just before Settings closes. */
+    const handleSave = async (also: Partial<UserSettings> = {}, onSaved?: () => void) => {
         if (saveHeld) return
         if (claudeAccount.changed && !claudeAccount.nameOk) {
             void claudeAccount.save()
@@ -274,17 +277,18 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             return
         }
         // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
-        await window.api.saveSettings({ ...settings, loopDetection: loopConfig })
+        await window.api.saveSettings({ ...settings, ...also, loopDetection: loopConfig })
         await window.api.saveTemplates(templates)
         await window.api.setLoopConfig(loopNowRef.current).catch(() => {
             // Ignore errors saving loop config
         })
-        onSave?.({ ...settingsNowRef.current, loopDetection: loopNowRef.current })
+        onSave?.({ ...settingsNowRef.current, ...also, loopDetection: loopNowRef.current })
         if (!(await claudeAccount.save())) {
             setActiveCategory('agents')
             claudeAccount.reveal()
             return
         }
+        onSaved?.()
         onClose()
     }
 
@@ -693,13 +697,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </p>
                                             </div>
                                             <button
-                                                onClick={async () => {
-                                                    const saved = await window.api.getSettings()
-                                                    await window.api.saveSettings({ ...saved, hasCompletedOnboarding: false })
-                                                    onResetOnboarding?.()
-                                                    onClose()
-                                                }}
-                                                className="px-3 py-1.5 text-xs bg-white/10 hover:bg-white/20 text-white rounded transition-colors"
+                                                onClick={() => void handleSave({ hasCompletedOnboarding: false }, onResetOnboarding)}
+                                                disabled={!!saveHeld}
+                                                className="px-3 py-1.5 text-xs bg-white/10 hover:bg-white/20 text-white rounded transition-colors disabled:opacity-50"
                                             >
                                                 Show Again
                                             </button>
@@ -2381,7 +2381,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             Cancel
                         </button>
                         <button
-                            onClick={handleSave}
+                            onClick={() => void handleSave()}
                             disabled={saveHeld !== null}
                             aria-describedby={saveHeld ? 'settings-save-note' : undefined}
                             className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors disabled:opacity-50 disabled:hover:bg-blue-600"

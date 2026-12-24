@@ -9,7 +9,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Settings } from '@r/components/Settings'
 
-const stored = { settings: { theme: 'dark', fontSize: 19, defaultShell: 'zsh', defaultEditor: 'vscode' }, templates: [{ id: 't', name: 'Mine', icon: 'terminal', description: '', command: 'claude' }], loop: { success: true, data: { countMode: 'start', patterns: [] } } }
+const stored = { settings: { theme: 'dark', fontSize: 19, defaultShell: 'zsh', defaultEditor: 'vscode', customEditorPath: '' }, templates: [{ id: 't', name: 'Mine', icon: 'terminal', description: '', command: 'claude' }], loop: { success: true, data: { countMode: 'start', patterns: [] } } }
 const pending = {}
 const read = (part) => () => new Promise((resolve, reject) => { pending[part] = { answer: () => resolve(stored[part]), fail: () => reject(new Error('no answer')) } })
 const saves = []
@@ -19,7 +19,7 @@ const api = {
     checkGitConfig: async () => ({ success: false }), getAppVersion: async () => '1.0.0', getLocalClaudeAccount: async () => ({ mode: 'none' })
 }
 const known = new Proxy(api, { get: (all, name) => all[name] ?? (name.startsWith('on') ? () => () => {} : async () => null) })
-Object.assign(window, { api: known, saves, answer: (part) => pending[part].answer(), fail: (part) => pending[part].fail() })
+Object.assign(window, { api: known, stored, saves, answer: (part) => pending[part].answer(), fail: (part) => pending[part].fail() })
 function App() {
     const [open, setOpen] = useState(true)
     return <main><button onClick={() => setOpen(true)}>Open it</button><Settings isOpen={open} onClose={() => setOpen(false)} onSave={() => {}} /></main>
@@ -27,7 +27,7 @@ function App() {
 createRoot(document.getElementById('root')!).render(<App />)
 `
 type Part = 'settings' | 'templates' | 'loop'
-type Page = { answer: (part: Part) => void; fail: (part: Part) => void; saves: Array<[Part, any]> }
+type Page = { answer: (part: Part) => void; fail: (part: Part) => void; saves: Array<[Part, any]>; stored: { settings: Partial<UserSettings> } }
 let view: ComponentPage
 test.beforeAll(async () => {
     view = await openComponentPage(ENTRY)
@@ -78,6 +78,30 @@ for (const late of PARTS) {
         await expect(save()).toBeEnabled()
     })
 }
+
+test('T1486 opening it saves nothing, but for spaces around the editor path', async () => {
+    await view.page.evaluate(() => void delete (window as unknown as Page).stored.settings.customEditorPath)
+    await tell('answer', ...PARTS)
+    await expect(save()).toBeEnabled()
+    expect(await saves()).toEqual([])
+    await view.page.reload()
+    await view.page.evaluate(() => void ((window as unknown as Page).stored.settings.customEditorPath = ' /usr/local/bin/ed '))
+    await tell('answer', ...PARTS)
+    await expect.poll(saves).toMatchObject([['settings', { customEditorPath: '/usr/local/bin/ed', fontSize: 19 }]])
+})
+
+test('T1486 Show Again keeps what was edited, and waits for what was not read', async () => {
+    const again = view.page.getByRole('button', { name: 'Show Again' })
+    await view.page.getByRole('button', { name: 'General', exact: true }).click()
+    await expect(again).toBeDisabled()
+    await tell('answer', ...PARTS)
+    await expect(again).toBeEnabled()
+    await view.page.getByPlaceholder('queues status --json').fill('my-queues')
+    await again.click()
+    await expect.poll(async () => (await saves()).map(([part]) => part)).toEqual(PARTS)
+    expect((await saves())[0][1]).toMatchObject({ statusCommand: 'my-queues', fontSize: 19, hasCompletedOnboarding: false })
+    await expect(save()).toHaveCount(0)
+})
 
 test('T1486 opened again it reads again, and an answer to the opening before does not count', async () => {
     await tell('answer', ...PARTS)

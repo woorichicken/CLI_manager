@@ -50,6 +50,7 @@ test('T1485 hooks turned off in Settings stay off after a later save of the wind
     const installed = (): boolean => fs.readFileSync(claudeSettings, 'utf8').includes('claude-hook.sh')
     await expect.poll(installed, { timeout: 20_000 }).toBe(true)
 
+    const before = await page.evaluate(() => window.api.getSettings())
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByRole('button', { name: 'Agents', exact: true }).click()
     await page.locator('div:has(> h3:text-is("Official Agent Hooks"))').locator('button.relative.w-11.h-6').first().click()
@@ -70,4 +71,7 @@ test('T1485 hooks turned off in Settings stay off after a later save of the wind
     expect(saved().agentHooks.enabled).toBe(false)
     expect(saved().usageAlerts.claudeThresholdPercent).toBe(95)
     expect(installed()).toBe(false)
+
+    await page.evaluate((settings) => window.api.saveSettings(settings), before)
+    expect([saved().agentHooks.enabled, saved().usageAlerts.claudeThresholdPercent], 'a window saving the copy it had').toEqual([false, 95])
 })
