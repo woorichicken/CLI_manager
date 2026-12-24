@@ -117,15 +117,38 @@ test.describe('T1498 written words are kept', () => {
         await expect(page.getByTestId('inbox-reply-kept')).toHaveCount(0)
     })
 
+    async function showBot(page: Page, bot: string): Promise<void> {
+        await page.locator(`[data-sidebar-bot="${bot}"] [data-sidebar-bot-row]`).click({ button: 'right' })
+        await page.locator(`[data-sidebar-bot-menu="${bot}"]`).getByText('Bot settings…').click()
+        await expect(page.locator('[data-bot-wake-input]')).toHaveAttribute('aria-label', `Wake ${bot}`)
+    }
+
+    test('a wake on its way stays so when an earlier Talk is answered: it is not sent twice', async () => {
+        const { page } = app!
+        const [answerTalk, answerWake] = [await hold('open-bot'), await hold('wake-bot')]
+        const send = page.locator('[data-bot-wake-send]')
+        await showBot(page, 'scout')
+        await page.locator('[data-bot-talk]').click()
+        await showBot(page, 'keeper')
+        await showBot(page, 'scout')
+        await page.locator('[data-bot-wake-input]').fill('look at the queue')
+        await send.click()
+        await expect(send).toHaveText('Waking…')
+        await answerTalk({ ok: false, message: 'Its terminal did not start.' })
+        await expect(page.locator('[data-bot-detail-message]')).toHaveText('Its terminal did not start.')
+        await expect(send).toHaveText('Waking…')
+        await expect(send).toBeDisabled()
+        await answerWake({ ok: true, sessionId: 'x', status: 'typed' })
+        await expect(page.locator('[data-bot-detail-message]')).toContainText('Woke scout')
+        await expect(send).toHaveText('Wake')
+        await expect(page.locator('[data-bot-wake-input]')).toHaveValue('')
+    })
+
     test('a bot’s Wake line: each bot its own, through a wake that fails while another is on screen', async () => {
         const { page } = app!
         const answer = await hold('wake-bot')
         const line = page.locator('[data-bot-wake-input]')
-        const show = async (bot: string): Promise<void> => {
-            await page.locator(`[data-sidebar-bot="${bot}"] [data-sidebar-bot-row]`).click({ button: 'right' })
-            await page.locator(`[data-sidebar-bot-menu="${bot}"]`).getByText('Bot settings…').click()
-            await expect(line).toHaveAttribute('aria-label', `Wake ${bot}`)
-        }
+        const show = (bot: string): Promise<void> => showBot(page, bot)
         await show('scout')
         await line.fill('look at the queue')
         await show('keeper')

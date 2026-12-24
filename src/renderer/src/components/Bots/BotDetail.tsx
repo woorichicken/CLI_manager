@@ -119,7 +119,8 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
     const { message } = status
     const [doing, setDoing] = useState<'talk' | 'undo' | null>(null)
     const busy = status.waking ? 'wake' : doing
-    const setMessage = (next: BotMessage | null): void => wakeDrafts.set(bot.key, { status: next ? { waking: false, message: next } : QUIET })
+    // an answer to Talk or Undo can come while a wake is on its way: only the wake's own end ends it
+    const setMessage = (message: BotMessage): void => wakeDrafts.set(bot.key, { status: { ...wakeDrafts.get(bot.key).status, message } })
     const connection = useRemoteBotConnection(bot.host ?? NO_PROBLEM, bot.sessionId)
     const openFile = actions.onOpenFile
     const editorWhy = bot.host ? `The file is on ${bot.host.hostName} — open it there, or use Edit here.` : undefined
