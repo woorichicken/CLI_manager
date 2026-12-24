@@ -58,6 +58,8 @@ const NOT_INTERACTIVE = new Set(['acp', 'agent', 'agents', 'changelog', 'help', 
 
 /** agy 1.5.16 options that take a value (`agy --help`), so the value is kept with its option. */
 const VALUE_FLAGS = new Set(['--add-dir', '--agent', '--effort', '--input-format', '--json-schema', '--log-file', '--mode', '--model', '--output-format', '--print-timeout', '--project', '--settings'])
+/** What follows is the first prompt. */
+const PROMPT_FLAG = /^(?:-i|--prompt-interactive)(?:=|$)/
 
 export class AgySessionSync {
     private timer: NodeJS.Timeout | null = null
@@ -178,8 +180,9 @@ function agyArguments(args: string): string[] | null {
 
 /**
  * The command that started agy, without the conversation it named, so `--conversation <id>` can be
- * added: `--conversation X` · `--conversation=X` · `-r X` · `--resume X` · `-c` · `--continue` go. A
- * command line `ps` cannot hand back word for word (quotes, braces) is reduced to plain `agy`.
+ * added: `--conversation X` · `--conversation=X` · `-r X` · `--resume X` · `-c` · `--continue` go. It ends where
+ * the first prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told from an option after it.
+ * A command line `ps` cannot hand back word for word (quotes, braces) is reduced to plain `agy`.
  */
 export function resumableCommand(args: string): string {
     const rest = agyArguments(args)
@@ -193,8 +196,7 @@ export function resumableCommand(args: string): string {
             continue
         }
         if (/^--(?:conversation|resume)=/.test(word)) continue
-        // a bare word is no option: a first prompt (`agy fix the bug`) would be sent again on every restart
-        if (!word.startsWith('-')) continue
+        if (!word.startsWith('-') || PROMPT_FLAG.test(word)) break
         kept.push(word)
         if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
     }
@@ -242,5 +244,5 @@ function readOpenFiles(pid: number): Promise<string[]> {
  */
 export function agyStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (review 11-25)
-    return stored && /^agy(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim() : 'agy'
+    return stored && /^agy(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? resumableCommand(stored) : 'agy'
 }

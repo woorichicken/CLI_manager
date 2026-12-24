@@ -256,10 +256,19 @@ test.describe('T177 AgySessionSync', () => {
         expect(agyStartCommand('agy; rm -rf ~')).toBe('agy')
         expect(agyStartCommand('agy --model flash\nrm -rf /')).toBe('agy')
         expect(agyStartCommand('agy\t--model x')).toBe('agy')
-        expect(resumableCommand('agy fix the login bug --model m')).toBe('agy --model m')
+        expect(resumableCommand('agy --model m fix the login bug')).toBe('agy --model m')
         expect(resumableCommand('agy --add-dir /w/other --mode plan')).toBe('agy --add-dir /w/other --mode plan')
         expect(agyStartCommand(undefined)).toBe('agy')
         expect(lockedConversation([lock(ID.toUpperCase())], join(home, 'presence'))).toBe(ID)
+    })
+
+    test('no word of a first prompt comes back as an option', () => {
+        for (const made of [resumableCommand, agyStartCommand]) {
+            expect(made('agy explain what --sandbox does')).toBe('agy')
+            expect(made('agy --mode plan explain what --sandbox does')).toBe('agy --mode plan')
+            expect(made('agy --mode plan -i --sandbox is what')).toBe('agy --mode plan')
+            expect(made('agy --prompt-interactive=what --sandbox does')).toBe('agy')
+        }
     })
 
     test('the data folder under a symlink: lsof names the resolved path, the lock still counts', async () => {

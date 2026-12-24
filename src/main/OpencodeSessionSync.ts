@@ -76,9 +76,11 @@ const LSOF_TIMEOUT_MS = 10_000
 const NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
 /** Its options that take a value, so the value stays with its option. */
 const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
-/** Options that name the session or the first prompt: dropped from a restart command (`--session <id>` is added). */
-const SESSION_FLAGS = new Set(['-s', '--session', '--prompt'])
+/** Options that name the session: dropped from a restart command (`--session <id>` is added). */
+const SESSION_FLAGS = new Set(['-s', '--session'])
 const SESSION_SWITCHES = new Set(['-c', '--continue', '--fork'])
+/** What follows is the first prompt. */
+const PROMPT_FLAG = /^--prompt(?:=|$)/
 
 export class OpencodeSessionSync {
     private timer: NodeJS.Timeout | null = null
@@ -262,8 +264,10 @@ function storeFromFiles(files: string[]): string | undefined {
 
 /** An opencode that shows a session in its TUI: not a subcommand (`run`, `serve`, `session list` …). */
 export function isInteractiveOpencode(args: string): boolean {
-    const rest = opencodeArguments(args)
-    if (rest === null) return false
+    const all = opencodeArguments(args)
+    if (all === null) return false
+    const prompt = all.findIndex((word) => PROMPT_FLAG.test(word))
+    const rest = prompt < 0 ? all : all.slice(0, prompt)
     if (rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]) && word.startsWith('-'))) return false
     // the first plain word is a subcommand or the project folder (`opencode ~/work`)
     const first = rest.find((word, index) => !word.startsWith('-') && !VALUE_FLAGS.has(rest[index - 1] ?? '') && !SESSION_FLAGS.has(rest[index - 1] ?? ''))
@@ -283,7 +287,8 @@ export function namedSession(args: string): string | null {
 
 /**
  * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
- * can be added. A command line `ps` cannot hand back word for word (quotes, braces) is reduced to `opencode`;
+ * can be added. It ends where the prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told
+ * from an option after it. A command line `ps` cannot hand back word for word (quotes, braces) is reduced to `opencode`;
  * a project folder argument is dropped (the restart runs in the session's folder).
  */
 export function resumableCommand(args: string): string {
@@ -297,7 +302,8 @@ export function resumableCommand(args: string): string {
             i++
             continue
         }
-        if (/^--(?:session|prompt)=/.test(word)) continue
+        if (/^--session=/.test(word)) continue
+        if (PROMPT_FLAG.test(word)) break
         if (!word.startsWith('-')) continue
         kept.push(word)
         if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
@@ -311,7 +317,7 @@ export function resumableCommand(args: string): string {
  */
 export function opencodeStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim() : 'opencode'
+    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? resumableCommand(stored) : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {

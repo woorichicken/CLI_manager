@@ -172,6 +172,16 @@ test.describe('T194 OpenCode command lines', () => {
         expect(opencodeStartCommand(undefined)).toBe('opencode')
     })
 
+    test('no word of a first prompt comes back as an option, nor is read as a subcommand', () => {
+        for (const made of [resumableCommand, opencodeStartCommand]) {
+            expect(made('opencode --agent plan --prompt explain what --print-logs does')).toBe('opencode --agent plan')
+            expect(made('opencode --prompt=what --print-logs does')).toBe('opencode')
+        }
+        expect(isInteractiveOpencode('opencode --prompt run the tests with --help')).toBe(true)
+        expect(isInteractiveOpencode('opencode --agent plan --prompt=run the tests')).toBe(true)
+        expect(isInteractiveOpencode('opencode --agent plan run hello')).toBe(false)
+    })
+
     test('ps etime and lsof -Ffn', () => {
         expect(etimeSeconds('05:07')).toBe(307)
         expect(etimeSeconds('01:02:03')).toBe(3723)
