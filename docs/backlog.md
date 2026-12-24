@@ -489,12 +489,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: `src/main/index.ts` `pluginFrameFocused` 의 스킴 판정에 문서 스킴을 더해 `sendPluginFrameShortcut` 을 태우고, ⌘W 경로(`plugin-frame-close-key` → 렌더러 `pluginFrameCloseRef` 는 플러그인 탭·칸만 닫음 · 메뉴 Close)를 문서 칸·미리보기 창에서 어떻게 할지 검토. T468 측정 단언을 뒤집어 회귀로.
 - Trigger: 문서 칸에서 단축키가 안 된다는 제보, 또는 다음 키 작업.
 
-### 가림(`maskSecrets` `SECRET_ASSIGNMENT`)이 비밀 이름이 든 긴 한 줄에서 이차 시간
-- Discovered: 2026-12-12 #358(셸 세션 칸) 3회차 리뷰 D — origin/main 부터 있던 것.
-- 고친 것(#358): 줄에 비밀 이름 낱말(password·token·secret…)이 없으면 그 정규식을 안 돌린다(없으면 원래도 못 맞음 — 가림 결과 같음). '1.'×10만 줄 30,908ms → 1ms(T464).
-- 남은 것: 이름이 든 긴 줄은 그대로 이차 — `token ` + '1.'×1만 293ms, 길이 10배면 약 100배. 셸 칸은 긴 줄을 통째로 가리므로 그런 줄이 끝 200줄에 있으면 3초마다 낸다.
-- Trigger: 셸 칸을 연 동안 앱이 멈춘다는 제보, 또는 `maskSecrets` 를 다시 만질 때 — 이름 앞부분 `[A-Za-z0-9_.-]*` 에 길이 상한을 두고, 시험은 이름이 든 1만·10만 줄 시간 비가 선형인지.
-
 ### 세션이 `forget` 을 안 거치고 사라지는 자동 정리 둘 — 관계를 잇지도, 탭·인박스를 지우지도 않는다
 - Discovered: 2026-12-12 fb-1212 39d95d19(닫힌 세션의 아래를 위로 잇기) 리뷰 중 — 닫는 길을 거꾸로(세션을 저장소에서 빼는 곳) 훑었다.
 - Evidence:

@@ -24,7 +24,7 @@ const VENDOR_TOKENS: RegExp[] = [
     /\blin_api_[A-Za-z0-9]{20,}/g, // Linear
     /\bsbp_[A-Za-z0-9]{20,}/g, // Supabase personal token
     /\bdp_[a-z]+_[A-Za-z0-9_-]{8,}/g, // Lasso Run keys (dp_ingest_…)
-    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWT
+    /\b(?=eyJ)(?<=(?<![A-Za-z0-9_-])(?:(?!\beyJ)[A-Za-z0-9_-])*)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWT
     /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g, // Telegram bot token
     /\bvcp_[A-Za-z0-9]{20,}/g, // Vercel
     /\bhttps:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[^\s"'<>)]+/g, // Slack webhook URL
@@ -39,8 +39,10 @@ const VENDOR_TOKENS: RegExp[] = [
 const SECRET_NAME_WORDS = String.raw`password|passwd|passphrase|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential`
 /** The separator: `:` or `=` (a markdown `**` around the name included), or ` is ` in a sentence («the password is …»). */
 const SECRET_SEPARATOR = String.raw`(\**["']?(?:\s*[:=]\s*|\s+is\s+)\**["']?)`
+const FIRST_WORD_CHAR_OF_NAME = String.raw`(?=\w)(?<!\w[.-]*)`
+const UP_TO_LAST_SECRET_WORD = String.raw`(?=(?<upToLastSecretWord>[A-Za-z0-9_.-]*(?:${SECRET_NAME_WORDS})))\k<upToLastSecretWord>`
 const SECRET_ASSIGNMENT = new RegExp(
-    String.raw`\b([A-Za-z0-9_.-]*(?:${SECRET_NAME_WORDS})s?[A-Za-z0-9_.-]*)${SECRET_SEPARATOR}([^\s"',;*]{4,})`,
+    String.raw`${FIRST_WORD_CHAR_OF_NAME}(${UP_TO_LAST_SECRET_WORD}[A-Za-z0-9_.-]*)${SECRET_SEPARATOR}([^\s"',;*]{4,})`,
     'gi'
 )
 /** Korean names (`비번: …`, `비밀번호는 …`, `암호 = …`): no `\b` — a Hangul letter is no word character to it. */
@@ -49,14 +51,14 @@ const KOREAN_SECRET_ASSIGNMENT = new RegExp(
     String.raw`(${KOREAN_SECRET_NAMES})(\**["']?\s*(?:[:=]|은|는|이|가)\s*\**["']?)([^\s"',;*]{4,})`,
     'g'
 )
-/** A line without one of these words cannot match SECRET_ASSIGNMENT, whose scan is quadratic on a long line of name characters. */
+/** A line without one of these words cannot match SECRET_ASSIGNMENT. */
 const SECRET_NAME_WORD = new RegExp(`${SECRET_NAME_WORDS}|${KOREAN_SECRET_NAMES}`, 'i')
 
 /** `Authorization: Bearer …` and the like. Case-sensitive so prose ("basic usage") is left alone. */
 const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{12,}/g
 
 /** `scheme://user:password@host` */
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)([^\s@/]+)@/gi
+const URL_CREDENTIALS = /(:\/\/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s:@/]+:)([^\s@/]+)@/gi
 
 const PRIVATE_KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
 const PRIVATE_KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/
@@ -163,7 +165,9 @@ function maskLine(line: string, options: MaskOptions): { text: string; masked: n
             masked++
             return `${name}${separator}${MASK}`
         }
-        text = text.replace(SECRET_ASSIGNMENT, hide).replace(KOREAN_SECRET_ASSIGNMENT, hide)
+        text = text
+            .replace(SECRET_ASSIGNMENT, (match, name: string, _upToLastSecretWord, separator: string, value: string) => hide(match, name, separator, value))
+            .replace(KOREAN_SECRET_ASSIGNMENT, hide)
     }
     text = text.replace(AUTH_SCHEME, (_match, scheme: string, space: string) => {
         masked++
