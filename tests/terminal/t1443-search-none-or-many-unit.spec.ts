@@ -62,3 +62,24 @@ test('T1443 a search that has said enough is ended', async () => {
     const pid = Number(fs.readFileSync(said, 'utf8'))
     expect(() => process.kill(pid, 0), 'it is gone').toThrow()
 })
+
+for (const [typed, line] of [['row[0]', 'const first = row[0]'], ['user?.name', 'return user?.name'], ['Readme', 'see the readme']]) {
+    test(`T1443 a word that finds nothing as a pattern is found as it was typed: ${typed}`, async () => {
+        write('code.ts', `${line}\nanother line\n`)
+        expect(found(await ripgrepJson(rgPath, folder, typed, []))).toEqual([`${line}\n`])
+    })
+}
+
+test('T1443 a word that is only in a file git ignores is found, one in a folder left out is not', async () => {
+    fs.mkdirSync(path.join(folder, '.git'))
+    fs.mkdirSync(path.join(folder, 'node_modules'))
+    write('.gitignore', 'local.txt\n')
+    write('local.txt', 'needle here\n')
+    write('node_modules/left-out.txt', 'needle there\n')
+    expect(found(await ripgrepJson(rgPath, folder, 'needle', ['node_modules']))).toEqual(['needle here\n'])
+})
+
+test('T1443 what a pattern finds is not mixed with what the letters would find', async () => {
+    write('code.ts', 'row0\nrow[0]\n')
+    expect(found(await ripgrepJson(rgPath, folder, 'row[0]', []))).toEqual(['row0\n'])
+})

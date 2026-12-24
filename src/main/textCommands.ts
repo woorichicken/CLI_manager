@@ -23,22 +23,32 @@ function answerOf(ended: ExecFileException & { stdout?: string }): string {
     return `${lines}${CUT_LINE}\n`
 }
 
-/** ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read. */
+/** The letters as they are, small or capital, also in the files git ignores. Not in dot folders, nor in files over 1 MB. */
+const AS_LETTERS = ['--fixed-strings', '--ignore-case', '--no-ignore', '--glob=!.*/', '--max-filesize=1M']
+
+/**
+ * ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read.
+ * A word that finds nothing as a pattern (`row[0]`, `user?.name`) is searched once more as the letters that were typed.
+ */
 export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[]): Promise<string> {
-    const search = execFileAsync(rgPath, [
+    const found = await search(rgPath, folder, query, leftOut, PIECE_OF_TEXT.test(query) ? ['--fixed-strings', '--ignore-case'] : ['--smart-case'])
+    return found || search(rgPath, folder, query, leftOut, AS_LETTERS)
+}
+
+function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {
+    return execFileAsync(rgPath, [
         '--json',
         '--max-count', '5',
         '--max-columns', '500',
         '--no-heading',
         '--line-number',
         '--column',
-        ...(PIECE_OF_TEXT.test(query) ? ['--fixed-strings', '--ignore-case'] : ['--smart-case']),
+        ...how,
         '--hidden',
         ...leftOut.map((name) => `--glob=!${name}/`),
         '-e', query,
         '--', '.'
-    ], { cwd: folder })
-    return search.then(({ stdout }) => stdout, answerOf)
+    ], { cwd: folder }).then(({ stdout }) => stdout, answerOf)
 }
 
 export interface PullRequestText {

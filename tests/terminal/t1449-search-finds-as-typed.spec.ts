@@ -1,0 +1,45 @@
+import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
+
+/**
+ * T1449 — In the app, a search finds what was typed also when it reads as a pattern that matches nothing, when it differs
+ * in capitals, and when it is only in a file git ignores. Asked of the app and not of one function: which of its searches
+ * answers may change, what is found may not.
+ */
+
+let ctx: LaunchResult | undefined
+let folder: string
+
+test.beforeAll(async () => {
+    folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't1449-')))
+    const write = (name: string, text: string): void => {
+        fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
+        fs.writeFileSync(path.join(folder, name), text)
+    }
+    write('.gitignore', 'local.txt\n')
+    write('code.ts', 'const first = row[0]\nreturn user?.name\nsee the readme\n')
+    write('local.txt', 'only on this machine\n')
+    write('node_modules/left-out.ts', 'const first = row[0]\n')
+    execFileSync('git', ['init', '-q', '-b', 'trunk'], { cwd: folder })
+    ctx = await launchAppWithWorkspaces([{ id: 'w', name: 'code', path: folder, sessions: [] }], { noTerminals: true })
+})
+test.afterAll(async () => {
+    if (ctx) await closeApp(ctx)
+    fs.rmSync(folder, { recursive: true, force: true })
+})
+
+for (const [typed, found] of [
+    ['row[0]', ['code.ts:1 const first = row[0]']],
+    ['user?.name', ['code.ts:2 return user?.name']],
+    ['Readme', ['code.ts:3 see the readme']],
+    ['machine', ['local.txt:1 only on this machine']],
+    ['nowhere', []]
+] as const) test(`T1449 ${typed}`, async () => {
+    const answer = await ctx!.page.evaluate(([dir, query]) => window.api.searchContent(dir, query), [folder, typed] as const)
+    expect(answer.success).toBe(true)
+    expect(answer.results.map((row) => `${path.basename(row.relativePath)}:${row.line} ${row.text.trim()}`)).toEqual(found)
+})
