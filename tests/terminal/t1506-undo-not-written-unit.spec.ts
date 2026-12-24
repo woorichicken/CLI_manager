@@ -253,4 +253,7 @@ test('T1506 one session that cannot be ended when the app quits does not keep th
     }
     w.ended.finishAll()
     expect(w.closed).toEqual(['b'])
+    w.ended.finish = finish
+    w.ended.finishAll()
+    expect(w.closed).toEqual(['b', 'a'])
 })
