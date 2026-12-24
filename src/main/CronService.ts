@@ -367,8 +367,8 @@ export class CronService {
     }
 
     /** A job made over the Control API, while the API is off. */
-    private waitsForApi(job: CronJob): boolean {
-        return job.createdBy !== CRON_MADE_IN_WINDOW && !this.deps.apiOn()
+    private waitsForApi(job: CronJob, apiOn = this.deps.apiOn): boolean {
+        return job.createdBy !== CRON_MADE_IN_WINDOW && !apiOn()
     }
 
     private async run(job: CronJob, at: { plannedAt: number; trigger: CronRun['trigger']; missedCount: number }): Promise<CronRun> {
@@ -615,9 +615,9 @@ export class CronService {
 
     private readonly botExists = (name: string): boolean => this.deps.bots?.exists(name) ?? false
 
-    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id), botExists = this.botExists): CronView {
+    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id), apiOn = this.deps.apiOn, botExists = this.botExists): CronView {
         const parsed = parseCron(job.schedule)
-        const apiOff = this.waitsForApi(job)
+        const apiOff = this.waitsForApi(job, apiOn)
         let problem: string | undefined
         if (!parsed.ok) problem = parsed.message
         else if (!job.enabled && job.stoppedReason) problem = job.stoppedReason
@@ -637,11 +637,13 @@ export class CronService {
         }
     }
 
-    /** Every job, the runs and the bots' folder read once: each read of the store reads all of config.json. */
+    /** Every job; the runs, the API's switch and the bots' folder read once: each read of the store reads all of config.json. */
     views(runs = this.deps.store.runs()): CronView[] {
+        let on: boolean | undefined
+        const apiOn = (): boolean => (on ??= this.deps.apiOn())
         let known: ((name: string) => boolean) | undefined
         const botExists = (name: string): boolean => (known ??= this.deps.bots?.lookup?.() ?? this.botExists)(name)
-        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null, botExists))
+        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null, apiOn, botExists))
     }
 
     state(): CronState {
@@ -672,6 +674,14 @@ export class CronService {
     get(ref: string): CronView | undefined {
         const job = this.deps.store.get(ref)
         return job ? this.view(job) : undefined
+    }
+
+    /** A job by its id only, with its runs, from one read of each. */
+    withRuns(id: string): { cron: CronView; runs: CronRun[] } | null {
+        const job = this.deps.store.list().find((entry) => entry.id === id)
+        if (!job) return null
+        const runs = this.deps.store.runs(id)
+        return { cron: this.view(job, runs[0] ?? null), runs }
     }
 
     runs(ref: string): CronRun[] | undefined {

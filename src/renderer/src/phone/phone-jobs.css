@@ -1,0 +1,220 @@
+/* Autocron (PhoneJobsPanel): the Dock panel's frame, the Board's rows; a job's screen lies over the list. */
+
+.phone-jobs-panel .phone-icon-button {
+    width: 44px;
+    height: 44px;
+    margin: -4px 0;
+}
+.phone-jobs-panel > .phone-dock-head .phone-icon-button {
+    margin-right: -8px;
+}
+
+.phone-job-group + .phone-job-group {
+    border-top: 1px solid var(--border-color);
+}
+.phone-job-group-note {
+    padding: 0 12px 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--ph-fg-fbbf24);
+}
+.phone-job-group[data-unreachable='true'] .phone-job-row {
+    opacity: 0.6;
+}
+.phone-job-row {
+    padding: 10px 12px;
+}
+.phone-job-name {
+    font-size: 14px;
+    line-height: 19px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.phone-job-row[data-enabled='false'] .phone-job-name {
+    color: var(--text-secondary);
+}
+.phone-job-meta {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+.phone-job-trouble {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--ph-fg-f87171);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.phone-job-meta [data-status='failed'],
+.phone-job-run [data-status='failed'] {
+    color: var(--ph-fg-f87171);
+}
+.phone-job-meta [data-status='missed'],
+.phone-job-run [data-status='missed'] {
+    color: var(--ph-fg-fbbf24);
+}
+
+.phone-job-detail {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--ph-bg-0f0f14);
+}
+.phone-job-detail > .phone-dock-head {
+    padding-left: 4px;
+    gap: 0;
+}
+.phone-job-mac {
+    min-width: 0;
+    padding-left: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.phone-job-body {
+    padding: 14px 16px calc(env(safe-area-inset-bottom) + 24px);
+    overflow-wrap: anywhere;
+}
+.phone-job-title {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+.phone-job-what {
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+.phone-job-note {
+    margin-top: 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+.phone-job-note[data-tone='warn'] {
+    color: var(--ph-fg-fbbf24);
+}
+.phone-job-note[data-tone='error'] {
+    color: var(--ph-fg-f87171);
+}
+.phone-job-facts {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 16px;
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 1.45;
+}
+.phone-job-facts dt {
+    color: var(--text-secondary);
+}
+.phone-job-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 16px;
+}
+.phone-job-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--ph-bg-255-255-255-004);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+.phone-job-button:active {
+    background: var(--button-hover-bg);
+}
+.phone-job-button:disabled {
+    opacity: 0.45;
+}
+.phone-job-button[data-confirming='true'] {
+    background: var(--ph-bg-2563eb);
+    border-color: var(--ph-ln-2563eb);
+    color: var(--ph-fg-fff);
+}
+.phone-job-heading {
+    margin-top: 24px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.phone-job-run {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-job-run-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    font-size: 13px;
+}
+.phone-job-run-when {
+    min-width: 0;
+    color: var(--text-secondary);
+}
+.phone-job-run-when strong {
+    font-weight: 600;
+}
+.phone-job-run-when strong[data-status='started'] {
+    color: var(--text-primary);
+}
+.phone-job-run-closed {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--text-tertiary);
+}
+.phone-job-run-open {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 44px;
+    margin-right: -8px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--ph-fg-93c5fd);
+}
+.phone-job-run-open:active {
+    background: var(--button-hover-bg);
+}
+.phone-job-run-note {
+    padding-bottom: 10px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+.phone-job-more {
+    min-height: 44px;
+    font-size: 13px;
+    color: var(--ph-fg-93c5fd);
+}
+.phone-job-prompt {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+}

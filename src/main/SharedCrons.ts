@@ -154,7 +154,7 @@ export class SharedCrons {
     }
 }
 
-const refusal = (result: Extract<OwnerCallResult, { ok: false }>): { ok: false; message: string; changed?: true } =>
-    ({ ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) })
+const refusal = (result: Extract<OwnerCallResult, { ok: false }>): { ok: false; message: string; changed?: true; unknown?: true } =>
+    ({ ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}), ...(result.why === 'unknown' ? { unknown: true as const } : {}) })
 
 const NOT_A_JOB: { ok: false; message: string } = { ok: false, message: 'Not a job.' }

@@ -71,6 +71,8 @@ export interface SeedWorkspace {
     folderId?: string
     /** Marks the Home workspace (its name is `user@host`). */
     isHome?: boolean
+    /** Marks a Playground workspace. */
+    isPlayground?: boolean
 }
 
 export interface TermState {
@@ -188,6 +190,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
             ...(workspace.branchName ? { branchName: workspace.branchName } : {}),
             ...(workspace.aiRegistration ? { aiRegistration: workspace.aiRegistration } : {}),
             ...(workspace.folderId ? { folderId: workspace.folderId } : {}),
+            ...(workspace.isPlayground ? { isPlayground: true } : {}),
             ...(workspace.isHome ? { isHome: true } : {})
         })),
         playgroundPath: userDataDir,

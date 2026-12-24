@@ -4,9 +4,9 @@ import { testPush } from './api'
 import { alertsState, disableAlerts, enableAlerts, testAlertMessage, type AlertsState } from './push'
 
 /**
- * Alerts for this phone: on/off and a test. The Mac sends one when a session asks a
- * question or an agent's turn ends — not while someone uses the app at the Mac, and at
- * most once a minute per session.
+ * Alerts for this phone, in the inbox's head: on/off and a test. The Mac sends one when a session asks a
+ * question or puts a request in the inbox, or an agent's turn ends — not while someone uses the app at the
+ * Mac, and at most once a minute per session besides the requests.
  */
 export function AlertsMenu({ publicKey }: { publicKey: string }) {
     const [open, setOpen] = useState(false)
@@ -45,8 +45,8 @@ export function AlertsMenu({ publicKey }: { publicKey: string }) {
     const Icon = state === 'on' ? BellRing : state === 'off' || state === null ? Bell : BellOff
     return (
         <div className="phone-alerts" ref={root}>
-            <button type="button" className="phone-icon-button" aria-label="Alerts" data-testid="phone-alerts-button" data-state={state ?? ''} onClick={() => setOpen((v) => !v)}>
-                <Icon size={17} />
+            <button type="button" className="phone-alerts-toggle" aria-expanded={open} data-testid="phone-alerts-button" data-state={state ?? ''} onClick={() => setOpen((v) => !v)}>
+                <Icon size={16} aria-hidden="true" /> {state === 'on' ? 'Alerts on' : state === null ? 'Alerts' : 'Alerts off'}
             </button>
             {open && (
                 <div className="phone-menu" role="menu" data-testid="phone-alerts-menu">
@@ -68,7 +68,7 @@ export function AlertsMenu({ publicKey }: { publicKey: string }) {
                     <button type="button" role="menuitem" data-testid="phone-alerts-test" onClick={() => void test()}>
                         Send a test alert
                     </button>
-                    <p className="phone-menu-note">A question or a finished turn. Not while you use the app on the Mac; once a minute per session.</p>
+                    <p className="phone-menu-note">A question, a request in the inbox or a finished turn. Not while you use the app on the Mac. Questions and turns: once a minute per session.</p>
                     {message && <p className="phone-menu-result" data-testid="phone-alerts-result">{message}</p>}
                 </div>
             )}

@@ -475,7 +475,7 @@ export class ControlApiServer {
             const rest = (ctx.path ?? '').split('/').slice(4).join('/')
             const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
                 method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
-                ...(method === 'POST' ? { body: ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, ...service.askerHere(ctx.caller) } : ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
             }), ctx.forwarded)
             return there ? there.body : handler(ctx)
         }
@@ -643,7 +643,8 @@ export class ControlApiServer {
             route('GET', '/v1/bots/:name/webhooks', ({ params }) => service.listBotWebhooks(params.name)),
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
-            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
+            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller, forwarded }) =>
+                service.wakeBot(params.name, body.prompt, { client, caller }, forwarded && body.byPerson === true)),
             route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
             route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
             route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),
@@ -803,12 +804,12 @@ export class ControlApiServer {
                         body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
                     )
                 ),
-                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => ({
                     checklist: service.updateChecklistItem(
                         params.checklist,
                         params.item,
                         { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
-                        caller
+                        forwarded ? service.askerElsewhere(body.askedBy, body.askedOn) : caller
                     )
                 }))),
                 route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
