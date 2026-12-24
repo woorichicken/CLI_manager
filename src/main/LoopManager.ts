@@ -305,8 +305,8 @@ export class LoopManager {
         // (Restart targets stopped sessions; if claude is unexpectedly still
         // alive, Ctrl-C interrupts its current turn rather than corrupting it.)
         try {
-            this.terminalManager.writeToTerminal(session.terminalId, '\x03')
-            this.terminalManager.writeToTerminal(session.terminalId, `${command}\r`)
+            this.terminalManager.writeToTerminal(session.terminalId, '\x03', true)
+            this.terminalManager.writeToTerminal(session.terminalId, `${command}\r`, true)
         } catch (e) {
             console.warn(`[LoopManager] restart: PTY write failed for ${session.terminalId}:`, e)
         }

@@ -11,6 +11,7 @@ import { basename, join } from 'path'
 import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
+import type { HostBehind } from './ptyDaemon/hostChanging'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { hostRefusalOf, remoteDaemonRefusal, remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
 import type { HostRefusal } from '../shared/hostCatalog'
@@ -39,7 +40,8 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // per-chunk IPC sends flood the renderer event loop. 4ms is imperceptible
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
-type InputSource = 'direct' | 'startup' | 'control'
+/** `keys`: pressed by a person, here or on a phone. `direct`: typed for them by the app (Chat, a panel's line, a loop). */
+type InputSource = 'keys' | 'direct' | 'startup' | 'control'
 /** xterm sends focus through onData like a key (Claude Code turns ?1004 on). Other reports share bytes with keys: a cursor position is also Shift+F3. */
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
@@ -928,16 +930,18 @@ export class TerminalManager {
             // A restored conversation is already identified. Observing the projected input as
             // a new manual resume would overwrite the original remembered options.
             if (mode !== true && mode !== 'startup') {
-                this.writeInput(id, data, 'direct')
+                this.writeInput(id, data, 'keys')
                 return
             }
             try {
                 if (mode === true && this.beforeRestoredInput?.(id) === false) return
-                if (mode === true) this.writeToTerminal(id, data)
-                else this.writeInput(id, data, 'startup')
-                this.events.emit('startCommandTyped', id)
+                const typed = mode === true ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, 'startup')
+                if (typed) this.events.emit('startCommandTyped', id)
             } finally { this.events.emit('restoreInputFinished', id) }
         })
+
+        // The app's own answer to an agent's startup question, one key a call: false stops the keys after it.
+        ipcMain.handle('terminal-startup-answer', (_, id: string, key: string) => this.writeInput(id, key, 'direct'))
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
             // Another Mac's own session keeps that Mac's size (its daemon refuses this one): the mirror stays at the pty's.
@@ -1035,7 +1039,7 @@ export class TerminalManager {
      * Keyboard input as if the user typed it. Goes through the CLI session
      * tracker exactly like renderer keystrokes, so input from the Control API
      * gets the same `--session-id` injection a human would.
-     * Returns false when the terminal does not exist (yet).
+     * Returns false when the terminal does not exist (yet), or did not take it (`behind`).
      */
     writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
         // Never kept for a terminal that is to come: the Control API waits, and looks which one it is before it writes.
@@ -1061,6 +1065,7 @@ export class TerminalManager {
             // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
             return false
         }
+        if (source !== 'keys' && source !== 'startup' && this.behind(id)) return false
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
@@ -1069,21 +1074,27 @@ export class TerminalManager {
             else this.lineOpen.add(id)
         }
 
+        const byHand = source === 'keys' || source === 'direct'
         if (this.cliTracker) {
-            if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
+            if (byHand && data === '\x1b') this.events.emit('directInput', id)
             const intercepted = this.cliTracker.processInput(
                 id,
                 data,
                 (d) => ptyProcess.write(d),
-                source === 'direct' && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
+                byHand && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
             )
             if (intercepted) return true
-        } else if (source === 'direct' && data) {
+        } else if (byHand && data) {
             this.events.emit('directInput', id)
         }
 
         ptyProcess.write(data)
         return true
+    }
+
+    /** The screen here may be behind the terminal's: only a person's keys are taken, everyone else tries again after it. */
+    behind(id: string): HostBehind | null {
+        return (this.terminals.get(id) as Partial<DaemonPty> | undefined)?.behind ?? null
     }
 
     /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
@@ -1564,7 +1575,7 @@ export class TerminalManager {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
         if (!this.terminals.has(id)) return
-        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
+        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, source)
     }
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
@@ -1586,7 +1597,7 @@ export class TerminalManager {
             this.daemonStartInput.delete(id)
             // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
             if (this.terminals.has(id)) {
-                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
+                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, source)
             } else if (queued.length > 0) this.daemonStartInput.set(id, queued)
         }
     }
@@ -1842,17 +1853,20 @@ export class TerminalManager {
      *
      * @param id   - terminal id
      * @param data - raw data to write (use '\r' as line terminator, not '\n')
+     * @param byPerson - a person's own press, or what a session starts with: kept while the terminal daemon changes its code
+     * @returns false when nothing was typed: no terminal, or its screen here is behind (`behind`)
      */
-    public writeToTerminal(id: string, data: string): void {
+    public writeToTerminal(id: string, data: string, byPerson = false): boolean {
+        if (!byPerson && this.behind(id)) return false
         try {
             const ptyProcess = this.terminals.get(id)
-            if (!ptyProcess) this.queueDaemonStartInput(id, data, 'raw')
-            if (ptyProcess) {
-                this.wipeGuards.get(id)?.guard.input(data)
-                ptyProcess.write(data)
-            }
+            if (!ptyProcess) return this.queueDaemonStartInput(id, data, 'raw')
+            this.wipeGuards.get(id)?.guard.input(data)
+            ptyProcess.write(data)
+            return true
         } catch (e) {
             console.warn(`[TerminalManager] writeToTerminal(${id}) failed:`, e)
+            return false
         }
     }
 

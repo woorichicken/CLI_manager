@@ -265,6 +265,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     terminalFileLinks: { access: 'open', check: boolean },
     terminalLinkSchemes: { access: 'open', check: linkSchemes },
     keepSessionsAcrossRestarts: { access: 'open', check: boolean },
+    updateTerminalHostInPlace: { access: 'open', check: boolean },
     newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
     memoPaper: { access: 'open', check: oneOf(MEMO_PAPERS) },
     showProgressReports: { access: 'open', check: boolean },

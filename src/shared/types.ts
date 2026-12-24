@@ -243,6 +243,11 @@ export interface UserSettings {
      */
     keepSessionsAcrossRestarts?: boolean
     /**
+     * Settings › Terminal «Update the Background Process in Place» (Preview, decision 0023, default on): after an app
+     * update the terminal daemon changes to the new version with its sessions running. False: it is never asked to.
+     */
+    updateTerminalHostInPlace?: boolean
+    /**
      * Settings › Chat «Open new sessions in» (2026-12-16): the view a new Claude Code or Codex session starts on.
      * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
      */
@@ -1667,6 +1672,12 @@ export interface NoticeSessionView {
 export interface PtyDaemonRunning {
     version: string | null
     startedAtMs: number
+    /**
+     * Why it is not even asked to change to this app's version in place, so it stays on its own until its sessions end:
+     * its code cannot (`too_old`), Settings says no (`off`), or this copy of the app does not ask (`not_asked`). Null:
+     * it is asked, at every start of the app.
+     */
+    stays: 'too_old' | 'off' | 'not_asked' | null
 }
 
 /** A notice as the Notices tab and the Control API read it: its status and every target session's state. */

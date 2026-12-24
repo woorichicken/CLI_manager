@@ -460,7 +460,7 @@ test.describe('T73 r2 ConversationService: stop, queued messages one by one, com
                 codexInput: () => ({ typed })
             },
             hasTerminal: () => true,
-            writeInput: (_id, data) => writes.push(data),
+            writeInput: (_id, data) => void writes.push(data),
             type: async (_id, text) => (sent.push(text), true),
             onChange: () => undefined,
             listCommands: (agent) => [{ name: agent === 'claude' ? 'config' : 'model', description: '', source: 'builtin', terminal: 'always' }]

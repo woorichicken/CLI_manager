@@ -31,6 +31,12 @@ export const PTY_DAEMON_PROTOCOL = 3
 export const PTY_DAEMON_FEATURES = ['meta', 'foreign', 'host-sessions', 'mouse-encoding'] as const
 
 /**
+ * This daemon can exec newer code in place and keep its ptys (decision 0023, stage 2). Said in the hello only where the
+ * native calls it needs are there.
+ */
+export const PTY_DAEMON_HANDOFF_FEATURE = 'handoff'
+
+/**
  * What a daemon needs for another Mac to open sessions in it at all — the bridge refuses one without these. Later
  * features are asked for by the client: a host still running the daemon of an earlier update keeps working.
  */
@@ -161,6 +167,16 @@ export type ClientMessage =
      * `meta.from` and keep running while another Mac's ptys are left.
      */
     | { t: 'shutdown'; rid: number; keepForeign?: boolean }
+    /**
+     * Feature `handoff`, from this Mac's app only: run the daemon in this build and see whether it could take over. The
+     * reply comes when that is known; terminals go on meanwhile and nothing has changed after it.
+     */
+    | { t: 'handoff-check'; rid: number; execPath: string; entry: string; appVersion: string }
+    /**
+     * Take over now, with the build the last check passed. Done: no reply — the connection drops, and the next hello has
+     * the same `generation` and the new `appVersion`. Not done: `ok: false`, and the daemon goes on as it was.
+     */
+    | { t: 'handoff'; rid: number }
 
 export type DaemonMessage =
     | {
@@ -173,6 +189,8 @@ export type DaemonMessage =
           error?: string
           /** PTY_DAEMON_FEATURES this daemon has. Older daemons omit it. */
           features?: string[]
+          /** The app version whose code this daemon runs. Older daemons omit it. */
+          appVersion?: string
       }
     | { t: 'reply'; rid: number; ok: true; pid?: number; terminals?: PtyDaemonTerminalInfo[]; attach?: PtyDaemonAttach }
     | { t: 'reply'; rid: number; ok: false; error: string }

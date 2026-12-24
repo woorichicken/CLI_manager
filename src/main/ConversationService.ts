@@ -41,6 +41,7 @@ import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
+import { HOST_BEHIND, isHostBehindCode } from './ptyDaemon/hostChanging'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -101,6 +102,7 @@ const NOT_SUBMITTED: ChatSendResult = {
     reason: 'not_submitted',
     message: 'The message is in the terminal input line but was not submitted. Press Enter there, or clear it.'
 }
+const NOT_TAKING_INPUT = 'The terminal is not taking input right now. Look at it, then try again.'
 /** A phone device disconnected (or the phone switched off) while its request waited (F02). */
 const REVOKED = {
     status: 'rejected',
@@ -218,6 +220,8 @@ export interface ConversationMirror {
     lastScreenChangeAt?(id: string): number | null
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
+    /** TerminalMirror.timesLaidDown */
+    timesLaidDown?(id: string): number
     /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
     onParsed?(listener: (id: string) => void): () => void
     hasExited(id: string): boolean
@@ -240,7 +244,8 @@ export interface ConversationServiceDeps {
     hasTerminal(id: string): boolean
     /** the terminal host took the session's shell down and Enter there starts a new one (TerminalManager) */
     awaitsNewShell?(id: string): boolean
-    writeInput(id: string, data: string): void
+    /** false: the terminal did not take it */
+    writeInput(id: string, data: string): boolean | void
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -1244,7 +1249,10 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return { status: 'rejected', reason: 'not_running', message: refusal }
         }
-        this.deps.writeInput(sessionId, INTERRUPT_KEY)
+        if (!this.write(sessionId, INTERRUPT_KEY)) {
+            this.dropIfIdle(sessionId, entry)
+            return { status: 'rejected', reason: 'not_running', message: NOT_TAKING_INPUT }
+        }
         if (opencode && !armed) await this.secondEsc(sessionId, sender)
         this.bump(sessionId, entry)
         this.dropIfIdle(sessionId, entry)
@@ -1263,9 +1271,14 @@ export class ConversationService {
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
             if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
-            this.deps.writeInput(sessionId, INTERRUPT_KEY)
+            this.write(sessionId, INTERRUPT_KEY)
             return
         }
+    }
+
+    /** Whether the terminal took the keys. One that waits for a new shell takes none, and Enter there would start it. */
+    private write(sessionId: string, data: string): boolean {
+        return !this.deps.awaitsNewShell?.(sessionId) && this.deps.writeInput(sessionId, data) !== false
     }
 
     private refusal(sessionId: string): string | null {
@@ -1510,6 +1523,7 @@ export class ConversationService {
         const target = confirmTarget(current, answer)
         try {
             let confirmed = false
+            let confirmedOn = 0
             for (const [index, step] of steps.entries()) {
                 if (index > 0) await sleep(KEY_GAP_MS)
                 // disconnected between two keys: stop before the next (an Enter would pick an option)
@@ -1527,12 +1541,21 @@ export class ConversationService {
                         return { status: 'rejected', reason: 'prompt_changed', message: 'The highlighted option changed while answering. Look at the question again.' }
                     }
                     confirmed = true
+                    confirmedOn = this.timesLaidDown(sessionId)
                     if (sender && !sender.allowed()) return REVOKED
+                }
+                if (confirmed && confirmedOn !== this.timesLaidDown(sessionId)) {
+                    this.letAnswerGo(sessionId)
+                    this.bump(sessionId, entry)
+                    return { status: 'rejected', reason: 'prompt_changed', message: 'The terminal was drawn again while answering, so the rest was not typed. Look at the question again.' }
                 }
                 // checked before every key: a drop between two keys must not send the rest to this Mac
                 const refusal = this.refusal(sessionId)
-                if (refusal) return { status: 'rejected', reason: 'not_running', message: refusal }
-                this.deps.writeInput(sessionId, 'key' in step ? step.key : step.text)
+                if (refusal || !this.write(sessionId, 'key' in step ? step.key : step.text)) {
+                    this.letAnswerGo(sessionId)
+                    this.bump(sessionId, entry)
+                    return { status: 'rejected', reason: 'not_running', message: refusal ?? NOT_TAKING_INPUT }
+                }
             }
         } finally {
             entry.sending = false
@@ -1649,9 +1672,9 @@ export class ConversationService {
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
                 // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
                 if (refused()) return false
-                this.deps.writeInput(sessionId, BACKSPACE)
+                if (!this.write(sessionId, BACKSPACE)) return false
             }
-            for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
+            for (const key of CLEAR_INPUT_KEYS) if (!this.write(sessionId, key)) return false
             if (rounds > 1) await sleep(CLEAR_POLL_MS)
         }
         const deadline = Date.now() + CLEAR_WAIT_MS
@@ -1672,7 +1695,10 @@ export class ConversationService {
      */
     async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
-        const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
+        const away = (): NoticeAttempt => {
+            const refusal = this.refusal(sessionId)
+            return wait(refusal === REMOTE_AGENT_STARTING || refusal === HOST_BEHIND.updating.message ? 'starting' : 'remote_disconnected')
+        }
         if (!this.deps.session(sessionId)) return { status: 'gone' }
         if (!this.deps.hasTerminal(sessionId)) return wait('not_running')
         if (this.deps.mirror.hasExited(sessionId)) return wait('exited')
@@ -1699,7 +1725,8 @@ export class ConversationService {
                     if (code === 'exited') return wait('exited')
                     if (code === 'no_foreground') return wait('no_agent')
                     if (code === 'remote_disconnected') return wait('remote_disconnected')
-                    if (code === AGENT_STARTING_CODE) return wait('starting')
+                    if (code === AGENT_STARTING_CODE || code === HOST_BEHIND.updating.code) return wait('starting')
+                    if (code === HOST_BEHIND.reconnecting.code) return wait('remote_disconnected')
                     if (code === 'not_started') return wait('not_running')
                     console.warn('[notices] typing failed', sessionId, error)
                     return wait('failed')
@@ -1747,16 +1774,24 @@ export class ConversationService {
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
         const info = this.deps.session(sessionId)
         if (agentOf(info) !== 'claude' || !sameStoredConversation(conversation, info?.cliSessionId ?? null)) return { status: 'refused', reason: 'no_agent' }
-        await this.refreshScreen(sessionId, entry, true)
-        const blocked = this.blockedReason(sessionId, entry)
-        if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
-        if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
+        const inTheWay = async (): Promise<DraftToTerminalResult | null> => {
+            await this.refreshScreen(sessionId, entry, true)
+            const blocked = this.blockedReason(sessionId, entry)
+            if (blocked?.status !== 'rejected') return null
+            if (blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
+            if (blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
+            return null
+        }
+        const before = await inTheWay()
+        if (before) return before
         if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
+        // Asking what runs in front takes a while: a question may have come up, or the screen may be another one.
+        const meanwhile = await inTheWay()
+        if (meanwhile) return meanwhile
         if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
         if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
         const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
-        this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
-        return { status: 'placed' }
+        return this.write(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text) ? { status: 'placed' } : { status: 'refused', reason: 'not_running' }
     }
 
     /**
@@ -1855,6 +1890,10 @@ export class ConversationService {
         const held = this.lastAnswer.get(sessionId)
         if (held?.watch) clearInterval(held.watch)
         this.lastAnswer.delete(sessionId)
+    }
+
+    private timesLaidDown(sessionId: string): number {
+        return this.deps.mirror.timesLaidDown?.(sessionId) ?? 0
     }
 
     private outputMark(sessionId: string): number {
@@ -2045,7 +2084,7 @@ export class ConversationService {
             } catch (error) {
                 // A question appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
-                if (code === 'awaiting_input' || code === AGENT_STARTING_CODE || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
+                if (code === 'awaiting_input' || code === AGENT_STARTING_CODE || (isHostBehindCode(code) && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
                 else if (code === 'revoked') console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
                 else {
                     console.error('[conversation] queued send failed', sessionId, error)

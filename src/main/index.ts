@@ -19,7 +19,8 @@ import { rgPath } from '@vscode/ripgrep'
 import { appLog } from './appLog'
 import { startAppLog } from './appLogSetup'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
-import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { PtyDaemonClient, handsOverFrom, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { HOST_BEHIND } from './ptyDaemon/hostChanging'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -635,7 +636,9 @@ terminalManager.setHistoryProvider({
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
     entry: path.join(__dirname, 'ptyDaemon.js'),
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    handsOver: handsOverFrom({ packaged: app.isPackaged, ownUserData: Boolean(process.env.CLIMANGER_TEST_USERDATA) }),
+    handoffAllowed: () => (store.get('settings') as UserSettings | undefined)?.updateTerminalHostInPlace !== false
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
@@ -1090,6 +1093,13 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
+/** Why nothing but a person's own keys may go into a session now. */
+const inputRefusal = (sessionId: string): string | null =>
+    remoteRefusal(sessionId) ?? behindRefusal(sessionId)?.message ?? null
+const behindRefusal = (sessionId: string): { code: string; message: string } | null => {
+    const behind = terminalManager.behind(sessionId)
+    return behind && HOST_BEHIND[behind]
+}
 const workspaceNameOf = (sessionId: string): string =>
     (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
 const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
@@ -1109,7 +1119,7 @@ const loopLauncher = new LoopLauncher({
     startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
     foreground: (id) => terminalManager.foregroundProgram(id),
     lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
-    write: (id, data) => terminalManager.writeToTerminal(id, data),
+    write: (id, data) => (terminalManager.writeToTerminal(id, data) ? null : behindRefusal(id)?.message ?? null),
     end: (id) => terminalManager.killTerminal(id),
     typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
     changed: () => sharedWorkChanged('loop')
@@ -2039,7 +2049,7 @@ const conversationService: ConversationService = new ConversationService({
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     attachedPty: (id) => terminalManager.attachedPty(id),
-    inputRefusal: (id) => remoteRefusal(id),
+    inputRefusal,
     catchingUpWith: (id) => {
         const remote = remoteTranscripts.behind(id) ? sessionById(id)?.remote : undefined
         // a host out of reach has its own words over the Chat
@@ -2186,6 +2196,8 @@ const agentConversations = new AgentConversations({
         if (pending.text || pending.uncertain || continued) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
     beforeInput: (id) => {
+        const behind = behindRefusal(id)
+        if (behind) throw new AgentConversationError(409, behind.code, behind.message)
         const pending = cliSessionTracker.getPendingInput(id)
         if (pending.text || pending.uncertain) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
@@ -4416,7 +4428,7 @@ app.whenReady().then(async () => {
     const shellLineDeps: ShellLineDeps = {
         terminals: terminalManager,
         mirror: terminalMirror,
-        refusal: (id) => remoteRefusal(id),
+        refusal: inputRefusal,
         inLane: (id, work) => controlApiService.inTypingLane(id, work),
         mask: shellMask
     }
@@ -6393,7 +6405,9 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('send-text-to-terminal', (_e, terminalId: string, text: string): IPCResult<null> => {
         try {
-            terminalManager.writeInput(terminalId, text)
+            if (!terminalManager.writeInput(terminalId, text)) {
+                return { success: false, error: behindRefusal(terminalId)?.message ?? 'The terminal did not take it.', errorType: 'UNKNOWN_ERROR' }
+            }
             return { success: true, data: null }
         } catch (e: any) {
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }
