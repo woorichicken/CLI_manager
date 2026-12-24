@@ -4,7 +4,7 @@ import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, Cha
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
-import { joinMessages, splitReply, withReply, type ReplyTo } from '../../../../shared/replyTo'
+import { joinMessages, SKILL_CHARS_MAX, SKILL_LINES_MAX, splitReply, withReply, withSkillReply, type ReplyTo } from '../../../../shared/replyTo'
 import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyPlace, sendsQueuedNow, skillTriggerFor } from './chatLib'
 import { ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
@@ -592,7 +592,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const quotesReply = (words: string): string | null => {
         if (!reply) return words
         const place = replyPlace(words, commands ?? [])
-        return place && withReply(reply, words, place)
+        return place && (place === 'after' ? withSkillReply(reply, words) : withReply(reply, words))
     }
     const over = (reply ? withReply(reply, typed) : typed).length - MAX_CHAT_TEXT_LENGTH
     const empty = !typed.trim()
@@ -626,7 +626,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         const outgoing = quotesReply(words)
         if (outgoing === null) {
-            setNotice({ tone: 'error', text: `${words.trim().split(/\s/)[0]} runs without a quote — take the quote off (✕) to send it.` })
+            const name = words.trim().split(/\s/)[0]
+            const why = replyPlace(words, commands ?? []) === 'after' ? `runs only from ${SKILL_LINES_MAX} lines and ${SKILL_CHARS_MAX} characters, its quote among them — shorten it or take the quote off (✕).` : 'runs without a quote — take the quote off (✕) to send it.'
+            setNotice({ tone: 'error', text: `${name} ${why}` })
             return
         }
         const taken = override === undefined ? { text, attachments } : null

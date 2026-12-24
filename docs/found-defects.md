@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 4줄이 넘는 `/스킬` 메시지는 진짜 Claude Code 에서 스킬로 안 돈다 — Send to agent 는 늘 그렇다
+- Date: 2026-12-24
+- Where: `src/renderer/src/utils/sendToAgent.ts` `sendToAgentText`(말 + 빈 줄 + 세션 정보 2~3줄) · Chat 에 사람이 직접 쓴 4줄 이상의 `/스킬 …`.
+- What: Claude Code 는 3줄 또는 800자가 넘는 붙여넣기를 `<pasted_content>` 로 감싸 보통 글로 읽는다(2.1.353 기록: 3줄까지 23건은 명령, 5줄·15줄은 아님). Send to agent 로 `/progress-report` 를 보내면 5줄이라 스킬이 안 돈다. 글은 간다. 코드와 기록으로 봤고 실제로 보내 보지는 않았다. 모의 Claude 도 이제 같은 규칙이다.
+- Surfaced by: 답장하기(b7e9d057)의 PR 리뷰.
+- Fix direction: 스킬이면 `withSkillReply` 처럼 정보를 그 아래 한 줄로. Chat 은 3줄이 넘으면 입력칸에서 스킬 색을 빼거나 알려 준다.
+
 ### 🐛 폰 Chat — `@`·`/` 목록의 맨 아랫줄이 뒤의 대화 글과 겹쳐 보인다
 - Date: 2026-12-24
 - Where: `src/renderer/src/phone/phone.css` 의 `.chat-complete` mask.

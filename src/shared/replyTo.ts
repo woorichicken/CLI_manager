@@ -8,10 +8,19 @@ export interface ReplyTo {
 export const REPLY_HEAD_MAX = 300
 export const REPLY_PICK_MAX = 1500
 
+/**
+ * Claude Code runs a `/skill` only from a message this short: a longer paste it takes for quoted text, wraps in
+ * `<pasted_content>` and answers as words (its records of 2.1.353: 3 lines ran, 5 and 15 did not).
+ */
+export const SKILL_LINES_MAX = 3
+export const SKILL_CHARS_MAX = 800
+/** Less of a longer quote than this says nothing. */
+const SKILL_QUOTE_MIN = 40
+
 const HEAD = '[Reply] To your answer'
-const BLOCK = '\\[Reply\\] To your answer(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:\\n((?:>[^\\n]*(?:\\n|$))+)'
-const BEFORE = new RegExp(`^\\s*${BLOCK}\\n?`)
-const AFTER = new RegExp(`\\n\\n${BLOCK}\\s*$`)
+const WHICH = '\\[Reply\\] To your answer(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:'
+const BEFORE = new RegExp(`^\\s*${WHICH}\\n((?:>[^\\n]*(?:\\n|$))+)\\n?`)
+const AFTER = new RegExp(`\\n${WHICH} (> [^\\n]+)\\s*$`)
 
 function stamp(at: string | null): string | null {
     const date = at ? new Date(at) : null
@@ -29,18 +38,30 @@ export function cutQuote(words: string, max: number): string {
     return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`
 }
 
-/**
- * The message as the agent gets it: which answer, its words quoted, the person's own. The quote goes `after` a `/skill`,
- * which an agent runs only when the message opens with it.
- */
-export function withReply(reply: ReplyTo, words: string, place: 'before' | 'after' = 'before'): string {
+const headOf = (reply: ReplyTo): string => {
     const when = stamp(reply.at)
-    const quoted = reply.quote.split(/\r\n?|\n/).map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
-    const block = `${HEAD}${when ? ` of ${when}` : ''}:\n${quoted}`
-    return place === 'after' ? `${words.trimEnd()}\n\n${block}` : `${block}\n\n${words}`
+    return `${HEAD}${when ? ` of ${when}` : ''}:`
 }
 
-/** A message `withReply` made, taken apart again; any other comes back as its words. */
+/** The message as the agent gets it: which answer, its words quoted, the person's own. */
+export function withReply(reply: ReplyTo, words: string): string {
+    const quoted = reply.quote.split(/\r\n?|\n/).map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
+    return `${headOf(reply)}\n${quoted}\n\n${words}`
+}
+
+/**
+ * The same for words that open with a `/skill`, which has to open the message: the quote is one line under them, cut to
+ * what still runs. Null when the words leave it no room.
+ */
+export function withSkillReply(reply: ReplyTo, words: string): string | null {
+    const opening = `${words.trimEnd()}\n${headOf(reply)} > `
+    const quote = reply.quote.replace(/\s+/g, ' ').trim()
+    const room = SKILL_CHARS_MAX - opening.length
+    if (opening.split(/\r\n?|\n/).length > SKILL_LINES_MAX || room < Math.min(SKILL_QUOTE_MIN, quote.length)) return null
+    return `${opening}${cutQuote(quote, room)}`
+}
+
+/** A message one of the two made, taken apart again; any other comes back as its words. */
 export function splitReply(message: string): { reply: ReplyTo | null; words: string } {
     if (!message.includes(HEAD)) return { reply: null, words: message }
     const text = message.replace(/\r\n?/g, '\n')

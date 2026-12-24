@@ -1,10 +1,15 @@
 import './fixtures/memory-local-storage'
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import type { ChatCommand, ChatTransport, ConversationTurn } from '../../src/shared/conversation'
-import { cutQuote, joinMessages, splitReply, withReply, type ReplyTo } from '../../src/shared/replyTo'
+import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withReply, withSkillReply, type ReplyTo } from '../../src/shared/replyTo'
 import { answerRepliedTo, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
 import { answerOpening } from '../../src/renderer/src/components/ChatView/threadTurns'
 import { appendDraft, readDraft, replaceDraft, returnToDraft } from '../../src/renderer/src/components/ChatView/draftStore'
+import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 import { draftToTerminal } from '../../src/renderer/src/components/ChatView/draftHandoff'
 
 /**
@@ -30,10 +35,45 @@ test('T1120 the message says which answer, quotes it, then the words — and com
     expect(splitReply(message.replace(/\n/g, '\r\n'))).toEqual({ reply, words: '세 시간 전까지는 전액으로' })
 })
 
-test('T1120 after a skill, which has to open the message', () => {
-    const message = withReply(reply, '/eli5 이걸로', 'after')
-    expect(message.startsWith('/eli5 이걸로\n\n[Reply] To your answer of ')).toBe(true)
-    expect(splitReply(message)).toEqual({ reply, words: '/eli5 이걸로' })
+test('T1120 after a skill, which has to open the message: one line, cut to what Claude Code still runs', () => {
+    const answered: ReplyTo = { at: AT, quote: '하루 전: 전액\n\n- 당일: 절반' }
+    for (const words of ['/eli5', '/eli5 이걸로', '/eli5 이걸로\n표도 같이']) {
+        const message = withSkillReply(answered, words)!
+        expect(message.startsWith(`${words}\n[Reply] To your answer of `)).toBe(true)
+        expect(message.split('\n').length).toBeLessThanOrEqual(3)
+        expect(splitReply(message)).toEqual({ reply: { at: AT, quote: '하루 전: 전액 - 당일: 절반' }, words })
+    }
+    const long = withSkillReply({ at: AT, quote: 'word '.repeat(300) }, '/eli5 이걸로')!
+    expect(long.length).toBeLessThanOrEqual(SKILL_CHARS_MAX)
+    expect(long.length).toBeGreaterThan(SKILL_CHARS_MAX - 10)
+    expect(splitReply(long).reply?.quote).toMatch(/^word word .*…$/)
+    expect(withSkillReply(answered, '/eli5 a\nb\nc'), 'no line left for the quote').toBeNull()
+    expect(withSkillReply({ at: AT, quote: 'word '.repeat(300) }, `/eli5 ${'x'.repeat(710)}`), 'no room left').toBeNull()
+    expect(splitReply('/eli5 see\n[Reply] To your answer: > x\nand more')).toEqual({ reply: null, words: '/eli5 see\n[Reply] To your answer: > x\nand more' })
+})
+
+test('T1120 the mock Claude runs a skill with its quote, and takes one more line for pasted words', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't1120-'))
+    try {
+        const record = path.join(dir, 'talk.jsonl')
+        const spec = path.join(dir, 'spec.json')
+        const send = (text: string): unknown[] => [['write', `\x1b[200~${text}\x1b[201~`], ['write', '\r'], ['wait', 0.6]]
+        const messages = [withSkillReply(reply, '/eli5 이걸로\n표도')!, '/eli5 이걸로\n\n[Reply] To your answer:\n> 당일', withReply(reply, '좋아')]
+        fs.writeFileSync(spec, JSON.stringify({
+            argv: [process.execPath, path.join(__dirname, '../../scripts/mock-cli/chat-mock.cjs'), '--transcript', record, '--work-ms', '100'],
+            env: { ...process.env, TERM: 'xterm-256color' }, steps: [['wait', 0.8], ...messages.flatMap(send)]
+        }))
+        execFileSync('python3', [path.join(__dirname, 'fixtures/pty-drive.py'), spec])
+        const sent = fs.readFileSync(record, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { type: string; isMeta?: boolean; message: { content: unknown } })
+            .filter((row) => row.type === 'user' && !row.isMeta).map((row) => String(row.message.content))
+        expect(sent).toHaveLength(3)
+        expect(sent[0]).toContain('<command-name>/eli5</command-name>')
+        expect(sent[0]).toContain('[Reply] To your answer of ')
+        expect(sent[1]).toMatch(/^\n\n<pasted_content id="[0-9a-f]+">\n\/eli5 이걸로\n/)
+        expect(splitReply(unwrapPastes(sent[2]))).toEqual({ reply, words: '좋아' })
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
 })
 
 test('T1120 any other message is left as it is', () => {

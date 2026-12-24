@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { splitReply } from '../../src/shared/replyTo'
+import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
 
 /**
@@ -97,7 +98,7 @@ async function openChat(page: Page): Promise<Locator> {
 /** What the person's messages were, as the agent's own record has them. */
 function sentTo(transcript: string): string[] {
     return fs.readFileSync(transcript, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { type: string; isMeta?: boolean; message?: { content?: unknown } })
-        .flatMap((row) => (row.type === 'user' && !row.isMeta && typeof row.message?.content === 'string' ? [row.message.content] : []))
+        .flatMap((row) => (row.type === 'user' && !row.isMeta && typeof row.message?.content === 'string' ? [unwrapPastes(row.message.content)] : []))
 }
 
 const turnAt = (chat: Locator, index: number): Locator => chat.locator(`[data-testid="chat-turn"][data-turn-index="${index}"]`)
@@ -291,11 +292,15 @@ test('T1121 Mac: commands, the queue and Stop keep the quote with its words', as
     await expect(card).toContainText('알림은 두 번이면')
     await expect(chat.getByTestId('chat-working')).toHaveCount(0, { timeout: 15_000 })
 
-    // a skill has to open the message: the quote goes after it
+    // a skill has to open a message of 3 lines at most: the quote is one line under it
     const before = sentTo(transcript).length
+    await type('/eli5 하나\n둘\n셋')
+    await expect(chat.getByTestId('chat-composer-note')).toContainText('/eli5 runs only from 3 lines')
+    await expect(card).toHaveCount(1)
+    expect(sentTo(transcript)).toHaveLength(before)
     await type('/eli5 쉽게')
     await expect.poll(() => sentTo(transcript).length, { timeout: 15_000 }).toBeGreaterThan(before)
-    expect(sentTo(transcript).join('\n')).toMatch(/<command-args>쉽게\n\n\[Reply\] To your answer of [^\n]+\n> 알림은 두 번이면 충분합니다\./)
+    expect(sentTo(transcript).join('\n')).toMatch(/<command-args>쉽게\n\[Reply\] To your answer of [^\n]+: > 알림은 두 번이면 충분합니다\./)
     const last = chat.locator('[data-testid="chat-turn"][data-role="user"]').last()
     await expect(last.getByTestId('chat-reply-quote')).toContainText('알림은 두 번이면')
     await expect(last.getByTestId('chat-user-text')).toContainText('/eli5 쉽게')
