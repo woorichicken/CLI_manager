@@ -41,6 +41,8 @@ class Net {
     /** Sessions at work: nothing is typed into them yet. */
     readonly working = new Set<string>()
     loseAnswers = false
+    /** The status a refusal answers with; unset, it throws as a fault of the test. */
+    refuse = 0
     now = new Date(2026, 11, 23, 10, 0).getTime()
 
     add(name: string, sessions: string[] = []): Mac {
@@ -92,7 +94,13 @@ class Net {
         if (mac.app !== 'current') return answer(404, { error: { code: 'no_route', message: 'No route' } })
         const [, , , id] = path.split('/')
         const got = JSON.parse(JSON.stringify(body))
-        const result = id ? mac.service.receiveNotice(id, got) : mac.service.keepNoticeCopies(got)
+        let result: unknown
+        try {
+            result = id ? mac.service.receiveNotice(id, got) : mac.service.keepNoticeCopies(got)
+        } catch (error) {
+            if (!this.refuse) throw error
+            return answer(this.refuse, { error: { code: 'too_many', message: (error as Error).message } })
+        }
         if (this.loseAnswers && id) throw new Error('the answer was lost')
         return answer(200, result)
     }
@@ -572,6 +580,52 @@ test.describe('T884 a notice on every Mac', () => {
             expect(book.store.get(id)!.reached!.length).toBeLessThanOrEqual(1_000)
         })
     }
+
+    for (const before of ['current', 'no-notices'] as const) {
+        test(`a Mac that refuses a notice is not asked without end (its app was ${before})`, async () => {
+            book.app = before
+            post(june)
+            await net.round(2)
+            book.app = 'current'
+            net.now += 11 * 60_000
+            await net.round(2)
+            const full = book.service.receiveNotice.bind(book.service)
+            let refusals = 0
+            book.service.receiveNotice = (id, body) => {
+                refusals += 1
+                // an endless loop would never end the test: let it through at last
+                if (refusals >= 40) return full(id, body)
+                throw new Error('this Mac keeps 100 notices already')
+            }
+            net.refuse = 409
+            const id = post(june)
+            await net.round()
+            // once more after each change to the notices here (what was sent, seen and typed), and that ends
+            expect(refusals).toBeLessThan(10)
+            const first = refusals
+            await net.round(2)
+            expect(refusals - first).toBeGreaterThan(0)
+            expect(refusals - first).toBeLessThan(10)
+            book.service.receiveNotice = full
+            await net.round(2)
+            expect(book.store.get(id)).toBeTruthy()
+            expect(net.typed.get('b1')).toHaveLength(2)
+        })
+    }
+
+    test('a Mac whose app goes back to one without notices is not asked over and over', async () => {
+        post(june)
+        await net.round(2)
+        book.app = 'no-notices'
+        net.calls.length = 0
+        net.onCall = () => {
+            if (net.calls.length >= 40) book.app = 'current'
+        }
+        post(june)
+        await net.round(3)
+        expect(net.calls.filter((call) => call.startsWith('book')).length).toBeLessThan(10)
+        expect(net.typed.get('b1')).toHaveLength(2)
+    })
 
     test('an older app on the same file reads no copy, and sees which sessions were reached', async () => {
         const id = post(june)

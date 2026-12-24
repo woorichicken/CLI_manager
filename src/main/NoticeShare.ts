@@ -137,7 +137,7 @@ export class NoticeShare {
         round.run = (async () => {
             try {
                 await this.bring(mac, macId, rows)
-                while (round.again) {
+                while (round.again && (this.older.get(macId) ?? 0) <= this.now()) {
                     round.again = false
                     await this.bring(mac, macId, false)
                 }
@@ -241,6 +241,7 @@ export class NoticeShare {
     private async post(mac: NoticeShareMac, macId: string, path: string, body: unknown): Promise<Record<string, unknown> | null> {
         const answer = await this.deps.call(mac.host, path, body)
         if (answer.status === 200) {
+            this.older.delete(macId)
             const parsed = JSON.parse(answer.body.toString('utf-8')) as unknown
             return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
         }
@@ -248,7 +249,10 @@ export class NoticeShare {
         if (code === 'no_route') {
             this.older.set(macId, this.now() + NOTICE_OLDER_RETRY_MS)
             this.known = null
-        } else console.warn(`[notices] ${mac.name} did not take a notice: ${code} ${message}`)
+        } else {
+            this.older.delete(macId)
+            console.warn(`[notices] ${mac.name} did not take a notice: ${code} ${message}`)
+        }
         return null
     }
 }
