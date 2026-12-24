@@ -18,6 +18,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import type { BackgroundTask } from '../../shared/conversation'
+import { cutText } from '../../shared/cutText'
 import { taskNotification, type TaskNotification } from './subagents'
 
 /** how much of a transcript the first read covers: older launches are not found (ovis PARENT_WINDOW) */
@@ -30,13 +31,15 @@ const MAX_NAMES = 5000
 const RECENT_MS = 24 * 60 * 60 * 1000
 const RECENT_LIMIT = 10
 const TITLE_LENGTH = 120
+/** Bytes before the read offset kept to tell an append from a file rewritten in place. */
+const MARK_BYTES = 64
 const AGENT_ID = /^[A-Za-z0-9_-]+$/
 
 type Row = Record<string, unknown>
 type Status = BackgroundTask['status']
 type Ended = { at: number; status: Exclude<Status, 'running' | 'lost'> }
 const row = (value: unknown): Row | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Row) : null)
-const text = (value: unknown): string | null => (typeof value === 'string' && value.trim().length > 0 ? value.trim().slice(0, 300) : null)
+const text = (value: unknown): string | null => (typeof value === 'string' && value.trim().length > 0 ? cutText(value.trim(), 300) : null)
 const stamp = (value: unknown): number | null => {
     const at = typeof value === 'string' ? Date.parse(value) : NaN
     return Number.isFinite(at) ? at : null
@@ -53,9 +56,12 @@ function remember<T>(map: Map<string, T>, key: string, value: T, cap: number): v
 /** What the transcript said so far; read on from `offset` as it grows. */
 interface Parent {
     id: string
+    conversation: string
     offset: number
     /** the part of a line written after the last read */
-    carry: string
+    carry: Buffer
+    /** the bytes just before `offset`: tells an append from a file rewritten in place (another Mac's copy keeps its inode) */
+    mark: Buffer
     /** the title of each `Bash` call not answered yet: its description, else its command */
     calls: Map<string, string>
     launches: Map<string, { at: number; title: string }>
@@ -142,7 +148,7 @@ export function scanParentLine(parent: Parent, line: string): void {
             const input = row(block.input)
             if (block.name === 'Bash') {
                 const title = text(input?.description) ?? text(input?.command)
-                if (title !== null) remember(parent.calls, block.id, title.slice(0, TITLE_LENGTH), 512)
+                if (title !== null) remember(parent.calls, block.id, cutText(title, TITLE_LENGTH), 512)
             } else if (block.name === 'Agent' || block.name === 'Task') {
                 parent.agentCalls.add(block.id)
             } else if (block.name === 'TaskStop') {
@@ -177,10 +183,12 @@ export function scanParentLine(parent: Parent, line: string): void {
     if (parent.agentCalls.size > MAX_NAMES) parent.agentCalls.clear()
 }
 
-const newParent = (id: string): Parent => ({
+const newParent = (id: string, conversation: string): Parent => ({
     id,
+    conversation,
     offset: 0,
-    carry: '',
+    carry: Buffer.alloc(0),
+    mark: Buffer.alloc(0),
     calls: new Map(),
     launches: new Map(),
     ends: new Map(),
@@ -247,8 +255,8 @@ export class BackgroundTaskReader {
 
     constructor(private readonly options: { window?: number } = {}) {}
 
-    read(parentPath: string, now = Date.now()): BackgroundTask[] {
-        const parent = this.scan(parentPath)
+    read(parentPath: string, now = Date.now(), conversation = ''): BackgroundTask[] {
+        const parent = this.scan(parentPath, conversation)
         const all: BackgroundTask[] = []
         for (const [id, launch] of parent?.launches ?? []) {
             const end = parent!.ends.get(id)
@@ -268,37 +276,53 @@ export class BackgroundTaskReader {
         this.parents.delete(parentPath)
     }
 
-    /** Reads what was written since the last call; a replaced or shortened file is read again. */
-    private scan(path: string): Parent | null {
+    /** Reads what was written since the last call; a replaced, rewritten or shortened file, or another conversation's, is read again. */
+    private scan(path: string, conversation: string): Parent | null {
         let fd: number | null = null
         try {
             fd = openSync(path, 'r')
             const stat = fstatSync(fd)
             if (!stat.isFile()) return null
             let parent = this.parents.get(path)
-            if (!parent || parent.id !== fileId(stat) || stat.size < parent.offset) {
-                parent = newParent(fileId(stat))
+            if (!parent || parent.id !== fileId(stat) || parent.conversation !== conversation || stat.size < parent.offset || !this.markMatches(fd, parent)) {
+                parent = newParent(fileId(stat), conversation)
                 const start = Math.max(0, stat.size - (this.options.window ?? BACKGROUND_WINDOW))
                 parent.offset = start
                 // started inside a line: that line is not whole
-                parent.carry = start > 0 ? '\0' : ''
+                parent.carry = start > 0 ? Buffer.from('\0') : Buffer.alloc(0)
                 remember(this.parents, path, parent, 64)
             }
             const length = stat.size - parent.offset
             if (length <= 0) return parent
             const buffer = Buffer.alloc(length)
             const got = readSync(fd, buffer, 0, length, parent.offset)
+            const read = buffer.subarray(0, got)
             parent.offset += got
-            const lines = (parent.carry + buffer.subarray(0, got).toString('utf8')).split('\n')
-            parent.carry = lines.pop() ?? ''
+            parent.mark = Buffer.concat([parent.mark, read.subarray(-MARK_BYTES)]).subarray(-MARK_BYTES)
+            const all = Buffer.concat([parent.carry, read])
+            const end = all.lastIndexOf(0x0a) + 1
+            parent.carry = Buffer.from(all.subarray(end))
+            // split on the byte: a character may straddle two reads
+            const lines = all.toString('utf8', 0, end).split('\n')
             if (lines[0]?.startsWith('\0')) lines.shift()
             for (const line of lines) if (line.length > 0) scanParentLine(parent, line)
             return parent
         } catch {
-            return this.parents.get(path) ?? null
+            const kept = this.parents.get(path)
+            return kept?.conversation === conversation ? kept : null
         } finally {
             if (fd !== null) closeSync(fd)
         }
+    }
+
+    /** Whether the bytes just before `offset` are still the ones read there. */
+    private markMatches(fd: number, parent: Parent): boolean {
+        if (parent.mark.length === 0) return true
+        const at = parent.offset - parent.mark.length
+        if (at < 0) return false
+        const buffer = Buffer.alloc(parent.mark.length)
+        const got = readSync(fd, buffer, 0, buffer.length, at)
+        return got === buffer.length && buffer.equals(parent.mark)
     }
 
     private agents(parentPath: string, parent: Parent | null, now: number): BackgroundTask[] {

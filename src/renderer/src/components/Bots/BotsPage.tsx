@@ -19,7 +19,7 @@ import { useSharedCrons } from '../../hooks/useSharedCrons'
 import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
 import { BotDetail, type BotScreenActions } from './BotDetail'
 import type { BotCronAction } from './BotCronSection'
-import { cronsWaking, reloadLocalCrons, useBotScreen, useLocalCrons } from './useBotScreen'
+import { cronsOfBot, reloadLocalCrons, useBotScreen, useLocalCrons, useLoopProjects } from './useBotScreen'
 
 interface BotsPageProps {
     /** In front of the sessions; behind, the page reads nothing. */
@@ -65,7 +65,7 @@ function BotListRow({ bot, sub, mark, awake, needsYou, selected, onPick, testKey
 
 /**
  * The bot screen (app tab `app:bots`, decision 0027 2026-12-22): every bot — this Mac's and other Macs' — down the left;
- * the picked one on the right with what a wake starts, its notes, its items, the Autocron jobs that wake it and its
+ * the picked one on the right with what a wake starts, its notes, its items, its Autocron jobs and its
  * webhooks. The sidebar's Bots section stays where a bot is talked to; this is where one is looked after.
  */
 export function BotsPage({ active, workspaces, onShowSession, onBack }: BotsPageProps): React.ReactElement {
@@ -91,6 +91,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const hosts = useRemoteBots(active)
     const allCrons = useLocalCrons(active)
     const { macs: otherMacs } = useSharedCrons(active)
+    const loops = useLoopProjects(active)
     // a row's request that opened the tab is taken as the page is first drawn — before «the first bot» is picked
     const [first] = useState(() => takeBotsPageRequest())
     const [target, setTarget] = useState<BotsPageTarget | null>(first?.target ?? null)
@@ -242,7 +243,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                 needsYou={entry.needsYou}
                                 selected={selectedKey === entry.name}
                                 sub={(() => {
-                                    const count = cronsWaking(allCrons, entry.name)?.length ?? 0
+                                    const count = cronsOfBot(allCrons, entry.name)?.length ?? 0
                                     return count > 0 ? `${count} job${count === 1 ? '' : 's'}` : undefined
                                 })()}
                                 onPick={() => { setTarget({ name: entry.name }); setEditing(null); setSection(null) }}
@@ -276,7 +277,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                         initial={editing.there ? editing.there.cron : editingCron}
                         owner={editing.there}
                         defaults={editing.defaults}
-                        loopProjects={[]}
+                        loopProjects={loops}
                         onCancel={() => setEditing(null)}
                         onSaved={(cron, runNow, there) => {
                             setEditing(null)

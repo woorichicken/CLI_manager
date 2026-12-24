@@ -5,6 +5,7 @@ node_modules/
 out/
 # Chat dictation helper — built by scripts/build-dictation.cjs
 native/dictation/bin/
+native/resources/bin/
 dist/
 *.js
 *.js.map

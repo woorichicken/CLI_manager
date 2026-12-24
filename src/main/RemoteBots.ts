@@ -130,7 +130,7 @@ function parseRun(value: unknown): BotCronRunView | null {
     }
 }
 
-/** Another Mac's `GET /v1/crons`, down to the jobs that wake bot `name` — each field checked again here. */
+/** Another Mac's `GET /v1/crons`, down to the jobs of bot `name` (it wakes the bot, or was put under it) — each field checked again here. */
 export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] {
     const raw = body && typeof body === 'object' ? (body as { crons?: unknown }).crons : undefined
     if (!Array.isArray(raw)) return []
@@ -139,15 +139,21 @@ export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] 
         if (out.length >= REMOTE_BOT_CRONS_MAX) break
         if (!entry || typeof entry !== 'object') continue
         const job = entry as Record<string, unknown>
-        if (job.mode !== 'bot' || job.bot !== name) continue
+        if (job.mode !== 'new' && job.mode !== 'attach' && job.mode !== 'bot') continue
+        if ((job.mode === 'bot' ? job.bot : job.ownerBot) !== name) continue
         if (typeof job.id !== 'string' || !CRON_ID.test(job.id) || typeof job.schedule !== 'string') continue
         const problem = shortText(job.problem)
         const stoppedReason = shortText(job.stoppedReason)
+        const agent = job.mode === 'new' ? shortText(job.agent, 200) : undefined
+        const template = job.mode === 'new' ? shortText(job.template, 200) : undefined
         out.push({
             id: job.id,
             name: shortText(job.name, 200) || job.id,
             enabled: job.enabled === true,
             schedule: job.schedule.slice(0, 200),
+            mode: job.mode,
+            ...(agent ? { agent } : {}),
+            ...(template ? { template } : {}),
             ...(job.task === 'tidy' ? { task: 'tidy' as const } : {}),
             prompt: shortText(job.prompt) ?? '',
             nextRunAt: time(job.nextRunAt),

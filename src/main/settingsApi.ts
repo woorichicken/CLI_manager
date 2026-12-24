@@ -271,6 +271,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     showDocumentsInChat: { access: 'locked', reason: 'It draws pages an answer names, scripts and all, without a click (decision 0013) — only the person turns it on or off.' },
     statusCommand: { access: 'open', check: text() },
     statusActionCommand: { access: 'open', check: text() },
+    resourceHistory: { access: 'open', check: boolean },
     portFilter: {
         access: 'open',
         required: true,

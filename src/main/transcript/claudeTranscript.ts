@@ -1,6 +1,7 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/claude-transcript.ts — near verbatim (kept in ovis formatting so its fixes can be re-applied file by file).
 // Changes: imports point at this folder and src/shared/conversation; OmoTaskResult is TaskResult.
+import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
 import { claudeCommandEcho, invokedSkill } from "./skillActivity";
 import { agentTaskResult, claudePeerId, claudePeerNotice, isContextClear, MAX_TURNS, OMO_TASK_RESULT_MAX, toolSummary, type TranscriptParser } from "./records";
@@ -101,7 +102,7 @@ const NOTICE_JOIN_MS = 1000;
 
 /** A notice is not a log: past the cap the rest stays in the terminal, also for lines joined into one. */
 function capNotice(text: string): string {
-  return text.length > LOCAL_COMMAND_MAX_CHARS ? `${text.slice(0, LOCAL_COMMAND_MAX_CHARS)}\u2026` : text;
+  return text.length > LOCAL_COMMAND_MAX_CHARS ? `${cutText(text, LOCAL_COMMAND_MAX_CHARS)}\u2026` : text;
 }
 
 /** The notice a turn is, when it is nothing else. */
@@ -312,7 +313,7 @@ function senpiTaskReport(text: string): { task: OmoTaskResult; length: number } 
     turns: null,
     tool_calls: count("tools"),
     tokens: count("tokens"),
-    result: result.slice(0, OMO_TASK_RESULT_MAX),
+    result: cutText(result, OMO_TASK_RESULT_MAX),
     ...(result.length > OMO_TASK_RESULT_MAX ? { result_cut: true } : {}),
   };
   return { task, length: closing !== null ? closing.index + closing[0].length : text.length };
@@ -656,8 +657,10 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       const before = turns[at - 1];
       if (saidByOtherKind(before, text, ts, "informational")) return;
       const said = loneNotice(before);
-      if (before && said?.source === "informational" && writtenTogether(before.ts, ts)) turns[at - 1] = { ...before, parts: [{ ...said, text: capNotice(`${said.text}\n${text}`) }] };
-      else turns.splice(at, 0, { role: "user", ts, parts: [{ kind: "notice", text, source: "informational" }] });
+      if (before && said?.source === "informational" && writtenTogether(before.ts, ts)) {
+        const alreadyCut = said.text.length === LOCAL_COMMAND_MAX_CHARS && said.text.endsWith("\u2026");
+        turns[at - 1] = { ...before, parts: [{ ...said, text: alreadyCut ? said.text : capNotice(`${said.text}\n${text}`) }] };
+      } else turns.splice(at, 0, { role: "user", ts, parts: [{ kind: "notice", text, source: "informational" }] });
       return;
     }
 

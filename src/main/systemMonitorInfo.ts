@@ -82,19 +82,20 @@ export interface SessionActivityHook {
 }
 
 /**
- * How many sessions are working on a turn or waiting for the person right now, read once
- * when the System Monitor tab comes to the front (no polling). Same rule as the sidebar status dots
+ * How many sessions are working on a turn or waiting for the person right now: read when the System Monitor tab comes
+ * to the front, and by the recording on each of its ticks (`only`: the sessions that run on this Mac). Same rule as the sidebar status dots
  * (SessionScreenStatusPoller.judge): a question — on screen or from a hook — is waiting,
  * otherwise a busy screen or a running hook is working.
  */
 export function countSessionActivity(
     mirror: SessionActivityReader,
-    hookStatus: (id: string) => SessionActivityHook | null
+    hookStatus: (id: string) => SessionActivityHook | null,
+    only?: ReadonlySet<string>
 ): { working: number; waiting: number } {
     let working = 0
     let waiting = 0
     for (const id of mirror.ids()) {
-        if (mirror.hasExited(id)) continue
+        if ((only && !only.has(id)) || mirror.hasExited(id)) continue
         const screen = mirror.screenStatus(id)
         const hook = hookStatus(id)
         if (screen.question !== null || hook?.awaitingInput === true) {
@@ -104,6 +105,19 @@ export function countSessionActivity(
         }
     }
     return { working, waiting }
+}
+
+/**
+ * The same for the sessions `ids` that run on this Mac. One with no screen here (such as one another Mac opened, which this
+ * one does not show) is `unseen`: whether it works is not known, and that is not «0 working».
+ */
+export function sessionActivityHere(
+    mirror: SessionActivityReader,
+    hookStatus: (id: string) => SessionActivityHook | null,
+    ids: ReadonlySet<string>
+): { working: number; waiting: number; unseen: number } {
+    const seen = new Set(mirror.ids())
+    return { ...countSessionActivity(mirror, hookStatus, ids), unseen: [...ids].filter((id) => !seen.has(id)).length }
 }
 
 /** The per-core counters `os.cpus()` reports (milliseconds since boot). */

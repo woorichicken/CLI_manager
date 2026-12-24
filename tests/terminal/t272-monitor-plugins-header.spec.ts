@@ -145,26 +145,22 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect(monitor.getByText('Uptime', { exact: true })).toBeVisible()
     await expect(page.locator('div.fixed', { hasText: 'Uptime' }), 'no popover any more').toHaveCount(0)
     expect(runs(runLog)).toBe(1)
-    // a page for reading (#261 review): the meters and the queues side by side, wider than the popover was
-    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '2')
+    // a page for reading (#261 review): the resources over its whole width, the queues in a card under them (daddd097)
     const meters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
     const queues = (await page.locator('[data-system-monitor-queues]').boundingBox())!
-    expect(meters.width).toBeGreaterThan(380)
-    expect(queues.x).toBeGreaterThanOrEqual(meters.x + meters.width)
+    expect(meters.width).toBeGreaterThan(700)
+    expect(queues.y).toBeGreaterThanOrEqual(meters.y + meters.height)
     // Esc goes back to the session tab, the tab stays in the row
     await page.keyboard.press('Escape')
     await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
     await expect(monitorTab).toHaveCount(1)
     expect(runs(runLog)).toBe(1)
-    // a 900 window with the sidebar open (#261 review N1): the page decides, not the window — one column, cards ≥ 380
+    // a 900 window with the sidebar open (#261 review N1): the page decides, not the window — two tiles in a row
     await resizeMainWindow(app, 900, 800)
     await page.locator('button[title="System Monitor"]').click()
     await expect(monitorTab).toHaveAttribute('data-active', 'true')
-    // N2: it comes to the front in the layout it keeps — known before the command answers
-    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-ready', 'true')
     await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(2)
     await expect(page.locator('[data-status-source="heavy"]')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '1')
     await expect(monitor.getByText('Uptime', { exact: true })).toBeVisible({ timeout: 15_000 })
     const narrowMeters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
     const narrowQueues = (await page.locator('[data-system-monitor-queues]').boundingBox())!
@@ -175,7 +171,6 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     expect(narrowQueues.x + narrowQueues.width).toBeLessThanOrEqual(pageBox.x + pageBox.width)
     await shot(page, 'monitor-tab-900')
     await resizeMainWindow(app, 1280, 800)
-    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '2')
     // behind the sessions: nothing runs
     await page.locator(`[data-session-tab="${CLAUDE}"]`).click()
     await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
