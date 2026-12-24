@@ -63,6 +63,8 @@ export class ResourceTally {
     private use = new Map<string, Running>()
     /** Every row of the stretch under way, as last seen, with its highest memory. */
     private seen = new Map<string, TallyRow>()
+    /** Who runs as of the last tick; CPU is counted by the minute and is not in it. */
+    running: TallyRow[] = []
 
     /**
      * Takes one tick. On the one that ends a minute the finished stretch comes back, with those that ended in it; `sessions` maps each terminal's shell pid to its session.
@@ -95,7 +97,8 @@ export class ResourceTally {
         this.processes = now
         this.member = member
         this.lastAt = at
-        for (const row of this.rows(now, member)) this.seen.set(row.key, { ...row, memPeakKB: Math.max(row.memKB, this.seen.get(row.key)?.memPeakKB ?? 0) })
+        this.running = this.rows(now, member)
+        for (const row of this.running) this.seen.set(row.key, { ...row, memPeakKB: Math.max(row.memKB, this.seen.get(row.key)?.memPeakKB ?? 0) })
 
         if (!tick.minute) return null
         const from = this.stretchFrom

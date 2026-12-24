@@ -457,6 +457,7 @@ const resourceHistory = new ResourceHistory({
     enabled: () => (store.get('settings') as UserSettings | undefined)?.resourceHistory !== false && (!process.env.CLIMANGER_TEST_USERDATA || testNumber('CLIMANAGER_TEST_RESOURCES_MS') !== undefined),
     macName: thisMacName,
     sessions: () => resourceSessions.read(),
+    activity: (ids) => countSessionActivity(terminalMirror, shownHookStatus, ids),
     knownAtStart: () => storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)),
     tickMs: testNumber('CLIMANAGER_TEST_RESOURCES_MS'),
     reportsDir: (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_REPORTS_DIR) || undefined

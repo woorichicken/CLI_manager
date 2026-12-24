@@ -1,4 +1,4 @@
-import { diskWords, memoryWords, type MemoryPressure, type ResourceEvent, type ResourceHistoryView, type ResourcePoint } from '../../shared/resources'
+import { diskWords, memoryWords, type MemoryPressure, type ResourceEvent, type ResourceGapWhy, type ResourceHistoryView, type ResourcePoint } from '../../shared/resources'
 import { condenseSystem, type SystemRow } from './condense'
 import { memoryReportWords, type MemoryReport } from './memoryReport'
 
@@ -49,15 +49,26 @@ export function pointsOf(rows: SystemRow[], from: number, to: number, stepMs: nu
     return points
 }
 
-/** Stretches inside [from, to] with no row; `starts` are the moments CLI Manager was started. */
-export function gapsOf(rows: SystemRow[], from: number, to: number, starts: number[], since: number | null): ResourceHistoryView['gaps'] {
+const WHY_STOPPED: Record<StopReason, ResourceGapWhy> = { off: 'recording-off', failed: 'recorder-failed' }
+
+function whyEmpty(marks: RecordingMark[], start: number, end: number): ResourceGapWhy {
+    const before = marks.filter((mark) => mark.at <= start).at(-1)
+    if (before?.kind === 'stopped') return WHY_STOPPED[before.why]
+    for (const mark of marks) {
+        if (mark.kind === 'stopped' && mark.at > start && mark.at < end) return WHY_STOPPED[mark.why]
+        if (mark.kind === 'resumed' && mark.at > start && mark.at <= end + SEAM_MS) return WHY_STOPPED[mark.after]
+    }
+    return marks.some((mark) => mark.kind === 'started' && mark.at > start && mark.at <= end + GAP_MS) ? 'app-closed' : 'asleep-or-paused'
+}
+
+/** Stretches inside [from, to] with no row; `marks` are all there are, in order: one before `from` may say why it is still empty. */
+export function gapsOf(rows: SystemRow[], from: number, to: number, marks: RecordingMark[], since: number | null): ResourceHistoryView['gaps'] {
     const gaps: ResourceHistoryView['gaps'] = []
     let covered = from
     const add = (start: number, end: number): void => {
         if (end - start <= GAP_MS) return
         const before = since === null || end <= since + SEAM_MS
-        const started = starts.some((at) => at > start && at <= end + GAP_MS)
-        gaps.push({ from: start, to: end, why: before ? 'before-first-record' : started ? 'app-closed' : 'asleep-or-paused' })
+        gaps.push({ from: start, to: end, why: before ? 'before-first-record' : whyEmpty(marks, start, end) })
     }
     for (const row of rows) {
         add(covered, Math.min(row.at - row.ms, to))
@@ -67,9 +78,16 @@ export function gapsOf(rows: SystemRow[], from: number, to: number, starts: numb
     return gaps
 }
 
+/** off: the person's switch · failed: the helper kept ending. */
+export type StopReason = 'off' | 'failed'
+/** When the recording began and stopped, and why: what an empty stretch is explained with. */
+export type RecordingMark =
+    | { at: number; kind: 'started'; afterRestart: boolean }
+    | { at: number; kind: 'stopped'; why: StopReason }
+    | { at: number; kind: 'resumed'; after: StopReason }
 export type StoredEvent =
     | { at: number; kind: 'opened' | 'ended'; name: string }
-    | { at: number; kind: 'started'; afterRestart: boolean }
+    | RecordingMark
     | ({ kind: 'report' } & MemoryReport)
 
 function bursts(events: StoredEvent[], kind: 'opened' | 'ended'): ResourceEvent[] {
@@ -138,10 +156,21 @@ export function pressureSpells(rows: SystemRow[]): ResourceEvent[] {
     })
 }
 
+const STOPPED_WORDS: Record<StopReason, { title: string; detail: string }> = {
+    off: { title: 'Recording was switched off', detail: 'Nothing is recorded while it is off' },
+    failed: { title: 'Recording stopped', detail: 'The program that reads this Mac kept ending' }
+}
+const RESUMED_WORDS: Record<StopReason, { title: string; detail: string }> = {
+    off: { title: 'Recording was switched on', detail: 'CLI Manager was open, the recording was off' },
+    failed: { title: 'Recording went on again', detail: 'The program that reads this Mac runs again' }
+}
+
 export function eventsOf(rows: SystemRow[], stored: StoredEvent[]): ResourceEvent[] {
     const events: ResourceEvent[] = [...bursts(stored, 'opened'), ...bursts(stored, 'ended'), ...diskDrops(rows), ...pressureSpells(rows)]
     for (const event of stored) {
         if (event.kind === 'started') events.push({ at: event.at, kind: 'app-started', title: event.afterRestart ? 'The Mac restarted' : 'CLI Manager started', detail: event.afterRestart ? 'CLI Manager started again after it' : 'Nothing is recorded while it is closed', severe: false })
+        if (event.kind === 'stopped') events.push({ at: event.at, kind: 'recording-stopped', ...STOPPED_WORDS[event.why], severe: false })
+        if (event.kind === 'resumed') events.push({ at: event.at, kind: 'recording-resumed', ...RESUMED_WORDS[event.after], severe: false })
         if (event.kind === 'report') events.push({ at: event.at, kind: 'macos-memory-report', ...memoryReportWords(event), severe: event.verdict === 'mac-short' })
     }
     return events.sort((a, b) => b.at - a.at)

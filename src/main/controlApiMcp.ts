@@ -547,13 +547,13 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'get_resources',
         description:
-            "This Mac's computing resources now: CPU (share of all cores), memory — what programs hold, how much of it was moved to disk, and macOS's own pressure level (normal · warning · critical: the one that says whether it is short) — free disk, how many sessions run and what they hold, and whether a history is being kept. For another Mac: host_api with /v1/resources.",
+            "This Mac's computing resources now: CPU (share of all cores), memory — what programs hold, how much of it was moved to disk, and macOS's own pressure level (normal · warning · critical: the one that says whether it is short) — free disk, each core's share, how many sessions run on it, work or wait for the person and what they hold, and whether a history is being kept. For another Mac: host_api with /v1/resources.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
         name: 'get_resource_history',
         description:
-            "This Mac's CPU, memory moved to disk and free disk over a stretch, as evenly spaced points (averages, with each point's peak beside them; null where nothing was recorded — the Mac slept or CLI Manager was closed), and `events`, newest first: sessions opened and ended, memory pressure, disk that filled, macOS's own memory reports. Use it to find when something went wrong, then get_resources_at for who. Seven days are kept. For another Mac: host_api with /v1/resources/history?range=24h.",
+            "This Mac's CPU, memory moved to disk and free disk over a stretch, as evenly spaced points (averages, with each point's peak beside them; null where nothing was recorded, and `gaps` says why: the Mac slept, CLI Manager was closed, the recording was off), and `events`, newest first: sessions opened and ended, the recording stopped and gone on, memory pressure, disk that filled, macOS's own memory reports. Use it to find when something went wrong, then get_resources_at for who. Seven days are kept. For another Mac: host_api with /v1/resources/history?range=24h.",
         inputSchema: {
             type: 'object',
             properties: {

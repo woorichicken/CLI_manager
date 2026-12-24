@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { SystemInfo } from '../../../../shared/types'
 import { diskWords, LOW_DISK_BYTES, memoryWords, type ResourceHistoryView, type ResourcesNow } from '../../../../shared/resources'
+import { tilesNow } from './nowWords'
 
 interface ResourceTilesProps {
     now: ResourcesNow | null
@@ -28,15 +29,12 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
     const memory = now?.now?.memory
     const disk = now?.now?.disk
     const short = memory !== undefined && memory.pressure !== 'normal'
-    const cpu = now?.now?.cpuPercent ?? info?.cpu.usage.total
-    const working = info?.terminal.workingCount ?? 0
-    const waiting = info?.terminal.waitingCount ?? 0
-    const agents = now?.sessions.agents ?? 0
-    const total = info?.terminal.activeSessionCount ?? now?.sessions.count ?? 0
+    const { cpuPercent, corePercents, sessions } = tilesNow(now, info)
+    const { total, agents, working, waiting, memoryBytes } = sessions ?? { total: 0, agents: 0, working: 0, waiting: 0, memoryBytes: 0 }
     return (
         <div className={`grid gap-2 ${wide ? 'grid-cols-4' : 'grid-cols-2'}`} data-system-monitor-meters>
-            <Tile name="cpu" label="CPU now" value={cpu === undefined ? '—' : `${Math.round(cpu)}%`} detail={info?.cpu.coreSummary ?? (now?.now ? `${now.now.cores} cores` : info ? `${info.cpu.count} cores` : '')}>
-                {info?.cpu.perCore && info.cpu.perCore.length > 0 && <CoreBars values={info.cpu.perCore} />}
+            <Tile name="cpu" label="CPU now" value={cpuPercent === null ? '—' : `${Math.round(cpuPercent)}%`} detail={info?.cpu.coreSummary ?? (now?.now ? `${now.now.cores} cores` : info ? `${info.cpu.count} cores` : '')}>
+                {corePercents && corePercents.length > 0 && <CoreBars values={corePercents} />}
             </Tile>
             {memory ? (
                 <Tile
@@ -53,19 +51,18 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
                 detail={diskChange(history) ?? (info ? `${info.disk.used} used` : disk ? `${diskWords(disk.totalBytes - disk.freeBytes)} used` : '')}
             />
             <Tile
-                name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : !info && total === 0 ? '—' : `${total} session${total === 1 ? '' : 's'}`}
+                name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : !sessions ? '—' : `${total} session${total === 1 ? '' : 's'}`}
                 title={`${total} session${total === 1 ? '' : 's'}`}
                 detail={(
                     <>
                         <span className="sr-only" data-system-monitor-total>{total}</span>
-                        {info && (
+                        {sessions && (
                             <span data-system-monitor="activity">
                                 <span className={working ? 'text-blue-300' : undefined} data-system-monitor-working={working}>{working} working</span>{' · '}
                                 <span className={waiting ? 'text-amber-300' : undefined} data-system-monitor-waiting={waiting}>{waiting} waiting</span>
                             </span>
                         )}
-                        {info && now && now.sessions.memoryBytes > 0 && ' · '}
-                        {now && now.sessions.memoryBytes > 0 && `${memoryWords(now.sessions.memoryBytes)} together`}
+                        {memoryBytes > 0 && ` · ${memoryWords(memoryBytes)} together`}
                     </>
                 )}
             />

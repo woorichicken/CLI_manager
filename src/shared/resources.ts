@@ -55,7 +55,7 @@ export interface ResourceUser {
     grewBytes: number | null
 }
 
-export type ResourceEventKind = 'sessions-opened' | 'sessions-ended' | 'app-started' | 'memory-pressure' | 'disk-drop' | 'macos-memory-report'
+export type ResourceEventKind = 'sessions-opened' | 'sessions-ended' | 'app-started' | 'recording-stopped' | 'recording-resumed' | 'memory-pressure' | 'disk-drop' | 'macos-memory-report'
 
 export interface ResourceEvent {
     at: number
@@ -66,6 +66,9 @@ export interface ResourceEvent {
     detail: string
     severe: boolean
 }
+
+/** Why nothing was recorded for a stretch. */
+export type ResourceGapWhy = 'app-closed' | 'recording-off' | 'recorder-failed' | 'asleep-or-paused' | 'before-first-record'
 
 export type RecordingState = 'on' | 'off' | 'starting' | 'disk-full' | 'failed' | 'unavailable'
 
@@ -82,7 +85,10 @@ export interface ResourcesNow {
     recording: RecordingInfo
     status: ResourceStatus
     now: ResourceTotals | null
-    sessions: { count: number; agents: number; memoryBytes: number }
+    /** Each core's share over the same stretch as `now.cpuPercent`, 0–100; null on the first reading and without one. */
+    corePercents: number[] | null
+    /** The sessions that run on this Mac, at the moment of `now`; `waiting` is for the person. */
+    sessions: { count: number; agents: number; working: number; waiting: number; memoryBytes: number }
 }
 
 export interface ResourcePoint {
@@ -111,7 +117,7 @@ export interface ResourceHistoryView {
     points: ResourcePoint[]
     events: ResourceEvent[]
     /** Stretches over two minutes with nothing recorded. */
-    gaps: Array<{ from: number; to: number; why: 'app-closed' | 'asleep-or-paused' | 'before-first-record' }>
+    gaps: Array<{ from: number; to: number; why: ResourceGapWhy }>
     recording: RecordingInfo
 }
 

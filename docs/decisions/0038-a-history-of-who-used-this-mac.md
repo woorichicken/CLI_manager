@@ -44,7 +44,11 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
 - **Seven days**, also after recording is switched off: a row a minute for the last day, then one per five minutes with the highest values beside the averages. A week of 85
   sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk nothing is written.
 - **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across, and rows with a hole between them are
-  not thinned into one.
+  not thinned into one. Why it is empty is written down when it happens: the recording switched off, the helper that kept ending,
+  the app closed. What is left is «asleep, or recording paused».
+- **A helper that ends four times in ten minutes** is left alone for half an hour, then tried again. Until then there is no «now»:
+  its last numbers are not shown as such.
+- **«Now» is one reading**: CPU, cores, memory, and the sessions of this Mac that run, work or wait come from the same tick.
 - **Memory in use is the RAM taken plus what was moved to disk.** The first build used the kernel's count of pages before
   they were compressed; on that MacBook it said 78 GB where programs held 47.5 and macOS 5.5. RAM and swap give 55.
 - **Memory is short when macOS says so** (`kern.memorystatus_vm_pressure_level`), not when it is full.
@@ -77,6 +81,10 @@ What the person asked for — which session, by its name — is known only here.
   moment only and says so.
 - While CLI Manager is closed nothing is recorded.
 - Free disk is what `df` says; space macOS would free by itself is not in it.
+- **Switching it off deletes nothing**: what was recorded stays, and is answered, until it is seven days old.
+- **Who can read the week**: whoever holds the Control API's token on this Mac — every agent on it — and every Mac
+  that has this one in its Remote hosts or its group and gets in over ssh. They see which apps and sessions ran, when, and
+  what they took. No path, no command, no text of a session.
 - Session names are readable by whoever reads this person's files, as they are in `config.json`.
 - Phones do not show it.
 

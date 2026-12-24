@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { ArrowUpRight, Check, Copy } from 'lucide-react'
-import type { MemoryKnown, ResourceEvent, ResourcesAtView, ResourceUser, ResourceUserKind } from '../../../../shared/resources'
+import type { MemoryKnown, RecordingState, ResourceEvent, ResourcesAtView, ResourceUser, ResourceUserKind } from '../../../../shared/resources'
 import { momentWords } from './chartMath'
 import { cpuWords, endedWords, grewWords, memoryOf, resourcesForAgent } from './forAgent'
+import { nobodyWords } from './nowWords'
 import type { Shown } from './useResources'
 
 type Order = 'grew' | 'memory' | 'cpu'
@@ -34,6 +35,7 @@ export function usersShown(users: ResourceUser[], filter: Filter, order: Order):
 interface WhoUsedItProps {
     shown: Shown<ResourcesAtView>
     moment: number | null
+    recording: RecordingState | null
     events: ResourceEvent[]
     otherMac: boolean
     /** Sessions that can be shown here now. */
@@ -42,7 +44,7 @@ interface WhoUsedItProps {
     onNow: () => void
 }
 
-export function WhoUsedIt({ shown, moment, events, otherMac, openSessions, onShowSession, onNow }: WhoUsedItProps) {
+export function WhoUsedIt({ shown, moment, recording, events, otherMac, openSessions, onShowSession, onNow }: WhoUsedItProps) {
     const [filter, setFilter] = useState<Filter>('all')
     const [order, setOrder] = useState<Order>('grew')
     const [whole, setWhole] = useState(false)
@@ -74,7 +76,7 @@ export function WhoUsedIt({ shown, moment, events, otherMac, openSessions, onSho
             </div>
             {shown.problem && <p className="px-3 py-2 text-[11px] text-amber-300">{shown.problem}</p>}
             {!view && !shown.problem && <p className="px-3 py-2 text-[11px] text-gray-500">Reading…</p>}
-            {view?.at === null && <p className="px-3 py-2 text-[11px] text-gray-500" data-resource-users-empty>{moment === null ? 'Nothing recorded yet — the first minute shows here when it is over.' : 'Nothing was recorded at that moment.'}</p>}
+            {view?.at === null && <p className="px-3 py-2 text-[11px] text-gray-500" data-resource-users-empty>{nobodyWords(moment, recording)}</p>}
             {view && view.at !== null && (
                 <div>
                     <table className="w-full text-xs tabular-nums table-fixed">

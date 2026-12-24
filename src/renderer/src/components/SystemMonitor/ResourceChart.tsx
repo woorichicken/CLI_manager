@@ -1,5 +1,5 @@
 import { useMemo, type KeyboardEvent, type PointerEvent } from 'react'
-import { diskWords, memoryWords, type ResourceHistoryView, type ResourcePoint } from '../../../../shared/resources'
+import { diskWords, memoryWords, type ResourceGapWhy, type ResourceHistoryView, type ResourcePoint } from '../../../../shared/resources'
 import { eventMoment, markedOnChart, momentWords, niceMax, pointIndexAt, pointMoment, runsOf, tickWords, timeTicks } from './chartMath'
 import { useElementWidth } from './useElementWidth'
 
@@ -17,7 +17,10 @@ const COARSE_KEY_STEPS = 10
 const GIB = 1024 ** 3
 const GB = 1000 ** 3
 const LINE = '#338ced'
-const WHY_EMPTY = { 'app-closed': 'CLI Manager was closed', 'asleep-or-paused': 'The Mac was asleep, or recording was off', 'before-first-record': 'Before the first record' } as const
+const WHY_EMPTY: Record<ResourceGapWhy, string> = {
+    'app-closed': 'CLI Manager was closed', 'recording-off': 'Recording was off', 'recorder-failed': 'Recording had stopped',
+    'asleep-or-paused': 'The Mac was asleep, or recording paused', 'before-first-record': 'Before the first record'
+}
 
 interface Lane {
     name: string

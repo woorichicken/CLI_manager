@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'fs'
+import { cpus } from 'os'
 import { join } from 'path'
 import {
     resourceStatus,
@@ -14,7 +15,8 @@ import {
 import type { SystemRow } from './condense'
 import { condenseSystem, leastKnown } from './condense'
 import type { HelperTick, SystemReading } from './helperLines'
-import { eventsOf, gapsOf, pointsOf, pressureOf } from './history'
+import { cpuUsageBetween, type CpuTimes } from '../systemMonitorInfo'
+import { eventsOf, gapsOf, pointsOf, pressureOf, type StopReason } from './history'
 import { MEMORY_REPORT_FILE, readMemoryReport } from './memoryReport'
 import { OTHERS_EVERY, ResourceHelper, TICK_MS } from './ResourceHelper'
 import { KEEP_DAYS, MIN_FREE_DISK_BYTES, ResourceLog, type UsersAt } from './ResourceLog'
@@ -24,6 +26,8 @@ const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const TIDY_EVERY_MS = HOUR_MS
 const OPEN_RETRY_MS = MINUTE_MS
+/** A helper that kept ending is left alone this long. */
+const GIVEN_UP_RETRY_MS = 30 * MINUTE_MS
 /** Programs smaller than both go into «Everything else»; sessions are always named. */
 const NAMED_MEMORY_KB = 50 * 1024
 const NAMED_CPU_PERCENT = 2
@@ -35,6 +39,9 @@ export const POINTS_MAX = 1000
 /** A record this much older than the moment asked for is another moment. */
 const NEAR_MS = 3 * MINUTE_MS
 
+interface SessionActivity { working: number; waiting: number }
+const NO_ACTIVITY: SessionActivity = { working: 0, waiting: 0 }
+
 export interface ResourceHistoryOptions {
     dir: string
     /** The built helper, or null when this build has none. */
@@ -45,6 +52,9 @@ export interface ResourceHistoryOptions {
     sessions: () => Map<number, TallySession>
     /** The sessions the app had when it started: their terminals coming up are not «opened». */
     knownAtStart: () => string[]
+    /** How many of these sessions work and how many wait for the person. Asked on every tick. */
+    activity?: (ids: ReadonlySet<string>) => SessionActivity
+    coreTimes?: () => CpuTimes[]
     reportsDir?: string
     tickMs?: number
     footprintsEvery?: number
@@ -64,6 +74,11 @@ export class ResourceHistory {
     private state: RecordingState = 'off'
     private latest: SystemReading | null = null
     private latestRows: TallyRow[] = []
+    private activity = NO_ACTIVITY
+    private corePercents: number[] | null = null
+    private coresBefore: CpuTimes[] | null = null
+    /** What the next reading ends; null: it is the first since CLI Manager started. */
+    private stoppedBy: StopReason | null = null
     private minute: Array<SystemRow> = []
     private lastTickAt: number | null = null
     private live = new Map<string, TallySession>()
@@ -91,6 +106,7 @@ export class ResourceHistory {
             this.expiry.unref()
         }
         if (!this.options.enabled()) {
+            this.noteStop('off')
             this.halt()
             this.state = 'off'
             this.expire()
@@ -106,24 +122,36 @@ export class ResourceHistory {
         } catch (error) {
             console.warn('[resources] no history can be kept now:', error)
             this.state = 'failed'
-            this.retry ??= setTimeout(() => {
-                this.retry = null
-                this.apply()
-            }, OPEN_RETRY_MS)
-            this.retry.unref()
+            this.tryAgainIn(OPEN_RETRY_MS)
             return
         }
         this.state = 'starting'
-        this.known = new Set(this.options.knownAtStart())
+        // going on after a stop, the sessions of before are not «opened» again
+        this.known = new Set([...this.known, ...this.options.knownAtStart()])
         this.helper = new ResourceHelper({
             path: this.options.helperPath, tickMs: this.tickMs, footprintsEvery: this.options.footprintsEvery,
             onTick: (tick) => this.take(tick),
-            onEnd: (gaveUp) => {
-                this.pause()
-                if (gaveUp) this.state = 'failed'
-            }
+            onEnd: (gaveUp) => (gaveUp ? this.giveUp() : this.pause())
         })
         this.helper.start()
+    }
+
+    /** Its last numbers are not «now» any more, and with no helper the log is tidied by the hour again (`expire`). */
+    private giveUp(): void {
+        console.warn('[resources] the helper kept ending; it is tried again later')
+        this.noteStop('failed')
+        this.halt()
+        this.state = 'failed'
+        this.tryAgainIn(GIVEN_UP_RETRY_MS)
+    }
+
+    private tryAgainIn(ms: number): void {
+        if (this.retry) clearTimeout(this.retry)
+        this.retry = setTimeout(() => {
+            this.retry = null
+            this.apply()
+        }, ms)
+        this.retry.unref()
     }
 
     stop(): void {
@@ -145,6 +173,8 @@ export class ResourceHistory {
         this.pause()
         this.latest = null
         this.latestRows = []
+        this.activity = NO_ACTIVITY
+        this.corePercents = null
         this.live.clear()
         this.log.close()
     }
@@ -159,7 +189,9 @@ export class ResourceHistory {
         if (this.lastTickAt !== null) this.minute.push(systemRow(system, system.at - this.lastTickAt))
         this.lastTickAt = system.at
         this.latest = system
-        if (stretch) this.latestRows = stretch.rows.filter((row) => row.processes > 0)
+        this.latestRows = this.tally.running
+        this.activity = this.options.activity?.(new Set([...sessions.values()].map((session) => session.id))) ?? NO_ACTIVITY
+        this.readCores()
         const roomy = system.diskFree >= MIN_FREE_DISK_BYTES
         this.write(() => {
             if (!roomy) return
@@ -178,6 +210,13 @@ export class ResourceHistory {
         if (!roomy) this.minute = []
     }
 
+    /** Over the same stretch as the helper's own CPU number: from its last tick to this one. */
+    private readCores(): void {
+        const times = (this.options.coreTimes ?? (() => cpus().map((core) => core.times)))()
+        this.corePercents = this.coresBefore && (cpuUsageBetween(this.coresBefore, times)?.perCore ?? null)
+        this.coresBefore = times
+    }
+
     private write(work: () => void, roomy: boolean): void {
         try {
             work()
@@ -193,9 +232,18 @@ export class ResourceHistory {
         this.tally.pause()
         this.minute = []
         this.lastTickAt = null
+        this.coresBefore = null
+    }
+
+    private noteStop(why: StopReason): void {
+        this.stoppedBy = why
+        if (!this.latest || this.state !== 'on') return
+        const { at } = this.latest
+        this.write(() => this.log.addEvent(`stopped-${at}`, { at, kind: 'stopped', why }), true)
     }
 
     private noteStart(system: SystemReading): void {
+        if (this.stoppedBy) return this.log.addEvent(`resumed-${system.at}`, { at: system.at, kind: 'resumed', after: this.stoppedBy })
         const last = this.log.lastAt()
         this.log.addEvent(`started-${system.at}`, { at: system.at, kind: 'started', afterRestart: last !== null && system.bootAt > last })
     }
@@ -254,7 +302,8 @@ export class ResourceHistory {
         const sessions = this.latestRows.filter((row) => row.kind === 'session')
         return {
             mac: this.options.macName(), recording: this.recording(), status: resourceStatus(now), now,
-            sessions: { count: sessions.length, agents: sessions.filter((row) => row.agent).length, memoryBytes: sessions.reduce((sum, row) => sum + row.memKB, 0) * 1024 }
+            corePercents: this.corePercents,
+            sessions: { count: sessions.length, agents: sessions.filter((row) => row.agent).length, ...this.activity, memoryBytes: sessions.reduce((sum, row) => sum + row.memKB, 0) * 1024 }
         }
     }
 
@@ -262,13 +311,12 @@ export class ResourceHistory {
         const count = Math.max(1, Math.min(POINTS_MAX, Math.round(points)))
         // no finer than what is kept: a minute, and five of them for what is over a day old
         const stepMs = Math.max(this.tickMs * OTHERS_EVERY, Math.ceil((to - from) / count))
-        const { rows, stored, since } = this.reading((log) => ({ rows: log.system(from, to), stored: log.events(from, to), since: log.since() }), { rows: [], stored: [], since: null })
+        const { rows, stored, marks, since } = this.reading((log) => ({ rows: log.system(from, to), stored: log.events(from, to), marks: log.marks(), since: log.since() }), { rows: [], stored: [], marks: [], since: null })
         const shown = this.withThisMinute(rows, to)
-        const starts = stored.flatMap((event) => (event.kind === 'started' ? [event.at] : []))
         return {
             mac: this.options.macName(), from, to, stepMs, memoryTotalBytes: this.latest?.memTotal ?? shown.at(-1)?.memTotal ?? null,
             points: pointsOf(shown, from, to, stepMs), events: eventsOf(shown, stored),
-            gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), starts, since), recording: this.recording()
+            gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), marks, since), recording: this.recording()
         }
     }
 

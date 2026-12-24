@@ -4,12 +4,12 @@ import { createRequire } from 'module'
 import os from 'os'
 import path from 'path'
 import { condenseSystem, condenseUsers, type SystemRow, type UserRow } from '../../src/main/resources/condense'
-import { diskDrops, eventsOf, gapsOf, pointsOf, pressureSpells, type StoredEvent } from '../../src/main/resources/history'
+import { diskDrops, eventsOf, gapsOf, pointsOf, pressureSpells, type RecordingMark, type StoredEvent } from '../../src/main/resources/history'
 import { HelperLines, type HelperTick, type OtherProcess, type OwnProcess } from '../../src/main/resources/helperLines'
 import { memoryReportWords, readMemoryReport } from '../../src/main/resources/memoryReport'
 import { programOf } from '../../src/main/resources/programNames'
 import { readAtRequest, readHistoryRequest } from '../../src/main/resources/requests'
-import { kept, REST_NAME, ResourceHistory } from '../../src/main/resources/ResourceHistory'
+import { kept, REST_NAME, ResourceHistory, type ResourceHistoryOptions } from '../../src/main/resources/ResourceHistory'
 import { ResourceLog } from '../../src/main/resources/ResourceLog'
 import { runsOf } from '../../src/renderer/src/components/SystemMonitor/chartMath'
 import { ResourceTally, type TallyRow, type TallySession } from '../../src/main/resources/ResourceTally'
@@ -206,8 +206,26 @@ test.describe('T1100 history', () => {
         expect(points.map((p) => p.cpuPercent !== null)).toEqual(Array.from({ length: 11 }, (_, i) => rows.some((r) => r.at === T0 + (i + 1) * 60_000)))
         for (const p of points) expect(p.diskFreeBytes === null).toBe(p.cpuPercent === null)
         expect(gapsOf(rows, from, to, [], T0)).toEqual([{ from: T0 + 3 * 60_000, to: T0 + 9 * 60_000, why: 'asleep-or-paused' }])
-        expect(gapsOf(rows, from, to, [T0 + 9 * 60_000 - 1_000], T0)[0].why).toBe('app-closed')
+        expect(gapsOf(rows, from, to, [{ at: T0 + 9 * 60_000 - 1_000, kind: 'started', afterRestart: false }], T0)[0].why).toBe('app-closed')
         expect(gapsOf(rows, T0 - 3_600_000, to, [], T0)[0]).toEqual({ from: T0 - 3_600_000, to: T0, why: 'before-first-record' })
+    })
+
+    test('an empty stretch says who stopped the recording, also when only a part of it is asked for', () => {
+        const rows = [sys(1), sys(2), sys(3), sys(60), sys(61)]
+        const at = (minute: number): number => T0 + minute * 60_000
+        const why = (marks: RecordingMark[], from = at(0), to = at(61)): string => gapsOf(rows.filter((r) => r.at > from && r.at - r.ms < to), from, to, marks, T0)[0].why
+        const off: RecordingMark = { at: at(3) + 15_000, kind: 'stopped', why: 'off' }
+        const on: RecordingMark = { at: at(59), kind: 'resumed', after: 'off' }
+        expect(why([off, on])).toBe('recording-off')
+        expect(why([off, on], at(20), at(40))).toBe('recording-off')
+        expect(why([{ ...off, why: 'failed' }, { ...on, after: 'failed' }])).toBe('recorder-failed')
+        // off since the app started: only the switching on is known
+        expect(why([on])).toBe('recording-off')
+        // CLI Manager quit while recording, and what was switched off and on before and after is not this stretch's
+        const start: RecordingMark = { at: at(59), kind: 'started', afterRestart: false }
+        expect(why([{ at: at(0), kind: 'stopped', why: 'off' }, { at: at(1), kind: 'resumed', after: 'off' }, start, { at: at(61) + 5_000, kind: 'stopped', why: 'off' }])).toBe('app-closed')
+        // asleep, then switched off a moment after waking
+        expect(why([{ at: at(59) + 20_000, kind: 'stopped', why: 'off' }, { at: at(59) + 40_000, kind: 'resumed', after: 'off' }])).toBe('asleep-or-paused')
     })
 
     test('a point that stands for many rows keeps the peak; ticks that drift leave no hole', () => {
@@ -382,12 +400,12 @@ test.describe('T1100 the recording', () => {
     test.afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
     /** The real service, fed ticks by hand (its helper is a program that says nothing). */
-    function recorder(sessions: () => Map<number, TallySession>, known: string[] = []): ResourceHistory {
+    function recorder(sessions: () => Map<number, TallySession>, known: string[] = [], more: Partial<ResourceHistoryOptions> = {}): ResourceHistory {
         const silent = path.join(dir, 'silent.sh')
         fs.writeFileSync(silent, '#!/bin/sh\nexec cat >/dev/null\n', { mode: 0o755 })
         const history = new ResourceHistory({
             dir: path.join(dir, 'history'), helperPath: silent, enabled: () => true, macName: () => 'Test Mac', sessions, knownAtStart: () => known,
-            reportsDir: path.join(dir, 'none'), now: () => T0 + 200 * TICK
+            reportsDir: path.join(dir, 'none'), now: () => T0 + 200 * TICK, ...more
         })
         history.apply()
         return history
@@ -454,6 +472,109 @@ test.describe('T1100 the recording', () => {
         history.stop()
     })
 
+    const feed = (history: ResourceHistory, from: number, to: number): void => {
+        for (let n = from; n <= to; n++) history.take(tick(n, { own: [own(20, 5, 10)], others: n % 4 === 0 ? [other(1, 0, 1)] : null }))
+    }
+
+    test('switched off and on with CLI Manager open: it says so, and never that the app was closed', () => {
+        let on = true
+        const history = recorder(() => new Map(), [], { enabled: () => on })
+        feed(history, 0, 8)
+        on = false
+        history.apply()
+        const stretch = { from: T0, to: T0 + 100 * TICK }
+        expect(history.history({ from: T0 + 40 * TICK, to: T0 + 80 * TICK }).gaps.map((g) => g.why), 'while it is off').toEqual(['recording-off'])
+        on = true
+        history.apply()
+        feed(history, 92, 100)
+        const view = history.history(stretch)
+        expect(view.gaps.map((g) => g.why)).toEqual(['recording-off'])
+        expect(view.events.map((e) => [e.kind, e.at])).toEqual([['recording-resumed', T0 + 92 * TICK], ['recording-stopped', T0 + 8 * TICK], ['app-started', T0]])
+        history.stop()
+    })
+
+    test('a helper that keeps ending: its last numbers are not «now», what is a week old still goes, and it is tried again later', async () => {
+        const { setTimeout: realTimeout } = globalThis
+        const later: Array<{ ms: number; run: () => void }> = []
+        const LONG_MS = 60_000
+        globalThis.setTimeout = ((run: () => void, ms = 0, ...rest: unknown[]) => {
+            if (ms >= LONG_MS) later.push({ ms, run })
+            return realTimeout(run, ms === 10_000 ? 1 : ms, ...rest)
+        }) as unknown as typeof setTimeout
+        try {
+            const helper = path.join(dir, 'helper.sh')
+            const counted = path.join(dir, 'runs')
+            fs.writeFileSync(helper, `#!/bin/sh\necho run >> '${counted}'\nexit 1\n`, { mode: 0o755 })
+            let now = T0 + 9 * TICK
+            const history = recorder(() => new Map([[20, TALK]]), [], { helperPath: helper, now: () => now })
+            feed(history, 0, 8)
+            expect(history.current().now).not.toBeNull()
+            await expect.poll(() => history.current().recording.state, { timeout: 10_000 }).toBe('failed')
+            expect(fs.readFileSync(counted, 'utf8').trim().split('\n')).toHaveLength(4)
+            expect.soft(history.current(), 'nothing is «now»').toMatchObject({ now: null, corePercents: null, sessions: { count: 0 } })
+            expect.soft(history.at(T0 + 8 * TICK).at).toBe(T0 + 8 * TICK)
+
+            now = T0 + 100 * TICK
+            const again = later.filter((timer) => timer.ms >= 10 * 60_000)
+            expect.soft(again, 'one more try, much later').toHaveLength(1)
+            fs.writeFileSync(helper, '#!/bin/sh\nexec cat >/dev/null\n', { mode: 0o755 })
+            if (again.length) again[0].run()
+            else history.apply()
+            expect.soft(history.helperPid, 'it runs again without the app starting again').toBeDefined()
+            feed(history, 92, 100)
+            const view = history.history({ from: T0, to: T0 + 100 * TICK })
+            expect.soft(view.gaps.map((g) => g.why)).toEqual(['recorder-failed'])
+            expect.soft(view.events.map((e) => e.kind)).toEqual(['recording-resumed', 'recording-stopped', 'sessions-opened', 'app-started'])
+            history.stop()
+        } finally {
+            globalThis.setTimeout = realTimeout
+        }
+    })
+
+    test('given up for good: the hourly tidying takes over', async () => {
+        const { setTimeout: realTimeout, setInterval: realInterval } = globalThis
+        let hourly: () => void = () => undefined
+        globalThis.setTimeout = ((run: () => void, ms = 0) => realTimeout(run, ms === 10_000 ? 1 : ms)) as unknown as typeof setTimeout
+        globalThis.setInterval = ((run: () => void, ms = 0) => {
+            if (ms === 3_600_000) hourly = run
+            return realInterval(run, ms)
+        }) as unknown as typeof setInterval
+        try {
+            let now = T0 + 9 * TICK
+            const history = recorder(() => new Map(), [], { helperPath: '/usr/bin/false', now: () => now })
+            feed(history, 0, 8)
+            await expect.poll(() => history.current().recording.state, { timeout: 10_000 }).toBe('failed')
+            now = T0 + 30 * 86_400_000
+            hourly()
+            expect(history.at(T0 + 8 * TICK).at).toBeNull()
+            expect(history.current().recording.since).toBeNull()
+            history.stop()
+        } finally {
+            globalThis.setTimeout = realTimeout
+            globalThis.setInterval = realInterval
+        }
+    })
+
+    test('now is one moment: the cores and who waits are read with the CPU, on every tick', () => {
+        const asked: string[][] = []
+        let waiting = 0
+        let busy = 0
+        const history = recorder(() => new Map([[20, TALK]]), [], {
+            activity: (ids) => { asked.push([...ids]); return { working: 1 - waiting, waiting } },
+            coreTimes: () => [{ user: busy, nice: 0, sys: 0, idle: 0, irq: 0 }, { user: 0, nice: 0, sys: 0, idle: busy, irq: 0 }]
+        })
+        feed(history, 0, 0)
+        expect(history.current()).toMatchObject({ corePercents: null, sessions: { count: 1, working: 1, waiting: 0 } })
+        // between two minutes: what was once a minute, or only when the page opened
+        waiting = 1
+        busy = 100
+        feed(history, 1, 1)
+        expect(history.current()).toMatchObject({ now: { at: T0 + TICK }, corePercents: [100, 0], sessions: { count: 1, working: 0, waiting: 1 } })
+        expect(asked).toEqual([['s-talk'], ['s-talk']])
+        history.stop()
+        expect(history.current()).toMatchObject({ now: null, corePercents: null, sessions: { working: 0, waiting: 0 } })
+    })
+
     test('a nearly full disk stops the writing, and it goes on when there is room', () => {
         const history = recorder(() => new Map())
         const run = (n: number, diskFree: number): void => history.take(tick(n, { own: [own(20, 5, 10)], others: n % 4 === 0 ? [other(1, 0, 1)] : null, diskFree }))
@@ -497,6 +618,10 @@ test('T1100 what may be asked', () => {
     expect(readHistoryRequest({}, now)).toEqual({ ok: true, value: { from: now - 86_400_000, to: now, points: 240 } })
     expect(readHistoryRequest({ range: '7d', points: '100' }, now)).toEqual({ ok: true, value: { from: now - 7 * 86_400_000, to: now, points: 100 } })
     expect(readAtRequest({ time: '2026-12-24T06:18:00+09:00' }, now)).toMatchObject({ ok: true, value: { time: Date.parse('2026-12-23T21:18:00Z') } })
+    // the zone's «+» sent as it is: an address turns it into a space
+    const asSent = Object.fromEntries(new URLSearchParams('time=2026-12-24T06:18:00+09:00'))
+    expect(readAtRequest(asSent, now)).toMatchObject({ ok: true, value: { time: Date.parse('2026-12-23T21:18:00Z') } })
+    expect(readAtRequest({ time: '2026-12-24 06:18:00' }, now).ok).toBe(false)
     for (const bad of [{ range: '2w' }, { from: 'yesterday' }, { from: String(now), to: String(now - 1) }, { range: '1h', from: String(now) }, { points: '0' }, { from: String(now - 30 * 86_400_000) }]) expect(readHistoryRequest(bad, now).ok, JSON.stringify(bad)).toBe(false)
     // so large that a step no longer moves it: the page and MCP send numbers too
     for (const huge of [1e18, 8.7e15, -1, 0, NaN]) expect(readAtRequest({ time: huge }, now).ok, String(huge)).toBe(false)

@@ -117,7 +117,7 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
                             {recorded && (
                                 <div className={`grid gap-3 items-start ${width >= SIDE_BY_SIDE ? 'grid-cols-[290px_minmax(0,1fr)]' : 'grid-cols-1'}`} data-side-by-side={width >= SIDE_BY_SIDE ? 'true' : undefined}>
                                     <WhatHappened history={history.value} moment={moment} onChoose={setMoment} />
-                                    <WhoUsedIt shown={users} moment={moment} events={history.value?.events ?? []} otherMac={!here} openSessions={openSessions} onShowSession={onShowSession} onNow={() => setMoment(null)} />
+                                    <WhoUsedIt shown={users} moment={moment} recording={recording?.state ?? null} events={history.value?.events ?? []} otherMac={!here} openSessions={openSessions} onShowSession={onShowSession} onNow={() => setMoment(null)} />
                                 </div>
                             )}
                         </>
@@ -162,7 +162,7 @@ function Queues({ refreshKey, shown }: { refreshKey: number; shown: boolean }) {
 
 const PROBLEMS: Partial<Record<RecordingInfo['state'], string>> = {
     'disk-full': 'The disk is almost full, so nothing more is recorded until there is room.',
-    failed: 'The history can\'t be written right now.'
+    failed: 'Nothing can be recorded right now. It is tried again by itself.'
 }
 
 function RecordingNote({ recording, here }: { recording: RecordingInfo; here: boolean }) {

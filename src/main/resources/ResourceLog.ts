@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from 'fs'
 import { join } from 'path'
 import { condenseSystem, condenseUsers, packUsers, unpackUsers, type SystemRow, type UserRow } from './condense'
-import type { StoredEvent } from './history'
+import type { RecordingMark, StoredEvent } from './history'
 
 const MINUTE_MS = 60_000
 const DAY_MS = 24 * 60 * MINUTE_MS
@@ -129,6 +129,11 @@ export class ResourceLog {
 
     events(from: number, to: number): StoredEvent[] {
         return this.all<{ body: string }>('SELECT body FROM events WHERE at >= ? AND at <= ? ORDER BY at', from, to).map(({ body }) => JSON.parse(body) as StoredEvent)
+    }
+
+    /** Every beginning and stop of the recording that is kept, oldest first. */
+    marks(): RecordingMark[] {
+        return this.all<{ body: string }>("SELECT body FROM events WHERE id GLOB 'started-*' OR id GLOB 'stopped-*' OR id GLOB 'resumed-*' ORDER BY at").map(({ body }) => JSON.parse(body) as RecordingMark)
     }
 
     /** The users in the stretch `at` falls in, or in the last one before it that ended within `within` ms. */

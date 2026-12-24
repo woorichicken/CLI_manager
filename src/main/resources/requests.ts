@@ -18,8 +18,10 @@ export function readMoment(value: unknown): number | null {
     if (typeof value === 'number') return inRange(value)
     if (typeof value !== 'string') return null
     if (/^\d{12,14}$/.test(value)) return inRange(Number(value))
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(value)) return null
-    return inRange(Date.parse(value))
+    // a «+» sent as it is in an address arrives as a space
+    const iso = value.replace(/ (?=\d{2}:?\d{2}$)/, '+')
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(iso)) return null
+    return inRange(Date.parse(iso))
 }
 
 const MOMENT_HELP = 'milliseconds since 1970 or an ISO time with its zone, e.g. 2026-12-24T06:18:00+09:00'
