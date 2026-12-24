@@ -323,7 +323,7 @@ test.describe('T690 bots on another Mac (unit)', () => {
         const first = hostSessions.tick()
         await new Promise((resolve) => setTimeout(resolve, 10))
         hostSessions.reveal('macmini-june', 's-closed')
-        expect(store.get('hostSessions')).toEqual({ dismissed: { 'macmini-june': ['s-other'] } })
+        expect(store.get('hostSessions')).toEqual({ dismissed: { 'macmini-june': ['s-other'] }, ended: {} })
         hold()
         await first
         await expect.poll(() => lists).toBe(2)

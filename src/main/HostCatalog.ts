@@ -529,6 +529,14 @@ export class HostCatalog {
         })
     }
 
+    /** The ids a listed host's app has in its list, as it last said; null when it did not answer the last look. */
+    listedIds(hostId: string): ReadonlySet<string> | null {
+        const entry = this.entries.get(hostId)
+        if (entry?.catalog !== 'ok' || this.now() - entry.catalogAt > HOST_CATALOG_STALE_MS) return null
+        const rows = entry.legacy?.sessions ?? (entry.macId ? this.store.liveRows(entry.macId) : null)
+        return rows && new Set(rows.map((row) => row.id))
+    }
+
     /** CLI Manager there did not answer the last look. Its terminals may still run in its daemon; its jobs and lists need the app. */
     private apiDown(hostId: string): boolean {
         const entry = this.entries.get(hostId)
