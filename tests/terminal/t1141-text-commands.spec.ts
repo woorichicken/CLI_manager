@@ -38,7 +38,8 @@ test.beforeEach(async () => {
     fs.writeFileSync(path.join(folder, ODD_FILE), 'one\ntwo\n')
     git('commit', '-qam', 'second')
     fs.writeFileSync(path.join(folder, `new ${ODD_FILE}`), 'new\n')
-    ctx = await launchAppWithWorkspaces([], {
+    ctx = await launchAppWithWorkspaces([{ id: 'w', name: 'odd', path: folder, sessions: [] }], {
+        noTerminals: true,
         env: { HOME: home, SHELL: '/bin/zsh' },
         config: { workspaces: [{ id: 'w', name: 'odd', path: folder, sessions: [], createdAt: 1, branchName: 'trunk', baseBranch: BRANCH }] },
         settings: { defaultEditor: 'custom', customEditorPath: 'fake-editor' }

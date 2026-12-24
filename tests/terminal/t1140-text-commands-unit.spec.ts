@@ -35,17 +35,32 @@ test('T1140 a search is one argument: it finds its line and writes nothing', asy
     expect(contents()).toEqual(before)
 })
 
-test('T1140 a pull request’s title and body reach gh letter for letter', async () => {
-    const said = path.join(root, 'said.json')
-    const gh = path.join(root, 'gh')
-    fs.writeFileSync(gh, `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }))\nconsole.log('https://example.test/pr/1')\n`, { mode: 0o755 })
-    const before = contents()
-    for (const typed of TYPED) {
-        const body = `${typed}\nsecond line: ${typed}`
-        expect(await createPullRequest(folder, { title: typed, body }, gh)).toBe('https://example.test/pr/1')
-        expect(JSON.parse(fs.readFileSync(said, 'utf8'))).toEqual({ args: ['pr', 'create', `--title=${typed}`, `--body=${body}`], cwd: fs.realpathSync(folder) })
+const SHELLS = ['/bin/zsh', '/bin/bash', '/opt/homebrew/bin/fish', '/usr/local/bin/fish'].filter((shell) => fs.existsSync(shell))
+
+for (const shell of SHELLS) test(`T1140 a pull request’s title and body reach gh letter for letter, with what the login shell sets (${shell})`, async () => {
+    const [home, bin, said] = [path.join(root, 'home'), path.join(root, 'bin'), path.join(root, 'said.json')]
+    fs.mkdirSync(path.join(home, '.config', 'fish'), { recursive: true })
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'gh'), `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), token: process.env.GH_TOKEN }))\nconsole.log('https://example.test/pr/1')\n`, { mode: 0o755 })
+    // only the login shell knows where gh is and who asks
+    for (const file of ['.zprofile', '.bash_profile', '.config/fish/config.fish']) fs.writeFileSync(path.join(home, file), `export PATH="${bin}:$PATH"\nexport GH_TOKEN=of-the-login-shell\n`)
+    const kept = { HOME: process.env.HOME, GH_TOKEN: process.env.GH_TOKEN, ZDOTDIR: process.env.ZDOTDIR }
+    delete process.env.GH_TOKEN
+    delete process.env.ZDOTDIR
+    process.env.HOME = home
+    try {
+        const before = contents()
+        const heard = (): { args: string[]; cwd: string; token?: string } => JSON.parse(fs.readFileSync(said, 'utf8'))
+        for (const typed of TYPED) {
+            const body = `${typed}\nsecond line: ${typed}`
+            expect(await createPullRequest(folder, { title: typed, body }, shell)).toBe('https://example.test/pr/1')
+            expect(heard()).toEqual({ args: ['pr', 'create', `--title=${typed}`, `--body=${body}`], cwd: fs.realpathSync(folder), token: 'of-the-login-shell' })
+        }
+        await createPullRequest(folder, { title: 't', body: '', head: 'release->main' }, shell)
+        expect(heard().args).toEqual(['pr', 'create', '--title=t', '--body=', '--head=release->main'])
+        expect(contents()).toEqual(before)
+    } finally {
+        for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]
+        else process.env[name] = value
     }
-    await createPullRequest(folder, { title: 't', body: '', head: 'release->main' }, gh)
-    expect(JSON.parse(fs.readFileSync(said, 'utf8')).args).toEqual(['pr', 'create', '--title=t', '--body=', '--head=release->main'])
-    expect(contents()).toEqual(before)
 })

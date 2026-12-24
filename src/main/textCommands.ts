@@ -3,7 +3,7 @@ import { promisify } from 'util'
 
 const execFileAsync = promisify(execFile)
 
-/** Commands that carry what a person typed. Each value is one argument of the program: no shell ever reads it. */
+/** Commands that carry what a person typed. Each value reaches the program as one argument, never as words of a shell line. */
 
 export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[]): Promise<string> {
     const { stdout } = await execFileAsync(rgPath, [
@@ -28,8 +28,13 @@ export interface PullRequestText {
     head?: string
 }
 
-/** The new pull request's address, as `gh` prints it. */
-export async function createPullRequest(folder: string, { title, body, head }: PullRequestText, gh = 'gh'): Promise<string> {
-    const { stdout } = await execFileAsync(gh, ['pr', 'create', `--title=${title}`, `--body=${body}`, ...(head ? [`--head=${head}`] : [])], { cwd: folder })
+/**
+ * The new pull request's address, as `gh` prints it. `gh` runs under the person's login shell, where their token and PATH
+ * may be set. The text goes there in variables: zsh, bash and fish put a quoted one in place without reading it again.
+ */
+export async function createPullRequest(folder: string, { title, body, head }: PullRequestText, shell = process.env.SHELL || '/bin/zsh'): Promise<string> {
+    const line = `cd "$CLIM_PR_FOLDER" && exec gh pr create "--title=$CLIM_PR_TITLE" "--body=$CLIM_PR_BODY"${head ? ' "--head=$CLIM_PR_HEAD"' : ''}`
+    const env = { ...process.env, CLIM_PR_FOLDER: folder, CLIM_PR_TITLE: title, CLIM_PR_BODY: body, CLIM_PR_HEAD: head ?? '' }
+    const { stdout } = await execFileAsync(shell, ['-l', '-c', line], { env })
     return stdout.trim()
 }
