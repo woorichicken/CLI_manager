@@ -5,7 +5,7 @@
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
 import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
-import type { ReplyTo } from '../../../../shared/replyTo'
+import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withReply, withSkillReply, type ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
 
 // ---------------------------------------------------------------- file paths (src/lib/filePaths.ts)
@@ -339,6 +339,24 @@ export function replyPlace(words: string, commands: readonly ChatCommand[]): 'be
     const command = name === undefined ? undefined : commands.find((item) => (item.trigger ?? '/') === '/' && item.name === name)
     if (!command) return 'before'
     return command.source === 'builtin' ? null : 'after'
+}
+
+/** `words` with the quote as they go to the agent, or why they do not go with it. `commandNotice`: the list is not whole yet. */
+export function replyMessage(
+    reply: ReplyTo,
+    words: string,
+    { commands, commandNotice, shortSkills, agentName }: { commands: readonly ChatCommand[] | null; commandNotice: string | null; shortSkills: boolean; agentName: string }
+): { text: string } | { refused: string } {
+    if (commands === null && mayNameCommand(words)) return { refused: `Reading ${agentName}'s commands… send it again.` }
+    const name = /^\s*(\S+)/.exec(words)?.[1] ?? ''
+    const place = replyPlace(words, commands ?? [])
+    if (place === null) return { refused: `${name} runs without a quote — take the quote off (✕) to send it.` }
+    if (place === 'before' && commandNotice && /^\/[\w:.-]+$/.test(name)) return { refused: `${commandNotice} Send it again, or take the quote off (✕).` }
+    if (place === 'before' || !shortSkills) return { text: withReply(reply, words, place) }
+    const text = withSkillReply(reply, words)
+    return text === null
+        ? { refused: `${name} runs only from ${SKILL_LINES_MAX} lines and ${SKILL_CHARS_MAX} characters, its quote among them — shorten it or take the quote off (✕).` }
+        : { text }
 }
 
 const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '')

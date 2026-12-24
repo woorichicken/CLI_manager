@@ -6,7 +6,7 @@ import os from 'os'
 import path from 'path'
 import type { ChatCommand, ChatTransport, ConversationTurn } from '../../src/shared/conversation'
 import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withReply, withSkillReply, type ReplyTo } from '../../src/shared/replyTo'
-import { answerRepliedTo, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
+import { answerRepliedTo, replyMessage, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
 import { answerOpening } from '../../src/renderer/src/components/ChatView/threadTurns'
 import { appendDraft, readDraft, replaceDraft, returnToDraft } from '../../src/renderer/src/components/ChatView/draftStore'
 import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
@@ -111,6 +111,31 @@ test('T1120 where the quote may stand', () => {
     ] as ChatCommand[]
     const places = ['words', '/eli5 this', '  /eli5', '/model opus', '/model', '!ls', ' !ls', '/Users/me/a.md read it', '$deck go', 'then /eli5 it'].map((words) => replyPlace(words, commands))
     expect(places).toEqual(['before', 'after', 'after', null, null, null, null, 'before', 'before', 'before'])
+})
+
+test('T1120 what goes to each agent, and why it does not', () => {
+    const commands = [
+        { name: 'model', description: '', source: 'builtin' },
+        { name: 'pitch-deck', description: '', source: 'skill' }
+    ] as ChatCommand[]
+    const long: ReplyTo = { at: AT, quote: 'word '.repeat(280).trim() }
+    const from = (words: string, given: Partial<Parameters<typeof replyMessage>[2]> = {}, to = reply) =>
+        replyMessage(to, words, { commands, commandNotice: null, shortSkills: true, agentName: 'Claude', ...given })
+
+    expect(from('/pitch-deck 하나\n둘\n셋')).toEqual({ refused: expect.stringMatching(/^\/pitch-deck runs only from 3 lines/) })
+    for (const words of ['/pitch-deck', '/pitch-deck 하나\n둘\n셋\n넷']) {
+        const agy = from(words, { shortSkills: false, agentName: 'Antigravity' }, long)
+        expect(agy, 'no such limit there: whole').toEqual({ text: withReply(long, words, 'after') })
+        expect(splitReply((agy as { text: string }).text)).toEqual({ reply: long, words })
+    }
+
+    const reading = { commands: commands.slice(0, 1), commandNotice: 'Reading skills on Mini…' }
+    expect(from('/pitch-deck 쉽게', reading)).toEqual({ refused: 'Reading skills on Mini… Send it again, or take the quote off (✕).' })
+    expect(from('/model opus', reading)).toEqual({ refused: expect.stringMatching(/^\/model runs without a quote/) })
+    expect(from('/pitch-deck 쉽게', { ...reading, commands })).toEqual({ text: withSkillReply(reply, '/pitch-deck 쉽게') })
+    for (const words of ['좋아', '/Users/me/a.md 읽어 줘', 'then /pitch-deck']) expect(from(words, reading)).toEqual({ text: withReply(reply, words) })
+    expect(from('/pitch-deck', { commands: null })).toEqual({ refused: "Reading Claude's commands… send it again." })
+    expect(from('좋아', { commands: null })).toEqual({ text: withReply(reply, '좋아') })
 })
 
 const answer = (text: string, ts: string, end?: string): ConversationTurn => ({ role: 'assistant', ts, end_ts: end ?? null, parts: [{ kind: 'text', text }] }) as unknown as ConversationTurn

@@ -4,8 +4,8 @@ import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, Cha
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
-import { joinMessages, SKILL_CHARS_MAX, SKILL_LINES_MAX, splitReply, withReply, withSkillReply, type ReplyTo } from '../../../../shared/replyTo'
-import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyPlace, sendsQueuedNow, skillTriggerFor } from './chatLib'
+import { joinMessages, splitReply, withReply, type ReplyTo } from '../../../../shared/replyTo'
+import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyMessage, sendsQueuedNow, skillTriggerFor } from './chatLib'
 import { ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
 import { appendDraft, onDraftReplaced, readDraft, returnToDraft, saveDraft } from './draftStore'
@@ -126,6 +126,8 @@ export interface ComposerProps {
     codex: boolean
     /** built-in `/` commands only opening the message (Antigravity CLI) — after a space or on a later line, skills only */
     builtinsAtStartOnly?: boolean
+    /** a skill runs only from a short message (Claude Code, `SKILL_LINES_MAX`) */
+    shortSkills?: boolean
     working: boolean
     /** a question card is on screen: its option numbers can be typed here */
     promptOptions: number[] | null
@@ -175,7 +177,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -589,11 +591,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const ready = attachments.filter((item) => item.state === 'ready' && item.path)
     const attaching = attachments.some((item) => item.state === 'attaching')
     const typed = [ready.map((item) => fileMention(item.path!)).join(' '), text].filter((part) => part.trim()).join(ready.length > 0 && text ? ' ' : '')
-    const quotesReply = (words: string): string | null => {
-        if (!reply) return words
-        const place = replyPlace(words, commands ?? [])
-        return place && (place === 'after' ? withSkillReply(reply, words) : withReply(reply, words))
-    }
     const over = (reply ? withReply(reply, typed) : typed).length - MAX_CHAT_TEXT_LENGTH
     const empty = !typed.trim()
     /** nothing typed and no file at all — a file still attaching or one that failed is not an empty box (send-now) */
@@ -620,17 +617,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const send = async (override?: string, options?: ChatSendOptions): Promise<void> => {
         const words = override ?? typed
         if (!words.trim() || (override === undefined && (attaching || over > 0))) return
-        if (reply && commands === null && mayNameCommand(words)) {
-            setNotice({ tone: 'error', text: `Reading ${agentName}'s commands… send it again.` })
+        const quoting = reply ? replyMessage(reply, words, { commands, commandNotice, shortSkills, agentName }) : { text: words }
+        if ('refused' in quoting) {
+            setNotice({ tone: 'error', text: quoting.refused })
+            if (commandNotice) setCommandsAsk((n) => n + 1)
             return
         }
-        const outgoing = quotesReply(words)
-        if (outgoing === null) {
-            const name = words.trim().split(/\s/)[0]
-            const why = replyPlace(words, commands ?? []) === 'after' ? `runs only from ${SKILL_LINES_MAX} lines and ${SKILL_CHARS_MAX} characters, its quote among them — shorten it or take the quote off (✕).` : 'runs without a quote — take the quote off (✕) to send it.'
-            setNotice({ tone: 'error', text: `${name} ${why}` })
-            return
-        }
+        const outgoing = quoting.text
         const taken = override === undefined ? { text, attachments } : null
         const takenReply = reply
         showReply(null)

@@ -20,7 +20,7 @@ const SKILL_QUOTE_MIN = 40
 const HEAD = '[Reply] To your answer'
 const WHICH = '\\[Reply\\] To your answer(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:'
 const BEFORE = new RegExp(`^\\s*${WHICH}\\n((?:>[^\\n]*(?:\\n|$))+)\\n?`)
-const AFTER = new RegExp(`\\n${WHICH} (> [^\\n]+)\\s*$`)
+const AFTER = new RegExp(`\\n{1,2}${WHICH}[\\n ]((?:>[^\\n]*(?:\\n|$))+)\\s*$`)
 
 function stamp(at: string | null): string | null {
     const date = at ? new Date(at) : null
@@ -43,15 +43,16 @@ const headOf = (reply: ReplyTo): string => {
     return `${HEAD}${when ? ` of ${when}` : ''}:`
 }
 
-/** The message as the agent gets it: which answer, its words quoted, the person's own. */
-export function withReply(reply: ReplyTo, words: string): string {
+/** The message as the agent gets it: which answer, its words quoted, the person's own. `after` a `/skill`, which has to open it. */
+export function withReply(reply: ReplyTo, words: string, place: 'before' | 'after' = 'before'): string {
     const quoted = reply.quote.split(/\r\n?|\n/).map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
-    return `${headOf(reply)}\n${quoted}\n\n${words}`
+    const block = `${headOf(reply)}\n${quoted}`
+    return place === 'after' ? `${words.trimEnd()}\n\n${block}` : `${block}\n\n${words}`
 }
 
 /**
- * The same for words that open with a `/skill`, which has to open the message: the quote is one line under them, cut to
- * what still runs. Null when the words leave it no room.
+ * The same after a `/skill` for Claude Code: the quote is one line under the words, cut to what still runs. Null when they
+ * leave it no room.
  */
 export function withSkillReply(reply: ReplyTo, words: string): string | null {
     const opening = `${words.trimEnd()}\n${headOf(reply)} > `

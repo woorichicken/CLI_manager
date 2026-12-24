@@ -1220,6 +1220,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             agentName={agentName}
                             codex={agent === 'codex'}
                             builtinsAtStartOnly={agent === 'agy'}
+                            shortSkills={agent === 'claude'}
                             working={working}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
