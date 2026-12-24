@@ -52,7 +52,7 @@ export const AWAY_SESSION_RELATIONS_KEY = 'awaySessionRelations'
 const AWAY_KEPT_MS = 14 * 24 * 60 * 60 * 1000
 const MAX_AWAY_PAIRS = 500
 
-type AwaySessions = Record<string, { since: number; bot?: true }>
+type AwaySessions = Record<string, { since: number; bot?: true; key?: string }>
 
 /** Every pair as it was made — of sessions that are here and of those that are away — without the stand-ins. */
 interface Everything {
@@ -65,7 +65,7 @@ function readAway(value: unknown): { sessions: AwaySessions; pairs: SessionRelat
     const sessions: AwaySessions = {}
     for (const [id, entry] of Object.entries(raw.sessions && typeof raw.sessions === 'object' ? raw.sessions : {})) {
         const e = entry as { since?: unknown; bot?: unknown } | null
-        if (e && typeof e.since === 'number') sessions[id] = { since: e.since, ...(e.bot === true ? { bot: true as const } : {}) }
+        if (e && typeof e.since === 'number') sessions[id] = { since: e.since, ...(e.bot === true ? { bot: true as const } : {}), ...(typeof (e as { key?: unknown }).key === 'string' ? { key: (e as { key: string }).key } : {}) }
     }
     const pairs = (Array.isArray(raw.pairs) ? raw.pairs : []).filter((r): r is SessionRelation => typeof r?.from === 'string' && typeof r.to === 'string' && typeof r.at === 'number')
     return { sessions, pairs }
@@ -283,39 +283,61 @@ export class SessionRelations {
         const park = options.bridge !== false && this.botKeyOf(sessionId) !== undefined
         const { kept, children, bridged } = without(all, sessionId, (id) => id in away || isPresent(id))
         let next = options.bridge === false || park ? kept : [...kept, ...bridged]
-        next = [...next, ...this.releaseBot(sessionId, park ? children : [], next, isPresent)]
+        this.dropParked((id) => id === sessionId)
+        next = [...next, ...this.releaseBot(sessionId, park ? children : [], next, isPresent, away)]
         const { [sessionId]: _closed, ...left } = away
-        if (next.length !== all.length || next.some((r, i) => r !== all[i])) this.settle({ relations: next, away: left }, isPresent)
+        if (sessionId in away || next.length !== all.length || next.some((r, i) => r !== all[i])) this.settle({ relations: next, away: left }, isPresent)
     }
 
     /**
      * The bot half of a session leaving: it is no bot's any more, and `children` are kept for its bot — or returned,
-     * under another session of that bot that is here.
+     * under another session of that bot that is truly here. A child that is away gets its pair with the heir too:
+     * it goes into `relations` and `settle` files it as waiting. Parked entries pointing at `sessionId` are not
+     * touched — `forget` drops them itself for a session that is closed, and `setAside` keeps them for one that is away.
      */
-    private releaseBot(sessionId: string, children: SessionRelation[], relations: SessionRelation[], isPresent: (id: string) => boolean): SessionRelation[] {
+    private releaseBot(sessionId: string, children: SessionRelation[], relations: SessionRelation[], isPresent: (id: string) => boolean, away: AwaySessions): SessionRelation[] {
         const bots = this.botRelations()
         const key = bots.sessions[sessionId]?.key
-        if (key === undefined && !Object.values(bots.parked).some((list) => list.some((p) => p.to === sessionId))) return []
+        if (key === undefined) return []
         const { [sessionId]: _left, ...sessions } = bots.sessions
-        const parked: BotRelations['parked'] = {}
-        for (const [k, list] of Object.entries(bots.parked)) {
-            const left = list.filter((p) => p.to !== sessionId)
-            if (left.length) parked[k] = left
-        }
+        let parked = bots.parked
         let added: SessionRelation[] = []
-        if (key !== undefined && children.length) {
+        if (children.length) {
             const owed = children.map(parkedFrom)
             const heir = Object.entries(sessions)
                 .filter(([id, entry]) => entry.key === key && isPresent(id))
                 .sort((a, b) => b[1].at - a[1].at)[0]?.[0]
-            if (heir) added = reattached(relations, heir, owed, isPresent)
+            if (heir) added = reattached(relations, heir, owed, isPresent, away)
             else {
                 const tos = new Set(owed.map((p) => p.to))
-                parked[key] = [...(parked[key] ?? []).filter((p) => !tos.has(p.to)), ...owed].slice(-MAX_PARKED_PER_BOT)
+                parked = { ...parked, [key]: [...(parked[key] ?? []).filter((p) => !tos.has(p.to)), ...owed].slice(-MAX_PARKED_PER_BOT) }
             }
         }
         this.saveBotRelations({ sessions, parked })
         return added
+    }
+
+    /** Every session a parked pair waits for, of every bot. */
+    private parkedIds(): Set<string> {
+        return new Set(Object.values(this.botRelations().parked).flatMap((list) => list.map((p) => p.to)))
+    }
+
+    /** Drops the parked pairs whose session `isGone`, writing only when something changed. */
+    private dropParked(isGone: (id: string) => boolean): void {
+        const bots = this.botRelations()
+        const parked = parkedWhere(bots.parked, (id) => !isGone(id))
+        if (parked !== bots.parked) this.saveBotRelations({ sessions: bots.sessions, parked })
+    }
+
+    /**
+     * `expired`, and the parked pairs of the sessions it drops go too: one that was waited for long enough counts
+     * as closed, so nothing is kept for it forever.
+     */
+    private dropExpired(state: Everything, isHere: (id: string) => boolean, now: number): Everything {
+        const next = expired(state, isHere, now)
+        const gone = new Set(Object.keys(state.away).filter((id) => !(id in next.away)))
+        if (gone.size) this.dropParked((id) => gone.has(id))
+        return next
     }
 
     /**
@@ -325,14 +347,16 @@ export class SessionRelations {
      */
     setAside(sessionId: string, present: ReadonlySet<string>, now = Date.now()): void {
         const { relations, away } = this.everything()
-        if (!relations.some((r) => r.from === sessionId || r.to === sessionId)) return
-        const bot = this.botKeyOf(sessionId) !== undefined
+        if (!relations.some((r) => r.from === sessionId || r.to === sessionId) && !this.parkedIds().has(sessionId)) return
+        const key = this.botKeyOf(sessionId)
         const isHere = (id: string): boolean => id !== sessionId && !(id in away) && present.has(id)
-        const children = bot ? splitTreeRelations(relations, (id) => id === sessionId || isHere(id)).tree.filter((r) => r.from === sessionId) : []
-        const heirs = bot ? this.releaseBot(sessionId, children, relations, isHere) : []
+        const children = key !== undefined
+            ? splitTreeRelations(relations, (id) => id === sessionId || isHere(id) || id in away).tree.filter((r) => r.from === sessionId)
+            : []
+        const heirs = key !== undefined ? this.releaseBot(sessionId, children, relations, isHere, away) : []
         const left = relations.filter((r) => !heirs.some((h) => r.from === sessionId && r.to === h.to))
         this.settingAside.add(sessionId)
-        this.settle(expired({ relations: [...left, ...heirs], away: { ...away, [sessionId]: { since: now, ...(bot ? { bot: true as const } : {}) } } }, isHere, now), isHere)
+        this.settle(this.dropExpired({ relations: [...left, ...heirs], away: { ...away, [sessionId]: { since: now, ...(key !== undefined ? { bot: true as const, key } : {}) } } }, isHere, now), isHere)
     }
 
     /**
@@ -345,7 +369,7 @@ export class SessionRelations {
         const before = this.everything()
         const isDue = ([id, entry]: [string, AwaySessions[string]]): boolean => present.has(id) || now - entry.since >= AWAY_KEPT_MS
         if (!Object.entries(before.away).some(isDue)) return
-        const { relations, away } = expired(before, (id) => !(id in before.away) && present.has(id), now)
+        const { relations, away } = this.dropExpired(before, (id) => !(id in before.away) && present.has(id), now)
         const still = Object.fromEntries(Object.entries(away).filter(([id]) => !present.has(id)))
         const isHere = (id: string): boolean => !(id in still) && present.has(id)
         const next: SessionRelation[] = []
@@ -363,8 +387,9 @@ export class SessionRelations {
     /**
      * `sessionId` is the session of bot `key` (`localBotKey`, `remoteBotKey`): kept so its pairs follow the bot when it
      * closes (`forget`), and the pairs kept for that bot put back under it now — a pair the two already have (a removed
-     * one too) is left alone, one that would close a loop or whose session is gone is dropped. `present`: every session
-     * that exists. Writes only when something changes. Returns how many pairs were put back.
+     * one too) is left alone, one that would close a loop or whose session is gone is dropped. One whose child is away
+     * waits for it in `awaySessionRelations` and comes back with it. `present`: every session
+     * that exists. Writes only when something changes. Returns how many pairs were put back now.
      */
     noteBotSession(sessionId: string, key: string, present: ReadonlySet<string>, now = Date.now()): number {
         const bots = this.botRelations()
@@ -373,17 +398,26 @@ export class SessionRelations {
         if (known && !owed) return 0
         const sessions = known ? bots.sessions : { ...bots.sessions, [sessionId]: { key, at: now } }
         const parked = { ...bots.parked }
-        let added: SessionRelation[] = []
+        let back: SessionRelation[] = []
         const away = readAway(this.store.get(AWAY_SESSION_RELATIONS_KEY))
         if (owed) {
             delete parked[key]
             const all = this.all()
-            added = reattached(all, sessionId, owed, (id) => id !== sessionId && present.has(id))
-            if (added.length) this.save([...all.filter((r) => !r.standIn || !added.some((a) => a.to === r.to)), ...added])
+            const isHere = (id: string): boolean => id !== sessionId && present.has(id)
+            const added = reattached(all, sessionId, owed, isHere, away.sessions, away.pairs)
+            back = added.filter((r) => isHere(r.to))
+            const late = added.filter((r) => !isHere(r.to))
+            if (back.length) this.save([...all.filter((r) => !r.standIn || !back.some((a) => a.to === r.to)), ...back])
+            // a waiting pair of this bot's away session is superseded by the new one; another bot's is not (key
+            // undefined: stored by a version that did not keep it)
+            const superseded = (r: SessionRelation): boolean => added.some((a) => a.to === r.to)
+                && away.sessions[r.from]?.bot === true
+                && (away.sessions[r.from]?.key === undefined || away.sessions[r.from]?.key === key)
+            const pairs = [...away.pairs.filter((r) => !superseded(r)), ...late]
+            if (back.length || late.length || pairs.length !== away.pairs.length) this.saveAway({ sessions: away.sessions, pairs })
         }
         this.saveBotRelations({ sessions, parked })
-        if (added.length) this.dropWaiting((r) => away.sessions[r.from]?.bot === true && added.some((a) => a.to === r.to))
-        return added.length
+        return back.length
     }
 
     /** `sessionId` is no bot's any more (its mark was cleared): its pairs stay with it when it closes. */
@@ -410,20 +444,17 @@ export class SessionRelations {
      * vanish without passing through `forget` (the app quit mid-close, a config
      * edited by hand), and a relation to nothing would only clutter the store.
      */
-    prune(existingSessionIds: Set<string>): void {
+    prune(existingSessionIds: Set<string>, now = Date.now()): void {
         const all = this.all()
         const next = all.filter((r) => existingSessionIds.has(r.from) && existingSessionIds.has(r.to))
         if (next.length !== all.length) this.save(next)
         const bots = this.botRelations()
         if (isEmpty(bots)) return
         const sessions = Object.fromEntries(Object.entries(bots.sessions).filter(([id]) => existingSessionIds.has(id)))
-        const parked: BotRelations['parked'] = {}
-        for (const [key, list] of Object.entries(bots.parked)) {
-            const left = list.filter((p) => existingSessionIds.has(p.to))
-            if (left.length) parked[key] = left
-        }
-        const changed = Object.keys(sessions).length !== Object.keys(bots.sessions).length
-            || Object.values(parked).reduce((n, l) => n + l.length, 0) !== Object.values(bots.parked).reduce((n, l) => n + l.length, 0)
+        const away = readAway(this.store.get(AWAY_SESSION_RELATIONS_KEY)).sessions
+        // a parked child that is away is still waited for; one past the wait is gone
+        const parked = parkedWhere(bots.parked, (id) => existingSessionIds.has(id) || (away[id] !== undefined && now - away[id].since < AWAY_KEPT_MS))
+        const changed = Object.keys(sessions).length !== Object.keys(bots.sessions).length || parked !== bots.parked
         if (changed) this.saveBotRelations({ sessions, parked })
     }
 
@@ -447,12 +478,9 @@ export class SessionRelations {
         if (JSON.stringify(next) !== JSON.stringify(this.all())) this.save(next)
         const pairs = state.relations.filter((r) => (r.from in state.away || r.to in state.away) && [r.from, r.to].every((id) => id in state.away || isHere(id)))
         const waited = new Set(pairs.flatMap((r) => [r.from, r.to]))
+        // one that is only a bot's parked child is waited for too
+        for (const id of this.parkedIds()) waited.add(id)
         this.saveAway({ sessions: Object.fromEntries(Object.entries(state.away).filter(([id]) => waited.has(id))), pairs })
-    }
-
-    private dropWaiting(matches: (relation: SessionRelation) => boolean): void {
-        const { sessions, pairs } = readAway(this.store.get(AWAY_SESSION_RELATIONS_KEY))
-        this.saveAway({ sessions, pairs: pairs.filter((r) => !matches(r)) })
     }
 
     private saveAway(next: { sessions: AwaySessions; pairs: SessionRelation[] }): void {
@@ -486,8 +514,13 @@ export class SessionRelations {
 function expired(state: Everything, isHere: (id: string) => boolean, now: number): Everything {
     const away = { ...state.away }
     const waiting = (): number => state.relations.filter((r) => r.from in away || r.to in away).length
+    // the cap is about pairs: a session in none (only a bot's parked child) frees nothing by going, and does
+    // not count for the guard that keeps the last one with pairs
+    const inPairs = new Set(state.relations.flatMap((r) => [r.from, r.to]).filter((id) => id in state.away))
+    const pairedLeft = (): number => [...inPairs].filter((id) => id in away).length
     for (const [id, entry] of Object.entries(state.away).sort((a, b) => a[1].since - b[1].since)) {
-        if (now - entry.since >= AWAY_KEPT_MS || (Object.keys(away).length > 1 && waiting() > MAX_AWAY_PAIRS)) delete away[id]
+        if (now - entry.since >= AWAY_KEPT_MS) delete away[id]
+        else if (inPairs.has(id) && pairedLeft() > 1 && waiting() > MAX_AWAY_PAIRS) delete away[id]
     }
     if (Object.keys(away).length === Object.keys(state.away).length) return state
     let relations = state.relations
@@ -528,17 +561,36 @@ function parkedFrom(child: SessionRelation): ParkedRelation {
     return { ...rest, ...(anchor ? { fromReplyThread: true as const } : {}) }
 }
 
+/** `parked` without the pairs `keeps` drops, keys left empty gone — the same object back when nothing changed. */
+function parkedWhere(parked: BotRelations['parked'], keeps: (id: string) => boolean): BotRelations['parked'] {
+    let changed = false
+    const next: BotRelations['parked'] = {}
+    for (const [key, list] of Object.entries(parked)) {
+        const left = list.filter((p) => keeps(p.to))
+        if (left.length !== list.length) changed = true
+        if (left.length) next[key] = left
+    }
+    if (Object.keys(next).length !== Object.keys(parked).length) changed = true
+    return changed ? next : parked
+}
+
 /**
  * The kept pairs `owed` put under `sessionId`, against `relations`: a pair the two already have (a removed one too),
- * one whose session is gone, and one that would close a loop are left out.
+ * one whose session is gone, and one that would close a loop are left out. One whose child is away is made too —
+ * it waits in `awaySessionRelations` (`waiting` are the pairs already there, and away sessions count as existing
+ * for the loop check); the caller files it.
  */
-function reattached(relations: SessionRelation[], sessionId: string, owed: ParkedRelation[], isPresent: (id: string) => boolean): SessionRelation[] {
+function reattached(relations: SessionRelation[], sessionId: string, owed: ParkedRelation[], isHere: (id: string) => boolean, away: AwaySessions, waiting: SessionRelation[] = []): SessionRelation[] {
     const added: SessionRelation[] = []
     for (const pair of owed) {
-        if (pair.to === sessionId || !isPresent(pair.to)) continue
-        if (relations.some((r) => samePair(r, sessionId, pair.to)) || added.some((r) => samePair(r, sessionId, pair.to))) continue
-        const shown = [...relations, ...added].filter((r) => !r.dismissed)
-        if (wouldMakeLoopAmong(shown, sessionId, pair.to, (id) => id === sessionId || isPresent(id))) continue
+        if (pair.to === sessionId) continue
+        const waits = !isHere(pair.to) && pair.to in away
+        if (!isHere(pair.to) && !waits) continue
+        const known = waits ? [...relations, ...waiting, ...added] : [...relations, ...added]
+        if (known.some((r) => samePair(r, sessionId, pair.to))) continue
+        const shown = known.filter((r) => !r.dismissed)
+        const exists = (id: string): boolean => id === sessionId || isHere(id) || (waits && id in away)
+        if (wouldMakeLoopAmong(shown, sessionId, pair.to, exists)) continue
         added.push({ ...pair, from: sessionId })
     }
     return added

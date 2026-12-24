@@ -352,6 +352,7 @@ checks it off. The popover's Reply sends an answer to the asking session through
 | Text | Required. Whitespace and newlines fold into single spaces; cut (not refused) at **200** characters |
 | Link (`url`) | Optional. Must be an absolute URL, ≤ **2000** characters, and not `javascript:` `data:` `vbscript:` `blob:` `about:` → else `400`. Whether a click may open it is decided **when clicked**, by the same rule as a terminal link (`utils/terminalLinks.ts`: http/https/file/editor schemes + Settings > Terminal app schemes). A disallowed link is shown greyed, with how to allow it |
 | Which session | `sessionId` in the body, else `X-Caller-Session`. Neither → `400 session_required`; an id that names no open session → `404 not_found`. A request without a session has nowhere to lead |
+| Body fields | Only `kind`, `text`, `url`, `sessionId`. Any other key → `400 unknown_field`, nothing added — the error names the keys and the fields the route takes (a link sent as `link` used to vanish quietly, qa-1217). The MCP tool `inbox_notify` refuses an argument it does not take the same way (`-32602`) |
 | AI mark | Sending does **not** set `aiControl` — the sender is the session itself |
 | Repeats | The same session + kind + text while still unread is not added again: it moves to the top with the new time (and the new link, if one was sent). `created: false` says so |
 | Read | (1) The user checks the request off (✓ on its row). (2) **Mark all read**. (3) `POST /v1/inbox/:id/read` — the sender solved it itself. Showing the session, clicking the request (it shows the session) or its link does **not** read it — since 1.22.0 (report b165acc4: reading on sight hid what was still to do). The bell lists every Mac's requests (0034): read on one Mac is read on all. `GET /v1/inbox` lists this Mac's own |
@@ -636,6 +637,27 @@ Tests: `t158-queue-actions-unit.spec.ts` (no Electron), `t158-queue-actions.spec
 
 Reading never acts, and nothing in the request body is used. Not in this version: MCP tools for queues (use REST),
 actions from the panel itself.
+
+## Resources
+
+What this Mac's CPU, memory and disk are and were, and who used them — the System Monitor's own numbers
+([0038](../decisions/0038-a-history-of-who-used-this-mac.md)). Recorded while CLI Manager runs, seven days, this Mac's only —
+what was recorded is still answered after the recording is switched off, until it is seven days old.
+MCP: `get_resources` · `get_resource_history` · `get_resources_at`. Reading puts no AI mark on a session.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/v1/resources` | `{ mac, status, now, corePercents, sessions, recording }`, all of one reading — `status` is `ok`, `memory-short` (macOS's own pressure level, not a full memory) or `disk-low` (under 10 GB). `now.memory.inUseBytes` is the RAM taken plus what was moved to disk, so it can be more than `totalBytes`. `recording.state`: `on` · `off` · `starting` · `disk-full` · `failed` · `unavailable` (no helper in this build). `now` is null before the first reading and while nothing is recorded (`off`, or `failed`: it is tried again by itself). `sessions` `{ count, agents, working, waiting, unseen, memoryBytes }` are those that run on this Mac; `waiting` is for the person, `unseen` are those CLI Manager here has no screen of (such as one another Mac opened): whether they work is not known |
+| GET | `/v1/resources/history?range=24h` | `{ from, to, stepMs, points, events, gaps }`. `range` is `1h`, `6h`, `24h` (default) or `7d`; or `from` and `to`. `points=` (240, at most 1000) is never finer than a minute. A point holds averages, `cpuPeakPercent` and `movedToDiskPeakBytes` the highest, `diskFreeBytes` the lowest, `busiestAt` the moment inside it to ask `/at` about; every value is null where nothing was recorded, and `gaps` says why (`app-closed` · `recording-off` · `recorder-failed` · `asleep-or-paused` · `before-first-record`). `events`, newest first: `sessions-opened` · `sessions-ended` (several within 5 minutes are one) · `app-started` · `recording-stopped` · `recording-resumed` · `memory-pressure` · `disk-drop` · `macos-memory-report` |
+| GET | `/v1/resources/at?time=…&limit=30` | `{ asked, at, grewSince, totals, users, usersTotal }` — who used it at that moment, largest growth first; `usersTotal` over the number of `users` means the limit left some out. `grewBytes` is the change since `grewSince`: an hour before, or the first record when that is later. `cpuPercent` is of one core. `memoryKnown` is `exact`, `recent` (a macOS program, measured within the ten minutes before) or `at-least` (its full memory is not known). `processes: 0` ended within that minute: see `memoryPeakBytes`. `at` null: nothing was recorded then |
+
+A time is milliseconds since 1970 or an ISO time **with its zone** (`2026-12-24T06:18:00+09:00`); one without is refused, since it
+would be another moment on another Mac. The zone's `+` may be sent as it is or as `%2B`. Anything else wrong is `400 bad_request`.
+
+```bash
+# who filled the MacBook's memory at 06:18?
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/hosts/MacBook/api/v1/resources/at?time=2026-12-24T06:18:00%2B09:00&limit=5"
+```
 
 ## Agent conversations
 
@@ -985,7 +1007,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/sessions/:id/release` | | hands it to the user; clears the AI mark |
 | POST | `/v1/sessions/:id/close-owned-work` | `X-Caller-Session` | `{ ok: true }` for an idle, AI-controlled work session opened by this live caller, with no bot, question or memo. The server rechecks the input guard and rejects pending typing, release, direct terminal input or input from another or unknown caller. The check uses the live session record and available API input history. It also rejects a session whose host does not answer now — its connection dropped, or it is back but the current screen has not come yet — so a last screen that reads idle closes nothing, and no close is left waiting for the host. A mismatch returns 409 `unsafe_close`. The caller header helps prevent accidents and does not authenticate callers. Do not retry with DELETE. |
 | DELETE | `/v1/sessions/:id` | `?handTo=<session id>`, `?refuseDraft=1` | Removes the session, including a user's session, and kills its pty. For a session owned by another Mac, it only detaches here. `refuseDraft=1` (off by default; only `1` turns it on) → `409 input_busy` over an unsent draft, nothing closed (see above). `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time — but closing a reply thread does not make the heir one: it keeps its own conversation and its place in the lists; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. The draft check precedes `handTo` validation. If it passes, the same id gives `400` and an unknown id gives `404`. Both leave the session open. |
-| POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
+| POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 unknown_field` (a body key the route does not take), `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
 | POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt, clear? }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked, or dropped with `clear: true`. One asked again after `seenAt` stays. How another Mac says what was read there (0034) |

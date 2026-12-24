@@ -15,6 +15,8 @@
  * is cut at the screen edge instead of folding into two or three lines of dashes.
  */
 
+import { wrappedRowCells } from '../../../shared/terminalWrap'
+
 /** The part of xterm's IBufferCell this reads (a test can hand in its own). */
 export interface FoldCell {
     getChars(): string
@@ -186,7 +188,9 @@ export function foldRows(
         const line = lineAt(row)
         if (!line) break
         const onCursor = cursor !== null && cursor.row === row
-        const drawn = rowHtml(line, cols, theme, onCursor ? cursor.col : -1)
+        // the empty cell a wrapped wide character leaves is not drawn — unless the cursor sits on or past it
+        const cells = wrappedRowCells(line, lineAt(row + 1), cols)
+        const drawn = rowHtml(line, onCursor && cursor.col >= cells ? cols : cells, theme, onCursor ? cursor.col : -1)
         const last = lines[lines.length - 1]
         if (line.isWrapped && last && row > first) {
             last.html += drawn.html

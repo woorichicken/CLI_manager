@@ -1,6 +1,6 @@
 {
   "name": "cli-manager",
-  "version": "1.61.1",
+  "version": "1.62.0",
   "description": "",
   "main": "./out/main/index.js",
   "scripts": {
@@ -11,6 +11,7 @@
     "postinstall": "node scripts/sync-node-pty-prebuilds.cjs",
     "typecheck": "tsc --noEmit",
     "build:dictation": "node scripts/build-dictation.cjs",
+    "build:resources": "node scripts/build-resources-helper.cjs",
     "check:publish": "node scripts/prepublish-check.cjs",
     "release:check": "node scripts/release.cjs --check",
     "release": "node scripts/release.cjs",
@@ -19,12 +20,12 @@
     "test:chat": "node tests/chat-regression/run.mjs",
     "test:perf": "playwright test tests/terminal/t39-session-tree-unit tests/terminal/t619-store-reads-unit tests/terminal/t620-terminal-memory-unit tests/terminal/t621-port-monitor-unit tests/terminal/t622-session-work --workers=1 --retries=0",
     "test:term:baseline": "METRICS_LABEL=baseline playwright test",
-    "build:mac": "node scripts/build-dictation.cjs && electron-vite build && electron-builder --mac",
+    "build:mac": "node scripts/build-dictation.cjs && node scripts/build-resources-helper.cjs && electron-vite build && electron-builder --mac",
     "build:win": "electron-vite build && electron-builder --win",
     "build:linux": "electron-vite build && electron-builder --linux",
-    "publish:mac": "node scripts/build-dictation.cjs && electron-vite build && electron-builder --mac --publish always",
+    "publish:mac": "node scripts/build-dictation.cjs && node scripts/build-resources-helper.cjs && electron-vite build && electron-builder --mac --publish always",
     "publish:win": "electron-vite build && electron-builder --win --publish always",
-    "publish:all": "node scripts/build-dictation.cjs && electron-vite build && electron-builder --mac --win --linux --publish always"
+    "publish:all": "node scripts/build-dictation.cjs && node scripts/build-resources-helper.cjs && electron-vite build && electron-builder --mac --win --linux --publish always"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
