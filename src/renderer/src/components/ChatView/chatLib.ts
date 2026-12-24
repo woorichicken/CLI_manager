@@ -363,23 +363,28 @@ export function replyMessage(
 }
 
 const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '')
-const sameSecond = (a: string | null | undefined, b: string): boolean => !!a && Math.floor(Date.parse(a) / 1000) === Math.floor(Date.parse(b) / 1000)
+const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Date.parse(ts) / 1000) : NaN)
 
 /**
- * The answer a reply quotes among `turns`, or -1, never a near one: by its time, else by its words when one answer alone
- * has them — which only the `whole` conversation can tell.
+ * The answer a reply quotes among `turns`, or -1, never a near one: the one being given at its time (it may have gone on
+ * since). A quote without a time is found by its words when one answer alone has them, which only the `whole`
+ * conversation can tell.
  */
 export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
-    const answers = turns.flatMap((turn, index) => (turn.role === 'assistant' ? [index] : []))
     const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
     const hasWords = (index: number): boolean => {
         const written = lettersOf(turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n'))
         return lines.length > 0 && lines.every((line) => written.includes(line))
     }
-    const timed = reply.at === null ? [] : answers.filter((index) => sameSecond(turns[index].end_ts, reply.at!) || sameSecond(turns[index].ts, reply.at!))
-    if (timed.length === 1) return timed[0]
-    if (timed.length === 0 && !whole) return -1
-    const worded = (timed.length > 0 ? timed : answers).filter(hasWords)
+    const at = secondOf(reply.at)
+    const answers = turns.flatMap((turn, index) => {
+        if (turn.role !== 'assistant') return []
+        const start = secondOf(turn.ts ?? turn.end_ts)
+        return reply.at === null || (start <= at && at <= secondOf(turn.end_ts ?? turn.ts)) ? [index] : []
+    })
+    if (reply.at !== null && answers.length === 1) return answers[0]
+    if (reply.at === null && !whole) return -1
+    const worded = answers.filter(hasWords)
     return worded.length === 1 ? worded[0] : -1
 }
 

@@ -319,9 +319,8 @@ test('T1121 Mac: a quote of an answer not read yet goes there', async () => {
     const talk = Array.from({ length: 260 }, (_, i) => (i % 2 ? `답 ${i} 입니다.` : `질문 ${i}`))
     talk[255] = '앞에서 「답 11 입니다.」 라고 했습니다.'
     const start = Math.floor((Date.now() - 3_600_000) / 1000) * 1000
-    const early = new Date(start)
     talk.push(
-        `[Reply] To your answer of ${early.toISOString().slice(0, 10)} 00:00:00 (UTC+00:00):\n> 답 13 입니다.\n\n아까 그 답`, '네.', '[Reply] To your answer:\n> 없던 답\n\n이건 없는 답', '네.',
+        '[Reply] To your answer:\n> 답 13 입니다.\n\n아까 그 답', '네.', '[Reply] To your answer:\n> 없던 답\n\n이건 없는 답', '네.',
         withReply({ at: new Date(start + 11 * 7_000).toISOString(), quote: '답 11 입니다.' }, '같은 말이 뒤에도 있는 답'), '네.'
     )
     const { page } = await open({ talk, start })

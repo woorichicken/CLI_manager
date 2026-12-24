@@ -156,8 +156,14 @@ test('T1120 the way back finds that answer, or says it cannot', () => {
     const turns = [said('q'), answer('첫 답: **절반**만', '2026-12-24T03:00:01.000Z', AT.replace('.000', '.420')), said('절반만'), answer('같은 말', '2026-12-24T03:06:00.000Z'), answer('같은 말', '2026-12-24T03:07:00.000Z')]
     expect(answerRepliedTo(turns, { at: AT, quote: 'whatever' }, false)).toBe(1)
     expect(answerRepliedTo(turns, { at: '2026-12-24T03:07:00.000Z', quote: '같은 말' }, false)).toBe(4)
-    expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, true), 'its time moved: by its words').toBe(1)
-    expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, false), 'the answer of that time may be further back').toBe(-1)
+    for (const whole of [true, false]) {
+        expect(answerRepliedTo(turns, { at: '2026-12-24T03:02:00.000Z', quote: '첫 답' }, whole), 'picked while it was still being given').toBe(1)
+        expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, whole), 'an answer gone since (rewound): not another with its words').toBe(-1)
+    }
+    const sameSecond = [answer('네.', '2026-12-24T04:00:00.100Z'), answer('아니요.', '2026-12-24T04:00:00.700Z')]
+    expect(answerRepliedTo(sameSecond, { at: '2026-12-24T04:00:00.000Z', quote: '아니요.' }, false)).toBe(1)
+    expect(answerRepliedTo(turns, { at: null, quote: '절반만' }, true)).toBe(1)
+    expect(answerRepliedTo(turns, { at: null, quote: '절반만' }, false), 'another may have them further back').toBe(-1)
     expect(answerRepliedTo(turns, { at: null, quote: '같은 말' }, true), 'two have them').toBe(-1)
     expect(answerRepliedTo(turns, { at: null, quote: '없는 말' }, true)).toBe(-1)
     expect(answerRepliedTo(turns, { at: null, quote: '…' }, true)).toBe(-1)
