@@ -424,6 +424,13 @@ export class HostCatalog {
         return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
     }
 
+    /** The Mac a session runs on, by the id it gave itself: this one without `remote`. */
+    macRunning(remote?: RemoteTarget): string | undefined {
+        if (!remote) return this.store.me.id
+        const host = this.deps.hosts().find((entry) => entry.target === remote.host)
+        return (host && this.entries.get(host.hostId)?.macId) ?? undefined
+    }
+
     /** The Macs an entry here leads to, by the id each gave itself. */
     reached(): string[] {
         const on = new Set(this.deps.hosts().map((host) => host.hostId))
