@@ -204,6 +204,9 @@ passes one call on to the Control API of CLI Manager on that host — `GET /v1/h
   its API is off), `502 ssh_failed` (ssh's last line, masked), `502 remote_bad_discovery`, `502 remote_too_large`
   (answer over 16 MB), `504 remote_timeout` (30 s for the whole call, the token read included — a `wait` longer than
   that is cut here), `503 unavailable` (a build without it). The request body limit is the server's 1 MB.
+- When no usable answer came back but the host may have done what a POST, PATCH, PUT or DELETE asked, the error also has
+  `mayHaveReached: true` and its message ends with «The request may have reached it — look before sending it again.» (MCP:
+  the message only). Without the field nothing was carried out there; a GET never has it.
 
 ## Browser
 
