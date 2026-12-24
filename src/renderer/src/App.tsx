@@ -15,7 +15,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, LIVE_SETTINGS, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { SidebarRail } from './components/Sidebar/SidebarRail'
@@ -1559,7 +1559,7 @@ function App() {
         ])
         if (apiState?.running) setControlApiError(null)
         if (!saved) return
-        setSettings(prev => ({ ...prev, controlApi: saved.controlApi ?? prev.controlApi, phone: saved.phone ?? prev.phone }))
+        setSettings(prev => withChangedSettings(prev, saved, LIVE_SETTINGS))
     }
 
     const handleAddWorkspace = async () => {
@@ -2304,9 +2304,11 @@ function App() {
             details
         }
         
+        // main's copy, not this window's: the whole of it is saved back
+        const saved = (await window.api.getSettings()) as UserSettings
         const newSettings = {
-            ...settings,
-            portActionLogs: [...(settings.portActionLogs || []), newLog]
+            ...saved,
+            portActionLogs: [...(saved.portActionLogs || []), newLog]
         }
         
         // We need to update settings state immediately to reflect changes in UI if needed,

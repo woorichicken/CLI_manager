@@ -4,6 +4,7 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
+import { SAVED_PARTS, saveHeldBecause, SettingsSaveNote, type ReadParts, type SavedPart } from './SettingsSaveNote'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown, sessionStatusShown } from '../../../shared/types'
 import { BotMessageSquare, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
@@ -94,6 +95,10 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             }
         }
     })
+    const [readParts, setReadParts] = useState<ReadParts>({})
+    const saveHeld = saveHeldBecause(readParts)
+    /** Which reading of each part is the last: the answer to one from an opening before is dropped. */
+    const readingRef = useRef({ settings: 0, templates: 0, loop: 0 })
     /** The saved settings have arrived: until then the switches show the defaults above, not the person's. */
     const [settingsLoaded, setSettingsLoaded] = useState(false)
     const [githubCheckStatus, setGithubCheckStatus] = useState<'checking' | 'success' | 'error' | null>(null)
@@ -135,62 +140,65 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     // Loop detection config state (separate from UserSettings)
     const [loopConfig, setLoopConfig] = useState<LoopDetectionConfig>(DEFAULT_LOOP_DETECTION)
 
+    const readPart = <T,>(part: SavedPart, read: () => Promise<T>, take: (value: T) => void): void => {
+        const reading = ++readingRef.current[part]
+        const settle = (how: 'read' | 'failed'): void => setReadParts(parts => ({ ...parts, [part]: how }))
+        delete loadedRef.current[part]
+        setReadParts(parts => ({ ...parts, [part]: undefined }))
+        read().then((value) => {
+            if (reading !== readingRef.current[part]) return
+            take(value)
+            settle('read')
+        }).catch(() => {
+            if (reading === readingRef.current[part]) settle('failed')
+        })
+    }
+
+    const readSaved = (parts: readonly SavedPart[]): void => {
+        if (parts.includes('settings')) readPart('settings', () => window.api.getSettings().finally(() => setSettingsLoaded(true)), (loadedSettings: UserSettings) => {
+            if (loadedSettings) {
+                // Auto-fix: trim custom editor path if it has whitespace
+                const trimmedEditorPath = (loadedSettings.customEditorPath || '').trim()
+                const needsAutoFix = loadedSettings.customEditorPath !== trimmedEditorPath
+
+                // Update settings with trimmed value
+                const cleanedSettings = {
+                    ...loadedSettings,
+                    customEditorPath: trimmedEditorPath || undefined
+                }
+
+                setSettings(cleanedSettings)
+                loadedRef.current.settings = comparableSettings(cleanedSettings)
+                // Check if current shell is a custom path
+                setIsCustomShell(!standardShells.includes(loadedSettings.defaultShell))
+                // Check if current editor is custom
+                setIsCustomEditor(loadedSettings.defaultEditor === 'custom')
+                // Trim custom editor path to remove any accidental whitespace
+                setCustomEditorPath(trimmedEditorPath)
+
+                // Auto-save if we fixed whitespace
+                if (needsAutoFix) {
+                    window.api.saveSettings(cleanedSettings).then(() => {
+                        console.log('[Settings] Auto-fixed custom editor path whitespace')
+                    })
+                }
+            }
+        })
+        if (parts.includes('templates')) readPart('templates', () => window.api.getTemplates(), (loaded) => {
+            loadedRef.current.templates = JSON.stringify(loaded)
+            setTemplates(loaded)
+        })
+        if (parts.includes('loop')) readPart('loop', () => window.api.getLoopConfig(), (result) => {
+            if (!result?.success || !result.data) throw new Error('no loop settings')
+            loadedRef.current.loop = JSON.stringify(result.data)
+            setLoopConfig(result.data)
+        })
+    }
+
     useEffect(() => {
         if (isOpen) {
             setActiveCategory(initialCategory)
-            // Load settings from main process
-            loadedRef.current = {}
-            window.api.getSettings().then((loadedSettings: UserSettings) => {
-                if (loadedSettings) {
-                    // Auto-fix: trim custom editor path if it has whitespace
-                    const trimmedEditorPath = (loadedSettings.customEditorPath || '').trim()
-                    const needsAutoFix = loadedSettings.customEditorPath !== trimmedEditorPath
-
-                    // Update settings with trimmed value
-                    const cleanedSettings = {
-                        ...loadedSettings,
-                        customEditorPath: trimmedEditorPath || undefined
-                    }
-
-                    setSettings(cleanedSettings)
-                    loadedRef.current.settings = comparableSettings(cleanedSettings)
-                    // Check if current shell is a custom path
-                    setIsCustomShell(!standardShells.includes(loadedSettings.defaultShell))
-                    // Check if current editor is custom
-                    setIsCustomEditor(loadedSettings.defaultEditor === 'custom')
-                    // Trim custom editor path to remove any accidental whitespace
-                    setCustomEditorPath(trimmedEditorPath)
-
-                    // Auto-save if we fixed whitespace
-                    if (needsAutoFix) {
-                        window.api.saveSettings(cleanedSettings).then(() => {
-                            console.log('[Settings] Auto-fixed custom editor path whitespace')
-                        })
-                    }
-                }
-                setSettingsLoaded(true)
-            }).catch(() => {
-                // If getSettings is not available, use defaults
-                setSettingsLoaded(true)
-            })
-
-            // Load templates
-            window.api.getTemplates().then((loaded) => {
-                loadedRef.current.templates = JSON.stringify(loaded)
-                setTemplates(loaded)
-            }).catch(() => {
-                // If getTemplates is not available, use empty array
-            })
-
-            // Load loop detection config
-            window.api.getLoopConfig().then((result) => {
-                if (result?.success && result.data) {
-                    loadedRef.current.loop = JSON.stringify(result.data)
-                    setLoopConfig(result.data)
-                }
-            }).catch(() => {
-                // Fall back to defaults if the call fails
-            })
+            readSaved(SAVED_PARTS)
 
             // Automatically check git config when settings open
             checkGitConfig()
@@ -258,6 +266,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     loopNowRef.current = loopConfig
 
     const handleSave = async () => {
+        if (saveHeld) return
         if (claudeAccount.changed && !claudeAccount.nameOk) {
             void claudeAccount.save()
             setActiveCategory('agents')
@@ -685,9 +694,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             </div>
                                             <button
                                                 onClick={async () => {
-                                                    const newSettings = { ...settings, hasCompletedOnboarding: false }
-                                                    setSettings(newSettings)
-                                                    await window.api.saveSettings(newSettings)
+                                                    const saved = await window.api.getSettings()
+                                                    await window.api.saveSettings({ ...saved, hasCompletedOnboarding: false })
                                                     onResetOnboarding?.()
                                                     onClose()
                                                 }}
@@ -2365,6 +2373,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
                     {/* Footer */}
                     <div className="flex items-center justify-end gap-2 p-4 border-t border-white/10">
+                        {saveHeld && <SettingsSaveNote key={saveHeld} held={saveHeld} onRetry={() => readSaved(SAVED_PARTS.filter(part => readParts[part] === 'failed'))} />}
                         <button
                             onClick={onClose}
                             className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
@@ -2373,7 +2382,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                         </button>
                         <button
                             onClick={handleSave}
-                            className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors"
+                            disabled={saveHeld !== null}
+                            aria-describedby={saveHeld ? 'settings-save-note' : undefined}
+                            className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors disabled:opacity-50 disabled:hover:bg-blue-600"
                         >
                             Save
                         </button>
