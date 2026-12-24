@@ -16,13 +16,22 @@ export const CUT_LINE = '{"type":"cut"}'
 
 const NOTHING_FOUND = 1
 
-/** What ripgrep said when it did not end with matches it could print in full. A pattern it cannot read, or no ripgrep, is a failure. */
+/** As many lines as the search window is given: `maxResults` of «search-content». */
+const LINES_SHOWN = 200
+
+/** execFile ends a program that prints more than it holds (1 MB). */
+const saidTooMuch = (ended: ExecFileException): boolean => String(ended.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+
+/**
+ * What ripgrep said when it did not end with matches it could print in full. A pattern it cannot read, or no ripgrep, is a
+ * failure, and so is an answer that was cut before it had the lines to show: which ones it had is chance.
+ */
 function answerOf(ended: ExecFileException & { stdout?: string }): string {
     if (ended.code === NOTHING_FOUND) return ''
-    // execFile ends a program that prints more than it holds (1 MB); its last line is then a piece of one
-    const read = String(ended.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? ended.stdout ?? '' : ''
+    const read = saidTooMuch(ended) ? ended.stdout ?? '' : ''
+    // the last line is a piece of one
     const lines = read.slice(0, read.lastIndexOf('\n') + 1)
-    if (!/^\{"type":"match"/m.test(lines)) throw ended
+    if ((lines.match(/^\{"type":"match"/gm) ?? []).length < LINES_SHOWN) throw ended
     return `${lines}${CUT_LINE}\n`
 }
 
@@ -53,11 +62,14 @@ function readable(line: string): string {
 
 const wasCut = (answer: string): boolean => answer.endsWith(`${CUT_LINE}\n`)
 
+/** One line of a bundle can be longer than all that is read. The slower search leaves such files out as well. */
+const SMALL_FILES = '--max-filesize=1M'
+
 const AS_PATTERN = ['--smart-case']
 const AS_LETTERS = ['--fixed-strings', '--ignore-case']
 
 /** The letters as they are, small or capital, also in the files git ignores. Not in dot folders, nor in files over 1 MB. */
-const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore', '--glob=!.*/', '--max-filesize=1M']
+const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore', '--glob=!.*/', SMALL_FILES]
 
 /**
  * ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read.
@@ -77,20 +89,28 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
     return (await findLetters().catch(() => '')) || pattern
 }
 
-function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {
-    return execFileAsync(rgPath, [
+async function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {
+    const ask = (which: readonly string[]): Promise<string> => execFileAsync(rgPath, [
         '--json',
         '--max-count', '5',
         '--max-columns', '500',
         '--no-heading',
         '--line-number',
         '--column',
-        ...how,
+        ...which,
         '--hidden',
         ...leftOut.map((name) => `--glob=!${name}/`),
         '-e', query,
         '--', '.'
-    ], { cwd: folder }).then(({ stdout }) => stdout, answerOf).then((answer) => answer.split('\n').map(readable).join('\n'))
+    ], { cwd: folder }).then(({ stdout }) => stdout, answerOf)
+
+    const answer = await ask(how).catch(async (ended: ExecFileException) => {
+        if (!saidTooMuch(ended) || how.includes(SMALL_FILES)) throw ended
+        const ofSmallFiles = await ask([...how, SMALL_FILES])
+        // read whole or not, the large files hold more
+        return !ofSmallFiles || wasCut(ofSmallFiles) ? ofSmallFiles : `${ofSmallFiles}${CUT_LINE}\n`
+    })
+    return answer.split('\n').map(readable).join('\n')
 }
 
 export interface PullRequestText {

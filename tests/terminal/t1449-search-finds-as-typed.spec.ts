@@ -7,8 +7,8 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 
 /**
  * T1449 — In the app, a search finds what was typed also when it reads as a pattern that matches nothing or nearly every
- * line, when it differs in capitals, and when it is only in a file git ignores, UTF-8 or not. Asked of the app and not of
- * one function: which of its searches answers may change, what is found may not.
+ * line, when it differs in capitals, when it is only in a file git ignores, UTF-8 or not, and beside files with very long
+ * lines. Asked of the app and not of one function: which of its searches answers may change, what is found may not.
  */
 
 /** Each line matches the patterns `i++` and `[i]`: more than is read of ripgrep's answer. */
@@ -18,13 +18,26 @@ const NOTE = '// 표의 둘째 칸 col[1] 입니다'
 
 let ctx: LaunchResult | undefined
 let folder: string
+const others: string[] = []
+
+const newFolder = (): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't1449-')))
+const writeIn = (dir: string) => (name: string, text: string | Buffer): void => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), text)
+}
+const otherFolder = (): string => {
+    others.push(newFolder())
+    return others.at(-1)!
+}
+const rowsOf = async (dir: string, query: string): Promise<string[]> => {
+    const answer = await ctx!.page.evaluate(([where, word]) => window.api.searchContent(where, word), [dir, query] as const)
+    expect(answer.success).toBe(true)
+    return answer.results.map((row) => `${path.basename(row.relativePath)}:${row.line}`)
+}
 
 test.beforeAll(async () => {
-    folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't1449-')))
-    const write = (name: string, text: string | Buffer): void => {
-        fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
-        fs.writeFileSync(path.join(folder, name), text)
-    }
+    folder = newFolder()
+    const write = writeIn(folder)
     for (let n = 0; n < PAGES; n++) write(`pages/${n}.txt`, `a line in a list ${'x'.repeat(300)}\n`.repeat(5))
     write('.gitignore', 'local.txt\nprices.csv\n')
     write('prices.csv', PRICES)
@@ -37,7 +50,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => {
     if (ctx) await closeApp(ctx)
-    fs.rmSync(folder, { recursive: true, force: true })
+    for (const dir of [folder, ...others]) fs.rmSync(dir, { recursive: true, force: true })
 })
 
 for (const [typed, found] of [
@@ -63,4 +76,21 @@ for (const [what, typed, line] of [
     const [row] = answer.results
     expect(row.text.trim()).toBe(line)
     expect(row.matches.map(({ start, end }) => row.text.slice(start, end))).toEqual([typed])
+})
+
+test('T1449 a bundle with one long line does not take lines of other files away', async () => {
+    const dir = otherFolder()
+    const write = writeIn(dir)
+    for (let n = 0; n < 3_000; n++) write(`small-${n}.ts`, n < 120 ? 'needle\n' : 'nothing here\n')
+    write('bundle.js', `needle ${'x'.repeat(2 * 1024 * 1024)}\n`)
+    const all = Array.from({ length: 120 }, (_, n) => `small-${n}.ts:1`).sort()
+    for (let again = 0; again < 4; again++) expect((await rowsOf(dir, 'needle')).sort(), `search ${again + 1}`).toEqual(all)
+})
+
+test('T1449 long lines in small files do not take lines of other files away', async () => {
+    const dir = otherFolder()
+    const write = writeIn(dir)
+    for (let n = 0; n < 150; n++) write(`small-${n}.ts`, 'needle\n')
+    for (let n = 0; n < 40; n++) write(`log-${n}.jsonl`, `{"needle":"${'x'.repeat(100_000)}"}\n`)
+    for (let again = 0; again < 4; again++) expect(new Set(await rowsOf(dir, 'needle')).size, `search ${again + 1}`).toBe(190)
 })

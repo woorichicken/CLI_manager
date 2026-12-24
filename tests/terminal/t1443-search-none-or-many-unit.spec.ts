@@ -49,9 +49,37 @@ test('T1443 no ripgrep there is a failure, not «nothing found»', async () => {
     await expect(ripgrepJson(path.join(folder, 'no-rg'), folder, 'needle', [])).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-test('T1443 one line longer than all that is read is a failure: nothing whole was read', async () => {
-    write('bundle.js', `const all = "${'x'.repeat(2 * 1024 * 1024)}"\n`)
-    await expect(ripgrepJson(rgPath, folder, 'const', [])).rejects.toThrow()
+/** One line, longer than all that is read of an answer. */
+const bundleWith = (words: string): string => `${words} ${'x'.repeat(2 * 1024 * 1024)}\n`
+
+test('T1443 a word that is only in a file over 1 MB with one long line is not found, as in the slower search', async () => {
+    write('bundle.js', bundleWith('needle'))
+    expect(found(await ripgrepJson(rgPath, folder, 'needle', []))).toEqual([])
+})
+
+test('T1443 a bundle among small files does not take lines away: each search finds them all', async () => {
+    const lines = Array.from({ length: 120 }, (_, n) => `needle ${n}\n`)
+    for (let n = 0; n < 3_000; n++) write(`small-${n}.ts`, lines[n] ?? 'nothing here\n')
+    write('bundle.js', bundleWith('needle'))
+    // ripgrep reads files side by side: where the bundle comes in the answer differs from one search to the next
+    for (let again = 0; again < 8; again++) {
+        const json = await ripgrepJson(rgPath, folder, 'needle', [])
+        expect(found(json).sort(), `search ${again + 1}`).toEqual([...lines].sort())
+        expect(json.trimEnd().split('\n').at(-1), 'the bundle holds more').toBe(CUT)
+    }
+})
+
+test('T1443 a word with signs is found where it stands also when only a bundle made the answer too long', async () => {
+    for (let n = 0; n < 100; n++) write(`page-${n}.ts`, 'a line in a list\n'.repeat(5))
+    write('code.ts', 'const name = names[i]\n')
+    write('bundle.js', bundleWith('this is it'))
+    for (let again = 0; again < 8; again++) expect(found(await ripgrepJson(rgPath, folder, '[i]', [])), `search ${again + 1}`).toEqual(['const name = names[i]\n'])
+})
+
+test('T1443 long lines in small files: an answer cut before it has the lines to show is a failure', async () => {
+    for (let n = 0; n < 150; n++) write(`small-${n}.ts`, 'needle\n')
+    for (let n = 0; n < 40; n++) write(`log-${n}.jsonl`, `{"needle":"${'x'.repeat(100_000)}"}\n`)
+    for (let again = 0; again < 8; again++) await expect(ripgrepJson(rgPath, folder, 'needle', []), `search ${again + 1}`).rejects.toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
 })
 
 test('T1443 a search that has said enough is ended', async () => {
