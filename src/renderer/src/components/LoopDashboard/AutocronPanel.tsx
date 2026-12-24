@@ -138,7 +138,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             closed.current = true
         }
     }, [])
-    const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = mac ? there?.loops ?? [] : ownLoops
+    const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = macId ? there?.loops ?? [] : ownLoops
     const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
     const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
     const [agentKind, setAgentKind] = useState<'command' | 'template'>(initial?.template ? 'template' : 'command')
@@ -220,6 +220,11 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             setError(withinProblem)
             return
         }
+        // picked, and gone from the list since: what is in the form is about that Mac, never made on this one
+        if (macId && !mac) {
+            setError('The Mac picked is not listed any more — nothing was saved. Pick where the job runs.')
+            return
+        }
         setSaving(true)
         if (mac) {
             const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, input, rev)
@@ -255,11 +260,12 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         <div className="flex-1 min-w-0 overflow-y-auto p-5" data-testid="autocron-form">
             <h2 className="text-sm font-semibold text-gray-200 mb-4">{initial ? 'Edit job' : 'New job'}{owner ? ` on ${owner.mac.name}` : ''}</h2>
             <div className="grid gap-4 max-w-xl">
-                {!owner && !initial && macs.length > 0 && (
+                {!owner && !initial && (macs.length > 0 || macId) && (
                     <div>
                         <span className={label}>On which Mac</span>
                         <select className={field} value={macId ?? ''} onChange={(e) => chooseMac(e.target.value || null)} data-testid="autocron-mac">
                             <option value="">This Mac</option>
+                            {macId && !mac && <option value={macId}>A Mac that is not listed any more</option>}
                             {macs.map((entry) => (
                                 <option key={entry.id} value={entry.id} disabled={!entry.reachable || entry.older}>{entry.name}{!entry.reachable ? ' — can\'t be reached' : entry.older ? ' — runs an older CLI Manager' : ''}</option>
                             ))}
@@ -415,7 +421,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded border border-white/10 text-xs text-gray-400 hover:text-gray-200">Cancel</button>
                 </div>
             </div>
-            {!initial && !mac && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
+            {!initial && !macId && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
         </div>
     )
 }

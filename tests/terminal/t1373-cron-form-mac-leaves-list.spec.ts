@@ -1,0 +1,75 @@
+import { test, expect } from '@playwright/test'
+import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+
+/**
+ * T1373 — A new Autocron job is written for another Mac and that Mac leaves the list meanwhile (its host entry removed,
+ * out of the group): Save does not make the job on this Mac, with the other's folder in it. When it is listed again, the
+ * job goes to it with nothing of this Mac's in it.
+ */
+
+const ENTRY = `
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { CronForm } from '@r/components/LoopDashboard/AutocronPanel'
+
+const did: string[] = []
+const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
+Object.assign(window, { did, api: {
+    getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: [], loops: [] } }),
+    createCron: async (input: { cwd: string }) => { did.push('here ' + input.cwd); return { success: true, data: { ...input, id: 'new' } } },
+    saveOwnerCron: async (mac: string, _id: string | null, input: { cwd: string; loopProjectId?: string }) => { did.push(mac + ' ' + (input.loopProjectId === undefined ? input.cwd : 'loop «' + input.loopProjectId + '»')); return { ok: false, message: 'no answer' } }
+} })
+function Page() {
+    const [macs, setMacs] = useState([mini])
+    Object.assign(window, { leave: () => setMacs([]), back: () => setMacs([mini]) })
+    return <CronForm loopProjects={[{ id: 'here-1', name: 'A loop of this Mac' }] as never} macs={macs as never} onCancel={() => {}} onSaved={() => {}} />
+}
+createRoot(document.getElementById('root')!).render(<Page />)
+`
+
+let view: ComponentPage
+
+test.beforeAll(async () => {
+    view = await openComponentPage(ENTRY)
+    view.page.setDefaultTimeout(5_000)
+})
+test.beforeEach(async () => {
+    await view.page.reload()
+    await view.page.getByTestId('autocron-mac').selectOption('mini')
+    await view.page.getByTestId('autocron-name').fill('Morning plan')
+    await view.page.getByTestId('autocron-cwd').fill('/mini/work')
+    await view.page.getByTestId('autocron-prompt').fill('plan')
+})
+test.afterAll(async () => view.close())
+
+const did = (): Promise<string[]> => view.page.evaluate(() => (window as unknown as { did: string[] }).did)
+
+test('it is asked of the Mac it was written for', async () => {
+    await view.page.getByTestId('autocron-save').click()
+    await expect.poll(did).toEqual(['mini /mini/work'])
+})
+
+test('with that Mac gone nothing is saved until the person picks another', async () => {
+    await view.page.evaluate(() => (window as unknown as { leave: () => void }).leave())
+    await view.page.getByTestId('autocron-save').click()
+    await expect(view.page.getByTestId('autocron-error')).toHaveText(/not listed any more/)
+    expect(await did()).toEqual([])
+    // nor is an agent told to make it here
+    await expect(view.page.getByTestId('autocron-for-agent')).toHaveCount(0)
+    await view.page.getByTestId('autocron-mac').selectOption({ label: 'This Mac' })
+    await view.page.getByTestId('autocron-cwd').fill('/here')
+    await view.page.getByTestId('autocron-save').click()
+    await expect.poll(did).toEqual(['here /here'])
+})
+
+test('with that Mac gone and listed again, a loop of this Mac is not sent to it', async () => {
+    const picked = view.page.getByTestId('autocron-mac').locator('option:checked')
+    await view.page.getByTestId('autocron-mode-attach').click()
+    await expect(view.page.getByText('No loop projects yet')).toBeVisible()
+    await view.page.evaluate(() => (window as unknown as { leave: () => void }).leave())
+    await expect(picked).toHaveText(/not listed any more/)
+    await view.page.evaluate(() => (window as unknown as { back: () => void }).back())
+    await expect(picked).toHaveText('Mini')
+    await view.page.getByTestId('autocron-save').click()
+    await expect.poll(did).toEqual(['mini loop «»'])
+})
