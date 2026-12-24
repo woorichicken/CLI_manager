@@ -6,6 +6,10 @@ import path from 'path'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import { SharedCrons } from '../../src/main/SharedCrons'
+import { CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { CRON_RUNS_KEY, CRONS_KEY, CronStore } from '../../src/main/CronStore'
+import { phoneOwnerMac } from '../../src/main/phone/phoneInboxRows'
+import type { HostReachView } from '../../src/shared/hostCatalog'
 import type { PhoneJobsDeps } from '../../src/main/phone/phoneJobs'
 import type { CronRun, CronView } from '../../src/shared/autocron'
 import type { PhoneJobDetail, PhoneJobsResponse } from '../../src/shared/phoneJobs'
@@ -41,6 +45,9 @@ test.describe('T1040 phone server: Autocron', () => {
     let macs: OwnerMac[]
     let acted: unknown[]
     let recorded: Array<[string, string]>
+    let listed: string[]
+    let lists: number
+    let hosts: Array<Partial<HostReachView>>
     let answer: () => ReturnType<PhoneJobsDeps['act']>
     let drive: { cookie: string; id: string }
     let watch: { cookie: string; id: string }
@@ -65,7 +72,14 @@ test.describe('T1040 phone server: Autocron', () => {
         acted = []
         recorded = []
         answer = async () => ({ ok: true, value: null })
+        listed = ['live']
+        lists = 0
+        hosts = [{ hostId: 'h-mini', name: 'Mini', phoneUrl: 'https://mini.tail1.ts.net/', rows: [] }]
         jobs = {
+            around: () => ({
+                listed: new Set(listed), stored: new Set(['live', 'undrawn']),
+                macOf: (owner) => phoneOwnerMac(owner, hosts as HostReachView[], [{ url: 'https://mini.tail1.ts.net/', name: 'Mini', enabled: true, self: false, fromTailscale: true }])
+            }),
             own: () => ownJobs,
             others: () => ({ macs, items: [{ owner: 'mini', item: shared() }, { owner: 'mini', item: shared({ id: 'far-odd', name: 'Odd', lastRun: { at: 1, status: 'exploded', trigger: 'x', note: null, sessionId: null } }) }] }),
             detail: async (macId, id) => {
@@ -87,7 +101,10 @@ test.describe('T1040 phone server: Autocron', () => {
             staticDir: data,
             onStateChange: () => undefined,
             statusPoller: { start: () => undefined, stop: () => undefined },
-            listSessions: () => ({ sessions: [{ id: 'live' }], sessionFolders: [], otherMacs: [{ id: 'h-mini', name: 'Mini', url: 'https://mini.tail1.ts.net/', note: 'A tap opens it on Mini.' }] }),
+            listSessions: () => {
+                lists++
+                return { sessions: [], sessionFolders: [] }
+            },
             sessionExists: (id: string) => id === 'live',
             conversation: {},
             saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }),
@@ -119,7 +136,7 @@ test.describe('T1040 phone server: Autocron', () => {
             id: 'own-1', mac: null, name: 'Morning [REDACTED]', enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude --x [REDACTED]', tidy: false, nextRunAt: 9_000, problem: null,
             lastRun: { id: 'r2', at: 1_000, status: 'failed', trigger: 'scheduled', note: 'no [REDACTED]', session: { id: 'live', where: 'here' } }
         })
-        expect(rows[1].mac).toEqual({ id: 'mini', name: 'Mini', reachable: true, url: 'https://mini.tail1.ts.net/', readOnly: null, urlNote: 'This session runs on Mini. Open it there.' })
+        expect(rows[1].mac).toEqual({ id: 'mini', name: 'Mini', reachable: true, url: 'https://mini.tail1.ts.net/', readOnly: null })
         expect(rows[1].lastRun).toEqual({ id: null, at: 2_000, status: 'started', trigger: 'manual', note: null, session: { id: 'far-session', where: 'there' } })
         // a status this build does not know is no run it can name
         expect(rows[2].lastRun).toBeNull()
@@ -141,6 +158,61 @@ test.describe('T1040 phone server: Autocron', () => {
         expect(rows.slice(0, 2).map((job) => [job.runs, job.tidy, job.lastRun?.session ?? null])).toEqual([['', false, null], ['scout', true, { id: 'live', where: 'here' }]])
     })
 
+    test('a session the sidebar leaves out is not called closed; a Mac with no listed session still has its phone page', async () => {
+        const detail = jobs.detail
+        jobs.detail = async (...args) => {
+            const answered = await detail(...args)
+            return answered.ok ? { ok: true, value: { ...answered.value, runs: [RUN('u', { sessionId: 'undrawn' }), RUN('e', { sessionId: 'ended' }), RUN('c', { sessionId: 'undrawn', closedAt: 4 })] } } : answered
+        }
+        const wheres = async (route: string): Promise<unknown[]> => ((await (await get(`/api/phone/jobs/${route}`, drive.cookie)).json()) as PhoneJobDetail).history!.map((run) => run.session?.where)
+        expect(await wheres('here/own-1')).toEqual(['unlisted', 'closed', 'closed'])
+        expect(await wheres('mini/far-1')).toEqual(['there', 'there', 'closed'])
+        // the Mac has no row in the session list (its only session is a background one)
+        const mini = async () => ((await (await get('/api/phone/jobs', drive.cookie)).json()) as PhoneJobsResponse).jobs[1].mac
+        expect((await mini())?.url).toBe('https://mini.tail1.ts.net/')
+        hosts = [{ hostId: 'h-mini', name: 'Mini', phoneUrl: '', rows: [] }]
+        expect(await mini()).toMatchObject({ url: null, why: 'Turn on Phone in Settings on Mini to open its sessions from here.' })
+    })
+
+    test('a job that is not there: deleted is said only of one that was', async () => {
+        const why = async (route: string): Promise<[string, string]> => {
+            const { error, message } = (await (await get(`/api/phone/jobs/${route}`, drive.cookie)).json()) as { error: string; message: string }
+            return [error, message]
+        }
+        expect(await why('here/own-9')).toEqual(['unknown_job', 'This job was deleted on the Mac.'])
+        expect(await why('mini/far-9')).toEqual(['unknown_job', 'This job is no longer in Mini\'s list.'])
+        macs = []
+        expect(await why('mini/far-1')).toEqual(['unknown_mac', 'This Mac no longer lists the Mac this job is on. The job may still run there.'])
+        expect(((await (await post('/api/phone/jobs/mini/far-1/run', { rev: 'x', press: press() }, drive.cookie)).json()) as { error: string }).error).toBe('unknown_mac')
+    })
+
+    test('looking at the jobs makes no session list, and reads the store as often for sixteen jobs as for one', async () => {
+        for (const route of ['', '/here/own-1', '/mini/far-1']) expect((await get(`/api/phone/jobs${route}`, watch.cookie)).status).toBe(200)
+        expect(lists).toBe(0)
+
+        const readsFor = (count: number): { list: number; one: number } => {
+            let reads = 0
+            const made = Array.from({ length: count }, (_, index) => ({ ...own(), id: `api-${index}`, name: `Job ${index}`, createdBy: 'clim' }))
+            const kept: Record<string, unknown> = { [CRONS_KEY]: made, [CRON_RUNS_KEY]: made.map((job) => RUN(`run-${job.id}`, { cronId: job.id })) }
+            const store = new CronStore({
+                get: (key) => {
+                    reads++
+                    return kept[key]
+                }, set: () => undefined
+            })
+            const service = new CronService({ store, loops: () => ({ projects: [], sessions: [] }), apiOn: () => ++reads > 0 } as unknown as CronServiceDeps)
+            expect(service.views().map((job) => job.lastRun?.id)).toEqual(made.map((job) => `run-${job.id}`))
+            const list = reads
+            reads = 0
+            expect(service.withRuns('api-0')).toMatchObject({ cron: { id: 'api-0', lastRun: { id: 'run-api-0' } }, runs: [{ id: 'run-api-0' }] })
+            expect(service.withRuns('Job 0')).toBeNull()
+            return { list, one: reads - 1 }
+        }
+        // the jobs, their runs, the API's switch
+        expect(readsFor(16)).toEqual({ list: 3, one: 3 })
+        expect(readsFor(1)).toEqual({ list: 3, one: 3 })
+    })
+
     test('a Mac that does not answer: the copy, why, and nothing asked of it', async () => {
         let asked = 0
         const detail = jobs.detail
@@ -151,7 +223,7 @@ test.describe('T1040 phone server: Autocron', () => {
         macs = [mac({ reachable: false, asOf: Date.now() })]
         const off = (await (await get('/api/phone/jobs/mini/far-1', drive.cookie)).json()) as PhoneJobDetail
         expect(off.copyOnly).toContain('Can\'t reach Mini · as of ')
-        expect(off.job.mac).toMatchObject({ reachable: false, url: null, readOnly: off.copyOnly })
+        expect(off.job.mac).toMatchObject({ reachable: false, readOnly: off.copyOnly })
         expect([off.prompt, off.history, off.job.lastRun?.at, asked]).toEqual(['a cut prompt', null, 2_000, 0])
         macs = [mac()]
         jobs.detail = async () => ({ ok: false, message: 'Mini did not answer.' })
@@ -170,7 +242,7 @@ test.describe('T1040 phone server: Autocron', () => {
         expect((await post(route, { rev: 'rev-1', press: press() })).status).toBe(401)
         expect((await post(route, { rev: 'rev-1', press: press() }, drive.cookie, 'https://evil.example')).status).toBe(403)
         for (const body of [{}, { rev: 'rev-1' }, { press: press() }, { rev: 3, press: press() }, { rev: 'rev-1', press: 'short' }, 'not json']) expect(await said(await post(route, body, drive.cookie)), JSON.stringify(body)).toEqual([400, 'bad_request'])
-        for (const gone of ['here/nope', 'nobody/far-1', 'here/%E0%A4', `here/${encodeURIComponent('Morning SECRET-name')}`]) expect(await said(await post(`/api/phone/jobs/${gone}/run`, { rev: 'rev-1', press: press() }, drive.cookie)), gone).toEqual([404, 'unknown_job'])
+        for (const gone of ['here/nope', 'nobody/far-1', 'here/%E0%A4', `here/${encodeURIComponent('Morning SECRET-name')}`]) expect(await said(await post(`/api/phone/jobs/${gone}/run`, { rev: 'rev-1', press: press() }, drive.cookie)), gone).toEqual([404, gone.startsWith('nobody') ? 'unknown_mac' : 'unknown_job'])
         expect((await get(route, drive.cookie)).status).toBe(404)
         expect((await post('/api/phone/jobs/here/own-1/delete', { rev: 'rev-1', press: press() }, drive.cookie)).status).toBe(404)
         expect(acted).toEqual([])

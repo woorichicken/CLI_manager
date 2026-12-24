@@ -54,8 +54,8 @@ export interface Pair {
     daemonPid: number
 }
 
-/** `seeds`: more of each Mac's config.json, and of the MacBook's settings and environment. */
-export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown>; macSettings?: Record<string, unknown>; macEnv?: Record<string, string> } = {}): Promise<void> {
+/** `seeds`: more of each Mac's config.json, of the MacBook's settings, and of each one's environment. */
+export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown>; macSettings?: Record<string, unknown>; miniEnv?: Record<string, string>; macEnv?: Record<string, string> } = {}): Promise<void> {
     const apps: LaunchResult[] = []
     const temps: string[] = []
     let daemonPid = 0
@@ -70,7 +70,7 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
         const ticks = { CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500', CLIMANAGER_TEST_NOTICE_TICK_MS: '400' }
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('mini'), name: 'Mini work', sessions: [] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { ...ticks, HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_MAC_NAME: 'Mini' },
+            env: { ...ticks, ...seeds.miniEnv, HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_MAC_NAME: 'Mini' },
             config: { sessionsFromOtherMacs: { enabled: true }, ...seeds.mini },
             ...(miniAppRoot ? { appRoot: miniAppRoot } : {})
         })

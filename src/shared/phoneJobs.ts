@@ -4,17 +4,15 @@ import type { PhoneOwnerMac } from './phoneInbox'
 export interface PhoneJobMac extends PhoneOwnerMac {
     /** Why its jobs can only be looked at from here; null when they can be changed. */
     readOnly: string | null
-    /** What a tap on one of its sessions says when `url` is null. */
-    urlNote: string
 }
 
 /**
  * The session a run started. `here`: in this Mac's list, so it opens on this page · `there`: on the job's own Mac ·
- * `closed`: ended, or not in the list any more.
+ * `unlisted`: open on this Mac, whose sidebar leaves it out (Show Worktrees or Show Playground off) · `closed`: ended.
  */
 export interface PhoneJobRunSession {
     id: string
-    where: 'here' | 'there' | 'closed'
+    where: 'here' | 'there' | 'unlisted' | 'closed'
 }
 
 export interface PhoneJobRun {

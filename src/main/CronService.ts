@@ -365,8 +365,8 @@ export class CronService {
     }
 
     /** A job made over the Control API, while the API is off. */
-    private waitsForApi(job: CronJob): boolean {
-        return job.createdBy !== CRON_MADE_IN_WINDOW && !this.deps.apiOn()
+    private waitsForApi(job: CronJob, apiOn = this.deps.apiOn): boolean {
+        return job.createdBy !== CRON_MADE_IN_WINDOW && !apiOn()
     }
 
     private async run(job: CronJob, at: { plannedAt: number; trigger: CronRun['trigger']; missedCount: number }): Promise<CronRun> {
@@ -611,9 +611,9 @@ export class CronService {
     // Reading and editing — the window and the Control API share these
     // ------------------------------------------------------------------
 
-    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id)): CronView {
+    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id), apiOn = this.deps.apiOn): CronView {
         const parsed = parseCron(job.schedule)
-        const apiOff = this.waitsForApi(job)
+        const apiOff = this.waitsForApi(job, apiOn)
         let problem: string | undefined
         if (!parsed.ok) problem = parsed.message
         else if (!job.enabled && job.stoppedReason) problem = job.stoppedReason
@@ -632,9 +632,11 @@ export class CronService {
         }
     }
 
-    /** Every job, the runs read once: each read of the store reads all of config.json. */
+    /** Every job, the runs and the API's switch read once: each read of the store reads all of config.json. */
     views(runs = this.deps.store.runs()): CronView[] {
-        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null))
+        let on: boolean | undefined
+        const apiOn = (): boolean => (on ??= this.deps.apiOn())
+        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null, apiOn))
     }
 
     state(): CronState {
@@ -665,6 +667,14 @@ export class CronService {
     get(ref: string): CronView | undefined {
         const job = this.deps.store.get(ref)
         return job ? this.view(job) : undefined
+    }
+
+    /** A job by its id only, with its runs, from one read of each. */
+    withRuns(id: string): { cron: CronView; runs: CronRun[] } | null {
+        const job = this.deps.store.list().find((entry) => entry.id === id)
+        if (!job) return null
+        const runs = this.deps.store.runs(id)
+        return { cron: this.view(job, runs[0] ?? null), runs }
     }
 
     runs(ref: string): CronRun[] | undefined {

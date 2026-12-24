@@ -24,6 +24,7 @@ import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSe
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { cronRev, SharedWorkRows } from './sharedWorkRows'
+import { HostSessionKeeper } from './HostSessionKeeper'
 import { maskSecretLines } from './maskSecrets'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
@@ -1622,6 +1623,25 @@ const sharedCrons = new SharedCrons({
     read: (macId, path) => ownerCalls.read(macId, path),
     nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac',
     show: (macId, sessionId) => showOwnerSession(macId, sessionId)
+})
+const hostSessionKeeper = new HostSessionKeeper({
+    hostOf: (sessionId) => {
+        const session = sessionById(sessionId)
+        const target = session?.remote?.hostOwned ? session.remote.host : null
+        if (!target) return null
+        const macId = hostCatalog.reached().find((id) => hostCatalog.hostsOf(id).some((host) => host.target === target)) ?? null
+        return { macId, name: (macId && hostCatalog.nameOf(macId)) || remoteHostLabel(target), hidden: session?.hostHidden === true }
+    },
+    read: (macId, path) => ownerCalls.read(macId, path),
+    ask: (macId, request) => ownerCalls.ask(macId, request),
+    kept: (sessionId) => {
+        const target = sessionById(sessionId)?.remote?.host
+        if (target) void controlApiService.refreshHostMetadata(target)
+    },
+    notKept: (sessionId, why) => {
+        console.warn(`[phone] a background session on another Mac may still be closed there (${sessionId.slice(0, 8)}): ${why}`)
+        terminalEventLog.record(sessionId, 'phone-input', 'its Mac was not told to keep this session open')
+    }
 })
 noticeShare = new NoticeShare({
     store: notices,
@@ -6518,7 +6538,10 @@ app.whenReady().then(async () => {
                 return { status: 'answered' }
             }
         },
-        revealSession: (id) => void controlApiService.revealSession(id),
+        personWrites: (id) => {
+            controlApiService.revealSession(id)
+            void hostSessionKeeper.written(id)
+        },
         inbox: {
             rows: () => everyInbox(),
             markRead: (id) => markInboxRead(id),
@@ -6530,8 +6553,8 @@ app.whenReady().then(async () => {
             others: () => ({ macs: hostCatalog.otherMacs(), items: hostCatalog.items('cron').filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) }),
             detail: async (macId, jobId) => {
                 if (macId !== null) return sharedCrons.detail(macId, jobId)
-                const cron = cronService.get(jobId)
-                return cron ? { ok: true, value: { cron, runs: cronService.runs(jobId) ?? [], rev: cronRev(cron) } } : { ok: false, message: 'That job is gone.' }
+                const own = cronService.withRuns(jobId)
+                return own ? { ok: true, value: { ...own, rev: cronRev(own.cron) } } : { ok: false, message: 'That job is gone.' }
             },
             act: async (macId, jobId, action, rev) => {
                 if (macId !== null) return sharedCrons.act(macId, jobId, action, rev)

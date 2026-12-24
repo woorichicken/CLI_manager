@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft, ExternalLink, Pause, Play } from 'lucide-react'
 import { PHONE_API } from '../../../shared/phone'
-import type { PhoneJob, PhoneJobAction, PhoneJobActed, PhoneJobActRequest, PhoneJobDetail, PhoneJobRun } from '../../../shared/phoneJobs'
+import { PHONE_JOBS_HERE, type PhoneJob, type PhoneJobAction, type PhoneJobActed, type PhoneJobActRequest, type PhoneJobDetail, type PhoneJobRun } from '../../../shared/phoneJobs'
 import { describeSchedule } from '../../../shared/cron'
 import { getJson, PhoneApiError, postJson } from './api'
 import { fallbackTargetUrl, probeMacImage } from './macFallback'
@@ -10,11 +10,20 @@ import { usePolled } from './usePolled'
 
 const POLL_MS = 4_000
 const FOLLOW_POLL_MS = 1_500
+/** Each read of another Mac's job is two ssh connections to it. */
+const FAR_POLL_MS = 30_000
+const FAR_FOLLOW_POLL_MS = 3_000
 /** An agent can take a minute to come up. */
 const FOLLOW_MAX_MS = 180_000
 const CONFIRM_MS = 4_000
 const ACT_TIMEOUT_MS = 45_000
 const RUNS_SHOWN = 5
+
+/** `far`: a job of another Mac that answers; while one does not, a read costs nothing there. */
+function pollEvery(far: boolean, following: boolean): number {
+    if (far) return following ? FAR_FOLLOW_POLL_MS : FAR_POLL_MS
+    return following ? FOLLOW_POLL_MS : POLL_MS
+}
 
 interface Notice {
     tone: 'plain' | 'warn' | 'error'
@@ -27,12 +36,13 @@ function RunRow({ run, job, onOpenSession }: { run: PhoneJobRun; job: PhoneJob; 
     const [said, setSaid] = useState<string | null>(null)
     const [asking, setAsking] = useState(false)
     const { session } = run
+    const opens = session?.where === 'here' || session?.where === 'there'
     const open = async (): Promise<void> => {
         if (!session) return
         if (session.where === 'here') return onOpenSession(session.id)
         const mac = job.mac
         if (!mac) return
-        if (!mac.url) return setSaid(mac.urlNote)
+        if (!mac.url) return setSaid(mac.why ?? `This session runs on ${mac.name}. Open it there.`)
         setAsking(true)
         const answers = await probeMacImage(mac.url)
         setAsking(false)
@@ -46,8 +56,8 @@ function RunRow({ run, job, onOpenSession }: { run: PhoneJobRun; job: PhoneJob; 
                     <strong data-status={run.status}>{runWord(run)}</strong> {whenWords(run.at)}
                     {TRIGGER_WORDS[run.trigger] && ` · ${TRIGGER_WORDS[run.trigger]}`}
                 </span>
-                {session?.where === 'closed' && <span className="phone-job-run-closed" data-testid="phone-job-run-closed">Closed</span>}
-                {session && session.where !== 'closed' && (
+                {session && !opens && <span className="phone-job-run-closed" data-testid="phone-job-run-closed">{session.where === 'closed' ? 'Closed' : 'Not in the list'}</span>}
+                {session && opens && (
                     <button type="button" className="phone-job-run-open" data-testid="phone-job-run-open" disabled={asking} onClick={() => void open()}>
                         {session.where === 'there' && <ExternalLink size={13} aria-hidden="true" />}
                         {asking ? 'Opening…' : 'Open session'}
@@ -82,13 +92,16 @@ export function PhoneJobDetailView({ jobKey, listed, canAct, onBack, onChanged, 
 }) {
     const address = `${PHONE_API.jobs}/${jobKey}`
     const [follow, setFollow] = useState<{ before: ReadonlySet<string>; since: number } | null>(null)
-    const { value: detail, failed, reload } = usePolled(useCallback((signal: AbortSignal) => getJson<PhoneJobDetail>(address, { signal }), [address]), follow ? FOLLOW_POLL_MS : POLL_MS)
+    const [away, setAway] = useState(listed?.mac?.reachable === false)
+    const { value: detail, failed, reload } = usePolled(useCallback((signal: AbortSignal) => getJson<PhoneJobDetail>(address, { signal }), [address]), pollEvery(!jobKey.startsWith(`${PHONE_JOBS_HERE}/`) && !away, follow !== null))
     const [busy, setBusy] = useState<PhoneJobAction | null>(null)
     const pressed = useRef(false)
     const [confirming, setConfirming] = useState(false)
     const [notice, setNotice] = useState<Notice | null>(null)
     const [allRuns, setAllRuns] = useState(false)
     const job = detail?.job ?? listed
+    const reachable = job?.mac?.reachable
+    useEffect(() => setAway(reachable === false), [reachable])
     const gone = failed instanceof PhoneApiError && failed.status === 404
     const history = detail?.history ?? null
     const readOnly = detail?.copyOnly ?? job?.mac?.readOnly ?? null
@@ -150,7 +163,7 @@ export function PhoneJobDetailView({ jobKey, listed, canAct, onBack, onChanged, 
                 <span className="phone-dock-order phone-job-mac">{job?.mac?.name ?? ''}</span>
             </header>
             {failed !== null && !gone && <div className="phone-offline" role="status">{detail ? 'Reconnecting to the Mac…' : 'Could not read the job. Trying again…'}</div>}
-            {gone && <p className="phone-board-note" data-testid="phone-job-gone">This job is gone. It was deleted on the Mac.</p>}
+            {gone && <p className="phone-board-note" data-testid="phone-job-gone">{failed.message}</p>}
             {!gone && !job && failed === null && <p className="phone-board-note">Reading…</p>}
             {!gone && job && (
                 <div className="phone-dock-list phone-job-body">

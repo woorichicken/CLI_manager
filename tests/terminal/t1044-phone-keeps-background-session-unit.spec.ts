@@ -3,6 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import WebSocket from 'ws'
+import { HostSessionKeeper, type HostOfSession } from '../../src/main/HostSessionKeeper'
+import type { OwnerCallResult, OwnerRequest } from '../../src/main/OwnerCalls'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 
@@ -81,5 +83,91 @@ test.describe('T1044 phone: writing into a background session keeps it', () => {
         await expect.poll(() => typed.join('')).toBe('ls\r')
         expect(kept).toEqual(['background'])
         socket.close()
+    })
+})
+
+test.describe('T1044 a background session of another Mac is kept there', () => {
+    let host: HostOfSession | null
+    let calls: string[]
+    let kept: string[]
+    let notKept: string[]
+    let jobs: OwnerCallResult
+    let opened: OwnerCallResult
+    let now: number
+    let keeper: HostSessionKeeper
+    const answer = (body: unknown): OwnerCallResult => ({ ok: true, body })
+    const run = (extra: Record<string, unknown> = {}) => ({ id: 'run-1', cronId: 'job-1', sessionId: 'far', status: 'started', ...extra })
+
+    test.beforeEach(() => {
+        host = { macId: 'mini', name: 'Mini', hidden: true }
+        calls = []
+        kept = []
+        notKept = []
+        now = 1_000
+        jobs = answer({ crons: [{ id: 'job-1', mode: 'new' }, { id: 'job-bot', mode: 'bot' }], runs: [run({ id: 'other', sessionId: 'else' }), run()] })
+        opened = answer({ sessionId: 'far' })
+        keeper = new HostSessionKeeper({
+            hostOf: () => host,
+            read: async (mac, route) => {
+                calls.push(`GET ${mac} ${route}`)
+                return jobs
+            },
+            ask: async (mac, request: OwnerRequest) => {
+                calls.push(`${request.method} ${mac} ${request.path} ${JSON.stringify(request.body)}`)
+                return opened
+            },
+            kept: (id) => kept.push(id),
+            notKept: (_id, why) => notKept.push(why)
+        }, () => now)
+    })
+
+    test('its run is opened there once, however often it is written into', async () => {
+        await Promise.all([keeper.written('far'), keeper.written('far'), keeper.written('far')])
+        now += 3_600_000
+        await keeper.written('far')
+        expect(calls).toEqual(['GET mini /v1/crons', 'POST mini /v1/crons/job-1/open {"runId":"run-1"}'])
+        expect([kept, notKept]).toEqual([['far'], []])
+    })
+
+    test('a session of this Mac asks nobody, and one that is no background run is left alone and asked about rarely', async () => {
+        host = null
+        await keeper.written('here')
+        expect(calls).toEqual([])
+        host = { macId: 'mini', name: 'Mini', hidden: false }
+        for (const runs of [[], [run({ closedAt: 5 })], [run({ cronId: 'job-bot' })]]) {
+            jobs = answer({ crons: [{ id: 'job-1', mode: 'new' }, { id: 'job-bot', mode: 'bot' }], runs })
+            now += 120_000
+            calls.length = 0
+            await keeper.written('far')
+            await keeper.written('far')
+            expect(calls).toEqual(['GET mini /v1/crons'])
+        }
+        expect([kept, notKept]).toEqual([[], []])
+        // written into before its run was recorded there: found a minute later
+        jobs = answer({ crons: [{ id: 'job-1', mode: 'new' }], runs: [run()] })
+        now += 60_000
+        await keeper.written('far')
+        expect(kept).toEqual(['far'])
+    })
+
+    test('a Mac that is older, away or silent is said so, and asked again with the next words', async () => {
+        const refused = (message: string): OwnerCallResult => ({ ok: false, why: 'unreachable', message })
+        jobs = refused('Mini can\'t be reached.')
+        await keeper.written('far')
+        jobs = answer('not jobs')
+        await keeper.written('far')
+        jobs = answer({ crons: [], runs: [] })
+        await keeper.written('far')
+        host = { macId: null, name: 'Mini', hidden: true }
+        await keeper.written('far')
+        host = { macId: 'mini', name: 'Mini', hidden: true }
+        jobs = answer({ crons: [{ id: 'job-1', mode: 'new' }], runs: [run()] })
+        opened = refused('Mini runs an older CLI Manager.')
+        await keeper.written('far')
+        expect(notKept).toEqual(['Mini can\'t be reached.', 'Mini answered something that is not its jobs.', 'Mini lists no run for it.', 'Mini has not answered yet.', 'Mini runs an older CLI Manager.'])
+        expect(kept).toEqual([])
+        opened = answer({ sessionId: 'far' })
+        await keeper.written('far')
+        expect(kept).toEqual(['far'])
     })
 })

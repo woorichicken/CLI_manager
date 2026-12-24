@@ -33,8 +33,8 @@ import type { BotPictureBytes } from '../botProfile'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
-import { phoneInbox, sentAnswers, type PhoneBell } from './phoneInboxRows'
-import type { PhoneJobsDeps } from './phoneJobs'
+import { phoneOwnerMac, phoneInbox, sentAnswers, type PhoneBell } from './phoneInboxRows'
+import type { PhoneJobsDeps, PhoneJobsSource } from './phoneJobs'
 import { PhonePush } from './PhonePush'
 import { PhoneServer } from './PhoneServer'
 import { phoneTemplateLogo } from './templateLogos'
@@ -111,11 +111,11 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
-    /** Shows a background session in the lists, as opening it on the Mac does (ControlApiService.revealSession). */
-    revealSession?(sessionId: string): void
+    /** see PhoneApiDeps.personWrites */
+    personWrites?(sessionId: string): void
     /** the Mac's bell. Absent: no inbox on the phone */
     inbox?: PhoneBell
-    jobs?: PhoneJobsDeps
+    jobs?: PhoneJobsSource
     /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
     otherMacs?(): HostReachView[]
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
@@ -345,6 +345,20 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         botNames: shownBotNames,
         answer: answerBotItem
     })
+    const jobs: PhoneJobsDeps | undefined = deps.jobs && {
+        ...deps.jobs,
+        around: () => {
+            const settings = deps.store.get('settings') as UserSettings | undefined
+            const all = workspaces()
+            const drawn = drawnSessions(all, settings, (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? [])
+            let hosts: HostReachView[] | undefined
+            return {
+                listed: new Set(drawn.map((entry) => entry.session.id)),
+                stored: new Set(all.flatMap((workspace) => (workspace.sessions ?? []).map((session) => session.id))),
+                macOf: (owner) => phoneOwnerMac(owner, (hosts ??= deps.otherMacs?.() ?? []), phoneMacs(settings))
+            }
+        }
+    }
     const botSentAnswers = (name: string) => sentAnswers(deps.bots?.checklists() ?? [], shownBotNames).filter((row) => row.bot === name)
     const botPicture = (name: string): BotPictureBytes | null => (shownBotNames().includes(name) ? deps.bots?.picture?.(name) ?? null : null)
 
@@ -461,9 +475,9 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         ...(deps.bots ? { botQuestions, botUpNext, botSentAnswers, openBot, answerBotItem, botPicture } : {}),
-        ...(deps.revealSession ? { personWrites: deps.revealSession } : {}),
+        ...(deps.personWrites ? { personWrites: deps.personWrites } : {}),
         ...(inbox ? { inbox } : {}),
-        ...(deps.jobs ? { jobs: deps.jobs } : {}),
+        ...(jobs ? { jobs } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

@@ -100,7 +100,7 @@ test('T1042 the phone looks at Autocron jobs, runs one once, pauses and resumes 
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, HostName: 'june', DNSName: 'june.tail1234.ts.net.', OS: 'macOS' }, User: { '42': { LoginName: OWNER } } }))
     ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T1042WS', path: folder, sessions: [{ id: 'plain', name: '평범한 세션' }] }], {
         settings: { controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
-        env: { HOME: home, CLIMANAGER_HOME: apiHome, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile },
+        env: { HOME: home, CLIMANAGER_HOME: apiHome, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, ARTIFACT_DOCK_SOCKET: path.join(apiHome, 'no-dock.sock') },
         config: { autocrons: crons, autocronRuns: runs, autocronCheckedAt: Object.fromEntries(crons.map((job) => [job.id, now])) }
     })
     const { app, page } = ctx
@@ -108,6 +108,33 @@ test('T1042 the phone looks at Autocron jobs, runs one once, pauses and resumes 
     const api = await controlApi(apiHome)
     await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then((s) => s.running)), { timeout: 15_000 }).toBe(true)
     const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`
+    // what one look costs the Mac: each store read is a whole config.json. The least of a few, since other work reads it too
+    const readsOf = async (route: string): Promise<number> => {
+        const counts: number[] = []
+        for (let look = 0; look < 6; look++) {
+            await app.evaluate(() => {
+                const fs = process.getBuiltinModule('fs')
+                const kept = globalThis as unknown as { __configReads?: number }
+                if (kept.__configReads === undefined) {
+                    const read = fs.readFileSync
+                    fs.readFileSync = ((file: string, ...rest: []) => {
+                        if (String(file).endsWith('config.json')) kept.__configReads!++
+                        return read(file, ...rest)
+                    }) as typeof fs.readFileSync
+                }
+                kept.__configReads = 0
+            })
+            expect((await fetch(`${base}api/phone/${route}`, { headers: { 'Tailscale-User-Login': OWNER, 'X-Forwarded-For': '100.101.102.103' } })).status).toBe(200)
+            counts.push(await app.evaluate(() => (globalThis as unknown as { __configReads: number }).__configReads))
+        }
+        return Math.min(...counts)
+    }
+    const [forList, forOne, forSessions] = [await readsOf('jobs'), await readsOf('jobs/here/quick'), await readsOf('sessions')]
+    console.log(`[T1042] config.json reads: jobs ${forList}, one job ${forOne}, sessions ${forSessions}`)
+    expect(forSessions, 'the counter sees the store').toBeGreaterThan(5)
+    // 29 and 30 when each look made the session list again
+    expect.soft(forList).toBeLessThanOrEqual(9)
+    expect.soft(forOne).toBeLessThanOrEqual(6)
     const { phone, cdp } = await openPhone(app, base, 't1042-owner', true)
     const at = (id: string) => phone.getByTestId(id)
     const tap = async (target: ReturnType<Page['locator']>): Promise<void> => {
@@ -271,6 +298,72 @@ test('T1042 the phone looks at Autocron jobs, runs one once, pauses and resumes 
     await expect(at('phone-jobs-panel')).toHaveCount(0)
     await phone.waitForTimeout(500)
     await expect(at('phone-jobs-panel')).toHaveCount(0)
+
+    // Board, Map, Usage or the Dock opened over a job: ✕ and the List tab go where the panel was opened from, not to Autocron
+    const tabs = phone.locator('.phone-tabbar button')
+    const openJob = async (): Promise<void> => {
+        await at('phone-list-more').click()
+        await at('phone-jobs-entry').click()
+        await row('failing').click()
+        await expect(detail).toBeVisible()
+    }
+    const noAutocron = async (why: string): Promise<void> => {
+        await phone.waitForTimeout(400)
+        await expect(at('phone-jobs-panel'), why).toHaveCount(0)
+    }
+    await openJob()
+    await tabs.nth(2).click()
+    await expect(at('phone-board-panel')).toBeVisible()
+    await at('phone-board-close').click()
+    await noAutocron('Board ✕, from the list')
+    await expect(at('phone-board-panel')).toHaveCount(0)
+    await expect(at('phone-session-list')).toBeVisible()
+    await openJob()
+    await tabs.nth(3).click()
+    await expect(at('phone-map-panel')).toBeVisible()
+    await tabs.nth(0).click()
+    await noAutocron('Map, then List, from the list')
+    await expect(at('phone-map-panel')).toHaveCount(0)
+    // from a session's drawer
+    await phone.goto(`${base}?session=plain&view=terminal`)
+    const onSession = (): string | null => new URL(phone.url()).searchParams.get('session')
+    await at('phone-menu-button').click()
+    await openJob()
+    await tabs.nth(2).click()
+    await at('phone-board-close').click()
+    await noAutocron('Board ✕, from a session')
+    expect(onSession()).toBe('plain')
+    await at('phone-menu-button').click()
+    await openJob()
+    await tabs.nth(0).click()
+    await noAutocron('List, from a session')
+    expect(onSession()).toBeNull()
+    await phone.goBack()
+    await noAutocron('Back after List')
+    expect(onSession()).toBe('plain')
+    // wide: the list and its menu stay beside the job, with a session and without
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: true })
+    for (const session of ['plain', null]) {
+        await phone.goto(session ? `${base}?session=${session}&view=terminal` : base)
+        for (const [entry, panel, close] of [['phone-usage-entry', 'phone-usage-panel', 'phone-usage-close'], ['phone-dock-entry', 'phone-dock-panel', 'phone-dock-close']] as const) {
+            await openJob()
+            await at('phone-list-more').click()
+            await at(entry).click()
+            await expect(at(panel)).toBeVisible()
+            await at(close).click()
+            await noAutocron(`${entry} ✕, wide, ${session}`)
+            await expect(at(panel)).toHaveCount(0)
+            expect(onSession()).toBe(session)
+        }
+        await openJob()
+        await tabs.nth(2).click()
+        await expect(at('phone-board-panel')).toBeVisible()
+        await tabs.nth(0).click()
+        await noAutocron(`Board, then List, wide, ${session}`)
+        await expect(at('phone-board-panel')).toHaveCount(0)
+        expect(onSession()).toBe(session)
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...SIZE, deviceScaleFactor: 2, mobile: true })
 
     // a device that can only watch
     const code = (await page.evaluate(() => window.api.startPhonePairing('watch'))) as unknown as { pairing?: { code: string } }

@@ -191,7 +191,9 @@ jobs, pause or resume one, run one now. Making, editing and deleting a job stay 
   ([0034](0034-shared-work-has-one-owner-mac.md)); `GET /api/phone/jobs/<mac|here>/<job>` is one job with its prompt and
   its last 50 runs, read from the Mac that has it. Watch and drive devices read both, only from the phone page itself.
   Names, commands, notes and prompts are masked; a job's folder is not sent. While its Mac does not give the job, the
-  answer is the copy kept here and why (`copyOnly`), and the page offers no action.
+  answer is the copy kept here and why (`copyOnly`), and the page offers no action. Looking makes no session list, and
+  another Mac's job is read again every 30 seconds while nothing goes on (each read is two ssh connections), every 3
+  while a run is followed.
 - **Acting.** `POST /api/phone/jobs/<mac|here>/<job>/<run|pause|resume>` `{ rev, press }`: `drive` only (403
   `view_only`), the Host/Origin checks as every POST, the device asked again after the body (401). A job is found by its
   id, never by a name (404). `rev` is the job as the phone read it: changed since, 409 `changed` and nothing is done.
@@ -204,6 +206,9 @@ jobs, pause or resume one, run one now. Making, editing and deleting a job stay 
   when it still exists.
 - **A run's background session.** Autocron closes one after ten quiet minutes. Words sent into it from the phone, in the Chat or the
   terminal, bring it into the lists as opening it on the Mac does, and it is no longer closed (T1044). Reading it changes nothing.
+  One that runs on another Mac is hidden there, not here: that Mac is asked to open the run (`POST /v1/crons/:id/open`, what
+  opening a run from the Loop tab asks), once a session, not once a key (`HostSessionKeeper`, T1043). The words go in either
+  way; when that Mac is older or does not answer, the log and the session's events say it was not told, and the next message asks again.
 
 ## Amendment 2026-12-24 — the phone reads the inbox and marks it read, and sends an undelivered answer again
 

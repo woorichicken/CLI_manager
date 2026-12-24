@@ -1,7 +1,8 @@
 import type http from 'http'
 import type { CronMode, CronRun, CronRunStatus, CronView } from '../../shared/autocron'
 import { cannotReachWords } from '../../shared/hostCatalog'
-import { PHONE_API, type PhoneSessionsResponse } from '../../shared/phone'
+import { PHONE_API } from '../../shared/phone'
+import type { PhoneOwnerMac } from '../../shared/phoneInbox'
 import {
     PHONE_JOBS_HERE,
     type PhoneJob,
@@ -19,11 +20,24 @@ import { askedByThePage, decodedSegment, refuseRevoked, type PhoneApiDeps } from
 import { readJson, send } from './PhoneServer'
 
 /** Autocron as the Loop tab has it (CronService and SharedCrons). `macId` null: this Mac. */
-export interface PhoneJobsDeps {
+export interface PhoneJobsSource {
     own(): CronView[]
     others(): SharedWorkState<'cron'>
     detail(macId: string | null, jobId: string): Promise<OwnerAnswer<OwnerCronDetail>>
     act(macId: string | null, jobId: string, action: PhoneJobAction, rev: string | null): Promise<OwnerAnswer<null>>
+}
+
+/** What the rows need besides the jobs, read once for one answer. */
+export interface PhoneJobsAround {
+    /** Sessions the phone's list has. */
+    listed: ReadonlySet<string>
+    /** Every session this Mac keeps, drawn or not. */
+    stored: ReadonlySet<string>
+    macOf(owner: OwnerMac): PhoneOwnerMac
+}
+
+export interface PhoneJobsDeps extends PhoneJobsSource {
+    around(): PhoneJobsAround
 }
 
 export const PHONE_JOB_RUNS_MAX = 50
@@ -36,11 +50,8 @@ const DONE_WORDS: Record<PhoneJobAction, string> = { run: 'ran its Autocron job 
 
 type KnownJob = { mac: null; job: CronView } | { mac: OwnerMac; job: SharedCron }
 
-/** What is read once for one answer. */
-interface Reading {
-    deps: PhoneApiDeps
-    list: PhoneSessionsResponse
-    localIds: ReadonlySet<string>
+interface Reading extends PhoneJobsAround {
+    maskLine(text: string): string
 }
 
 const presses = new Map<string, Promise<OwnerAnswer<null>>>()
@@ -55,10 +66,7 @@ function oncePerPress(key: string, act: () => Promise<OwnerAnswer<null>>): Promi
     return answer
 }
 
-function reading(deps: PhoneApiDeps): Reading {
-    const list = deps.listSessions()
-    return { deps, list, localIds: new Set(list.sessions.map((session) => session.id)) }
-}
+const reading = (jobs: PhoneJobsDeps, deps: PhoneApiDeps): Reading => ({ ...jobs.around(), maskLine: deps.maskLine })
 
 function readOnlyWhy(mac: OwnerMac): string | null {
     if (!mac.reachable) return `${cannotReachWords(mac.name, mac.asOf)}. Its jobs can only be looked at until it answers.`
@@ -67,19 +75,13 @@ function readOnlyWhy(mac: OwnerMac): string | null {
     return null
 }
 
-function phoneMac(mac: OwnerMac, { list }: Reading): PhoneJobMac {
-    const listed = list.otherMacs?.find((entry) => mac.hostIds.includes(entry.id))
-    return {
-        id: mac.id, name: mac.name, reachable: mac.reachable, url: mac.reachable ? listed?.url ?? null : null,
-        readOnly: readOnlyWhy(mac), urlNote: listed && listed.url === null ? listed.note : `This session runs on ${mac.name}. Open it there.`
-    }
-}
+const phoneMac = (mac: OwnerMac, { macOf }: Reading): PhoneJobMac => ({ ...macOf(mac), readOnly: readOnlyWhy(mac) })
 
 /** A session another Mac runs in its terminal host is in this Mac's list too, under the same id. */
-function runSession(run: Pick<CronRun, 'sessionId' | 'closedAt'>, mode: string, mac: OwnerMac | null, { localIds }: Reading): PhoneJobRunSession | null {
+function runSession(run: Pick<CronRun, 'sessionId' | 'closedAt'>, mode: string, mac: OwnerMac | null, { listed, stored }: Reading): PhoneJobRunSession | null {
     // a loop's terminal is no session of the list
     if (!run.sessionId || mode === 'attach') return null
-    const where = run.closedAt !== undefined ? 'closed' : localIds.has(run.sessionId) ? 'here' : mac ? 'there' : 'closed'
+    const where = run.closedAt !== undefined ? 'closed' : listed.has(run.sessionId) ? 'here' : mac ? 'there' : stored.has(run.sessionId) ? 'unlisted' : 'closed'
     return { id: run.sessionId, where }
 }
 
@@ -92,7 +94,7 @@ function phoneRun(run: CronRun | SharedCronRun, mode: string, mac: OwnerMac | nu
         at: run.at,
         status,
         trigger: run.trigger === 'manual' || run.trigger === 'caught-up' ? run.trigger : 'scheduled',
-        note: run.note ? read.deps.maskLine(run.note) : null,
+        note: run.note ? read.maskLine(run.note) : null,
         session: runSession({ ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...(ended !== undefined ? { closedAt: ended } : {}) }, mode, mac, read)
     }
 }
@@ -107,7 +109,7 @@ function whatRuns(job: CronView | SharedCron): string {
 }
 
 function phoneJob(job: CronView | SharedCron, mac: OwnerMac | null, read: Reading): PhoneJob {
-    const { maskLine } = read.deps
+    const { maskLine } = read
     const mode = MODES.find((known) => known === job.mode) ?? 'new'
     return {
         id: job.id,
@@ -138,7 +140,7 @@ function findJob(jobs: PhoneJobsDeps, macId: string | null, jobId: string | null
 }
 
 function listJobs(jobs: PhoneJobsDeps, deps: PhoneApiDeps): PhoneJobsResponse {
-    const read = reading(deps)
+    const read = reading(jobs, deps)
     const { macs, items } = jobs.others()
     return {
         jobs: [
@@ -153,18 +155,34 @@ function maskText(text: string, deps: PhoneApiDeps): string {
     return (deps.maskLines ? deps.maskLines(lines) : lines.map(deps.maskLine)).join('\n')
 }
 
+function wholeJob({ cron, runs, rev }: OwnerCronDetail, mac: OwnerMac | null, jobs: PhoneJobsDeps, deps: PhoneApiDeps): PhoneJobDetail {
+    const read = reading(jobs, deps)
+    const history = runs && runs.slice(0, PHONE_JOB_RUNS_MAX).flatMap((run) => phoneRun(run, cron.mode, mac, read) ?? [])
+    return { job: phoneJob(cron, mac, read), prompt: maskText(cron.prompt, deps), history, rev, copyOnly: null }
+}
+
 /** The whole job from the Mac that has it; while that Mac does not give it, the copy kept here and why. Null: gone. */
-async function jobDetail(jobs: PhoneJobsDeps, known: KnownJob, deps: PhoneApiDeps): Promise<PhoneJobDetail | null> {
-    const unreachable = known.mac && !known.mac.reachable ? readOnlyWhy(known.mac) : null
-    const answer: OwnerAnswer<OwnerCronDetail> = unreachable ? { ok: false, message: unreachable } : await jobs.detail(known.mac?.id ?? null, known.job.id)
-    const read = reading(deps)
-    if (answer.ok) {
-        const { cron, runs, rev } = answer.value
-        const history = runs && runs.slice(0, PHONE_JOB_RUNS_MAX).flatMap((run) => phoneRun(run, cron.mode, known.mac, read) ?? [])
-        return { job: phoneJob(cron, known.mac, read), prompt: maskText(cron.prompt, deps), history, rev, copyOnly: null }
+async function jobDetail(jobs: PhoneJobsDeps, macId: string | null, jobId: string | null, deps: PhoneApiDeps): Promise<PhoneJobDetail | null> {
+    if (macId === PHONE_JOBS_HERE) {
+        const own = jobId === null ? null : await jobs.detail(null, jobId)
+        return own?.ok && own.value.cron.id === jobId ? wholeJob(own.value, null, jobs, deps) : null
     }
-    if (!known.mac) return null
+    const known = findJob(jobs, macId, jobId)
+    if (!known?.mac) return null
+    const unreachable = known.mac.reachable ? null : readOnlyWhy(known.mac)
+    const answer: OwnerAnswer<OwnerCronDetail> = unreachable ? { ok: false, message: unreachable } : await jobs.detail(known.mac.id, known.job.id)
+    if (answer.ok) return wholeJob(answer.value, known.mac, jobs, deps)
+    const read = reading(jobs, deps)
     return { job: phoneJob(known.job, known.mac, read), prompt: maskText(known.job.prompt, deps), history: null, rev: known.job.rev, copyOnly: deps.maskLine(answer.message) }
+}
+
+function sendGone(res: http.ServerResponse, jobs: PhoneJobsDeps, macId: string | null): void {
+    if (macId === PHONE_JOBS_HERE) return send(res, 404, { error: 'unknown_job', message: 'This job was deleted on the Mac.' })
+    const mac = jobs.others().macs.find((entry) => entry.id === macId)
+    send(res, 404, {
+        error: mac ? 'unknown_job' : 'unknown_mac',
+        message: mac ? `This job is no longer in ${mac.name}'s list.` : 'This Mac no longer lists the Mac this job is on. The job may still run there.'
+    })
 }
 
 async function actOnJob(req: http.IncomingMessage, res: http.ServerResponse, jobs: PhoneJobsDeps, ids: { mac: string | null; job: string | null }, action: PhoneJobAction, deps: PhoneApiDeps): Promise<void> {
@@ -180,10 +198,7 @@ async function actOnJob(req: http.IncomingMessage, res: http.ServerResponse, job
         return
     }
     const known = findJob(jobs, ids.mac, ids.job)
-    if (!known) {
-        send(res, 404, { error: 'unknown_job', message: 'That job is gone.' })
-        return
-    }
+    if (!known) return sendGone(res, jobs, ids.mac)
     const macId = known.mac?.id ?? null
     const answer = await oncePerPress([deps.owner, press, macId ?? PHONE_JOBS_HERE, known.job.id, action].join('\n'), async () => {
         const done = await jobs.act(macId, known.job.id, action, rev)
@@ -227,13 +242,13 @@ export async function handlePhoneJobs(req: http.IncomingMessage, res: http.Serve
         send(res, 200, listJobs(jobs, deps))
         return true
     }
-    const known = findJob(jobs, decodedSegment(route[1]), decodedSegment(route[2]))
-    const detail = known && (await jobDetail(jobs, known, deps))
+    const macId = decodedSegment(route[1])
+    const detail = await jobDetail(jobs, macId, decodedSegment(route[2]), deps)
     if (!deps.stillAllowed()) {
         refuseRevoked(res)
         return true
     }
     if (detail) send(res, 200, detail)
-    else send(res, 404, { error: 'unknown_job', message: 'That job is gone.' })
+    else sendGone(res, jobs, macId)
     return true
 }

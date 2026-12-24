@@ -6,7 +6,7 @@ import type { PhoneJob, PhoneJobMac, PhoneJobRun } from '../../src/shared/phoneJ
 
 const run = (extra: Partial<PhoneJobRun> = {}): PhoneJobRun => ({ id: 'r', at: 1, status: 'started', trigger: 'scheduled', note: null, session: null, ...extra })
 const job = (id: string, extra: Partial<PhoneJob> = {}): PhoneJob => ({ id, mac: null, name: id, enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude', tidy: false, nextRunAt: 100, lastRun: run(), problem: null, ...extra })
-const mini: PhoneJobMac = { id: 'mini', name: 'Mini', reachable: true, url: null, readOnly: null, urlNote: '' }
+const mini: PhoneJobMac = { id: 'mini', name: 'Mini', reachable: true, url: null, readOnly: null }
 
 test('T1041 trouble first, then the next to run, the paused ones last; one group per Mac', () => {
     const jobs = [

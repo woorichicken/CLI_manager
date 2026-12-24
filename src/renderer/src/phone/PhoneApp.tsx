@@ -401,7 +401,14 @@ export function PhoneApp() {
         setRelatedOpen(false)
     }, [])
 
-    const openDockPanel = useCallback(() => {
+    /** A view opened over one Autocron job takes the place of the panel, which is two entries deep there: the job's comes off first. */
+    const overJob = useCallback((show: () => void) => {
+        if (jobOfEntry(window.history.state) === null) return show()
+        afterHistoryBack(show)
+        window.history.back()
+    }, [])
+
+    const openDockPanel = useCallback(() => overJob(() => {
         setDrawer(false)
         // on a wide screen the list stays tappable under an open panel: a second entry would make ✕ take two presses
         if (readRoute().dockPanel) return
@@ -414,7 +421,7 @@ export function PhoneApp() {
         if (isViewEntry(window.history.state)) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         else window.history.pushState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         setRoute(readRoute())
-    }, [])
+    }), [overJob])
 
     const closeDockPanel = useCallback(() => {
         if (window.history.state === DOCK_PANEL_ENTRY) {
@@ -476,7 +483,7 @@ export function PhoneApp() {
         }
     }, [])
 
-    const openUsage = useCallback(() => {
+    const openUsage = useCallback(() => overJob(() => {
         setDrawer(false)
         // on a wide screen the list stays tappable under the view: a second entry would make ✕ take two presses
         if (window.history.state === USAGE_ENTRY) return
@@ -490,7 +497,7 @@ export function PhoneApp() {
         setWorkPanel(null)
         setRelatedOpen(false)
         setUsageOpen(true)
-    }, [])
+    }), [overJob])
     const closeUsage = useCallback(() => {
         setUsageOpen(false)
         // ✕ takes back the entry opening it pushed, so the next Back leaves the page where it was
@@ -506,7 +513,7 @@ export function PhoneApp() {
         return () => window.removeEventListener('popstate', pop)
     }, [usageOpen])
 
-    const openBoard = useCallback(() => {
+    const openBoard = useCallback(() => overJob(() => {
         setDrawer(false)
         // on a wide screen the list stays tappable under the Board: a second entry would make ✕ take two presses
         if (window.history.state === BOARD_ENTRY) {
@@ -523,7 +530,7 @@ export function PhoneApp() {
         else window.history.pushState(BOARD_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setBoardOpen(true)
-    }, [])
+    }), [overJob])
     const closeBoard = useCallback(() => {
         setBoardOpen(false)
         setMapOpen(false)
@@ -532,7 +539,7 @@ export function PhoneApp() {
         if (window.history.state === BOARD_ENTRY) window.history.back()
     }, [])
 
-    const openMap = useCallback(() => {
+    const openMap = useCallback(() => overJob(() => {
         setDrawer(false)
         if (window.history.state === MAP_ENTRY) {
             setMapOpen(true)
@@ -546,14 +553,14 @@ export function PhoneApp() {
         else window.history.pushState(MAP_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setMapOpen(true)
-    }, [])
+    }), [overJob])
     const closeMap = useCallback(() => {
         setMapOpen(false)
         setWorkPanel(null)
         if (window.history.state === MAP_ENTRY) window.history.back()
     }, [])
 
-    const openWorkPanel = useCallback((panel: WorkPanel) => {
+    const openWorkPanel = useCallback((panel: WorkPanel) => overJob(() => {
         setDrawer(false)
         setUsageOpen(false)
         setRelatedOpen(false)
@@ -565,7 +572,7 @@ export function PhoneApp() {
         }
         setRoute(readRoute())
         setWorkPanel(panel)
-    }, [])
+    }), [overJob])
     const closeWorkPanel = useCallback(() => {
         setWorkPanel(null)
         // a job's own entry lies on the list's
@@ -817,7 +824,7 @@ export function PhoneApp() {
                         if (tab === 'map') return openMap()
                         setLayout(tab)
                         if (!wide && session && !drawer) {
-                            navigate(null, null, isViewEntry(window.history.state))
+                            overJob(() => navigate(null, null, isViewEntry(window.history.state)))
                             return
                         }
                         if (boardOpen) closeBoard()
