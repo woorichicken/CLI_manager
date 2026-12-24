@@ -3,6 +3,7 @@ import type { PhoneSession, PhoneSessionsResponse } from '../../src/shared/phone
 import { FOREST_ROW_STEP, forestLayout } from '../../src/renderer/src/phone/phoneMap'
 import { leadAt, leadGroups, viewLine } from '../../src/renderer/src/phone/mapLeads'
 import { searchMapSessions } from '../../src/renderer/src/phone/mapSearch'
+import { ComponentRunner, loadComponent } from './fixtures/component-runner'
 
 /**
  * T1051 — no Electron. 6af83667: which sessions the phone map's floating outline lists (the lead role, or the top of a
@@ -96,4 +97,82 @@ test('T1051 search: every word in any order and case, NFD names, ids; not a thre
     expect(ids('a1b2c3')).toEqual(['a1b2c3d4-0000-4000-8000-000000000000'])
     expect(ids('메일 결제')).toEqual([])
     expect(ids('  ')).toBeNull()
+})
+
+test.describe('T1051 the lead picked by name stays marked until the person moves the map', () => {
+    const LEADS = Array.from({ length: 5 }, (_, i) => `lead-${i}`)
+    const rows = LEADS.flatMap((lead) => [{ id: lead, depth: 0 }, ...Array.from({ length: 12 }, (_, i) => ({ id: `${lead}-${i}`, depth: 1 }))])
+    const sessions = rows.map(({ id }) => ({ id, name: id, state: 'idle', icon: {} }))
+    const data = { sessions, sessionFolders: [], tree: { rows, unlinked: [] } } as unknown as PhoneSessionsResponse
+
+    test.afterEach(() => {
+        for (const name of ['window', 'ResizeObserver']) delete (globalThis as Record<string, unknown>)[name]
+    })
+
+    async function openAll() {
+        let map: ComponentRunner | undefined
+        const canvas = {
+            clientWidth: 344, clientHeight: 560, scrollLeft: 0, scrollTop: 0,
+            get scrollHeight(): number {
+                return Math.max(560, map?.all((drawn) => drawn.props.className === 'phone-map-scale')[0]?.props.style.height ?? 0)
+            },
+            scrollTo({ left = 0, top = 0 }: { left?: number; top?: number }) {
+                Object.assign(canvas, { scrollLeft: Math.max(0, left), scrollTop: Math.min(Math.max(0, top), Math.max(0, canvas.scrollHeight - canvas.clientHeight)) })
+            }
+        }
+        Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) }, ResizeObserver: class { observe(): void {} disconnect(): void {} } })
+        const { PhoneMapPanel } = await loadComponent<{ PhoneMapPanel: (props: unknown) => unknown }>('src/renderer/src/phone/PhoneMapPanel.tsx')
+        const drawn = (map = new ComponentRunner(PhoneMapPanel, { data, startId: null, onClose: () => {}, onOpen: () => {} }, (props) => (props['data-testid'] === 'phone-map-canvas' ? canvas : null)))
+        const on = (event: string, given: unknown = {}): void => drawn.act(() => drawn.byTestId('phone-map-canvas')[0].props[event]?.(given))
+        const press = (where: 'rail' | 'map'): void => on('onPointerDownCapture', { target: { closest: (selector: string) => (where === 'rail' && selector === '.phone-map-float' ? {} : null) } })
+        const scroll = (top?: number): void => {
+            if (top !== undefined) canvas.scrollTo({ top })
+            on('onScroll', { currentTarget: canvas })
+        }
+        const pick = (lead: string): void => {
+            press('rail')
+            drawn.act(() => drawn.byTestId('phone-map-outline-rail')[0].props.onClick())
+            press('rail')
+            drawn.act(() => drawn.byTestId('phone-map-outline-row').find((row) => row.props['data-session-id'] === lead)!.props.onClick())
+            scroll()
+        }
+        const marked = (): number => drawn.all(({ props }) => props.className === 'phone-map-rail-mark').findIndex((mark) => mark.props['data-current'])
+        return { map: drawn, canvas, on, press, scroll, pick, marked }
+    }
+
+    test('the jump and a touch leave it; a pan that starts on the rail, a wheel and one on the map do not', async () => {
+        const { map, canvas, on, press, scroll, pick, marked } = await openAll()
+        pick(LEADS[0])
+        expect(marked()).toBe(0)
+        press('rail')
+        expect(marked(), 'touched, not moved').toBe(0)
+        const end = canvas.scrollHeight
+        scroll(end)
+        expect(marked(), 'a pan from the rail').toBe(4)
+        for (const start of [() => on('onWheel'), () => press('map')]) {
+            pick(LEADS[1])
+            expect(marked()).toBe(1)
+            start()
+            scroll(end)
+            expect(marked()).toBe(4)
+        }
+        pick(LEADS[3])
+        const top = canvas.scrollTop
+        map.act(() => map.byTestId('phone-map-zoom-in')[0].props.onClick())
+        expect(marked(), 'zoomed around the lead it jumped to').toBe(3)
+        expect(canvas.scrollTop).toBeGreaterThan(top)
+    })
+
+    test('zoomed after the leads were opened and closed again, the mark is where the map is', async () => {
+        const { map, canvas, press, pick, marked } = await openAll()
+        pick(LEADS[4])
+        press('rail')
+        for (let i = 0; i < 4; i++) map.act(() => map.byTestId('phone-map-zoom-in')[0].props.onClick())
+        const zoom = Number(map.all((drawn) => 'data-zoom' in drawn.props)[0].props['data-zoom'])
+        const layout = forestLayout(rows, [], canvas.clientWidth)
+        const groups = leadGroups(rows, [], layout, new Map(sessions.map((session) => [session.id, session as unknown as PhoneSession])))
+        const seen = LEADS.indexOf(leadAt(groups, viewLine(canvas.scrollTop, canvas.clientHeight, canvas.scrollHeight) / zoom)!)
+        expect(seen, 'the map shows another lead by now').not.toBe(4)
+        expect(marked()).toBe(seen)
+    })
 })

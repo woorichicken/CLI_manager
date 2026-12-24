@@ -145,6 +145,10 @@ export function PhoneMapPanel({
         setCentreId(id)
         show('around')
     }
+    const zoomTo = (next: number): void => {
+        if (!follow.current) setPickedLead(null)
+        setZoom(next)
+    }
     const closeSearch = (): void => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
         setSearching(false)
@@ -209,6 +213,8 @@ export function PhoneMapPanel({
                     data-testid="phone-map-canvas"
                     data-mode={mode}
                     onScroll={(event) => {
+                        // moved by the person, wherever the finger or the wheel began: what they see now is what counts
+                        if (!follow.current) setPickedLead(null)
                         if (placed.current === 'all') allScroll.current = { left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop }
                         noteLead()
                     }}
@@ -237,7 +243,7 @@ export function PhoneMapPanel({
                     onTouchMove={(event) => {
                         if (!pinch.current || event.touches.length !== 2) return
                         const next = pinch.current.zoom * (spread(event.touches) / pinch.current.distance)
-                        setZoom(Math.min(MAP_ZOOM_STEPS[MAP_ZOOM_STEPS.length - 1], Math.max(MAP_ZOOM_STEPS[0], Math.round(next * 100) / 100)))
+                        zoomTo(Math.min(MAP_ZOOM_STEPS[MAP_ZOOM_STEPS.length - 1], Math.max(MAP_ZOOM_STEPS[0], Math.round(next * 100) / 100)))
                     }}
                     onTouchEnd={(event) => {
                         if (event.touches.length < 2) pinch.current = null
@@ -317,13 +323,13 @@ export function PhoneMapPanel({
             {mode === 'around' && layout && !searching && <p className="phone-map-hint">Tap to open · hold to put it in the middle</p>}
             {mode === 'all' && layout && !searching && (
                 <div className="phone-map-zoom" role="group" aria-label="Zoom">
-                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom out" data-testid="phone-map-zoom-out" onClick={() => setZoom(nextMapZoom(shownZoom, -1))}>
+                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom out" data-testid="phone-map-zoom-out" onClick={() => zoomTo(nextMapZoom(shownZoom, -1))}>
                         <Minus size={18} />
                     </button>
                     <span className="phone-map-zoom-level" data-testid="phone-map-zoom-level">
                         {Math.round(shownZoom * 100)}%
                     </span>
-                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom in" data-testid="phone-map-zoom-in" onClick={() => setZoom(nextMapZoom(shownZoom, 1))}>
+                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom in" data-testid="phone-map-zoom-in" onClick={() => zoomTo(nextMapZoom(shownZoom, 1))}>
                         <Plus size={18} />
                     </button>
                 </div>

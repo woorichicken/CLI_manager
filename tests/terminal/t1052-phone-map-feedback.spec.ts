@@ -367,6 +367,23 @@ test('T1054 6af83667: the leads float beside All, land on their sessions, and le
 
     await phone.getByTestId('phone-map-canvas').evaluate((el) => el.scrollTo({ left: 0, top: 900 }))
     await phone.waitForTimeout(300)
+    // a lead picked by name stays marked until the map moves, by a finger that starts on the rail or by a wheel
+    for (const move of ['rail', 'wheel'] as const) {
+        await tap(cdp, phone, id('phone-map-outline-rail'))
+        await phone.locator(outlineRow(order[0])).scrollIntoViewIfNeeded()
+        await tap(cdp, phone, outlineRow(order[0]))
+        await expect.poll(current, { message: `${move}: the picked lead` }).toBe(0)
+        for (let i = 0; i < 4; i++) {
+            const at = (await rail.boundingBox())!
+            const on = { x: at.x + 24, y: at.y + at.height / 2 }
+            if (move === 'rail') await swipe(cdp, phone, on, 0, -260)
+            else await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...on, deltaX: 0, deltaY: 400 })
+            await phone.waitForTimeout(150)
+        }
+        expect(await current(), `${move}: the mark follows the map`).toBeGreaterThan(0)
+    }
+    await phone.getByTestId('phone-map-canvas').evaluate((el) => el.scrollTo({ left: 0, top: 900 }))
+    await phone.waitForTimeout(300)
     const railNow = (await rail.boundingBox())!
     const start = await scrolled(phone)
     await swipe(cdp, phone, { x: railNow.x + 24, y: railNow.y + railNow.height / 2 }, -200, 0)
