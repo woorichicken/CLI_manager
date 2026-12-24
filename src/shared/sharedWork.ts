@@ -3,6 +3,7 @@
  * showing. The Mac that owns an item makes them, the exchange of decision 0030 carries them, and every field is read
  * again on arrival.
  */
+import { cutText } from './cutText'
 
 export const SHARED_KINDS = ['cron', 'checklist', 'checklist-item', 'loop', 'inbox'] as const
 export type SharedKind = (typeof SHARED_KINDS)[number]
@@ -143,13 +144,13 @@ class Fields {
 
     clean(value: unknown, max: number): string | null {
         if (typeof value !== 'string') return null
-        const read = value.slice(0, max * this.ahead)
+        const read = cutText(value, max * this.ahead)
         // one line before masking: a secret on the line after its name reads as one then
         const flat = read.replace(/[\u0000-\u0020\u007f]+/g, ' ').trim()
         // the last word may go on past what was read: half a secret does not look like one
         const lastWord = flat.lastIndexOf(' ')
         const whole = read.length < value.length && lastWord >= max ? flat.slice(0, lastWord) : flat
-        const text = this.mask(whole).slice(0, max).trimEnd()
+        const text = cutText(this.mask(whole), max).trimEnd()
         if (text !== value.trim()) this.cut = true
         return text || null
     }

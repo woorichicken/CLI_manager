@@ -1,6 +1,7 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/tool-output.ts — types point at src/shared/conversation; the "fetch the rest" endpoint is not ported.
 import type { ToolPart } from '../../shared/conversation'
+import { cutText } from '../../shared/cutText'
 
 /** Past this a tool's output is cut in the chat; the rest stays in the transcript file. */
 export const TOOL_OUTPUT_CHARS = 4000
@@ -20,7 +21,7 @@ export function trimOutput(tool: ToolPart, output: string, ref: string, fullSize
         tool.output = output
         return
     }
-    tool.output = `${output.slice(0, limit)}\n… trimmed`
+    tool.output = `${cutText(output, limit)}\n… trimmed`
     tool.output_ref = ref
     tool.output_size = size
 }

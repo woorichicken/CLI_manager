@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import type { ConversationAgent, PromptAnswer, PromptKind, PromptMenu, PromptOption, PromptStep } from '../shared/conversation'
+import { cutText } from '../shared/cutText'
 import { INPUT_BOX_RULE, isBusyRow, isInputBoxRule } from './screenLines'
 
 /**
@@ -502,7 +503,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     // the card asks what the old review asked: the heading is a title, not a question
     if (headingAt >= 0 || askReviewAt >= 0) questionLine = 'Ready to submit your answers?'
     const questionMax = asked >= 0 ? ASKED_QUESTION_MAX : QUESTION_MAX
-    const question = questionLine.length > questionMax ? `${questionLine.slice(0, questionMax - 1)}…` : questionLine
+    const question = questionLine.length > questionMax ? `${cutText(questionLine, questionMax - 1)}…` : questionLine
     const review = !confirm && REVIEW_QUESTION.test(questionLine)
     const plan = !confirm && agent === 'claude' && PLAN_QUESTION.test(questionLine)
     const steps = readSteps(above, questionAt)
@@ -694,7 +695,7 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
     return {
         agent: 'claude',
         kind: 'permission',
-        question: question.length > QUESTION_MAX ? `${question.slice(0, QUESTION_MAX - 1)}…` : question,
+        question: question.length > QUESTION_MAX ? `${cutText(question, QUESTION_MAX - 1)}…` : question,
         context,
         options,
         multi: false,

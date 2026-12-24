@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { Checklist, ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
 import { isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
+import { cutText } from '../shared/cutText'
 import type { RelationStore } from './SessionRelations'
 import { applyAnswer, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
 
@@ -39,7 +40,7 @@ export function isDueDate(value: string): boolean {
 
 /** Folds to one line and cuts at 200 characters. Empty after that means nothing was sent. */
 export function cleanText(value: string): string {
-    return value.replace(/\s+/g, ' ').trim().slice(0, CHECKLIST_TEXT_MAX).trim()
+    return cutText(value.replace(/\s+/g, ' ').trim(), CHECKLIST_TEXT_MAX).trim()
 }
 
 /**
