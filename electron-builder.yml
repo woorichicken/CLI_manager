@@ -40,6 +40,9 @@ mac:
   extraResources:
     - from: native/dictation/bin/climanager-dictation
       to: dictation/climanager-dictation
+    # Built by scripts/build-resources-helper.cjs (pnpm build:mac too). Main finds it at resources/resources/.
+    - from: native/resources/bin/climanager-resources
+      to: resources/climanager-resources
   # Notarization - requires APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
   notarize: true
 
@@ -82,6 +85,9 @@ asar: true
 
 # Disable npm rebuild (use electron-rebuild manually before build)
 npmRebuild: false
+
+# Puts node-pty for the app's own chip into each app, before it is signed. node_modules holds one chip's only.
+afterPack: ./scripts/after-pack.cjs
 
 # Cookies on disk are encrypted with the OS key (Keychain item "CLI Manager Safe Storage"). One-way: a build without this fuse cannot read them.
 electronFuses:

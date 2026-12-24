@@ -363,7 +363,13 @@ export class BotService {
     }
 
     exists(name: string): boolean {
-        return botExists(this.deps.root(), name)
+        return this.lookup()(name)
+    }
+
+    /** Whether a bot is there, for many names from one read of where the bots are. */
+    lookup(): (name: string) => boolean {
+        const root = this.deps.root()
+        return (name) => botExists(root, name)
     }
 
     create(input: { name: unknown; soul?: unknown; command?: unknown }): BotView {

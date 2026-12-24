@@ -51,6 +51,11 @@ export const HANDOFF_TEXT = {
     kept: 'There is text you were writing in the terminal — it stays there.'
 } as const
 
+/** Words already in the chat box stay first, these go under them. */
+function addToDraft(sessionId: string, text: string): void {
+    replaceDraft(sessionId, joinMessages(readDraft(sessionId), text))
+}
+
 /** Leaving Chat for the terminal. */
 export async function draftToTerminal(transport: ChatTransport, sessionId: string): Promise<void> {
     const text = readDraft(sessionId)
@@ -75,9 +80,8 @@ export async function draftFromTerminal(transport: ChatTransport, sessionId: str
     if (!transport.takeTerminalDraft) return
     const result = await transport.takeTerminalDraft(sessionId).catch(() => null)
     if (!result) return
-    if (result.status === 'moved') {
-        replaceDraft(sessionId, joinMessages(readDraft(sessionId), result.text))
-    } else if (result.status === 'left') showHandoffNotice(sessionId, result.reason === 'several_lines' ? HANDOFF_TEXT.severalLines : HANDOFF_TEXT.kept)
+    if (result.status === 'moved') addToDraft(sessionId, result.text)
+    else if (result.status === 'left') showHandoffNotice(sessionId, result.reason === 'several_lines' ? HANDOFF_TEXT.severalLines : HANDOFF_TEXT.kept)
 }
 
 /**
@@ -92,11 +96,11 @@ export async function draftBackAfterStop(transport: ChatTransport, sessionId: st
     if (result?.status !== 'moved') return 'none'
     // something the person was writing in the terminal, not the prompt Claude gave back: it goes back there
     if (result.text.trim() !== sentText.trim()) {
-        await transport.placeDraftInTerminal?.(sessionId, result.text).catch(() => null)
+        const back = await transport.placeDraftInTerminal?.(sessionId, result.text).catch(() => null)
+        if (back?.status !== 'placed') addToDraft(sessionId, result.text)
         return 'other'
     }
-    // typed in the chat meanwhile: theirs goes first, the old prompt under it
-    replaceDraft(sessionId, joinMessages(readDraft(sessionId), result.text))
+    addToDraft(sessionId, result.text)
     return 'moved'
 }
 

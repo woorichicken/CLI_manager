@@ -86,6 +86,19 @@ It was deleted after v1.9.0 (owner decision, 2026-09-23). Releases run from this
 without putting the signing and notarization secrets in the repository first** — otherwise the first
 green run replaces a notarized release with an unsigned one.
 
+### One build Mac, two chips
+
+`node_modules` holds native code for the build Mac's chip only, and `npmRebuild` is off so that a build never changes
+the folder the development app and the tests run on. `scripts/after-pack.cjs` puts node-pty for the right chip into each
+app before signing, and `release.cjs` reads every program inside both finished apps: signing and notarization say
+nothing about which chip those are for.
+
+A new native file must hold both chips (as `scripts/build-dictation.cjs` makes) or be put in per chip by the hook. To look at any app:
+
+```bash
+node scripts/app-chips.cjs "release/mac/CLI Manager.app" x64
+```
+
 ### Verify the distribution from outside, not from the script's own report
 
 `post-release.cjs` checks its own steps; these are the user-facing facts:

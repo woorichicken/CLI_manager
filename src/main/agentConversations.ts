@@ -12,6 +12,7 @@ import { maskSecretLines } from './maskSecrets'
 import { parseCodexRolloutHead } from './CodexSessionLocator'
 import { agentResumeInput, decideAgentCommand, type AgentCommandDecision, type AliasResolver } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
+import { cutText } from '../shared/cutText'
 export { commandAgent, decideAgentCommand, normalizeAgentCommand } from '../shared/agentCommand'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -268,7 +269,7 @@ async function readCandidate(file: string, agent: ConversationAgent, targetCwd?:
         const first = turns.find((turn) => turn.role === 'user' && turn.parts.some((part) => part.kind === 'text' && part.text.trim()))
         const words = first?.parts.flatMap((part) => part.kind === 'text' ? [part.text] : []).join('\n')
         if (!words?.trim()) return null
-        const firstMessage = maskSecretLines(words.split(/\r?\n/)).lines.join(' ').replace(/\s+/g, ' ').trim().slice(0, 200)
+        const firstMessage = cutText(maskSecretLines(words.split(/\r?\n/)).lines.join(' ').replace(/\s+/g, ' ').trim(), 200)
         return { agent, id, cwd, startedAt, updatedAt: stat.mtimeMs, bytes: stat.size, firstMessage }
     } catch { return null }
 }

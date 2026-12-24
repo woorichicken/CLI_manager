@@ -21,8 +21,11 @@ gains an outward-facing effect belongs there, documented, not here.
 | `post-release.cjs` | manual | Distribution after a release: R2 upload, website download links, changelog row | Uploads to R2, commits and pushes the website repo, writes to the changelog database |
 | `update-hosts.cjs` | manual, after `post-release.cjs` | Updates CLI Manager on the other Macs: every Settings › Remote hosts entry that is on and runs CLI Manager (`runsCliManager`), one per ssh destination. Per host: probe → download the release DMG there, require `spctl` «Notarized Developer ID» and the version → swap the app (old copy kept in `~/.climanager/app-updates/<ver>-<stamp>/old` on the host) → `kill -9` the app's main process only → `open -a` → after 20 s check version, daemon pid, host Check, session count. Stops and asks a person when `keepSessionsAcrossRestarts` is off or `PTY_DAEMON_PROTOCOL` differs between the tags or the running daemon — the script has no switch to go on anyway. `--check` probes only. Not this Mac. Test T680 | **Replaces and restarts the app on other Macs**; downloads the DMG there. Needs this Mac's app running with the Control API on |
 | `build-dictation.cjs` | `build:mac` / `publish:mac` / `build:dictation` | Builds the Chat dictation helper (`native/dictation/main.swift`) into a universal `native/dictation/bin/climanager-dictation`; electron-builder copies it to `Resources/dictation/`. Not macOS: skips, exit 0 | Writes `native/dictation/bin/` (gitignored) |
+| `build-resources-helper.cjs` | `build:mac` / `publish:mac` / `build:resources` | Builds the System Monitor's recorder (`native/resources/main.swift`) into a universal `native/resources/bin/climanager-resources`; electron-builder copies it to `Resources/resources/`. Not macOS: skips, exit 0. T1101 builds it when it is missing | Writes `native/resources/bin/` (gitignored) |
 | `prepublish-check.cjs` | manual / CI | Repository hygiene gate: committed credentials, personal absolute paths, tracked-but-ignored files, oversized files, unpushed release commits | None (read-only) |
 | `sync-node-pty-prebuilds.cjs` | automatic | Runs on `postinstall`. Repairs `node-pty` native binaries when an install leaves wrong-arch `pty.node` / non-executable `spawn-helper`. | Rewrites files under `node_modules/node-pty/build/Release` |
+| `after-pack.cjs` | electron-builder, once per chip (`afterPack` in `electron-builder.yml`) | Puts node-pty for the app's own chip into the app, before it is signed. `node_modules` holds this Mac's chip only; the other one is compiled from the same patched source in a temporary folder (about 2 s). Then stops the build when any program in the app is for another chip. Test T1410 | Writes in the packed app only; `node_modules` is read |
+| `app-chips.cjs` | manual / `after-pack.cjs` / `release.cjs` | `node scripts/app-chips.cjs <path to the .app> x64\|arm64`: names every Mach-O file of the app, in `app.asar` too, that does not hold that chip (exit 1) | None (read-only) |
 | `mock-cli/claude-mock.cjs` | manual | Generates Claude-Code-shaped terminal output (fps, history size, full-clear cadence) for the terminal tests | None |
 | `mock-cli/loop-mock.cjs` | manual | Emits burst/silence iterations so the Loop Dashboard counter can be exercised | None |
 | `mock-cli/chat-mock.cjs` | Chat tests | Interactive chat + transcript; `--quiet-stop` records no interrupt marker on Esc (T202); `--wrap-box` word-wraps the input box over rows and Ctrl+U clears one row, as Claude Code 2.1.332 (T202); `--copy-transcript` copies inherited timestamps/UUIDs into a unique child conversation and appends new turns | With a delayed start and CHAT_MOCK_STARTING_FILE, creates a fresh PID marker for T507. Explicit test transcript files and, with `--copy-transcript`, the supplied isolated `CLAUDE_CONFIG_DIR/sessions` registry; never defaults to the real registry |
@@ -72,8 +75,9 @@ hygiene, typecheck, a fresh `pnpm build` and tests — the tests launch the app 
 `out/`, and a leftover `out/` from an older checkout tested the old app five times.
 
 After the build it asks the artifacts — not the build log — whether they are
-publishable: `spctl` must report `source=Notarized Developer ID`, and
-`latest-mac.yml` must advertise the version being released. electron-builder can
+publishable: for the arm64 app and the x64 app alike, `spctl` must report
+`source=Notarized Developer ID` and every program inside must be built for the app's chip
+(`app-chips.cjs`), and `latest-mac.yml` must advertise the version being released. electron-builder can
 exit 0 with an app Gatekeeper will reject, so the build's own success is not
 evidence.
 

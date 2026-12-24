@@ -137,7 +137,7 @@ test('T571 an app tab\'s page has no second title or close button', async () => 
     const monitor = page.locator('[data-system-monitor-page]')
     const refresh = monitor.locator('button[title="Refresh"]')
     await expect(refresh).toBeVisible()
-    await expect(monitor.locator('[data-system-monitor-panel]')).toHaveAttribute('data-ready', 'true')
+    await expect(monitor.locator('[data-system-monitor="uptime"]')).toBeVisible()
     const panelBox = (await monitor.locator('[data-system-monitor-panel]').boundingBox())!
     const refreshBox = (await refresh.boundingBox())!
     expect(refreshBox.height).toBeLessThanOrEqual(28)
