@@ -8,6 +8,9 @@ const execFileAsync = promisify(execFile)
 /** Words with a space or a bracket between them are a piece of text or code, found as written. A single word may be a pattern. */
 const PIECE_OF_TEXT = /[\s()]/
 
+/** `i++`, `a||b`, `/**` and `...` as patterns are in nearly every line, and what is read of that holds none with the word itself. */
+const LETTERS_FIRST = /\+\+|\|\||\*\*|\.\.\./
+
 /** Added as the last line of an answer that was cut: there is more than was read. ripgrep has no line of this type. */
 export const CUT_LINE = '{"type":"cut"}'
 
@@ -23,16 +26,23 @@ function answerOf(ended: ExecFileException & { stdout?: string }): string {
     return `${lines}${CUT_LINE}\n`
 }
 
+const AS_PATTERN = ['--smart-case']
+
 /** The letters as they are, small or capital, also in the files git ignores. Not in dot folders, nor in files over 1 MB. */
-const AS_LETTERS = ['--fixed-strings', '--ignore-case', '--no-ignore', '--glob=!.*/', '--max-filesize=1M']
+const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore', '--glob=!.*/', '--max-filesize=1M']
 
 /**
  * ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read.
  * A word that finds nothing as a pattern (`row[0]`, `user?.name`) is searched once more as the letters that were typed.
  */
 export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[]): Promise<string> {
-    const found = await search(rgPath, folder, query, leftOut, PIECE_OF_TEXT.test(query) ? ['--fixed-strings', '--ignore-case'] : ['--smart-case'])
-    return found || search(rgPath, folder, query, leftOut, AS_LETTERS)
+    const asLetters = PIECE_OF_TEXT.test(query) || LETTERS_FIRST.test(query)
+    const found = (await search(rgPath, folder, query, leftOut, asLetters ? ['--fixed-strings', '--ignore-case'] : AS_PATTERN)) ||
+        (await search(rgPath, folder, query, leftOut, AS_LETTERS_EVERYWHERE))
+    if (found || PIECE_OF_TEXT.test(query) || !query.includes('...')) return found
+    // the dots themselves are nowhere: `log...error` may mean any three letters
+    const asPattern = await search(rgPath, folder, query, leftOut, AS_PATTERN).catch(() => '')
+    return asPattern.endsWith(`${CUT_LINE}\n`) ? '' : asPattern
 }
 
 function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {

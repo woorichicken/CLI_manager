@@ -3,7 +3,7 @@ import { rgPath } from '@vscode/ripgrep'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { CUT_LINE, ripgrepJson } from '../../src/main/textCommands'
+import { ripgrepJson } from '../../src/main/textCommands'
 
 /**
  * T1443 — A search that finds nothing, or a great deal, has ripgrep's answer. When the answer is refused, the search is done
@@ -11,6 +11,7 @@ import { CUT_LINE, ripgrepJson } from '../../src/main/textCommands'
  */
 
 const MANY_FILES = 1_200
+const CUT = '{"type":"cut"}'
 const PAGE = `const value = 1 // ${'x'.repeat(300)}\n`.repeat(5)
 
 let folder: string
@@ -29,14 +30,14 @@ for (const query of ['const', 'const|let']) test(`T1443 a word on every page of 
     for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, PAGE)
     const json = await ripgrepJson(rgPath, folder, query, [])
     expect(found(json).length, 'more lines than the window shows').toBeGreaterThan(200)
-    expect(json.trimEnd().split('\n').at(-1)).toBe(CUT_LINE)
+    expect(json.trimEnd().split('\n').at(-1)).toBe(CUT)
 })
 
 test('T1443 an answer that was read whole does not say that there is more', async () => {
     write('a.txt', 'one needle\n')
     const json = await ripgrepJson(rgPath, folder, 'needle', [])
     expect(found(json)).toEqual(['one needle\n'])
-    expect(json).not.toContain(CUT_LINE)
+    expect(json).not.toContain(CUT)
 })
 
 test('T1443 a pattern ripgrep cannot read is a failure, not «nothing found»', async () => {
@@ -83,3 +84,16 @@ test('T1443 what a pattern finds is not mixed with what the letters would find',
     write('code.ts', 'row0\nrow[0]\n')
     expect(found(await ripgrepJson(rgPath, folder, 'row[0]', []))).toEqual(['row0\n'])
 })
+
+for (const typed of ['i++', 'c++', '||', '/**', '...']) test(`T1443 a word that as a pattern is in every line is found where it stands: ${typed}`, async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `a line of code in a list // ${'x'.repeat(300)}\n`.repeat(5))
+    write('code.ts', `here ${typed} is\n`)
+    expect(found(await ripgrepJson(rgPath, folder, typed, []))).toEqual([`here ${typed} is\n`])
+})
+
+for (const [pattern, lines] of [['apple|pear', ['an apple\n', 'a pear\n']], ['\\d+', ['room 12\n']], ['log...error', ['log - error\n', 'logs: error\n']]] as const) {
+    test(`T1443 a word that is a pattern is still read as one: ${pattern}`, async () => {
+        write('list.txt', 'an apple\na pear\nroom 12\nlog - error\nlogs: error\nlogerror\n')
+        expect(found(await ripgrepJson(rgPath, folder, pattern, []))).toEqual(lines)
+    })
+}
