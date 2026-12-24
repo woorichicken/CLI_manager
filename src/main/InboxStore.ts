@@ -75,7 +75,9 @@ export function checkInboxInput(input: InboxInput): InboxCheck {
 export class InboxStore {
     constructor(
         private readonly store: RelationStore,
-        private readonly onChange: (requests: InboxRequest[]) => void = () => {}
+        private readonly onChange: (requests: InboxRequest[]) => void = () => {},
+        /** A request nobody has seen yet, never a repeat of an unread one. */
+        private readonly onNew: (request: InboxRequest) => void = () => {}
     ) {}
 
     list(options: { unreadOnly?: boolean } = {}): InboxRequest[] {
@@ -117,6 +119,7 @@ export class InboxStore {
             client: input.client
         }
         this.save(trimToCap([request, ...all]))
+        this.onNew(request)
         return { request, created: true }
     }
 

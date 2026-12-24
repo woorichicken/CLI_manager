@@ -163,7 +163,7 @@ test('T710 4741101f: Map › All opens wide enough to read, scrolls sideways und
     const names = await phone.locator('[data-testid="phone-map-node"]').evaluateAll((pills) =>
         pills.map((pill) => {
             const name = pill.querySelector('.phone-map-pill-name') as HTMLElement
-            return { id: pill.getAttribute('data-session-id'), shown: pill.getBoundingClientRect().width, cut: name.scrollWidth > name.clientWidth + 1 }
+            return { id: pill.getAttribute('data-session-id'), shown: pill.getBoundingClientRect().width, cut: name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1 }
         })
     )
     const detail = JSON.stringify({ level, names })

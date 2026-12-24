@@ -98,7 +98,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
     const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults; there?: { mac: OwnerMac; cron?: CronView; rev?: string } } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
-    // only the last Edit pressed on the bot in view opens a form
+    // only the last Edit or New pressed on the bot in view opens a form
     const editAsked = useRef(0)
     const [notRun, setNotRun] = useState<{ cronId: string; message: string } | null>(null)
     useEffect(() => {
@@ -201,7 +201,10 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                     setEditing({ cronId: cron.id, there: { mac, cron: answer.value.cron, rev: answer.value.rev } })
                     return null
                 },
-                onNewCron: (task: 'prompt' | 'tidy') => setEditing({ defaults: newCronFor(task), there: { mac } })
+                onNewCron: (task: 'prompt' | 'tidy') => {
+                    editAsked.current++
+                    setEditing({ defaults: newCronFor(task), there: { mac } })
+                }
             } : {}),
             onSaveText: (file, text, revision) => remote
                 ? window.api.saveRemoteBotText(remote, target.name, file, text, revision)
@@ -224,6 +227,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
 
     const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
     const selectedKey = target ? botsPageKey(target) : null
+    const isFormOpen = editing !== null && target !== null && (!target.hostId || Boolean(editing.there))
     const remoteHosts = hosts.filter((host: RemoteBotHost) => host.bots.length > 0 || host.problem)
 
     return (
@@ -271,7 +275,13 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 </div>
             </div>
             <div className="flex-1 min-w-0 flex flex-col">
-                {editing && target && (!target.hostId || editing.there) ? (
+                {/* kept under the form: what was being written there is still there after it */}
+                {bot && actions && (
+                    <div className={isFormOpen ? 'hidden' : 'contents'}>
+                        <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
+                    </div>
+                )}
+                {editing && isFormOpen ? (
                     <CronForm
                         key={editing.cronId ?? 'new'}
                         initial={editing.there ? editing.there.cron : editingCron}
@@ -291,9 +301,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                             setSection({ name: 'crons', at: Date.now() })
                         }}
                     />
-                ) : bot && actions ? (
-                    <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
-                ) : (
+                ) : !(bot && actions) && (
                     <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
                         <Bot size={32} className="text-gray-600" />
                         <p className="text-sm text-gray-400">No bot picked</p>

@@ -16,6 +16,11 @@ Any session may append to `## Open` without running a curation skill.
 ## Open
 
 - **받아쓰는 중에 거절된 글이 입력칸으로 돌아오면 그 글이 사라짐** (2026-12-25 PR 리뷰에서 함수로 재현, 전부터) — `src/renderer/src/components/ChatView/useDictation.ts` 는 받아쓰기를 시작할 때의 칸을 기억해 두고, 조각이 올 때마다 칸을 통째로 다시 쓴다. 그 사이 돌아온 글(보내기 거절 · 대기 글 Edit)이 다음 조각에 덮인다. 트리거: 말하거나 쓴 글이 사라졌다는 제보, 또는 받아쓰기를 다시 만질 때. 방향: 쓰기 직전에 저장된 초안(`readDraft`)이 지난번에 쓴 글과 다르면 새로 들어온 글을 앞뒤에 남기고 자리를 다시 잡는다. 화면의 글로 견주면 안 된다 — 다시 그리기 전에 조각이 둘 오면 말이 두 번 적힌다.
+- **다른 맥의 백그라운드 예약 세션에 Mac 앱에서 글을 써도 그 맥이 10분 뒤 닫을 수 있음** (2026-12-24 폰 쪽을 고치며 코드로 확인, 재현 안 함) — 사이드바 검색이나 인박스 요청으로 연 경우다. `src/main/index.ts` 의 `push-recent-session` 은 이 맥의 숨김만 풀고, `shared-inbox-open` 은 이미 목록에 있는 세션이면 그 맥에 부탁하지 않는다. Loop 탭의 「Open session」은 부탁한다. 트리거: 다른 맥 세션에서 이야기하던 중 세션이 사라졌다는 제보, 또는 그 두 IPC 를 다시 만질 때. 방향: 폰이 쓰는 `src/main/HostSessionKeeper.ts` `written()` 을 Mac Chat 보내기에서도 부른다.
+- **폰에서 닫힌 예약 세션을 다시 열 수 없음** (2026-12-24) — Autocron 실행 줄에 「Closed」만 보인다. Mac 은 대화를 이어 새 세션으로 연다. 폰이 세션을 새로 여는 일이라 결정 0009 를 먼저 고쳐야 한다. 트리거: 밖에서 지난 실행의 대화를 잇고 싶다는 요청.
+- **다른 맥이 안 닿을 때 지운 메모가 되살아날 수 있음** (2026-12-24 PR 리뷰에서 재현, 전부터) — 그 맥에 못 전한 지우기는 이 맥의 세션 기록(`hostMemo.unsent`)에만 있는데, `src/main/ClosedMemos.ts` `keep` 은 빈 메모를 보관하지 않는다. 그 세션이 목록에서 빠졌다가 다시 보이면 지웠다는 것을 잊고 그 맥의 옛 글을 받는다. Memos 카드에 휴지통이 생겨(ad465d91) 만나기 쉬워졌다. 트리거: 지운 메모가 돌아왔다는 제보, 또는 `ClosedMemos`·`HostMemos` 를 다시 만질 때. 방향: 못 전한 지우기면 빈 메모도 `base` 와 함께 남겼다가 다시 보일 때 먼저 보낸다.
+- **낮은 창에서 위로 밀린 메뉴도 창 끌기 영역에 걸려 안 눌릴 수 있음** (2026-12-24 6e36cb4e 를 고치며 코드로 확인, 재현 안 함) — 세션 우클릭 메뉴와 봇 메뉴는 창 위쪽 y 8 까지 올라가고 헤더의 끌기 영역은 y 9~49 다: `Sidebar/ContextMenus.tsx`, `SidebarBotMenu.tsx`, `SidebarRemoteBotMenu.tsx`, `PageSessionMenu.tsx`. 트리거: 메뉴 위쪽 줄이 안 눌린다는 제보. 방향: 봇 일감 목록에 한 것처럼 그 메뉴들을 끌기 영역에서 뺀다.
+- **영어 화면에 맥 언어를 따라간 날짜·시각이 섞임** (2026-12-24 42203123 을 고치며 셈, 고친 것은 daemon 날짜뿐) — 한국어 맥에서: Git 패널 커밋 시각(`GitPanel.tsx` 는 `ko-KR` 고정이라 영어 맥에서도 한국어) · Autocron 「Today 오후 03:04」(`AutocronPanel.tsx`) · 다른 맥 「as of 오후 9:04」(`shared/hostCatalog.ts`) · 대화 연결 창 · Settings › Phone 기기와 연결 · Settings 포트 기록 · 플러그인 찾기 · 툴팁(별표·스레드·옆 칸·인박스) · 맥 알림(사용량·놓친 Autocron·승인). Chat 답 아래 시각은 일부러 그렇다(T122). 트리거: 같은 제보가 한 번 더. 방향: 날짜 만드는 곳을 하나로 두고 영어로 — 여러 곳을 묶는 일이라 먼저 컨펌.
 - **맥에서 `build:win`·`build:linux`·`publish:all` 을 돌리면 Windows·Linux 앱에 macOS 용 node-pty 가 실린다** (2026-12-24 Intel 앱 고침의 리뷰에서 코드로 확인, 전부터 — 묶어 보지는 않음) — `electron-builder.yml` 이 `npmRebuild: false` 라 `node_modules` 의 것을 그대로 담고, `scripts/after-pack.cjs` 는 macOS 앱만 본다. 트리거: Windows 나 Linux 판을 낼 때. 방향: 그 OS 에서 묶거나, 훅이 다른 OS 의 앱에 macOS 용이 들었으면 멈추게 한다.
 - **자원 기록 — 헬퍼가 멈추거나 파일 가운데가 깨진 때** (2026-12-24 #543 리뷰, 코드와 유닛으로 확인 — 실제로 겪은 사람은 없음) — ① 헬퍼가 죽지 않고 멈추면 `ResourceHistory` 가 모르고 마지막 숫자를 「지금」으로 준다 ② `history.sqlite` 의 가운데가 깨지면 `open()` 은 성공하고 `tidy()` 가 계속 던져 60MB 상한과 7일 삭제가 안 돈다(`ResourceLog.open` 은 여는 순간의 손상만 치운다) ③ 시계가 7일 넘게 앞으로 튀었다 돌아오면 기록이 다 지워진다 ④ 디스크가 거의 차서 쓰기를 멈춘 동안에는 7일 지난 것도 안 지운다 ⑤ 창을 최소화해도 모니터 탭이 앞이면 다른 맥을 1분마다 묻는다. 트리거: 자원 기록이 멈춰 있거나 60MB 를 넘었다는 제보, 또는 이 파일을 다시 고칠 때. 방향: ①은 마지막 읽기가 세 번 넘게 늦으면 `now` 를 비우고 헬퍼를 다시 띄움, ②는 `tidy` 의 손상 오류도 파일을 옆으로 치움, ⑤는 창이 보일 때만.
 - **시험들이 이 맥의 시스템 클립보드를 같이 써서 서로의 글을 읽음** (2026-12-24 resource-history-1224 작업 중 재현) — T1101 이 Copy 뒤 `clipboard.readText()` 로 다른 세션 시험의 글(「It is a single pixel…」)을 받았다. `heavy-run` 이 둘을 동시에 돌리면 T28·T72·T292·T349·T352 처럼 클립보드를 읽는 시험이 가끔 실패할 수 있다. T1101 은 페이지 안에서 `navigator.clipboard.writeText` 를 받아 피했다. 트리거: 클립보드를 읽는 시험이 단독으로는 통과하는데 가끔 실패할 때. 방향: 같은 방법을 `helpers.ts` 에 두고 옮긴다.
@@ -28,6 +33,9 @@ Any session may append to `## Open` without running a curation skill.
 - **맥북의 세션이 june 세션에 보낸 말은 june 쪽 Chat 에서 사람 말로 보인다** (2026-12-23 chat-senders-1223 작업 중 확인, 코드로만) — 보낸 쪽 맥의 `ApiInputLog` 에만 남고 `src/main/HostApiInputs.ts` 는 보는 맥이 세션이 도는 맥에게 묻는 한 방향이다. 트리거: june 화면이나 june 에 붙은 폰에서 맥북 세션이 보낸 말이 「Mine」에 섞인다는 제보. 방향: 다른 맥 세션에 칠 때 해시·시각·보낸 이를 그 맥 API 로 함께 넘긴다.
 - **앱이 넣은 재개 명령도 `personTypedSince` 의 시각을 바꾼다** (2026-12-22 #462 병합 검수, 6db7221b) — `src/main/TerminalManager.ts` `writeInput` 은 출처가 `control` 일 때만 `personTypedAt` 을 그대로 둬서, `startup`(앱이 스스로 친 시작·재개 명령)도 사람이 친 것으로 남는다. 지금은 영향이 없다 — 이 시각을 읽는 조건부 Autocron 은 원격 터미널이면 앞 프로그램 확인(`foregroundBotProcess` 가 null)에서 먼저 거절한다. 트리거: 이 시각을 읽는 곳이 늘거나 조건부 Autocron 이 원격 세션을 받을 때. 방향: `startup` 도 뺀다.
 - **앱을 켠 뒤 처음 붙기 전에 남이 셸을 바꾸면 구별하지 못함** (2026-12-22 입력을 붙은 터미널에 묶는 고침에서 재현, 고치지 않기로 함) — `src/main/TerminalManager.ts` `attachedPtys` 는 이번 실행에서 붙은 PTY 만 안다. 앱을 켠 뒤 첫 부착 전에 다른 클라이언트가 같은 ID 의 셸 A 를 B 로 바꾸면 A 앞으로 받은 글이나 일반 닫기가 B 에 닿는다. 순서를 끼워 넣은 시험이고 실제로 본 적은 없다. 마지막 gen 을 저장해 비교하면 이 맥·상대 맥의 재시작, 끝난 셸 재개, 봇 깨우기처럼 이 앱이 새 셸을 띄우는 정상 경우까지 거절된다(경우 18가지를 나눠 확인). 트리거: 실제 사례가 나오거나 세션 기록에 셸 식별값을 둘 다른 이유가 생길 때.
+- **다른 맥의 앱만 꺼지고 터미널 데몬은 도는 동안, 그 맥의 목록 줄에 언제 것인지가 안 보임** (2026-12-25 리뷰 뒤 확인, 결정 0030 이 정한 동작이라 바꾸지 않음) — `src/shared/hostCatalog.ts` `hostUnreachable` 은 데몬이 답하면 닿는 맥으로 봐서, 앱이 주던 목록 사본을 흐림·「as of」 없이 그린다(T803). 트리거: 다른 맥 목록이 낡아 보인다는 제보.
+- **같은 맥이 Remote hosts 에 두 이름으로 있으면, 여기서 한 번 닫은 그 맥의 세션이 다른 이름 아래 다시 뜸** (2026-12-25 리뷰어가 재현, 전부터) — `src/main/HostSessions.ts` 의 닫은 기억(`dismissed`·`ended`)이 ssh 목적지별이다. 트리거: 닫은 세션이 다시 보인다는 제보, 또는 두 이름의 맥을 하나로 묶는 일을 할 때. 방향: 목적지가 아니라 맥 번호로 기억한다.
+- **같은 맥의 두 이름 가운데 하나를 지우면, 여기서 닫은 줄이 목록에 한 번 돌아올 수 있음** (2026-12-25 리뷰에서 코드로 확인, 드묾) — `src/main/HostCatalog.ts` `listedIds` 가 그 맥의 목록을 통째로 다시 받는 중(`needFull`)인지 안 봐서, 덜 온 목록에 없는 id 의 닫은 기억을 지운다. 트리거: 맥 이름을 정리한 뒤 닫은 세션이 다시 보인다는 제보. 방향: 통째로 받은 뒤에만 지운다.
 - **화면에서 세션을 닫는 두 요청 사이에 새 셸이 붙으면 그 셸도 끝남** (2026-12-22 같은 고침의 검수에서 재현, 전부터) — `src/renderer/src/App.tsx` 가 `terminal-kill` 뒤에 `remove-session` 을 따로 보내고, 뒤 요청은 지금 붙은 PTY 를 끝낸다. 트리거: 화면의 닫기를 다시 만질 때 — 두 요청을 하나로 합치거나 첫 요청의 gen 을 끝까지 넘긴다.
 - **다른 맥 세션을 처음 넘겨받는 중에 끊기면 그동안의 출력이 미러에서 빠짐** (2026-12-22 #461 작업 중 재현) — `src/main/TerminalManager.ts` `openRemotePty` 가 첫 `attach` 의 화면을 까는(`history.adopt`) 동안은 아직 `registerPty` 전이라 `onReattached` 가 없다. 그 사이 다시 붙으면 새 화면을 버리고 `attached` 만 보낸다. 뒤 출력은 정상이다. 트리거: 처음 넘겨받기·재연결을 다시 만질 때 — 화면을 깐 뒤 연결이 바뀌었으면 최신 연결로 한 번 더 붙는다.
 - **새 셸을 띄우는 도중 닫은 ID 의 취소 표시가 남을 수 있음** (2026-12-22, 코드로만 확인) — `src/main/TerminalManager.ts` `restartAfterHostLoss` 는 `cancelledStarts` 를 지우지 않는다. 같은 ID 를 다시 열면 첫 부착이 취소될 수 있다. 트리거: 같은 ID 로 세션을 되살리는 길을 만질 때 — 먼저 재현한다.
@@ -170,6 +178,7 @@ Any session may append to `## Open` without running a curation skill.
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
+### 폰 — 다른 맥의 체크리스트·Loop (Mac 짝: 결정 0034 조각 4–5)
 ### 맥 그룹을 API 로 만들고 빼기 (2026-12-24 사람 결정: 열기 — 다음 그룹 PR)
 
 - 관찰 — 그룹은 API 로 읽기만 된다(`GET /v1/group`). 결정 0035 「Only the person adds or removes」 가 막아 두었고, 멤버의 `DELETE /v1/hosts/:host` 는 409 `in_group` 이다. 사람(12-24): 「당연히 필요하고 관리할 수 있어야」.
@@ -188,8 +197,8 @@ Any session may append to `## Open` without running a curation skill.
 
 ### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
 
-- 관찰 — 폰에는 Autocron·체크리스트·Loop·인박스 화면이 없다(봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
-- 트리거 — 밖에서 예약을 멈추거나 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.
+- 관찰 — 폰에는 체크리스트·Loop 화면이 없다(인박스·Autocron·봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
+- 트리거 — 밖에서 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.
 
 ### 폰 — 공지 보기·해제, 다른 맥 것까지 (Mac 짝: 결정 0034 조각 2)
 
@@ -386,7 +395,7 @@ Any session may append to `## Open` without running a curation skill.
 - Discovered: 2026-12-18 bots-talk-1217 앱 화면 캡처 68장(`_batches/bots-talk-1217/flow-report/app-shots/manifest.json` 의 note 42건, 워크트리 feat-bot-memory-tidy-1217 @2a53ac57). 사람이 캡처를 본 뒤 「봇을 Playground 처럼 사이드바에 · Playground 기본 끔」을 정했고(PR 6 feat/bots-sidebar-1217), 그 PR 은 Bots 탭이 없어지며 사라지는 것(390 폭·헤더 버튼·단축키·카드 Up next·카드 상태 두 말·빈 봇 워크스페이스 폴더)만 푼다.
 - Evidence(manifest id · 남는 것):
   1. 오류 글 색이 폼마다 다름 — New bot 폼 이름 오류는 회색 안내 줄(`j1-form-bad-name`·`j1-form-taken`), 일감 담당 폼은 빨강(`j4-assign-bad`), Bots 폴더 설정은 오류인데 테두리 초록(`j8-invalid`).
-  2. 앱 안에서 누른 Wake·답이 말풍선에 「Sent through the Control API」 표지로 흐리게 그려진다(`j2-preamble`·`j5-peek-arrived`) — 앱 IPC 가 `client: 'app'` 으로 Control API 입력 길을 타서 API 입력 기록(`ApiInputLog`)에 남는다.
+  2. 앱 안에서 누른 답이 말풍선에 「Sent through the Control API」 표지로 흐리게 그려진다(`j2-preamble`·`j5-peek-arrived`) — 앱 IPC 가 `client: 'app'` 으로 Control API 입력 길을 타서 API 입력 기록(`ApiInputLog`)에 남는다.
   3. 세션을 전체 UUID 로 말하는 문구(`j3-in-use` — 「already has a session (<uuid>)」).
   4. 체크리스트 일감: 담당 지정 버튼이 마우스를 올려야 보임(`j4-hover`) · Bot 칸이 봇 목록이 아닌 빈 글 칸(`j4-assign-form`) · 상태·끝이란은 사람 화면에서 바꿀 칸이 없음(`j4-working`) · 빠른 답 뒤 「Sent」 없이 줄만 사라짐(`j5-quick-reply`) · 답 뒤 Working 으로 돌아가는데 깨웠다는 말이 없음(`j5-panel-after-quick`) · 답 textarea 가 안 늘어남(`j5-direct-typed`) · 답 칸 포커스에서 Esc 로 패널이 안 닫힘(`j5-bots-after`).
   5. Autocron: 빈 상태 안내에 봇 깨우기가 없음(`j6-autocron-empty`) · 새 작업 자리표시가 진한 글(`j6-new-job`) · tidy 실행 중 RUNS 에 진행 줄 없음(`j6-tidy-starting`) · 실패 이유가 API 호출자용 「pass force: true」이고 실패 줄에 Open session 이 없음(`j6-failed`) · 옛 실행 줄 Open session 이 같은 봇의 지금 세션 대신 닫힌 세션을 가리켜 막힘(`j6-open-closed`).
@@ -440,12 +449,6 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 사람이 안드로이드 미러를 시작하자고 할 때 · Expo/RN 저장소 QA 를 앱 안에서 하고 싶다는 말이 다시 나올 때.
 - Fix direction: 앱 탭 `app:android` 하나 · adb 는 사람 PATH 의 것(로그인 셸) · scrcpy-server 는 받은 판 고정 · 그림은 WebCodecs · 에이전트는 Browser 와 같은 소유 규칙(자기가 연 기기 칸만) · Pick 은 Browser 의 시트 재사용. 결정 기록 먼저.
 - Owner: 없음
-
-### 폰 — 봇 질문에 답한 것이 안 들어가도 폰에는 안 보인다
-- Discovered: 2026-12-23 체크리스트 「Not delivered」(T925)를 Mac 항목 줄에만 넣으면서.
-- Evidence: 폰의 답은 `answerChecklistItem` 뒤 `startWakeAfterAnswer` 를 부르고 결과를 기다리지 않는다(`src/main/index.ts` 폰 `answer`). 실패는 `answer.wake` 에만 남고 폰 봇 질문 시트는 `needs_you` 만 읽어, 답한 질문은 전해졌든 아니든 사라진다. 코드로만 봤다.
-- Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
-- Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
 
 ### Control API — 인박스 밖의 경로와 도구는 모르는 필드를 조용히 버린다
 - Discovered: 2026-12-17 qa-1217 갈래 A(인박스에서), 2026-12-24 PR #532 리뷰에서 나머지를 확인.
@@ -946,14 +949,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 타자 직전 `foregroundProgram` 을 한 번 더 보거나, 셸 앞이면 쓰지 않는 쓰기 경로(pty 앞 프로세스 그룹 확인)를 둔다. 결정 0025 「Never」 줄에도 적었다.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
-- Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
-- Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).
-- Why deferred: 폰은 한 화면이라 그린 지도보다 한 줄 목록이 읽힌다(사람 승인 2026-12-02 「폰 격차는 진행」 범위가 시트까지).
-- Trigger: 폰에서 세션 사이를 한눈에 보고 싶다(지도)는 말이 나올 때.
-- Fix direction: `utils/sessionMap.ts` 는 순수 함수라 폰 렌더러가 그대로 부를 수 있다 — 입력은 이미 있는 `/api/phone/sessions` 의 `tree` 와 관계(관계는 새 읽기 경로가 필요하다: 시트 경로는 한 세션 주위만 준다).
-- Owner: 없음
-
 ### 폰 ↔ Mac 격차 — 폰 Board 줄에 마지막 줄·시각이 없다
 - Discovered: 2026-12-02 에이전트 시각화 r3 PR3(폰 Board — ☰ → Board, T244·T245). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
 - Evidence: 폰 Board(`src/renderer/src/phone/PhoneBoardPanel.tsx`)는 `/api/phone/sessions` 가 이미 주는 값(상태·이름·작업 영역·질문·오류)만 그린다. 목업 카드의 마지막 줄·시각·짧은 id 는 Mac Board 가 `peekSessions` 로 읽는 값이라 폰 응답에 없다. 팀장 칸(Group Lead)은 일부러 안 했다 — 폰은 한 화면이라 칸 여럿을 가로로 못 두고, 팀장별 묶음은 폰 목록의 Tree 가 이미 한다.
@@ -1035,11 +1030,11 @@ Any session may append to `## Open` without running a curation skill.
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
-- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기(옮기기는 2026-12-03 넣음 — T264·T265) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
+- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기(옮기기는 2026-12-03 넣음 — T264·T265) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰 페이지 — Mac 기능 전반」(체크리스트).
 - 2회차(11-28, 사람 「꽤 다른점이 있었는데」 → 「이건 수정하면 될거 같은데」): 빨간 점 · 「Collapse work」 · Back to Chat 띠 · 줄 ⋯ Copy Session ID 는 고쳤다(T210). 남은 것:
   - **터미널 링크(http·세션 링크)** — Mac 은 `@xterm/addon-web-links`(`TerminalView.tsx`), 폰 `usePhoneTerminal.ts` 엔 없다. 그냥 붙이면 안 된다: 폰 터미널은 `transform: scale()` 로 그려져(`PhoneTerminal.tsx` `phone-term-host`) xterm 의 칸 계산(`getCoordsRelativeToElement` — `getBoundingClientRect` 를 축소 안 한 칸 폭으로 나눈다)이 틀린 칸을 짚고, 「화면 폭으로 감싸기」·위 히스토리 칸은 xterm 이 아니라 따로 그린다. 세 보기에서 탭 → 칸 → 링크를 직접 풀어야 해서 M. 파일 경로 링크는 0010 밖.
   - ~~**고정(Pin)·세션 폴더로 옮기기**~~ — 2026-12-03 phone-gap-1202 에서 넣음(결정 0009 고침, T264·T265 — 줄 ⋯ Pin to Top·Move to Folder ▸, drive 만). 폴더 만들기·이름·지우기·워크스페이스 옮기기·끌어 놓기는 Mac 만으로 둔다. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
-  - **인박스 요청 → 폰 알림·목록 점** — `PhonePush.onStatus` 는 질문·턴 끝만. 아래 「폰에서 Mac 인박스 보기·바로 답」(사람 11-06 「일단 백로그로」)에 함께 묶는다.
+  - ~~**인박스 요청 → 폰 알림·목록 점**~~ — 2026-12-24 넣음(결정 0009 고침, T1030~T1034). 줄에서 바로 답하는 칸(Mac 의 Reply)은 없다 — 줄을 누르면 그 세션 Chat.
   - **헤더 ‹ › 뒤로·앞으로 · 상위 세션 바로가기 · Search Files · System Monitor(줄 관리)** — 폰은 한 화면이라 ‹ › 는 브라우저 뒤로 가기와 겹친다. Search Files 는 0010(대화가 이름 댄 파일만), 줄 관리는 0014 범위라 결정이 먼저.
 - Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. (`@` 파일·`@` 세션·고정·폴더로 옮기기는 2026-12-03 phone-gap-1202 에서 닫음.)
 - Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
@@ -1392,15 +1387,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 사람 결정.
 - Trigger: 사람이 Muse 를 Chat 으로 쓰자고 할 때.
 - Fix direction: 읽기·보내기 먼저, 질문 카드는 실제 화면 사본을 모은 뒤.
-- Owner: 없음
-
-### 폰에서 Mac 인박스 보기·바로 답
-- Discovered: 2026-11-06 폰 기능 기획 세션. 사람 결정: 「인박스는 자주 사용하지는 않아서, 일단 백로그로」.
-- Evidence: 폰 코드에 인박스가 없다 — `src/renderer/src/phone/` · `src/main/phone/` · `src/shared/phone.ts` 에서 `inbox` 검색 0건(대조: Mac 쪽 `src/main/InboxStore.ts` · `components/Inbox/` · `hooks/useInbox.ts` 는 있다). 사람도 자주 쓰지 않는다(11-06).
-- Why deferred: 쓰는 빈도가 낮고, 넣으려면 폰 서버에 인박스 경로가 새로 필요하다.
-- 2026-11-28 phone-parity-1128 덧붙임: 인박스 요청(login·review)은 폰 **알림**도 안 온다 — `PhonePush.onStatus` 는 화면 상태(질문·턴 끝)만 보고 `InboxStore` 를 모른다. 넣을 때 푸시 한 줄(세션당 1분 규칙 그대로)과 목록 줄 점을 같이.
-- Trigger: 사람이 폰에서 인박스를 찾거나, 리뷰 요청을 Dock·알림으로 놓칠 때.
-- Fix direction: `InboxStore` 를 폰 서버 경로로 내보내 목록을 보이고, 요청을 누르면 그 세션 Chat 으로 가서 답한다. 읽음은 Mac 과 같이 줄의 ✓ 로만 바꾼다(세션을 봐도 안 읽은 채 — 제보 b165acc4).
 - Owner: 없음
 
 ### `scripts/post-release.cjs` — 끝날 때 아직 안 닫은 제보를 알려 주기

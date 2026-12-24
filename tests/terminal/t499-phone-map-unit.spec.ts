@@ -1,21 +1,21 @@
 import { test, expect } from '@playwright/test'
 import type { PhoneRelatedResponse } from '../../src/shared/phone'
-import { aroundLayout, fitMapZoom, FOREST_LEVEL_GAP, FOREST_MARGIN, FOREST_PILL_WIDTH, forestLayout, MAP_FIT_MIN_ZOOM, MAP_PILL_WIDTH, nextMapZoom } from '../../src/renderer/src/phone/phoneMap'
+import { AROUND_PILL_HEIGHT, aroundLayout, fitMapZoom, FOREST_LEVEL_GAP, FOREST_MARGIN, FOREST_PILL_WIDTH, forestLayout, MAP_FIT_MIN_ZOOM, nextMapZoom } from '../../src/renderer/src/phone/phoneMap'
 
 /**
  * T499 — the phone Map's layouts (mobile-ux-1217), no Electron.
- *  Around: the nearest opener above, its other sessions beside, the ones this one opened below, two to a row,
- *  what does not fit counted. All (7bf143b5): the sidebar tree left to right — a level per column, siblings stacked, a
+ *  Around: the openers above, the nearest one's other sessions beside, the ones this one opened below, two to a row,
+ *  then what those opened (5576063a; how many before it folds is T1050). All (7bf143b5): the sidebar tree left to right — a level per column, siblings stacked, a
  *  parent level with the middle of its children, the next tree under it, loose sessions after; as wide as its levels,
  *  not its sibling count. No two pills overlap. Zoom steps, and a fit that fills the width down to a floor (fb-1220
  *  4741101f — below it the map scrolls sideways).
  */
 
 const row = (id: string, indent = 0) => ({ id, name: id, workspaceName: 'w', kind: 'opened' as const, indent })
-const pillsOverlap = (nodes: { x: number; y: number }[], width = MAP_PILL_WIDTH): boolean =>
-    nodes.some((a, i) => nodes.some((b, j) => j > i && Math.abs(a.y - b.y) < 44 && Math.abs(a.x - b.x) < width))
+const pillsOverlap = (nodes: { x: number; y: number }[], width: number, height = 44): boolean =>
+    nodes.some((a, i) => nodes.some((b, j) => j > i && Math.abs(a.y - b.y) < height && Math.abs(a.x - b.x) < width))
 
-test('T499 around: opener above, siblings beside, children below, the rest counted', () => {
+test('T499 around: openers above, siblings beside, children below, then what those opened', () => {
     const related: PhoneRelatedResponse = {
         name: 'me',
         above: [row('chief', 0), row('lead', 1)],
@@ -26,20 +26,20 @@ test('T499 around: opener above, siblings beside, children below, the rest count
     const layout = aroundLayout('me', related, 390)
     const at = (id: string) => layout.nodes.find((node) => node.id === id)!
     expect(at('lead').role).toBe('above')
-    expect(layout.nodes.find((node) => node.id === 'chief')).toBeUndefined()
+    expect(at('chief').y).toBeLessThan(at('lead').y)
     expect(at('me').role).toBe('center')
     expect(at('me').x).toBe(195)
     expect(at('lead').y).toBeLessThan(at('me').y)
     expect(at('sib1').y).toBeLessThan(at('me').y)
-    expect(['k1', 'k2', 'k3', 'k4'].every((id) => at(id).y > at('me').y)).toBe(true)
-    expect(layout.nodes.find((node) => node.id === 'k5')).toBeUndefined()
-    expect(layout.more).toEqual({ above: 1, beside: 1, below: 2 })
+    expect(['k1', 'k2', 'k3', 'k4', 'k5'].every((id) => at(id).y > at('me').y)).toBe(true)
+    expect(at('g1').role).toBe('deeper')
+    expect(layout.more).toEqual({ above: 0, beside: 0, below: 0 })
     expect(layout.edges).toContainEqual({ from: 'lead', to: 'me' })
     expect(layout.edges).toContainEqual({ from: 'me', to: 'k3' })
-    expect(pillsOverlap(layout.nodes)).toBe(false)
+    expect(pillsOverlap(layout.nodes, layout.pillWidth, AROUND_PILL_HEIGHT)).toBe(false)
     for (const node of layout.nodes) {
-        expect(node.x - MAP_PILL_WIDTH / 2).toBeGreaterThanOrEqual(0)
-        expect(node.x + MAP_PILL_WIDTH / 2).toBeLessThanOrEqual(390)
+        expect(node.x - (node.width ?? layout.pillWidth) / 2).toBeGreaterThanOrEqual(0)
+        expect(node.x + (node.width ?? layout.pillWidth) / 2).toBeLessThanOrEqual(390)
     }
 })
 

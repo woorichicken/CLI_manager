@@ -2,7 +2,7 @@ import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conv
 import { PhoneHostTag } from './SessionRow'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { MessageSquareText, PanelLeft, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
+import { Bell, MessageSquareText, PanelLeft, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
 import { sendChatCommand } from '../components/ChatView/chatContext'
 import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
@@ -51,6 +51,7 @@ export function SessionScreen({
     onMenu,
     showMenuButton,
     menuBadge = 0,
+    inboxWaiting = 0,
     offline = false,
     fallbackBanner = null,
     refreshing = false,
@@ -71,6 +72,8 @@ export function SessionScreen({
     showMenuButton: boolean
     /** other sessions waiting for an answer — shown on ☰ while the list is out of sight */
     menuBadge?: number
+    /** unread requests in the inbox: marked on the same button, apart from its number */
+    inboxWaiting?: number
     /** the Mac stopped answering: said in the header, its height unchanged (ovis headerConnection.ts) */
     offline?: boolean
     fallbackBanner?: ReactNode
@@ -160,11 +163,16 @@ export function SessionScreen({
         <div className="phone-session" data-testid="phone-session" data-session-id={session.id} data-lens={view}>
             <header className="phone-header">
                 {showMenuButton && (
-                    <button type="button" className="phone-icon-button phone-menu-button" aria-label="Sessions" data-testid="phone-menu-button" onClick={onMenu}>
+                    <button type="button" className="phone-icon-button phone-menu-button" aria-label={inboxWaiting > 0 ? `Sessions — ${inboxWaiting} in the inbox` : 'Sessions'} data-testid="phone-menu-button" onClick={onMenu}>
                         <PanelLeft size={20} />
                         {menuBadge > 0 && (
                             <span className="phone-menu-badge" data-testid="phone-menu-badge" aria-label={`${menuBadge} waiting`}>
                                 {menuBadge}
+                            </span>
+                        )}
+                        {inboxWaiting > 0 && (
+                            <span className="phone-menu-inbox" data-testid="phone-menu-inbox" title={`${inboxWaiting} in the inbox`}>
+                                <Bell size={10} strokeWidth={2.75} aria-hidden="true" />
                             </span>
                         )}
                     </button>

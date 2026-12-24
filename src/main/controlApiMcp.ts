@@ -1160,7 +1160,7 @@ function num(args: Record<string, unknown>, key: string): number | undefined {
 }
 
 /** A checklist tool on a checklist another Mac has: the same call as its REST route there (decision 0034). Null: it is this Mac's. */
-async function onChecklistOwner(service: ControlApiService, name: string, args: Record<string, unknown>, client: string, forwarded: boolean): Promise<string | null> {
+async function onChecklistOwner(service: ControlApiService, name: string, args: Record<string, unknown>, client: string, forwarded: boolean, caller?: string): Promise<string | null> {
     if (typeof args.checklist !== 'string') return null
     const item = encodeURIComponent(String(args.item ?? ''))
     const itemPath = `/items/${item}`
@@ -1169,7 +1169,7 @@ async function onChecklistOwner(service: ControlApiService, name: string, args: 
             case 'checklist_update': return { method: 'POST', body: { title: args.title, due: args.due, project: args.project } }
             case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
             case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
-            case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies } } }
+            case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, ...service.askerHere(caller) } }
             case 'checklist_answer': return { method: 'POST', rest: `${itemPath}/answer`, body: { text: str(args, 'text', true), itemId: args.item_id, askId: args.ask_id } }
             case 'checklist_check': return { method: 'POST', rest: itemPath, body: { done: bool(args, 'done') ?? true } }
             case 'checklist_remove_item': return { method: 'DELETE', rest: itemPath }
@@ -1271,7 +1271,7 @@ async function callTool(
     caller?: string,
     forwarded = false
 ): Promise<string> {
-    const elsewhere = await onChecklistOwner(service, name, args, client, forwarded)
+    const elsewhere = await onChecklistOwner(service, name, args, client, forwarded, caller)
     if (elsewhere !== null) return elsewhere
     switch (name) {
         case 'list_workspaces':

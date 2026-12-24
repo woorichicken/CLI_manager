@@ -31,6 +31,7 @@ export interface BotTypeGuard {
     requireForeground?: boolean | 'not-shell'
     stillWanted?: () => boolean
     refuseNewQuestion?: true
+    personWords?: true
 }
 
 export interface BotOpenInput {

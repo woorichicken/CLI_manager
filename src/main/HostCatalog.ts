@@ -424,6 +424,13 @@ export class HostCatalog {
         return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
     }
 
+    /** The Mac a session runs on, by the id it gave itself: this one without `remote`. */
+    macRunning(remote?: RemoteTarget): string | undefined {
+        if (!remote) return this.store.me.id
+        const host = this.deps.hosts().find((entry) => entry.target === remote.host)
+        return (host && this.entries.get(host.hostId)?.macId) ?? undefined
+    }
+
     /** The Macs an entry here leads to, by the id each gave itself. */
     reached(): string[] {
         const on = new Set(this.deps.hosts().map((host) => host.hostId))
@@ -527,6 +534,14 @@ export class HostCatalog {
                 asOf: view?.asOf ?? (appClosed ? this.entries.get(direct!.host.hostId)!.readAt : null)
             }
         })
+    }
+
+    /** The ids a listed host's app has in its list, as it last said; null when it did not answer the last look. */
+    listedIds(hostId: string): ReadonlySet<string> | null {
+        const entry = this.entries.get(hostId)
+        if (entry?.catalog !== 'ok' || this.now() - entry.catalogAt > HOST_CATALOG_STALE_MS) return null
+        const rows = entry.legacy?.sessions ?? (entry.macId ? this.store.liveRows(entry.macId) : null)
+        return rows && new Set(rows.map((row) => row.id))
     }
 
     /** CLI Manager there did not answer the last look. Its terminals may still run in its daemon; its jobs and lists need the app. */
