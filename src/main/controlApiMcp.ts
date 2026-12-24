@@ -1107,9 +1107,12 @@ function str(args: Record<string, unknown>, key: string, required = false): stri
     return value
 }
 
+/** Gemini CLI adds `wait_for_previous` to every tool's schema and sends it on; `_meta` is MCP's own. Neither is the model's mistake. */
+const ARGS_CLIENTS_ADD = ['wait_for_previous', '_meta']
+
 /** An argument the tool does not read is the caller's mistake (a link sent as `link` is silently lost) — refused, like POST /v1/inbox. */
 function refuseUnknown(tool: string, args: Record<string, unknown>, known: readonly string[]): void {
-    const unknown = Object.keys(args).filter((key) => !known.includes(key))
+    const unknown = Object.keys(args).filter((key) => !known.includes(key) && !ARGS_CLIENTS_ADD.includes(key))
     if (unknown.length === 0) return
     throw new InvalidParams(`Unknown argument${unknown.length > 1 ? 's' : ''} ${unknown.map((key) => `"${key}"`).join(', ')}. ${tool} takes: ${known.join(', ')}.`)
 }

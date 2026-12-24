@@ -192,6 +192,10 @@ test.describe('T53 inbox store', () => {
             expect(good).toContain('r1')
             expect(calls).toHaveLength(1)
             expect(calls[0]).toMatchObject({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', sessionId: 's1' })
+
+            // what an agent CLI adds by itself is not the caller's mistake
+            expect(await notify({ text: 'Sign in', session_id: 's1', wait_for_previous: true, _meta: {} })).toContain('r1')
+            expect(calls).toHaveLength(2)
         } finally {
             await server.apply({ ...DEFAULT_CONTROL_API, enabled: false })
             fs.rmSync(home, { recursive: true, force: true })
