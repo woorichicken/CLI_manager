@@ -117,7 +117,7 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
                 return opened
             },
             kept: (id) => kept.push(id),
-            notKept: (_id, why) => notKept.push(why)
+            notKept: (_id, why, sure) => notKept.push(sure ? why : `unsure: ${why}`)
         }, () => now)
     })
 
@@ -148,6 +148,21 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
         now += 60_000
         await keeper.written('far')
         expect(kept).toEqual(['far'])
+    })
+
+    test('a session not known to be a run is doubted aloud once, while its Mac is still asked each time', async () => {
+        host = { macId: 'mini', name: 'Mini', hidden: false }
+        jobs = { ok: false, why: 'unreachable', message: 'Mini can\'t be reached.' }
+        for (let i = 0; i < 3; i++) await keeper.written('far')
+        host = { macId: null, name: 'Mini', hidden: false }
+        await keeper.written('far')
+        expect(calls).toEqual(['GET mini /v1/crons', 'GET mini /v1/crons', 'GET mini /v1/crons'])
+        expect(notKept).toEqual(['unsure: Mini can\'t be reached.'])
+        host = { macId: 'mini', name: 'Mini', hidden: false }
+        jobs = answer({ crons: [{ id: 'job-1', mode: 'new' }], runs: [run()] })
+        opened = { ok: false, why: 'refused', message: 'no' } as OwnerCallResult
+        await keeper.written('far')
+        expect(notKept.slice(1), 'it is a run: said for certain').toEqual(['no'])
     })
 
     test('a Mac that is older, away or silent is said so, and asked again with the next words', async () => {

@@ -208,7 +208,7 @@ jobs, pause or resume one, run one now. Making, editing and deleting a job stay 
   terminal, bring it into the lists as opening it on the Mac does, and it is no longer closed (T1044). Reading it changes nothing.
   One that runs on another Mac is hidden there, not here: that Mac is asked to open the run (`POST /v1/crons/:id/open`, what
   opening a run from the Loop tab asks), once a session, not once a key (`HostSessionKeeper`, T1043). The words go in either
-  way; when that Mac is older or does not answer, the log and the session's events say it was not told, and the next message asks again.
+  way; when that Mac is older or does not answer, the log and the session's events say it was not told (once, when it is not known to be a run's session), and the next message asks again.
 
 ## Amendment 2026-12-24 — the phone reads the inbox and marks it read, and sends an undelivered answer again
 

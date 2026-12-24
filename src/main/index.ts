@@ -1645,9 +1645,9 @@ const hostSessionKeeper = new HostSessionKeeper({
         const target = sessionById(sessionId)?.remote?.host
         if (target) void controlApiService.refreshHostMetadata(target)
     },
-    notKept: (sessionId, why) => {
-        console.warn(`[phone] a background session on another Mac may still be closed there (${sessionId.slice(0, 8)}): ${why}`)
-        terminalEventLog.record(sessionId, 'phone-input', 'its Mac was not told to keep this session open')
+    notKept: (sessionId, why, sure) => {
+        console.warn(`[phone] ${sure ? 'a background session on another Mac may still be closed there' : 'another Mac could not be asked whether Autocron opened a session'} (${sessionId.slice(0, 8)}): ${why}`)
+        terminalEventLog.record(sessionId, 'phone-input', sure ? 'its Mac was not told to keep this session open' : 'its Mac could not be asked whether Autocron opened this session')
     }
 })
 noticeShare = new NoticeShare({
