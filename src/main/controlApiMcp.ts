@@ -1107,8 +1107,11 @@ function str(args: Record<string, unknown>, key: string, required = false): stri
     return value
 }
 
-/** Gemini CLI adds `wait_for_previous` to every tool's schema and sends it on; `_meta` is MCP's own. Neither is the model's mistake. */
-const ARGS_CLIENTS_ADD = ['wait_for_previous', '_meta']
+/**
+ * Gemini CLI adds `wait_for_previous` to every tool's schema and sends it on; agy's binary (2026-12-24) names its own
+ * `wait_for_previous_tools`; `_meta` is MCP's. None is the model's mistake.
+ */
+const ARGS_CLIENTS_ADD = ['wait_for_previous', 'wait_for_previous_tools', '_meta']
 
 /** An argument the tool does not read is the caller's mistake (a link sent as `link` is silently lost) — refused, like POST /v1/inbox. */
 function refuseUnknown(tool: string, args: Record<string, unknown>, known: readonly string[]): void {
