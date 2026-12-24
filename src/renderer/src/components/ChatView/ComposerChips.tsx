@@ -3,6 +3,8 @@ import { AlertTriangle, Bot, Check, ChevronDown, ExternalLink, Layers, ListCheck
 import type { ChatAgent, ChatSendResult, ConversationAgent, ConversationMeta } from '../../../../shared/conversation'
 import { formatTokens, modelLabel, todoProgress, type TodoItem } from './chatLib'
 import { TodoList } from './WorkBlock'
+import { chatZoom } from './chatZoom'
+import { isMac } from '../../utils/platform'
 
 /**
  * The quiet row under the message box: the model and its reasoning effort, how full the context
@@ -76,7 +78,13 @@ export function Popover({ open, onClose, children, align = 'start', testId }: { 
             return
         }
         const update = (): void => {
-            const next = placeOverChip(align, chip.getBoundingClientRect(), block.getBoundingClientRect(), panel.offsetWidth)
+            const zoom = chatZoom()
+            // Chromium: getBoundingClientRect is in the window's pixels, left/bottom in the zoomed element's own
+            const unzoomed = (element: HTMLElement): { left: number; right: number; top: number; bottom: number } => {
+                const { left, right, top, bottom } = element.getBoundingClientRect()
+                return { left: left / zoom, right: right / zoom, top: top / zoom, bottom: bottom / zoom }
+            }
+            const next = placeOverChip(align, unzoomed(chip), unzoomed(block), panel.offsetWidth)
             setPlace((prev) => (prev && prev.left === next.left && prev.right === next.right && prev.bottom === next.bottom ? prev : next))
         }
         update()
@@ -340,6 +348,24 @@ export function ModelChip({
 }
 
 /** The agent's mode (5c35cff8). Words only: the terminal's shift+tab changes it, the chat cannot. */
+export function ZoomBadge({ zoom, onReset }: { zoom: number; onReset: () => void }) {
+    if (zoom === 1) return null
+    const percent = Math.round(zoom * 100)
+    const mod = isMac ? '⌘' : 'Ctrl+'
+    return (
+        <button
+            type="button"
+            className="chat-meta-chip chat-zoom-badge"
+            data-testid="chat-zoom-badge"
+            title={`Chat zoom, in every chat — click for 100% (${mod}0). ${mod}+ and ${mod}- step it.`}
+            aria-label={`Chat zoom ${percent}% — reset to 100%`}
+            onClick={onReset}
+        >
+            {percent}%
+        </button>
+    )
+}
+
 export function ModeChip({ agent, meta }: { agent: ChatAgent | null; meta: ConversationMeta | null }) {
     const mode = meta?.mode
     if (!agent || !mode) return null
