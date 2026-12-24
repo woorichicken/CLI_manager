@@ -35,7 +35,7 @@ import { groupDir, signInControlPath, signInHostKeys, writePrivate } from './gro
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
-import { aliasMac, type GroupTold } from '../shared/macGroup'
+import { aliasMac, readGroupShown, type GroupTold } from '../shared/macGroup'
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
@@ -1155,7 +1155,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         holds: (hostId) => macGroup.view().macs?.some((mac) => mac.hostIds.includes(hostId)) ?? false,
         takesFrom: (macId) => hostCatalog.inRange(macId),
         view: () => macGroup.view(),
-        join: (macIds) => macGroup.join(macIds, undefined, false),
+        join: (macIds) => macGroup.joinByCall(macIds),
         removePlan: (macId) => macGroup.removePlan(macId),
         remove: (macId) => macGroup.remove(macId)
     },
@@ -1564,7 +1564,7 @@ const addMac = new AddMac({
             off: id !== hostCatalog.me.id && direct.find((mac) => mac.id === id)?.reachable !== true
         }))
     },
-    confirm: (added) => macGroup.confirm([], added),
+    confirm: (added, agreed) => macGroup.confirm([], added, agreed),
     onData: (data) => mainWindow?.webContents.send(MAC_SIGN_IN_CHANNEL, { data }),
     onSignedIn: (ok) => mainWindow?.webContents.send(MAC_SIGN_IN_CHANNEL, { signedIn: ok })
 })
@@ -3542,9 +3542,11 @@ app.whenReady().then(async () => {
         fromMainWindow(event)
         addMac.cancel()
     })
-    ipcMain.handle('mac-group-confirm', (event, macIds: unknown) => {
+    ipcMain.handle('mac-group-confirm', (event, macIds: unknown, shown: unknown) => {
         fromMainWindow(event)
-        return macGroup.confirm(Array.isArray(macIds) ? macIds.filter((id): id is string => typeof id === 'string') : [])
+        const seen = readGroupShown(shown)
+        if (!seen) return { ok: false, message: 'Could not change the group.' }
+        return macGroup.confirm(Array.isArray(macIds) ? macIds.filter((id): id is string => typeof id === 'string') : [], undefined, { shown: seen })
     })
     ipcMain.handle('mac-group-make-logins', (event, macId: unknown) => {
         fromMainWindow(event)

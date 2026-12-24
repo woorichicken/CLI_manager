@@ -75,10 +75,27 @@ export interface GroupReach {
     problem: GroupProblem | null
 }
 
+/** A build that has this keeps `noLogins` and `over` of a row, and makes no login against them. 1.62.0 drops both. */
+export const KEEPS_NO_LOGINS = 'no-logins'
+export const GROUP_FEATURES: readonly string[] = [KEEPS_NO_LOGINS]
+
+/** What the person was looking at when they agreed: the other members, and the logins that would be made, by name. */
+export interface GroupShown {
+    members: string[]
+    logins: Array<{ from: string; to: string }>
+}
+
+export function readGroupShown(value: unknown): GroupShown | null {
+    const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    const isLogin = (login: unknown): login is GroupShown['logins'][number] => !!login && typeof login === 'object' && typeof (login as { from?: unknown }).from === 'string' && typeof (login as { to?: unknown }).to === 'string'
+    if (!Array.isArray(raw.members) || !raw.members.every((id) => typeof id === 'string') || !Array.isArray(raw.logins) || !raw.logins.every(isLogin)) return null
+    return { members: raw.members as string[], logins: raw.logins }
+}
+
 /** What one Mac says of itself and the group when it is asked directly (`GET /v1/group`). */
 export interface GroupInfo {
     /** `was`: the id the group knows it by, when its own has changed since. `userRefused`: its account name can be in no card. */
-    mac: { id: string; name: string; version?: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach; userRefused?: true }
+    mac: { id: string; name: string; version?: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach; userRefused?: true; /** What its build can do with a group (`GROUP_FEATURES`). */ features?: string[] }
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
@@ -247,7 +264,8 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     return {
         mac: {
             id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(mac.version) ? { version: mac.version } : {}), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
-            ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {}), ...(userRefused ? { userRefused: true as const } : {})
+            ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {}), ...(userRefused ? { userRefused: true as const } : {}),
+            ...(Array.isArray(mac.features) ? { features: mac.features.filter((name): name is string => typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name)).slice(0, 20) } : {})
         },
         group, reaches, ...(Object.keys(left).length ? { left } : {})
     }
@@ -277,7 +295,11 @@ export function newerRow(a: GroupRow, b: GroupRow): GroupRow {
     if (a.version !== b.version) return a.version > b.version ? a : b
     if (!!a.removed !== !!b.removed) return a.removed ? a : b
     const key = (row: GroupRow): string => `${row.by}\n${row.at}\n${row.name}`
-    return key(a) <= key(b) ? a : b
+    const kept = key(a) <= key(b) ? a : b
+    if (a.by !== b.by || a.at !== b.at) return kept
+    // the same change, and one of the two may have come by a build that drops these: they are still true
+    const over = [...new Set([...(a.hasLogin?.over ?? []), ...(b.hasLogin?.over ?? [])])].sort()
+    return { ...kept, ...(kept.hasLogin && over.length ? { hasLogin: { ...kept.hasLogin, over } } : {}), ...(a.noLogins || b.noLogins ? { noLogins: true as const } : {}) }
 }
 
 export function mergeRows(a: readonly GroupRow[], b: readonly GroupRow[]): GroupRow[] {

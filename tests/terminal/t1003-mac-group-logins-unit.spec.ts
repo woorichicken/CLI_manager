@@ -395,11 +395,12 @@ test.describe('T1003 signing in to a new Mac', () => {
         let waits = false
         let user = 'june'
         let cannot: string | null = null
+        let agreed: Parameters<AddMacDeps['confirm']>[1] = {}
         const again: unknown[] = []
         const deps: AddMacDeps = {
             sshBinary: book.ssh, controlDir: book.controlDir, dir: book.groupDir, knownHosts: path.join(book.home, '.ssh', 'known_hosts'), me: () => macs[0], macs: () => macs,
             ask: async () => ({ mac: { id: 'mac-Studio', name: 'Studio', version: '1.2.3', reach: { user, port: studio.port, hosts: ['studio.local'], hostKey, problem: null } }, group: null, reaches: [] }),
-            isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, cannotAdd: () => cannot, leftOut: () => ['Air'], confirm: async () => ({ ok: true }), onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
+            isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, cannotAdd: () => cannot, leftOut: () => ['Air'], confirm: async (_added, how) => { agreed = how; return { ok: true } }, onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
             // the person's «yes», then ssh as it is
             spawnPty: (file, args) => {
                 // what the person types at the prompt: the way in is there for this one sign-in
@@ -439,7 +440,12 @@ test.describe('T1003 signing in to a new Mac', () => {
         expect(await later.start('studio')).toEqual({ step: 'signin' })
         expect(await signIn(later)).toBe(true)
         expect(await later.look()).toMatchObject({ step: 'confirm', plan: { lines: expect.arrayContaining([{ name: 'Studio', count: 2 }]) } })
+        // Cancel counts while it waits for its turn
+        const pressed = later.confirm()
+        expect([agreed.shown!.members, agreed.isWanted!()]).toEqual([['mac-Book', 'mac-Office'], true])
         later.cancel()
+        expect(agreed.isWanted!()).toBe(false)
+        await pressed
         await expect.poll(check).not.toBe(0)
         // the same Mac, a member by now that has not answered under its own login: it is taken for that, and the connection stays
         waits = true

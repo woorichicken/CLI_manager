@@ -17,7 +17,7 @@ function api(name: string): ControlApiService {
     return new ControlApiService({
         store: { get: () => [], set: () => undefined }, terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }), mirror: quiet, broadcast: () => undefined,
         hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet, remoteHosts: () => hosts.list(),
-        macGroup: { info: () => group.info(), holds: () => false, takesFrom: () => true, view: () => group.view(), join: (ids: string[]) => group.join(ids, undefined, false), removePlan: (id: string) => group.removePlan(id), remove: (id: string) => group.remove(id) }
+        macGroup: { info: () => group.info(), holds: () => false, takesFrom: () => true, view: () => group.view(), join: (ids: string[]) => group.joinByCall(ids), removePlan: (id: string) => group.removePlan(id), remove: (id: string) => group.remove(id) }
     } as unknown as ControlApiDeps)
 }
 const mcp = async (name: string, tool: string, args: unknown, forwarded = false): Promise<{ failed: boolean; text: string }> => {
@@ -140,7 +140,7 @@ for (const where of ['on one Mac', 'on two members']) {
         expect((await api('Book').addToMacGroup({ macs: ['Air'] })).added).toEqual(['Air'])
         await net.round(3)
         const [book, air] = [net.macs.get('Book')!.group, net.macs.get('Air')!.group]
-        const both = await Promise.all([book.confirm([net.id('Office')]), (where === 'on one Mac' ? book : air).join([net.id('Studio')], undefined, false)])
+        const both = await Promise.all([book.confirm([net.id('Office')]), (where === 'on one Mac' ? book : air).joinByCall([net.id('Studio')])])
         expect(both.map((answer) => answer.ok)).toEqual([true, true])
         await net.round(12)
         for (const name of four) expect(net.macs.get(name)!.group.members(), name).toHaveLength(4)
@@ -148,3 +148,77 @@ for (const where of ['on one Mac', 'on two members']) {
         expect(Object.fromEntries(four.map((name) => [name, lines(name)]))).toEqual({ Book: 1, Air: 0, Office: 0, Studio: 0 })
     })
 }
+
+test('what the person agreed to in the window is the list they saw: another one by its turn, or Cancel, and nothing is written', async () => {
+    test.setTimeout(120_000)
+    const four = ['Book', 'Air', 'Office', 'Studio']
+    for (const name of four) await net.add(name)
+    twoWays('Book', 'Air', 'Office')
+    for (const name of ['Book', 'Air']) {
+        net.own(name, 'Studio')
+        net.own('Studio', name)
+    }
+    await net.round(3)
+    const { group } = net.macs.get('Book')!
+    expect((await api('Book').addToMacGroup({ macs: ['Air'] })).added).toEqual(['Air'])
+    await net.round(2)
+    const before = four.map(keys)
+    const shown = (): { members: string[]; logins: Array<{ from: string; to: string }> } => {
+        const view = group.view()
+        return { members: view.macs!.map((mac) => mac.id), logins: view.candidates.filter((mac) => mac.name === 'Office').flatMap((mac) => mac.needs) }
+    }
+    const fresh = net.newMac('Studio')
+    let letGo: () => void = () => undefined
+    net.askHeld = new Promise((resolve) => { letGo = resolve })
+    const byCall = api('Book').addToMacGroup({ macs: ['Studio'] })
+    const seen = shown()
+    expect(seen.members).toEqual([net.id('Air')])
+    let isWanted = true
+    const pressed = group.confirm([net.id('Office')], undefined, { shown: seen })
+    const cancelled = group.confirm([net.id('Office')], undefined, { shown: seen, isWanted: () => isWanted })
+    isWanted = false
+    net.askHeld = null
+    letGo()
+    expect((await byCall).added).toEqual(['Studio'])
+    expect(await pressed).toMatchObject({ ok: false, message: expect.stringContaining('not the ones listed') })
+    expect(await cancelled).toMatchObject({ ok: false, message: expect.stringContaining('Cancelled') })
+    await net.round(4)
+    expect(group.members()).toHaveLength(3)
+    expect(four.map(keys)).toEqual(before)
+    // «Add a Mac» is told the same way
+    expect(await group.confirm([], { ...fresh, id: 'mac-another-1', name: 'Another' }, { shown: seen })).toMatchObject({ ok: false, message: expect.stringContaining('not the ones listed') })
+    // the new list says which logins that means, and agreed to, they are made
+    const now = shown()
+    expect(now.logins).toHaveLength(2)
+    expect(await group.confirm([net.id('Office')], undefined, { shown: { ...now, logins: [] } })).toMatchObject({ ok: false })
+    // «Add a Mac» lists this Mac among them
+    expect(await group.confirm([net.id('Office')], undefined, { shown: { ...now, members: [net.id('Book'), ...now.members] } })).toEqual({ ok: true })
+    await net.round(12)
+    expect(Object.fromEntries(four.map((name) => [name, lines(name)]))).toEqual({ Book: 0, Air: 0, Office: 1, Studio: 1 })
+})
+
+test('a call adds nobody while a Mac of the group is too old for it or does not say; the window does as before', async () => {
+    test.setTimeout(120_000)
+    for (const name of all) await net.add(name)
+    twoWays(...all)
+    net.macs.get('Office')!.is162 = true
+    await net.round(3)
+    const book = api('Book')
+    const why = async (macs: string[]): Promise<unknown> => book.addToMacGroup({ macs }).then(() => 'taken', (error) => [error.code, error.details])
+    expect(await why(['Office'])).toEqual(['needs_update', { update: ['Office'], silent: [] }])
+    expect(net.macs.get('Book')!.group.group).toBeNull()
+    expect(await net.macs.get('Book')!.group.confirm([net.id('Office')])).toEqual({ ok: true })
+    await net.round(3)
+    expect(await why(['Studio']), 'an old one that is a member already').toEqual(['needs_update', { update: ['Office'], silent: [] }])
+    // updated, and nothing else about it changed: it is asked again
+    net.macs.get('Office')!.is162 = false
+    net.macs.get('Office')!.sim.down = true
+    await net.round(1)
+    expect(await why(['Studio'])).toEqual(['needs_update', { update: [], silent: ['Office'] }])
+    net.macs.get('Office')!.sim.down = false
+    await net.round(3)
+    expect((await book.addToMacGroup({ macs: ['Studio'] })).added).toEqual(['Studio'])
+    await net.round(3)
+    for (const name of all) expect(net.macs.get(name)!.group.members(), name).toHaveLength(3)
+    expect(all.map(lines)).toEqual([0, 0, 0])
+})

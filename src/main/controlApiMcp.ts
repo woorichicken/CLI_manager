@@ -469,7 +469,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'group_add_macs',
         description:
-            "Make Macs that are registered here and already open each other one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other's terminals, and with a first group the registered Macs that are not in it (leftOut) stop sharing notices, jobs, checklists, loops and the inbox. A Mac that is a member already comes back in already. Refused with needs_logins when ssh logins would have to be made, and a Mac that is not registered is not known: the person does both in Settings › Remote hosts › My Macs.",
+            "Make Macs that are registered here and already open each other one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other's terminals, and with a first group the registered Macs that are not in it (leftOut) stop sharing notices, jobs, checklists, loops and the inbox. A Mac that is a member already comes back in already. Refused with needs_update when a Mac of the group is off or its CLI Manager is too old for this (the user updates it), with needs_logins when ssh logins would have to be made, and a Mac that is not registered is not known: the person does both in Settings › Remote hosts › My Macs.",
         inputSchema: {
             type: 'object',
             properties: { macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates.' } },

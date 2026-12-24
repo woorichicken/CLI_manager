@@ -46,7 +46,11 @@ taken back alone, and a list of who holds one.
    My Macs, so registering a Mac by the API and then grouping it is no way around the window. **Only a caller on the Mac
    itself**: a call passed on from another Mac is refused. **`DELETE /v1/hosts/:host` on a member** still answers
    `409 in_group`. A row that joined this way says so (`noLogins`): when another member adds a Mac at the same moment, no
-   login is made between the two until the person asks for it in My Macs. 1.62.0 does not know that mark.
+   login is made between the two until the person asks for it in My Macs. 1.62.0 drops that mark and makes the login, so a
+   call is taken only when every Mac of the group, asked at that moment, says its build keeps it (`mac.features`:
+   `no-logins`); one that is too old or does not answer is named. The window adds Macs as before. What the person agrees to
+   there is the list they were looking at: when it is another one by the time it is written, nothing is, and they are asked
+   again; Cancel counts until then. None of this is a wall: who may open a session on a Mac can call it from there.
 6. **«Remote Login» is not turned on by the app.** When it is off, the row says where the switch is (System Settings ›
    General › Sharing), and what is left goes on once it is on.
 

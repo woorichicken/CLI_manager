@@ -3020,6 +3020,7 @@ export class ControlApiService {
         const known = [me, ...this.membersByName(members), ...candidates]
         const picked = new Map(macs.map((ref: string) => groupMac(ref, known)).map((mac) => [mac.id, mac.name]))
         const answer = await group.join([...picked.keys()])
+        if (!answer.ok && (answer.update?.length || answer.silent?.length)) throw new ControlApiError(409, 'needs_update', answer.message, { update: answer.update, silent: answer.silent })
         if (!answer.ok && answer.needs) throw new ControlApiError(409, 'needs_logins', `${answer.message} CLI Manager can make these ssh logins once the person agrees: Settings › Remote hosts › My Macs.`, { needs: answer.needs })
         if (!answer.ok) throw new ControlApiError(409, 'group_refused', answer.message)
         const names = (ids: string[]): string[] => ids.map((id) => picked.get(id) ?? id)
@@ -3044,7 +3045,7 @@ export class ControlApiService {
                     `Sessions running on ${plan.name} leave the lists of the others. They go on there; one over plain ssh, without tmux or CLI Manager there, may end.`,
                     ...(plan.madeLogins ? [`The ssh logins CLI Manager made between ${plan.name} and the others go, and connections open over them are closed.`] : []),
                     `Notices, jobs, checklists, loops and the inbox are not shared with ${plan.name} any more.`,
-                    'To take it in again it has to be registered again first, by the person.'
+                    'To take it in again it has to be registered again first, on both sides.'
                 ]
             }
         }

@@ -27,12 +27,12 @@ declare global {
             updateRemoteHost: (id: string, input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
             getMacGroup: () => Promise<import('../../shared/macGroup').MacGroupView>
-            confirmMacGroup: (macIds: string[]) => Promise<{ ok: true } | { ok: false; message: string }>
+            confirmMacGroup: (macIds: string[], shown: import('../../shared/macGroup').GroupShown) => Promise<{ ok: true } | { ok: false; message: string }>
             startAddMac: (address: string, newKey?: boolean) => Promise<import('../../shared/macGroup').GroupAddStep>
             signInToMac: (cols: number, rows: number) => Promise<boolean>
             typeToMac: (data: string) => void
             lookAtMac: () => Promise<import('../../shared/macGroup').GroupAddStep>
-            confirmAddMac: () => Promise<{ ok: true } | { ok: false; message: string }>
+            confirmAddMac: () => Promise<{ ok: true } | { ok: false; message: string; changed?: true }>
             cancelAddMac: () => Promise<void>
             onMacSignIn: (callback: (said: { data?: string; signedIn?: boolean }) => void) => () => void
             planMacRemoval: (macId: string) => Promise<import('../../shared/macGroup').GroupRemovePlan | null>

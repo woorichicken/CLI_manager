@@ -502,6 +502,16 @@ test.describe('T1001 what one Mac writes on another', () => {
         }
     })
 
+    test('what a build that does not know them dropped of a row is still true: the same change keeps both marks', () => {
+        const row: GroupRow = { id: 'mac-11111', name: 'M', version: 2, at: 5, by: 'mac-22222', hasLogin: { to: ['mac-22222'], from: [], over: ['mac-33333'] }, noLogins: true }
+        const { noLogins: _mark, ...rest } = row
+        const dropped: GroupRow = { ...rest, hasLogin: { to: ['mac-22222'], from: [] } }
+        for (const rows of [mergeRows([row], [dropped]), mergeRows([dropped], [row])]) expect(rows).toEqual([row])
+        // another change of the same number is another word, not half of this one
+        for (const other of [{ ...dropped, at: 6 }, { ...dropped, by: 'mac-44444' }]) expect([row, other]).toContainEqual(newerRow(row, other))
+        expect(newerRow(row, { ...dropped, version: 3 }).noLogins).toBeUndefined()
+    })
+
     test('the words of a row', () => {
         const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, setting: false, signIn: null, problems: [], sameNetwork: false, missing: [], ...over })
         const words = (over: Partial<GroupMacView>): ReturnType<typeof groupMacWords> => groupMacWords(mac(over), () => '3:22 PM')

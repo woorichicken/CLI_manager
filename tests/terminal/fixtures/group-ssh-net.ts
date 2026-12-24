@@ -30,6 +30,8 @@ export interface SshMac {
     behind?: boolean
     /** Its macOS account name, when it is not this one's. */
     user?: string
+    /** It runs 1.62.0: it does not say what it can do, and drops what it does not know of a row. */
+    is162?: boolean
     /** «Sessions from other Macs» was switched on. */
     letIn: boolean
     /** Destinations whose connection was ended. */
@@ -45,6 +47,13 @@ export class GroupSshNet {
     readonly macs = new Map<string, SshMac>()
 
     private made = 0
+    /** What a Mac says when asked is on its way until this is settled. */
+    askHeld: Promise<void> | null = null
+
+    /** As 1.62.0 reads and passes on a group. */
+    private static as162<T>(value: T): T {
+        return JSON.parse(JSON.stringify(value, (key, entry) => (['noLogins', 'over', 'features'].includes(key) ? undefined : entry)))
+    }
 
     constructor() {
         this.net.extras = (sim) => ({
@@ -114,12 +123,17 @@ export class GroupSshNet {
                 const own = mac.hosts.list().find((host) => host.id === there.hostIds[0])
                 return there.id && own ? [[there.id, { ...(own.defaultCwd ? { defaultCwd: own.defaultCwd } : {}), ...(own.claudeAccount?.mode === 'fixed' ? { account: own.claudeAccount.name } : {}) }]] : []
             })),
-            ask: async (host) => JSON.parse(JSON.stringify(this.signIn(mac, host).group.info())),
+            ask: async (host) => {
+                const there = this.signIn(mac, host)
+                const said = JSON.parse(JSON.stringify(there.group.info()))
+                if (this.askHeld) await this.askHeld
+                return there.is162 || mac.is162 ? GroupSshNet.as162(said) : said
+            },
             drop: (entries) => { for (const { hostId } of entries) mac.hosts.remove(hostId) },
             closeDoor: (destination) => { mac.closed.push(destination) },
             onRange: () => this.catalog(name).rangeChanged(), onChange: () => undefined, now: () => this.net.now, newGroupId: () => `group-of-${name}${this.made++ ? `-${this.made}` : ''}`
         })
-        mac.folder = new ToldFolder(path.join(box.groupDir, 'told'), (told) => mac.group.take(told))
+        mac.folder = new ToldFolder(path.join(box.groupDir, 'told'), (told) => mac.group.take(mac.is162 ? GroupSshNet.as162(told) : told))
         this.macs.set(name, mac)
         return mac
     }
