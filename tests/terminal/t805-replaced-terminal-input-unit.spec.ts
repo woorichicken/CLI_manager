@@ -529,23 +529,30 @@ for (const kind of ['viewer', 'remote'] as const) {
     })
 }
 
-for (const { name, input, wrote } of [
-    { name: 'text', input: { text: 'old' }, wrote: ['old', '\r'] },
-    { name: 'keys', input: { keys: ['up', 'enter'] }, wrote: ['\x1b[A', '\r'] }
-]) {
-    test(`T805 control: ${name} sent while the shell starts again is typed once the same one is attached, and what was under way before is not`, async () => {
-        const { host, a, first } = await shown('local')
-        const finish = await a.hold(text('before'))
-        const sent = a.send(input)
-        await a.lose()
-        const answered = await starting(a, host)
-        expect(await finish()).toMatchObject(notTaken)
-        expect(host.typed()).toEqual([])
-        answered()
-        expect(await sent).toBe('sent')
-        expect(host.typed()).toEqual(wrote.map((data) => `${first}:${data}`))
-    })
+/** Sent behind input that was under way when the connection was lost; the same shell is attached again before its turn. */
+async function sentWhileStartingAgain(input: Parameters<App['send']>[0]): Promise<{ sent: unknown; typed: string[]; first: unknown }> {
+    const { host, a, first } = await shown('local')
+    const finish = await a.hold(text('before'))
+    const sent = a.send(input)
+    await a.lose()
+    const answered = await starting(a, host)
+    expect(await finish()).toMatchObject(notTaken)
+    expect(host.typed()).toEqual([])
+    answered()
+    return { sent: await sent, typed: host.typed(), first }
 }
+
+test('T805 control: text sent while the shell starts again is typed once the same one is attached, and what was under way before is not', async () => {
+    const { sent, typed, first } = await sentWhileStartingAgain({ text: 'old' })
+    expect(sent).toBe('sent')
+    expect(typed).toEqual([`${first}:old`, `${first}:\r`])
+})
+
+test('T805 keys sent before the shell starts again were for the screen of then: refused, though the same shell is attached', async () => {
+    const { sent, typed } = await sentWhileStartingAgain({ keys: ['up', 'enter'] })
+    expect(sent).toMatchObject({ code: 'host_reconnecting', details: { written: false } })
+    expect(typed).toEqual([])
+})
 
 test('T805 the Enter that meets the shell starting again is not pressed in another one, and the answer says the text was typed', async () => {
     const { host, a, first } = await shown('local')

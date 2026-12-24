@@ -488,6 +488,50 @@ test('a session closed or released between two keys is answered as that, not as 
     }
 })
 
+/** The first call's key brings a new screen; the second was sent before it, and waits its turn behind the first. */
+async function twoKeyCalls(startsLater: boolean): Promise<{ writes: string[]; second: unknown }> {
+    const events = new EventEmitter()
+    let there = !startsLater
+    const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => there } as never)
+    const start = async (): Promise<void> => {
+        events.emit('created', 's', COLS, ROWS)
+        await mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+        there = true
+    }
+    if (!startsLater) await start()
+    const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', initialCommand: 'claude', cliToolName: 'claude' }] }] }
+    const writes: string[] = []
+    const service = new ControlApiService({
+        store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
+        broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} }, mirror,
+        terminals: {
+            events, hasTerminal: () => there, attachedPty: () => 'pty', hasChildProcess: async () => true,
+            foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:10', behind: () => null,
+            writeInput: (_id: string, value: string) => {
+                writes.push(value)
+                if (!startsLater && writes.length === 1) void mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+                return true
+            }
+        }
+    } as unknown as ControlApiDeps)
+    const first = service.sendInput('s', { keys: ['down'] })
+    const second = service.sendInput('s', { keys: ['enter'] }).then(() => 'typed', (e) => ({ code: e.code, written: e.details?.written }))
+    if (startsLater) {
+        await start()
+        events.emit('created', 's', COLS, ROWS)
+    }
+    await first
+    return { writes, second: await second }
+}
+
+test('a key that waited its turn is for the screen it was sent on, not for the one laid down meanwhile', async () => {
+    expect(await twoKeyCalls(false)).toEqual({ writes: ['\x1b[B'], second: { code: 'host_reconnecting', written: false } })
+})
+
+test('keys sent before the terminal is there go in once it is', async () => {
+    expect(await twoKeyCalls(true)).toEqual({ writes: ['\x1b[B', '\r'], second: 'typed' })
+})
+
 /** Taken with «yes» while its terminal starts, so nobody would hear a «no» when it is typed at last. */
 const START_INPUT = [['one', 'direct'], ['two', 'keys'], ['three\r', 'startup']] as const
 
