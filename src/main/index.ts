@@ -684,13 +684,13 @@ function currentUsername(): string | undefined {
     }
 }
 
-/** Bounded: quitting must not wait on a mirror that never answers. */
+/** Bounded: quitting must not wait on a mirror that never answers, nor stop at a save that fails. */
 const HISTORY_SAVE_ON_QUIT_TIMEOUT_MS = 2000
 
 async function saveHistoryBeforeQuit(): Promise<void> {
     endedSessions.finishAll()
     await Promise.race([
-        scrollbackStore.saveDirty(),
+        scrollbackStore.saveDirty().catch((error) => console.error('[scrollback] could not save before quitting', error)),
         new Promise((resolve) => setTimeout(resolve, HISTORY_SAVE_ON_QUIT_TIMEOUT_MS))
     ])
 }

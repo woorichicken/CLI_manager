@@ -169,11 +169,15 @@ export class EndedSessions {
         for (const { session, workspaceId } of [...this.waiting.values()]) if (matches(session, workspaceId)) this.finish(session.id)
     }
 
-    /** The app quits: what waits is ended, except what the person took back — that is put back now, if it can be. */
+    /** The app quits: what waits is ended, except what the person took back — that is put back now, if it can be. Never throws: the app has to be able to quit. */
     finishAll(): void {
         for (const { session, undoFailed } of [...this.waiting.values()]) {
-            if (undoFailed) this.undo(session.id)
-            else this.finish(session.id)
+            try {
+                if (undoFailed) this.undo(session.id)
+                else this.finish(session.id)
+            } catch (error) {
+                console.error('[ended-sessions] could not end', session.id, 'now, the next start does:', error)
+            }
         }
     }
 

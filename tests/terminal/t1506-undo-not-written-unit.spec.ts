@@ -222,3 +222,38 @@ for (const unreadable of ['missing', 'broken'] as const) {
         expect([quit.closed, quit.ids()]).toEqual([[], ['a', 'b', 'c']])
     })
 }
+
+for (const [what, breakIt] of [
+    ['cannot be written', fillDisk],
+    ['is broken', (w: World): void => { w.unreadable = 'broken' }]
+] as const) {
+    test(`T1506 the app can quit while the settings file ${what}, and the next start ends what waited`, async () => {
+        const w = world()
+        w.ended.end('w', 'a')
+        w.ended.end('w', 'b')
+        breakIt(w)
+        expect(() => w.ended.finishAll()).not.toThrow()
+        w.unreadable = undefined
+        w.failing.clear()
+        const next = world(w.data)
+        next.ended.recover()
+        expect(next.closed.sort()).toEqual(['a', 'b'])
+        expect(next.ids()).toEqual(['c'])
+    })
+}
+
+test('T1506 one session that cannot be ended when the app quits does not keep the others from it', async () => {
+    const w = world()
+    w.ended.end('w', 'a')
+    w.ended.end('w', 'b')
+    const finish = w.ended.finish.bind(w.ended)
+    w.ended.finish = (id) => {
+        if (id === 'a') throw new Error('ENOSPC: no space left on device')
+        finish(id)
+    }
+    w.ended.finishAll()
+    expect(w.closed).toEqual(['b'])
+    w.ended.finish = finish
+    w.ended.finishAll()
+    expect(w.closed).toEqual(['b', 'a'])
+})
