@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat } from 'lucide-react'
-import type { CronInput, CronRun, CronState, CronView } from '../../../../shared/autocron'
+import { botOfCron, type CronInput, type CronRun, type CronState, type CronView } from '../../../../shared/autocron'
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
@@ -8,6 +8,7 @@ import { useLoopPageActive } from './loopPageActive'
 import type { LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
 import { AutocronBotField } from './AutocronBotField'
+import { AutocronOwnerBotField, ownerBotWords } from './AutocronOwnerBotField'
 import { CronAgentCommand } from './CronAgentCommand'
 import type { OwnerCronDetail } from '../../../../shared/sharedCrons'
 import { OwnerCronDetailView, OwnerCronRow, OwnerMacFilter } from './OwnerCrons'
@@ -141,6 +142,8 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
     const [cwd, setCwd] = useState(initial?.cwd ?? '')
     const [loopProjectId, setLoopProjectId] = useState(initial?.loopProjectId ?? loopProjects[0]?.id ?? '')
     const [bot, setBot] = useState(initial?.bot ?? defaults?.bot ?? '')
+    // a bot job turned into another kind stays with the bot it woke, unless the person picks otherwise
+    const [ownerBot, setOwnerBot] = useState((initial ? botOfCron(initial) : defaults?.bot) ?? '')
     const [task, setTask] = useState<'prompt' | 'tidy'>(initial ? (initial.task === 'tidy' ? 'tidy' : 'prompt') : defaults?.task ?? 'prompt')
     const [prompt, setPrompt] = useState(initial?.prompt ?? defaults?.prompt ?? '')
     const [schedule, setSchedule] = useState(initial?.schedule ?? '0 8 * * *')
@@ -167,6 +170,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         setMacId(id)
         setCwd('')
         setBot('')
+        setOwnerBot('')
         setLoopProjectId(id ? '' : ownLoops[0]?.id ?? '')
     }
     useEffect(() => {
@@ -176,7 +180,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
     // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
     useEffect(() => {
         setError(null)
-    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, bot, task, prompt, schedule, policy, withinHours])
+    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, bot, ownerBot, task, prompt, schedule, policy, withinHours])
 
     const preview = useMemo(() => {
         const parsed = parseCron(schedule)
@@ -198,7 +202,9 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         missed: { policy, withinMinutes: policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes) },
         ...(mode === 'new'
             ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
-            : mode === 'attach' ? { loopProjectId } : { bot, task })
+            : mode === 'attach' ? { loopProjectId } : { bot, task }),
+        // sent only when it was changed here: the job's digest does not cover it, so an untouched one must not go over another's
+        ...(mode !== 'bot' && ownerBot !== ((initial?.mode !== 'bot' && initial?.ownerBot) || '') ? { ownerBot: ownerBot || null } : {})
     }
 
     const save = async (runNow: boolean) => {
@@ -344,6 +350,8 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                         )}
                     </div>
                 )}
+
+                {mode !== 'bot' && <AutocronOwnerBotField value={ownerBot} onChange={setOwnerBot} label={label} field={field} elsewhere={mac ? { name: mac.name, bots: there ? there.bots : undefined } : undefined} />}
 
                 {!(mode === 'bot' && task === 'tidy') && (
                     <div>
@@ -527,6 +535,9 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
                 <dt className="text-gray-500 whitespace-nowrap">Schedule</dt><dd className="text-gray-300 font-mono min-w-0 break-words">{cron.schedule}</dd>
                 <dt className="text-gray-500 whitespace-nowrap">Next run</dt><dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-next">{!cron.enabled ? 'paused' : cron.apiOff ? 'waits for the Control API' : formatWhen(cron.nextRunAt)}</dd>
                 <dt className="text-gray-500 whitespace-nowrap">If missed</dt><dd className="text-gray-300 min-w-0 break-words">{MISSED_LABELS[cron.missed.policy]}{cron.missed.policy === 'once' ? ` (within ${cron.missed.withinMinutes / 60} h)` : ''}</dd>
+                {cron.mode !== 'bot' && cron.ownerBot && (
+                    <><dt className="text-gray-500 whitespace-nowrap">Belongs to</dt><dd className={`min-w-0 break-words ${cron.ownerBotMissing ? 'text-amber-300' : 'text-gray-300'}`} data-testid="autocron-owner-bot-line">{ownerBotWords(cron.ownerBot, cron.ownerBotMissing)}</dd></>
+                )}
                 <dt className="text-gray-500 whitespace-nowrap">Made by</dt>
                 <dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-made-by">
                     {cron.createdBy === 'app' ? 'This app' : `Control API client "${cron.createdBy}" — runs only while the API is on`}

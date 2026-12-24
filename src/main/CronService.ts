@@ -628,7 +628,8 @@ export class CronService {
             nextRunAt: parsed.ok && job.enabled && !apiOff ? nextRun(parsed.schedule, this.now()) : null,
             lastRun,
             ...(problem ? { problem } : {}),
-            ...(apiOff ? { apiOff: true } : {})
+            ...(apiOff ? { apiOff: true } : {}),
+            ...(job.mode !== 'bot' && job.ownerBot && this.deps.bots && !this.deps.bots.exists(job.ownerBot) ? { ownerBotMissing: true } : {})
         }
     }
 
