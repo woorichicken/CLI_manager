@@ -350,10 +350,11 @@ function parseTable(lines: string[], start: number, within = 0): { block: Markdo
 
 
 /** A line that opens a fence: its indent, its backticks, and what follows them. With a backtick in that, it is a line of text. */
-const fenceOpen = /^( {0,3})(`{3,})([^`]*)$/;
-/** A fence of `ticks` backticks ends at a line of as many, or more. */
-function closesFence(line: string, ticks: number): boolean {
-  return (/^\s{0,3}(`{3,})\s*$/.exec(line)?.[1]?.length ?? 0) >= ticks;
+const fenceOpen = /^([ \t]*)(`{3,})([^`]*)$/;
+/** A fence of `ticks` backticks ends at a line of as many, or more, up to three columns further in than it began. */
+function closesFence(line: string, ticks: number, indent: number): boolean {
+  const close = /^(\s*)(`{3,})\s*$/.exec(line);
+  return close !== null && (close[2] ?? "").length >= ticks && (close[1] ?? "").length <= indent + 3;
 }
 
 function startsBlock(lines: string[], index: number, html = false): boolean {
@@ -397,7 +398,7 @@ function parseList(lines: string[], start: number): { block: ListBlock; next: nu
         index = table.next;
         continue;
       }
-      if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !/^\s*`{3,}[^`]*$/.test(line)) {
+      if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !fenceOpen.test(line)) {
         const item = block.items.at(-1)!;
         const last = item.blocks?.at(-1);
         if (last === undefined) {
@@ -492,7 +493,7 @@ export function parseMarkdown(source: string, depth = 0, html = false): Markdown
       const ticks = (fence[2] ?? "").length;
       const body: string[] = [];
       index += 1;
-      while (index < lines.length && !closesFence(lineAt(lines, index), ticks)) {
+      while (index < lines.length && !closesFence(lineAt(lines, index), ticks, indent.length)) {
         const bodyLine = lineAt(lines, index++);
         body.push(bodyLine.startsWith(indent) ? bodyLine.slice(indent.length) : bodyLine.trimStart());
       }

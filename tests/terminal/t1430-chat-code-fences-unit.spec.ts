@@ -3,7 +3,8 @@ import { parseMarkdown, type InlineNode, type MarkdownBlock } from '../../src/re
 
 /**
  * T1430 (unit) — Code in an answer is drawn as the agent wrote it, and what follows it stays an answer: a fence longer
- * than three backticks closes at its own length, and a line that opens and closes its backticks is a line of text.
+ * than three backticks closes at its own length, a fence under a nested or a two-digit list item is code, and a line
+ * that opens and closes its backticks is a line of text.
  */
 
 const words = (nodes: InlineNode[]): string =>
@@ -29,6 +30,15 @@ test('a fence inside a longer one is part of its code', () => {
     expect(codes(blocks)).toEqual([{ language: 'markdown', value: inner.join('\n') }])
     expect(paragraphs(blocks)).toEqual(['After it.'])
 })
+
+for (const [name, lines] of [
+    ['a two-digit item', ['10. Clean up', '    ```bash', '    rm -f build/*.log dist/*.tmp', '    ```', '11. Done']],
+    ['a nested item', ['- One', '  - Two', '    ```bash', '    rm -f build/*.log dist/*.tmp', '    ```', '  - Three']]
+] as const) {
+    test(`a fence under ${name} is code, letter for letter`, () => {
+        expect(codes(parseMarkdown(lines.join('\n')))).toEqual([{ language: 'bash', value: 'rm -f build/*.log dist/*.tmp' }])
+    })
+}
 
 test('three backticks closed on their own line open no block', () => {
     const blocks = parseMarkdown('```npm test``` first.\n\nThen the build.')
