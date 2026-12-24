@@ -92,6 +92,8 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
     let kept: string[]
     let notKept: string[]
     let jobs: OwnerCallResult
+    /** `/v1/crons/<job>/runs`, by job. */
+    let ownRuns: Record<string, OwnerCallResult>
     let opened: OwnerCallResult
     let now: number
     let keeper: HostSessionKeeper
@@ -106,11 +108,17 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
         now = 1_000
         jobs = answer({ crons: [{ id: 'job-1', mode: 'new' }, { id: 'job-bot', mode: 'bot' }], runs: [run({ id: 'other', sessionId: 'else' }), run()] })
         opened = answer({ sessionId: 'far' })
-        keeper = new HostSessionKeeper({
+        ownRuns = {}
+        keeper = make()
+    })
+
+    const make = (): HostSessionKeeper =>
+        new HostSessionKeeper({
             hostOf: () => host,
             read: async (mac, route) => {
                 calls.push(`GET ${mac} ${route}`)
-                return jobs
+                const job = /^\/v1\/crons\/([^/]+)\/runs$/.exec(route)?.[1]
+                return job ? ownRuns[job] ?? answer({ runs: [] }) : jobs
             },
             ask: async (mac, request: OwnerRequest) => {
                 calls.push(`${request.method} ${mac} ${request.path} ${JSON.stringify(request.body)}`)
@@ -119,7 +127,6 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
             kept: (id) => kept.push(id),
             notKept: (_id, why, sure) => notKept.push(sure ? why : `unsure: ${why}`)
         }, () => now)
-    })
 
     test('its run is opened there once, however often it is written into', async () => {
         await Promise.all([keeper.written('far'), keeper.written('far'), keeper.written('far')])
@@ -127,6 +134,26 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
         await keeper.written('far')
         expect(calls).toEqual(['GET mini /v1/crons', 'POST mini /v1/crons/job-1/open {"runId":"run-1"}'])
         expect([kept, notKept]).toEqual([['far'], []])
+    })
+
+    test('its run is found however many runs came after it, in the job\'s own list', async () => {
+        const others = Array.from({ length: 100 }, (_, i) => run({ id: `newer-${i}`, cronId: 'job-2', sessionId: `s-${i}` }))
+        jobs = answer({ crons: [{ id: 'job-2', mode: 'new' }, { id: 'job-bot', mode: 'bot' }, { id: 'job-1', mode: 'new' }], runs: others })
+        ownRuns = { 'job-2': answer({ runs: others }), 'job-1': answer({ runs: [run({ id: 'last', sessionId: 'else' }), run()] }) }
+        await keeper.written('far')
+        expect(calls).toEqual(['GET mini /v1/crons', 'GET mini /v1/crons/job-2/runs', 'GET mini /v1/crons/job-1/runs', 'POST mini /v1/crons/job-1/open {"runId":"run-1"}'])
+        expect([kept, notKept]).toEqual([['far'], []])
+
+        kept.length = 0
+        keeper = make()
+        ownRuns['job-1'] = { ok: false, why: 'unreachable', message: 'Mini stopped answering.' }
+        await keeper.written('far')
+        expect([kept, notKept], 'not found with a list unread: that is the reason').toEqual([[], ['Mini stopped answering.']])
+
+        calls.length = 0
+        host = { macId: 'mini', name: 'Mini', hidden: false }
+        await keeper.written('far')
+        expect(calls, 'a session not known to be hidden costs one read').toEqual(['GET mini /v1/crons'])
     })
 
     test('a session of this Mac asks nobody, and one that is no background run is left alone and asked about rarely', async () => {

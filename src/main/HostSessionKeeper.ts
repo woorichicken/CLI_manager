@@ -71,9 +71,20 @@ export class HostSessionKeeper {
         const { crons, runs } = record(answer.body)
         if (!Array.isArray(crons) || !Array.isArray(runs)) return failed(`${name} answered something that is not its jobs.`)
         const background = new Set(list(crons).filter((cron) => cron.mode === 'new').map((cron) => cron.id))
-        const run = list(runs).find((entry) => entry.sessionId === sessionId && entry.closedAt === undefined && background.has(entry.cronId))
+        const isIts = (entry: Record<string, unknown>): boolean => entry.sessionId === sessionId && entry.closedAt === undefined && background.has(entry.cronId)
+        let run = list(runs).find(isIts)
+        if (!run && hidden) {
+            // that list holds the newest runs of all jobs together; each job's own holds the rest
+            let unread: string | null = null
+            for (const cronId of background) {
+                const its = await this.deps.read(macId, `/v1/crons/${encodeURIComponent(String(cronId))}/runs`)
+                if (!its.ok) unread = its.message
+                run = its.ok ? list(record(its.body).runs).find(isIts) : undefined
+                if (run) break
+            }
+            if (!run) return failed(unread ?? `${name} lists no run for it.`)
+        }
         if (!run) {
-            if (hidden) return failed(`${name} lists no run for it.`)
             this.settled.set(sessionId, this.now() + NOT_A_RUN_FOR_MS)
             return null
         }
