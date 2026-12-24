@@ -159,18 +159,21 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
             if (!alive.current) return
             setSaid((kept) => {
                 const next = new Map(kept)
-                if (text === null) next.delete(id ?? '')
-                else next.set(id ?? '', text)
+                if (text === null) next.delete(of ?? id ?? '')
+                else next.set(of ?? id ?? '', text)
                 return next
             })
         }
         if (!list?.other) return here(id ?? '', say)
         return there(
             list, view.seen, say,
-            (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, what] : [...kept].filter((entry) => entry !== what)))
+            (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, `${of} ${what}`] : [...kept].filter((entry) => entry !== `${of} ${what}`)))
         )
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [id, view])
+    }, [id, of, view])
+
+    // two Macs can hold the same ids: what is waited for on one does not lock the other's
+    const askedHere = useMemo(() => new Set([...asked].filter((entry) => entry.startsWith(`${of} `)).map((entry) => entry.slice(`${of} `.length))), [asked, of])
 
     const why = !mac ? null
         : mac.older ? `${mac.name} runs an older CLI Manager — update it to change its checklists from here.`
@@ -178,7 +181,7 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
                 : !mac.direct ? `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
     const partly = unread && unread.of === of && !view.titleWhole ? `Only a short copy is shown: ${unread.message} Trying again…` : null
     return {
-        shown: view.shown, readOnly: why !== null, ops, problem: why ?? said.get(id ?? '') ?? partly, asked,
+        shown: view.shown, readOnly: why !== null, ops, problem: why ?? said.get(of ?? id ?? '') ?? partly, asked: askedHere,
         titleWhole: view.titleWhole, itemWhole: (itemId) => !view.whole || view.whole.has(itemId)
     }
 }

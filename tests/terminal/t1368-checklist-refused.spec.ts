@@ -59,6 +59,31 @@ test('an item the full checklist does not take stays in the box, with the reason
     await expect(view.page.getByTestId('checklist-owner-problem')).toHaveCount(0)
 })
 
+test('a refusal is not shown under another Mac\'s checklist of the same id', async () => {
+    await view.page.evaluate(() => (window as unknown as { twin: () => void }).twin())
+    await view.page.getByTestId('checklist-add-input').fill('One more')
+    await view.page.getByTestId('checklist-add-input').press('Enter')
+    await expect(view.page.getByTestId('checklist-owner-problem')).toContainText(/not added/)
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
+    await expect(view.page.getByText(/not added/)).toHaveCount(0)
+})
+
+test('nor is another Mac\'s refusal under this Mac\'s checklist of the same id', async () => {
+    await view.page.evaluate(() => {
+        const page = window as unknown as { twin: () => void; changeThere: () => void }
+        page.twin()
+        page.changeThere()
+    })
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
+    await view.page.getByTestId('checklist-item-check').click()
+    await expect(view.page.getByTestId('checklist-owner-problem')).toContainText('changed on Mini')
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
+    await expect(view.page.getByText(/changed on Mini/)).toHaveCount(0)
+})
+
 test('a refusal that came while another checklist was shown is still there on the way back', async () => {
     const box = view.page.getByTestId('checklist-add-input')
     await view.page.evaluate(() => (window as unknown as { secondOwn: () => void }).secondOwn())
@@ -73,4 +98,22 @@ test('a refusal that came while another checklist was shown is still there on th
     await view.page.getByTestId('checklist-next').click()
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
     await expect(view.page.getByTestId('checklist-owner-problem')).toContainText(/not added/)
+})
+
+test('what is waited for on another Mac does not lock this Mac\'s checklist of the same id', async () => {
+    const box = view.page.getByTestId('checklist-add-input')
+    await view.page.evaluate(() => {
+        const page = window as unknown as { twin: () => void; makeRoom: () => void }
+        page.twin()
+        page.makeRoom()
+    })
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
+    await box.fill('For the Mini')
+    await box.press('Enter')
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
+    await box.fill('For this Mac')
+    await box.press('Enter')
+    await expect(box).toHaveValue('')
 })
