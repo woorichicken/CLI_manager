@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execFile, type ExecFileException } from 'child_process'
 import { promisify } from 'util'
 
 const execFileAsync = promisify(execFile)
@@ -8,8 +8,24 @@ const execFileAsync = promisify(execFile)
 /** Words with a space or a bracket between them are a piece of text or code, found as written. A single word may be a pattern. */
 const PIECE_OF_TEXT = /[\s()]/
 
+/** Added as the last line of an answer that was cut: there is more than was read. ripgrep has no line of this type. */
+export const CUT_LINE = '{"type":"cut"}'
+
+const NOTHING_FOUND = 1
+
+/** What ripgrep said when it did not end with matches it could print in full. A pattern it cannot read, or no ripgrep, is a failure. */
+function answerOf(ended: ExecFileException & { stdout?: string }): string {
+    if (ended.code === NOTHING_FOUND) return ''
+    // execFile ends a program that prints more than it holds (1 MB); its last line is then a piece of one
+    const read = String(ended.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? ended.stdout ?? '' : ''
+    const lines = read.slice(0, read.lastIndexOf('\n') + 1)
+    if (!/^\{"type":"match"/m.test(lines)) throw ended
+    return `${lines}${CUT_LINE}\n`
+}
+
+/** ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read. */
 export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[]): Promise<string> {
-    const { stdout } = await execFileAsync(rgPath, [
+    const search = execFileAsync(rgPath, [
         '--json',
         '--max-count', '5',
         '--max-columns', '500',
@@ -22,7 +38,7 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
         '-e', query,
         '--', '.'
     ], { cwd: folder })
-    return stdout
+    return search.then(({ stdout }) => stdout, answerOf)
 }
 
 export interface PullRequestText {

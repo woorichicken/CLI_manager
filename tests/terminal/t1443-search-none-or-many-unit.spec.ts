@@ -1,0 +1,64 @@
+import { test, expect } from '@playwright/test'
+import { rgPath } from '@vscode/ripgrep'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { CUT_LINE, ripgrepJson } from '../../src/main/textCommands'
+
+/**
+ * T1443 — A search that finds nothing, or a great deal, has ripgrep's answer. When the answer is refused, the search is done
+ * again by one that reads every file in the main process, holds the terminals meanwhile, and does not know patterns.
+ */
+
+const MANY_FILES = 1_200
+const PAGE = `const value = 1 // ${'x'.repeat(300)}\n`.repeat(5)
+
+let folder: string
+test.beforeEach(() => { folder = fs.mkdtempSync(path.join(os.tmpdir(), 't1443-')) })
+test.afterEach(() => fs.rmSync(folder, { recursive: true, force: true }))
+
+const write = (name: string, text: string): void => fs.writeFileSync(path.join(folder, name), text)
+const found = (json: string): string[] => json.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.type === 'match').map((line) => line.data.lines.text)
+
+test('T1443 no line holds the word: an answer without a match', async () => {
+    write('a.txt', 'one\n')
+    expect(found(await ripgrepJson(rgPath, folder, 'nowhere', []))).toEqual([])
+})
+
+for (const query of ['const', 'const|let']) test(`T1443 a word on every page of a project is found, and the answer says that there is more: ${query}`, async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, PAGE)
+    const json = await ripgrepJson(rgPath, folder, query, [])
+    expect(found(json).length, 'more lines than the window shows').toBeGreaterThan(200)
+    expect(json.trimEnd().split('\n').at(-1)).toBe(CUT_LINE)
+})
+
+test('T1443 an answer that was read whole does not say that there is more', async () => {
+    write('a.txt', 'one needle\n')
+    const json = await ripgrepJson(rgPath, folder, 'needle', [])
+    expect(found(json)).toEqual(['one needle\n'])
+    expect(json).not.toContain(CUT_LINE)
+})
+
+test('T1443 a pattern ripgrep cannot read is a failure, not «nothing found»', async () => {
+    write('a.txt', '[a\n')
+    await expect(ripgrepJson(rgPath, folder, '[a', [])).rejects.toMatchObject({ code: 2 })
+})
+
+test('T1443 no ripgrep there is a failure, not «nothing found»', async () => {
+    await expect(ripgrepJson(path.join(folder, 'no-rg'), folder, 'needle', [])).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+test('T1443 one line longer than all that is read is a failure: nothing whole was read', async () => {
+    write('bundle.js', `const all = "${'x'.repeat(2 * 1024 * 1024)}"\n`)
+    await expect(ripgrepJson(rgPath, folder, 'const', [])).rejects.toThrow()
+})
+
+test('T1443 a search that has said enough is ended', async () => {
+    const said = path.join(folder, 'pid')
+    const line = JSON.stringify({ type: 'match', data: { path: { text: 'a' }, lines: { text: 'x'.repeat(1000) }, line_number: 1, submatches: [] } })
+    write('endless-rg', `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(said)}, String(process.pid))\nconst more = () => { while (process.stdout.write(${JSON.stringify(line + '\n')})); process.stdout.once('drain', more) }\nmore()\n`)
+    fs.chmodSync(path.join(folder, 'endless-rg'), 0o755)
+    expect(found(await ripgrepJson(path.join(folder, 'endless-rg'), folder, 'x', [])).length).toBeGreaterThan(200)
+    const pid = Number(fs.readFileSync(said, 'utf8'))
+    expect(() => process.kill(pid, 0), 'it is gone').toThrow()
+})
