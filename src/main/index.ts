@@ -6425,6 +6425,10 @@ app.whenReady().then(async () => {
         eventLog: terminalEventLog,
         conversation: conversationService,
         usageSnapshot: () => usageTracker.getSnapshot(),
+        otherMacs: () => {
+            hostCatalog.looked()
+            return hostCatalog.state().hosts
+        },
         // tests: a fake agent-swap (never the user's own accounts). The packaged app ignores it.
         ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_AGENT_SWAP_FAKE
             ? { agentSwapRun: runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE) }
