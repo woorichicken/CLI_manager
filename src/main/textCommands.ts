@@ -26,16 +26,27 @@ function answerOf(ended: ExecFileException & { stdout?: string }): string {
     return `${lines}${CUT_LINE}\n`
 }
 
+const ONLY_ASCII = /^[\x20-\x7e]*$/
+
 /**
- * ripgrep gives a line that is not UTF-8 (a file in EUC-KR) as bytes. It becomes what can be read of it, and the places of
- * what was found, which ripgrep counts in bytes, are counted in that text.
+ * ripgrep counts the places of what was found in bytes, and gives a line that is not UTF-8 (a file in EUC-KR) as bytes. The
+ * line becomes what can be read of it, with the places counted in that text. In ASCII the two counts are the same.
  */
 function readable(line: string): string {
-    if (!line.includes('"lines":{"bytes":"')) return line
+    if (ONLY_ASCII.test(line) && !line.includes('"lines":{"bytes":"')) return line
     const found = JSON.parse(line)
-    const bytes = Buffer.from(found.data.lines.bytes, 'base64')
-    const place = (offset: number): number => bytes.toString('utf8', 0, offset).length
-    found.data.lines = { text: bytes.toString('utf8') }
+    if (found.type !== 'match') return line
+    const { text, bytes: encoded } = found.data.lines
+    const bytes = encoded === undefined ? Buffer.from(text) : Buffer.from(encoded, 'base64')
+    // counted on from the place before: one line can be long and hold thousands of them
+    let counted = 0
+    let length = 0
+    const place = (offset: number): number => {
+        length += bytes.toString('utf8', counted, offset).length
+        counted = offset
+        return length
+    }
+    found.data.lines = { text: text ?? bytes.toString('utf8') }
     for (const part of found.data.submatches) Object.assign(part, { start: place(part.start), end: place(part.end) })
     return JSON.stringify(found)
 }

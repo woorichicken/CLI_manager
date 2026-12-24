@@ -105,3 +105,17 @@ test('T1443 a line that is not UTF-8 is text like the others, and what was found
     expect(match.lines).toEqual({ text: line.toString('utf8') })
     expect(match.submatches.map((part: { start: number; end: number }) => match.lines.text.slice(part.start, part.end))).toEqual(['needle', 'needle'])
 })
+
+for (const [what, line] of [
+    ['Korean before it', '한글 설명 뒤의 needle 입니다\n'],
+    ['a long line', `${'가나다 라마 '.repeat(40)}needle, ${'바사 '.repeat(40)}needle\n`],
+    ['Korean between two of them', 'needle 한글 needle, needle\n'],
+    ['Korean only after it', 'a needle 한글\n'],
+    ['an emoji before it', '\u{1F680}\u{1F680} needle\n']
+] as const) test(`T1443 what was found is marked where it stands: ${what}`, async () => {
+    write('notes.md', line)
+    const [match] = (await ripgrepJson(rgPath, folder, 'needle', [])).split('\n').filter((text) => text.startsWith('{"type":"match"')).map((text) => JSON.parse(text).data)
+    expect(match.lines).toEqual({ text: line })
+    const marked = match.submatches.map((part: { start: number; end: number }) => line.slice(part.start, part.end))
+    expect(marked).toEqual(line.match(/needle/g))
+})

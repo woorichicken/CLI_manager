@@ -14,6 +14,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 /** Each line matches the pattern `i++`: more than is read of ripgrep's answer. */
 const PAGES = 1_200
 const PRICES = Buffer.concat([Buffer.from([0xb1, 0xe8, 0xc4, 0xa1]), Buffer.from(',discount\n')]) // «김치» in EUC-KR
+const NOTE = '// 표의 둘째 칸 col[1] 입니다'
 
 let ctx: LaunchResult | undefined
 let folder: string
@@ -28,6 +29,7 @@ test.beforeAll(async () => {
     write('.gitignore', 'local.txt\nprices.csv\n')
     write('prices.csv', PRICES)
     write('code.ts', 'const first = row[0]\nreturn user?.name\nsee the readme\nfor (;;) i++\n/** a note */\n')
+    write('note.ts', `${NOTE}\n`)
     write('local.txt', 'only on this machine\n')
     write('node_modules/left-out.ts', 'const first = row[0]\n')
     execFileSync('git', ['init', '-q', '-b', 'trunk'], { cwd: folder })
@@ -52,9 +54,12 @@ for (const [typed, found] of [
     expect(answer.results.map((row) => `${path.basename(row.relativePath)}:${row.line} ${row.text.trim()}`)).toEqual(found)
 })
 
-test('T1449 a line that is not UTF-8, with what was found marked in it', async () => {
-    const answer = await ctx!.page.evaluate((dir) => window.api.searchContent(dir, 'discount'), folder)
+for (const [what, typed, line] of [
+    ['a line that is not UTF-8', 'discount', PRICES.toString('utf8').trim()],
+    ['a line in Korean', 'col[1]', NOTE]
+] as const) test(`T1449 what was found is marked in ${what}`, async () => {
+    const answer = await ctx!.page.evaluate(([dir, query]) => window.api.searchContent(dir, query), [folder, typed] as const)
     const [row] = answer.results
-    expect(row.text.trim()).toBe(PRICES.toString('utf8').trim())
-    expect(row.matches.map(({ start, end }) => row.text.slice(start, end))).toEqual(['discount'])
+    expect(row.text.trim()).toBe(line)
+    expect(row.matches.map(({ start, end }) => row.text.slice(start, end))).toEqual([typed])
 })
