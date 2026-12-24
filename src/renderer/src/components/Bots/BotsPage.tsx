@@ -226,6 +226,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
 
     const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
     const selectedKey = target ? botsPageKey(target) : null
+    const isFormOpen = editing !== null && target !== null && (!target.hostId || Boolean(editing.there))
     const remoteHosts = hosts.filter((host: RemoteBotHost) => host.bots.length > 0 || host.problem)
 
     return (
@@ -273,7 +274,13 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 </div>
             </div>
             <div className="flex-1 min-w-0 flex flex-col">
-                {editing && target && (!target.hostId || editing.there) ? (
+                {/* kept under the form: what was being written there is still there after it */}
+                {bot && actions && (
+                    <div className={isFormOpen ? 'hidden' : 'contents'}>
+                        <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
+                    </div>
+                )}
+                {editing && isFormOpen ? (
                     <CronForm
                         key={editing.cronId ?? 'new'}
                         initial={editing.there ? editing.there.cron : editingCron}
@@ -293,9 +300,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                             setSection({ name: 'crons', at: Date.now() })
                         }}
                     />
-                ) : bot && actions ? (
-                    <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
-                ) : (
+                ) : !(bot && actions) && (
                     <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
                         <Bot size={32} className="text-gray-600" />
                         <p className="text-sm text-gray-400">No bot picked</p>

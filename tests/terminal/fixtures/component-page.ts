@@ -28,7 +28,8 @@ export async function openComponentPage(entry: string): Promise<ComponentPage> {
         bundle: true,
         format: 'iife',
         jsx: 'automatic',
-        alias: { '@r': RENDERER },
+        // one React, also when RENDERER's checkout has a node_modules of its own
+        alias: { '@r': RENDERER, react: path.join(REPO_ROOT, 'node_modules/react'), 'react-dom': path.join(REPO_ROOT, 'node_modules/react-dom') },
         nodePaths: [path.join(REPO_ROOT, 'node_modules')],
         define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' },
         loader: { '.css': 'empty', '.png': 'dataurl', '.mp4': 'dataurl', '.svg': 'dataurl' },

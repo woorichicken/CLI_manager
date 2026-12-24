@@ -56,3 +56,13 @@ test('T1403 Edit alone still opens its job', async () => {
     await answerEdit()
     await expect(view.page.getByTestId('autocron-name')).toHaveValue('Morning round')
 })
+
+test('T1403 a line being written for the bot while Edit waits is still there after the form', async () => {
+    const line = view.page.locator('[data-bot-wake-input]')
+    await line.fill('look at the queue')
+    await answerEdit()
+    await expect(view.page.getByTestId('autocron-name')).toHaveValue('Morning round')
+    await expect(line).toBeHidden()
+    await view.page.getByTestId('autocron-form').getByRole('button', { name: 'Cancel' }).click()
+    await expect(line).toHaveValue('look at the queue')
+})
