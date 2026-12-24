@@ -262,13 +262,7 @@ export class HookInstaller {
      */
     private setCodexNotify(lines: string[], value: string[] | null): { lines: string[]; previous?: string[] } {
         const serialized = value ? `notify = [${value.map((v) => JSON.stringify(v)).join(', ')}]` : null
-
-        // Root keys must precede the first table header in TOML.
-        const inText = this.linesInsideText(lines)
-        let boundary = lines.findIndex((line, i) => !inText[i] && /^\s*\[/.test(line))
-        if (boundary === -1) boundary = lines.length
-
-        const existingIndex = lines.findIndex((line, i) => i < boundary && !inText[i] && /^\s*notify\s*=/.test(line))
+        const { boundary, existingIndex } = this.findCodexNotify(lines)
 
         if (existingIndex === -1) {
             if (!serialized) return { lines }
@@ -295,7 +289,7 @@ export class HookInstaller {
         } catch {
             // Not JSON (single quotes, a comment after it, a comma at the end).
         }
-        if (!previous && !existingLine.includes(this.codexNotifyScriptPath)) {
+        if (!previous && !this.isOurNotify(lines, existingIndex)) {
             throw new Error('notify is written in a form that cannot be read here; refusing to edit config.toml automatically')
         }
 
@@ -306,6 +300,27 @@ export class HookInstaller {
             next.splice(existingIndex, 1)
         }
         return { lines: next, previous }
+    }
+
+    /** Where the root keys end, and the line of the root-level `notify` (-1: none). */
+    private findCodexNotify(lines: string[]): { boundary: number; existingIndex: number } {
+        // Root keys must precede the first table header in TOML.
+        const inText = this.linesInsideText(lines)
+        let boundary = lines.findIndex((line, i) => !inText[i] && /^\s*\[/.test(line))
+        if (boundary === -1) boundary = lines.length
+
+        const existingIndex = lines.findIndex((line, i) => i < boundary && !inText[i] && /^\s*notify\s*=/.test(line))
+        return { boundary, existingIndex }
+    }
+
+    /** Whether the value of the `notify` that starts at this line runs our script. In a comment our script is only words. */
+    private isOurNotify(lines: string[], start: number): boolean {
+        let value = ''
+        for (const line of lines.slice(start)) {
+            value += line.match(/^(?:[^#"']|"(?:\\.|[^"\\])*"|'[^']*')*/)?.[0] ?? ''
+            if (value.split('[').length <= value.split(']').length) break
+        }
+        return value.includes(this.codexNotifyScriptPath) || value.includes(HOOK_MARKER)
     }
 
     /** Which lines begin inside a multi-line string, where `[` and `notify =` are only words. */
@@ -461,14 +476,18 @@ export class HookInstaller {
         try {
             if (existsSync(this.codexConfigPath)) {
                 const raw = readFileSync(this.codexConfigPath, 'utf-8')
+                const lines = raw.split('\n')
+                const { existingIndex } = this.findCodexNotify(lines)
+                const namesOurs = raw.includes(this.codexNotifyScriptPath) || raw.includes(HOOK_MARKER)
 
                 // Only touch `notify` when it is ours. Without this check an
                 // uninstall deletes whatever the user had configured — and the
                 // enable path runs uninstall() first, so the very act of
                 // switching the integration on destroyed their notify program.
-                if (raw.includes(this.codexNotifyScriptPath) || raw.includes(HOOK_MARKER)) {
+                // With no `notify` left (ours was commented out by hand) the one we displaced still goes back.
+                if (existingIndex === -1 ? namesOurs : this.isOurNotify(lines, existingIndex)) {
                     const restore = state.codexNotifyOriginal ?? null
-                    const { lines: nextLines } = this.setCodexNotify(raw.split('\n'), restore)
+                    const { lines: nextLines } = this.setCodexNotify(lines, restore)
                     writeFileSync(this.codexConfigPath, nextLines.join('\n'), 'utf-8')
                 }
             }
@@ -520,9 +539,10 @@ export class HookInstaller {
 
         try {
             if (existsSync(this.codexConfigPath)) {
-                const raw = readFileSync(this.codexConfigPath, 'utf-8')
+                const lines = readFileSync(this.codexConfigPath, 'utf-8').split('\n')
+                const { existingIndex } = this.findCodexNotify(lines)
                 result.codexNotify = {
-                    installed: raw.includes(this.codexNotifyScriptPath),
+                    installed: existingIndex !== -1 && this.isOurNotify(lines, existingIndex),
                     wrapped: state.codexNotifyOriginal?.join(' ')
                 }
             } else {

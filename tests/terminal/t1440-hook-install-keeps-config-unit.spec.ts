@@ -82,6 +82,40 @@ for (const [what, notify] of [
     expect(fs.readFileSync(codexFile(), 'utf8')).toContain('/opt/some-tool/notifier')
 })
 
+const PERSONS = 'notify = ["/opt/some-tool/notifier", "turn-ended"]'
+const OURS = (installer: HookInstaller): string => `notify = ["/bin/sh", "${installer.codexNotifyScriptPath}"]`
+
+for (const [where, written] of [
+    ['above it', (ours: string) => `# ${ours}\n${PERSONS}\n`],
+    ['after it', (ours: string) => `${PERSONS}  # was ${ours}\n`]
+] as const) test(`T1440 a Codex notifier with our own line left as a comment ${where} still runs, and is there afterwards`, () => {
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), written(OURS(installer)))
+    installer.uninstall()
+    const state = installer.install(ALL)
+    if (state.codexNotify.installed) expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
+    else expect.soft(fs.readFileSync(codexFile(), 'utf8')).toMatch(/^notify = \["\/opt\/some-tool\/notifier"/m)
+    expect.soft(installer.verify().codexNotify.installed, 'what Settings says when it is opened again').toBe(state.codexNotify.installed)
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(written(OURS(installer)))
+})
+
+for (const [what, edit] of [
+    ['got a comment after it', (ours: string) => `${ours}  # CLI Manager`],
+    ['was commented out', (ours: string) => `# ${ours}`]
+] as const) test(`T1440 control: when our own Codex line ${what} by hand, turning off still puts the person's notifier back`, () => {
+    fs.writeFileSync(codexFile(), `${PERSONS}\nmodel = "m"\n`)
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const ours = OURS(installer)
+    const connected = fs.readFileSync(codexFile(), 'utf8')
+    expect(connected).toContain(ours)
+    fs.writeFileSync(codexFile(), connected.replace(ours, edit(ours)))
+    installer.uninstall()
+    const lines = fs.readFileSync(codexFile(), 'utf8').split('\n')
+    expect(lines.filter((line) => /^\s*notify\s*=/.test(line))).toEqual([PERSONS])
+})
+
 test('T1440 a notifier below a long text with a bracketed line is found, not written a second time', () => {
     fs.writeFileSync(codexFile(), 'developer_instructions = """\n[Style]\nShort answers.\n"""\nnotify = ["/opt/some-tool/notifier"]\n')
     new HookInstaller().install(ALL)
