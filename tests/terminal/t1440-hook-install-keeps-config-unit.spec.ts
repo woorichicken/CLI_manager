@@ -17,6 +17,7 @@ let home: string
 let kept: { HOME?: string; CLIMANAGER_HOME?: string }
 const claudeFile = (): string => path.join(home, '.claude', 'settings.json')
 const codexFile = (): string => path.join(home, '.codex', 'config.toml')
+const readClaude = (): Record<string, any> => JSON.parse(fs.readFileSync(claudeFile(), 'utf8'))
 
 test.beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 't1440-'))
@@ -34,6 +35,16 @@ test.afterEach(() => {
     for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]
     else process.env[name] = value
     fs.rmSync(home, { recursive: true, force: true })
+})
+
+test('T1440 the status line keeps its other options while wrapped, and has them back afterwards', () => {
+    const statusLine = { type: 'command', command: '/usr/local/bin/my-hud', padding: 2 }
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    expect.soft(readClaude().statusLine).toMatchObject({ padding: 2 })
+    installer.uninstall()
+    expect(readClaude().statusLine).toEqual(statusLine)
 })
 
 const NAME = `sed -n 's/.*"display_name":"\\([^"]*\\)".*/\\1/p'`

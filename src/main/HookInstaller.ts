@@ -206,6 +206,14 @@ export class HookInstaller {
         }
     }
 
+    /**
+     * The status line with another command and the person's `padding`. `refreshInterval` is left out: every refresh runs
+     * our script, which writes a spool file, and nobody reads those while the app is closed.
+     */
+    private statusLineWith(current: { padding?: unknown } | undefined, command: string): Record<string, unknown> {
+        return { type: 'command', command, ...(current?.padding !== undefined ? { padding: current.padding } : {}) }
+    }
+
     private installClaudeStatusLine(): HookTargetState {
         try {
             this.backupOnce(this.claudeSettingsPath, 'claude-settings.json')
@@ -228,10 +236,7 @@ export class HookInstaller {
             // Render the script now that we know what to delegate to.
             this.writeScripts(state)
 
-            settings.statusLine = {
-                type: 'command',
-                command: `"${this.claudeStatusLineScriptPath}"`
-            }
+            settings.statusLine = this.statusLineWith(current, `"${this.claudeStatusLineScriptPath}"`)
             this.writeClaudeSettings(settings)
 
             return { installed: true, wrapped: state.claudeStatusLineOriginal }
@@ -393,7 +398,7 @@ export class HookInstaller {
 
                 if (settings.statusLine && this.isOurScriptPath(settings.statusLine.command)) {
                     if (state.claudeStatusLineOriginal) {
-                        settings.statusLine = { type: 'command', command: state.claudeStatusLineOriginal }
+                        settings.statusLine = this.statusLineWith(settings.statusLine, state.claudeStatusLineOriginal)
                     } else {
                         delete settings.statusLine
                     }
