@@ -25,7 +25,10 @@ export class SessionsByPid {
         const now = (this.deps.now ?? Date.now)()
         if (now - this.readAt >= READ_EVERY_MS || [...shells.values()].some((id) => !this.named.has(id))) {
             this.readAt = now
-            this.named = new Map(this.deps.workspaces().flatMap((w) => (w.sessions ?? []).map((s) => [s.id, { id: s.id, name: s.name, workspace: w.name }] as const)))
+            // a session just ended can still be undone: its terminal runs on, its record is put away
+            const running = new Set([...shells.values(), ...this.hosted.map(({ id }) => id)])
+            const before = [...this.named].filter(([id]) => running.has(id))
+            this.named = new Map([...before, ...this.deps.workspaces().flatMap((w) => (w.sessions ?? []).map((s) => [s.id, { id: s.id, name: s.name, workspace: w.name }] as const))])
             void this.deps.hosted().then((hosted) => { this.hosted = hosted }).catch(() => undefined)
         }
         const found = new Map<number, TallySession>()

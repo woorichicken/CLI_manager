@@ -204,17 +204,19 @@ export class ResourceHistory {
         else this.writeMarks()
         const roomy = system.diskFree >= MIN_FREE_DISK_BYTES
         this.write(() => {
-            if (!roomy) return
-            this.noteSessions(sessions, system.at)
-            if (stretch && this.minute.length) {
+            if (roomy) this.noteSessions(sessions, system.at)
+            const whole = roomy && stretch !== null && this.minute.length > 0
+            if (whole) {
                 this.log.addMinute(condenseSystem(this.minute), kept(stretch.rows))
                 this.minute = []
                 this.noteReports()
-                if (system.at - this.tidiedAt > TIDY_EVERY_MS) {
-                    this.tidiedAt = system.at
-                    this.log.tidy(system.at)
-                }
             }
+            // also with a nearly full disk: what is a week old goes, which makes room
+            if (stretch && system.at - this.tidiedAt > TIDY_EVERY_MS) {
+                this.tidiedAt = system.at
+                this.log.tidy(system.at)
+            }
+            return whole
         }, roomy)
         if (!roomy) this.minute = []
     }
@@ -226,10 +228,11 @@ export class ResourceHistory {
         this.coresBefore = times
     }
 
-    private write(work: () => void, roomy: boolean): void {
+    /** `work` says whether it wrote a minute: after a failure only that shows that writing goes on. */
+    private write(work: () => boolean, roomy: boolean): void {
         try {
-            work()
-            this.state = roomy ? 'on' : 'disk-full'
+            const wrote = work()
+            this.state = !roomy ? 'disk-full' : this.state === 'failed' && !wrote ? 'failed' : 'on'
         } catch (error) {
             if (this.state !== 'failed') console.warn('[resources] could not write the history:', error)
             this.state = 'failed'
@@ -360,7 +363,7 @@ export class ResourceHistory {
         const known = Math.min(to, this.now())
         return {
             mac: this.options.macName(), from, to, stepMs, memoryTotalBytes: this.latest?.memTotal ?? shown.at(-1)?.memTotal ?? null,
-            points: pointsOf(shown, from, to, stepMs), events: eventsOf(shown, stored),
+            points: pointsOf(shown, from, to, stepMs), events: eventsOf(shown, stored, this.now()),
             gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), marks, since, known), recording: this.recording()
         }
     }

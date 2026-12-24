@@ -11,6 +11,7 @@ import { programOf } from '../../src/main/resources/programNames'
 import { readAtRequest, readHistoryRequest } from '../../src/main/resources/requests'
 import { kept, REST_NAME, ResourceHistory, type ResourceHistoryOptions } from '../../src/main/resources/ResourceHistory'
 import { ResourceLog } from '../../src/main/resources/ResourceLog'
+import { SessionsByPid } from '../../src/main/resources/sessionsByPid'
 import { runsOf } from '../../src/renderer/src/components/SystemMonitor/chartMath'
 import { ResourceTally, type TallyRow, type TallySession } from '../../src/main/resources/ResourceTally'
 
@@ -245,16 +246,19 @@ test.describe('T1100 history', () => {
     test('sessions opened together are one line; a drop of disk and a spell of pressure are one each', () => {
         const opened = Array.from({ length: 14 }, (_, i): StoredEvent => ({ at: T0 + i * 20_000, kind: 'opened', name: `s${i}` }))
         const alone: StoredEvent = { at: T0 + 3_600_000, kind: 'opened', name: 'Alone' }
-        const events = eventsOf([], [...opened, alone])
+        const events = eventsOf([], [...opened, alone], T0)
         expect(events.map((e) => e.title)).toEqual(['Alone opened', '14 sessions opened within 5 min'])
         const falling = Array.from({ length: 120 }, (_, i) => sys(i, { diskFree: (i < 20 ? 43 : i < 80 ? 43 - ((i - 20) * 16) / 60 : 27) * GB }))
         const drops = diskDrops(falling)
         expect(drops).toHaveLength(1)
         expect(drops[0].detail).toMatch(/^Free disk 43\.0 GB → 27\.\d GB in/)
         expect(diskDrops(falling.map((row) => ({ ...row, diskFree: 43 * GB + (row.at % 3) * 1e8 })))).toEqual([])
-        const spell = pressureSpells([sys(1), sys(2, { pressure: 2 }), sys(3), sys(4, { pressure: 4, swapPeak: 3 * 1024 ** 3 }), sys(30, { pressure: 2 }), sys(31)])
+        const spell = pressureSpells([sys(1), sys(2, { pressure: 2 }), sys(3), sys(4, { pressure: 4, swapPeak: 3 * 1024 ** 3 }), sys(30, { pressure: 2 }), sys(31)], T0 + 31 * 60_000)
         expect(spell.map((e) => [e.title, e.at])).toEqual([['Memory ran out', T0 + 60_000], ['Memory ran short', T0 + 29 * 60_000]])
         expect(spell[0].detail).toContain('3.0 GB')
+        const going = [sys(1), sys(2, { pressure: 2 })]
+        expect(pressureSpells(going, T0 + 150_000)[0].detail).toContain('so far')
+        expect(pressureSpells(going, T0 + 3_600_000)[0].detail, 'a stretch that ended an hour ago').not.toContain('so far')
     })
 })
 
@@ -277,14 +281,14 @@ test.describe('T1100 macOS memory reports', () => {
         const own = readMemoryReport(FILE, report([{ name: 'launchd' }, { name: 'knowledgeconstructiond', reason: 'per-process-limit' }]))!
         expect(own).toEqual({ at: Date.parse('2026-12-23T20:48:36+09:00'), verdict: 'own-limit', ended: ['knowledgeconstructiond'] })
         expect(memoryReportWords(own)).toEqual({ title: 'macOS ended knowledgeconstructiond', detail: 'It passed the memory limit macOS sets for that one program — the Mac itself was not out of memory' })
-        const [event] = eventsOf([], [{ kind: 'report', ...own }])
+        const [event] = eventsOf([], [{ kind: 'report', ...own }], T0)
         expect(event.severe).toBe(false)
     })
 
     test('a shortage is; an unread or odd report says neither', () => {
         const short = readMemoryReport(FILE, report([{ name: 'a', reason: 'vm-compressor-space-shortage' }, { name: 'b', reason: 'per-process-limit' }]))!
         expect(short.verdict).toBe('mac-short')
-        expect(eventsOf([], [{ kind: 'report', ...short }])[0]).toMatchObject({ severe: true, title: 'macOS ran out of memory' })
+        expect(eventsOf([], [{ kind: 'report', ...short }], T0)[0]).toMatchObject({ severe: true, title: 'macOS ran out of memory' })
         for (const text of [null, 'not json', report([]), report([{ name: 'x', reason: 'something-new' }])]) expect(readMemoryReport(FILE, text)?.verdict).toBe('unknown')
         expect(readMemoryReport(FILE, null)?.at).toBe(new Date(2026, 11, 23, 20, 48, 36).getTime())
         expect(readMemoryReport('Other.ips', null)).toBeNull()
@@ -337,6 +341,23 @@ test.describe('T1100 the log on disk', () => {
         log.tidy(start + 8 * DAY)
         expect(log.since()).toBeNull()
         expect(log.events(0, T0 * 2)).toEqual([])
+        log.close()
+    })
+
+    test('a session renamed within five minutes stays one, by its last name, a day later', () => {
+        const log = new ResourceLog(dir)
+        log.open()
+        const start = Math.ceil(T0 / 300_000) * 300_000
+        const minute = (i: number, name: string, workspace: string, cpu: number, memMB: number): void =>
+            log.addMinute({ ...sys(0), at: start + i * 60_000 }, [{ kind: 'session', key: 's1', name, workspace, words: 'claude', processes: 2, cpu, cpuPeak: cpu, memMB, memPeakMB: memMB, known: 'exact' }])
+        for (const i of [1, 2]) minute(i, 'New session', 'brand', 100, 900)
+        for (const i of [3, 4]) minute(i, 'Video render', 'brand', 200, 700)
+        minute(5, 'Video render', 'cli', 300, 800)
+        log.tidy(start + DAY + 7_200_000)
+        const { users, ms } = log.usersAt(start + 180_000, 0)!
+        expect(ms).toBe(300_000)
+        expect(users).toHaveLength(1)
+        expect(users[0]).toMatchObject({ key: 's1', name: 'Video render', workspace: 'cli', memMB: 800, memPeakMB: 900, cpu: (2 * 100 + 2 * 200 + 300) / 5, cpuPeak: 300 })
         log.close()
     })
 
@@ -581,6 +602,45 @@ test.describe('T1100 the recording', () => {
         expect(asked).toEqual([['s-talk'], ['s-talk']])
         history.stop()
         expect(history.current()).toMatchObject({ now: null, corePercents: null, sessions: { working: 0, waiting: 0, unseen: 0 } })
+    })
+
+    test('with a nearly full disk for days, what is a week old still goes', () => {
+        const history = recorder(() => new Map())
+        feed(history, 0, 8)
+        const week = 8 * 86_400_000 / TICK
+        for (let n = week; n <= week + 8; n++) history.take(tick(n, { own: [own(20, 5, 10)], others: n % 4 === 0 ? [other(1, 0, 1)] : null, diskFree: 1 * GB }))
+        expect(history.current().recording).toMatchObject({ state: 'disk-full', since: null })
+        expect(history.at(T0 + 8 * TICK).at).toBeNull()
+        history.stop()
+    })
+
+    test('a minute that could not be written: «failed» until one is', () => {
+        const history = recorder(() => new Map())
+        feed(history, 0, 4)
+        const { log } = history as unknown as { log: { addMinute: (...args: unknown[]) => void } }
+        const write = log.addMinute
+        log.addMinute = () => { throw new Error('locked') }
+        feed(history, 5, 8)
+        expect(history.current().recording.state).toBe('failed')
+        log.addMinute = write
+        feed(history, 9, 11)
+        expect(history.current().recording.state, 'nothing was written yet').toBe('failed')
+        feed(history, 12, 12)
+        expect(history.current().recording.state).toBe('on')
+        history.stop()
+    })
+
+    test('a session just ended keeps its name while its terminal runs on for Undo', () => {
+        let sessions = [{ id: 's-video', name: 'Video render' }]
+        let now = T0
+        const byPid = new SessionsByPid({ shells: () => new Map([[10, 's-video']]), hosted: async () => [], workspaces: () => [{ name: 'brand', sessions }] as never, now: () => now })
+        expect(byPid.read().get(10)).toEqual(VIDEO)
+        sessions = []
+        now += 61_000
+        expect(byPid.read().get(10)).toEqual(VIDEO)
+        sessions = [{ id: 's-video', name: 'Video render 2' }]
+        now += 61_000
+        expect(byPid.read().get(10)?.name).toBe('Video render 2')
     })
 
     test('a session just closed is not one whose work is not known', () => {
