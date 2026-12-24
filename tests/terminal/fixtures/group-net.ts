@@ -31,6 +31,8 @@ export class GroupNet {
     private made = 0
     /** The next told files are lost on the way. */
     cutTells = false
+    /** A told file is on its way until this is settled. */
+    tellHeld: Promise<void> | null = null
 
     constructor() {
         this.net.extras = (sim) => {
@@ -112,6 +114,7 @@ export class GroupNet {
             tell: async (host, told: GroupTold) => {
                 const there = up(host.target)
                 this.tells.push({ from: name, to: host.target })
+                if (this.tellHeld) await this.tellHeld
                 if (this.cutTells) throw new Error('Connection closed by remote host')
                 there.waiting.push(JSON.stringify(told))
             },

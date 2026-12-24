@@ -75,6 +75,31 @@ test('T1006 a Mac taken out has no way in, and what the person set up stays', as
     })
 })
 
+test('T1006 taken in again and out again, it hears at once', async () => {
+    test.setTimeout(240_000)
+    await withSshMacs({ MacBook: {}, Studio: {} }, (boxes) => ownLogin(boxes.MacBook, boxes.Studio, { alias: 'studio' }), async ({ MacBook, Studio }) => {
+        const { page } = MacBook.ctx
+        const macs = [MacBook, Studio]
+        // the MacBook has no such file at first
+        const keys = (): string[] => macs.map((mac) => (fs.existsSync(mac.box.keysFile) ? fs.readFileSync(mac.box.keysFile, 'utf8') : ''))
+        const before = keys()
+        await openMyMacs(page)
+        for (const time of ['first', 'second']) {
+            await page.getByTestId('add-mac').click()
+            await page.getByTestId('add-mac-address').fill('studio')
+            await page.getByTestId('add-mac-continue').click()
+            await page.getByTestId('add-mac-confirm').click({ timeout: 30_000 })
+            await expect(row(page, 'Studio').locator('[data-group-mac-chip]')).toHaveText('Registered both ways', { timeout: 60_000 })
+            await row(page, 'Studio').getByTestId('group-mac-remove').click()
+            await page.getByTestId('remove-mac-confirm').click()
+            await expect(row(page, 'Studio')).toHaveCount(0)
+            await expect.poll(async () => (await Studio.call('GET', '/v1/group')).json.group, { timeout: 20_000, message: time }).toBeNull()
+            await expect.poll(keys, { timeout: 20_000, message: time }).toEqual(before)
+            await expect(page.locator('[data-leaving-mac]'), time).toHaveCount(0, { timeout: 30_000 })
+        }
+    })
+})
+
 test('T1006 the sessions on it leave the list and run on', async () => {
     test.setTimeout(240_000)
     await withTwoMacs(undefined, async ({ mac, macCall, miniCall, miniSession }) => {

@@ -5,10 +5,10 @@ import path from 'path'
 import { goneFrom, groupAlias, type GroupData, type GroupRow } from '../../src/shared/macGroup'
 import { withoutOurs } from '../../src/main/group/authorizedKeys'
 import { groupSshArgs, openConnections } from '../../src/main/group/groupFiles'
-import { TELL_LEAVING_MAX_MS } from '../../src/main/group/MacGroup'
+import { MacGroup, TELL_LEAVING_MAX_MS, type NewMac } from '../../src/main/group/MacGroup'
 import { GroupNet } from './fixtures/group-net'
 import { GroupSshNet } from './fixtures/group-ssh-net'
-import { GroupLogins } from '../../src/main/group/GroupLogins'
+import { GroupLogins, LOOK_FOR_MS } from '../../src/main/group/GroupLogins'
 import { RemoteHostStore } from '../../src/main/RemoteHostStore'
 import { ownLogin, sshRun } from './fixtures/ssh-box'
 
@@ -367,6 +367,113 @@ test.describe('T1005 taking a Mac out', () => {
             current = true
             await logins.apply(group, undefined, {}, () => true)
             expect(hosts.list().map((host) => host.target)).toEqual(['climanager-mac-gone'])
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    const again = async (): Promise<void> => {
+        net.link('Book', 'Office')
+        net.link('Office', 'Book')
+        await net.round(1)
+        expect(await net.confirm('Book', 'Office')).toEqual({ ok: true })
+        await net.round(2)
+        expect(net.members('Office')).toContain('Book')
+    }
+
+    for (const macs of [2, 3]) test(`taken in again and out again (${macs} Macs): it hears at once, as the first time`, async () => {
+        for (const name of ['Book', 'Office', 'June'].slice(0, macs)) net.add(name)
+        net.linkAll(...net.macs.keys())
+        await net.round(2)
+        await net.confirm('Book', ...[...net.macs.keys()].slice(1))
+        await net.round(3)
+        for (const time of ['first', 'second', 'third']) {
+            if (time !== 'first') await again()
+            expect(net.macs.get('Book')!.group.remove(net.id('Office'))).toEqual({ ok: true })
+            await net.round(1)
+            expect(net.members('Office'), time).toBeNull()
+            await net.round(2)
+            expect(net.view('Book').leaving, time).toEqual([])
+        }
+    })
+
+    test('a word of the first time that arrives after the second does not hold the second back', async () => {
+        await three()
+        const { group } = net.macs.get('Book')!
+        let arrive = (): void => undefined
+        net.tellHeld = new Promise((resolve) => { arrive = resolve })
+        group.remove(net.id('Office'))
+        await expect.poll(() => net.tells.at(-1)).toEqual({ from: 'Book', to: 'Office' })
+        net.link('Book', 'Office')
+        await net.net.round()
+        expect(await net.confirm('Book', 'Office')).toEqual({ ok: true })
+        expect(group.remove(net.id('Office'))).toEqual({ ok: true })
+        net.tellHeld = null
+        arrive()
+        await net.round(3)
+        expect(net.members('Office')).toBeNull()
+        expect(net.view('Book').leaving).toEqual([])
+    })
+
+    test('a word of the first time that fails late does not close the sign-in it was added with again', async () => {
+        const kept = new Map<string, unknown>()
+        const closed: string[] = []
+        const fails: Array<() => void> = []
+        const key = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'A'.repeat(43)}`
+        const studio: NewMac = {
+            id: 'mac-studio', name: 'Studio', ownLogin: false, door: { destination: 'studio', address: 'studio', seen: null },
+            card: { rev: 0, user: 'june', port: 22, hosts: ['studio.local'], hostKey: key }
+        }
+        const group = new MacGroup({
+            store: { get: (name) => kept.get(name), set: (name, value) => void kept.set(name, value) }, me: () => ({ id: 'mac-book-1', name: 'Book' }), reached: () => [], macs: () => [],
+            ask: async () => { throw new Error('off') }, tell: () => new Promise((_resolve, reject) => { fails.push(() => reject(new Error('Connection closed'))) }),
+            closeDoor: (destination) => { closed.push(destination) }, onRange: () => undefined, onChange: () => undefined, now: () => 1_000_000
+        })
+        await group.confirm([], studio)
+        await expect.poll(() => fails.length).toBe(1)
+        fails[0]()
+        await group.look()
+        group.remove('mac-studio')
+        await expect.poll(() => fails.length).toBe(2)
+        expect(await group.confirm([], studio)).toEqual({ ok: true })
+        fails[1]()
+        await expect.poll(() => fails.length).toBe(3)
+        expect(closed).toEqual([])
+        fails[2]()
+    })
+
+    test('the names of a Mac that is in again, or out again, are tried at once', async () => {
+        const dir = fs.mkdtempSync('/tmp/clmac.')
+        try {
+            const kept = new Map<string, unknown>()
+            const ssh = path.join(dir, 'ssh')
+            fs.writeFileSync(ssh, `#!/bin/sh\necho "$@" >> '${dir}/tried'\nexit 255\n`, { mode: 0o755 })
+            const tries = (): number => (fs.existsSync(`${dir}/tried`) ? fs.readFileSync(`${dir}/tried`, 'utf8').trim().split('\n').length : 0)
+            const key = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'A'.repeat(43)}`
+            let now = 1_000_000
+            const logins = new GroupLogins({
+                me: () => 'mac-me-1', hosts: new RemoteHostStore({ get: (name: string) => kept.get(name), set: (name: string, value: unknown) => void kept.set(name, value) }), letSessionsIn: () => undefined,
+                dir, keysFile: path.join(dir, 'keys'), sshBinary: ssh, now: () => now, reach: async () => ({ user: 'june', port: 22, hosts: ['me.local'], hostKey: key, problem: null })
+            })
+            const card = { rev: 1, user: 'june', port: 22, hosts: ['away.local', 'away.ts.net'], hostKey: key, key }
+            const at = (version: number): GroupData => ({
+                id: 'group-11', rows: ['mac-me-1', 'mac-away'].map((id) => ({ id, name: id, version, at: 1, by: id, hasLogin: { to: [], from: [] } })), cards: { 'mac-away': card }
+            })
+            const find = async (group: GroupData | null, leaving = {}): Promise<number> => {
+                await logins.apply(group, undefined, leaving)
+                const before = tries()
+                await logins.find(group, 'mac-away', leaving)
+                return tries() - before
+            }
+            expect(await find(at(1))).toBe(2)
+            expect(await find(at(1))).toBe(0)
+            expect(await find(null, { 'mac-away': card })).toBe(2)
+            expect(await find(at(3))).toBe(2)
+            await logins.apply(null, undefined, { 'mac-away': card })
+            expect(await find(null, { 'mac-away': card })).toBe(2)
+            expect(await find(null, { 'mac-away': card })).toBe(0)
+            now += LOOK_FOR_MS
+            expect(await find(null, { 'mac-away': card })).toBe(2)
         } finally {
             fs.rmSync(dir, { recursive: true, force: true })
         }

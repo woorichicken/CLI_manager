@@ -32,6 +32,8 @@ export interface AppliedLogins {
 }
 
 const sameCard = (a: GroupCard | undefined, b: Omit<GroupCard, 'rev'>): boolean => !!a && a.user === b.user && a.port === b.port && a.hostKey === b.hostKey && a.key === b.key && a.hosts.join() === b.hosts.join()
+/** Changes whenever a Mac is taken in or out. */
+const standing = (group: GroupData | null, macId: string): string => (group ? `${group.id} ${group.rows.find((row) => row.id === macId)?.version ?? ''}` : '')
 
 /**
  * This Mac's half of the logins the group makes (decision 0035 slice 2). Every Mac writes only on itself: its key, its
@@ -42,7 +44,7 @@ export class GroupLogins {
     private readonly dir: string
     private readonly keysFile: string
     private chosen: Record<string, string> = {}
-    private readonly lookedAt = new Map<string, number>()
+    private readonly looked = new Map<string, { at: number; as: string }>()
     private running: Promise<unknown> = Promise.resolve()
 
     constructor(private readonly deps: GroupLoginsDeps) {
@@ -67,6 +69,8 @@ export class GroupLogins {
         const letsIn = group ? others.filter((id) => appLogin(group, id, me)) : []
         const signsIn = group ? others.filter((id) => appLogin(group, me, id)) : []
         const problems: GroupProblem[] = []
+        // in or out since: its names are tried again without waiting
+        for (const [id, { as }] of this.looked) if (as !== standing(group, id)) this.looked.delete(id)
         // a key outlives no group: also on a disk copied to another Mac, which would hold the first one's
         if (!group && !Object.keys(leaving).length) forgetGroupKey(this.dir)
         // first of all: reading this Mac's own state may take seconds, and a Mac that is out must not have them
@@ -160,8 +164,8 @@ export class GroupLogins {
     async find(group: GroupData | null, macId: string, leaving: Readonly<Record<string, GroupCard>> = {}): Promise<boolean> {
         const card = group?.cards?.[macId] ?? leaving[macId]
         const now = this.deps.now?.() ?? Date.now()
-        if (!card || card.hosts.length < 2 || now - (this.lookedAt.get(macId) ?? 0) < LOOK_FOR_MS) return false
-        this.lookedAt.set(macId, now)
+        if (!card || card.hosts.length < 2 || now - (this.looked.get(macId)?.at ?? 0) < LOOK_FOR_MS) return false
+        this.looked.set(macId, { at: now, as: standing(group, macId) })
         for (const host of card.hosts) {
             if (!(await this.answers(groupAlias(macId), host))) continue
             if ((this.chosen[macId] ?? card.hosts[0]) === host) return false

@@ -192,7 +192,8 @@ export class MacGroup {
     private problems: GroupProblem[] = []
     private appliedAt = 0
     private applying: Promise<void> = Promise.resolve()
-    private readonly leavingTried = new Map<string, { at: number; times: number }>()
+    /** By the taking out, not by the Mac: one that was in again meanwhile is told at once. */
+    private readonly leavingTried = new WeakMap<Leaving, { at: number; times: number }>()
     private said = ''
     private finding: Promise<void> | null = null
     private readonly told = new Map<string, { mark: string; group: string; at: number }>()
@@ -500,10 +501,10 @@ export class MacGroup {
     private async tellLeaving(): Promise<void> {
         await Promise.all(Object.entries(this.kept.leaving).map(async ([id, left]) => {
             if (left.done || !left.destination) return
-            const before = this.leavingTried.get(id)
+            const before = this.leavingTried.get(left)
             const wait = before ? Math.min(TELL_LEAVING_MAX_MS, (left.told ? ASK_LEAVING_MS : TELL_AGAIN_MS) * 2 ** (before.times - 1)) : 0
             if (before && this.now() - before.at < wait) return
-            this.leavingTried.set(id, { at: this.now(), times: (before?.times ?? 0) + 1 })
+            this.leavingTried.set(left, { at: this.now(), times: (before?.times ?? 0) + 1 })
             // the app's own way there is in the config that `applyLogins` writes
             await this.applying
             const stillOut = (): boolean => this.kept.leaving[id] === left
@@ -515,18 +516,20 @@ export class MacGroup {
                 else {
                     await this.deps.tell(host, { ...left.group, from: this.deps.me().id, to: id })
                     left.told = true
-                    this.leavingTried.set(id, { at: this.now(), times: 1 })
+                    this.leavingTried.set(left, { at: this.now(), times: 1 })
                 }
                 if (stillOut()) this.save()
             } catch (error) {
                 console.warn(`[group] could not tell ${left.name} that it was taken out:`, error instanceof Error ? error.message : error)
+                // in again meanwhile: the connection may be the one it was added over
+                if (!stillOut()) return
                 // the connection is gone: the app's own login is what is left to try
                 if (left.door) {
                     this.closeLeavingDoor(left)
-                    this.leavingTried.delete(id)
+                    this.leavingTried.delete(left)
                 // it may be on another network by now: its other names
-                } else if (left.card && stillOut() && (await this.deps.logins?.find(this.kept.group, id, this.leavingCards()))) {
-                    this.leavingTried.delete(id)
+                } else if (left.card && (await this.deps.logins?.find(this.kept.group, id, this.leavingCards()))) {
+                    this.leavingTried.delete(left)
                     void this.applyLogins()
                 }
             }
