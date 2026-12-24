@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'fs'
 import path from 'path'
 import { OPENCODE_SESSION_ID, opencodeTitleStart } from './transcript/opencodeTranscript'
 import { hasSession, sessionsIn, sessionsTitled } from './transcript/opencodeStore'
+import { storedArguments } from '../shared/agentCommand'
 import type { StoredLink } from './ClaudeSessionSync'
 
 /**
@@ -325,14 +326,19 @@ export function resumableCommand(args: string, keepFolder = false): string {
 }
 
 /**
- * The stored start command, when it is `opencode` and plain words, as `resumableCommand` leaves it. A folder stays:
+ * The stored start command, when it is `opencode` and plain words before a first prompt that may be quoted. A folder stays:
  * another Mac's session is opened by the command the person gave, and its conversation is found by that folder.
  * Anything else, and a subcommand without a screen, (it is typed into the shell on restart) falls back to plain `opencode`.
  */
 export function opencodeStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    const command = stored?.trim() ?? ''
-    if (!/^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(command)) return 'opencode'
+    let command = stored?.trim() ?? ''
+    if (!/^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(command)) {
+        const rest = storedArguments(command, 'opencode') ?? []
+        const options = beforePrompt(rest)
+        if (options.length === rest.length || !options.every((word) => /^[A-Za-z0-9_.:=/@+,~-]+$/.test(word))) return 'opencode'
+        command = ['opencode', ...options].join(' ')
+    }
     const ownScreen = OWN_SCREEN.has(firstPlainWord(beforePrompt(opencodeArguments(command) ?? [])) ?? '')
     return ownScreen || isInteractiveOpencode(command) ? resumableCommand(command, true) : 'opencode'
 }

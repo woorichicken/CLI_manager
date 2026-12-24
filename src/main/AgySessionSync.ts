@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { realpathSync, statSync } from 'fs'
 import path from 'path'
+import { storedArguments } from '../shared/agentCommand'
 import type { StoredLink } from './ClaudeSessionSync'
 
 /**
@@ -257,10 +258,16 @@ function readOpenFiles(pid: number): Promise<string[]> {
 }
 
 /**
- * The stored start command, when it is one `resumableCommand` could have made: `agy` and plain flags.
+ * The stored start command: `agy` and its plain options, without the first prompt, which may be quoted.
  * Anything else (it is typed into the shell on restart) falls back to plain `agy`.
  */
 export function agyStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (review 11-25)
-    return stored && /^agy(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? resumableCommand(stored) : 'agy'
+    const command = stored?.trim() ?? ''
+    if (/^agy(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(command)) return resumableCommand(command)
+    const rest = storedArguments(command, 'agy') ?? []
+    const start = promptStart(rest)
+    const options = rest.slice(0, start)
+    if (!options.every((word) => /^[A-Za-z0-9_.:=/@+,-]+$/.test(word))) return 'agy'
+    return resumableCommand(['agy', ...options, ...restraints(rest.slice(start))].join(' '))
 }
