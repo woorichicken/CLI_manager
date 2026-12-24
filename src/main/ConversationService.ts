@@ -1406,7 +1406,7 @@ export class ConversationService {
         // the session's own file holds its subagents' folder; an older file of the thread does not
         const parentPath = files.find((file) => file.endsWith(`${info.cliSessionId}.jsonl`)) ?? files[files.length - 1]
         if (!parentPath) return { ...empty, moreRunning: (entry.background?.shells ?? 0) + (entry.background?.agents ?? 0) }
-        const settled = settleBackground(this.backgroundReader.read(parentPath, now), entry.background ?? null, !entry.working)
+        const settled = settleBackground(this.backgroundReader.read(parentPath, now, info.cliSessionId), entry.background ?? null, !entry.working)
         return { ...empty, ...settled }
     }
 
