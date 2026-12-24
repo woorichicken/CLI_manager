@@ -1,0 +1,58 @@
+import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { HookInstaller } from '../../src/main/HookInstaller'
+
+/**
+ * T1440 — turning the official hooks on keeps what the person had, and turning them off gives it back (decision 0002).
+ * $HOME is a temporary folder: no real settings file is read or written.
+ */
+
+const ALL = { enabled: true, claudeHooks: true, claudeStatusLine: true, codexNotify: true }
+const PAYLOAD = JSON.stringify({ model: { display_name: 'Opus' }, cwd: '/w' })
+
+let home: string
+let kept: { HOME?: string; CLIMANAGER_HOME?: string }
+const claudeFile = (): string => path.join(home, '.claude', 'settings.json')
+const codexFile = (): string => path.join(home, '.codex', 'config.toml')
+
+test.beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 't1440-'))
+    fs.mkdirSync(path.join(home, '.claude'))
+    fs.mkdirSync(path.join(home, '.codex'))
+    fs.writeFileSync(claudeFile(), '{}')
+    fs.writeFileSync(codexFile(), 'model = "m"\n')
+    kept = { HOME: process.env.HOME, CLIMANAGER_HOME: process.env.CLIMANAGER_HOME }
+    process.env.HOME = home
+    process.env.CLIMANAGER_HOME = path.join(home, '.climanager')
+    // the installer finds the settings files through os.homedir(): go no further with the real one
+    if (os.homedir() !== home || !home.startsWith(os.tmpdir())) throw new Error('T1440 needs a temporary home folder')
+})
+test.afterEach(() => {
+    for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+    fs.rmSync(home, { recursive: true, force: true })
+})
+
+const NAME = `sed -n 's/.*"display_name":"\\([^"]*\\)".*/\\1/p'`
+for (const [what, command] of [
+    ['a program', NAME],
+    ['a line that reads its input first', `data=$(cat); printf '%s' "$data" | ${NAME}`],
+    ['a line that changes folder first', `cd / && ${NAME}`],
+    ['a pattern that ends in a dollar sign', `grep -o '"/w"}$'`]
+] as const) test(`T1440 a status line written as ${what} prints the same when wrapped`, () => {
+    const alone = execFileSync('/bin/sh', ['-c', command], { input: PAYLOAD, encoding: 'utf8' })
+    expect(alone.trim()).not.toBe('')
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command } }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    let wrapped = ''
+    try {
+        wrapped = execFileSync('/bin/sh', [installer.claudeStatusLineScriptPath], {
+            input: PAYLOAD, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, CLIMANAGER_SPOOL: installer.spoolDir }
+        })
+    } catch { /* the script did not run at all */ }
+    expect(wrapped.trim()).toBe(alone.trim())
+})

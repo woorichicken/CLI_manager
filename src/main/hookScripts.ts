@@ -1,3 +1,5 @@
+import { shQuote } from '../shared/remoteSession'
+
 /**
  * Shell scripts installed into the user's home directory as bridges between
  * the AI CLIs and CLI Manager.
@@ -118,10 +120,13 @@ export function withDelegate(
 
     if (delegate && delegate.trim()) {
         // Delegate failures are swallowed: a broken third-party status line
-        // must not take our capture (or the agent) down with it.
+        // must not take our capture (or the agent) down with it. A status line
+        // is a whole shell line (`data=$(cat); …`, `cd … && …`), so it gets a
+        // shell of its own: piped into as it stands, only its first command
+        // would receive the payload.
         replacement =
             mode === 'stdin'
-                ? `printf '%s' "$input" | ${delegate} 2>/dev/null || true`
+                ? `printf '%s' "$input" | /bin/sh -c ${shQuote(delegate)} 2>/dev/null || true`
                 : `${delegate} "$@" 2>/dev/null || true`
     } else if (fallbackToDefault) {
         replacement = STATUSLINE_DEFAULT_OUTPUT
@@ -129,5 +134,6 @@ export function withDelegate(
         replacement = ': # nothing to delegate to'
     }
 
-    return script.replace(DELEGATE_TOKEN, replacement)
+    // A function: `$'` or `$&` in the person's command is text, not a pattern.
+    return script.replace(DELEGATE_TOKEN, () => replacement)
 }
