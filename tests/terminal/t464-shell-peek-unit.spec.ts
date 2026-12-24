@@ -3,6 +3,7 @@ import { EventEmitter } from 'events'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { buildShellPeek, maskStyledLines, restyle, SHELL_PEEK_LINES } from '../../src/main/shellPeek'
 import { ANSI_COLORS, lineText, paletteColor, rgbColor, runStyle, TERMINAL_BACKGROUND, TERMINAL_FOREGROUND, type CellStyle, type StyledLine } from '../../src/shared/terminalStyle'
+import { buildFeedbackTerminalContext } from '../../src/main/feedbackTerminalContext'
 import { shellTailLines } from '../../src/renderer/src/utils/sessionPeek'
 
 /**
@@ -360,5 +361,24 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         masked.sort((a, b) => a - b)
         console.log(`T464 shell peek, 200 masked prompts: median ${masked[4].toFixed(2)}ms`)
         expect(masked[4]).toBeLessThan(100)
+    })
+})
+
+test.describe('T464 the lines shown start inside a private key', () => {
+    const BODY = Array.from({ length: 30 }, (_, row) => `${row}`.padStart(2, '0').repeat(32))
+    const KEY = ['-----BEGIN RSA PRIVATE KEY-----', ...BODY, '-----END RSA PRIVATE KEY-----']
+    const after = Array.from({ length: SHELL_PEEK_LINES - 10 }, (_, row) => `after ${row}.`)
+
+    test('its rest is hidden and what follows it is not, beside the Board and in a report', async () => {
+        const mirror = await mirrorWith([...KEY, ...after].join('\r\n'), 100)
+        const peek = (await buildShellPeek(ID, { mirror, mask: {} })).lines.map(lineText)
+        const report = await buildFeedbackTerminalContext(ID, {
+            terminals: { hasTerminal: () => true } as never, mirror, log: { events: () => [], appEvents: () => [] } as never, agentStatus: () => null, mask: {}
+        })
+        for (const lines of [peek, report.terminal!.recentLines]) {
+            expect(lines).toHaveLength(SHELL_PEEK_LINES)
+            for (const row of BODY) expect(lines.join('\n')).not.toContain(row)
+            expect(lines.filter((line) => line.startsWith('after '))).toEqual(after)
+        }
     })
 })

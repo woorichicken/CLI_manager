@@ -8,6 +8,8 @@ import net from 'net'
 import os from 'os'
 import path from 'path'
 import WebSocket from 'ws'
+import { handlePhoneFeedback } from '../../src/main/phone/phoneFeedback'
+import { getJson, postJson } from '../../src/renderer/src/phone/api'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhonePush } from '../../src/main/phone/PhonePush'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
@@ -462,4 +464,61 @@ test.describe('T79 a log that keeps its last lines', () => {
             }
         })
     }
+
+    test('a first line that never ends hides nothing of the ordinary lines after it', () => {
+        for (const opens of [`could not read ${BEGIN}`, `{"private_key":"${BEGIN}\\nabc`]) {
+            const kept: string[] = []
+            for (const line of [opens, ...Array.from({ length: 50 }, (_, row) => `request ${row} took 3 ms`)]) {
+                kept.push(line)
+                keepLastLines(kept, 20)
+            }
+            expect(maskSecretLines(kept, { joinLines: false }).lines).toEqual(Array.from({ length: 20 }, (_, row) => `request ${row + 30} took 3 ms`))
+        }
+    })
+
+    test('a real one, cut at every line', () => {
+        const key = crypto.generateKeyPairSync('rsa', { modulusLength: 4096, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trimEnd().split('\n')
+        for (let cut = 1; cut < key.length; cut++) {
+            const lines = [...key, 'then it went on']
+            keepLastLines(lines, key.length + 1 - cut)
+            const shown = maskSecretLines(lines, { joinLines: false }).lines
+            expect(shown.at(-1)).toBe('then it went on')
+            for (const row of key.slice(1, -1)) expect(shown).not.toContain(row)
+        }
+    })
+})
+
+test.describe('T79 what the phone page makes of a 401', () => {
+    const answerWith = (status: number, body: unknown): (() => void) => {
+        const real = globalThis.fetch
+        globalThis.fetch = async () => new Response(JSON.stringify(body), { status })
+        return () => (globalThis.fetch = real)
+    }
+    const REVOKED = { status: 'rejected', reason: 'revoked', error: 'revoked', message: 'This device was disconnected from the Mac.' }
+
+    test('a read is an error, never the chat; a refused message is still told', async () => {
+        const restore = answerWith(401, REVOKED)
+        try {
+            await expect(getJson('/x')).rejects.toMatchObject({ status: 401, code: 'revoked' })
+            expect(await postJson('/x', {})).toEqual(REVOKED)
+        } finally {
+            restore()
+        }
+    })
+})
+
+test.describe('T79 a report\'s terminal lines still being read when the device is revoked', () => {
+    test('are not sent', async () => {
+        for (const allowed of [true, false]) {
+            let status = 0
+            let sent = ''
+            const res = { writeHead: (code: number) => ((status = code), res), setHeader: () => res, end: (text: string) => (sent = String(text)) }
+            await handlePhoneFeedback(
+                { method: 'GET' } as never, res as never, new URL('http://x/api/phone/feedback/terminal?session=S1'),
+                { enabled: () => true, terminalContext: async () => ({ appEvents: [], terminal: { recentLines: ['read-words'] } }) } as never,
+                { access: { level: 'full', role: 'drive' }, stillAllowed: () => allowed, sessionExists: () => true } as never
+            )
+            expect([status || (res as { statusCode?: number }).statusCode, sent.includes('read-words')]).toEqual(allowed ? [200, true] : [401, false])
+        }
+    })
 })

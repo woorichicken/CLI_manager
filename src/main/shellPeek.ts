@@ -1,7 +1,7 @@
 import type { ShellPeek, StyledLine, StyledRun, TailLine } from '../shared/terminalStyle'
 import { keepLineEnd, lineText, sameRunStyle, STYLED_LINE_CELLS } from '../shared/terminalStyle'
 import type { TerminalMirror } from './TerminalMirror'
-import { maskSecretLines, type MaskOptions } from './maskSecrets'
+import { maskSecretLines, PRIVATE_KEY_LINES, type MaskOptions } from './maskSecrets'
 
 /** As many logical lines as a feedback report carries: about four screens. */
 export const SHELL_PEEK_LINES = 200
@@ -100,5 +100,5 @@ export async function buildShellPeek(sessionId: unknown, sources: ShellPeekSourc
     if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > MAX_SESSION_ID_LENGTH) return { lines: [] }
     if (!sources.mirror.has(sessionId)) return { lines: [] }
     await sources.mirror.flush(sessionId)
-    return { lines: maskStyledLines(sources.mirror.styledLogicalTail(sessionId, SHELL_PEEK_LINES), sources.mask) }
+    return { lines: maskStyledLines(sources.mirror.styledLogicalTail(sessionId, SHELL_PEEK_LINES + PRIVATE_KEY_LINES), sources.mask).slice(-SHELL_PEEK_LINES) }
 }

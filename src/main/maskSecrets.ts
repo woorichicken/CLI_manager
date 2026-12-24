@@ -107,18 +107,27 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
     return { lines: out, masked, joined }
 }
 
+/** What a private key's lines look like after its first: base64, the headers of an encrypted one, its last line. */
+const PRIVATE_KEY_REST = /^\s*[A-Za-z0-9+/]+={0,2}\s*$|[A-Za-z0-9+/]{40,}|^\s*(?:Proc-Type|DEK-Info):|^\s*$|-----END [A-Z0-9 ]*PRIVATE KEY-----/
+
+/** More lines than a private key takes (8192 bits: 100). Read this many more than are shown, and what is cut knows it is a key. */
+export const PRIVATE_KEY_LINES = 120
+
 /**
  * Keeps the last `max` lines, in place. The first line of a private key is what hides the rest of it: when that one goes
- * and the key does not, it stands in for the first line kept.
+ * and the key does not, it stands in for the first line kept. Only as long as the lines read like a key: one that never
+ * ends (a first line quoted in an error) hides nothing of what comes after it.
  */
 export function keepLastLines(lines: string[], max: number): void {
     if (lines.length <= max) return
     let begin: string | null = null
     for (const line of lines.splice(0, lines.length - max)) {
-        if (begin === null) begin = PRIVATE_KEY_BEGIN.exec(line)?.[0] ?? null
-        if (begin !== null && PRIVATE_KEY_END.test(line)) begin = null
+        const opens = PRIVATE_KEY_BEGIN.exec(line)?.[0]
+        if (opens) begin = opens
+        else if (!PRIVATE_KEY_REST.test(line)) begin = null
+        if (PRIVATE_KEY_END.test(line)) begin = null
     }
-    if (begin !== null && lines.length > 0) lines[0] = PRIVATE_KEY_END.test(lines[0]) ? `${begin}${lines[0]}` : begin
+    if (begin !== null && lines.length > 0 && !PRIVATE_KEY_BEGIN.test(lines[0]) && PRIVATE_KEY_REST.test(lines[0])) lines[0] = PRIVATE_KEY_END.test(lines[0]) ? `${begin}${lines[0]}` : begin
 }
 
 /**
