@@ -36,15 +36,15 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
   their parent reaped, less what was already counted of them.
 - **Kept: names and numbers.** A session's name and workspace as they were then, a program's name, CPU, memory. No path, no
   arguments: keys travel in arguments. `userData/resource-history/history.sqlite`, 0600 in a 0700 folder.
-- **Seven days**: a row a minute for the last day, then one per five minutes with the highest values beside the averages. At most
-  60 MB, the oldest go first. Under 2 GB of free disk nothing is written.
+- **Seven days**: a row a minute for the last day, then one per five minutes with the highest values beside the averages. A week of 85
+  sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk nothing is written.
 - **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across.
 - **Memory is short when macOS says so** (`kern.memorystatus_vm_pressure_level`), not when it is full.
 - **A macOS memory report (JetsamEvent) says what its reason says.** `per-process-limit` is one program over the limit set for that
   program, not the Mac running out. Both reports seen on 2026-12-23 and 24 were that. Only a shortage reason is worded as one.
-- **Another Mac is asked, not copied**: `GET /v1/resources…` over the road of 0005. A page in front asks each listed Mac once a
-  minute, and the chosen one twice more; behind, nothing is asked. For 2, 5 and 10 Macs that is 1, 4 and 9 calls of about 1 KB
-  a minute from the one page that is open.
+- **Another Mac is asked, not copied**: `GET /v1/resources…` over the road of 0005, only by a page in front. It asks each listed
+  Mac once a minute how it is (under 1 KB) and the chosen one for its history and users too (about 65 KB). With 2, 5 and 10 Macs
+  that is 3, 6 and 11 calls a minute at most, and none when no page is open.
 
 SQLite over a file of lines: finding one moment in a week took 0.02 ms against 4.3 ms, and dropping old rows does not rewrite
 the file.
