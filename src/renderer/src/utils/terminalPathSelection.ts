@@ -83,13 +83,16 @@ function readRow(buffer: PathBuffer, y: number): { entries: Entry[]; painted: nu
 }
 
 /**
- * True when the program had to break the text after this row: it paints up to the screen edge, or the next
- * row's first word would not have fitted. The second form covers wraps at a hyphen (`…8d40` ⏎ `-3dd…` on a 118
- * column screen stops at 103 cells), where the row ends well before the edge.
+ * True when the program had to break the text after this row: it paints up to the screen edge, or it wrapped at a
+ * hyphen (`…8d40` ⏎ `-3dd…` on a 118 column screen stops at 103 cells) because the next row's first word would not
+ * have fitted. A row that ends before the edge anywhere else ended there: a list of paths, one a row.
  */
-function brokeAtEdge(painted: number, columns: number, nextWordCells: number): boolean {
-    return painted >= columns - EDGE_SLACK_COLUMNS || painted + nextWordCells > columns
+function brokeAtEdge(painted: number, columns: number, nextWordCells: number, atHyphen: boolean): boolean {
+    return painted >= columns - EDGE_SLACK_COLUMNS || (atHyphen && painted + nextWordCells > columns)
 }
+
+/** What only the start of a path or an address looks like, never the rest of one. */
+const PATH_OR_ADDRESS_START = /^(?:~\/|[a-z][a-z0-9+.-]*:\/\/)/i
 
 /** Cells taken by the first word of the row, after its indent. */
 function firstWordCells(entries: Entry[], firstText: number): number {
@@ -120,8 +123,10 @@ function continuesBelow(buffer: PathBuffer, y: number, columns: number): 'wrap' 
     if (!upper || !lower) return null
     const firstText = lower.entries.findIndex((e) => !WHITESPACE.test(e.ch))
     if (firstText < 1) return null
-    if (!brokeAtEdge(upper.painted, columns, firstWordCells(lower.entries, firstText))) return null
     const word = lastWord(upper.entries)
+    const atHyphen = word.endsWith('-') || lower.entries[firstText].ch === '-'
+    if (!brokeAtEdge(upper.painted, columns, firstWordCells(lower.entries, firstText), atHyphen)) return null
+    if (PATH_OR_ADDRESS_START.test(textOf(lower.entries, firstText, lower.entries.length))) return null
     if (!word.includes('/') || word.length < MIN_BROKEN_WORD_LENGTH) return null
     // `  0-3dd…`: at least one space, then a path character right away (not a bullet or a sentence).
     if (startsListItem(lower.entries, firstText)) return null
