@@ -1,6 +1,6 @@
 import { useMemo, type KeyboardEvent, type PointerEvent } from 'react'
 import { diskWords, memoryWords, type ResourceHistoryView, type ResourcePoint } from '../../../../shared/resources'
-import { eventMoment, markedOnChart, momentWords, niceMax, pointIndexAt, pointMiddle, runsOf, tickWords, timeTicks } from './chartMath'
+import { eventMoment, markedOnChart, momentWords, niceMax, pointIndexAt, pointMoment, runsOf, tickWords, timeTicks } from './chartMath'
 import { useElementWidth } from './useElementWidth'
 
 const LEFT = 150
@@ -71,7 +71,7 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
     const strained = points.filter((point) => point.pressure !== null && point.pressure !== 'normal')
     const pointWidth = (history.stepMs / (to - from)) * plot
 
-    const choose = (at: number): void => onChoose(at >= to - history.stepMs ? null : at)
+    const choose = (at: number): void => onChoose(at >= to - history.stepMs ? null : pointMoment(history, pointIndexAt(history, at)))
     const pick = (event: PointerEvent<SVGSVGElement>): void => {
         const at = event.clientX - event.currentTarget.getBoundingClientRect().left
         if (at < left - MARK_REACH_PX) return
@@ -89,7 +89,7 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
         if (next !== undefined) {
             event.preventDefault()
             const at = Math.max(0, Math.min(last, next))
-            onChoose(at === last ? null : pointMiddle(history, at))
+            onChoose(at === last ? null : pointMoment(history, at))
         } else if (event.key === 'Escape' && moment !== null) {
             event.preventDefault()
             onChoose(null)

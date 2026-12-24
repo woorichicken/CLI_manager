@@ -88,6 +88,8 @@ export interface ResourcesNow {
 export interface ResourcePoint {
     /** The start of the stretch this point stands for. */
     at: number
+    /** The moment inside it with the busiest CPU: the one to ask `/v1/resources/at` about. */
+    busiestAt: number | null
     /** null everywhere: nothing was recorded then (the Mac slept, or CLI Manager was closed). */
     cpuPercent: number | null
     cpuPeakPercent: number | null
@@ -121,8 +123,9 @@ export interface ResourcesAtView {
     /** What `grewBytes` compares with: an hour before, or the earliest record when that is later. */
     grewSince: number | null
     totals: Omit<ResourceTotals, 'cores'> | null
-    /** Largest growth first. */
+    /** Largest growth first; at most the number asked for, of `usersTotal`. */
     users: ResourceUser[]
+    usersTotal: number
 }
 
 /** One Mac's answer to the window, or why there is none. */

@@ -5,7 +5,7 @@ import { HelperLines, type HelperTick } from './helperLines'
 
 export const TICK_MS = 15_000
 /** Other users' programs (ps, about 20 ms) once a minute; their footprints (top, 0.3–2 s) every ten. */
-const OTHERS_EVERY = 4
+export const OTHERS_EVERY = 4
 const FOOTPRINTS_EVERY = 40
 const RESTART_MS = 10_000
 const RESTARTS_MAX = 3

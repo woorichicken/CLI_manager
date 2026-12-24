@@ -566,7 +566,7 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 time: { type: 'string', description: 'ISO time with its zone, e.g. 2026-12-24T06:18:00+09:00, or milliseconds since 1970; now when left out.' },
-                limit: { type: 'integer', minimum: 1, maximum: 500, description: 'At most this many (default 30).' }
+                limit: { type: 'integer', minimum: 1, maximum: 500, description: 'At most this many (default 30); `usersTotal` says how many there are.' }
             }
         }
     },

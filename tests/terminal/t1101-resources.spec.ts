@@ -45,7 +45,7 @@ async function shot(page: Page, name: string): Promise<void> {
 
 const MB = 1024 ** 2
 interface User { kind: string; key: string; name: string; programs?: string; memoryBytes: number; grewBytes: number | null; cpuPercent: number | null }
-const usersAt = async (call: Api, time?: number): Promise<{ at: number | null; users: User[] }> => (await call('GET', `/v1/resources/at${time ? `?time=${time}` : ''}`)).json
+const usersAt = async (call: Api, time?: number): Promise<{ at: number | null; users: User[] }> => (await call('GET', `/v1/resources/at?limit=500${time ? `&time=${time}` : ''}`)).json
 
 /** Fills memory and keeps one core busy, under a name of its own. */
 const hog = (dir: string): string => {
@@ -82,10 +82,13 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await expect.poll(async () => (await hogNow())?.memoryBytes ?? 0, { timeout: 40_000 }).toBeGreaterThan(HOG_MB * MB)
     await expect.poll(async () => (await hogNow())?.cpuPercent ?? 0, { timeout: 30_000 }).toBeGreaterThan(30)
     const during = (await usersAt(call)).at!
-    const top = (await usersAt(call, during)).users[0]
-    expect(top).toMatchObject({ kind: 'session', name: 'Video render', programs: 'node' })
+    const then = (await usersAt(call, during)).users
+    const top = then[0]
+    expect(top, JSON.stringify([...then.slice(0, 3), then.find((user) => user.key === 's-hog')], null, 1)).toMatchObject({ kind: 'session', name: 'Video render', programs: 'node' })
     expect(top.grewBytes).toBeGreaterThan(HOG_MB * 0.9 * MB)
 
+    // longer than two points of the chart (15 s each here), so one of them is wholly its own
+    await page.waitForTimeout(25_000)
     // it ends, and its session with it
     await writeToTerminal(page, 's-hog', '\x03')
     await expect.poll(async () => (await hogNow())?.memoryBytes ?? 0, { timeout: 30_000 }).toBeLessThan(100 * MB)
@@ -97,7 +100,8 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     const history = (await call('GET', '/v1/resources/history?range=1h&points=60')).json
     expect(history.points).toHaveLength(60)
     expect(history.points.some((point: { cpuPercent: number | null }) => point.cpuPercent === null), 'before the app started').toBe(true)
-    expect(history.events.map((event: { title: string }) => event.title)).toEqual(['Video render ended', 'CLI Manager started'])
+    // «Main» is the Home session the app makes on its first run
+    expect(history.events.map((event: { title: string }) => event.title).filter((title: string) => title !== 'Main opened')).toEqual(['Video render ended', 'CLI Manager started'])
     const mcp = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_resources_at', arguments: { time: String(during), limit: 1 } } })
     expect(JSON.parse(mcp.json.result.content[0].text).users).toEqual([expect.objectContaining({ key: 's-hog' })])
     expect((await call('GET', '/v1/resources/at?time=06:18')).status).toBe(400)
@@ -122,8 +126,11 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await expect(first.locator('button')).toHaveCount(0)
     await shot(page, 'moment-1280')
     // Copy for agent: the moment, the name, and where to read more
+    // caught in the page: the system's clipboard is shared with every other test on this Mac
+    await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { (window as unknown as { __copied: string }).__copied = text } })
     await page.locator('[data-resource-copy]').click()
-    const copied = await app.evaluate(({ clipboard }) => clipboard.readText())
+    await expect(page.locator('[data-resource-copy]')).toHaveText('Copied')
+    const copied = await page.evaluate(() => (window as unknown as { __copied: string }).__copied)
     expect(copied).toContain('- Video render (session s-hog, T1101 brand: node)')
     expect(copied).toMatch(/\/v1\/resources\/at\?time=\d{4}-/)
     // Esc: back to now, the tab stays; again: back to the session
@@ -139,7 +146,7 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await page.locator('[data-resource-now]').click()
     await page.locator('[data-resource-sort="memory"]').click()
     await page.locator('[data-resource-filter="sessions"]').click()
-    await expect(page.locator('[data-resource-user]')).toHaveCount(1)
+    await expect(page.locator('[data-resource-user]:not([data-kind="session"])')).toHaveCount(0)
     await page.locator('[data-resource-user="s-calm"] button').click()
     await expect(monitor).not.toHaveAttribute('data-active', 'true')
 
@@ -180,7 +187,7 @@ test('T1101 another Mac of the group: read from its own API, and kept in view wh
             const { page, app } = mac
             await expect.poll(async () => (await usersAt(miniCall)).users.some((user) => user.key === miniSession), { timeout: 40_000 }).toBe(true)
             // the road any agent has
-            const through = await macCall('GET', '/v1/hosts/Mini/api/v1/resources/at')
+            const through = await macCall('GET', '/v1/hosts/Mini/api/v1/resources/at?limit=500')
             expect(through.status, JSON.stringify(through.json)).toBe(200)
             expect(through.json.mac).toBe('Mini')
             expect(through.json.users.map((user: User) => user.name)).toContain('Mini lead')
@@ -195,6 +202,7 @@ test('T1101 another Mac of the group: read from its own API, and kept in view wh
             await expect(there).toHaveAttribute('data-status', /ok|disk-low|memory-short/, { timeout: 20_000 })
             await there.click()
             await expect(page.locator('[data-resource-chart]')).toBeVisible({ timeout: 20_000 })
+            await page.locator('[data-resource-filter="sessions"]').click()
             await expect(page.locator(`[data-resource-user="${miniSession}"]`)).toContainText('Mini lead', { timeout: 20_000 })
             await shot(page, 'other-mac-1280')
 

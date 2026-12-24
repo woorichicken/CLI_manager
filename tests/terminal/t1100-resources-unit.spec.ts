@@ -215,6 +215,11 @@ test.describe('T1100 history', () => {
         const points = pointsOf(rows, T0, T0 + 3_600_000, 600_000)
         expect(points).toHaveLength(6)
         expect(Math.max(...points.map((p) => p.cpuPeakPercent!))).toBe(97)
+        // …and says when inside it that was
+        const busy = points.find((p) => p.cpuPeakPercent === 97)!
+        expect(busy.busiestAt).toBeGreaterThan(rows[33].at - rows[33].ms)
+        expect(busy.busiestAt).toBeLessThanOrEqual(rows[33].at)
+        for (const [i, p] of points.entries()) expect(Math.floor((p.busiestAt! - T0) / 600_000)).toBe(i)
         expect(pointsOf(rows, T0, T0 + 3_600_000, 60_000).every((p) => p.cpuPercent !== null)).toBe(true)
         expect(gapsOf(rows, T0, T0 + 3_600_000, [], T0)).toEqual([])
     })

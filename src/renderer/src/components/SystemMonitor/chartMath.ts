@@ -53,8 +53,8 @@ export function runsOf({ points, gaps, stepMs }: Pick<ResourceHistoryView, 'poin
     return runs
 }
 
-/** The middle of each stretch: what a point stands for. */
-export const pointMiddle = (history: ResourceHistoryView, index: number): number => Math.min(history.points[index].at + history.stepMs / 2, history.to)
+/** The moment a point is looked at: its busiest, or its middle when nothing was recorded. */
+export const pointMoment = (history: ResourceHistoryView, index: number): number => history.points[index].busiestAt ?? Math.min(history.points[index].at + history.stepMs / 2, history.to)
 
 export function pointIndexAt(history: ResourceHistoryView, at: number): number {
     return Math.max(0, Math.min(history.points.length - 1, Math.floor((at - history.from) / history.stepMs)))

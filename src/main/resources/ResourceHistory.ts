@@ -16,7 +16,7 @@ import { condenseSystem, leastKnown } from './condense'
 import type { HelperTick, SystemReading } from './helperLines'
 import { eventsOf, gapsOf, pointsOf, pressureOf } from './history'
 import { MEMORY_REPORT_FILE, readMemoryReport } from './memoryReport'
-import { ResourceHelper, TICK_MS } from './ResourceHelper'
+import { OTHERS_EVERY, ResourceHelper, TICK_MS } from './ResourceHelper'
 import { KEEP_DAYS, MIN_FREE_DISK_BYTES, ResourceLog, type UsersAt } from './ResourceLog'
 import { ResourceTally, type TallyRow, type TallySession } from './ResourceTally'
 
@@ -261,7 +261,7 @@ export class ResourceHistory {
     history({ from, to, points = POINTS_DEFAULT }: { from: number; to: number; points?: number }): ResourceHistoryView {
         const count = Math.max(1, Math.min(POINTS_MAX, Math.round(points)))
         // no finer than what is kept: a minute, and five of them for what is over a day old
-        const stepMs = Math.max(MINUTE_MS, Math.ceil((to - from) / count))
+        const stepMs = Math.max(this.tickMs * OTHERS_EVERY, Math.ceil((to - from) / count))
         const { rows, stored, since } = this.reading((log) => ({ rows: log.system(from, to), stored: log.events(from, to), since: log.since() }), { rows: [], stored: [], since: null })
         const shown = this.withThisMinute(rows, to)
         const starts = stored.flatMap((event) => (event.kind === 'started' ? [event.at] : []))
@@ -283,12 +283,13 @@ export class ResourceHistory {
         const { found, before, system } = this.reading((log) => {
             const found = log.usersAt(asked, NEAR_MS)
             const hourBefore = found ? found.at - HOUR_MS : 0
-            const before = found && (log.usersAt(hourBefore, NEAR_MS) ?? log.firstUsersFrom(hourBefore, found.at - MINUTE_MS))
+            const before = found && (log.usersAt(hourBefore, NEAR_MS) ?? log.firstUsersFrom(hourBefore, found.at - found.ms))
             return { found, before, system: found ? log.system(found.at - found.ms, found.at).at(-1) ?? null : null }
         }, { found: null, before: null, system: null })
         const mac = this.options.macName()
-        if (!found) return { mac, asked, at: null, grewSince: null, totals: null, users: [] }
-        return { mac, asked, at: found.at, grewSince: before?.at ?? null, totals: system && totalsAt(system), users: usersOf(found, before).slice(0, limit) }
+        if (!found) return { mac, asked, at: null, grewSince: null, totals: null, users: [], usersTotal: 0 }
+        const users = usersOf(found, before)
+        return { mac, asked, at: found.at, grewSince: before?.at ?? null, totals: system && totalsAt(system), users: users.slice(0, limit), usersTotal: users.length }
     }
 }
 

@@ -24,7 +24,7 @@ const isNow = shape({
 const isHistory = shape({
     mac: text, from: number, to: number, stepMs: number, memoryTotalBytes: orNull(number), recording,
     points: listOf(shape({
-        at: number, cpuPercent: orNull(number), cpuPeakPercent: orNull(number), inUseBytes: orNull(number), movedToDiskBytes: orNull(number),
+        at: number, busiestAt: orNull(number), cpuPercent: orNull(number), cpuPeakPercent: orNull(number), inUseBytes: orNull(number), movedToDiskBytes: orNull(number),
         movedToDiskPeakBytes: orNull(number), pressure: orNull(pressure), diskFreeBytes: orNull(number)
     }), 2_000),
     events: listOf(shape({ at: number, until: optional(number), kind: text, title: text, detail: text, severe: boolean }), 10_000),
@@ -32,6 +32,7 @@ const isHistory = shape({
 })
 const isAt = shape({
     mac: text, asked: number, at: orNull(number), grewSince: orNull(number), totals: orNull(shape({ at: number, cpuPercent: number, memory, disk })),
+    usersTotal: number,
     users: listOf(shape({
         kind: text, key: text, name: text, workspace: optional(text), programs: optional(text), processes: number, cpuPercent: orNull(number), cpuPeakPercent: orNull(number),
         memoryBytes: orNull(number), memoryPeakBytes: orNull(number), memoryKnown: oneOf('exact', 'recent', 'at-least'), grewBytes: orNull(number)

@@ -53,7 +53,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
                 detail={diskChange(history) ?? (info ? `${info.disk.used} used` : disk ? `${diskWords(disk.totalBytes - disk.freeBytes)} used` : '')}
             />
             <Tile
-                name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : `${total} session${total === 1 ? '' : 's'}`}
+                name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : !info && total === 0 ? '—' : `${total} session${total === 1 ? '' : 's'}`}
                 title={`${total} session${total === 1 ? '' : 's'}`}
                 detail={(
                     <>

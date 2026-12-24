@@ -15,6 +15,14 @@ const PRESSURE_CALM_MS = 5 * 60_000
 
 export const pressureOf = (level: number): MemoryPressure => (level >= 4 ? 'critical' : level >= 2 ? 'warning' : 'normal')
 
+function busiestMoment(rows: SystemRow[], from: number, end: number): number | null {
+    if (!rows.length) return null
+    const busiest = rows.reduce((most, row) => (row.cpuPeak > most.cpuPeak ? row : most))
+    // `ms` here is the part of the row inside the stretch
+    const start = Math.max(from, Math.min(busiest.at, end) - busiest.ms)
+    return Math.round(start + busiest.ms / 2)
+}
+
 /** `rows` drawn as evenly spaced points; a stretch no row covers is a point of nulls, never a line drawn across it. */
 export function pointsOf(rows: SystemRow[], from: number, to: number, stepMs: number): ResourcePoint[] {
     const points: ResourcePoint[] = []
@@ -32,7 +40,7 @@ export function pointsOf(rows: SystemRow[], from: number, to: number, stepMs: nu
         }
         const sum = inside.length ? condenseSystem(inside) : null
         points.push({
-            at,
+            at, busiestAt: busiestMoment(inside, at, end),
             cpuPercent: sum && Math.round(sum.cpu * 10) / 10, cpuPeakPercent: sum && Math.round(sum.cpuPeak * 10) / 10,
             inUseBytes: sum && sum.demand, movedToDiskBytes: sum && sum.swap, movedToDiskPeakBytes: sum && sum.swapPeak,
             pressure: sum && pressureOf(sum.pressure), diskFreeBytes: sum && sum.diskFree
