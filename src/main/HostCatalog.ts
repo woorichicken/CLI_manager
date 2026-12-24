@@ -46,6 +46,8 @@ export type DaemonLook = 'ok' | 'down' | 'unsupported'
 interface HostEntry {
     /** The Mac at that address, once it answered an exchange. */
     macId: string | null
+    /** The address `macId` answered at: the entry can lead elsewhere since. Null until it answers after this app started. */
+    macTarget: string | null
     /** The host's counter in its last answer: what it is asked after next time. */
     since: number
     /** This Mac's counter when it last pushed to that host. */
@@ -660,6 +662,7 @@ export class HostCatalog {
         }
         this.checkKnownPulse(Math.max(parsed.yourPulse, parsed.shared.holds[this.store.me.id] ?? 0), now)
         let changedMac = false
+        const before = entry.macId === null ? null : this.store.mac(entry.macId)
         if (entry.macId !== null && entry.macId !== parsed.mac.id) {
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
             if (this.store.forgetMac(entry.macId)) this.markDirty(true)
@@ -667,9 +670,15 @@ export class HostCatalog {
             changedMac = true
         }
         const firstAnswer = entry.macId === null
+        const sameAddress = entry.macTarget === host.target
         entry.macId = parsed.mac.id
+        entry.macTarget = host.target
         const result = this.store.merge({ macs: parsed.macs, rows: parsed.rows, whole: parsed.whole }, parsed.mac.id, now)
         this.noteMerge(result, now)
+        const mac = this.store.mac(parsed.mac.id)
+        // the same Mac under a new id: it says nothing of the old one, which the other Macs would pass on for a month. The
+        // name alone does not tell: two Macs can have one, and the entry may have been pointed at the other
+        if (changedMac && sameAddress && before && mac && mac.name === before.name && this.store.retire(before.id, mac.answeredAt)) this.markDirty(true)
         entry.kinds = parsed.shared.kinds
         entry.holds = parsed.shared.holds
         entry.groupMark = parsed.group?.mark ?? null
@@ -810,7 +819,7 @@ export class HostCatalog {
         let entry = this.entries.get(hostId)
         if (!entry) {
             entry = {
-                macId: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
+                macId: null, macTarget: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
                 daemon: 'unknown', refusal: null, daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0,
                 groupMark: undefined, was: null
             }

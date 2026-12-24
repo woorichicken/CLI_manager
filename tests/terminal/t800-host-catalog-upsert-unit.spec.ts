@@ -284,6 +284,59 @@ test.describe('T800 Macs passing rows on', () => {
         expect(net.macs.get('b')!.catalog.state().hosts.filter((host) => host.name === 'a')).toHaveLength(1)
     })
 
+    test('a Mac whose store was lost, listed by several Macs: none of them passes its old id on', async () => {
+        net = new CatalogNet()
+        const names = ['a', 'b', 'c', 'd']
+        for (const name of names) net.add(name, { rows: sessionRows(name, 3) })
+        for (const from of names) for (const to of names) if (from !== to) net.link(from, to)
+        for (let i = 0; i < 3; i += 1) await net.round()
+        const oldId = net.macs.get('a')!.catalog.macId!
+        // the last to hear the old id is not the first to hear the new one
+        net.macs.get('b')!.down = true
+        await net.round()
+        net.macs.get('b')!.down = false
+        net.restart('a', { lose: true })
+        for (let i = 0; i < 6; i += 1) await net.round()
+        for (const viewer of ['b', 'c', 'd']) {
+            expect(net.macs.get(viewer)!.catalog.state().hosts.map((host) => host.name).sort(), viewer).toEqual(names.filter((name) => name !== viewer))
+            expect(net.view(viewer, 'a')?.rows, viewer).toHaveLength(3)
+            net.restart(viewer)
+        }
+        for (let i = 0; i < 3; i += 1) await net.round()
+        for (const viewer of ['b', 'c', 'd']) expect(net.snapshot(viewer), viewer).not.toContain(`"id":"${oldId}"`)
+    })
+
+    test('an entry that now leads to another Mac: the one it led to is still heard of through the others', async () => {
+        net = new CatalogNet()
+        for (const name of ['a', 'b', 'c', 'x']) net.add(name, { rows: sessionRows(name, 2) })
+        net.link('b', 'a')
+        net.link('b', 'c')
+        net.link('c', 'a')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        const entry = net.macs.get('b')!.hosts.find((host) => host.target === 'a')!
+        // Settings › Remote hosts, edited: a Mac is shown under its entry's name
+        entry.target = 'x'
+        entry.name = 'x'
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(net.view('b', 'x')?.rows).toHaveLength(2)
+        expect(net.macs.get('b')!.catalog.state().hosts.find((host) => host.name === 'a' && host.passedOn)?.rows).toHaveLength(2)
+    })
+
+    test('an entry pointed at another Mac of the same name: the one it led to sleeps, and is still heard of through that one', async () => {
+        net = new CatalogNet()
+        net.extras = (mac) => (mac.name === 'x' ? { macName: () => 'a' } : {})
+        for (const name of ['b', 'a', 'x']) net.add(name, { rows: sessionRows(name, 2) })
+        net.link('b', 'a')
+        net.link('x', 'a')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        net.macs.get('a')!.down = true
+        net.macs.get('b')!.hosts[0].target = 'x'
+        for (let i = 0; i < 4; i += 1) await net.round()
+        const { hosts } = net.macs.get('b')!.catalog.state()
+        expect(ids(hosts.find((host) => !host.passedOn)?.rows)).toEqual(['x-s0000', 'x-s0001'])
+        expect(ids(hosts.find((host) => host.passedOn)?.rows)).toEqual(['a-s0000', 'a-s0001'])
+    })
+
     test('review 2 — a host removed here and learned again through another Mac comes back whole', async () => {
         net = new CatalogNet()
         net.add('a')
