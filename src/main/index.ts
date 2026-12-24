@@ -1520,6 +1520,7 @@ const addMac = new AddMac({
     isOpen: (destination) => openOverSsh(destination, signInSsh),
     waitsForSignIn: (id) => macGroup.waitsForSignIn(id),
     signedInAgain: (id, hostKey, door, own) => macGroup.signedInAgain(id, hostKey, door, own),
+    cannotAdd: () => macGroup.cannotAdd(),
     leftOut: () => macGroup.leftOut(),
     me: () => hostCatalog.me,
     macs: () => {

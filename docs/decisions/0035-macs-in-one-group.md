@@ -68,6 +68,9 @@ Entries that already reach each other become the group after one confirmation, *
   The other Macs get a line that starts with `restrict,pty,command="<gate> <mac>"` and ends in
   `climanager-group:<group>:<mac>`: a shell and a terminal, and no forwarding of any kind. Lines the person wrote are not
   touched ([0002](0002-wrap-not-replace-user-config.md)); a file that cannot be read whole is left alone and said so.
+- **Account names.** A login names the account there, in ssh's own config: letters without accents, digits, `.`, `_`, `-`.
+  With any other one nothing is made or added, and the reason is said before anything is changed or typed. Macs that
+  already open each other with the person's own logins can be a group all the same.
 - **The gate.** A small sh script in `~/.climanager/group/` on the Mac that is reached. sshd runs it for **every** command,
   also a later one on a connection that is already open. It asks whether that Mac is still a member, writes down the
   connection's process and its start time, and hands over to the command or to the login shell. If the script is gone, the
