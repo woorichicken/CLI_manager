@@ -948,14 +948,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 타자 직전 `foregroundProgram` 을 한 번 더 보거나, 셸 앞이면 쓰지 않는 쓰기 경로(pty 앞 프로세스 그룹 확인)를 둔다. 결정 0025 「Never」 줄에도 적었다.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
-- Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
-- Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).
-- Why deferred: 폰은 한 화면이라 그린 지도보다 한 줄 목록이 읽힌다(사람 승인 2026-12-02 「폰 격차는 진행」 범위가 시트까지).
-- Trigger: 폰에서 세션 사이를 한눈에 보고 싶다(지도)는 말이 나올 때.
-- Fix direction: `utils/sessionMap.ts` 는 순수 함수라 폰 렌더러가 그대로 부를 수 있다 — 입력은 이미 있는 `/api/phone/sessions` 의 `tree` 와 관계(관계는 새 읽기 경로가 필요하다: 시트 경로는 한 세션 주위만 준다).
-- Owner: 없음
-
 ### 폰 ↔ Mac 격차 — 폰 Board 줄에 마지막 줄·시각이 없다
 - Discovered: 2026-12-02 에이전트 시각화 r3 PR3(폰 Board — ☰ → Board, T244·T245). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
 - Evidence: 폰 Board(`src/renderer/src/phone/PhoneBoardPanel.tsx`)는 `/api/phone/sessions` 가 이미 주는 값(상태·이름·작업 영역·질문·오류)만 그린다. 목업 카드의 마지막 줄·시각·짧은 id 는 Mac Board 가 `peekSessions` 로 읽는 값이라 폰 응답에 없다. 팀장 칸(Group Lead)은 일부러 안 했다 — 폰은 한 화면이라 칸 여럿을 가로로 못 두고, 팀장별 묶음은 폰 목록의 Tree 가 이미 한다.
