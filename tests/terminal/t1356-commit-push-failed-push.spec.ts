@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1356 — Commit & Push whose push fails says so, and shows the commit as done: the message box is empty and nothing is
- * staged any more. A commit that failed keeps its message. The key commits once.
+ * staged any more. A commit that failed keeps its message. The key commits once, and when
+ * git made no commit, it says so.
  */
 
 const ENTRY = `
@@ -28,10 +29,10 @@ let head = 1
 let log: 'plain' | 'signed' | 'no hash' = 'plain'
 let commits: 'yes' | 'nothing' | 'unmerged' = 'yes'
 Object.assign(window, {
-    did, moveHead: () => { head++ }, hold: (name: string) => gates.add(name), letGo: (name: string) => { gates.delete(name); held.get(name)?.() }, committedElsewhere: () => { repos['/a'] = status('branch-a', []); commits = 'nothing' }, git: (how: typeof commits) => { commits = how }, log: (how: typeof log) => { log = how }, repo: (path: string, change: object) => { repos[path] = { ...status('branch-a', []), ...change } }, slow: (path: string) => slow.add(path), release: () => { slow.clear(); waiting.splice(0).forEach((go) => go()) }, failPush: () => { pushFails = true },
+    did, moveHead: () => { head++ }, newRepository: () => { head = 0 }, hold: (name: string) => gates.add(name), letGo: (name: string) => { gates.delete(name); held.get(name)?.() }, committedElsewhere: () => { repos['/a'] = status('branch-a', []); commits = 'nothing' }, git: (how: typeof commits) => { commits = how }, log: (how: typeof log) => { log = how }, repo: (path: string, change: object) => { repos[path] = { ...status('branch-a', []), ...change } }, slow: (path: string) => slow.add(path), release: () => { slow.clear(); waiting.splice(0).forEach((go) => go()) }, failPush: () => { pushFails = true },
     api: {
         getGitStatus: (path: string) => answer(path, repos[path]),
-        gitLog: async (path: string) => { if (!repos[path]) throw new Error('not a git repository'); return answer(path, [...(log === 'plain' ? [] : [{ hash: 'Good "git" signature for a@example.com with ED25519 key SHA256:x\\n', message: '', author: '', date: '' }]), ...(log === 'no hash' ? [] : [{ hash: String(head).padStart(40, '0'), message: 'commit in ' + path, author: 'x', date: '2026-12-24' }])]) },
+        gitLog: async (path: string) => { if (!repos[path]) throw new Error('not a git repository'); if (head === 0) throw new Error('your current branch does not have any commits yet'); return answer(path, [...(log === 'plain' ? [] : [{ hash: 'Good "git" signature for a@example.com with ED25519 key SHA256:x\\n', message: '', author: '', date: '' }]), ...(log === 'no hash' ? [] : [{ hash: String(head).padStart(40, '0'), message: 'commit in ' + path, author: 'x', date: '2026-12-24' }])]) },
         ghCheckAuth: async () => ({ authenticated: false }),
         gitCommit: async (path: string, message: string) => { await gate('commit'); if (commits === 'unmerged') throw new Error('you have unmerged files'); if (commits === 'nothing') return; did.push('commit ' + path + ' ' + message); head++; repos[path] = status('branch', []) },
         gitPush: async (path: string) => { did.push('push ' + path); await gate('push'); if (pushFails) throw new Error('rejected: fetch first') }
@@ -46,7 +47,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
-type Probe = { did: string[]; hold: (name: string) => void; letGo: (name: string) => void; committedElsewhere: () => void; slow: (path: string) => void; release: () => void; failPush: () => void; log: (how: string) => void; folder: (path: string) => void; open: (on: boolean) => void }
+type Probe = { did: string[]; hold: (name: string) => void; letGo: (name: string) => void; committedElsewhere: () => void; newRepository: () => void; slow: (path: string) => void; release: () => void; failPush: () => void; log: (how: string) => void; folder: (path: string) => void; open: (on: boolean) => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -105,6 +106,8 @@ const reopen = async (): Promise<void> => {
     await expect(view.page.getByTitle('Refresh').first()).toBeEnabled()
 }
 
+const git = (how: string): Promise<void> => view.page.evaluate((given) => (window as unknown as { git: (how: string) => void }).git(given), how)
+
 test('the panel closed and opened again while the commit runs does not commit twice', async () => {
     await view.page.evaluate(() => {
         const page = window as unknown as { did: string[]; moveHead: () => void; api: { gitCommit: unknown } }
@@ -118,6 +121,92 @@ test('the panel closed and opened again while the commit runs does not commit tw
     await expect(message()).toHaveValue('')
     await view.page.waitForTimeout(300)
     expect(await probe('did')).toEqual(['commit /a'])
+})
+
+test('a message typed while the push of the last commit runs is not lost to the key', async () => {
+    await probe('hold', 'commit')
+    await probe('hold', 'push')
+    await message().fill('fix: the parser')
+    await view.page.getByRole('button', { name: /Commit & Push/ }).click()
+    await reopen()
+    // read while the commit runs: it still lists what that commit takes
+    await expect(view.page.getByRole('button', { name: /^Commit \(1\)/ })).toBeVisible()
+    await probe('letGo', 'commit')
+    await expect(message()).toHaveValue('')
+    await git('nothing')
+    await message().fill('the next one')
+    await message().press('ControlOrMeta+Enter')
+    await expect(view.page.getByText(/made no commit/)).toBeVisible()
+    await probe('letGo', 'push')
+    await view.page.waitForTimeout(300)
+    await expect(message()).toHaveValue('the next one')
+    expect(await probe('did')).toEqual(['commit /a fix: the parser', 'push /a'])
+})
+
+for (const how of ['Commit (1)', 'Commit & Push']) {
+    test(`what an agent committed first is said, and the message stays: ${how}`, async () => {
+        await message().fill('fix: the parser')
+        await probe('committedElsewhere')
+        await view.page.getByRole('button', { name: how }).click()
+        await expect(view.page.getByText(/made no commit/)).toBeVisible()
+        await expect(message()).toHaveValue('fix: the parser')
+        await expect(view.page.getByRole('button', { name: /^Commit \(0\)/ })).toBeVisible()
+        expect(await probe('did')).toEqual([])
+    })
+}
+
+for (const how of ['signed', 'no hash']) {
+    test(`a commit is taken as made, and pushed, when the log does not begin with a hash: ${how}`, async () => {
+        await probe('log', how)
+        await message().fill('fix: the parser')
+        await view.page.getByRole('button', { name: /Commit & Push/ }).click()
+        await expect(message()).toHaveValue('')
+        await expect.poll(() => probe('did')).toEqual(['commit /a fix: the parser', 'push /a'])
+        await expect(view.page.getByText(/made no commit/)).toHaveCount(0)
+    })
+}
+
+test('no commit is still seen where the log begins with a signature', async () => {
+    await probe('log', 'signed')
+    await probe('committedElsewhere')
+    await message().fill('fix: the parser')
+    await view.page.getByRole('button', { name: /Commit & Push/ }).click()
+    await expect(view.page.getByText(/made no commit: nothing is staged/)).toBeVisible()
+    await expect(message()).toHaveValue('fix: the parser')
+    expect(await probe('did')).toEqual([])
+})
+
+test('a commit stopped without a word while files are staged is not called «nothing is staged»', async () => {
+    await git('nothing')
+    await message().fill('fix: the parser')
+    await view.page.getByRole('button', { name: /Commit & Push/ }).click()
+    await expect(view.page.getByText(/made no commit\. A hook may have stopped it/)).toBeVisible()
+    await expect(message()).toHaveValue('fix: the parser')
+    await expect(view.page.getByRole('button', { name: /^Commit \(1\)/ })).toBeVisible()
+    expect(await probe('did')).toEqual([])
+})
+
+for (const [how, hooked] of [['a hook stops it', true], ['it is made', false]] as const) {
+    test(`the first commit of a new repository: ${how}`, async () => {
+        await probe('newRepository')
+        if (hooked) await git('nothing')
+        await message().fill('first')
+        await view.page.getByRole('button', { name: /Commit & Push/ }).click()
+        if (hooked) await expect(view.page.getByText(/made no commit\. A hook may have stopped it/)).toBeVisible()
+        await expect(message()).toHaveValue(hooked ? 'first' : '')
+        await expect.poll(() => probe('did')).toEqual(hooked ? [] : ['commit /a first', 'push /a'])
+    })
+}
+
+test('the next message written while a commit runs stays', async () => {
+    await probe('hold', 'commit')
+    await message().fill('fix: the parser')
+    await message().press('ControlOrMeta+Enter')
+    await message().fill('the next one')
+    await probe('letGo', 'commit')
+    await expect(view.page.getByRole('button', { name: /^Commit \(0\)/ })).toBeVisible()
+    await expect(message()).toHaveValue('the next one')
+    expect(await probe('did')).toEqual(['commit /a fix: the parser'])
 })
 
 test('the key commits while a push runs, in a panel left open', async () => {

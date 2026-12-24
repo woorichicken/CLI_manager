@@ -28,6 +28,8 @@ interface GitCommit {
     date: string
 }
 
+const COMMIT_HASH = /^[0-9a-f]{40,64}$/
+
 interface GitPanelProps {
     workspacePath?: string
     isOpen: boolean
@@ -314,6 +316,26 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
     // `loading` alone is not enough: the status read of a panel opened again ends it while the commit still runs
     const canCommit = !loading && !committing && commitMessage.trim() !== '' && status !== null && status.staged.length > 0
 
+    /**
+     * The last commit's hash; empty when there is none (git log fails in a new repository), null when it cannot be told.
+     * With `log.showSignature` git writes what it says of a signature first, the same words for every commit.
+     */
+    const headNow = (path: string): Promise<string | null> => window.api.gitLog(path, 1).then((log) => log.find(({ hash }) => COMMIT_HASH.test(hash))?.hash ?? null, () => '')
+
+    /**
+     * Git reports «nothing to commit» as a success — an agent may have committed what is still listed here — and so does a
+     * hook that stops the commit without a word. The last commit is compared; one that cannot be read says nothing.
+     */
+    const commitStaged = async (path: string): Promise<void> => {
+        const before = await headNow(path)
+        await window.api.gitCommit(path, commitMessage)
+        const after = await headNow(path)
+        if (before === null || after !== before) return
+        await loadStatus()
+        const now = await window.api.getGitStatus(path).catch(() => null)
+        throw new Error(now?.staged.length === 0 ? 'Git made no commit: nothing is staged.' : 'Git made no commit. A hook may have stopped it.')
+    }
+
     const handleCommit = async () => {
         if (!workspacePath || !commitMessage.trim() || committing) return
 
@@ -321,8 +343,8 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         setError(null)
         try {
             setCommitting(true)
-            await window.api.gitCommit(workspacePath, commitMessage).finally(() => setCommitting(false))
-            setCommitMessage('')
+            await commitStaged(workspacePath).finally(() => setCommitting(false))
+            setCommitMessage((now) => (now === commitMessage ? '' : now))
             await loadStatus()
         } catch (err: any) {
             setError(err.message || 'Failed to commit')
@@ -338,8 +360,8 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         setError(null)
         try {
             setCommitting(true)
-            await window.api.gitCommit(workspacePath, commitMessage).finally(() => setCommitting(false))
-            setCommitMessage('')
+            await commitStaged(workspacePath).finally(() => setCommitting(false))
+            setCommitMessage((now) => (now === commitMessage ? '' : now))
             const pushError = await window.api.gitPush(workspacePath).then(() => null, (err: any) => err)
             await loadStatus()
             if (pushError) setError(`Committed, but the push failed: ${pushError.message || 'unknown error'}`)
