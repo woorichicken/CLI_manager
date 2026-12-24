@@ -60,6 +60,8 @@ const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)([^\s@/]+)@/gi
 
 const PRIVATE_KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
 const PRIVATE_KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/
+/** A key's end with no other key begun after it on the line (two files printed one after the other can share a line). */
+const PRIVATE_KEY_OVER = /-----END [A-Z0-9 ]*PRIVATE KEY-----(?!.*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)/
 
 /**
  * Characters of a token (a key, a path, a URL). A row cut between two of them may have split a
@@ -96,7 +98,7 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
     const { rows, joined } = options.joinLines === false ? { rows: lines, joined: lines.map(() => 1) } : joinSplitSecrets(lines, options)
     const out = rows.map((line) => {
         if (inPrivateKey || PRIVATE_KEY_BEGIN.test(line)) {
-            inPrivateKey = !PRIVATE_KEY_END.test(line)
+            inPrivateKey = !PRIVATE_KEY_OVER.test(line)
             masked++
             return MASK
         }
@@ -129,7 +131,7 @@ export function keepLastLines(lines: string[], max: number, stoodFor = 0): numbe
             begin = opens
             from = i === 0 ? stoodFor : 0
         } else if (!PRIVATE_KEY_REST.test(line)) begin = null
-        if (PRIVATE_KEY_END.test(line)) begin = null
+        if (PRIVATE_KEY_OVER.test(line)) begin = null
         from++
     })
     const first = lines[0]

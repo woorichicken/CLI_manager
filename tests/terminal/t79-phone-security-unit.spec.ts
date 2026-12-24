@@ -487,6 +487,17 @@ test.describe('T79 a log that keeps its last lines', () => {
         expect(maskSecretLines(kept, { joinLines: false }).lines).toEqual(Array(20).fill('tick'))
     })
 
+    test('two keys that share a line are both hidden, whole or trimmed', () => {
+        const lines = [BEGIN, 'aaaa', `${END}${BEGIN}`, 'bbbb', 'cccc', END, 'after']
+        for (let max = 1; max <= lines.length; max++) {
+            const kept = [...lines]
+            keepLastLines(kept, max)
+            const shown = maskSecretLines(kept, { joinLines: false }).lines
+            expect(shown.join('\n')).not.toMatch(/aaaa|bbbb|cccc/)
+            expect(shown.at(-1)).toBe('after')
+        }
+    })
+
     test('a real one, a line at a time through a list shorter than it', () => {
         const key = crypto.generateKeyPairSync('rsa', { modulusLength: 4096, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trimEnd().split('\n')
         const kept: string[] = []
