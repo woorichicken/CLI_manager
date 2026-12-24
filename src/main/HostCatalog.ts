@@ -755,7 +755,7 @@ export class HostCatalog {
             const result = this.store.merge(readCatalogBatch(raw, maskLine), peer, now)
             this.noteMerge(result, now)
             this.takeItems(theirs, peer, false)
-            resend ||= result.unknown.some((id) => id !== peer)
+            resend ||= result.unknown.length > 0
             // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
             shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
         }

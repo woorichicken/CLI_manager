@@ -357,6 +357,21 @@ test.describe('T800 Macs passing rows on', () => {
         expect(net.view('z', 'c')?.rows).toHaveLength(5)
     })
 
+    test('a host removed here that still lists this Mac: it comes back whole, not only with what changes next', async () => {
+        net = new CatalogNet()
+        net.add('a', { rows: sessionRows('a', 1) })
+        net.add('c', { rows: sessionRows('c', 5) })
+        net.link('a', 'c')
+        net.link('c', 'a')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        net.macs.get('a')!.hosts = []
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(net.view('a', 'c')).toMatchObject({ passedOn: true })
+        expect(net.view('a', 'c')?.rows).toHaveLength(5)
+        // asked for once, not at every exchange
+        expect(net.wire.slice(-2).map((call) => call.asked.rows.length)).toEqual([0, 0])
+    })
+
     test('this Mac\'s clock is set back an hour: its changes still go out', async () => {
         net = new CatalogNet()
         const a = net.add('a', { rows: sessionRows('a', 2) })
