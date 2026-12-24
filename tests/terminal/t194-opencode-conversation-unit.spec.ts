@@ -186,7 +186,11 @@ test.describe('T194 OpenCode command lines', () => {
         for (const own of ['-s ses_1', '--session ses_1', '--session=ses_1', '-c', '--continue']) {
             expect(opencodeStartCommand(`opencode /w/proj ${own}`)).toBe('opencode /w/proj')
         }
-        expect(opencodeStartCommand('opencode run fix it')).toBe('opencode')
+        for (const ran of ['run fix it', 'serve', 'session list', '--version']) expect(opencodeStartCommand(`opencode ${ran}`)).toBe('opencode')
+        for (const screen of ['attach http://localhost:4096 --dir /w/p', 'mini']) {
+            expect(opencodeStartCommand(`opencode ${screen}`)).toBe(`opencode ${screen}`)
+            expect(opencodeStartCommand(`opencode ${screen} -s ses_1`)).toBe(`opencode ${screen}`)
+        }
         expect(opencodeStartCommand(opencodeStartCommand('opencode ~/proj -c --prompt fix it'))).toBe('opencode ~/proj')
         expect(isInteractiveOpencode('opencode --prompt run the tests with --help')).toBe(true)
         expect(isInteractiveOpencode('opencode --agent plan --prompt=run the tests')).toBe(true)

@@ -74,6 +74,8 @@ const START_SLACK_MS = 2_000
 const LSOF_TIMEOUT_MS = 10_000
 /** OpenCode 1.x/2.x subcommands outside the full-screen TUI, and CLI-only global switches. */
 const NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
+/** Subcommands with a screen of their own: a stored one is opened again as it was. */
+const OWN_SCREEN = /^opencode (?:attach|mini)(?= |$)/
 /** Its options that take a value, so the value stays with its option. */
 const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
 /** Options that name the session: dropped from a restart command (`--session <id>` is added). */
@@ -314,12 +316,13 @@ export function resumableCommand(args: string, keepFolder = false): string {
 /**
  * The stored start command, when it is `opencode` and plain words, as `resumableCommand` leaves it. A folder stays:
  * another Mac's session is opened by the command the person gave, and its conversation is found by that folder.
- * Anything else, and a subcommand, (it is typed into the shell on restart) falls back to plain `opencode`.
+ * Anything else, and a subcommand without a screen, (it is typed into the shell on restart) falls back to plain `opencode`.
  */
 export function opencodeStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    const plain = stored !== undefined && /^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(stored.trim())
-    return plain && isInteractiveOpencode(stored.trim()) ? resumableCommand(stored.trim(), true) : 'opencode'
+    const command = stored?.trim() ?? ''
+    if (!/^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(command)) return 'opencode'
+    return isInteractiveOpencode(command) || OWN_SCREEN.test(command) ? resumableCommand(command, true) : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
