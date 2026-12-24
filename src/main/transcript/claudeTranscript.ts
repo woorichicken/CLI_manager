@@ -313,7 +313,7 @@ function senpiTaskReport(text: string): { task: OmoTaskResult; length: number } 
     turns: null,
     tool_calls: count("tools"),
     tokens: count("tokens"),
-    result: result.slice(0, OMO_TASK_RESULT_MAX),
+    result: cutText(result, OMO_TASK_RESULT_MAX),
     ...(result.length > OMO_TASK_RESULT_MAX ? { result_cut: true } : {}),
   };
   return { task, length: closing !== null ? closing.index + closing[0].length : text.length };

@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { forkFirstMessage, forkSessionName, EXCERPT_TURN_MAX_CHARS } from '../../src/main/chatFork'
 import type { ConversationTurn } from '../../src/shared/conversation'
 import { cutText } from '../../src/shared/cutText'
@@ -6,6 +9,13 @@ import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscrip
 import { parseCodexTranscript } from '../../src/main/transcript/codexTranscript'
 import { createAgyTranscriptParser } from '../../src/main/transcript/agyTranscript'
 import { opencodeTurns } from '../../src/main/transcript/opencodeTranscript'
+import { OMO_TASK_RESULT_MAX } from '../../src/main/transcript/records'
+import { AgentConversations } from '../../src/main/agentConversations'
+import { claudeProjectSlug } from '../../src/main/TranscriptReader'
+import { checkInboxInput, INBOX_TEXT_MAX } from '../../src/main/InboxStore'
+import { cleanText } from '../../src/main/ChecklistStore'
+import { readHostCatalogRows } from '../../src/shared/hostCatalog'
+import { readSharedItem, SHARED_NAME_MAX } from '../../src/shared/sharedWork'
 
 /**
  * T1136 — text cut to a length must not end on half an emoji (a lone surrogate, shown as «�»): thread names,
@@ -102,4 +112,50 @@ test('T1136: plain text is cut at exactly the same length as before', () => {
     if (tool?.kind !== 'tool') throw new Error('no tool')
     expect(tool.summary).toBe('c'.repeat(120))
     expect(tool.output).toBe('x'.repeat(4000) + '\n… trimmed')
+})
+
+test('T1136: the cut result of an OmO task card stays whole', () => {
+    const kept = 'x'.repeat(OMO_TASK_RESULT_MAX - 1)
+    const report = `task completion name:scan id:st_1 agent:explore(m) status:completed duration:4.2s\nresult:"${kept}🚀 done"\nnext:Use task_send({ to: "st_1", message: "..." }) to continue.`
+    const parts = parseClaudeTranscript(row({ type: 'user', promptSource: 'sdk', entrypoint: 'sdk-ts', message: { role: 'user', content: [{ type: 'text', text: report }] } })).flatMap((turn) => turn.parts)
+    const card = JSON.stringify(parts)
+    expect(card).toContain('"result_cut":true')
+    expect(card).toContain(`"result":"${kept}"`)
+})
+
+test('T1136: inbox, checklist, other-Mac rows and shared items stay whole', () => {
+    const cutAt = (max: number): string => 'x'.repeat(max - 1) + '🚀 tail'
+    const inbox = checkInboxInput({ text: cutAt(INBOX_TEXT_MAX) })
+    expect(inbox.ok && inbox.text).toBe('x'.repeat(INBOX_TEXT_MAX - 1))
+    expect(cleanText(cutAt(200))).toBe('x'.repeat(199))
+    expect(readHostCatalogRows([{ id: 'a', name: cutAt(300), tags: [cutAt(32)] }])[0]).toMatchObject({ name: 'x'.repeat(299), tags: ['x'.repeat(31)] })
+    const shared = (text: string) => readSharedItem({ kind: 'inbox', id: 'a', rev: '0'.repeat(16), sessionId: 's', wants: 'login', text, url: null, at: 1 })
+    expect(shared(cutAt(SHARED_NAME_MAX))).toMatchObject({ text: 'x'.repeat(SHARED_NAME_MAX - 1), cut: true })
+    // spaces folded away leave the end of what was read inside the limit
+    expect(shared('x' + ' '.repeat(SHARED_NAME_MAX - 2) + '🚀 tail')).toMatchObject({ text: 'x', cut: true })
+})
+
+test('T1136: the first message in the list of earlier conversations stays whole', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1136-'))
+    try {
+        const cwd = path.join(root, 'work')
+        const id = '00000000-0000-0000-0000-000000001136'
+        const dir = path.join(root, 'claude/projects', claudeProjectSlug(cwd))
+        fs.mkdirSync(cwd)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, `${id}.jsonl`), row({ type: 'user', cwd, sessionId: id, timestamp: new Date().toISOString(), uuid: id, message: { role: 'user', content: 'x'.repeat(199) + '🚀 tail' } }))
+        const service = new AgentConversations({
+            sessions: () => [{ id: 'terminal', name: 'Terminal', cwd, type: 'regular' }],
+            foreground: async () => ({ kind: 'shell', runningId: null, startedAt: null }),
+            update: () => {},
+            write: () => {},
+            codexHome: () => path.join(root, 'codex'),
+            claudeConfigDir: () => path.join(root, 'claude'),
+            beforeResume: async () => {},
+            waitForAgent: async () => true
+        } as unknown as ConstructorParameters<typeof AgentConversations>[0])
+        expect(JSON.stringify(await service.list('terminal'))).toContain(`"firstMessage":"${'x'.repeat(199)}"`)
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
 })
