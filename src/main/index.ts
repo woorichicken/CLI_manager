@@ -2000,6 +2000,12 @@ const conversationService: ConversationService = new ConversationService({
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     attachedPty: (id) => terminalManager.attachedPty(id),
     inputRefusal: (id) => remoteRefusal(id),
+    catchingUpWith: (id) => {
+        const remote = remoteTranscripts.behind(id) ? sessionById(id)?.remote : undefined
+        // a host out of reach has its own words over the Chat
+        if (!remote || hostCatalog.inputRefusal(remote) || remoteSessions.inputRefusal(id)) return undefined
+        return remoteHostStore.list().find((host) => remoteHostDestination(host.target) === remote.host)?.name ?? remoteHostLabel(remote.host)
+    },
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote
         return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined

@@ -1144,6 +1144,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     </button>
                 )}
                 <div className="chat-bottom">
+                    <CatchingUp key={sessionId} host={snapshot?.catchingUpWith} />
                     <div className="chat-column">
                         {prompt && (
                             <PromptCard
@@ -1508,6 +1509,27 @@ function Unavailable({ snapshot, onOpenTerminal }: { snapshot: ConversationSnaps
             <button type="button" className="chat-link-button" onClick={onOpenTerminal}>
                 <TerminalIcon size={12} aria-hidden="true" /> Open the terminal
             </button>
+        </div>
+    )
+}
+
+/** Once shown, the line stays at least this long: a copy that catches up right after must not make it blink. */
+const CATCHING_UP_MIN_MS = 1000
+
+/** The turns here are behind the conversation on `host`. It lies on the edge over the message box and moves nothing. */
+function CatchingUp({ host }: { host: string | undefined }) {
+    const [shown, setShown] = useState<{ host: string; at: number } | null>(null)
+    useEffect(() => {
+        if (host) return setShown((current) => (current?.host === host ? current : { host, at: current?.at ?? Date.now() }))
+        if (!shown) return
+        const timer = window.setTimeout(() => setShown(null), shown.at + CATCHING_UP_MIN_MS - Date.now())
+        return () => window.clearTimeout(timer)
+    }, [host, shown])
+    if (!shown) return null
+    return (
+        <div className="chat-catching-up" data-testid="chat-catching-up" role="status">
+            <Loader2 size={10} className="animate-spin text-blue-300 shrink-0" aria-hidden="true" />
+            <span className="truncate">Catching up with {shown.host}…</span>
         </div>
     )
 }

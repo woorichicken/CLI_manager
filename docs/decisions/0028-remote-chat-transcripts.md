@@ -48,6 +48,14 @@ transfer lasts about a second (256 KiB to 16 MiB, first 1 MiB). Sessions whose C
 others from the shortest backlog to the longest. An ssh is given up after 20 seconds of silence, not of work, and the frames
 that arrived whole before it ended are kept.
 
+The Chat says «Catching up with <Mac>…» while its copy is behind (2026-12-24: the copies stood still for an hour and
+the Chat looked as if nobody had answered). Behind means bytes left to bring for 4 seconds, or 8 seconds without any
+answer from the host. The second is longer because a healthy request over a slow line takes up to about 4 seconds with
+the tick before it. A host that answers but cannot tell of a session (no `lsof` for Codex) is not slow with it. Nothing
+is said while it is not known: in the first seconds of a connection and right after this Mac slept. A dropped
+connection has its own bar, so the line gives way to it. The line shows no amount, moves nothing, and stays at least a
+second. A phone reads the same snapshot and shows the same line.
+
 After a restart a log's copy is taken up at its end. The last 4 KiB are asked for again and compared with the copy, so
 the host needs no hashing tool. If they differ, the host's file was written anew and the copy starts over. An OpenCode
 snapshot is fetched whole after a restart.
