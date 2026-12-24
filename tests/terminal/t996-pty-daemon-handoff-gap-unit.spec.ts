@@ -64,6 +64,7 @@ class StandIn {
     screen = ''
     holdHello = false
     holdAttach = false
+    holdSpawn = false
     private waiting: Array<() => void> = []
     private readonly server: net.Server
     private readonly sockets = new Set<net.Socket>()
@@ -111,6 +112,7 @@ class StandIn {
         if (m.t === 'hello') this.later(this.holdHello, () => say({ t: 'hello', ok: true, protocol: 3, pid: process.pid, generation: 'g', appVersion: this.version, features: this.features }))
         if (m.t === 'list') ok({ terminals: [{ id: 'sh', gen: 'one', pid: process.pid, cols: COLS, rows: ROWS, exited: null }] })
         if (m.t === 'attach') this.later(this.holdAttach, () => ok({ attach: { gen: 'one', pid: process.pid, snapshot: this.screen, cols: COLS, rows: ROWS, exited: null, title: null } }))
+        if (m.t === 'spawn') this.later(this.holdSpawn, () => ok({ pid: process.pid }))
         if (m.t === 'handoff-check') ok()
         if (m.t === 'handoff') {
             this.holdHello = this.holdAttach = true
@@ -192,6 +194,42 @@ test('a daemon that is gone after all does not leave its terminals «changing»'
     expect(terminals.hostChanging('sh')).toBe(true)
     daemon.stop()
     await expect.poll(() => terminals.hostChanging('sh'), { timeout: 15_000 }).toBe(false)
+})
+
+/** Taken with «yes» while its terminal starts, so nobody would hear a «no» when it is typed at last. */
+const START_INPUT = [['one', 'direct'], ['two', 'keys'], ['three\r', 'startup']] as const
+
+test('a terminal asked for while the daemon changes its code gets what was typed for it, all of it', async () => {
+    const daemon = new StandIn()
+    await daemon.listen()
+    const { app, terminals } = await appOn(daemon)
+    await expect.poll(() => app.keepsInput).toBe(true)
+    const started = (terminals as any).attachView('new', os.tmpdir(), COLS, ROWS)
+    await expect.poll(() => (terminals as any).daemonStartInput.has('new')).toBe(true)
+    for (const [data, source] of START_INPUT) expect(terminals.writeInput('new', data, source)).toBe(true)
+    expect(daemon.asked('spawn')).toBe(0)
+    daemon.holdHello = daemon.holdAttach = false
+    daemon.release()
+    await started
+    await expect.poll(() => daemon.typed()).toEqual(START_INPUT.map(([data]) => data))
+})
+
+test('the daemon is not told to go while a terminal is starting, nor before that terminal has its input', async () => {
+    const daemon = new StandIn()
+    daemon.holdSpawn = true
+    await daemon.listen()
+    const { terminals } = await appOn(daemon)
+    const started = (terminals as any).attachView('new', os.tmpdir(), COLS, ROWS)
+    await expect.poll(() => daemon.asked('spawn')).toBe(1)
+    await expect.poll(() => daemon.asked('handoff-check')).toBe(1)
+    for (const [data, source] of START_INPUT) expect(terminals.writeInput('new', data, source)).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    expect(daemon.asked('handoff'), 'three times the rest it waits for').toBe(0)
+    daemon.release()
+    await started
+    await expect.poll(() => daemon.asked('handoff')).toBe(1)
+    const order = daemon.heard.filter((m) => m.t === 'input' || m.t === 'handoff').map((m) => m.data ?? m.t)
+    expect(order).toEqual([...START_INPUT.map(([data]) => data), 'handoff'])
 })
 
 /** One terminal whose daemon changes its code once `changesAfter` writes went in. */
