@@ -4,6 +4,9 @@ import type { OwnerMac } from '../../../../shared/sharedCrons'
 
 /** While the page is in front. Behind, it is unmounted and asks nothing. */
 const REFRESH_MS = 30_000
+/** This Mac's numbers of the moment, as often as they are taken; sooner while the first is awaited. */
+const HERE_MS = 15_000
+const STARTING_MS = 1_000
 /** Each read of another Mac is a call over ssh. */
 const OTHER_MACS_MS = 60_000
 const refreshOf = (macId: string | null): number => (macId === null ? REFRESH_MS : OTHER_MACS_MS)
@@ -54,21 +57,31 @@ export function useMacs(refreshKey: number): { macs: MacChoice[]; now: Record<st
             if (alive) setMacs(list)
             return list
         }
-        const readAll = async (): Promise<void> => {
-            const list = await readList()
-            // each as it answers: a slow Mac does not hold the others back
-            await Promise.all(list.map(async (mac) => {
-                const answer = await window.api.getResourcesNow(mac.id).catch(failed)
-                if (alive) setNow((all) => ({ ...all, [keyOf(mac.id)]: shownOf(answer, keptNow, keyOf(mac.id)) }))
-            }))
+        const readOne = async (macId: string | null): Promise<ResourceAnswer<ResourcesNow>> => {
+            const answer = await window.api.getResourcesNow(macId).catch(failed)
+            if (alive) setNow((all) => ({ ...all, [keyOf(macId)]: shownOf(answer, keptNow, keyOf(macId)) }))
+            return answer
         }
-        const run = (): void => void readAll().catch((error) => console.warn('[resources] the Macs could not be read:', error))
+        // each as it answers: a slow Mac does not hold the others back
+        const readOthers = async (): Promise<void> => {
+            const list = await readList()
+            await Promise.all(list.filter((mac) => mac.id !== null).map((mac) => readOne(mac.id)))
+        }
+        let next: ReturnType<typeof setTimeout> | undefined
+        const readHere = async (): Promise<void> => {
+            const answer = await readOne(null)
+            const starting = answer.ok && answer.value.recording.state === 'starting'
+            if (alive) next = setTimeout(() => void readHere(), starting ? STARTING_MS : HERE_MS)
+        }
+        const run = (): void => void readOthers().catch((error) => console.warn('[resources] the Macs could not be read:', error))
         run()
+        void readHere()
         const timer = setInterval(run, OTHER_MACS_MS)
         const off = window.api.onHostCatalog(() => void readList().catch(() => undefined))
         return () => {
             alive = false
             clearInterval(timer)
+            clearTimeout(next)
             off()
         }
     }, [refreshKey])

@@ -20,7 +20,7 @@ function diskChange(history: ResourceHistoryView | null): string | null {
     const change = known[known.length - 1].diskFreeBytes! - known[0].diskFreeBytes!
     if (Math.abs(change) < DISK_CHANGE_BYTES) return null
     const hours = (known[known.length - 1].at - known[0].at) / 3_600_000
-    const since = hours >= 36 ? `${Math.round(hours / 24)} days ago` : hours >= 1.5 ? `${Math.round(hours)} h ago` : `${Math.max(1, Math.round(hours * 60))} min ago`
+    const since = hours >= 36 ? `${Math.round(hours / 24)} days ago` : hours >= 0.95 ? `${Math.round(hours)} h ago` : `${Math.max(1, Math.round(hours * 60))} min ago`
     return `${diskWords(Math.abs(change))} ${change < 0 ? 'less' : 'more'} than ${since}`
 }
 

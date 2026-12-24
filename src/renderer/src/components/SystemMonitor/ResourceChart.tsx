@@ -4,7 +4,7 @@ import { eventMoment, markedOnChart, momentWords, niceMax, pointIndexAt, pointMo
 import { useElementWidth } from './useElementWidth'
 
 const LEFT = 150
-const LEFT_NARROW = 104
+const LEFT_NARROW = 132
 const NARROW = 620
 const RIGHT = 14
 const TOP = 34

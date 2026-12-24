@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **시험들이 이 맥의 시스템 클립보드를 같이 써서 서로의 글을 읽음** (2026-12-24 resource-history-1224 작업 중 재현) — T1101 이 Copy 뒤 `clipboard.readText()` 로 다른 세션 시험의 글(「It is a single pixel…」)을 받았다. `heavy-run` 이 둘을 동시에 돌리면 T28·T72·T292·T349·T352 처럼 클립보드를 읽는 시험이 가끔 실패할 수 있다. T1101 은 페이지 안에서 `navigator.clipboard.writeText` 를 받아 피했다. 트리거: 클립보드를 읽는 시험이 단독으로는 통과하는데 가끔 실패할 때. 방향: 같은 방법을 `helpers.ts` 에 두고 옮긴다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
 - **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
 - **눈이 오는 화면의 「마지막 줄」·재시도 이유가 눈송이로 읽힐 수 있음** (2026-12-23 같은 고침, 코드로만 확인) — `src/main/screenLines.ts` `lastMeaningfulLine`(`NOTHING_TO_READ` 에 점자·`*`·`✻` 없음)·`screenRetry`(상자 바로 위 줄만 봄). 표시만 틀리고 입력·닫기 판정에는 안 쓴다. 트리거: 목록에 점자 한 줄이 보인다는 제보.

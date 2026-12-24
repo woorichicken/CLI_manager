@@ -29,7 +29,7 @@ function EventRow({ event, chosen, onChoose }: { event: ResourceEvent; chosen: b
                 data-resource-event={event.kind}
                 className={`w-full text-left flex gap-3 px-2 py-1.5 rounded ${chosen ? 'bg-white/[.07]' : 'hover:bg-white/5'}`}
             >
-                <span className={`text-xs shrink-0 w-[4.5rem] tabular-nums ${event.severe ? 'text-red-300' : 'text-gray-400'}`}>{momentWords(event.at)}</span>
+                <span className={`text-xs shrink-0 min-w-10 tabular-nums ${event.severe ? 'text-red-300' : 'text-gray-400'}`}>{momentWords(event.at)}</span>
                 <span className="min-w-0">
                     <span className={`block text-xs break-words ${event.severe ? 'text-red-200' : 'text-gray-200'}`}>{event.title}</span>
                     <span className="block text-[11px] text-gray-500 break-words">{event.detail}</span>

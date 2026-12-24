@@ -353,7 +353,9 @@ function usersOf(found: UsersAt, before: UsersAt | null): ResourceUser[] {
     const then = new Map((before?.users ?? []).map((user) => [id(user), user]))
     const users = found.users.map((user): ResourceUser => {
         const earlier = then.get(id(user))
-        const known = before !== null && user.known !== 'at-least' && earlier?.known !== 'at-least'
+        // a small program was only part of «Everything else» then: whether it grew is not known
+        const folded = !earlier && user.kind !== 'session' && user.memMB * 1024 < NAMED_MEMORY_KB * 2
+        const known = before !== null && !folded && user.known !== 'at-least' && earlier?.known !== 'at-least'
         return {
             kind: user.kind as ResourceUserKind, key: user.key, name: user.name, ...(user.kind === 'session' ? { workspace: user.workspace, programs: user.words } : {}),
             processes: user.processes, cpuPercent: user.cpu === null ? null : user.cpu / 10, cpuPeakPercent: user.cpuPeak === null ? null : user.cpuPeak / 10,

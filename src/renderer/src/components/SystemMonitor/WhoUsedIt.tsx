@@ -78,7 +78,7 @@ export function WhoUsedIt({ shown, moment, events, otherMac, openSessions, onSho
             {view && view.at !== null && (
                 <div>
                     <table className="w-full text-xs tabular-nums table-fixed">
-                        <colgroup><col /><col className="w-[28%]" /><col className="w-14" /><col className="w-20" /><col className="w-36" /></colgroup>
+                        <colgroup><col /><col className="w-[22%]" /><col className="w-14" /><col className="w-20" /><col className="w-40" /></colgroup>
                         <thead>
                             <tr className="text-[11px] text-gray-500">
                                 <th className="text-left font-normal py-1.5 pl-3">Name</th>
