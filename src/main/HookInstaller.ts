@@ -257,7 +257,8 @@ export class HookInstaller {
      * A full TOML parser is deliberately avoided: this file holds the user's
      * entire Codex configuration and a lossy round-trip would destroy comments
      * and formatting. We only touch the single line we own, and refuse to act
-     * at all when the existing value spans multiple lines.
+     * at all when the existing value spans multiple lines or cannot be read:
+     * replacing a notifier we did not capture would lose it for good.
      */
     private setCodexNotify(lines: string[], value: string[] | null): { lines: string[]; previous?: string[] } {
         const serialized = value ? `notify = [${value.map((v) => JSON.stringify(v)).join(', ')}]` : null
@@ -291,7 +292,10 @@ export class HookInstaller {
             const parsed = JSON.parse(rhs)
             if (Array.isArray(parsed)) previous = parsed.map(String)
         } catch {
-            // Unparseable value: keep going, but do not claim we captured it.
+            // Not JSON (single quotes, a comment after it, a comma at the end).
+        }
+        if (!previous && !existingLine.includes(this.codexNotifyScriptPath)) {
+            throw new Error('notify is written in a form that cannot be read here; refusing to edit config.toml automatically')
         }
 
         const next = [...lines]

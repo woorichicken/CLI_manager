@@ -67,3 +67,17 @@ for (const [what, command] of [
     } catch { /* the script did not run at all */ }
     expect(wrapped.trim()).toBe(alone.trim())
 })
+
+for (const [what, notify] of [
+    ['single quotes', "notify = ['/opt/some-tool/notifier', 'turn-ended']"],
+    ['a comment after it', 'notify = ["/opt/some-tool/notifier", "turn-ended"]  # my notifier'],
+    ['a comma at the end', 'notify = ["/opt/some-tool/notifier", "turn-ended",]']
+] as const) test(`T1440 a Codex notifier written with ${what} is chained or left alone, and is there afterwards`, () => {
+    const before = `model = "m"\n${notify}\n\n[tui]\ntheme = "dark"\n`
+    fs.writeFileSync(codexFile(), before)
+    const installer = new HookInstaller()
+    const state = installer.install(ALL)
+    if (state.codexNotify.installed) expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toContain('/opt/some-tool/notifier')
+})
