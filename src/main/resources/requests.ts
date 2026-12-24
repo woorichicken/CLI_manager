@@ -9,14 +9,17 @@ const USERS_DEFAULT = 30
 const USERS_MAX = 500
 const isRange = (value: string): value is ResourceRange => Object.hasOwn(RESOURCE_RANGES, value)
 
+/** Past this a number is no moment (year 2100); far past it, adding a step no longer changes it. */
+const LAST_MOMENT = 4_102_444_800_000
+const inRange = (at: number): number | null => (Number.isFinite(at) && at > 0 && at < LAST_MOMENT ? at : null)
+
 /** Milliseconds since 1970, or an ISO time with its zone — a time without one would mean another moment on another Mac. */
 export function readMoment(value: unknown): number | null {
-    if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null
+    if (typeof value === 'number') return inRange(value)
     if (typeof value !== 'string') return null
-    if (/^\d{12,14}$/.test(value)) return Number(value)
+    if (/^\d{12,14}$/.test(value)) return inRange(Number(value))
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(value)) return null
-    const at = Date.parse(value)
-    return Number.isFinite(at) ? at : null
+    return inRange(Date.parse(value))
 }
 
 const MOMENT_HELP = 'milliseconds since 1970 or an ISO time with its zone, e.g. 2026-12-24T06:18:00+09:00'

@@ -15,6 +15,10 @@ export const MAX_BYTES = 60 * 1024 * 1024
 /** Less free disk than this: nothing more is written, so the log is never what fills it. */
 export const MIN_FREE_DISK_BYTES = 2 * 1000 ** 3
 const EVENTS_MAX = 5_000
+/** SQLITE_CORRUPT, SQLITE_NOTADB */
+const DAMAGED = new Set([11, 26])
+/** Rows are one stretch when the next begins where the last ended, give or take this. */
+const SEAM_MS = 5_000
 /** Names no row uses any more are looked for only once there are this many: it reads every row. */
 const NAMES_MAX = 3_000
 
@@ -22,7 +26,7 @@ export interface Who { kind: string; key: string; name: string; workspace: strin
 export interface UsersAt { at: number; ms: number; users: Array<UserRow & Who & { words: string }> }
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS system (at INTEGER PRIMARY KEY, ms INTEGER, cpu REAL, cpuPeak REAL, demand INTEGER, compressed INTEGER, swap INTEGER, swapPeak INTEGER, pressure INTEGER, diskFree INTEGER);
+CREATE TABLE IF NOT EXISTS system (at INTEGER PRIMARY KEY, ms INTEGER, cpu REAL, cpuPeak REAL, demand INTEGER, compressed INTEGER, swap INTEGER, swapPeak INTEGER, pressure INTEGER, diskFree INTEGER, memTotal INTEGER, diskTotal INTEGER);
 CREATE TABLE IF NOT EXISTS users (at INTEGER PRIMARY KEY, ms INTEGER, rows TEXT);
 CREATE TABLE IF NOT EXISTS who (id INTEGER PRIMARY KEY, kind TEXT, key TEXT, name TEXT, workspace TEXT, UNIQUE (kind, key, name, workspace));
 CREATE TABLE IF NOT EXISTS words (id INTEGER PRIMARY KEY, text TEXT UNIQUE);
@@ -52,8 +56,8 @@ export class ResourceLog {
         try {
             this.db = this.connect()
         } catch (error) {
-            // a file SQLite cannot read is kept aside, not written over
-            if (!existsSync(this.file)) throw error
+            // only a file that is no database, or a broken one, is put aside — one that is locked is whole
+            if (!DAMAGED.has((error as { errcode?: number }).errcode ?? 0)) throw error
             console.warn('[resources] the history could not be read; a new one is started:', error)
             const aside = join(this.dir, `history.damaged-${Date.now()}.sqlite`)
             // its -wal must not be read into the new file
@@ -74,7 +78,7 @@ export class ResourceLog {
         const { DatabaseSync: Database } = createRequire(__filename)('node:sqlite') as { DatabaseSync: typeof DatabaseSync }
         const db = new Database(this.file)
         try {
-            db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 500;')
+            db.exec('PRAGMA busy_timeout = 500; PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
             db.exec(SCHEMA)
         } catch (error) {
             db.close()
@@ -175,10 +179,16 @@ export class ResourceLog {
 
     private condenseBefore(limit: number): void {
         const slot = (row: { at: number }): number => Math.ceil(row.at / COARSE_MS)
+        // rows with a hole between them stay apart: one row over both would claim the hole
         const groups = <T extends { at: number; ms: number }>(rows: T[]): T[][] => {
-            const by = new Map<number, T[]>()
-            for (const row of rows) by.set(slot(row), [...(by.get(slot(row)) ?? []), row])
-            return [...by.values()].filter((group) => group.length > 1)
+            const runs: T[][] = []
+            for (const row of rows) {
+                const run = runs.at(-1)
+                const last = run?.at(-1)
+                if (run && last && slot(last) === slot(row) && row.at - row.ms - last.at <= SEAM_MS) run.push(row)
+                else runs.push([row])
+            }
+            return runs.filter((run) => run.length > 1)
         }
         const remove = (table: string, rows: Array<{ at: number }>): void => {
             const statement = this.database.prepare(`DELETE FROM ${table} WHERE at = ?`)
@@ -219,8 +229,8 @@ export class ResourceLog {
     }
 
     private putSystem(row: SystemRow): void {
-        this.database.prepare('INSERT OR REPLACE INTO system VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.at, row.ms, row.cpu, row.cpuPeak, row.demand, row.compressed, row.swap, row.swapPeak, row.pressure, row.diskFree)
+        this.database.prepare('INSERT OR REPLACE INTO system VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.at, row.ms, row.cpu, row.cpuPeak, row.demand, row.compressed, row.swap, row.swapPeak, row.pressure, row.diskFree, row.memTotal, row.diskTotal)
     }
 
     private putUsers(at: number, ms: number, rows: UserRow[]): void {

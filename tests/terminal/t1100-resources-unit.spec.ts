@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
+import { createRequire } from 'module'
 import os from 'os'
 import path from 'path'
 import { condenseSystem, condenseUsers, type SystemRow, type UserRow } from '../../src/main/resources/condense'
@@ -10,6 +11,7 @@ import { programOf } from '../../src/main/resources/programNames'
 import { readAtRequest, readHistoryRequest } from '../../src/main/resources/requests'
 import { kept, REST_NAME, ResourceHistory } from '../../src/main/resources/ResourceHistory'
 import { ResourceLog } from '../../src/main/resources/ResourceLog'
+import { runsOf } from '../../src/renderer/src/components/SystemMonitor/chartMath'
 import { ResourceTally, type TallyRow, type TallySession } from '../../src/main/resources/ResourceTally'
 
 /**
@@ -25,12 +27,12 @@ const TALK: TallySession = { id: 's-talk', name: 'Talk', workspace: 'cli' }
 
 const own = (pid: number, ppid: number, memMB: number, cpuMs = 0, reapedMs = 0, start = T0 - 3_600_000 + pid): OwnProcess => ({ pid, ppid, start, cpuMs, reapedMs, memKB: memMB * 1024 })
 const other = (pid: number, ppid: number, residentMB: number, cpuMs = 0): OtherProcess => ({ pid, ppid, cpuMs, residentKB: residentMB * 1024 })
-interface TickInput { own?: OwnProcess[]; others?: OtherProcess[] | null; footprints?: HelperTick['footprints']; paths?: Record<number, string>; diskFree?: number; pressure?: number; swapUsed?: number; cpuPermille?: number }
-function tick(n: number, { own: mine = [], others = null, footprints = null, paths = {}, ...system }: TickInput): HelperTick {
+interface TickInput { minute?: boolean; own?: OwnProcess[]; others?: OtherProcess[] | null; footprints?: HelperTick['footprints']; paths?: Record<number, string>; diskFree?: number; pressure?: number; swapUsed?: number; cpuPermille?: number }
+function tick(n: number, { own: mine = [], others = null, minute = others !== null, footprints = null, paths = {}, ...system }: TickInput): HelperTick {
     const named = Object.entries(paths).map(([pid, file]) => ({ pid: Number(pid), start: mine.find((p) => p.pid === Number(pid))?.start ?? 0, path: file }))
     return {
         system: { at: T0 + n * TICK, cpuPermille: 100, memTotal: 32 * 1024 ** 3, demand: 20 * 1024 ** 3, used: 18 * 1024 ** 3, compressed: 0, swapUsed: 0, swapTotal: 0, pressure: 1, diskFree: 100 * GB, diskTotal: 1000 * GB, cores: 12, bootAt: T0 - 86_400_000, helperCpuMs: 1, ...system },
-        named, own: mine, others, footprints
+        minute, named, own: mine, others, footprints
     }
 }
 const byKey = (rows: TallyRow[]): Record<string, TallyRow> => Object.fromEntries(rows.map((row) => [row.key, row]))
@@ -51,10 +53,10 @@ test.describe('T1100 who a process belongs to', () => {
         expect(result.rows.reduce((sum, row) => sum + row.processes, 0)).toBe(all.length)
         const rows = byKey(result.rows)
         // another user's program under the session's own (sudo) is the session's
-        expect(rows['session:s-video']).toMatchObject({ name: 'Video render', workspace: 'brand', processes: 5, agent: true, programs: 'node ×2, claude, sudo', atLeast: true })
-        expect(rows['session:s-talk']).toMatchObject({ processes: 2, programs: 'codex', agent: true, atLeast: false })
+        expect(rows['session:s-video']).toMatchObject({ name: 'Video render', workspace: 'brand', processes: 5, agent: true, programs: 'node ×2, claude, sudo', known: 'at-least' })
+        expect(rows['session:s-talk']).toMatchObject({ processes: 2, programs: 'codex', agent: true, known: 'exact' })
         expect(rows['app:Google Chrome']).toMatchObject({ processes: 2, memKB: 1500 * 1024 })
-        expect(rows['macos:mds_stores']).toMatchObject({ atLeast: true, memKB: 1800 * 1024 })
+        expect(rows['macos:mds_stores']).toMatchObject({ known: 'at-least', memKB: 1800 * 1024 })
     })
 
     test('a program left behind stays with its session, also after the session ended', () => {
@@ -77,10 +79,12 @@ test.describe('T1100 who a process belongs to', () => {
     test('another user\'s memory: at least what is in RAM, exact once top told', () => {
         const tally = new ResourceTally()
         const paths = { 60: '/System/Library/x/mds_stores' }
-        expect(tally.take(tick(0, { others: [other(60, 1, 1800)], paths }), new Map())!.rows[0]).toMatchObject({ memKB: 1800 * 1024, atLeast: true })
-        expect(tally.take(tick(4, { others: [other(60, 1, 1800)], footprints: [{ pid: 60, memKB: 7600 * 1024 }] }), new Map())!.rows[0]).toMatchObject({ memKB: 7600 * 1024, atLeast: false })
+        expect(tally.take(tick(0, { others: [other(60, 1, 1800)], paths }), new Map())!.rows[0]).toMatchObject({ memKB: 1800 * 1024, known: 'at-least' })
+        expect(tally.take(tick(4, { others: [other(60, 1, 1800)], footprints: [{ pid: 60, memKB: 7600 * 1024 }] }), new Map())!.rows[0]).toMatchObject({ memKB: 7600 * 1024, known: 'exact' })
         // carried until top looks again
-        expect(tally.take(tick(8, { others: [other(60, 1, 1500)] }), new Map())!.rows[0]).toMatchObject({ memKB: 7600 * 1024, atLeast: false })
+        expect(tally.take(tick(8, { others: [other(60, 1, 1500)] }), new Map())!.rows[0]).toMatchObject({ memKB: 7600 * 1024, known: 'recent' })
+        // more in RAM than top said: only that much is sure
+        expect(tally.take(tick(12, { others: [other(60, 1, 9_000)] }), new Map())!.rows[0]).toMatchObject({ memKB: 9_000 * 1024, known: 'at-least' })
     })
 
     test('program names: the app, not its helper; no path and no version number', () => {
@@ -134,6 +138,28 @@ test.describe('T1100 CPU', () => {
         expect(row.cpu).toBeCloseTo(percent(6_500, 4), 5)
     })
 
+    test('one that ended before its minute did is in it, and is not running', () => {
+        const tally = new ResourceTally()
+        tally.take(tick(0, { own: [own(10, 5, 5)], others: [other(1, 0, 1)] }), shells)
+        const short = { ...own(90, 1, 3_000, 9_000), start: born(1) }
+        tally.take(tick(1, { own: [own(10, 5, 5), short], paths: { 90: '/opt/homebrew/bin/ffmpeg' } }), shells)
+        tally.take(tick(2, { own: [own(10, 5, 5), { ...short, cpuMs: 20_000 }] }), shells)
+        const ended = byKey(tally.take(tick(4, { own: [own(10, 5, 5)], others: [other(1, 0, 1)] }), shells)!.rows)['program:ffmpeg']
+        expect(ended).toMatchObject({ processes: 0, memKB: 0, memPeakKB: 3_000 * 1024 })
+        expect(ended.cpu).toBeCloseTo(percent(20_000, 4), 5)
+        expect(byKey(tally.take(tick(8, { own: [own(10, 5, 5)], others: [other(1, 0, 1)] }), shells)!.rows)['program:ffmpeg']).toBeUndefined()
+    })
+
+    test('a minute in which ps gave nothing still ends; the others are «not measured», then caught up', () => {
+        const tally = new ResourceTally()
+        const paths = { 60: '/usr/libexec/logd' }
+        tally.take(tick(0, { own: [own(10, 5, 5, 0)], others: [other(60, 1, 80, 1_000)], paths }), shells)
+        const failed = byKey(tally.take(tick(4, { own: [own(10, 5, 5, 600)], minute: true }), shells)!.rows)
+        expect(failed['macos:logd']).toMatchObject({ cpu: null, known: 'at-least', processes: 1 })
+        expect(failed['session:s-video'].cpu).toBeCloseTo(percent(600, 4), 5)
+        expect(byKey(tally.take(tick(8, { own: [own(10, 5, 5, 600)], others: [other(60, 1, 80, 4_000)] }), shells)!.rows)['macos:logd'].cpu).toBeGreaterThan(0)
+    })
+
     test('the first minute has nothing to compare with, and a pause starts over', () => {
         const tally = new ResourceTally()
         expect(tally.take(tick(0, { own: [own(10, 5, 5, 999_999)], others: [other(1, 0, 1)] }), shells)!.rows[0].cpu).toBeNull()
@@ -142,8 +168,8 @@ test.describe('T1100 CPU', () => {
     })
 })
 
-const sys = (n: number, more: Partial<SystemRow> = {}): SystemRow => ({ at: T0 + n * 60_000, ms: 60_000, cpu: 10, cpuPeak: 12, demand: 10, compressed: 0, swap: 0, swapPeak: 0, pressure: 1, diskFree: 500 * GB, ...more })
-const user = (who: number, more: Partial<UserRow> = {}): UserRow => ({ who, programs: 0, processes: 1, cpu: 100, cpuPeak: 200, memMB: 100, memPeakMB: 120, atLeast: false, ...more })
+const sys = (n: number, more: Partial<SystemRow> = {}): SystemRow => ({ at: T0 + n * 60_000, ms: 60_000, cpu: 10, cpuPeak: 12, demand: 10, compressed: 0, swap: 0, swapPeak: 0, pressure: 1, diskFree: 500 * GB, memTotal: 32 * 1024 ** 3, diskTotal: 1000 * GB, ...more })
+const user = (who: number, more: Partial<UserRow> = {}): UserRow => ({ who, programs: 0, processes: 1, cpu: 100, cpuPeak: 200, memMB: 100, memPeakMB: 120, known: 'exact', ...more })
 
 test.describe('T1100 condensed rows', () => {
     test('averages are averages, the highest stays, the least free disk stays', () => {
@@ -163,7 +189,7 @@ test.describe('T1100 condensed rows', () => {
     })
 
     test('small programs become one line, sessions never', () => {
-        const row = (kind: TallyRow['kind'], key: string, memMB: number, cpu: number): TallyRow => ({ kind, key, name: key, workspace: '', programs: '', agent: false, processes: 1, cpu, cpuPeak: cpu, memKB: memMB * 1024, memPeakKB: memMB * 1024, atLeast: false })
+        const row = (kind: TallyRow['kind'], key: string, memMB: number, cpu: number): TallyRow => ({ kind, key, name: key, workspace: '', programs: '', agent: false, processes: 1, cpu, cpuPeak: cpu, memKB: memMB * 1024, memPeakKB: memMB * 1024, known: 'exact' })
         const rows = [row('session', 'session:s1', 1, 0), row('app', 'app:Big', 600, 0), row('macos', 'macos:busy', 3, 80), row('macos', 'macos:a', 10, 0.5), row('macos', 'macos:b', 20, 0.25)]
         const written = kept(rows)
         expect(written.map((r) => r.kind)).toEqual(['session', 'app', 'macos', 'rest'])
@@ -209,6 +235,17 @@ test.describe('T1100 history', () => {
     })
 })
 
+test('T1100 a line is broken at a gap shorter than a point', () => {
+    const rows = [...Array.from({ length: 30 }, (_, i) => sys(i + 1)), ...Array.from({ length: 27 }, (_, i) => sys(i + 34))]
+    const history = { points: pointsOf(rows, T0, T0 + 3_600_000, 360_000), gaps: gapsOf(rows, T0, T0 + 3_600_000, [], T0), stepMs: 360_000 }
+    expect(history.points.every((p) => p.cpuPercent !== null)).toBe(true)
+    expect(history.gaps).toHaveLength(1)
+    const runs = runsOf(history, (p) => p.cpuPercent)
+    expect(runs.length).toBeGreaterThan(1)
+    expect(runs.flat()).toHaveLength(history.points.length)
+    expect(runsOf({ ...history, gaps: [] }, (p) => p.cpuPercent)).toHaveLength(1)
+})
+
 test.describe('T1100 macOS memory reports', () => {
     const report = (processes: unknown[], date = '2026-12-23 20:48:36.31 +0900'): string => `{"bug_type":"298"}\n${JSON.stringify({ date, processes })}`
     const FILE = 'JetsamEvent-2026-12-23-204836.ips'
@@ -245,7 +282,7 @@ test.describe('T1100 the log on disk', () => {
     test.afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
     const DAY = 86_400_000
     const minuteOf = (log: ResourceLog, at: number, more: Partial<SystemRow> = {}, memMB = 100): void =>
-        log.addMinute({ ...sys(0), at, ...more }, [{ kind: 'session', key: 's1', name: 'One', workspace: 'w', words: 'claude', processes: 2, cpu: 10, cpuPeak: 20, memMB, memPeakMB: memMB, atLeast: false }])
+        log.addMinute({ ...sys(0), at, ...more }, [{ kind: 'session', key: 's1', name: 'One', workspace: 'w', words: 'claude', processes: 2, cpu: 10, cpuPeak: 20, memMB, memPeakMB: memMB, known: 'exact' }])
 
     test('0600 in a 0700 folder, the files beside it too', () => {
         const log = new ResourceLog(path.join(dir, 'history'))
@@ -280,13 +317,41 @@ test.describe('T1100 the log on disk', () => {
         log.close()
     })
 
+    test('minutes with a hole between them are not made one', () => {
+        const log = new ResourceLog(dir)
+        log.open()
+        const start = Math.ceil(T0 / 300_000) * 300_000
+        for (const i of [1, 2, 5]) minuteOf(log, start + i * 60_000)
+        log.tidy(start + DAY + 7_200_000)
+        expect(log.system(start, start + 300_000).map((r) => [r.at - start, r.ms])).toEqual([[120_000, 120_000], [300_000, 60_000]])
+        expect(log.usersAt(start + 210_000, 0)).toBeNull()
+        log.close()
+    })
+
+    test('a locked file is whole: it is left alone and nothing is put aside', () => {
+        const log = new ResourceLog(dir)
+        log.open()
+        minuteOf(log, T0)
+        log.close()
+        const { DatabaseSync } = createRequire(__filename)('node:sqlite') as typeof import('node:sqlite')
+        const holder = new DatabaseSync(path.join(dir, 'history.sqlite'))
+        holder.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE')
+        expect(() => new ResourceLog(dir).open()).toThrow(/locked/)
+        holder.exec('COMMIT')
+        holder.close()
+        expect(fs.readdirSync(dir).filter((f) => f.includes('damaged'))).toEqual([])
+        log.open()
+        expect(log.lastAt()).toBe(T0)
+        log.close()
+    })
+
     test('it never grows past its limit: the oldest go first', () => {
         const limit = 1024 * 1024
         const log = new ResourceLog(dir, limit)
         log.open()
         const names = Array.from({ length: 80 }, (_, i) => `program ${i}`)
         const now = T0 + 600 * 60_000
-        for (let i = 1; i <= 600; i++) log.addMinute({ ...sys(i) }, names.map((name) => ({ kind: 'app', key: name, name, workspace: '', words: '', processes: 3, cpu: 123, cpuPeak: 456, memMB: 1_000 + i, memPeakMB: 2_000 + i, atLeast: false })))
+        for (let i = 1; i <= 600; i++) log.addMinute({ ...sys(i) }, names.map((name) => ({ kind: 'app', key: name, name, workspace: '', words: '', processes: 3, cpu: 123, cpuPeak: 456, memMB: 1_000 + i, memPeakMB: 2_000 + i, known: 'exact' })))
         expect(log.usedBytes()).toBeGreaterThan(limit)
         log.tidy(now)
         expect(log.usedBytes()).toBeLessThanOrEqual(limit)
@@ -359,6 +424,20 @@ test.describe('T1100 the recording', () => {
         expect(fs.existsSync(path.join(dir, 'off'))).toBe(false)
     })
 
+    test('a week old goes also while recording is off; the sizes of then are told', () => {
+        const history = recorder(() => new Map())
+        for (let n = 0; n <= 8; n++) history.take(tick(n, { own: [own(20, 5, 10)], others: n % 4 === 0 ? [other(1, 0, 1)] : null }))
+        history.stop()
+        const later = (days: number): ResourceHistory => {
+            const off = new ResourceHistory({ dir: path.join(dir, 'history'), helperPath: null, enabled: () => false, macName: () => 'Test Mac', sessions: () => new Map(), knownAtStart: () => [], now: () => T0 + days * 86_400_000 })
+            off.apply()
+            off.stop()
+            return off
+        }
+        expect(later(6).at(T0 + 8 * TICK).totals).toMatchObject({ memory: { totalBytes: 32 * 1024 ** 3 }, disk: { totalBytes: 1000 * GB } })
+        expect(later(9).at(T0 + 8 * TICK).at).toBeNull()
+    })
+
     test('asleep in between: a hole, and no CPU made up for it', () => {
         const history = recorder(() => new Map([[20, TALK]]))
         for (const n of [0, 1, 2, 3, 4, 100, 101, 102, 103, 104]) history.take(tick(n, { own: [own(20, 5, 10, n * 1_000)], others: n % 4 === 0 ? [other(1, 0, 1)] : null }))
@@ -402,6 +481,9 @@ test('T1100 what may be asked', () => {
     expect(readHistoryRequest({ range: '7d', points: '100' }, now)).toEqual({ ok: true, value: { from: now - 7 * 86_400_000, to: now, points: 100 } })
     expect(readAtRequest({ time: '2026-12-24T06:18:00+09:00' }, now)).toMatchObject({ ok: true, value: { time: Date.parse('2026-12-23T21:18:00Z') } })
     for (const bad of [{ range: '2w' }, { from: 'yesterday' }, { from: String(now), to: String(now - 1) }, { range: '1h', from: String(now) }, { points: '0' }, { from: String(now - 30 * 86_400_000) }]) expect(readHistoryRequest(bad, now).ok, JSON.stringify(bad)).toBe(false)
+    // so large that a step no longer moves it: the page and MCP send numbers too
+    for (const huge of [1e18, 8.7e15, -1, 0, NaN]) expect(readAtRequest({ time: huge }, now).ok, String(huge)).toBe(false)
+    expect(readHistoryRequest({ from: 1e18, to: 1e18 + 4096 }, now).ok).toBe(false)
     // no zone: another moment on another Mac
     expect(readAtRequest({ time: '2026-12-24T06:18:00' }, now).ok).toBe(false)
 })

@@ -561,7 +561,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'get_resources_at',
         description:
-            "Who used this Mac at a moment: every session with the programs in it, and every other program of some size — CPU (percent of one core), memory, and `grewBytes`, the change since an hour before (`grewSince`), largest first. A session that has ended since keeps the name it had. `memoryKnown` «at-least» marks a macOS program whose full memory is not known. `at` is the recorded moment used, null when nothing was recorded then. For another Mac: host_api with /v1/resources/at?time=….",
+            "Who used this Mac at a moment: every session with the programs in it, and every other program of some size — CPU (percent of one core), memory, and `grewBytes`, the change since an hour before (`grewSince`), largest first. A session that has ended since keeps the name it had. `memoryKnown` «at-least» marks a macOS program whose full memory is not known. `processes` 0: it ended within that minute, and `memoryPeakBytes` is what it reached. `at` is the recorded moment used, null when nothing was recorded then. For another Mac: host_api with /v1/resources/at?time=….",
         inputSchema: {
             type: 'object',
             properties: {

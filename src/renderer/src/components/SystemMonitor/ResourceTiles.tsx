@@ -28,7 +28,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
     const memory = now?.now?.memory
     const disk = now?.now?.disk
     const short = memory !== undefined && memory.pressure !== 'normal'
-    const cpu = info ? info.cpu.usage.total : now?.now?.cpuPercent
+    const cpu = now?.now?.cpuPercent ?? info?.cpu.usage.total
     const working = info?.terminal.workingCount ?? 0
     const waiting = info?.terminal.waitingCount ?? 0
     const agents = now?.sessions.agents ?? 0

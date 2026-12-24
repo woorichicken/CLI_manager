@@ -7,6 +7,7 @@ const SEAM_MS = 5_000
 export const GAP_MS = 2 * 60_000
 /** Sessions that open or end within this of each other are one line. */
 const BURST_MS = 5 * 60_000
+const POINTS_LIMIT = 20_000
 const DISK_DROP_BYTES = 5 * 1000 ** 3
 const DISK_DROP_WINDOW_MS = 60 * 60_000
 /** Shorter spells of pressure one after another are one. */
@@ -18,7 +19,9 @@ export const pressureOf = (level: number): MemoryPressure => (level >= 4 ? 'crit
 export function pointsOf(rows: SystemRow[], from: number, to: number, stepMs: number): ResourcePoint[] {
     const points: ResourcePoint[] = []
     let first = 0
-    for (let at = from; at < to; at += stepMs) {
+    const count = Math.min(Math.ceil((to - from) / stepMs), POINTS_LIMIT)
+    for (let index = 0; index < count; index++) {
+        const at = from + index * stepMs
         const end = Math.min(at + stepMs, to)
         while (first < rows.length && rows[first].at <= at) first++
         const inside: SystemRow[] = []

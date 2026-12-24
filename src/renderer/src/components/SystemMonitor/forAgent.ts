@@ -4,8 +4,11 @@ const USERS_COPIED = 12
 const EVENTS_AROUND_MS = 60 * 60_000
 
 export const cpuWords = (percent: number | null): string => (percent === null ? '—' : `${Math.round(percent)}%`)
-export const memoryOf = (user: Pick<ResourceUser, 'memoryBytes' | 'memoryKnown'>): string => (user.memoryBytes === null ? '—' : `${memoryWords(user.memoryBytes)}${user.memoryKnown === 'at-least' ? '+' : ''}`)
+export const memoryOf = (user: Pick<ResourceUser, 'memoryBytes' | 'memoryKnown'>): string => (user.memoryBytes === null ? '—' : `${user.memoryKnown === 'recent' ? '~' : ''}${memoryWords(user.memoryBytes)}${user.memoryKnown === 'at-least' ? '+' : ''}`)
 export const grewWords = (bytes: number | null): string => (bytes === null ? '—' : bytes > 0 ? `+${memoryWords(bytes)}` : memoryWords(bytes))
+
+/** For one that ended before the minute did: its memory at the end is nothing, so its highest says more. */
+export const endedWords = (user: Pick<ResourceUser, 'memoryPeakBytes'>): string => `ended in that minute${user.memoryPeakBytes ? `, up to ${memoryWords(user.memoryPeakBytes)}` : ''}`
 
 /** An ISO time with this Mac's own zone, the form `/v1/resources/at` takes. */
 export function zonedIso(at: number): string {
@@ -27,7 +30,7 @@ export function resourcesForAgent(view: ResourcesAtView, events: ResourceEvent[]
     }
     lines.push('', `Who used it, largest growth first${view.grewSince ? ` (grew since ${zonedIso(view.grewSince)})` : ''}:`)
     for (const user of view.users.slice(0, USERS_COPIED)) {
-        const what = user.kind === 'session' ? `session ${user.key.slice(0, 8)}${user.workspace ? `, ${user.workspace}` : ''}${user.programs ? `: ${user.programs}` : ''}` : `${user.processes} process${user.processes === 1 ? '' : 'es'}`
+        const what = user.processes === 0 ? endedWords(user) : user.kind === 'session' ? `session ${user.key.slice(0, 8)}${user.workspace ? `, ${user.workspace}` : ''}${user.programs ? `: ${user.programs}` : ''}` : `${user.processes} process${user.processes === 1 ? '' : 'es'}`
         lines.push(`- ${user.name} (${what}) — CPU ${cpuWords(user.cpuPercent)}, memory ${memoryOf(user)}, ${grewWords(user.grewBytes)}`)
     }
     const near = events.filter((event) => Math.abs(event.at - at) <= EVENTS_AROUND_MS || Math.abs((event.until ?? event.at) - at) <= EVENTS_AROUND_MS)

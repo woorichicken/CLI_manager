@@ -1,3 +1,5 @@
+import type { MemoryKnown } from '../../shared/resources'
+
 /** What the log keeps: one row per minute, and per five minutes once it is a day old — averages, with the highest kept beside them. */
 
 export interface SystemRow {
@@ -12,6 +14,8 @@ export interface SystemRow {
     swapPeak: number
     pressure: number
     diskFree: number
+    memTotal: number
+    diskTotal: number
 }
 
 export interface UserRow {
@@ -25,16 +29,20 @@ export interface UserRow {
     cpuPeak: number | null
     memMB: number
     memPeakMB: number
-    atLeast: boolean
+    known: MemoryKnown
 }
 
-type Packed = [number, number, number, number | null, number | null, number, number, 0 | 1]
+type Packed = [number, number, number, number | null, number | null, number, number, number]
+
+/** Best known first. */
+const KNOWN: MemoryKnown[] = ['exact', 'recent', 'at-least']
+export const leastKnown = (a: MemoryKnown, b: MemoryKnown): MemoryKnown => (KNOWN.indexOf(a) >= KNOWN.indexOf(b) ? a : b)
 
 export const packUsers = (rows: UserRow[]): string =>
-    JSON.stringify(rows.map((r): Packed => [r.who, r.programs, r.processes, r.cpu, r.cpuPeak, r.memMB, r.memPeakMB, r.atLeast ? 1 : 0]))
+    JSON.stringify(rows.map((r): Packed => [r.who, r.programs, r.processes, r.cpu, r.cpuPeak, r.memMB, r.memPeakMB, KNOWN.indexOf(r.known)]))
 
 export const unpackUsers = (text: string): UserRow[] =>
-    (JSON.parse(text) as Packed[]).map(([who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, atLeast]) => ({ who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, atLeast: atLeast === 1 }))
+    (JSON.parse(text) as Packed[]).map(([who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, known]) => ({ who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, known: KNOWN[known] ?? 'at-least' }))
 
 const max = (values: number[]): number => values.reduce((a, b) => Math.max(a, b), -Infinity)
 const min = (values: number[]): number => values.reduce((a, b) => Math.min(a, b), Infinity)
@@ -48,7 +56,8 @@ export function condenseSystem(rows: SystemRow[]): SystemRow {
         cpu: mean((r) => r.cpu), cpuPeak: max(rows.map((r) => r.cpuPeak)),
         demand: Math.round(mean((r) => r.demand)), compressed: Math.round(mean((r) => r.compressed)),
         swap: Math.round(mean((r) => r.swap)), swapPeak: max(rows.map((r) => r.swapPeak)),
-        pressure: max(rows.map((r) => r.pressure)), diskFree: min(rows.map((r) => r.diskFree))
+        pressure: max(rows.map((r) => r.pressure)), diskFree: min(rows.map((r) => r.diskFree)),
+        memTotal: rows[rows.length - 1].memTotal, diskTotal: rows[rows.length - 1].diskTotal
     }
 }
 

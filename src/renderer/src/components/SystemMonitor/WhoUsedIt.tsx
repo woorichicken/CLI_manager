@@ -1,13 +1,18 @@
 import { useMemo, useState } from 'react'
 import { ArrowUpRight, Check, Copy } from 'lucide-react'
-import type { ResourceEvent, ResourcesAtView, ResourceUser, ResourceUserKind } from '../../../../shared/resources'
+import type { MemoryKnown, ResourceEvent, ResourcesAtView, ResourceUser, ResourceUserKind } from '../../../../shared/resources'
 import { momentWords } from './chartMath'
-import { cpuWords, grewWords, memoryOf, resourcesForAgent } from './forAgent'
+import { cpuWords, endedWords, grewWords, memoryOf, resourcesForAgent } from './forAgent'
 import type { Shown } from './useResources'
 
 type Order = 'grew' | 'memory' | 'cpu'
 type Filter = 'all' | 'sessions' | 'apps'
 const BADGES: Record<ResourceUserKind, string> = { session: 'Session', app: 'App', program: 'Program', macos: 'macOS', rest: 'Rest' }
+const MEMORY_NOTES: Record<MemoryKnown, string | undefined> = {
+    exact: undefined,
+    recent: 'Measured within the ten minutes before',
+    'at-least': 'What is in memory; what macOS moved to disk for it is not known'
+}
 const FILTERS: Array<[Filter, string]> = [['all', 'All'], ['sessions', 'Sessions'], ['apps', 'Apps']]
 const ROWS_SHOWN = 12
 /** Growth worth red: this much, and a good part of what it has. */
@@ -27,7 +32,7 @@ export function usersShown(users: ResourceUser[], filter: Filter, order: Order):
 }
 
 interface WhoUsedItProps {
-    shown: Shown<ResourcesAtView> & { loading: boolean }
+    shown: Shown<ResourcesAtView>
     moment: number | null
     events: ResourceEvent[]
     otherMac: boolean
@@ -55,7 +60,7 @@ export function WhoUsedIt({ shown, moment, events, otherMac, openSessions, onSho
     }
 
     return (
-        <section className="bg-[#1e1e20] border border-white/10 rounded-lg py-2 min-w-0" aria-label="Who was using it" data-resource-users data-at={view?.at ?? undefined}>
+        <section className="bg-[#1e1e20] border border-white/10 rounded-lg py-2 min-w-0 min-h-[420px]" aria-label="Who was using it" data-resource-users data-at={view?.at ?? undefined}>
             <div className="px-3 pb-1 flex items-center gap-2 flex-wrap">
                 <h3 className="text-xs text-gray-200" data-resource-users-title>{moment === null ? 'Who is using it now' : `Who was using it at ${momentWords(view?.at ?? moment)}`}</h3>
                 {moment !== null && <button onClick={onNow} data-resource-now className="text-[11px] text-blue-300 hover:underline">Back to now</button>}
@@ -71,7 +76,7 @@ export function WhoUsedIt({ shown, moment, events, otherMac, openSessions, onSho
             {!view && !shown.problem && <p className="px-3 py-2 text-[11px] text-gray-500">Reading…</p>}
             {view?.at === null && <p className="px-3 py-2 text-[11px] text-gray-500" data-resource-users-empty>{moment === null ? 'Nothing recorded yet — the first minute shows here when it is over.' : 'Nothing was recorded at that moment.'}</p>}
             {view && view.at !== null && (
-                <div className={shown.loading ? 'opacity-60' : undefined}>
+                <div>
                     <table className="w-full text-xs tabular-nums table-fixed">
                         <colgroup><col /><col className="w-[28%]" /><col className="w-14" /><col className="w-20" /><col className="w-36" /></colgroup>
                         <thead>
@@ -79,7 +84,7 @@ export function WhoUsedIt({ shown, moment, events, otherMac, openSessions, onSho
                                 <th className="text-left font-normal py-1.5 pl-3">Name</th>
                                 <th className="text-left font-normal">What runs in it</th>
                                 <SortHead id="cpu" label="CPU" order={order} onOrder={setOrder} title="Percent of one core, averaged over the minute" />
-                                <SortHead id="memory" label="Memory" order={order} onOrder={setOrder} title="«+»: a macOS program whose full memory is not known" />
+                                <SortHead id="memory" label="Memory" order={order} onOrder={setOrder} title="«+»: at least this — a macOS program whose full memory is not known. «~»: measured within ten minutes before" />
                                 <SortHead id="grew" label={grew} order={order} onOrder={setOrder} className="pr-3" />
                             </tr>
                         </thead>
@@ -113,7 +118,7 @@ function SortHead({ id, label, order, onOrder, title, className = '' }: { id: Or
 
 function UserRow({ user, onShow }: { user: ResourceUser; onShow: (() => void) | null }) {
     const much = (user.grewBytes ?? 0) >= GREW_MUCH_BYTES
-    const inside = user.kind === 'session' ? [user.workspace, user.programs].filter(Boolean).join(' · ') : user.kind === 'rest' ? `${user.processes} small programs` : user.kind === 'macos' ? `part of macOS${user.processes > 1 ? ` ×${user.processes}` : ''}` : `${user.processes} process${user.processes === 1 ? '' : 'es'}`
+    const inside = user.processes === 0 ? endedWords(user) : user.kind === 'session' ? [user.workspace, user.programs].filter(Boolean).join(' · ') : user.kind === 'rest' ? `${user.processes} small programs` : user.kind === 'macos' ? `part of macOS${user.processes > 1 ? ` ×${user.processes}` : ''}` : `${user.processes} process${user.processes === 1 ? '' : 'es'}`
     return (
         <tr className="border-t border-white/5" data-resource-user={user.key} data-kind={user.kind}>
             <td className="py-1.5 pl-3 pr-2 text-gray-200">
@@ -126,7 +131,7 @@ function UserRow({ user, onShow }: { user: ResourceUser; onShow: (() => void) | 
             </td>
             <td className="text-gray-500 truncate pr-2" title={inside}>{inside}</td>
             <td className="text-right text-gray-300" title={user.cpuPeakPercent === null ? 'Not measured yet' : `Busiest 15 seconds: ${cpuWords(user.cpuPeakPercent)}`}>{cpuWords(user.cpuPercent)}</td>
-            <td className="text-right text-gray-200" title={user.memoryKnown === 'at-least' ? 'What is in memory now; what macOS moved to disk for it is not known' : undefined}>{memoryOf(user)}</td>
+            <td className="text-right text-gray-200" title={MEMORY_NOTES[user.memoryKnown]}>{memoryOf(user)}</td>
             <td className={`text-right pr-3 ${much ? 'text-red-300 font-medium' : 'text-gray-500'}`}>{much ? '▲ ' : ''}{grewWords(user.grewBytes)}</td>
         </tr>
     )

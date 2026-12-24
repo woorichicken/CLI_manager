@@ -50,8 +50,8 @@ export interface Pair {
     miniHome: string
 }
 
-/** `seeds`: more of each Mac's config.json. */
-export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown> } = {}): Promise<void> {
+/** `seeds`: more of each Mac's config.json, and files put in the Mini's userData before it starts. */
+export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown>; miniBeforeLaunch?: (userDataDir: string) => Promise<void> } = {}): Promise<void> {
     const apps: LaunchResult[] = []
     const temps: string[] = []
     let daemonPid = 0
@@ -68,6 +68,7 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { ...ticks, HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_MAC_NAME: 'Mini' },
             config: { sessionsFromOtherMacs: { enabled: true }, ...seeds.mini },
+            ...(seeds.miniBeforeLaunch ? { beforeLaunch: seeds.miniBeforeLaunch } : {}),
             ...(miniAppRoot ? { appRoot: miniAppRoot } : {})
         })
         apps.push(mini)

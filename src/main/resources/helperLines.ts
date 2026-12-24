@@ -25,7 +25,9 @@ export interface HelperTick {
     system: SystemReading
     named: Array<{ pid: number; start: number; path: string }>
     own: OwnProcess[]
-    /** null on the ticks that did not look at other users' programs. */
+    /** This tick ends a minute: the one that looks at other users' programs too. */
+    minute: boolean
+    /** null when they were not looked at, or could not be. */
     others: OtherProcess[] | null
     footprints: Array<{ pid: number; memKB: number }> | null
 }
@@ -71,6 +73,6 @@ export class HelperLines {
         this.others = []
         this.footprints = []
         // ps or top that gave nothing (overdue, killed) is «not looked at», never «nobody else runs»
-        return system && { system, named, own, others: withOthers && others.length ? others : null, footprints: withFootprints && footprints.length ? footprints : null }
+        return system && { system, named, own, minute: withOthers, others: withOthers && others.length ? others : null, footprints: withFootprints && footprints.length ? footprints : null }
     }
 }

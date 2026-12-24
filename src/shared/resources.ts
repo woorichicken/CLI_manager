@@ -26,6 +26,12 @@ export interface ResourceTotals {
     disk: { freeBytes: number; totalBytes: number }
 }
 
+/**
+ * `recent`: another user's program, measured within the ten minutes before. `at-least`: one whose memory outside RAM is
+ * unknown — the real number is this or more.
+ */
+export type MemoryKnown = 'exact' | 'recent' | 'at-least'
+
 export interface ResourceUser {
     kind: ResourceUserKind
     /** The session's id, or the program's name. */
@@ -35,14 +41,16 @@ export interface ResourceUser {
     workspace?: string
     /** Sessions: the programs in it, most memory first — «claude, node ×6». */
     programs?: string
+    /** 0: it ended within that stretch. */
     processes: number
     /** Percent of one core, as Activity Monitor and top count it (212 = a little over two cores); null: not measured yet. */
     cpuPercent: number | null
     cpuPeakPercent: number | null
     /** null: macOS does not tell. */
     memoryBytes: number | null
-    /** `at-least`: another user's program whose memory outside RAM is unknown — the real number is this or more. */
-    memoryKnown: 'exact' | 'at-least'
+    /** The highest in that stretch. */
+    memoryPeakBytes: number | null
+    memoryKnown: MemoryKnown
     /** Change since `grewSince`; null when either end is not known exactly. */
     grewBytes: number | null
 }

@@ -2,7 +2,6 @@ import { readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import {
     resourceStatus,
-    RESOURCE_RANGES,
     type RecordingInfo,
     type RecordingState,
     type ResourceHistoryView,
@@ -13,7 +12,7 @@ import {
     type ResourceUserKind
 } from '../../shared/resources'
 import type { SystemRow } from './condense'
-import { condenseSystem } from './condense'
+import { condenseSystem, leastKnown } from './condense'
 import type { HelperTick, SystemReading } from './helperLines'
 import { eventsOf, gapsOf, pointsOf, pressureOf } from './history'
 import { MEMORY_REPORT_FILE, readMemoryReport } from './memoryReport'
@@ -24,6 +23,7 @@ import { ResourceTally, type TallyRow, type TallySession } from './ResourceTally
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const TIDY_EVERY_MS = HOUR_MS
+const OPEN_RETRY_MS = MINUTE_MS
 /** Programs smaller than both go into «Everything else»; sessions are always named. */
 const NAMED_MEMORY_KB = 50 * 1024
 const NAMED_CPU_PERCENT = 2
@@ -70,7 +70,9 @@ export class ResourceHistory {
     private known = new Set<string>()
     private tidiedAt = 0
     private reportsSeenAt = -1
-    private eventNo = 0
+    /** Runs whether or not anything is recorded: what is a week old goes either way. */
+    private expiry: ReturnType<typeof setInterval> | null = null
+    private retry: ReturnType<typeof setTimeout> | null = null
 
     constructor(private readonly options: ResourceHistoryOptions) {
         this.log = new ResourceLog(options.dir)
@@ -84,9 +86,14 @@ export class ResourceHistory {
 
     /** Starts or stops the recording as the setting says. What was recorded stays until it is a week old. */
     apply(): void {
+        if (!this.expiry) {
+            this.expiry = setInterval(() => this.expire(), TIDY_EVERY_MS)
+            this.expiry.unref()
+        }
         if (!this.options.enabled()) {
-            this.stop()
+            this.halt()
             this.state = 'off'
+            this.expire()
             return
         }
         if (this.helper) return
@@ -97,8 +104,13 @@ export class ResourceHistory {
         try {
             this.log.open()
         } catch (error) {
-            console.warn('[resources] no history can be kept:', error)
+            console.warn('[resources] no history can be kept now:', error)
             this.state = 'failed'
+            this.retry ??= setTimeout(() => {
+                this.retry = null
+                this.apply()
+            }, OPEN_RETRY_MS)
+            this.retry.unref()
             return
         }
         this.state = 'starting'
@@ -115,6 +127,19 @@ export class ResourceHistory {
     }
 
     stop(): void {
+        if (this.expiry) clearInterval(this.expiry)
+        this.expiry = null
+        this.halt()
+    }
+
+    /** With a recording the log is tidied as it is written. */
+    private expire(): void {
+        if (!this.helper) this.reading((log) => log.tidy(this.now()), undefined)
+    }
+
+    private halt(): void {
+        if (this.retry) clearTimeout(this.retry)
+        this.retry = null
         this.helper?.stop()
         this.helper = null
         this.pause()
@@ -134,7 +159,7 @@ export class ResourceHistory {
         if (this.lastTickAt !== null) this.minute.push(systemRow(system, system.at - this.lastTickAt))
         this.lastTickAt = system.at
         this.latest = system
-        if (stretch) this.latestRows = stretch.rows
+        if (stretch) this.latestRows = stretch.rows.filter((row) => row.processes > 0)
         const roomy = system.diskFree >= MIN_FREE_DISK_BYTES
         this.write(() => {
             if (!roomy) return
@@ -241,7 +266,7 @@ export class ResourceHistory {
         const shown = this.withThisMinute(rows, to)
         const starts = stored.flatMap((event) => (event.kind === 'started' ? [event.at] : []))
         return {
-            mac: this.options.macName(), from, to, stepMs, memoryTotalBytes: this.latest?.memTotal ?? null,
+            mac: this.options.macName(), from, to, stepMs, memoryTotalBytes: this.latest?.memTotal ?? shown.at(-1)?.memTotal ?? null,
             points: pointsOf(shown, from, to, stepMs), events: eventsOf(shown, stored),
             gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), starts, since), recording: this.recording()
         }
@@ -263,19 +288,15 @@ export class ResourceHistory {
         }, { found: null, before: null, system: null })
         const mac = this.options.macName()
         if (!found) return { mac, asked, at: null, grewSince: null, totals: null, users: [] }
-        return { mac, asked, at: found.at, grewSince: before?.at ?? null, totals: system && this.totalsAt(system), users: usersOf(found, before).slice(0, limit) }
+        return { mac, asked, at: found.at, grewSince: before?.at ?? null, totals: system && totalsAt(system), users: usersOf(found, before).slice(0, limit) }
     }
+}
 
-    private totalsAt(row: SystemRow): ResourcesAtView['totals'] {
-        return {
-            at: row.at, cpuPercent: Math.round(row.cpu * 10) / 10,
-            memory: { totalBytes: this.latest?.memTotal ?? 0, inUseBytes: row.demand, compressedBytes: row.compressed, movedToDiskBytes: row.swap, pressure: pressureOf(row.pressure) },
-            disk: { freeBytes: row.diskFree, totalBytes: this.latest?.diskTotal ?? 0 }
-        }
-    }
-
-    static range(range: keyof typeof RESOURCE_RANGES, to: number): { from: number; to: number } {
-        return { from: to - RESOURCE_RANGES[range], to }
+function totalsAt(row: SystemRow): ResourcesAtView['totals'] {
+    return {
+        at: row.at, cpuPercent: Math.round(row.cpu * 10) / 10,
+        memory: { totalBytes: row.memTotal, inUseBytes: row.demand, compressedBytes: row.compressed, movedToDiskBytes: row.swap, pressure: pressureOf(row.pressure) },
+        disk: { freeBytes: row.diskFree, totalBytes: row.diskTotal }
     }
 }
 
@@ -289,7 +310,7 @@ function readSmall(path: string): string | null {
 
 function systemRow(s: SystemReading, ms: number): SystemRow {
     const cpu = s.cpuPermille / 10
-    return { at: s.at, ms, cpu, cpuPeak: cpu, demand: s.demand, compressed: s.compressed, swap: s.swapUsed, swapPeak: s.swapUsed, pressure: s.pressure, diskFree: s.diskFree }
+    return { at: s.at, ms, cpu, cpuPeak: cpu, demand: s.demand, compressed: s.compressed, swap: s.swapUsed, swapPeak: s.swapUsed, pressure: s.pressure, diskFree: s.diskFree, memTotal: s.memTotal, diskTotal: s.diskTotal }
 }
 
 function totalsOf(s: SystemReading): ResourceTotals {
@@ -312,7 +333,7 @@ export function kept(rows: TallyRow[]): KeptUser[] {
         if (row.kind !== 'session' && row.memPeakKB < NAMED_MEMORY_KB && (row.cpuPeak ?? 0) < NAMED_CPU_PERCENT) rest.push(row)
         else named.push({
             kind: row.kind, key: row.kind === 'session' ? row.key.slice('session:'.length) : row.name, name: row.name, workspace: row.workspace, words: row.programs, processes: row.processes,
-            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), atLeast: row.atLeast
+            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), known: row.known
         })
     }
     if (!rest.length) return named
@@ -320,7 +341,7 @@ export function kept(rows: TallyRow[]): KeptUser[] {
     const cpu = rest.some((row) => row.cpu !== null) ? tenths(sum((row) => row.cpu ?? 0)) : null
     return [...named, {
         kind: 'rest', key: REST_NAME, name: REST_NAME, workspace: '', words: '', processes: sum((row) => row.processes), cpu, cpuPeak: cpu,
-        memMB: Math.round(sum((row) => row.memKB) / 1024), memPeakMB: Math.round(sum((row) => row.memPeakKB) / 1024), atLeast: rest.some((row) => row.atLeast)
+        memMB: Math.round(sum((row) => row.memKB) / 1024), memPeakMB: Math.round(sum((row) => row.memPeakKB) / 1024), known: rest.map((row) => row.known).reduce(leastKnown)
     }]
 }
 
@@ -331,11 +352,11 @@ function usersOf(found: UsersAt, before: UsersAt | null): ResourceUser[] {
     const then = new Map((before?.users ?? []).map((user) => [id(user), user]))
     const users = found.users.map((user): ResourceUser => {
         const earlier = then.get(id(user))
-        const known = before !== null && !user.atLeast && !earlier?.atLeast
+        const known = before !== null && user.known !== 'at-least' && earlier?.known !== 'at-least'
         return {
             kind: user.kind as ResourceUserKind, key: user.key, name: user.name, ...(user.kind === 'session' ? { workspace: user.workspace, programs: user.words } : {}),
             processes: user.processes, cpuPercent: user.cpu === null ? null : user.cpu / 10, cpuPeakPercent: user.cpuPeak === null ? null : user.cpuPeak / 10,
-            memoryBytes: user.memMB * MB, memoryKnown: user.atLeast ? 'at-least' : 'exact', grewBytes: known ? (user.memMB - (earlier?.memMB ?? 0)) * MB : null
+            memoryBytes: user.memMB * MB, memoryPeakBytes: user.memPeakMB * MB, memoryKnown: user.known, grewBytes: known ? (user.memMB - (earlier?.memMB ?? 0)) * MB : null
         }
     })
     return users.sort((a, b) => (b.grewBytes ?? 0) - (a.grewBytes ?? 0) || (b.memoryBytes ?? 0) - (a.memoryBytes ?? 0))

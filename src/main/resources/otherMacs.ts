@@ -34,7 +34,7 @@ const isAt = shape({
     mac: text, asked: number, at: orNull(number), grewSince: orNull(number), totals: orNull(shape({ at: number, cpuPercent: number, memory, disk })),
     users: listOf(shape({
         kind: text, key: text, name: text, workspace: optional(text), programs: optional(text), processes: number, cpuPercent: orNull(number), cpuPeakPercent: orNull(number),
-        memoryBytes: orNull(number), memoryKnown: text, grewBytes: orNull(number)
+        memoryBytes: orNull(number), memoryPeakBytes: orNull(number), memoryKnown: oneOf('exact', 'recent', 'at-least'), grewBytes: orNull(number)
     }), 500)
 })
 

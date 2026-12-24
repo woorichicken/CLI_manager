@@ -1,6 +1,7 @@
 import type { HelperTick } from './helperLines'
 import { programOf } from './programNames'
-import type { ResourceUserKind } from '../../shared/resources'
+import type { MemoryKnown, ResourceUserKind } from '../../shared/resources'
+import { leastKnown } from './condense'
 
 export interface TallySession { id: string; name: string; workspace: string }
 
@@ -13,14 +14,15 @@ export interface TallyRow {
     programs: string
     /** An AI agent runs in this session. */
     agent: boolean
+    /** 0: it ended before the stretch did. */
     processes: number
     /** Percent of one core over the stretch, and in its busiest tick; null before there is a tick to compare with. */
     cpu: number | null
     cpuPeak: number | null
     memKB: number
     memPeakKB: number
-    /** Some of its memory is only known as «in RAM», not as footprint. */
-    atLeast: boolean
+    /** As well as the least known of its processes is. */
+    known: MemoryKnown
 }
 
 interface Seen {
@@ -31,7 +33,7 @@ interface Seen {
     cpuMs: number
     reapedMs: number
     memKB: number
-    exact: boolean
+    known: MemoryKnown
 }
 
 interface Running { ms: number; peak: number }
@@ -59,11 +61,11 @@ export class ResourceTally {
     private othersAt: number | null = null
     private stretchFrom: number | null = null
     private use = new Map<string, Running>()
-    private peakMem = new Map<string, number>()
+    /** Every row of the stretch under way, as last seen, with its highest memory. */
+    private seen = new Map<string, TallyRow>()
 
     /**
-     * Takes one tick. On the ticks that also looked at other users' programs — once a minute — the finished stretch
-     * comes back; `sessions` maps each terminal's shell pid to its session.
+     * Takes one tick. On the one that ends a minute the finished stretch comes back, with those that ended in it; `sessions` maps each terminal's shell pid to its session.
      */
     take(tick: HelperTick, sessions: Map<number, TallySession>): { from: number | null; to: number; rows: TallyRow[] } | null {
         const at = tick.system.at
@@ -93,18 +95,23 @@ export class ResourceTally {
         this.processes = now
         this.member = member
         this.lastAt = at
-        const rows = this.rows(now, member)
-        for (const row of rows) this.peakMem.set(row.key, Math.max(this.peakMem.get(row.key) ?? 0, row.memKB))
+        for (const row of this.rows(now, member)) this.seen.set(row.key, { ...row, memPeakKB: Math.max(row.memKB, this.seen.get(row.key)?.memPeakKB ?? 0) })
 
-        if (!tick.others) return null
+        if (!tick.minute) return null
         const from = this.stretchFrom
-        const finished = rows.map((row) => this.withUse(row, from, at))
-        this.othersAt = at
+        const running = new Set([...now.values()].map((process) => this.rowKey(process, member)))
+        const measured = new Set([...now.values()].filter((process) => process.own || tick.others !== null).map((process) => this.rowKey(process, member)))
+        const rows = [...this.seen.values()].map((row) => {
+            const used = this.withUse(row, from, at)
+            if (!running.has(row.key)) return { ...used, processes: 0, memKB: 0 }
+            return measured.has(row.key) ? used : { ...used, cpu: null, cpuPeak: null }
+        })
+        if (tick.others) this.othersAt = at
         this.stretchFrom = at
         this.use.clear()
-        this.peakMem.clear()
+        this.seen.clear()
         this.forgetGone(now)
-        return { from, to: at, rows: finished }
+        return { from, to: at, rows }
     }
 
     /** After a pause (sleep, the helper restarted): nothing before it is compared with what comes. Memberships stay. */
@@ -113,30 +120,32 @@ export class ResourceTally {
         this.othersAt = null
         this.stretchFrom = null
         this.use.clear()
-        this.peakMem.clear()
+        this.seen.clear()
         this.owed.clear()
         this.processes = new Map()
     }
 
     private merge(tick: HelperTick, before: Map<number, Seen>): Map<number, Seen> {
         const now = new Map<number, Seen>()
-        for (const p of tick.own) now.set(p.pid, { ...p, own: true, exact: true })
+        for (const p of tick.own) now.set(p.pid, { ...p, own: true, known: 'exact' })
         if (!tick.others) {
-            for (const [pid, process] of before) if (!process.own && !now.has(pid)) now.set(pid, process)
+            // a minute's look that failed: they may be gone, or hold more
+            for (const [pid, process] of before) if (!process.own && !now.has(pid)) now.set(pid, tick.minute ? { ...process, known: 'at-least' } : process)
             return now
         }
         for (const other of tick.others) {
             if (now.has(other.pid)) continue
             const known = before.get(other.pid)
-            const same = known && !known.own && other.cpuMs >= known.cpuMs
+            // top's number holds until it looks again, unless more than that is in RAM by now
+            const told = known && !known.own && other.cpuMs >= known.cpuMs && known.known !== 'at-least' && known.memKB >= other.residentKB
             now.set(other.pid, {
                 pid: other.pid, ppid: other.ppid, start: 0, own: false, cpuMs: other.cpuMs, reapedMs: 0,
-                ...(same && known.exact ? { memKB: Math.max(known.memKB, other.residentKB), exact: true } : { memKB: other.residentKB, exact: false })
+                ...(told ? { memKB: known.memKB, known: 'recent' as const } : { memKB: other.residentKB, known: 'at-least' as const })
             })
         }
         for (const { pid, memKB } of tick.footprints ?? []) {
             const process = now.get(pid)
-            if (process && !process.own) now.set(pid, { ...process, memKB, exact: true })
+            if (process && !process.own) now.set(pid, { ...process, memKB, known: 'exact' })
         }
         return now
     }
@@ -228,13 +237,14 @@ export class ResourceTally {
             if (!row) {
                 row = {
                     kind: session ? 'session' : program.kind, key, name: session?.name ?? program.name, workspace: session?.workspace ?? '', programs: '',
-                    agent: false, processes: 0, cpu: null, cpuPeak: null, memKB: 0, memPeakKB: 0, atLeast: false, inside: new Map()
+                    agent: false, processes: 0, cpu: null, cpuPeak: null, memKB: 0, memPeakKB: 0, known: 'exact', inside: new Map()
                 }
                 rows.set(key, row)
             }
             row.processes++
             row.memKB += process.memKB
-            row.atLeast ||= !process.exact
+            row.memPeakKB = row.memKB
+            row.known = leastKnown(row.known, process.known)
             if (!session) continue
             row.agent ||= AGENTS.has(program.name)
             const inside = row.inside.get(program.name) ?? { count: 0, memKB: 0 }
@@ -249,8 +259,7 @@ export class ResourceTally {
         return {
             ...row,
             cpu: known ? ((use?.ms ?? 0) / (to - from)) * 100 : null,
-            cpuPeak: known ? Math.max(use?.peak ?? 0, ((use?.ms ?? 0) / (to - from)) * 100) : null,
-            memPeakKB: Math.max(row.memKB, this.peakMem.get(row.key) ?? 0)
+            cpuPeak: known ? Math.max(use?.peak ?? 0, ((use?.ms ?? 0) / (to - from)) * 100) : null
         }
     }
 

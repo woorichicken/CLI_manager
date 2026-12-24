@@ -137,7 +137,7 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
                             <title>{`${momentWords(mark.at)} ${mark.title}`}</title>
                         </g>
                     ))}
-                    {lanes.map((lane, i) => <LaneShape key={lane.name} lane={lane} y0={TOP + i * (LANE + LANE_GAP)} left={left} right={width - RIGHT} x={(p) => x(p + history.stepMs / 2)} points={points} index={index} />)}
+                    {lanes.map((lane, i) => <LaneShape key={lane.name} lane={lane} y0={TOP + i * (LANE + LANE_GAP)} left={left} right={width - RIGHT} x={(p) => x(p + history.stepMs / 2)} history={history} index={index} />)}
                     {timeTicks(from, to, plot).map((tick) => <text key={tick} x={x(tick)} y={HEIGHT - 6} textAnchor={x(tick) - left < 16 ? 'start' : x(tick) > width - RIGHT - 16 ? 'end' : 'middle'} fontSize="10" fill="#7d7d82">{tickWords(tick, from, to)}</text>)}
                     {at !== null && (
                         <g pointerEvents="none" data-resource-cursor>
@@ -154,9 +154,10 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
     )
 }
 
-interface LaneShapeProps { lane: Lane; y0: number; left: number; right: number; x: (at: number) => number; points: ResourcePoint[]; index: number | null }
+interface LaneShapeProps { lane: Lane; y0: number; left: number; right: number; x: (at: number) => number; history: ResourceHistoryView; index: number | null }
 
-function LaneShape({ lane, y0, left, right, x, points, index }: LaneShapeProps) {
+function LaneShape({ lane, y0, left, right, x, history, index }: LaneShapeProps) {
+    const { points } = history
     const y = (value: number): number => y0 + LANE - (LANE * Math.min(value, lane.max)) / lane.max
     const path = (run: Array<{ at: number; value: number }>): string => run.map(({ at, value }) => `${x(at).toFixed(1)},${y(value).toFixed(1)}`).join(' ')
     const here = index === null ? null : lane.value(points[index])
@@ -167,8 +168,8 @@ function LaneShape({ lane, y0, left, right, x, points, index }: LaneShapeProps) 
             {[0, 0.5, 1].map((part) => <line key={part} x1={left} x2={right} y1={y0 + LANE * part} y2={y0 + LANE * part} stroke="rgba(255,255,255,.07)" />)}
             <text x={left - 6} y={y0 + 4} textAnchor="end" fill="#7d7d82" fontSize="10">{lane.top}</text>
             <text x={left - 6} y={y0 + LANE + 3} textAnchor="end" fill="#7d7d82" fontSize="10">0</text>
-            {lane.peak && runsOf(points, lane.peak).map((run) => <polyline key={run[0].at} points={path(run)} fill="none" stroke={LINE} strokeOpacity={0.4} strokeWidth={1} strokeLinejoin="round" />)}
-            {runsOf(points, lane.value).map((run) => (
+            {lane.peak && runsOf(history, lane.peak).map((run) => <polyline key={run[0].at} points={path(run)} fill="none" stroke={LINE} strokeOpacity={0.4} strokeWidth={1} strokeLinejoin="round" />)}
+            {runsOf(history, lane.value).map((run) => (
                 <g key={run[0].at} data-resource-run={run.length}>
                     <polygon points={`${x(run[0].at)},${y0 + LANE} ${path(run)} ${x(run[run.length - 1].at)},${y0 + LANE}`} fill={LINE} opacity={0.14} />
                     {run.length > 1 ? <polyline points={path(run)} fill="none" stroke={LINE} strokeWidth={2} strokeLinejoin="round" /> : <circle cx={x(run[0].at)} cy={y(run[0].value)} r={1.5} fill={LINE} />}

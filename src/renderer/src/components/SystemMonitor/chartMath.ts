@@ -36,14 +36,17 @@ export const tickWords = (at: number, from: number, to: number): string => {
     return to - from > 1.5 * DAY_MS ? `${MONTHS[date.getMonth()]} ${date.getDate()}` : `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/** Runs of points that have a value: a line is drawn along each, never from one to the next. */
-export function runsOf(points: ResourcePoint[], value: (point: ResourcePoint) => number | null): Array<Array<{ at: number; value: number }>> {
+/** Runs of points that have a value: a line is drawn along each, never from one to the next, nor over a gap shorter than a point. */
+export function runsOf({ points, gaps, stepMs }: Pick<ResourceHistoryView, 'points' | 'gaps' | 'stepMs'>, value: (point: ResourcePoint) => number | null): Array<Array<{ at: number; value: number }>> {
     const runs: Array<Array<{ at: number; value: number }>> = []
+    const broken = (from: number, to: number): boolean => gaps.some((gap) => gap.from < to + stepMs / 2 && gap.to > from + stepMs / 2)
     let open = false
+    let before = 0
     for (const point of points) {
         const read = value(point)
         if (read === null) { open = false; continue }
-        if (!open) runs.push([])
+        if (!open || broken(before, point.at)) runs.push([])
+        before = point.at
         runs[runs.length - 1].push({ at: point.at, value: read })
         open = true
     }

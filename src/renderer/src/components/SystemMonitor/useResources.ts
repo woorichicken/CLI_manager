@@ -96,7 +96,7 @@ export function useHistory(macId: string | null, range: ResourceRange, refreshKe
 }
 
 /** Who used it at `moment`; null follows now. */
-export function useUsersAt(macId: string | null, moment: number | null, refreshKey: number): Shown<ResourcesAtView> & { loading: boolean } {
+export function useUsersAt(macId: string | null, moment: number | null, refreshKey: number): Shown<ResourcesAtView> {
     const key = keyOf(macId, String(moment ?? 'now'))
     const [shown, setShown] = useState<{ key: string } & Shown<ResourcesAtView>>({ key: '', ...NOTHING })
     const latest = useRef(key)
@@ -113,5 +113,6 @@ export function useUsersAt(macId: string | null, moment: number | null, refreshK
         const timer = setInterval(() => void read(), refreshOf(macId))
         return () => clearInterval(timer)
     }, [read, macId, moment, refreshKey])
-    return { ...shown, loading: shown.key !== key }
+    // the answer to another question — another Mac, another moment — is never shown for this one
+    return shown.key === key ? shown : NOTHING
 }

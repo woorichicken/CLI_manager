@@ -22,7 +22,8 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
 - **The app records, all the time it runs**, on by default, with a switch (Settings › General «Keep a Resource History»).
 - **A small helper reads** (`native/resources/main.swift`, built like the dictation helper): this user's processes with
   `proc_pid_rusage`, the Mac's totals from the kernel. macOS gives another user's numbers to setuid tools only, so `ps` tells their
-  CPU and rss, and `top` their footprint. A program `top` has not told of yet is shown as «at least» (`1.8 GB+`), never as exact.
+  CPU and rss, and `top` their footprint. Between two looks of `top` its number is shown as recent (`~7.5 GB`); a program it has not told of, or
+  that has more in RAM than it told, as «at least» (`1.8 GB+`).
 
   | On june (12 cores, 1,000 processes) | CPU each time | How often | Of one core |
   |---|---|---|---|
@@ -33,12 +34,14 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
   `top` for everything, once a minute, would be 0.6% here and 3.3% on the MacBook (2.0 s a run there).
 - **A process counts once.** It belongs to the session whose terminal it descends from, else to its program. It stays with that
   session when its parent ends or the session does. Programs that come and go between two looks are counted through the time
-  their parent reaped, less what was already counted of them.
+  their parent reaped, less what was already counted of them. One seen in a minute it did not live to the end of is in that
+  minute with no processes left and its highest memory.
 - **Kept: names and numbers.** A session's name and workspace as they were then, a program's name, CPU, memory. No path, no
   arguments: keys travel in arguments. `userData/resource-history/history.sqlite`, 0600 in a 0700 folder.
-- **Seven days**: a row a minute for the last day, then one per five minutes with the highest values beside the averages. A week of 85
+- **Seven days**, also after recording is switched off: a row a minute for the last day, then one per five minutes with the highest values beside the averages. A week of 85
   sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk nothing is written.
-- **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across.
+- **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across, and rows with a hole between them are
+  not thinned into one.
 - **Memory is short when macOS says so** (`kern.memorystatus_vm_pressure_level`), not when it is full.
 - **A macOS memory report (JetsamEvent) says what its reason says.** `per-process-limit` is one program over the limit set for that
   program, not the Mac running out. Both reports seen on 2026-12-23 and 24 were that. Only a shortage reason is worded as one.
