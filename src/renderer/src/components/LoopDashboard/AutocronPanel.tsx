@@ -172,6 +172,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             alive = false
         }
     }, [macId])
+    const firstLoop = loopProjects[0]?.id
     const chooseMac = (id: string | null) => {
         setMacId(id)
         setCwd('')
@@ -180,8 +181,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         setLoopProjectId(id ? '' : ownLoops[0]?.id ?? '')
     }
     useEffect(() => {
-        if (mac && !loopProjectId && there?.loops?.[0]) setLoopProjectId(there.loops[0].id)
-    }, [mac, there, loopProjectId])
+        if (!loopProjectId && firstLoop) setLoopProjectId(firstLoop)
+    }, [firstLoop, loopProjectId])
 
     // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
     useEffect(() => {
@@ -349,6 +350,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                             <p className="text-xs text-gray-500">No loop projects yet — promote a workspace to Loop first.</p>
                         ) : (
                             <select className={field} value={loopProjectId} onChange={(e) => setLoopProjectId(e.target.value)} data-testid="autocron-loop">
+                                {loopProjectId && !loopProjects.some((p) => p.id === loopProjectId) && <option value={loopProjectId}>Removed loop — pick another</option>}
                                 {loopProjects.map((p) => (
                                     <option key={p.id} value={p.id}>{p.name}</option>
                                 ))}
