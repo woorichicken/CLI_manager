@@ -27,7 +27,7 @@ import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatVi
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
-import { showsTailOf } from './TerminalMirror'
+import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
@@ -224,11 +224,11 @@ export interface ConversationMirror {
     showsAwaitingInput(id: string): boolean
     /** TerminalMirror.asksQuestion — the Chat's own, stricter test; showsAwaitingInput without it */
     asksQuestion?(id: string): boolean
-    inputBox(id: string): { typed: string; suggestion?: string; clipped?: boolean; hiddenAbove?: boolean; typedRows?: number } | null
+    inputBox(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; hiddenAbove?: boolean; typedRows?: number; boxRows?: number } | null
     /** TerminalMirror.codexInput — Codex's `›` line; Codex has no box for inputBox to read. */
-    codexInput(id: string): { typed: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
+    codexInput(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
     /** TerminalMirror.opencodeInput — OpenCode's `┃` composer; without it an OpenCode session reads no draft. */
-    opencodeInput?(id: string): { typed: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
+    opencodeInput?(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
 }
 
 export interface ConversationServiceDeps {
@@ -998,7 +998,7 @@ export class ConversationService {
         if (!row.box) return false
         const box = this.deps.mirror.inputBox(sessionId)
         if (!box) return false
-        if (box.typed.includes(row.box.head) || showsTailOf(box, row.text)) return false
+        if (holdsWords(box, row.box.head) || showsTailOf(box, row.text)) return false
         return row.box.placeholders === 0 || (box.typed.match(PASTE_PLACEHOLDERS)?.length ?? 0) < row.box.placeholders
     }
 
@@ -1406,7 +1406,7 @@ export class ConversationService {
         // the session's own file holds its subagents' folder; an older file of the thread does not
         const parentPath = files.find((file) => file.endsWith(`${info.cliSessionId}.jsonl`)) ?? files[files.length - 1]
         if (!parentPath) return { ...empty, moreRunning: (entry.background?.shells ?? 0) + (entry.background?.agents ?? 0) }
-        const settled = settleBackground(this.backgroundReader.read(parentPath, now), entry.background ?? null, !entry.working)
+        const settled = settleBackground(this.backgroundReader.read(parentPath, now, info.cliSessionId), entry.background ?? null, !entry.working)
         return { ...empty, ...settled }
     }
 
@@ -1789,7 +1789,9 @@ export class ConversationService {
         const returnedWith = returned?.trim() ? [returned, withThreadBrief(returned), ...(bot ? [withBotPreamble(bot, returned)] : [])] : []
         if (returnedWith.some((words) => holdsReturnedPrompt(box, words))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
-            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
+            // counted before the first key: a round clears one row, and stopping short of the last one would lose words
+            const rounds = Math.max(RETURNED_CLEAR_ROUNDS, box.boxRows ?? 0)
+            if (!(await this.emptyBox(sessionId, rounds, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
             return { status: 'moved', text: (returned ?? '').replace(/\s+$/, '') }
         }
         const draft = clearableDraft(box)
@@ -2077,7 +2079,7 @@ const TYPED_LINE_MAX = 200
 /** Ctrl+K, Ctrl+U: what empties a one-row Claude input box. */
 const CLEAR_INPUT_KEYS = ['\x0b', '\x15']
 const BACKSPACE = '\x7f'
-/** Clearing rounds for Stop's returned prompt: enough for a box of a dozen lines; each stops once the box is empty */
+/** Fewest clearing rounds for Stop's returned prompt; a taller box takes one per row. They stop once the box is empty. */
 const RETURNED_CLEAR_ROUNDS = 12
 const CLEAR_WAIT_MS = 1500
 const CLEAR_POLL_MS = 50
@@ -2109,15 +2111,15 @@ const DRAFT_PLACEHOLDER_ONLY = /^(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]\s*)+$
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /**
- * The box holds Stop's returned prompt and nothing else (f49af50a r2): its rows read as those words (wrapped rows join
- * with a space, as the mirror reads them), or it is only Claude Code's paste placeholder(s) — a Chat send needs an empty
+ * The box holds Stop's returned prompt and nothing else (f49af50a r2): its rows read as those words (a word longer
+ * than the box may be cut between rows), or it is only Claude Code's paste placeholder(s) — a Chat send needs an empty
  * box (input_busy), so right after Stop a placeholder there is the prompt that was pasted. A clipped box is not read.
  */
-function holdsReturnedPrompt(box: { typed: string; clipped?: boolean }, returned: string): boolean {
+function holdsReturnedPrompt(box: { typed: string; typedWithCuts?: string; clipped?: boolean }, returned: string): boolean {
     if (box.clipped) return false
     const typed = squash(box.typed)
     if (!typed) return false
-    if (typed === squash(returned)) return true
+    if (holdsOnly(box, returned)) return true
     return DRAFT_PLACEHOLDER_ONLY.test(typed)
 }
 

@@ -1,4 +1,4 @@
-import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IBuffer, IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
 // electron-vite resolves "module" first. The file path is its real CommonJS
@@ -14,6 +14,7 @@ import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWith
 import { readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
+import { wrappedRowCells } from '../shared/terminalWrap'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
 
@@ -142,11 +143,43 @@ export interface InputBox {
     hiddenAbove?: boolean // Claude shows the bottom of the draft under an “↑ N more” rule.
     /** Rows of the box that hold typed text: Ctrl+K and Ctrl+U clear one. */
     typedRows?: number
+    /** Rows between the box's rules, blank ones too: clearing the whole draft goes through each. */
+    boxRows?: number
+    /** `typed` with a line break in place of the space where the box may have cut a word to wrap it; only when there is such a row. */
+    typedWithCuts?: string
 }
 
 /** Claude hides the top of a long draft: what it still shows is the end of `text`, so `text` has not left the box. */
 export const showsTailOf = (box: Pick<InputBox, 'typed' | 'hiddenAbove'>, text: string): boolean =>
     !!box.hiddenAbove && !!box.typed && text.replace(/\s/g, '').endsWith(box.typed.replace(/\s/g, ''))
+
+/** Where `words` (single spaces) end in `shown` read from `from`; -1 when it holds other words. A cut there is a space or nothing. */
+function endOfWords(shown: string, words: string, from: number): number {
+    let at = from
+    for (let i = 0; i < words.length; i++) {
+        if (shown[at] === '\n') {
+            at++
+            if (words[i] === ' ') continue
+        }
+        if (shown[at++] !== words[i]) return -1
+    }
+    return at
+}
+
+/** The box holds `text` and nothing else, however its rows wrap. */
+export const holdsOnly = (box: Pick<InputBox, 'typed' | 'typedWithCuts'>, text: string): boolean => {
+    const shown = box.typedWithCuts ?? collapseSpaces(box.typed)
+    return shown !== '' && endOfWords(shown, collapseSpaces(text), 0) === shown.length
+}
+
+/** `words` (single spaces) stand somewhere in the box, however its rows wrap. */
+export const holdsWords = (box: Pick<InputBox, 'typed' | 'typedWithCuts'>, words: string): boolean => {
+    const cut = box.typedWithCuts
+    if (box.typed.includes(words)) return true
+    if (cut === undefined) return false
+    for (let from = 0; from < cut.length; from++) if (endOfWords(cut, words, from) >= 0) return true
+    return false
+}
 
 interface Mirror {
     term: HeadlessTerminal
@@ -517,7 +550,7 @@ export class TerminalMirror {
         const buffer = mirror.term.buffer.active
         const last = buffer.baseY + buffer.cursorY
         let text = buffer.getLine(last)?.translateToString(false, 0, buffer.cursorX) ?? ''
-        for (let row = last; row > 0 && buffer.getLine(row)?.isWrapped; row--) text = (buffer.getLine(row - 1)?.translateToString(false) ?? '') + text
+        for (let row = last; row > 0 && buffer.getLine(row)?.isWrapped; row--) text = wrappedRowText(buffer, row - 1) + text
         return text
     }
 
@@ -529,8 +562,8 @@ export class TerminalMirror {
         const rows: string[] = []
         for (let row = 0; row < mirror.term.rows; row++) {
             const line = buffer.getLine(buffer.viewportY + row)
-            // Untrimmed, so a space at the wrap survives the join below.
-            const text = line?.translateToString(false) ?? ''
+            // Untrimmed, so a space printed at the wrap survives the join below.
+            const text = wrappedRowText(buffer, buffer.viewportY + row)
             // A row the terminal wrapped continues the one above: a long prompt
             // would otherwise read as its last fragment.
             if (line?.isWrapped && rows.length > 0) rows[rows.length - 1] += text
@@ -564,8 +597,10 @@ export class TerminalMirror {
         const lines: string[] = []
         for (let i = 0; i < buffer.length; i++) {
             const line = buffer.getLine(i)
-            // Untrimmed: a row that wraps is full, and trimming it would drop a space at the wrap.
-            const text = line?.translateToString(false) ?? ''
+            // Untrimmed: trimming would drop a space printed at the wrap. A row that wraps is not
+            // always full — a wide character that does not fit leaves its last cell empty, and
+            // wrappedRowText does not read it.
+            const text = wrappedRowText(buffer, i)
             if (line?.isWrapped && lines.length > 0) lines[lines.length - 1] += text
             else lines.push(text)
         }
@@ -594,9 +629,12 @@ export class TerminalMirror {
             while (start > 0 && buffer.getLine(start)?.isWrapped) start--
             const first = Math.max(start, row - rowsPerLine + 1)
             let head = ''
-            for (let r = start; r < first; r++) head += buffer.getLine(r)?.translateToString(false) ?? ''
+            for (let r = start; r < first; r++) head += wrappedRowText(buffer, r)
             const styled: StyledLine = []
-            for (let r = first; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, styled)
+            for (let r = first; r <= row; r++) {
+                const line = buffer.getLine(r)
+                appendStyledRow(line, cell, styled, line ? wrappedRowCells(line, buffer.getLine(r + 1), line.length) : 0)
+            }
             cells += (row - first + 1) * mirror.term.cols
             row = start - 1
             const runs = trimLineEnd(styled)
@@ -652,6 +690,7 @@ export class TerminalMirror {
         const [bottom, top] = rules
         const typed: string[] = []
         const suggestion: string[] = []
+        const spans: DraftSpan[] = []
         const cell = buffer.getNullCell()
         // Past the box's prompt glyph; the IDE pill right after it, in cells to skip (edge-audit 1).
         let promptSeen = false
@@ -671,6 +710,7 @@ export class TerminalMirror {
             if (!line) continue
             let typedRow = ''
             let suggestionRow = ''
+            const span = newDraftSpan()
             for (let col = 0; col < line.length; col++) {
                 line.getCell(col, cell)
                 // Wide characters occupy a second, empty cell.
@@ -680,6 +720,7 @@ export class TerminalMirror {
                     promptSeen = true
                     pill = idePillCells(line.translateToString(true, col + 1))
                     typedRow += chars
+                    noteTypedCell(span, chars, col, cell.getWidth())
                     continue
                 }
                 if (pill > 0) {
@@ -704,21 +745,28 @@ export class TerminalMirror {
                     cursor = chars
                     typedRow += CURSOR_MARK
                     suggestionRow += CURSOR_MARK
+                    noteTypedCell(span, chars, col, cell.getWidth())
                 } else {
                     typedRow += chars
+                    noteTypedCell(span, chars, col, cell.getWidth())
                 }
             }
             typed.push(collapseSpaces(typedRow))
             suggestion.push(collapseSpaces(suggestionRow))
+            spans.push(span)
         }
         // A cursor over a typed letter has nothing grey after it.
-        const typedRows = typed.map((text) => text.replace(CURSOR_MARK, grey ? '' : cursor)).filter(Boolean)
+        const replaced = typed.map((text) => text.replace(CURSOR_MARK, grey ? '' : cursor))
+        const typedRows = replaced.filter(Boolean)
         const typedText = stripPromptGlyph(typedRows.join(' '))
+        const joined = stripPromptGlyph(joinWithCuts(replaced.map((text, row) => draftRow(text, spans[row])), mirror.term.cols))
         const tip = typedRows.length === 1 && NO_COLOR_TIP.test(typedText) && viewportColorless(mirror.term)
         return {
             typed: tip ? '' : typedText,
+            ...(!tip && joined.includes('\n') ? { typedWithCuts: joined } : {}),
             hiddenAbove: /^─+\s+↑ \d+ more\s+─+$/.test(buffer.getLine(buffer.viewportY + top)?.translateToString(true).trim() ?? ''),
             typedRows: tip ? 0 : typedRows.length,
+            boxRows: typed.length,
             suggestion: suggestion.map((text) => text.replace(CURSOR_MARK, grey ? cursor : '')).filter(Boolean).join(' ')
         }
     }
@@ -757,26 +805,34 @@ export class TerminalMirror {
             const bare = line.translateToString(true).slice(CODEX_PROMPT_GLYPH.length).trim() === ''
             const lastRow = boxBottom >= 0 || !bare ? buffer.cursorY : mirror.term.rows - 1
             const rowsTyped: string[] = []
+            const drafts: DraftRow[] = []
             for (let next = row; next < (boxBottom >= 0 ? boxBottom : mirror.term.rows); next++) {
                 const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
                 const text = current?.translateToString(true) ?? ''
                 if (next > row && boxBottom < 0) {
                     if (next > lastRow) break
-                    if (text.trim() === '') continue
+                    if (text.trim() === '') {
+                        drafts.push({ text: '', end: 0, width: 0 })
+                        continue
+                    }
                     if (!/^\s/.test(text)) break
                 }
                 let typed = ''
+                const span = newDraftSpan()
                 for (let col = next === row ? 1 : 0; col < (current?.length ?? 0); col++) {
                     current?.getCell(col, cell)
                     if (cell.getWidth() === 0) continue
                     const chars = cell.getChars()
                     typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+                    if (!cell.isDim()) noteTypedCell(span, chars, col, cell.getWidth())
                 }
                 const words = collapseSpaces(typed)
+                drafts.push(draftRow(words, span))
                 if (words) rowsTyped.push(words)
             }
             const text = rowsTyped.join(' ')
-            return { typed: text, typedRows: rowsTyped.length, suggestion: '' }
+            const joined = joinWithCuts(drafts, mirror.term.cols)
+            return { typed: text, typedRows: rowsTyped.length, suggestion: '', ...(joined.includes('\n') ? { typedWithCuts: joined } : {}) }
         }
         return null
     }
@@ -812,8 +868,12 @@ export class TerminalMirror {
         while (top > 0 && rowText(top - 1).charAt(edge) === '┃') top--
         if (top === bottom) return null
         const rows: number[] = []
-        for (let row = top; row < bottom; row++) if (rowText(row).slice(edge + 1).trim() !== '') rows.push(row)
-        const statusRow = rows.pop()
+        const nonBlank: number[] = []
+        for (let row = top; row < bottom; row++) {
+            rows.push(row)
+            if (rowText(row).slice(edge + 1).trim() !== '') nonBlank.push(row)
+        }
+        const statusRow = nonBlank.pop()
         if (statusRow === undefined) return { typed: '', typedRows: 0, suggestion: '' }
         const cell = buffer.getNullCell()
         const colour = (): string => `${cell.isFgRGB() ? 'r' : cell.isFgPalette() ? 'p' : 'd'}${cell.getFgColor()}`
@@ -831,13 +891,19 @@ export class TerminalMirror {
         const byColour = muted.size > 0 && (plain === null || !muted.has(plain))
         if (!byColour) muted.clear()
         const typed: string[] = []
+        const drafts: DraftRow[] = []
         for (const row of rows) {
+            if (row === statusRow) continue
             const line = buffer.getLine(buffer.viewportY + row)
-            if (!line) continue
+            if (!line) {
+                drafts.push({ text: '', end: 0, width: 0 })
+                continue
+            }
             line.getCell(edge + 1, cell)
             const paddingColour = colour()
             let firstTextColour: string | undefined
             let text = ''
+            const span = newDraftSpan()
             for (let col = edge + 1; col < line.length; col++) {
                 line.getCell(col, cell)
                 if (cell.getWidth() === 0) continue
@@ -847,15 +913,18 @@ export class TerminalMirror {
                 } else {
                     firstTextColour ??= colour()
                     text += chars
+                    noteTypedCell(span, chars, col, cell.getWidth())
                 }
             }
             const collapsed = collapseSpaces(text)
             // V2 animates the model row independently on its home screen. The hint still has a
             // different foreground from the composer padding, which has the colour of a typed draft.
             const hint = OPENCODE_EMPTY_HINT.test(collapsed) && (!byColour || firstTextColour !== paddingColour)
+            drafts.push(hint ? { text: '', end: 0, width: 0 } : draftRow(collapsed, span))
             if (collapsed && !hint) typed.push(collapsed)
         }
-        return { typed: typed.join(' '), typedRows: typed.length, suggestion: '' }
+        const joined = joinWithCuts(drafts, rowText(bottom).trimEnd().length)
+        return { typed: typed.join(' '), typedRows: typed.length, suggestion: '', ...(joined.includes('\n') ? { typedWithCuts: joined } : {}) }
     }
 
     /** The screen currently shows an agent turn in progress. */
@@ -1026,6 +1095,42 @@ function collapseSpaces(text: string): string {
     return text.replace(/\s+/g, ' ').trim()
 }
 
+/** Cells a box may leave free at its right edge: its padding, the cursor's cell, half of a wide letter. */
+const WRAP_MARGIN = 8
+
+/** A draft's row: its words, the cell they end at and how many cells they take. */
+interface DraftRow { text: string; end: number; width: number }
+
+/** Rows as one line, a line break where the next row's words had no room on the row above (`limit`: the box's right edge). */
+function joinWithCuts(rows: DraftRow[], limit: number): string {
+    let joined = ''
+    let previous: DraftRow | null = null
+    for (const row of rows) {
+        if (row.text) {
+            if (joined) joined += previous?.text && previous.end + row.width > limit - WRAP_MARGIN ? '\n' : ' '
+            joined += row.text
+        }
+        previous = row
+    }
+    return joined
+}
+
+interface DraftSpan { start: number; end: number }
+
+function newDraftSpan(): DraftSpan {
+    return { start: -1, end: 0 }
+}
+
+function noteTypedCell(span: DraftSpan, chars: string, col: number, width: number): void {
+    if (!chars.trim()) return
+    if (span.start < 0) span.start = col
+    span.end = col + width
+}
+
+function draftRow(text: string, span: DraftSpan): DraftRow {
+    return { text, end: span.end, width: span.start < 0 ? 0 : span.end - span.start }
+}
+
 /**
  * Claude Code's IDE pill, drawn right after the `❯` while an editor is connected: `[⧉ 3 lines
  * selected] ` or `[⧉ In src/foo.ts] `. Painted in the theme's IDE color, not dim, yet no input.
@@ -1159,9 +1264,16 @@ function questionLine(region: string[]): string {
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
 }
 
-function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine): void {
+/** The row's text as it was printed: untrimmed, without the empty cell a wrapped wide character leaves at the edge. */
+function wrappedRowText(buffer: IBuffer, row: number): string {
+    const line = buffer.getLine(row)
+    if (!line) return ''
+    return line.translateToString(false, 0, wrappedRowCells(line, buffer.getLine(row + 1), line.length))
+}
+
+function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine, cells: number): void {
     if (!line) return
-    for (let x = 0; x < line.length; x++) {
+    for (let x = 0; x < cells; x++) {
         if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
         const style = runStyle(cellStyleOf(cell))
         const text = cell.getChars() || ' '

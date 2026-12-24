@@ -126,3 +126,6 @@ back when the same session was listed again seconds later (15 pairs were put bac
   pair a person or the API makes meanwhile is no stand-in and stays, and no loop is closed.
 - Only the two readers of other Macs' lists do this. A session a person or the API closes here is closed as before, and
   the pairs that waited for it go too.
+- A session kept for a sleeping bot (decision 0027) waits the same 14 days: it is not «closed» for being missing, the
+  bot's next session gets the pair even while it is away — waiting in `awaySessionRelations` — and after 14 days the
+  kept pair goes (2026-12-24, T1131).

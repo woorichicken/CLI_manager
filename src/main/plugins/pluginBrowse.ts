@@ -5,6 +5,7 @@ import {
     type PluginBrowseResult,
     type PluginBrowseSort
 } from '../../shared/plugins'
+import { cutText } from '../../shared/cutText'
 
 /**
  * Settings › Plugins › Browse (decision 0019): GitHub's repository search for the topic `climanager-plugin`, signed
@@ -44,7 +45,7 @@ const oneLine = (value: unknown, max: number): string | null => {
     if (typeof value !== 'string') return null
     const text = value.replace(/\s+/g, ' ').trim()
     if (!text) return null
-    return text.length > max ? `${text.slice(0, max - 1)}…` : text
+    return text.length > max ? `${cutText(text, max - 1)}…` : text
 }
 
 /** One search answer's rows: GitHub's fields read as plain values; a row that is not a repository is dropped. */
