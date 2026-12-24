@@ -419,6 +419,23 @@ test.describe('T800 Macs passing rows on', () => {
         expect(net.view('b', 'r')?.unreachable).toBe(true)
     })
 
+    test('the app quits before it read a Mac whole that it learned again: it reads it whole when it starts', async () => {
+        net = new CatalogNet()
+        net.add('a')
+        net.add('b')
+        net.add('c', { rows: sessionRows('c', 5) })
+        net.link('a', 'b')
+        net.link('a', 'c')
+        net.link('b', 'c')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        net.macs.get('a')!.hosts = net.macs.get('a')!.hosts.filter((host) => host.target !== 'c')
+        await net.round()
+        net.restart('a')
+        for (let i = 0; i < 4; i += 1) await net.round()
+        expect(net.view('a', 'c')).toMatchObject({ passedOn: true })
+        expect(net.view('a', 'c')?.rows).toHaveLength(5)
+    })
+
     test('review 3 — a Mac that only receives pushes, off past the dropped «gone» marks, drops the ended session too', async () => {
         net = new CatalogNet()
         const o = net.add('o', { rows: sessionRows('o', 2) })

@@ -776,7 +776,7 @@ export class HostCatalog {
 
     private save(): void {
         const peers: Record<string, { macId: string | null; since: number; pushed: number; was?: string }> = {}
-        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}) }
+        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.needFull ? 0 : entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}) }
         try {
             this.saveItems()
             this.writeFile(STORE_FILE, { store: this.store.toJSON(), peers })
