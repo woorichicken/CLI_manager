@@ -1153,7 +1153,11 @@ const controlApiService: ControlApiService = new ControlApiService({
     macGroup: {
         info: () => macGroup.info(),
         holds: (hostId) => macGroup.view().macs?.some((mac) => mac.hostIds.includes(hostId)) ?? false,
-        takesFrom: (macId) => hostCatalog.inRange(macId)
+        takesFrom: (macId) => hostCatalog.inRange(macId),
+        view: () => macGroup.view(),
+        confirm: (macIds, mayMakeLogins) => macGroup.confirm(macIds, undefined, mayMakeLogins),
+        removePlan: (macId) => macGroup.removePlan(macId),
+        remove: (macId) => macGroup.remove(macId)
     },
     askOwner: (macId, request) => ownerCalls.ask(macId, request),
     readOwner: (macId, path) => ownerCalls.read(macId, path),

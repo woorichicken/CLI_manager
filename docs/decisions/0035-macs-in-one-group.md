@@ -39,9 +39,11 @@ taken back alone, and a list of who holds one.
 4. **Told directly, never through the exchange.** Whoever holds a Control API token can put a row of another owner into
    the exchange (backlog «다른 맥 목록 교환 — 토큰을 가진 누구나 …»), so membership is not a row. The confirming Mac tells
    each Mac over its own ssh. A Mac that is off is told when it answers; until then its row says so.
-5. **Only the person adds or removes.** The Control API and MCP can read the group (`GET /v1/group`); there is no call that
-   changes it, and `DELETE /v1/hosts/:host` on a member answers `409 in_group`. This keeps an agent from doing it in
-   passing. It is not a wall: an agent runs as the same user and can already edit `~/.ssh` and use ssh by itself.
+5. **The group is changed on purpose, never in passing.** Amended 2026-12-25 (the person: «of course it is needed, it has to
+   be manageable»); until then only the window could. The Control API and MCP make a group of registered Macs, add one and
+   take one out (`/v1/group/macs`), through the same functions as the window. Where the app would have to write ssh logins,
+   the call is refused until it says so too (`makeLogins`). `DELETE /v1/hosts/:host` on a member still answers
+   `409 in_group`. A Mac that is not registered is added in the window only: ssh may ask for a password there.
 6. **«Remote Login» is not turned on by the app.** When it is off, the row says where the switch is (System Settings ›
    General › Sharing), and what is left goes on once it is on.
 

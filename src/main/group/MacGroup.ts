@@ -178,7 +178,8 @@ function readKept(value: unknown): Kept {
     }
 }
 
-export type GroupAnswer = { ok: true } | { ok: false; message: string }
+/** `needs`: refused only because these logins would have to be made, by name. */
+export type GroupAnswer = { ok: true } | { ok: false; message: string; needs?: Array<{ from: string; to: string }> }
 
 /**
  * The person's Macs as one group (decision 0035). The person confirms it on one Mac; that Mac tells the others, each
@@ -320,7 +321,7 @@ export class MacGroup {
      * The person confirmed these Macs, at this one. Only Macs listed here that said their id when asked directly; each is
      * asked again now, so one that is in another group by now is refused.
      */
-    async confirm(macIds: readonly string[], added?: NewMac): Promise<GroupAnswer> {
+    async confirm(macIds: readonly string[], added?: NewMac, mayMakeLogins = true): Promise<GroupAnswer> {
         this.followOwnId()
         const me = this.deps.me()
         const no = (message: string): GroupAnswer => ({ ok: false, message })
@@ -338,6 +339,12 @@ export class MacGroup {
             if (mac.reachable && mac.mark && this.kept.seen[id]?.mark !== mac.mark) return no(`${mac.name} did not answer when it was asked. Try again — nothing was changed.`)
             const others = this.elsewhere(id)
             if (others) return no(`${direct.get(id)!.name} is in a group with ${macNames(others) || 'other Macs'}. Take it out there first — nothing was changed.`)
+        }
+        const needs = mayMakeLogins ? [] : this.needs(adding)
+        if (needs.length) {
+            const nameOf = (id: string): string => (id === me.id ? me.name : direct.get(id)?.name ?? liveRows(this.kept.group).find((row) => row.id === id)?.name ?? id)
+            const named = needs.map(({ from, to }) => ({ from: nameOf(from), to: nameOf(to) }))
+            return { ok: false, needs: named, message: `${named.map(({ from, to }) => `${from} cannot open ${to}`).join(', ')}. CLI Manager would have to make these ssh logins (a marked line in ~/.ssh/authorized_keys). Nothing was changed.` }
         }
         const now = this.now()
         // read again: a Mac may have told this one of a group while the others were asked

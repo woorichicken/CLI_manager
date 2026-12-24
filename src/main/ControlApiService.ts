@@ -15,7 +15,8 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
-import type { GroupInfo } from '../shared/macGroup'
+import type { GroupInfo, GroupRemovePlan, MacGroupView } from '../shared/macGroup'
+import type { GroupAnswer } from './group/MacGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
@@ -733,7 +734,15 @@ export interface ControlApiDeps {
         remove(id: string): boolean
     }
     /** The person's group of Macs (decision 0035): read here, changed only in Settings. */
-    macGroup?: { info(): GroupInfo; holds(hostId: string): boolean; takesFrom(macId: string): boolean }
+    macGroup?: {
+        info(): GroupInfo
+        holds(hostId: string): boolean
+        takesFrom(macId: string): boolean
+        view(): MacGroupView
+        confirm(macIds: readonly string[], mayMakeLogins: boolean): Promise<GroupAnswer>
+        removePlan(macId: string): GroupRemovePlan | null
+        remove(macId: string): GroupAnswer
+    }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** CLI Manager's Control API on another Mac, over ssh to its destination; `label` is the entry's name. */
     remoteApi?: (destination: string, label: string, request: RemoteApiRequest) => Promise<RemoteApiResponse>
@@ -2979,10 +2988,53 @@ export class ControlApiService {
         return { removed: store.remove(entry.id), host: toApiRemoteHost(entry) }
     }
 
-    /** `GET /v1/group`: read only. The person changes it, in Settings › Remote hosts › My Macs. */
-    macGroup(): GroupInfo {
+    private groupOfMacs(): NonNullable<ControlApiDeps['macGroup']> {
         if (!this.deps.macGroup) throw new ControlApiError(503, 'unavailable', 'This build has no group of Macs.')
-        return this.deps.macGroup.info()
+        return this.deps.macGroup
+    }
+
+    /** `members`, `candidates` and `leaving` are what Settings › Remote hosts › My Macs shows. */
+    macGroup(): GroupInfo & { members: MacGroupView['macs']; candidates: MacGroupView['candidates']; leaving: MacGroupView['leaving'] } {
+        const group = this.groupOfMacs()
+        const { macs: members, candidates, leaving } = group.view()
+        return { ...group.info(), members, candidates, leaving }
+    }
+
+    /**
+     * Registered Macs become one group, or join it, as the button in My Macs does. Where the app would have to write ssh
+     * logins for that, nothing is done until the caller says so too.
+     */
+    async addToMacGroup(body: { macs?: unknown; makeLogins?: unknown }): Promise<{ added: string[]; leftOut: string[]; group: GroupInfo['group'] }> {
+        const group = this.groupOfMacs()
+        const { macs, makeLogins } = body
+        if (!Array.isArray(macs) || !macs.length || !macs.every((ref) => typeof ref === 'string' && ref.trim())) {
+            throw new ControlApiError(400, 'bad_request', 'macs is a list of Macs by id or name — GET /v1/group lists them as candidates.')
+        }
+        if (makeLogins !== undefined && typeof makeLogins !== 'boolean') throw new ControlApiError(400, 'bad_request', 'makeLogins is true or false.')
+        const { candidates, macs: members } = group.view()
+        const picked = [...new Map(macs.map((ref: string) => groupMac(ref, candidates, (candidate) => candidate.otherNames)).map((mac) => [mac.id, mac])).values()]
+        const ids = new Set(picked.map((mac) => mac.id))
+        const answer = await group.confirm([...ids], makeLogins === true)
+        if (!answer.ok && answer.needs) throw new ControlApiError(409, 'needs_logins', `${answer.message} Pass makeLogins true to let it.`, { needs: answer.needs })
+        if (!answer.ok) throw new ControlApiError(409, 'group_refused', answer.message)
+        return { added: picked.map((mac) => mac.name), leftOut: members ? [] : candidates.filter((mac) => !ids.has(mac.id)).map((mac) => mac.name), group: group.info().group }
+    }
+
+    macRemoval(ref: string): { plan: GroupRemovePlan } {
+        const group = this.groupOfMacs()
+        const { me, macs } = group.view()
+        if (ref === me.id || ref.toLowerCase() === me.name.toLowerCase()) throw new ControlApiError(409, 'this_mac', 'A Mac is taken out on another Mac of the group, not on itself.')
+        const plan = group.removePlan(groupMac(ref, macs ?? [], () => []).id)
+        if (!plan) throw new ControlApiError(404, 'unknown_mac', `"${ref}" is not in the group any more.`)
+        return { plan }
+    }
+
+    /** `plan` is what it was just before: what went, and the logins of the person's own that stay. */
+    removeFromMacGroup(ref: string): { removed: true; plan: GroupRemovePlan } {
+        const { plan } = this.macRemoval(ref)
+        const answer = this.groupOfMacs().remove(plan.id)
+        if (!answer.ok) throw new ControlApiError(409, 'group_refused', answer.message)
+        return { removed: true, plan }
     }
 
     sessionsFromOtherMacs(): { enabled: boolean } {
@@ -4485,7 +4537,17 @@ function remoteHostError(error: RemoteHostInputError | 'not_found'): ControlApiE
     return new ControlApiError(status, error, REMOTE_HOST_ERROR_TEXT[error])
 }
 
-const inGroup = (name: string): ControlApiError => new ControlApiError(409, 'in_group', `"${name}" is one of the person's own Macs (Settings › Remote hosts › My Macs). Only the person takes it out, there.`)
+/** A Mac by id, by the name My Macs shows, or by another name it has here. */
+function groupMac<T extends { id: string; name: string }>(ref: string, macs: readonly T[], otherNames: (mac: T) => readonly string[]): T {
+    const wanted = ref.trim().toLowerCase()
+    const byId = macs.find((mac) => mac.id === ref.trim())
+    const found = byId ? [byId] : macs.filter((mac) => [mac.name, ...otherNames(mac)].some((name) => name.toLowerCase() === wanted))
+    if (found.length > 1) throw new ControlApiError(409, 'ambiguous_mac', `More than one Mac is called "${ref}": use its id.`, { ids: found.map((mac) => mac.id) })
+    if (!found.length) throw new ControlApiError(404, 'unknown_mac', `No Mac "${ref}" here: GET /v1/group lists members and candidates.`)
+    return found[0]
+}
+
+const inGroup = (name: string): ControlApiError => new ControlApiError(409, 'in_group', `"${name}" is one of the person's own Macs (Settings › Remote hosts › My Macs). Take it out of the group first: DELETE /v1/group/macs/<its id>.`)
 
 function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
     return {

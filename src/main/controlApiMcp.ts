@@ -463,8 +463,34 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'get_group',
         description:
-            "The person's Macs that are one group (Settings › Remote hosts › My Macs): notices, Autocron jobs, checklists, loops and the inbox are shared between them. mac: this Mac's id and name; group: null when there is none, else its rows (id, name; removed: true is one taken out); reaches: the ids of the Macs this one has an entry for. Read only — the person adds and removes Macs, in Settings; there is no call that does, and update_host / remove_host refuse a member (409 in_group).",
+            "The person's Macs that are one group (Settings › Remote hosts › My Macs): notices, Autocron jobs, checklists, loops and the inbox are shared between them. mac: this Mac's id and name; group: null when there is none, else its rows (id, name; removed: taken out). members: how each one stands. candidates: registered Macs that could join, with the ssh logins CLI Manager would have to make for that (needs). leaving: taken out, and not heard of everywhere yet.",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'group_add_macs',
+        description:
+            'Make the Macs that are already registered here one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other\'s terminals. Refused with needs_logins when CLI Manager would have to write ssh logins for it — tell the user which, and pass make_logins true once they agree. A Mac that is not registered yet is added by the person, in Settings › Remote hosts › My Macs.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates.' },
+                make_logins: { type: 'boolean', description: 'CLI Manager may write the missing logins (a marked line in ~/.ssh/authorized_keys on those Macs).' }
+            },
+            required: ['macs']
+        }
+    },
+    {
+        name: 'group_remove_mac',
+        description:
+            'Take a Mac out of the group, on every Mac of it: its entries go and the logins CLI Manager made are taken back; logins the person set up stay, and sessions there keep running. Only when the user asked for it. With dry_run true nothing changes and plan says what would. A Mac that is off is cleaned when it is on.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                mac: { type: 'string', description: 'Its id or name, from get_group members. Not this Mac.' },
+                dry_run: { type: 'boolean' }
+            },
+            required: ['mac']
+        }
     },
     {
         name: 'add_host',
@@ -1469,6 +1495,13 @@ async function callTool(
             )
         case 'get_group':
             return JSON.stringify(service.macGroup(), null, 1)
+        case 'group_add_macs':
+            return JSON.stringify(await service.addToMacGroup({ macs: args.macs, makeLogins: args.make_logins }), null, 1)
+        case 'group_remove_mac': {
+            const mac = str(args, 'mac', true) ?? ''
+            if (args.dry_run !== undefined && typeof args.dry_run !== 'boolean') throw new InvalidParams('dry_run must be a boolean')
+            return JSON.stringify(args.dry_run ? service.macRemoval(mac) : service.removeFromMacGroup(mac), null, 1)
+        }
         case 'list_hosts':
             return JSON.stringify(service.listRemoteHosts(), null, 1)
         case 'add_host':
