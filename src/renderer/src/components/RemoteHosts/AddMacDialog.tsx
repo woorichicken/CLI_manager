@@ -67,6 +67,8 @@ function Plan({ plan }: { plan: GroupAddPlan }) {
 /** Settings › My Macs › Add a Mac (decision 0035): the address, one sign-in when no key lets this Mac in, and what will change. */
 export function AddMacDialog({ address: given, onClose }: { address?: string; onClose: () => void }) {
     const [address, setAddress] = useState(given ?? '')
+    /** The address of the try that is going on: what ssh asks below is about that Mac. */
+    const [started, setStarted] = useState('')
     const [step, setStep] = useState<GroupAddStep | null>(null)
     const [signedIn, setSignedIn] = useState<boolean | null>(null)
     const [attempt, setAttempt] = useState(0)
@@ -91,6 +93,7 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
     const start = (newKey = false): void => {
         if (busy || !address.trim()) return
         setSignedIn(null)
+        setStarted(address.trim())
         // the terminal of the try before goes first: a new one may ask only once main is ready for it
         setStep(null)
         setAttempt((n) => n + 1)
@@ -146,16 +149,19 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
                                 id="add-mac-address"
                                 ref={input}
                                 value={address}
+                                // not disabled: that would drop the keyboard to the page behind, and Esc with it
+                                readOnly={busy}
+                                aria-busy={busy}
                                 onChange={(event) => { setAddress(event.target.value); if (step) setStep(null) }}
                                 placeholder="you@studio.local"
                                 spellCheck={false}
-                                className="w-full bg-black/40 border border-white/10 rounded px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-blue-500/50 placeholder-gray-600"
+                                className="w-full bg-black/40 border border-white/10 rounded px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-blue-500/50 placeholder-gray-600 read-only:opacity-60"
                                 data-testid="add-mac-address"
                             />
                         </form>
                         {signing && (
                             <>
-                                <p className="text-xs text-gray-200">This Mac cannot sign in there yet. Sign in once below — ssh asks, and CLI Manager keeps neither the password nor what you type.</p>
+                                <p className="text-xs text-gray-200" data-testid="add-mac-signing-in">This Mac cannot sign in to <span className="font-mono text-white break-all">{started}</span> yet. Sign in once below — ssh asks, and CLI Manager keeps neither the password nor what you type.</p>
                                 <SignIn key={attempt} onDone={(ok) => { setSignedIn(ok); if (ok) void go(() => window.api.lookAtMac()) }} />
                                 {signedIn === false && <p className="text-xs text-amber-300" data-testid="add-mac-not-in">ssh ended without signing in. Press Continue to try again.</p>}
                             </>

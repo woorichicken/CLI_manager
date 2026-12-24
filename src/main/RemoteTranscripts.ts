@@ -7,6 +7,7 @@ import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_S
 import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
+import { appLog } from './appLog'
 
 type Agent = RemoteConversation['agent']
 
@@ -24,6 +25,9 @@ const REMOTE_SYNC_BUDGET = { first: 1024 * 1024, min: 256 * 1024, max: 16 * 1024
 const REMOTE_SYNC_TRANSFER_MS = 1_000
 /** Fewer bytes than this say nothing about the line's speed. */
 const MEASURED_BYTES = 64 * 1024
+/** Failed requests in a row, and time behind, before the app's log hears of it: a hiccup is not news. */
+const CUTS_TO_LOG = 3
+const LAG_TO_LOG_MS = 60_000
 /** How much of a copy's end is asked for again after a restart, to see that the host's file still goes on from it. */
 const RESUME_OVERLAP_BYTES = 4 * 1024
 /** A copy known to miss bytes of its log is «behind» after this long: a usual answer is taken in within a request or two. */
@@ -223,6 +227,8 @@ export class RemoteTranscripts {
     private readonly pendingProbes = new Map<string, Set<string>>()
     private readonly pendingSnapshots = new Map<string, Set<string>>()
     private readonly standings = new Map<string, Standing>()
+    private readonly cuts = new Map<string, { since: number; tries: number }>()
+    private readonly lags = new Map<string, { since: number; told: boolean }>()
     private tickedAt = 0
     private timer: NodeJS.Timeout | null = null
 
@@ -300,6 +306,38 @@ export class RemoteTranscripts {
             byHost.set(session.target.host, list)
         }
         await Promise.all([...byHost].map(([host, sessions]) => this.syncHost(host, sessions)))
+        for (const map of [this.cuts, this.lags]) for (const host of map.keys()) if (!byHost.has(host)) map.delete(host)
+        for (const [host, sessions] of byHost) this.logLag(host, sessions)
+    }
+
+    /** The log hears of a host's line when it fails time after time and when it answers again, not of every request. */
+    private logRequest(host: string, session: string, cut: { why: string; bytes: number; kept: number } | null): void {
+        const now = Date.now()
+        const before = this.cuts.get(host)
+        if (!cut) {
+            this.cuts.delete(host)
+            if (before && before.tries >= CUTS_TO_LOG) appLog.event('remote-chat-answers', { session, tries: before.tries, ms: now - before.since })
+            return
+        }
+        const failing = before ?? { since: now, tries: 0 }
+        failing.tries++
+        this.cuts.set(host, failing)
+        if (failing.tries === CUTS_TO_LOG) appLog.event('remote-chat-cut', { session, tries: failing.tries, ms: now - failing.since, ...cut })
+    }
+
+    private logLag(host: string, sessions: RemoteTranscriptSession[]): void {
+        const now = Date.now()
+        const late = sessions.filter(({ sessionId }) => this.behind(sessionId))
+        const lag = this.lags.get(host)
+        if (!late.length) {
+            this.lags.delete(host)
+            if (lag?.told) appLog.event('remote-chat-caught-up', { session: sessions[0].sessionId, ms: now - lag.since })
+        } else if (!lag) this.lags.set(host, { since: now, told: false })
+        else if (!lag.told && now - lag.since >= LAG_TO_LOG_MS) {
+            lag.told = true
+            const left = late.reduce((sum, { sessionId }) => sum + (this.copies.get(sessionId)?.left ?? 0), 0)
+            appLog.event('remote-chat-behind', { session: late[0].sessionId, late: late.length, sessions: sessions.length, bytes: left })
+        }
     }
 
     /**
@@ -324,15 +362,20 @@ export class RemoteTranscripts {
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
             const budget = this.budgets.get(host) ?? REMOTE_SYNC_BUDGET.first
             let whole = false
-            const output = await this.run(host, remoteSyncScript(rows, sentinel, REMOTE_SYNC_CHUNK_BYTES, budget), (complete, bytesPerMs) => {
+            let ended = { why: 'no-ssh', bytes: 0 }
+            const output = await this.run(host, remoteSyncScript(rows, sentinel, REMOTE_SYNC_CHUNK_BYTES, budget), (complete, bytesPerMs, how) => {
                 whole = complete
+                ended = how
                 if (bytesPerMs === undefined) return
                 const next = Math.min(bytesPerMs * REMOTE_SYNC_TRANSFER_MS, budget * 2, REMOTE_SYNC_BUDGET.max)
                 this.budgets.set(host, Math.floor(Math.max(next, REMOTE_SYNC_BUDGET.min)))
             })
+            const frames = output ? parseRemoteSync(output, sentinel, wanted) : []
+            const answered = whole && !!output?.includes(sentinel)
+            this.logRequest(host, rows[0].sessionId, answered ? null : { why: whole ? 'no-answer' : ended.why, bytes: ended.bytes, kept: frames.length })
             if (!output) return []
             // a session it said nothing about is one it cannot tell of (no lsof there), not one it is slow with
-            if (whole && output.includes(sentinel)) {
+            if (answered) {
                 for (const { sessionId } of rows) {
                     const standing = this.standings.get(sessionId)
                     if (standing) standing.heardAt = Date.now()
@@ -340,7 +383,7 @@ export class RemoteTranscripts {
             }
             const asked = new Map(rows.map(row => [row.sessionId, row.pty]))
             const attached = new Map(this.deps.sessions().map(session => [session.sessionId, session.pty]))
-            return parseRemoteSync(output, sentinel, wanted)
+            return frames
                 .filter(({ sessionId }) => attached.has(sessionId) && attached.get(sessionId) === asked.get(sessionId))
         } finally {
             pending.delete(host)
@@ -462,12 +505,13 @@ export class RemoteTranscripts {
      * One ssh, multiplexed over a kept connection: what the host answered, also when the line was cut or went silent
      * (parseRemoteSync leaves out the frame that was cut). `ended`: whether it came whole, and how fast when that shows.
      */
-    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs?: number) => void): Promise<Buffer | null> {
+    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs: number | undefined, how: { why: string; bytes: number }) => void): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
             let size = 0
             let flood = false
+            let silent = false
             // from the first bytes on: how long the host looked around before is not the line's speed
             let first: { at: number; size: number } | null = null
             let last = 0
@@ -482,7 +526,10 @@ export class RemoteTranscripts {
                 host,
                 remoteSyncCommand(script)
             ], { stdio: ['ignore', 'pipe', 'ignore'] })
-            const timer = setTimeout(() => child.kill('SIGKILL'), REMOTE_SYNC_TIMEOUT_MS)
+            const timer = setTimeout(() => {
+                silent = true
+                child.kill('SIGKILL')
+            }, REMOTE_SYNC_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
                 last = Date.now()
@@ -500,7 +547,8 @@ export class RemoteTranscripts {
             })
             child.on('close', (code) => {
                 clearTimeout(timer)
-                ended?.(code === 0, first && size - first.size >= MEASURED_BYTES ? (size - first.size) / Math.max(1, last - first.at) : undefined)
+                ended?.(code === 0, first && size - first.size >= MEASURED_BYTES ? (size - first.size) / Math.max(1, last - first.at) : undefined,
+                    { why: flood ? 'too-much' : silent ? 'silent' : `ssh-exit-${code ?? 'signal'}`, bytes: size })
                 resolve(flood ? null : Buffer.concat(chunks))
             })
         })

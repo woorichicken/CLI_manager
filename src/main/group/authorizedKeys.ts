@@ -1,13 +1,20 @@
 import { execFileSync } from 'child_process'
+import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 
 /** A line of ours, whole: nothing else in the file is ever read as one, whatever a person's comment says. */
-const OURS = /^restrict,pty,command="[^"\n]*" ssh-ed25519 [A-Za-z0-9+/=]+ climanager-group:[A-Za-z0-9-]+:[A-Za-z0-9-]+(\+)?\r?$/
+const OURS = /^restrict,pty,command="[^"\n]*" ssh-ed25519 [A-Za-z0-9+/=]+ climanager-group:[A-Za-z0-9-]+:[A-Za-z0-9-]+(?:\+([0-9a-f]{12}))?\r?$/
 const MAX_BYTES = 1024 * 1024
 const TRIES = 5
 
 export class KeysFileError extends Error {}
+
+/** Which line a text ends with, whether or not a newline follows it. */
+function endMark(text: string): string {
+    const last = text.replace(/\r?\n?$/, '')
+    return createHash('sha256').update(last.slice(last.lastIndexOf('\n') + 1), 'latin1').digest('hex').slice(0, 12)
+}
 
 /** The file's bytes with our lines gone. What is left is what the person had, to the byte. */
 export function withoutOurs(bytes: Buffer): Buffer {
@@ -23,10 +30,10 @@ export function withoutOurs(bytes: Buffer): Buffer {
             from = next
             continue
         }
-        if (ours[1]) endAdded = true
+        if (ours[1]) endAdded = endMark(text.slice(0, from)) === ours[1]
         text = text.slice(0, from) + text.slice(next)
     }
-    // `+`: the person's last line had no newline, and the one before our first line is ours
+    // `+` and a mark: that line of the person's had no newline, and the one after it is ours. Any other line there now keeps its own.
     return Buffer.from(endAdded && text.endsWith('\n') ? text.slice(0, -1) : text, 'latin1')
 }
 
@@ -35,7 +42,7 @@ export function withOurs(bytes: Buffer, lines: readonly string[]): Buffer {
     const theirs = withoutOurs(bytes)
     if (!lines.length) return theirs
     const open = theirs.length > 0 && theirs[theirs.length - 1] !== 0x0a
-    return Buffer.concat([theirs, Buffer.from(open ? `\n${lines[0]}+\n${lines.slice(1).map((line) => `${line}\n`).join('')}` : `${lines.join('\n')}\n`, 'latin1')])
+    return Buffer.concat([theirs, Buffer.from(open ? `\n${lines[0]}+${endMark(theirs.toString('latin1'))}\n${lines.slice(1).map((line) => `${line}\n`).join('')}` : `${lines.join('\n')}\n`, 'latin1')])
 }
 
 interface Whole {
