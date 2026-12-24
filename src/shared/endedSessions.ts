@@ -15,6 +15,8 @@ export interface EndedSessionRow {
     endsAt: number
     /** Another Mac's own session: only let go of here, it runs on there. */
     runsOn?: true
+    /** Undo was pressed and could not be written: the session is not ended when the time is up, and Undo can be pressed again. */
+    undoFailed?: true
 }
 
 export interface RestoredSession {
