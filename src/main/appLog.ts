@@ -72,15 +72,19 @@ function frameOf(stack: string): string | undefined {
 
 /** An error without its message: its kind, its code, and where it was made. */
 export function errorKind(error: unknown): { error?: string; code?: string | number; from?: string } {
-    if (!(error instanceof Error)) return {}
-    const { code } = error as { code?: unknown }
-    const stack = String(error.stack ?? '')
-    // a message can be written like a stack line: only what follows it is the stack
-    const after = error.message ? stack.lastIndexOf(error.message) : 0
-    return {
-        error: plainWord(error.constructor?.name) ?? 'Error',
-        code: typeof code === 'number' ? code : plainWord(code),
-        from: after < 0 ? undefined : frameOf(stack.slice(after + error.message.length))
+    try {
+        if (!(error instanceof Error)) return {}
+        const { code } = error as { code?: unknown }
+        const stack = String(error.stack ?? '')
+        // a message can be written like a stack line: only what follows it is the stack
+        const after = error.message ? stack.lastIndexOf(error.message) : 0
+        return {
+            error: plainWord(error.constructor?.name) ?? 'Error',
+            code: typeof code === 'number' ? code : plainWord(code),
+            from: after < 0 ? undefined : frameOf(stack.slice(after + error.message.length))
+        }
+    } catch {
+        return { error: 'unreadable' }
     }
 }
 
@@ -128,7 +132,7 @@ export class AppLog {
 
     /** `session` is shortened; a string that is not one plain word is left out. Never throws. */
     event(event: string, fields: AppLogFields = {}): void {
-        if (!this.on) return
+        if (!this.on || !WORD.test(event)) return
         this.quietly(() => {
             const clean = this.clean(fields)
             const key = JSON.stringify([event, ...Object.entries(clean).filter(([, value]) => typeof value !== 'number')])
@@ -148,9 +152,11 @@ export class AppLog {
 
     /** What a console.warn / console.error says without its words. `stack`: where the app printed it. */
     console(level: 'warn' | 'error', args: unknown[], stack = ''): void {
-        const tag = typeof args[0] === 'string' ? TAG.exec(args[0])?.[1] : undefined
-        const failed = args.find((arg) => arg instanceof Error)
-        this.event(level, { tag: tag?.replace(/ /g, '-'), line: frameOf(stack), ...errorKind(failed) })
+        this.quietly(() => {
+            const tag = typeof args[0] === 'string' ? TAG.exec(args[0])?.[1] : undefined
+            const failed = args.find((arg) => arg instanceof Error)
+            this.event(level, { tag: tag?.replace(/ /g, '-'), line: frameOf(stack), ...errorKind(failed) })
+        })
     }
 
     /** Before the process goes: what was counted and not told yet. */
@@ -161,6 +167,7 @@ export class AppLog {
     private clean(fields: AppLogFields): AppLogFields {
         const out: AppLogFields = {}
         for (const [name, value] of Object.entries(fields)) {
+            if (!WORD.test(name)) continue
             if (typeof value === 'number') {
                 if (Number.isFinite(value)) out[name] = Math.round(value)
             } else if (typeof value === 'boolean') out[name] = value

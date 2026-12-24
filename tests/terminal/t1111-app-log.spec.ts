@@ -53,9 +53,12 @@ test('T1111 start, an error, a line a shell took, a renderer crash and the quit 
 
     await ctx.app.evaluate((_electron, said) => {
         console.error(`[t1111] could not open ${said}:`, Object.assign(new Error(said), { code: 'ENOENT' }))
-        void Promise.reject(new Error(said))
+        for (const code of ['ECONNRESET', 'EPIPE']) void Promise.reject(Object.assign(new Error(said), { code }))
     }, SAID)
     await expect.poll(() => lines(dir)).toContainEqual(expect.objectContaining({ event: 'error', tag: 't1111', error: 'Error', code: 'ENOENT' }))
+    for (const code of ['ECONNRESET', 'EPIPE']) {
+        await expect.poll(() => lines(dir)).toContainEqual(expect.objectContaining({ event: 'error', tag: 'unhandled-rejection', code }))
+    }
 
     // the session is an agent's, and only its shell is in front (2026-12-23 22:47: the shell ran a scheduled message)
     expect(await input({ text: `echo ${SAID}` })).toBe(200)

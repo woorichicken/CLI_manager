@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AppLog, appLog, type AppLogOptions } from '../../src/main/appLog'
+import { AppLog, appLog, errorKind, type AppLogOptions } from '../../src/main/appLog'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { slowHost } from './fixtures/slow-host'
 
@@ -79,6 +79,22 @@ test('T1110 a console line keeps its tag, the error\'s kind and code, and the pl
     expect(lines()[0]).toMatchObject({ event: 'error', tag: 'Home-Workspace', line: 'Store.save@index.js:120', error: 'Error', code: 'ENOENT' })
     started().console('warn', ['no tag', new ControlApiError(409, 'agent_starting', SAID)])
     expect(lines()[1]).toMatchObject({ event: 'warn', error: 'ControlApiError', code: 'agent_starting', from: expect.stringMatching(/t1110-app-log-unit\.spec\.ts:\d+$/) })
+})
+
+test('T1110 an error that cannot be read does not throw into the code that prints it; a name that is not a word is not written', () => {
+    const log = started()
+    const revoked = Proxy.revocable(new Error(SAID), {})
+    revoked.revoke()
+    const throwing = Object.defineProperty(new Error(SAID), 'code', { get() { throw new Error(SAID) } })
+    const symbol = Object.assign(new Error('x'), { message: Symbol(SAID) as unknown as string })
+    for (const odd of [revoked.proxy, throwing, symbol]) {
+        log.console('error', ['[tagged]', odd])
+        expect(() => errorKind(odd)).not.toThrow()
+    }
+    log.event(`said ${SAID}`, { ok: true })
+    log.event('fine', { [`${os.homedir()}/${SAID}`]: 1, ok: true })
+    expect(lines().at(-1)).toEqual({ at: expect.any(String), event: 'fine', ok: true, ...(lines().at(-1)?.left ? { left: expect.any(Number) } : {}) })
+    for (const part of [SAID, 'canary', os.homedir()]) expect(text()).not.toContain(part)
 })
 
 test('T1110 the same line again is counted: told after a minute, then ten, then hourly', () => {

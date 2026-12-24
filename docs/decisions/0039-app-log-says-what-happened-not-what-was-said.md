@@ -22,10 +22,12 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
 `src/main/appLog.ts`, written from the first moments of main.
 
 - **Words have no way in.** A line is an event's name, the first 8 characters of a session id, numbers, yes/no, and single plain
-  words (`agent_starting`, `ENOENT`). `AppLog.event` drops every other string, so a caller cannot leak by mistake. No error
+  words (`agent_starting`, `ENOENT`). `AppLog.event` drops every other string, so a caller cannot put a sentence, a path or a command in by mistake —
+  but a single word passes, so never hand it one that came from a person or names a host. No error
   message, typed text, path, command or host name; a plain word also passes the mask of feedback reports (`maskSecrets.ts`).
 - **A console line is reduced**: its `[tag]`, the error's kind and code, and the place in the app's code (`line`, `from`:
-  function@file:line of that version's `out/main/index.js`). The place stands in for the message.
+  function@file:line of that version's `out/main/index.js`). The place stands in for the message. A promise nobody caught is such a
+  line, tagged `unhandled-rejection`.
 - **On by default**, Settings › General › App Log (`appLog`, open in the Control API). Unlike dictation (0012) it holds nothing a
   person said, and a log switched on after the bug is no use.
 - **This Mac only.** `userData/app-log/YYYY-MM-DD.jsonl`, 0600 in a 0700 folder. The app never reads it back or sends it.
@@ -36,7 +38,8 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
   `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once; `input-refused`, `input-not-submitted` and
   `input-into-shell` — input that went in is not logged.
 
-`app-start` with no `app-exit` before it: the app was killed, or the Mac went down.
+`app-start` with no `app-exit` of the same `pid` before the next one: the app was killed, or the Mac went down. A second launch that
+hands over to the first writes both lines too. `input-into-shell` says a shell was in front right after: sending an agent `/exit` does that as well.
 
 ## Consequences
 

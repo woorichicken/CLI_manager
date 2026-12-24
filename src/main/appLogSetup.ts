@@ -27,11 +27,13 @@ export function startAppLog(enabled: boolean): void {
         appLog.event('uncaught', { origin, ...errorKind(error) })
         appLog.flush()
     })
+    // Node's own warning for this names neither the error's code nor its place. With a listener Node prints nothing, so this does.
+    process.on('unhandledRejection', (reason) => console.error('[unhandled rejection]', reason))
     process.on('warning', (warning) => appLog.event('warning', { kind: warning.name, ...errorKind(warning) }))
     // No such line before the next app-start: the app was killed, or the Mac went down.
     process.on('exit', (code) => {
         appLog.flush()
-        appLog.event('app-exit', { code, seconds: process.uptime() })
+        appLog.event('app-exit', { code, pid: process.pid, seconds: process.uptime() })
     })
     app.on('child-process-gone', (_event, { type, reason, exitCode }) =>
         appLog.event('process-gone', { type: type.replace(/ /g, '-'), reason, code: exitCode }))
