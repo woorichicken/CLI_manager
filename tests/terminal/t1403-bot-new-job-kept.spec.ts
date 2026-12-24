@@ -105,3 +105,13 @@ test('T1403 a new job given up while Edit waits leaves the jobs usable', async (
     await expect(job('c1').locator('[data-bot-cron-run]')).toBeEnabled()
     await expect(job('c1').locator('[data-bot-cron-edit]')).toBeEnabled()
 })
+
+test('T1403 a refusal said after Edit was given up stays when that Edit is answered', async () => {
+    await view.page.locator('[data-bot-cron-new="prompt"]').click()
+    await cancel()
+    await job('c1').locator('[data-bot-cron-run]').click()
+    await expect(job('c1').locator('[data-bot-cron-message]')).toHaveText('Mini refused.')
+    await answerEdit()
+    await expect(view.page.getByTestId('autocron-form')).toHaveCount(0)
+    await expect(job('c1').locator('[data-bot-cron-message]')).toHaveText('Mini refused.')
+})

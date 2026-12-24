@@ -71,9 +71,10 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
     const edit = async (cron: BotCronView): Promise<void> => {
         const reading = `${cron.id}:edit`
         setBusy(reading)
+        say(cron, null)
         const failed = await onEdit?.(cron)
         setBusy((current) => (current === reading ? null : current))
-        say(cron, failed)
+        if (failed) say(cron, failed)
     }
     /** A new job instead: an Edit still being read is not waited for any more. */
     const startNew = (task: 'prompt' | 'tidy'): void => {
