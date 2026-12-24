@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Send } from 'lucide-react'
 import type { ChecklistItemAsk } from '../../../../shared/types'
 import { ITEM_WORK_LIMITS } from '../../../../shared/bots'
@@ -22,6 +22,8 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
     const [text, setText] = useState('')
     const [sending, setSending] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    // the question the words in the box were begun for
+    const typedFor = useRef(ask.id)
 
     const answer = async (words: string): Promise<void> => {
         if (sending || reading || !words.trim()) return
@@ -32,11 +34,20 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
         else setError(result.message)
     }
 
+    const answerTyped = (): void => {
+        if (text.trim() && typedFor.current !== ask.id) {
+            typedFor.current = ask.id
+            setError('The question changed while you were typing — send again to answer this one.')
+            return
+        }
+        void answer(text)
+    }
+
     const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
         e.stopPropagation()
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            void answer(text)
+            answerTyped()
         }
     }
 
@@ -68,6 +79,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
                     rows={1}
                     value={text}
                     onChange={(e) => {
+                        if (!text) typedFor.current = ask.id
                         setText(e.target.value)
                         setError(null)
                     }}
@@ -79,7 +91,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
                 <button
                     data-testid="checklist-item-answer-send"
                     disabled={sending || reading || !text.trim()}
-                    onClick={() => void answer(text)}
+                    onClick={answerTyped}
                     className="shrink-0 p-1 rounded text-amber-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
                     title="Send answer (Enter)"
                     aria-label="Send answer"
