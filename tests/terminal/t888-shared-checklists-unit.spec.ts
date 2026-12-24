@@ -27,10 +27,12 @@ test.describe('T888 another Mac\'s checklists', () => {
     let extra: Array<{ owner: string; ownerName: string; title: string; id: string }>
     let calls: string[]
     let frozen: Checklist[] | null
+    let shownOnMini: string[]
 
     test.beforeEach(async () => {
         box = sandbox({ tmux: false, apiForward: true })
-        mini = await owner(box)
+        shownOnMini = []
+        mini = await owner(box, { store: { get: (key: string) => (key === 'workspaces' ? [{ id: 'w', name: 'W', path: '/w', sessions: shownOnMini.map((id) => ({ id, name: id })) }] : undefined), set: () => undefined } } as never)
         list = mini.checklists.create({ title: 'Release', items: [{ text: 'build' }, { text: 'tag' }], client: 'clim' } as never)!.checklist
         extra = []
         calls = []
@@ -176,6 +178,29 @@ test.describe('T888 another Mac\'s checklists', () => {
         expect((await http('GET', '/v1/checklists/Release', undefined, { 'X-Climanager-Forwarded': '1' })).status).toBe(404)
         expect((await http('GET', '/v1/checklists/Nobody')).status).toBe(404)
         expect(calls).toEqual([])
+    })
+
+    test('an id two other Macs have is nobody\'s: refused, nothing sent to either', async () => {
+        extra = [{ owner: 'c', ownerName: 'Company', title: 'Release', id: list.id }]
+        for (const [method, route, body] of [['DELETE', `/v1/checklists/${list.id}`, undefined], ['POST', `/v1/checklists/${list.id}/items/1`, { done: true }]] as const) {
+            expect(await http(method, route, body)).toMatchObject({ status: 409, json: { error: { code: 'ambiguous_checklist', message: expect.stringMatching(/Mini.*Company.*\/v1\/hosts\//) } } })
+        }
+        expect(calls).toEqual([])
+        expect(now()).toMatchObject({ title: 'Release', items: [{ text: 'build' }, { text: 'tag' }] })
+    })
+
+    test('a question put from here keeps who asked, when that Mac shows the session', async () => {
+        const as = { 'X-Caller-Session': 'asker-1' }
+        const ask = { ask: { text: 'Go?' } }
+        const viaMcp = (item: number): Promise<unknown> => http('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'checklist_ask', arguments: { checklist: 'Release', item, text: 'Go?' } } }, as)
+        shownOnMini = ['asker-1']
+        expect((await http('POST', '/v1/checklists/Release/items/1', ask, as)).status).toBe(200)
+        await viaMcp(2)
+        expect(now().items.map((item) => item.ask?.by)).toEqual(['asker-1', 'asker-1'])
+        shownOnMini = []
+        expect((await http('POST', '/v1/checklists/Release/items/1', ask, as)).status).toBe(200)
+        expect(now().items[0].ask, 'a session that Mac does not show is nobody it could answer').toMatchObject({ text: 'Go?' })
+        expect(now().items[0].ask?.by).toBeUndefined()
     })
 
     test('ids and kinds are checked before a path is made of them; an answer that is no checklist is not shown', async () => {

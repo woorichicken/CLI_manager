@@ -3655,7 +3655,12 @@ export class ControlApiService {
         if (forwarded || this.deps.checklists.resolve(ref)) return null
         const there = this.deps.checklistElsewhere?.(ref) ?? null
         if (!there || !this.deps.askOwner || !this.deps.readOwner) return null
-        if ('ambiguous' in there) throw new ControlApiError(409, 'ambiguous_checklist', `More than one Mac has a checklist titled "${ref}": ${there.ambiguous.join(', ')}. Use its id.`)
+        if ('ambiguous' in there) {
+            const macs = there.ambiguous.join(', ')
+            throw new ControlApiError(409, 'ambiguous_checklist', there.sameId
+                ? `More than one Mac has the checklist ${ref}: ${macs}. Ask the one you mean: /v1/hosts/<its name>/api/v1/checklists/…`
+                : `More than one Mac has a checklist titled "${ref}": ${macs}. Use its id.`)
+        }
         // by the title it was named by, when it was: its own Mac knows which checklist has that title now
         const request = call(encodeURIComponent(there.ref))
         // «delete Release» said twice removes the one here, then would go on to another Mac's of that title

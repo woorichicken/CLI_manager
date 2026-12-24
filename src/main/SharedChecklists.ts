@@ -15,8 +15,8 @@ export interface SharedChecklistsDeps {
     copies(): Array<{ owner: string; ownerName: string; item: Extract<SharedItem, { kind: 'checklist' }> }>
 }
 
-/** `ref`: what its own Mac finds it by. `id`, `macName`: for a call that takes no title. */
-export type ChecklistElsewhere = { macId: string; macName: string; id: string; ref: string } | { ambiguous: string[] } | null
+/** `ref`: what its own Mac finds it by. `id`, `macName`: for a call that takes no title. `sameId`: not even the id tells them apart. */
+export type ChecklistElsewhere = { macId: string; macName: string; id: string; ref: string } | { ambiguous: string[]; sameId?: true } | null
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {})
 const text = (value: unknown, max = 8_000): string | undefined => (typeof value === 'string' && value ? value.slice(0, max) : undefined)
@@ -89,13 +89,14 @@ export class SharedChecklists {
     }
 
     /**
-     * Where a checklist named by id or title is, when it is not on this Mac. The same title on two Macs is nobody's: the
-     * caller has to say which.
+     * Where a checklist named by id or title is, when it is not on this Mac. The same title, or a copied Mac's same id, on
+     * two Macs is nobody's: the caller has to say which.
      */
     find(ref: string): ChecklistElsewhere {
         const copies = this.deps.copies()
-        const byId = copies.find((copy) => copy.item.id === ref)
-        if (byId) return { macId: byId.owner, macName: byId.ownerName, id: ref, ref }
+        const withId = copies.filter((copy) => copy.item.id === ref)
+        if (withId.length > 1) return { ambiguous: withId.map((copy) => copy.ownerName), sameId: true }
+        if (withId.length) return { macId: withId[0].owner, macName: withId[0].ownerName, id: ref, ref }
         const title = cleanText(ref)
         const named = copies.filter((copy) => copy.item.title.toLowerCase() === title.toLowerCase())
         if (named.length > 1) return { ambiguous: named.map((copy) => `${copy.ownerName} (${copy.item.id})`) }

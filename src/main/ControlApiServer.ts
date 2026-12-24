@@ -460,7 +460,7 @@ export class ControlApiServer {
             const rest = (ctx.path ?? '').split('/').slice(4).join('/')
             const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
                 method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
-                ...(method === 'POST' ? { body: ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, askedBy: ctx.caller } : ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
             }), ctx.forwarded)
             return there ? there.body : handler(ctx)
         }
@@ -787,12 +787,13 @@ export class ControlApiServer {
                         body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
                     )
                 ),
-                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => ({
                     checklist: service.updateChecklistItem(
                         params.checklist,
                         params.item,
                         { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
-                        caller
+                        // the session on the Mac that passed the question on; it is kept when this Mac shows it too
+                        forwarded && typeof body.askedBy === 'string' ? body.askedBy : caller
                     )
                 }))),
                 route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
