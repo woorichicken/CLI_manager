@@ -42,8 +42,10 @@ for (const shell of SHELLS) test(`T1140 a pull request’s title and body reach 
     fs.mkdirSync(path.join(home, '.config', 'fish'), { recursive: true })
     fs.mkdirSync(bin)
     fs.writeFileSync(path.join(bin, 'gh'), `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), token: process.env.GH_TOKEN }))\nconsole.log('https://example.test/pr/1')\n`, { mode: 0o755 })
-    // only the login shell knows where gh is and who asks
-    for (const file of ['.zprofile', '.bash_profile', '.config/fish/config.fish']) fs.writeFileSync(path.join(home, file), `export PATH="${bin}:$PATH"\nexport GH_TOKEN=of-the-login-shell\n`)
+    // only the login shell knows where gh is, and wraps it to say who asks
+    const setPath = `export PATH="${bin}:$PATH"\n`
+    for (const file of ['.zprofile', '.bash_profile']) fs.writeFileSync(path.join(home, file), `${setPath}gh() { GH_TOKEN=of-the-login-shell command gh "$@"; }\n`)
+    fs.writeFileSync(path.join(home, '.config', 'fish', 'config.fish'), `${setPath}function gh; GH_TOKEN=of-the-login-shell command gh $argv; end\n`)
     const kept = { HOME: process.env.HOME, GH_TOKEN: process.env.GH_TOKEN, ZDOTDIR: process.env.ZDOTDIR }
     delete process.env.GH_TOKEN
     delete process.env.ZDOTDIR

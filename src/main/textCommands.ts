@@ -29,11 +29,11 @@ export interface PullRequestText {
 }
 
 /**
- * The new pull request's address, as `gh` prints it. `gh` runs under the person's login shell, where their token and PATH
- * may be set. The text goes there in variables: zsh, bash and fish put a quoted one in place without reading it again.
+ * The new pull request's address, as `gh` prints it. `gh` runs under the person's login shell, where their token, PATH
+ * and a wrapper of `gh` may be set. The text goes there in variables: zsh, bash and fish put a quoted one in place without reading it again.
  */
 export async function createPullRequest(folder: string, { title, body, head }: PullRequestText, shell = process.env.SHELL || '/bin/zsh'): Promise<string> {
-    const line = `cd "$CLIM_PR_FOLDER" && exec gh pr create "--title=$CLIM_PR_TITLE" "--body=$CLIM_PR_BODY"${head ? ' "--head=$CLIM_PR_HEAD"' : ''}`
+    const line = `cd "$CLIM_PR_FOLDER" && gh pr create "--title=$CLIM_PR_TITLE" "--body=$CLIM_PR_BODY"${head ? ' "--head=$CLIM_PR_HEAD"' : ''}`
     const env = { ...process.env, CLIM_PR_FOLDER: folder, CLIM_PR_TITLE: title, CLIM_PR_BODY: body, CLIM_PR_HEAD: head ?? '' }
     const { stdout } = await execFileAsync(shell, ['-l', '-c', line], { env })
     return stdout.trim()
