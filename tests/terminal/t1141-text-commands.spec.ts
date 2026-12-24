@@ -29,7 +29,7 @@ test.beforeEach(async () => {
     stub(path.join(bin, 'gh'))
     stub(path.join(bin, 'fake-editor'))
     fs.writeFileSync(path.join(folder, 'main'), 'the file called main\n')
-    fs.writeFileSync(path.join(folder, 'code.ts'), 'const f = (a) => main\n')
+    fs.writeFileSync(path.join(folder, 'code.ts'), 'const f = (a) => main\ncatch (e)\ncatch e\n')
     fs.writeFileSync(path.join(folder, ODD_FILE), 'one\n')
     git('init', '-q', '-b', 'trunk')
     git('add', '.')
@@ -58,6 +58,9 @@ test('T1141 search, Create PR, diff and editor leave the folder as it was', asyn
     const found = await page.evaluate((dir) => window.api.searchContent(dir, '=> main'), folder)
     expect(found.results.map((row) => `${path.basename(row.relativePath)}:${row.line}`)).toEqual(['code.ts:1'])
     expect(found.method).toBe('ripgrep (bundled)')
+
+    const piece = await page.evaluate((dir) => window.api.searchContent(dir, 'catch (e)'), folder)
+    expect(piece.results.map((row) => row.line)).toEqual([2])
 
     const body = 'Fixed "a > main"\n`main` $(main)'
     await page.evaluate(([dir, text]) => window.api.ghCreatePR(dir, 'a > main', text), [folder, body])

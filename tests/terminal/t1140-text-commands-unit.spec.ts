@@ -26,6 +26,17 @@ const contents = (): Record<string, string> => Object.fromEntries(
 )
 const matches = (json: string): string[] => json.trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.type === 'match').map((line) => `${line.data.path.text}:${line.data.line_number}`)
 
+test('T1140 a piece of code is found as written, a single word may be a pattern', async () => {
+    fs.writeFileSync(path.join(folder, 'pieces.ts'), ['try {} catch (e) {}', 'catch e', 'row[0] = 1', 'row0 = 1', 'new Map()', 'new Mapper', 'fail(err)', 'other', 'Catch (E)'].join('\n'))
+    const lines = async (query: string): Promise<string[]> => matches(await ripgrepJson(rgPath, folder, query, ['node_modules']))
+    expect(await lines('catch (e)')).toEqual(['./pieces.ts:1', './pieces.ts:9'])
+    expect(await lines('new Map()')).toEqual(['./pieces.ts:5'])
+    expect(await lines('(err)')).toEqual(['./pieces.ts:7'])
+    expect(await lines('row[0] = 1')).toEqual(['./pieces.ts:3'])
+    expect(await lines('^new.Map')).toEqual(['./pieces.ts:5', './pieces.ts:6'])
+    expect(await lines('Mapper|other')).toEqual(['./pieces.ts:6', './pieces.ts:8'])
+})
+
 test('T1140 a search is one argument: it finds its line and writes nothing', async () => {
     const before = contents()
     expect(matches(await ripgrepJson(rgPath, folder, '=> b', ['node_modules']))).toEqual(['./code.ts:1'])
