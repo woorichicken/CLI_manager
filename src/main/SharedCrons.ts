@@ -1,4 +1,4 @@
-import type { CronRun, CronView } from '../shared/autocron'
+import { CRON_OWNER_BOT_FEATURE, type CronRun, type CronView } from '../shared/autocron'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail } from '../shared/sharedCrons'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
 import { cronRev } from './sharedWorkRows'
@@ -34,7 +34,7 @@ export function readOwnerCron(value: unknown): CronView | null {
     if (typeof raw.id !== 'string' || !ID.test(raw.id) || typeof raw.name !== 'string' || typeof raw.schedule !== 'string' || typeof raw.enabled !== 'boolean') return null
     if (mode !== 'new' && mode !== 'attach' && mode !== 'bot') return null
     if (missed.policy !== 'once' && missed.policy !== 'skip' && missed.policy !== 'notify') return null
-    const optional = Object.fromEntries((['agent', 'template', 'cwd', 'loopProjectId', 'bot', 'problem', 'stoppedReason'] as const).flatMap((key) => {
+    const optional = Object.fromEntries((['agent', 'template', 'cwd', 'loopProjectId', 'bot', 'ownerBot', 'problem', 'stoppedReason'] as const).flatMap((key) => {
         const kept = text(raw[key], 4_000)
         return kept === undefined ? [] : [[key, kept]]
     }))
@@ -44,7 +44,8 @@ export function readOwnerCron(value: unknown): CronView | null {
         missed: { policy: missed.policy, withinMinutes: time(missed.withinMinutes) ?? 0 },
         createdAt: time(raw.createdAt) ?? 0, updatedAt: time(raw.updatedAt) ?? 0, createdBy: text(raw.createdBy, 200) ?? '',
         nextRunAt: time(raw.nextRunAt) ?? null, lastRun: readOwnerRun(raw.lastRun),
-        ...(raw.task === 'tidy' ? { task: 'tidy' as const } : {}), ...(raw.apiOff === true ? { apiOff: true } : {})
+        ...(raw.task === 'tidy' ? { task: 'tidy' as const } : {}), ...(raw.apiOff === true ? { apiOff: true } : {}),
+        ...(raw.ownerBotMissing === true ? { ownerBotMissing: true } : {})
     }
 }
 
@@ -93,6 +94,14 @@ export class SharedCrons {
     async save(macId: unknown, cronId: unknown, input: unknown, rev: unknown): Promise<OwnerAnswer<OwnerCronDetail>> {
         const ids = this.ids(macId, cronId === null ? 'new' : cronId)
         if (!ids) return NOT_A_JOB
+        if (record(input).ownerBot) {
+            const health = await this.deps.read(ids.macId, '/v1/health')
+            if (!health.ok) return { ok: false, message: health.message }
+            const features = record(health.body).features
+            if (!Array.isArray(features) || !features.includes(CRON_OWNER_BOT_FEATURE)) {
+                return { ok: false, message: `${this.deps.nameOf(ids.macId)} runs an older CLI Manager that cannot keep which bot a job belongs to. Nothing was saved — update it, or set «Belongs to» to None.` }
+            }
+        }
         const result = await this.deps.ask(ids.macId, {
             method: 'POST', path: cronId === null ? '/v1/crons' : `/v1/crons/${ids.cronId}`, body: record(input), ...(cronId !== null && typeof rev === 'string' ? { rev } : {})
         })

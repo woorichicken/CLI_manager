@@ -45,6 +45,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'general', title: 'Feedback Mode', keywords: 'feedback report widget bug' },
     { category: 'general', title: 'App Log', keywords: 'log logs error errors bug crash diagnostics debug folder' },
     { category: 'general', title: 'Show Intro and Setup', keywords: 'onboarding welcome intro film video setup wizard tutorial getting started' },
+    { category: 'general', title: 'Keep a Resource History', keywords: 'resources cpu ram disk monitor record usage' },
     { category: 'general', title: 'Status Command', keywords: 'status queues queue command monitor' },
     { category: 'keyboard', title: 'Keyboard Shortcuts', keywords: 'shortcut shortcuts key keys binding bindings hotkey' },
     { category: 'sidebar', title: 'Sidebar Font Size', keywords: 'font size text' },

@@ -40,6 +40,9 @@ mac:
   extraResources:
     - from: native/dictation/bin/climanager-dictation
       to: dictation/climanager-dictation
+    # Built by scripts/build-resources-helper.cjs (pnpm build:mac too). Main finds it at resources/resources/.
+    - from: native/resources/bin/climanager-resources
+      to: resources/climanager-resources
   # Notarization - requires APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
   notarize: true
 

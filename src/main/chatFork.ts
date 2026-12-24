@@ -1,5 +1,6 @@
 import type { ChatForkScope, ConversationAgent, ConversationTurn } from '../shared/conversation'
 import { decideAgentCommand, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
+import { cutText } from '../shared/cutText'
 // the chat's own reading of a reply (pure): the excerpt carries what Copy answer copies
 import { turnSegments } from '../renderer/src/components/ChatView/workBlocks'
 import { maskSecretLines } from './maskSecrets'
@@ -34,7 +35,7 @@ const CUT_MARK = ' … (cut)'
 export function forkSessionName(name: string, maxLength = 80): string {
     const base = name.trim() || 'Session'
     const room = Math.max(1, maxLength - FORK_NAME_SUFFIX.length)
-    return (base.length > room ? base.slice(0, room).trimEnd() : base) + FORK_NAME_SUFFIX
+    return (base.length > room ? cutText(base, room).trimEnd() : base) + FORK_NAME_SUFFIX
 }
 
 /**
@@ -137,7 +138,7 @@ export function turnWords(turn: ConversationTurn): string {
 }
 
 function cut(text: string, max: number): string {
-    return text.length > max ? text.slice(0, max - CUT_MARK.length).trimEnd() + CUT_MARK : text
+    return text.length > max ? cutText(text, max - CUT_MARK.length).trimEnd() + CUT_MARK : text
 }
 
 /** Secrets in what the turns hold are masked; a line count stays as it was. */

@@ -2,6 +2,7 @@
  * Another Mac's session list as this Mac keeps it (decision 0030): one copy per Remote host that runs CLI Manager, read
  * from that Mac's Control API, kept when it stops answering. Pure — main reads and saves it, the windows draw it.
  */
+import { cutText } from './cutText'
 
 export const HOST_CATALOG_POLL_MS = 10_000
 export const HOST_CATALOG_CHANNEL = 'host-catalog-changed'
@@ -122,7 +123,7 @@ const STATES = new Set<HostCatalogRow['state']>(['busy', 'idle', 'starting', 'ex
 function text(value: unknown, max = MAX_TEXT): string | null {
     if (typeof value !== 'string') return null
     const flat = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
-    return flat ? flat.slice(0, max) : null
+    return flat ? cutText(flat, max) : null
 }
 
 /**

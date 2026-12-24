@@ -181,6 +181,8 @@ export interface CronServiceDeps {
     bots?: {
         wake(name: string, prompt: string): Promise<BotWakeResult>
         exists(name: string): boolean
+        /** `exists` for a whole list of jobs, the bots' folder read from the settings once. Absent: `exists` for each. */
+        lookup?(): (name: string) => boolean
         /** A tidy task (BotService): the draft file before the wake, where the tidy-up stands since, applying the draft. */
         tidy?: {
             print(name: string): BotTidyDraftPrint | null
@@ -611,7 +613,9 @@ export class CronService {
     // Reading and editing — the window and the Control API share these
     // ------------------------------------------------------------------
 
-    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id), apiOn = this.deps.apiOn): CronView {
+    private readonly botExists = (name: string): boolean => this.deps.bots?.exists(name) ?? false
+
+    view(job: CronJob, lastRun = this.deps.store.lastRun(job.id), apiOn = this.deps.apiOn, botExists = this.botExists): CronView {
         const parsed = parseCron(job.schedule)
         const apiOff = this.waitsForApi(job, apiOn)
         let problem: string | undefined
@@ -620,7 +624,7 @@ export class CronService {
         else if (apiOff) problem = API_OFF_NOTE
         else if (job.mode === 'attach' && !this.deps.loops().projects.some((p) => p.id === job.loopProjectId)) {
             problem = 'the Loop project was removed'
-        } else if (job.mode === 'bot' && !(job.bot && this.deps.bots?.exists(job.bot))) {
+        } else if (job.mode === 'bot' && !(job.bot && botExists(job.bot))) {
             problem = `there is no bot "${job.bot ?? ''}"`
         }
         return {
@@ -628,15 +632,18 @@ export class CronService {
             nextRunAt: parsed.ok && job.enabled && !apiOff ? nextRun(parsed.schedule, this.now()) : null,
             lastRun,
             ...(problem ? { problem } : {}),
-            ...(apiOff ? { apiOff: true } : {})
+            ...(apiOff ? { apiOff: true } : {}),
+            ...(job.mode !== 'bot' && job.ownerBot && this.deps.bots && !botExists(job.ownerBot) ? { ownerBotMissing: true } : {})
         }
     }
 
-    /** Every job, the runs and the API's switch read once: each read of the store reads all of config.json. */
+    /** Every job; the runs, the API's switch and the bots' folder read once: each read of the store reads all of config.json. */
     views(runs = this.deps.store.runs()): CronView[] {
         let on: boolean | undefined
         const apiOn = (): boolean => (on ??= this.deps.apiOn())
-        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null, apiOn))
+        let known: ((name: string) => boolean) | undefined
+        const botExists = (name: string): boolean => (known ??= this.deps.bots?.lookup?.() ?? this.botExists)(name)
+        return this.deps.store.list().map((job) => this.view(job, runs.find((run) => run.cronId === job.id) ?? null, apiOn, botExists))
     }
 
     state(): CronState {
