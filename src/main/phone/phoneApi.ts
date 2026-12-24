@@ -569,11 +569,13 @@ async function handleChat(
 ): Promise<void> {
     const c = deps.conversation
     if (method === 'GET') {
+        // what was read took a while: a device disconnected meanwhile gets none of it
+        const answer = (body: unknown): void => (deps.stillAllowed() ? send(res, 200, body) : refuseRevoked(res))
         switch (action) {
             case 'conversation': {
                 const limit = Number(url.searchParams.get('limit'))
                 const snapshot = await c.getConversation(sessionId, Number.isFinite(limit) && limit > 0 ? limit : undefined)
-                send(res, 200, maskSnapshot(snapshot, deps.maskLine))
+                answer(maskSnapshot(snapshot, deps.maskLine))
                 return
             }
             case 'image': {
@@ -592,17 +594,17 @@ async function handleChat(
                               attachmentRoot: deps.attachmentRoot ?? chatAttachmentRoot()
                           })
                         : null
-                    send(res, 200, { image })
+                    answer({ image })
                     return
                 }
-                send(res, 200, { image: await c.getImage(sessionId, ref) })
+                answer({ image: await c.getImage(sessionId, ref) })
                 return
             }
             case 'tool-output':
-                send(res, 200, { output: await c.getToolOutput(sessionId, url.searchParams.get('ref') ?? '') })
+                answer({ output: await c.getToolOutput(sessionId, url.searchParams.get('ref') ?? '') })
                 return
             case 'commands':
-                send(res, 200, { commands: await c.commandsFor(sessionId) })
+                answer({ commands: await c.commandsFor(sessionId) })
                 return
             case 'threads':
                 if (!deps.chatThreads) break
@@ -624,15 +626,13 @@ async function handleChat(
                     return
                 }
                 const files = drive && deps.sessionFileNames ? await deps.sessionFileNames(sessionId, query) : []
-                // the walk took a while: a device disconnected meanwhile gets no names
-                if (!deps.stillAllowed()) return refuseRevoked(res)
-                send(res, 200, { files })
+                answer({ files })
                 return
             }
             case 'background': {
                 // a command's title is the command itself when it has no description: masked as the chat is
                 const list = await c.listBackgroundTasks(sessionId)
-                send(res, 200, { ...list, tasks: list.tasks.map((task) => ({ ...task, title: deps.maskLine(task.title) })) })
+                answer({ ...list, tasks: list.tasks.map((task) => ({ ...task, title: deps.maskLine(task.title) })) })
                 return
             }
         }

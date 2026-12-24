@@ -12,7 +12,7 @@ import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhonePush } from '../../src/main/phone/PhonePush'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import { maskSnapshot } from '../../src/main/phone/phoneApi'
-import { maskSecretLines } from '../../src/main/maskSecrets'
+import { keepLastLines, maskSecretLines } from '../../src/main/maskSecrets'
 import { readPrompt } from '../../src/main/promptScreen'
 import { createChatCommandLister } from '../../src/main/chatCommands'
 import type { ConversationSnapshot } from '../../src/shared/conversation'
@@ -29,7 +29,7 @@ const ROOT = path.resolve(__dirname, '../..')
 const tmp = (name: string): string => fs.mkdtempSync(path.join(os.tmpdir(), `t79-${name}-`))
 
 /** A real PhoneServer on 127.0.0.1:0 with fake terminals and Chat, a real device list. */
-async function startServer(): Promise<{
+async function startServer(conversation: Record<string, unknown> = {}): Promise<{
     server: PhoneServer
     devices: PhoneDevices
     port: number
@@ -72,7 +72,8 @@ async function startServer(): Promise<{
             send: async (_id: string, text: string) => {
                 sent.push(text)
                 return { status: 'sent' }
-            }
+            },
+            ...conversation
         } as never,
         saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }) as never,
         maskLine: (text: string) => text,
@@ -397,4 +398,68 @@ test.describe('T79 F03 hook — a revoke is told to whoever holds work for that 
             await h.stop()
         }
     })
+})
+
+test.describe('T79 a chat still being read when the device is revoked is not sent', () => {
+    const READS: Array<[route: string, method: string, value: unknown]> = [
+        ['conversation', 'getConversation', { turns: [], words: 'read-words' }],
+        ['image?ref=1', 'getImage', 'read-words'],
+        ['tool-output?ref=1', 'getToolOutput', 'read-words'],
+        ['commands', 'commandsFor', ['read-words']],
+        ['background', 'listBackgroundTasks', { tasks: [{ title: 'read-words' }] }]
+    ]
+    for (const [route, method, value] of READS) {
+        test(route, async () => {
+            let finish = (): void => undefined
+            let reading = false
+            const h = await startServer({
+                [method]: () => {
+                    reading = true
+                    return new Promise((resolve) => (finish = () => resolve(value)))
+                }
+            })
+            try {
+                const ask = async (revoke: boolean): Promise<{ status: number; text: string }> => {
+                    reading = false
+                    const device = pairDevice(h.devices)
+                    const answer = fetch(`http://127.0.0.1:${h.port}/api/phone/chat/S1/${route}`, { headers: { cookie: device.cookie } })
+                    expect(await until(() => reading)).toBe(true)
+                    if (revoke) h.devices.revoke(device.id)
+                    finish()
+                    const response = await answer
+                    return { status: response.status, text: await response.text() }
+                }
+                expect((await ask(false)).status).toBe(200)
+                const late = await ask(true)
+                expect(late.status).toBe(401)
+                expect(late.text).not.toContain('read-words')
+            } finally {
+                await h.stop()
+            }
+        })
+    }
+})
+
+test.describe('T79 a log that keeps its last lines', () => {
+    const BEGIN = '-----BEGIN RSA PRIVATE KEY-----'
+    const END = '-----END RSA PRIVATE KEY-----'
+    const all = [BEGIN, 'aaaa', 'bbbb', `cccc${END}`, 'after one', 'after two']
+    for (let dropped = 0; dropped <= all.length; dropped++) {
+        test(`${dropped} lines gone, one at a time or at once: the rest of a key stays hidden, what follows it stays readable`, () => {
+            const kept: string[] = []
+            const max = all.length
+            for (const line of [...all, ...Array.from({ length: dropped }, (_, row) => `new ${row}`)]) {
+                kept.push(line)
+                keepLastLines(kept, max)
+            }
+            const once = [...all, ...Array.from({ length: dropped }, (_, row) => `new ${row}`)]
+            keepLastLines(once, max)
+            for (const lines of [kept, once]) {
+                expect(lines).toHaveLength(max)
+                const shown = maskSecretLines(lines, { joinLines: false }).lines
+                expect(shown.join('\n')).not.toMatch(/aaaa|bbbb|cccc/)
+                expect(shown.filter((line) => /^(after|new) /.test(line))).toHaveLength(Math.min(max, 2 + dropped))
+            }
+        })
+    }
 })

@@ -108,6 +108,20 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
 }
 
 /**
+ * Keeps the last `max` lines, in place. The first line of a private key is what hides the rest of it: when that one goes
+ * and the key does not, it stands in for the first line kept.
+ */
+export function keepLastLines(lines: string[], max: number): void {
+    if (lines.length <= max) return
+    let begin: string | null = null
+    for (const line of lines.splice(0, lines.length - max)) {
+        if (begin === null) begin = PRIVATE_KEY_BEGIN.exec(line)?.[0] ?? null
+        if (begin !== null && PRIVATE_KEY_END.test(line)) begin = null
+    }
+    if (begin !== null && lines.length > 0) lines[0] = PRIVATE_KEY_END.test(lines[0]) ? `${begin}${lines[0]}` : begin
+}
+
+/**
  * Terminal rows are cut at the right edge, and a secret cut in two matches no
  * pattern on either row. The terminal's own wraps are already joined
  * (TerminalMirror.logicalTail), but zsh breaks a long typed command itself, and

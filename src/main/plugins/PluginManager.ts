@@ -32,7 +32,7 @@ import {
     PLUGIN_RESTARTS_PER_WINDOW,
     pluginFeedbackEnabled
 } from '../../shared/plugins'
-import { maskSecretLines } from '../maskSecrets'
+import { keepLastLines, maskSecretLines } from '../maskSecrets'
 import { PluginFeedbackError, PluginFeedbackStore } from './PluginFeedbackStore'
 import { PluginInstaller, readManifestIn } from './pluginInstall'
 import { versionSatisfies } from './pluginManifest'
@@ -535,7 +535,7 @@ export class PluginManager {
 
     private appendLog(live: Live, line: string): void {
         live.log.push(line.slice(0, PLUGIN_LOG_LINE_MAX))
-        if (live.log.length > PLUGIN_LOG_LINES) live.log.splice(0, live.log.length - PLUGIN_LOG_LINES)
+        keepLastLines(live.log, PLUGIN_LOG_LINES)
     }
 
     private onServerExit(id: string, server: PluginServer, why: string): void {
