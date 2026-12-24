@@ -69,15 +69,31 @@ export class EndedSessions {
             endsAt: Date.now() + this.deps.waitMs,
             ...placeInList(workspace.sessions.map((s) => s.id), sessionId, waitingHere)
         }
-        this.deps.setRelationsAside(sessionId)
         workspace.sessions = workspace.sessions.filter((s) => s.id !== sessionId)
-        this.waiting.set(sessionId, entry)
-        // the waiting list first: a crash between the two writes leaves a session to end, never one that is lost
-        this.save()
-        this.deps.store.set('workspaces', workspaces)
+        try {
+            this.deps.setRelationsAside(sessionId)
+            this.waiting.set(sessionId, entry)
+            // the waiting list first: a crash between the two writes leaves a session to end, never one that is lost
+            this.save()
+            this.deps.store.set('workspaces', workspaces)
+        } catch (error) {
+            this.takeBack(entry)
+            throw error
+        }
         this.timers.set(sessionId, setTimeout(() => this.finish(sessionId), this.deps.waitMs))
         this.deps.changed(this.rows())
         return true
+    }
+
+    /** The disk did not take the end: the session is still listed, and must not be ended when the app quits. */
+    private takeBack(entry: WaitingEnd): void {
+        this.waiting.delete(entry.session.id)
+        try {
+            this.deps.bringRelationsBack(entry.session)
+            this.save()
+        } catch (error) {
+            console.error('[ended-sessions] could not write down that', entry.session.id, 'goes on:', error)
+        }
     }
 
     /** The memo pad's last save, which can arrive after ⌘W took the session out of the list. False: it does not wait here. */

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import type { ChatAgent, ConversationTurn } from '../shared/conversation'
 import { findStarredTurn, isSameConversation, STAR_NOTE_MAX, wordsOf, type ConversationPlace, type ReadTurns, type StarReach, type StarredMessage, type StarReopenResult, type StarResult, type StarTurnRef } from '../shared/stars'
+import { splitReply } from '../shared/replyTo'
 import { userTurnWords } from '../renderer/src/components/ChatView/chatLib'
 import { answerText, threadQuote } from '../renderer/src/components/ChatView/threadTurns'
 import { maskSecretLines } from './maskSecrets'
@@ -89,7 +90,7 @@ export class StarredMessages {
                 words: wordsOf(turn),
                 ...(turn.role === 'assistant' && turnIndex === read.turns.length - 1 ? { mayGrow: true as const } : {}),
                 saidAt: turn.end_ts ?? turn.ts,
-                preview: threadQuote(text) || text.trim().slice(0, 240),
+                preview: threadQuote(splitReply(text).words) || text.trim().slice(0, 240),
                 text,
                 sessionId,
                 sessionName: masked(session.name),

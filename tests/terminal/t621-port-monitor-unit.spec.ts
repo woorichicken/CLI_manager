@@ -22,6 +22,7 @@ const settle = () => new Promise<void>(resolve => setImmediate(resolve))
 function monitor(enabled = true) {
     const state = {
         enabled, output: listener(10), cwd: '/one', error: 0,
+        afterKill: undefined as string | undefined,
         lists: 0, directories: 0, errors: 0
     }
     const windows: { webContents: object }[] = []
@@ -80,7 +81,12 @@ function monitor(enabled = true) {
     const sandbox = {
         exports: {} as typeof import('../../src/main/PortManager'),
         require: (name: keyof typeof mocks) => mocks[name],
-        process: { kill: (pid: number) => killed.push(pid) },
+        process: {
+            kill: (pid: number) => {
+                killed.push(pid)
+                state.output = state.afterKill ?? state.output
+            }
+        },
         console: { error: () => state.errors++ },
         setInterval: (fn: () => void, ms: number) => {
             expect(ms).toBe(5000)
@@ -138,7 +144,7 @@ test('T621 a changed process, cwd, command or port reaches the bar, duplicates d
     await poll()
     expect(first.updates.at(-1)).toEqual([{ port: 4000, pid: 11, command: 'ruby', cwd: state.cwd }])
     expect(first.updates).toHaveLength(5)
-    state.output = ''
+    state.afterKill = ''
     expect(await kill(11)).toBe(true)
     await settle()
     expect(killed).toEqual([11])
@@ -187,9 +193,12 @@ test('T621 disabled startup and ticks cost no scans, refresh works, re-enabling 
     expect(first.updates).toHaveLength(3)
     state.enabled = false
     await poll()
-    state.enabled = true
     await poll()
     expect(first.updates).toHaveLength(4)
+    expect(first.updates.at(-1)).toEqual([])
+    state.enabled = true
+    await poll()
+    expect(first.updates).toHaveLength(5)
 })
 
 test('T621 a pending poll cannot overwrite a newer refresh or publish after monitoring stops', async () => {
@@ -208,6 +217,65 @@ test('T621 a pending poll cannot overwrite a newer refresh or publish after moni
         }
         finish(listener(30))
         await settle()
-        expect(first.updates.map(ports => ports[0].pid)).toEqual([10, 20])
+        expect(first.updates.map(ports => ports[0]?.pid ?? null)).toEqual(action === 'refresh' ? [10, 20] : [10, 20, null])
     }
+})
+
+test('T621 Kill Process ends the program shown, on IPv4 and IPv6 and with one of its ports already closed', async () => {
+    const { state, first, refresh, kill, killed } = monitor()
+    const other = listener(20, 2000)
+    state.output = [other, listener(10), listener(10).replace('IPv4', 'IPv6'), listener(10, 3001)].join('\n')
+    await refresh()
+    expect(first.updates.at(-1)?.map(info => info.port)).toEqual([2000, 3000, 3001])
+    expect(await kill(10)).toBe(true)
+    state.output = [other, listener(10, 3001)].join('\n')
+    expect(await kill(10)).toBe(true)
+    expect(killed).toEqual([10, 10])
+})
+
+test('T621 Kill Process ends a program shown for a UDP port that is connected to another one', async () => {
+    const { state, first, refresh, kill, killed } = monitor()
+    state.output = 'node 10 test 1u IPv4 0 0t0 UDP 127.0.0.1:3000->127.0.0.1:9'
+    await refresh()
+    expect(first.updates.at(-1)?.map(info => info.port)).toEqual([3000])
+    expect(await kill(10)).toBe(true)
+    expect(killed).toEqual([10])
+})
+
+for (const [name, now] of [
+    ['is gone', listener(20, 4000)],
+    ['listens on another port only', listener(10, 5000)],
+    ['is another program on that port', listener(10, 3000, 'ruby')]
+] as const) {
+    test(`T621 Kill Process ends nothing when the number shown ${name}, and the list is read again`, async () => {
+        const { state, first, kill, killed } = monitor()
+        await settle()
+        state.output = now
+        expect(await kill(10)).toBe(false)
+        await settle()
+        expect(killed).toEqual([])
+        expect(first.updates).toHaveLength(2)
+        expect(first.updates.at(-1)).not.toEqual(first.updates[0])
+    })
+}
+
+test('T621 Kill Process ends nothing when what listens now cannot be read', async () => {
+    const { state, kill, killed } = monitor()
+    await settle()
+    for (const error of [1, 2]) {
+        state.error = error
+        expect(await kill(10)).toBe(false)
+        await settle()
+    }
+    expect(killed).toEqual([])
+})
+
+test('T621 with monitoring off, a list from Refresh ends only what still listens', async () => {
+    const { state, first, refresh, kill, killed } = monitor(false)
+    expect(await kill(10)).toBe(false)
+    await refresh()
+    expect(first.updates.at(-1)?.[0].pid).toBe(10)
+    state.output = ''
+    expect(await kill(10)).toBe(false)
+    expect(killed).toEqual([])
 })

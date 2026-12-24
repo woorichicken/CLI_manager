@@ -308,7 +308,8 @@ test('T641 24b6f03b: the answer foot icons sit closer, each still a 44px target,
     const gaps: number[] = []
     for (let i = 1; i < sorted.length; i++) {
         expect(sorted[i].button.x, `no overlap ${detail}`).toBeGreaterThanOrEqual(sorted[i - 1].button.x + sorted[i - 1].button.w - 0.5)
-        gaps.push(sorted[i].icon.x - (sorted[i - 1].icon.x + sorted[i - 1].icon.w))
+        // Reply has its word after its icon (b7e9d057)
+        if (sorted[i - 1].id !== 'chat-reply') gaps.push(sorted[i].icon.x - (sorted[i - 1].icon.x + sorted[i - 1].icon.w))
     }
     for (const { button } of foot) {
         expect(button.w, `44px wide ${detail}`).toBeGreaterThanOrEqual(44)

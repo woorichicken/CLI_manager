@@ -2356,8 +2356,9 @@ function App() {
     }
 
     const handleKillProcess = async (pid: number, port: number) => {
-        await window.api.killProcess(pid)
-        await logPortAction('kill', pid.toString(), port, 'Process terminated by user')
+        const ended = await window.api.killProcess(pid).catch(() => false)
+        if (ended) await logPortAction('kill', pid.toString(), port, 'Process terminated by user')
+        else showHandoffNotice('', `Nothing was ended on port ${port}. Check the list and try again.`)
     }
 
     const handleSaveSettings = async (newSettings: UserSettings) => {
