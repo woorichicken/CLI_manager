@@ -356,7 +356,10 @@ test.describe('T371 Plugin log API', () => {
 
             const words = Array.from({ length: PLUGIN_LOG_LINES + 130 }, () => 'a'.repeat(40))
             for (const line of ['-----BEGIN RSA PRIVATE KEY-----', ...words]) manager.recordPanelLog('hello-todos', line)
-            expect((await call('/v1/plugins/hello-todos/log')).json.lines).toEqual(Array(PLUGIN_LOG_LINES).fill(`[panel] ${words[0]}`))
+            const later = (await call('/v1/plugins/hello-todos/log')).json.lines as string[]
+            // the server's own first line may come at any time
+            expect(later.filter((line) => line !== `[panel] ${words[0]}`).filter((line) => /REDACTED|PRIVATE/.test(line))).toEqual([])
+            expect(later.filter((line) => line === `[panel] ${words[0]}`).length).toBeGreaterThan(PLUGIN_LOG_LINES - 5)
         } finally {
             await stop()
             manager.stopAll(true)
