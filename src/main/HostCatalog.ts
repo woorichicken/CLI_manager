@@ -686,7 +686,9 @@ export class HostCatalog {
         entry.groupMark = parsed.group?.mark ?? null
         this.takeItems(parsed.shared, parsed.mac.id, true)
         // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
-        entry.needFull = changedMac || parsed.seq < since || result.unknown.length > 0
+        // turned on by its push while this one was away: what came back starts at `since`, not at the beginning
+        const askedLess = entry.needFull && since > 0
+        entry.needFull = askedLess || changedMac || parsed.seq < since || result.unknown.length > 0
         entry.since = parsed.seq
         entry.pushed = changedMac || parsed.resend ? 0 : firstAnswer ? pushedSeq : Math.max(entry.pushed, pushedSeq)
         entry.legacy = null
@@ -758,6 +760,8 @@ export class HostCatalog {
             this.noteMerge(result, now)
             this.takeItems(theirs, peer, false)
             resend ||= result.unknown.length > 0
+            // it pushed what changed, to a Mac that had dropped the rest of its rows: not its whole list until it comes
+            if (result.unknown.includes(peer)) for (const entry of this.entries.values()) if (entry.macId === peer) entry.needFull = true
             // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
             shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
         }

@@ -126,6 +126,70 @@ test.describe('T1401 a list that has not come whole is not known', () => {
         })
     }
 
+    /** The two list each other, and M looks first: it pushes its changed rows before A asks. */
+    async function eachOther() {
+        const { net, a, m } = await pair(['one', 'two'])
+        m.hosts.push({ target: 'A', hostId: 'a', name: 'A' })
+        await net.round()
+        await net.round()
+        a.hosts.shift()
+        await a.catalog.tick(true)
+        m.rows = [{ ...m.rows[0], lastLine: 'another line' }, ...m.rows.slice(1)]
+        net.now += 10_000
+        await m.catalog.tick(true)
+        return { net, a, m }
+    }
+
+    test('it pushes its changes before this Mac asks: not known, then whole', async () => {
+        const { net, a } = await eachOther()
+        const pushed = listed(a, 'two')
+        await a.catalog.tick(true)
+        const asked = listed(a, 'two')
+        net.close()
+        expect([pushed, asked]).toEqual([null, 5])
+    })
+
+    test('and the app is started again in between', async () => {
+        const { net, a } = await eachOther()
+        ;(a.catalog as unknown as { save(): void }).save()
+        net.restart('A')
+        await a.catalog.tick(true)
+        const asked = listed(a, 'two')
+        net.close()
+        expect(asked).toBe(5)
+    })
+
+    test('it pushes while an answer to this Mac is on its way', async () => {
+        const { net, a, m } = await pair(['one', 'two'])
+        m.hosts.push({ target: 'A', hostId: 'a', name: 'A' })
+        await net.round()
+        await net.round()
+        const exchange = net.exchange.bind(net)
+        let arrive = (): void => {}
+        const onItsWay = new Promise<void>((resolve) => (arrive = resolve))
+        net.exchange = async (from, host, request) => {
+            const answer = await exchange(from, host, request)
+            if (from === a) await onItsWay
+            return answer
+        }
+        net.now += 10_000
+        const asking = a.catalog.tick(true)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        ;(a.catalog as unknown as { forgetGone(ids: Set<string>): void }).forgetGone(new Set(['two']))
+        a.hosts.shift()
+        m.rows = [{ ...m.rows[0], lastLine: 'another line' }, ...m.rows.slice(1)]
+        await m.catalog.tick(true)
+        arrive()
+        await asking
+        const after = listed(a, 'two')
+        net.exchange = exchange
+        net.now += 10_000
+        await a.catalog.tick(true)
+        const asked = listed(a, 'two')
+        net.close()
+        expect([after, asked]).toEqual([null, 5])
+    })
+
     test('a Mac heard from again after a month', async () => {
         const { net, a, m } = await pair(['one'])
         m.down = true
