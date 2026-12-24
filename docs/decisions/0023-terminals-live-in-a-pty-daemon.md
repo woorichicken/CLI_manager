@@ -365,7 +365,8 @@ the first key that was refused (`terminal-startup-answer`) and is worked out ane
 any dropped connection, to this Mac's daemon or another Mac's (409 `host_reconnecting`): from the reconnect until a
 terminal's own screen is laid down, only a person's keys go in. A question looked for on the screen from before is looked
 for again on the new one before a key is typed (`TerminalMirror.timesLaidDown`). Keys sent on their own, and a card's
-answer once it is being typed, were chosen on that screen: the rest of them is refused instead.
+answer once it is being typed, were chosen on that screen: the rest of them is refused instead. «That screen» is the one there when the call came, not
+when its turn came behind another one that was typing; a terminal that was not there yet counts from its start.
 
 **Who asks**: the installed app, never a checkout (`handsOverFrom`). `pnpm dev` uses the installed app's user data, and the
 sessions a person works in would go on inside that checkout's `node_modules`. Settings › Terminal «Update the Background

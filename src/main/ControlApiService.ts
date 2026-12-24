@@ -817,6 +817,12 @@ function noticeOrigin(value: unknown): NoticeOrigin {
 }
 const FOLDERS_ARE_LOCAL = 'Session folders differ between Macs: a notice for a folder is for this Mac only (macs: "this").'
 
+interface QuestionLooks {
+    outdated(): boolean
+    note(): void
+    see(): Promise<void>
+}
+
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
@@ -1782,14 +1788,14 @@ export class ControlApiService {
      * Whether the screen a question was last looked for on is still the one there. After an update or a dropped connection
      * the terminal's screen is laid down again: an Enter meant for the one before could answer what is on the new one.
      */
-    private questionLooks(sessionId: string): { outdated(): boolean; note(): void; see(): Promise<void> } {
+    private questionLooks(sessionId: string): QuestionLooks {
         const { mirror } = this.deps
         const times = (): number => mirror.timesLaidDown?.(sessionId) ?? 0
         let seen: number | null = null
         return {
             outdated: () => seen !== times(),
             note: () => {
-                seen = times()
+                seen ??= times()
             },
             see: async () => {
                 seen = times()
@@ -1820,7 +1826,10 @@ export class ControlApiService {
         const generation = input.generation ?? this.controlGeneration(sessionId)
         const released = (): boolean =>
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
-        return this.logInput(sessionId, this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent)))
+        const looks = this.questionLooks(sessionId)
+        // Keys answer the screen of this moment, not the one there is when their turn comes.
+        if (input.text === undefined && this.deps.terminals.hasTerminal(sessionId)) looks.note()
+        return this.logInput(sessionId, this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, looks, released, allowed, asks, agent)))
     }
 
     /** One line for input that did not go to the agent: refused, left unsent, or taken by a shell in front (decision 0039). */
@@ -1838,6 +1847,7 @@ export class ControlApiService {
     private async typeAndSubmitNow(
         sessionId: string,
         input: SendInputInput,
+        looks: QuestionLooks,
         released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
@@ -1889,7 +1899,6 @@ export class ControlApiService {
             }
         }
 
-        const looks = this.questionLooks(sessionId)
         /** Right before a key: nothing may wait between this and the write. */
         const lookIfLaidDownAgain = async (text: string): Promise<void> => {
             while (!input.force && looks.outdated()) {
