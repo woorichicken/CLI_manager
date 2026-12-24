@@ -399,7 +399,16 @@ export class HookInstaller {
         return state
     }
 
-    /** Removes our entries and restores anything we displaced. */
+    /** Whether a file that could not be changed still names one of our scripts. One that cannot even be read may. */
+    private mayStillName(filePath: string, scriptPath: string): boolean {
+        try {
+            return readFileSync(filePath, 'utf-8').includes(scriptPath)
+        } catch {
+            return true
+        }
+    }
+
+    /** Removes our entries and restores anything we displaced. An error is for a target that is still in its file. */
     uninstall(): HookInstallState {
         const result: HookInstallState = {
             claudeHooks: { installed: false },
@@ -443,8 +452,8 @@ export class HookInstaller {
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
-            result.claudeHooks = { installed: false, error: message }
-            result.claudeStatusLine = { installed: false, error: message }
+            if (this.mayStillName(this.claudeSettingsPath, this.claudeHookScriptPath)) result.claudeHooks = { installed: false, error: message }
+            if (this.mayStillName(this.claudeSettingsPath, this.claudeStatusLineScriptPath)) result.claudeStatusLine = { installed: false, error: message }
             owed.claudeStatusLineOriginal = state.claudeStatusLineOriginal
         }
 

@@ -105,3 +105,20 @@ test('T1440 turning off while the settings file cannot be read does not forget t
     installer.uninstall()
     expect(readClaude().statusLine?.command).toBe('/usr/local/bin/my-hud')
 })
+
+test('T1440 turning off names only what is still in a file that cannot be changed', () => {
+    const installer = new HookInstaller()
+    const breakClaudeFile = (): void => fs.writeFileSync(claudeFile(), `${fs.readFileSync(claudeFile(), 'utf8')},`)
+    installer.install({ ...ALL, claudeHooks: false, claudeStatusLine: false })
+    breakClaudeFile()
+    const codexOnly = installer.uninstall()
+    expect.soft([codexOnly.claudeHooks.error, codexOnly.claudeStatusLine.error]).toEqual([undefined, undefined])
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe('model = "m"\n')
+
+    fs.writeFileSync(claudeFile(), '{}')
+    installer.install({ ...ALL, claudeHooks: false })
+    breakClaudeFile()
+    const usageOnly = installer.uninstall()
+    expect(usageOnly.claudeStatusLine.error).toBeTruthy()
+    expect(usageOnly.claudeHooks.error).toBe(undefined)
+})
