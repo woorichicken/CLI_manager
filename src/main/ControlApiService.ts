@@ -1604,7 +1604,8 @@ export class ControlApiService {
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
-            result.note = `The first message was not sent: ${error instanceof Error ? error.message : String(error)}`
+            const written = error instanceof ControlApiError && error.details?.written === true
+            result.note = `${written ? 'The first message did not go in whole' : 'The first message was not sent'}: ${error instanceof Error ? error.message : String(error)}`
         }
         return result
     }
