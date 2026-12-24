@@ -53,6 +53,13 @@ interface TerminalState {
 // LoopCounter
 // ---------------------------------------------------------------------------
 
+// A pty ends its lines with \r\n and programs colour them. No more is read into a line than that: Claude's own screen
+// goes to the next line with a cursor move, and with \n only when a resize makes it draw everything again, so a pattern
+// ending in $ finds its lines only then.
+const COLOUR = /\x1b\[[0-9;:]*m/g
+
+const withoutColourAndCr = (line: string): string => line.replace(COLOUR, '').replace(/\r+$/, '')
+
 /**
  * Tracks loop iteration counts for one or more terminal sessions.
  *
@@ -199,7 +206,7 @@ export class LoopCounter {
 
         const lines = completeChunk.split('\n')
         for (const line of lines) {
-            if (line.length > 0 && this.patternRegex.test(line)) {
+            if (line.length > 0 && (this.patternRegex.test(line) || this.patternRegex.test(withoutColourAndCr(line)))) {
                 this.maybeCount(terminalId, state, now)
             }
         }
