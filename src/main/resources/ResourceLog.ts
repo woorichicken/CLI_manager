@@ -12,7 +12,7 @@ export const KEEP_DAYS = 7
 export const FINE_MS = DAY_MS
 export const COARSE_MS = 5 * MINUTE_MS
 export const MAX_BYTES = 60 * 1024 * 1024
-/** Less free disk than this: nothing more is written, so the log is never what fills it. */
+/** Less free disk than this: no minute is added, so the log is never what fills it. */
 export const MIN_FREE_DISK_BYTES = 2 * 1000 ** 3
 const EVENTS_MAX = 5_000
 /** SQLITE_CORRUPT, SQLITE_NOTADB */

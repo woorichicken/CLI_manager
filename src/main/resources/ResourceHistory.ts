@@ -211,14 +211,21 @@ export class ResourceHistory {
                 this.minute = []
                 this.noteReports()
             }
-            // also with a nearly full disk: what is a week old goes, which makes room
-            if (stretch && system.at - this.tidiedAt > TIDY_EVERY_MS) {
-                this.tidiedAt = system.at
-                this.log.tidy(system.at)
-            }
             return whole
         }, roomy)
+        // also with a nearly full disk: what is a week old goes, which makes room
+        if (stretch && system.at - this.tidiedAt > TIDY_EVERY_MS) this.tidy(system.at)
         if (!roomy) this.minute = []
+    }
+
+    /** Apart from the writing: minutes that are kept are not «failed» because the old ones could not be thinned. */
+    private tidy(at: number): void {
+        this.tidiedAt = at
+        try {
+            this.log.tidy(at)
+        } catch (error) {
+            console.warn('[resources] could not tidy the history; it is tried again in an hour:', error)
+        }
     }
 
     /** Over the same stretch as the helper's own CPU number: from its last tick to this one. */

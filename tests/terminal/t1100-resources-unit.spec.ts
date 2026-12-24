@@ -630,6 +630,23 @@ test.describe('T1100 the recording', () => {
         history.stop()
     })
 
+    test('the hourly tidying that fails does not make a written minute «failed», and is tried again an hour later', () => {
+        const history = recorder(() => new Map())
+        const { log } = history as unknown as { log: { tidy: (now: number) => void } }
+        const tidied: number[] = []
+        log.tidy = (now) => { tidied.push(now); throw new Error('database disk image is malformed') }
+        const hour = 3_600_000 / TICK
+        for (let n = 0; n <= hour + 8; n++) {
+            feed(history, n, n)
+            expect(history.current().recording.state, `reading ${n}`).toBe('on')
+        }
+        expect(tidied).toHaveLength(2)
+        expect(tidied[1] - tidied[0]).toBeGreaterThan(3_600_000)
+        const { points } = history.history({ from: T0, to: T0 + 8 * TICK })
+        expect(points.every((p) => p.cpuPercent !== null)).toBe(true)
+        history.stop()
+    })
+
     test('a session just ended keeps its name while its terminal runs on for Undo', () => {
         let sessions = [{ id: 's-video', name: 'Video render' }]
         let now = T0
