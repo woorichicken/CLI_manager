@@ -3,7 +3,7 @@ description: When finding a remote Chat conversation, copying a Codex or agy log
 authority: How a terminal on a host selects one conversation and what its Chat may copy
 status: active
 owner: maintainer
-last-reviewed: 2026-12-21
+last-reviewed: 2026-12-24
 ---
 
 # 0028. Copy one conversation from the host
@@ -40,6 +40,17 @@ A frame without a conversation carries the command lines in front instead (at mo
 Mac takes the agent as started only when one is the command it typed into that shell: another may be a helper (`codex
 app-server` under an editor). Lists of subcommands and options were tried and missed cases. The lines are not stored or logged.
 An answer counts only while the session is attached to the terminal it was asked about.
+
+One request brings a bounded number of log bytes for all sessions of a host together (2026-12-24). Forty-eight sessions
+asked from the start came to 186 MB; at 1.2 MB/s the ssh was ended after 20 seconds, everything it had brought was
+thrown away, and the next request asked for the same. The bound follows the measured speed of the line so that a
+transfer lasts about a second (256 KiB to 16 MiB, first 1 MiB). Sessions whose Chat is open come first, then the
+others from the shortest backlog to the longest. An ssh is given up after 20 seconds of silence, not of work, and the frames
+that arrived whole before it ended are kept.
+
+After a restart a log's copy is taken up at its end. The last 4 KiB are asked for again and compared with the copy, so
+the host needs no hashing tool. If they differ, the host's file was written anew and the copy starts over. An OpenCode
+snapshot is fetched whole after a restart.
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout
 cannot hold up the next poll for Claude, Codex or agy. Keep the previous copy until the transfer succeeds.

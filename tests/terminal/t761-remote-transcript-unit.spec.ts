@@ -208,8 +208,8 @@ test('T761 a missing copy never consults the local store, even when two hosts sh
             sessions: () => [], onConversation: () => {}, dir: box.root, controlDir: box.root
         })
         const id = 'ses_shared'
-        remote.remember('first', id)
-        remote.remember('second', id)
+        remote.remember('first', { agent: 'opencode', id })
+        remote.remember('second', { agent: 'opencode', id })
         remote.forget('second')
         const reader = new TranscriptReader({
             claudeConfigDir: () => '', codexHome: () => '',
