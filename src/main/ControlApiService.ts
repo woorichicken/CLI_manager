@@ -3546,6 +3546,14 @@ export class ControlApiService {
     }
 
     /**
+     * The session a passed-on question came from, when this Mac shows it as another Mac's. A session of this Mac under
+     * the same id (one Mac's data copied to another) is a different one: the answer must not be typed there.
+     */
+    askerElsewhere(sessionId: unknown): string | undefined {
+        return typeof sessionId === 'string' && this.findSession(sessionId)?.session.remote ? sessionId : undefined
+    }
+
+    /**
      * Text, done, and the work fields of one item: assignee ("bot:<name>" / "session:<id>" / null),
      * status, doneMeans, wait and ask (needs_you). `caller` is recorded as who asked.
      */
@@ -3658,7 +3666,7 @@ export class ControlApiService {
         if ('ambiguous' in there) {
             const macs = there.ambiguous.join(', ')
             throw new ControlApiError(409, 'ambiguous_checklist', there.sameId
-                ? `More than one Mac has the checklist ${ref}: ${macs}. Ask the one you mean: /v1/hosts/<its name>/api/v1/checklists/…`
+                ? `More than one Mac has the checklist ${ref}: ${macs}. Ask the one you mean, by that name: /v1/hosts/<name>/api/v1/checklists/…`
                 : `More than one Mac has a checklist titled "${ref}": ${macs}. Use its id.`)
         }
         // by the title it was named by, when it was: its own Mac knows which checklist has that title now

@@ -1599,7 +1599,8 @@ const sharedLoops = new SharedLoops({ ask: (macId, request) => ownerCalls.ask(ma
 const sharedChecklists = new SharedChecklists({
     ask: (macId, request) => ownerCalls.ask(macId, request),
     read: (macId, path) => ownerCalls.read(macId, path),
-    copies: () => hostCatalog.items('checklist').filter((entry) => !entry.own)
+    copies: () => hostCatalog.items('checklist').filter((entry) => !entry.own),
+    hostName: (macId) => hostCatalog.hostsOf(macId)[0]?.name
 })
 /** A session of another Mac, by whichever of its names here it came: true once it is in the list. */
 async function showOwnerSession(macId: string, sessionId: string): Promise<boolean> {

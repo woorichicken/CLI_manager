@@ -13,6 +13,8 @@ export interface SharedChecklistsDeps {
     read(macId: string, path: string): Promise<OwnerCallResult>
     /** The other Macs' checklists as copied here. */
     copies(): Array<{ owner: string; ownerName: string; item: Extract<SharedItem, { kind: 'checklist' }> }>
+    /** The name that Mac has in Remote hosts here, which `/v1/hosts/<name>` takes; none when it is not listed. */
+    hostName?(macId: string): string | undefined
 }
 
 /** `ref`: what its own Mac finds it by. `id`, `macName`: for a call that takes no title. `sameId`: not even the id tells them apart. */
@@ -95,7 +97,7 @@ export class SharedChecklists {
     find(ref: string): ChecklistElsewhere {
         const copies = this.deps.copies()
         const withId = copies.filter((copy) => copy.item.id === ref)
-        if (withId.length > 1) return { ambiguous: withId.map((copy) => copy.ownerName), sameId: true }
+        if (withId.length > 1) return { ambiguous: withId.map((copy) => this.deps.hostName?.(copy.owner) ?? `${copy.ownerName} (not in Remote hosts here)`), sameId: true }
         if (withId.length) return { macId: withId[0].owner, macName: withId[0].ownerName, id: ref, ref }
         const title = cleanText(ref)
         const named = copies.filter((copy) => copy.item.title.toLowerCase() === title.toLowerCase())

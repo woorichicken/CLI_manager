@@ -792,8 +792,7 @@ export class ControlApiServer {
                         params.checklist,
                         params.item,
                         { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
-                        // the session on the Mac that passed the question on; it is kept when this Mac shows it too
-                        forwarded && typeof body.askedBy === 'string' ? body.askedBy : caller
+                        forwarded ? service.askerElsewhere(body.askedBy) : caller
                     )
                 }))),
                 route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
