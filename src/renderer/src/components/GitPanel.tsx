@@ -55,6 +55,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
     const [status, setStatus] = useState<GitStatus | null>(null)
     const [loading, setLoading] = useState(false)
     const [commitMessage, setCommitMessage] = useState('')
+    const [committing, setCommitting] = useState(false)
     const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set())
     const [error, setError] = useState<string | null>(null)
     const [commits, setCommits] = useState<GitCommit[]>([])
@@ -310,13 +311,17 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         }
     }
 
+    // `loading` alone is not enough: the status read of a panel opened again ends it while the commit still runs
+    const canCommit = !loading && !committing && commitMessage.trim() !== '' && status !== null && status.staged.length > 0
+
     const handleCommit = async () => {
-        if (!workspacePath || !commitMessage.trim()) return
+        if (!workspacePath || !commitMessage.trim() || committing) return
 
         setLoading(true)
         setError(null)
         try {
-            await window.api.gitCommit(workspacePath, commitMessage)
+            setCommitting(true)
+            await window.api.gitCommit(workspacePath, commitMessage).finally(() => setCommitting(false))
             setCommitMessage('')
             await loadStatus()
         } catch (err: any) {
@@ -332,7 +337,8 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         setLoading(true)
         setError(null)
         try {
-            await window.api.gitCommit(workspacePath, commitMessage)
+            setCommitting(true)
+            await window.api.gitCommit(workspacePath, commitMessage).finally(() => setCommitting(false))
             setCommitMessage('')
             const pushError = await window.api.gitPush(workspacePath).then(() => null, (err: any) => err)
             await loadStatus()
@@ -693,7 +699,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
                     <div className="flex gap-2 mt-2">
                         <button
                             onClick={handleCommit}
-                            disabled={loading || !commitMessage.trim() || !status || status.staged.length === 0}
+                            disabled={!canCommit}
                             className="flex-1 px-3 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                         >
                             <GitCommit size={16} />
@@ -701,7 +707,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
                         </button>
                         <button
                             onClick={handleCommitAndPush}
-                            disabled={loading || !commitMessage.trim() || !status || status.staged.length === 0}
+                            disabled={!canCommit}
                             className="flex-1 px-3 py-2 text-sm bg-purple-600 hover:bg-purple-500 text-white rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                         >
                             <Upload size={16} />

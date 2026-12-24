@@ -3,7 +3,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1356 — Commit & Push whose push fails says so, and shows the commit as done: the message box is empty and nothing is
- * staged any more. A commit that failed keeps its message.
+ * staged any more. A commit that failed keeps its message. The key commits once.
  */
 
 const ENTRY = `
@@ -21,14 +21,20 @@ const answer = async (path: string, value: unknown) => {
     return value
 }
 let pushFails = false
+const held = new Map<string, () => void>()
+const gates = new Set<string>()
+const gate = (name: string) => gates.has(name) ? new Promise<void>((go) => held.set(name, go)) : Promise.resolve()
+let head = 1
+let log: 'plain' | 'signed' | 'no hash' = 'plain'
+let commits: 'yes' | 'nothing' | 'unmerged' = 'yes'
 Object.assign(window, {
-    did, slow: (path: string) => slow.add(path), release: () => { slow.clear(); waiting.splice(0).forEach((go) => go()) }, failPush: () => { pushFails = true },
+    did, moveHead: () => { head++ }, hold: (name: string) => gates.add(name), letGo: (name: string) => { gates.delete(name); held.get(name)?.() }, committedElsewhere: () => { repos['/a'] = status('branch-a', []); commits = 'nothing' }, git: (how: typeof commits) => { commits = how }, log: (how: typeof log) => { log = how }, repo: (path: string, change: object) => { repos[path] = { ...status('branch-a', []), ...change } }, slow: (path: string) => slow.add(path), release: () => { slow.clear(); waiting.splice(0).forEach((go) => go()) }, failPush: () => { pushFails = true },
     api: {
         getGitStatus: (path: string) => answer(path, repos[path]),
-        gitLog: async (path: string) => { if (!repos[path]) throw new Error('not a git repository'); return answer(path, [{ hash: path + '1234567', message: 'commit in ' + path, author: 'x', date: '2026-12-24' }]) },
+        gitLog: async (path: string) => { if (!repos[path]) throw new Error('not a git repository'); return answer(path, [...(log === 'plain' ? [] : [{ hash: 'Good "git" signature for a@example.com with ED25519 key SHA256:x\\n', message: '', author: '', date: '' }]), ...(log === 'no hash' ? [] : [{ hash: String(head).padStart(40, '0'), message: 'commit in ' + path, author: 'x', date: '2026-12-24' }])]) },
         ghCheckAuth: async () => ({ authenticated: false }),
-        gitCommit: async (path: string, message: string) => { did.push('commit ' + path + ' ' + message); repos[path] = status('branch', []) },
-        gitPush: async (path: string) => { did.push('push ' + path); if (pushFails) throw new Error('rejected: fetch first') }
+        gitCommit: async (path: string, message: string) => { await gate('commit'); if (commits === 'unmerged') throw new Error('you have unmerged files'); if (commits === 'nothing') return; did.push('commit ' + path + ' ' + message); head++; repos[path] = status('branch', []) },
+        gitPush: async (path: string) => { did.push('push ' + path); await gate('push'); if (pushFails) throw new Error('rejected: fetch first') }
     }
 })
 function Page() {
@@ -40,7 +46,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
-type Probe = { did: string[]; slow: (path: string) => void; release: () => void; failPush: () => void; folder: (path: string) => void; open: (on: boolean) => void }
+type Probe = { did: string[]; hold: (name: string) => void; letGo: (name: string) => void; committedElsewhere: () => void; slow: (path: string) => void; release: () => void; failPush: () => void; log: (how: string) => void; folder: (path: string) => void; open: (on: boolean) => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -77,4 +83,50 @@ test('a commit that failed keeps its message', async () => {
     await expect(view.page.getByText(/lint failed/)).toBeVisible()
     await expect(message()).toHaveValue('fix: the parser')
     expect(await probe('did')).toEqual([])
+})
+
+test('the commit key pressed again while the commit runs does not commit twice', async () => {
+    await view.page.evaluate(() => {
+        const page = window as unknown as { did: string[]; moveHead: () => void; api: { gitCommit: unknown } }
+        page.api.gitCommit = async (path: string) => { page.did.push('commit ' + path); await new Promise((resolve) => setTimeout(resolve, 400)); page.moveHead() }
+    })
+    await message().fill('fix: the parser')
+    for (let press = 0; press < 3; press++) await message().press('ControlOrMeta+Enter')
+    await expect(message()).toHaveValue('')
+    await view.page.waitForTimeout(600)
+    expect(await probe('did')).toEqual(['commit /a'])
+})
+
+/** Closed on screen before it is opened: on a busy Mac the two would be drawn as one, and nothing be read again. */
+const reopen = async (): Promise<void> => {
+    await probe('open', false)
+    await expect(message()).toHaveCount(0)
+    await probe('open', true)
+    await expect(view.page.getByTitle('Refresh').first()).toBeEnabled()
+}
+
+test('the panel closed and opened again while the commit runs does not commit twice', async () => {
+    await view.page.evaluate(() => {
+        const page = window as unknown as { did: string[]; moveHead: () => void; api: { gitCommit: unknown } }
+        page.api.gitCommit = async (path: string) => { page.did.push('commit ' + path); await new Promise((resolve) => setTimeout(resolve, 1200)); page.moveHead() }
+    })
+    await message().fill('fix: the parser')
+    await message().press('ControlOrMeta+Enter')
+    await reopen()
+    await view.page.waitForTimeout(300)
+    await message().press('ControlOrMeta+Enter')
+    await expect(message()).toHaveValue('')
+    await view.page.waitForTimeout(300)
+    expect(await probe('did')).toEqual(['commit /a'])
+})
+
+test('the key commits while a push runs, in a panel left open', async () => {
+    await probe('hold', 'push')
+    await message().fill('fix: the parser')
+    await view.page.getByRole('button', { name: /Commit & Push/ }).click()
+    await expect(message()).toHaveValue('')
+    await message().fill('the next one')
+    await message().press('ControlOrMeta+Enter')
+    await expect(message()).toHaveValue('')
+    expect(await probe('did')).toEqual(['commit /a fix: the parser', 'push /a', 'commit /a the next one'])
 })
