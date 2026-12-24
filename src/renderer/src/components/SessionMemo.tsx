@@ -189,7 +189,6 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             setPages(drawn)
             shownRef.current.index = typingInEmpty ? drawn.length - 1 : followPage(before, shown.index, next)
             setPageIndex(shownRef.current.index)
-            if (typingInEmpty) savePages(drawn)
         }
         const [confirmingDelete, setConfirmingDelete] = useState(false)
         const confirmTimerRef = useRef<NodeJS.Timeout | null>(null)
