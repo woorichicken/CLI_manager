@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react'
 import { UserPlus, X } from 'lucide-react'
 import type { ChecklistItem } from '../../../../shared/types'
 import { itemState } from '../../../../shared/bots'
-import type { ChecklistOps } from '../../utils/checklistOps'
+import type { ChecklistOpResult, ChecklistOps } from '../../utils/checklistOps'
 import { ItemWorkChips } from './ItemWorkChips'
-import { ItemAskBox } from './ItemAskBox'
+import { ItemAskBox, ItemKeptAnswer } from './ItemAskBox'
 import { ItemAssignForm } from './ItemAssignForm'
 import { AnswerDelivery } from './AnswerDelivery'
 
 interface ChecklistItemRowProps {
+    /** The Mac the checklist is on, when that is another. */
+    owner?: string
     checklistId: string
     item: ChecklistItem
     ops: ChecklistOps
@@ -33,7 +35,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ owner, checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -51,6 +53,14 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, bus
     }
     // Esc ends the edit by blurring the input; the blur must not save what Esc discarded.
     const discardRef = useRef(false)
+    const assign = async (assignee: string | null): Promise<ChecklistOpResult> => {
+        // told that it changed, the person tries again on the item as it is shown by then; that is the one seen until told so again
+        const seen = assignSeenRef.current ?? ops.itemSeen(item.id)
+        assignSeenRef.current = seen
+        const result = await ops.assign(item.id, assignee, seen)
+        if (!result.ok && result.changed) assignSeenRef.current = undefined
+        return result
+    }
 
     useEffect(() => {
         if (editing) inputRef.current?.select()
@@ -160,11 +170,11 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, bus
                 )}
                 {here && <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />}
                 {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
-                {state === 'needs_you' && item.ask && !readOnly && (
-                    <ItemAskBox reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
-                )}
+                {state === 'needs_you' && item.ask && !readOnly
+                    ? <ItemAskBox owner={owner} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
+                    : <ItemKeptAnswer owner={owner} checklistId={checklistId} itemId={item.id} />}
                 {assigning && (
-                    <ItemAssignForm onAssign={(assignee) => ops.assign(item.id, assignee, assignSeenRef.current)} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
+                    <ItemAssignForm onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
                 )}
             </div>
         </li>

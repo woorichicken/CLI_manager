@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { BotDetail } from '@r/components/Bots/BotDetail'
 import { InboxButton } from '@r/components/Inbox/InboxButton'
 import { ItemAskBox } from '@r/components/Checklists/ItemAskBox'
+import { SidebarBotItems } from '@r/components/Sidebar/SidebarBotItems'
 import { SidebarBotRow } from '@r/components/Sidebar/SidebarBotRow'
 
 document.hasFocus = () => true
@@ -34,6 +35,18 @@ const workspaces = [{ id: 'w1', name: 'Work', path: '/tmp', createdAt: 1, sessio
 const botOf = (name: string) => ({ key: name, name, awake: false, openItems: 0, needsYou: 0, memory: { lines: 1, canUndo: true, changedSinceTidy: false }, memoryProblem: null, details: null, detailsProblem: null, crons: [], cronsProblem: null, items: [], itemsProblem: null, webhooks: null, webhooksProblem: null })
 const actions: any = { onTalk: hold('talk'), onWake: hold('wake'), onUndo: hold('undo'), onRefresh: async () => {} }
 
+const itemOf = (n: number, at: number, ask: string, state = 'needs_you') => ({ checklistId: 'c1', checklistTitle: 'Work', itemId: 'q' + n, n, text: 'Item ' + n, state, wait: null, ask: { id: ask, text: 'Question ' + ask, replies: [], at }, answer: null, closedAt: null })
+const anchor = { left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 } as DOMRect
+/** The items list of a bot here, or of one on another Mac whose checklists have the same ids. */
+function Items() {
+    const [first, setFirst] = useState(itemOf(1, 1, 'a1'))
+    const [mac, setMac] = useState<string | null>(null)
+    const [shown, setShown] = useState(true)
+    Object.assign(window, { askAgain: () => setFirst(itemOf(1, 9, 'b1')), answered: () => setFirst(itemOf(1, 9, 'b1', 'working')), onMac: setMac, showItems: setShown })
+    const items = [first, itemOf(2, 2, 'a2'), itemOf(3, 3, 'a3'), itemOf(4, 4, 'a4')]
+    return shown ? <SidebarBotItems key={mac ?? ''} anchor={anchor} bot="scout" {...(mac ? { host: { hostId: mac, host: mac, hostName: mac } } : {})} items={items as any} problem={null} onAnswer={hold('item') as any} onClose={() => {}} /> : null
+}
+
 function Page() {
     const [bot, setBot] = useState('scout')
     const [waking, setWaking] = useState<string | null>(null)
@@ -45,7 +58,7 @@ function Page() {
             <InboxButton placement="header" workspaces={workspaces as any} onShowSession={nothing} />
             {['scout', 'keeper'].map((name) => <button key={name} onClick={() => setBot(name)}>{'show ' + name}</button>)}
             <BotDetail key={bot} bot={botOf(bot) as any} actions={actions} section={null} />
-            {['ops', 'mail'].map((name) => (
+            {['scout', 'ops', 'mail'].map((name) => (
                 <div key={name}>
                     <button onClick={() => setWaking(name)}>{'line for ' + name}</button>
                     <SidebarBotRow {...({ bot: { name, memory: null }, sessionId: null, active: false, opening: false, revealed: false, onOpen: nothing, needsYou: 0, openItems: 0, itemsOpen: false, onItems: nothing, onSettings: nothing, onContextMenu: nothing, fontSize: 13 } as any)} waking={waking === name} onWakeDone={() => setWaking(null)} />
@@ -56,9 +69,10 @@ function Page() {
         </>
     )
 }
-createRoot(document.getElementById('root')!).render(<Page />)
+createRoot(document.getElementById('root')!).render(location.hash === '#items' ? <><h1>items</h1><Items /></> : <Page />)
 `
 
+type ItemsProbe = { askAgain: () => void; answered: () => void; onMac: (id: string | null) => void; showItems: (on: boolean) => void }
 type Probe = { held: Record<string, ((answer: unknown) => void)[]>; sent: unknown[][]; read: () => void }
 const woke = { ok: true, message: 'Woke it.' }
 const refused = { ok: false, message: 'Text is in its input line.' }
@@ -69,6 +83,7 @@ test.beforeAll(async () => {
     view.page.setDefaultTimeout(4_000)
 })
 test.beforeEach(async () => {
+    await view.page.evaluate(() => { location.hash = '' })
     await view.page.reload()
     await expect(view.page.locator('h1')).toBeVisible()
 })
@@ -219,7 +234,41 @@ test('a reply that may have gone is not said to be sent, nor not sent', async ()
     await id(reply).press('Enter')
     await answer('reply', { status: 'sent', notice: 'No answer came from Mini: look there.' })
     await expect(id('inbox-reply-status')).toHaveText('No answer came from Mini: look there.')
+
+    // the same after the popover was closed: said there, until it was read
+    await id(reply).fill('the green one')
+    await id(reply).press('Enter')
+    await id('inbox-button').click()
+    await answer('reply', { status: 'sent', notice: 'No answer came from Mini: look there.' })
+    await expect(id('inbox-reply-not-sent')).toHaveCount(1)
+    await id('inbox-button').click()
+    await id('inbox-reply-kept').click()
+    await expect(id('inbox-reply-status')).toHaveText('No answer came from Mini: look there.')
+    await id('inbox-button').click()
     await expect(id('inbox-reply-not-sent')).toHaveCount(0)
+})
+
+test('a sidebar wake that ends leaves the keys with someone typing elsewhere, and says nothing of a line that went since', async () => {
+    const box = at('[data-sidebar-bot-wake-input]')
+    const rowSays = at('[data-sidebar-bot="scout"] [data-sidebar-bot-message]')
+    await press('line for scout')
+    await box.fill('look at the queue')
+    await box.press('Enter')
+    await id('checklist-item-answer-input').click()
+    await answer('wakeRow', { ok: true })
+    await expect(box).toHaveCount(0)
+    await view.page.keyboard.type('blue')
+    await expect(id('checklist-item-answer-input')).toHaveValue('blue')
+
+    await press('line for scout')
+    await box.fill('look at the queue')
+    await box.press('Enter')
+    await press('line for ops')
+    await answer('wakeRow', refused)
+    await expect(rowSays).toHaveText(refused.message)
+    await at(line).press('Enter')
+    await answer('wake', woke)
+    await expect(rowSays).toHaveCount(0)
 })
 
 test('an answer to an item’s question stays while its list is closed, and what is typed on stays too', async () => {
@@ -240,4 +289,61 @@ test('an answer to an item’s question stays while its list is closed, and what
     await press('list')
     await expect(box).toHaveValue('and the red one')
     await expect(id('checklist-item-ask')).toContainText('Mini does not answer.')
+})
+
+test.describe('in a bot’s items list', () => {
+    test.beforeEach(async () => {
+        await view.page.evaluate(() => { location.hash = '#items' })
+        await view.page.reload()
+        await expect(at('[data-bot-items]')).toBeVisible()
+    })
+    const tell = <K extends keyof ItemsProbe>(what: K, ...given: Parameters<ItemsProbe[K]>): Promise<void> =>
+        view.page.evaluate(([name, args]) => (window as unknown as Record<string, (...all: unknown[]) => void>)[name as string](...(args as unknown[])), [what, given] as [string, unknown[]])
+    const boxUnder = (question: string): Locator => id('checklist-item-ask').filter({ hasText: `Question ${question}` }).getByTestId('checklist-item-answer-input')
+
+    test('asked again while it is answered: still in sight, and the first Enter says the question changed', async () => {
+        await expect(id('checklist-item-ask')).toHaveCount(3)
+        await boxUnder('a1').fill('delete it')
+        await tell('askAgain')
+        await expect(boxUnder('b1')).toHaveValue('delete it')
+        await tell('showItems', false)
+        await tell('showItems', true)
+        await expect(boxUnder('b1')).toHaveValue('delete it')
+        await boxUnder('b1').press('Enter')
+        await expect(view.page.getByText(/question changed/i)).toBeVisible()
+        expect(await sent()).toEqual([])
+        await boxUnder('b1').press('Enter')
+        await expect.poll(async () => (await sent()).length).toBe(1)
+        await answer('item', { ok: true })
+        await expect(boxUnder('b1')).toHaveCount(0)
+    })
+
+    test('asked again while an answer is on its way, which is refused: the words and why are there', async () => {
+        await boxUnder('a1').fill('delete it')
+        await boxUnder('a1').press('Enter')
+        await tell('askAgain')
+        await answer('item', { ok: false, message: 'It was asked again: read it, then answer.' })
+        await expect(boxUnder('b1')).toHaveValue('delete it')
+        await expect(view.page.getByText('It was asked again: read it, then answer.')).toBeVisible()
+        await boxUnder('b1').press('Enter')
+        expect(await sent()).toHaveLength(1)
+        await expect(view.page.getByText(/question changed/i)).toBeVisible()
+    })
+
+    test('answered elsewhere meanwhile: the words are under the item until they are dropped', async () => {
+        await boxUnder('a1').fill('delete it')
+        await tell('answered')
+        await expect(id('checklist-item-answer-kept')).toContainText('Your unsent answer: delete it')
+        await id('checklist-item-answer-discard').click()
+        await expect(id('checklist-item-answer-kept')).toHaveCount(0)
+    })
+
+    test('another Mac’s item of the same ids has its own', async () => {
+        await boxUnder('a1').fill('for this Mac')
+        await tell('onMac', 'mini')
+        await expect(boxUnder('a1')).toHaveValue('')
+        await boxUnder('a1').fill('for Mini')
+        await tell('onMac', null)
+        await expect(boxUnder('a1')).toHaveValue('for this Mac')
+    })
 })

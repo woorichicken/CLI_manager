@@ -6,9 +6,9 @@ import type { BotItemsPart } from '../../../../shared/botItems'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
-import { BotItemsCount, BotSettingsButton, BotState } from './SidebarBotRow'
+import { BotItemsCount, BotSettingsButton, BotState, keysAreHere } from './SidebarBotRow'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
-import type { BotMessage } from '../../utils/wakeDrafts'
+import { useWakeDraft, type BotMessage } from '../../utils/wakeDrafts'
 
 interface SidebarRemoteBotRowProps {
     host: RemoteBotHost
@@ -43,6 +43,8 @@ interface SidebarRemoteBotRowProps {
 export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, onSettings, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [message, setMessage] = useState<BotMessage | null>(null)
+    // a line that did not go may have gone since, from the bot's own screen
+    const stillBad = useWakeDraft(remoteBotKey(host.hostId, bot.name)).status.message?.text === message?.text
     const connection = useRemoteBotConnection(host, sessionId)
     const elsewhere = !sessionId && bot.sessionId !== null
     const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : 'asleep'
@@ -104,11 +106,11 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                     onClose={() => {
                         setMessage((last) => (last?.bad ? null : last))
                         onWakeDone()
-                        window.requestAnimationFrame(() => rowRef.current?.focus())
+                        if (keysAreHere(rowRef.current)) window.requestAnimationFrame(() => rowRef.current?.focus())
                     }}
                 />
             )}
-            {message && !(message.bad && waking) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
+            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )

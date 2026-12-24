@@ -458,7 +458,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                     anchor={itemsFor.anchor}
                     openedAt={itemsFor.part}
                     bot={itemsFor.name}
-                    host={itemsFor.host ? { host: itemsFor.host.host, hostName: itemsFor.host.hostName } : undefined}
+                    host={itemsFor.host ? { hostId: itemsFor.host.hostId, host: itemsFor.host.host, hostName: itemsFor.host.hostName } : undefined}
                     items={itemsFor.host ? remoteItems.list?.items ?? (remoteItems.list?.problem ? [] : null) : botItemsOf(checklists, itemsFor.name)}
                     problem={itemsFor.host ? remoteItems.list?.problem ?? null : null}
                     onAnswer={answerItem}

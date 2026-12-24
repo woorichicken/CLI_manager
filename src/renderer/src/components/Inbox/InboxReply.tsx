@@ -13,9 +13,9 @@ type ReplyState =
 const IDLE: ReplyState = { state: 'idle' }
 /** by request: closing the box, the popover or the row loses neither the words nor that they did not go */
 export const replyDrafts = keptDrafts<ReplyState>(IDLE)
-/** Words that did not go, or may not have: their request says so, and the bell. */
+/** Words that did not go, or a send that may not have: their request says so, and the bell. */
 export const replyNeedsLook = (draft: KeptDraft<ReplyState> | undefined): boolean =>
-    draft !== undefined && draft.text.trim() !== '' && (draft.status.state === 'rejected' || draft.status.state === 'check')
+    draft !== undefined && (draft.status.state === 'check' || (draft.status.state === 'rejected' && draft.text.trim() !== ''))
 
 const SENT_MESSAGE = 'Sent'
 const QUEUED_MESSAGE = 'Queued — it goes in when the agent finishes its turn'
@@ -55,15 +55,16 @@ export function InboxReplyToggle({ open, disabledReason, onToggle }: { open: boo
 
 /** Under a request whose reply box is closed: the reply still there, or that it did not go. */
 export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpen: (() => void) | null }) {
-    const { text, status } = replyDrafts.use(requestId)
-    if (!text.trim() || status.state === 'sending') return null
+    const draft = replyDrafts.use(requestId)
+    const { text, status } = draft
+    if (status.state === 'sending' || !(text.trim() || replyNeedsLook(draft))) return null
     return (
         <button
             data-testid="inbox-reply-kept"
             data-state={status.state}
             onClick={onOpen ?? undefined}
             disabled={!onOpen}
-            title={text}
+            title={text || undefined}
             className={clsx('block max-w-full truncate px-3 pb-2 pl-8 text-left text-[11px] enabled:hover:underline', status.state === 'rejected' ? 'text-red-300' : status.state === 'check' ? 'text-amber-300' : 'text-gray-400')}
         >
             {status.state === 'rejected' ? `Reply not sent — ${status.message}` : status.state === 'check' ? `Check whether your reply went — ${status.message}` : `Unsent reply: ${text}`}
@@ -79,10 +80,10 @@ export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpe
  */
 export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: string; sessionId: string; onClose: () => void }) {
     const { text, status } = replyDrafts.use(requestId)
-    // «Sent» was read here; what did not go stays said
+    // what became of a send was read here; words that did not go stay, with why
     useEffect(() => () => {
-        const { state } = replyDrafts.get(requestId).status
-        if (state === 'sent' || state === 'queued') replyDrafts.set(requestId, { status: IDLE })
+        const { text: left, status: { state } } = replyDrafts.get(requestId)
+        if (state === 'sent' || state === 'queued' || (state === 'check' && !left.trim())) replyDrafts.set(requestId, { status: IDLE })
     }, [requestId])
     const sending = status.state === 'sending'
 

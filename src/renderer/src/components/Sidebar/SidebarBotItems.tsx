@@ -7,7 +7,8 @@ import type { ItemState } from '../../../../shared/bots'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { useFoldedBotItems } from '../../hooks/useFoldedBotItems'
 import { formatAgo } from '../../utils/board'
-import { ItemAskBox } from '../Checklists/ItemAskBox'
+import { ItemAskBox, ItemKeptAnswer } from '../Checklists/ItemAskBox'
+import { answerDrafts, answerKey } from '../../utils/answerDrafts'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { useCloseOnOutside } from './ContextMenus'
 
@@ -39,7 +40,7 @@ interface SidebarBotItemsProps {
     anchor: DOMRect
     bot: string
     /** A bot on another Mac: its host's mark in the head, and its items are that Mac's. */
-    host?: { host: string; hostName: string }
+    host?: { hostId: string; host: string; hostName: string }
     /** The part whose count was pressed: unfolded and in view. Absent from the menu's Items…. */
     openedAt?: BotItemsPart
     /** Null while the first read is under way. */
@@ -112,7 +113,16 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
     const sections = useMemo(() => botItemSections(items ?? []), [items])
     const { isFolded, toggle } = useFoldedBotItems(openedAt ?? null)
     const [allQuestions, setAllQuestions] = useState(false)
-    const questions = allQuestions ? sections.needsYou : sections.needsYou.slice(0, BOT_ITEMS_QUESTIONS_SHOWN)
+    const answers = answerDrafts.useAll()
+    // a question asked again goes to the end: one being answered stays in sight there
+    const questions = sections.needsYou.filter((item, at) =>
+        allQuestions || at < BOT_ITEMS_QUESTIONS_SHOWN || Boolean(answers.get(answerKey(host?.hostId, item.checklistId, item.itemId))?.text.trim()))
+    const itemLine = (item: BotItemView): React.ReactElement => (
+        <React.Fragment key={`${item.checklistId}:${item.itemId}`}>
+            <ItemLine item={item} onOpenChecklist={onOpenChecklist} now={now} />
+            <ItemKeptAnswer owner={host?.hostId} checklistId={item.checklistId} itemId={item.itemId} />
+        </React.Fragment>
+    )
     const [now] = useState(() => Date.now())
     const width = Math.min(POPOVER_WIDTH_PX, window.innerWidth - VIEWPORT_MARGIN_PX * 2)
     const roomRight = window.innerWidth - anchor.right - ANCHOR_GAP_PX - VIEWPORT_MARGIN_PX >= width
@@ -166,6 +176,7 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
                             <ItemLine item={item} onOpenChecklist={onOpenChecklist} now={now} />
                             {item.ask && (
                                 <ItemAskBox
+                                    owner={host?.hostId}
                                     checklistId={item.checklistId}
                                     itemId={item.itemId}
                                     ask={{ id: item.ask.id ?? undefined, text: item.ask.text, replies: item.ask.replies, at: item.ask.at }}
@@ -188,12 +199,12 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
                             Nothing to do yet. Give {bot} work as a checklist item assigned to <span className="font-mono">bot:{bot}</span>.
                         </p>
                     )}
-                    {sections.upNext.map((item) => <ItemLine key={`${item.checklistId}:${item.itemId}`} item={item} onOpenChecklist={onOpenChecklist} now={now} />)}
+                    {sections.upNext.map((item) => itemLine(item))}
                 </Part>
             )}
             {sections.done.length > 0 && (
                 <Part name="done" count={sections.done.length + sections.doneMore} folded={isFolded('done')} onToggle={toggle}>
-                    {sections.done.map((item) => <ItemLine key={`${item.checklistId}:${item.itemId}`} item={item} onOpenChecklist={onOpenChecklist} now={now} />)}
+                    {sections.done.map((item) => itemLine(item))}
                     {sections.doneMore > 0 && <p className="px-1 text-[10.5px] text-gray-500" data-bot-items-done-more={sections.doneMore}>and {sections.doneMore} more</p>}
                 </Part>
             )}
