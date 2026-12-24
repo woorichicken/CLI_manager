@@ -24,7 +24,7 @@ const saidTooMuch = (ended: ExecFileException): boolean => String(ended.code) ==
 
 /**
  * What ripgrep said when it did not end with matches it could print in full. A pattern it cannot read, or no ripgrep, is a
- * failure, and so is an answer that was cut before it had the lines to show: which ones it had is chance.
+ * failure, and so is an answer that was cut before it had the lines to show: nothing would say that others are missing.
  */
 function answerOf(ended: ExecFileException & { stdout?: string }): string {
     if (ended.code === NOTHING_FOUND) return ''
@@ -97,6 +97,7 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
 async function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {
     const ask = (which: readonly string[]): Promise<string> => execFileAsync(rgPath, [
         '--json',
+        '--sort', 'path',
         '--max-count', '5',
         '--max-columns', '500',
         '--no-heading',

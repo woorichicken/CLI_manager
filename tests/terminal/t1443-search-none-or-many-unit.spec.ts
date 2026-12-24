@@ -33,6 +33,15 @@ for (const query of ['const', 'const|let', '\\d+', 'con.+', '[a-d]onst', '^const
     expect(json.trimEnd().split('\n').at(-1)).toBe(CUT)
 })
 
+test('T1443 a word on every page: each search shows the same 200 lines, the first by name', async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${String(n).padStart(4, '0')}.ts`, `const value = ${n} // ${'x'.repeat(300)}\n`.repeat(5))
+    const shown = async (): Promise<string[]> => (await ripgrepJson(rgPath, folder, 'const', [])).split('\n').filter((line) => line.startsWith('{"type":"match"')).slice(0, 200)
+        .map((line) => JSON.parse(line).data).map(({ path: file, line_number, lines }) => `${file.text}:${line_number} ${lines.text}`)
+    const first = await shown()
+    expect(first.map((line) => line.split(' ')[0])).toEqual(Array.from({ length: 200 }, (_, n) => `./page-${String(Math.floor(n / 5)).padStart(4, '0')}.ts:${n % 5 + 1}`))
+    for (let again = 1; again < 6; again++) expect(await shown(), `search ${again + 1}`).toEqual(first)
+})
+
 test('T1443 an answer that was read whole does not say that there is more', async () => {
     write('a.txt', 'one needle\n')
     const json = await ripgrepJson(rgPath, folder, 'needle', [])
@@ -61,7 +70,6 @@ test('T1443 a bundle among small files does not take lines away: each search fin
     const lines = Array.from({ length: 120 }, (_, n) => `needle ${n}\n`)
     for (let n = 0; n < 3_000; n++) write(`small-${n}.ts`, lines[n] ?? 'nothing here\n')
     write('bundle.js', bundleWith('needle'))
-    // ripgrep reads files side by side: where the bundle comes in the answer differs from one search to the next
     for (let again = 0; again < 8; again++) {
         const json = await ripgrepJson(rgPath, folder, 'needle', [])
         expect(found(json).sort(), `search ${again + 1}`).toEqual([...lines].sort())
