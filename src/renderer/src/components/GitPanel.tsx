@@ -295,9 +295,10 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         setLoading(true)
         try {
             await window.api.gitCommit(workspacePath, commitMessage)
-            await window.api.gitPush(workspacePath)
             setCommitMessage('')
+            const pushError = await window.api.gitPush(workspacePath).then(() => null, (err: any) => err)
             await loadStatus()
+            if (pushError) setError(`Committed, but the push failed: ${pushError.message || 'unknown error'}`)
         } catch (err: any) {
             setError(err.message || 'Failed to commit and push')
         } finally {
