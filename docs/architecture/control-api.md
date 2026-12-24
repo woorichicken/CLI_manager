@@ -637,6 +637,27 @@ Tests: `t158-queue-actions-unit.spec.ts` (no Electron), `t158-queue-actions.spec
 Reading never acts, and nothing in the request body is used. Not in this version: MCP tools for queues (use REST),
 actions from the panel itself.
 
+## Resources
+
+What this Mac's CPU, memory and disk are and were, and who used them — the System Monitor's own numbers
+([0038](../decisions/0038-a-history-of-who-used-this-mac.md)). Recorded while CLI Manager runs, seven days, this Mac's only —
+what was recorded is still answered after the recording is switched off, until it is seven days old.
+MCP: `get_resources` · `get_resource_history` · `get_resources_at`. Reading puts no AI mark on a session.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/v1/resources` | `{ mac, status, now, corePercents, sessions, recording }`, all of one reading — `status` is `ok`, `memory-short` (macOS's own pressure level, not a full memory) or `disk-low` (under 10 GB). `now.memory.inUseBytes` is the RAM taken plus what was moved to disk, so it can be more than `totalBytes`. `recording.state`: `on` · `off` · `starting` · `disk-full` · `failed` · `unavailable` (no helper in this build). `now` is null before the first reading and while nothing is recorded (`off`, or `failed`: it is tried again by itself). `sessions` `{ count, agents, working, waiting, unseen, memoryBytes }` are those that run on this Mac; `waiting` is for the person, `unseen` are those CLI Manager here has no screen of (such as one another Mac opened): whether they work is not known |
+| GET | `/v1/resources/history?range=24h` | `{ from, to, stepMs, points, events, gaps }`. `range` is `1h`, `6h`, `24h` (default) or `7d`; or `from` and `to`. `points=` (240, at most 1000) is never finer than a minute. A point holds averages, `cpuPeakPercent` and `movedToDiskPeakBytes` the highest, `diskFreeBytes` the lowest, `busiestAt` the moment inside it to ask `/at` about; every value is null where nothing was recorded, and `gaps` says why (`app-closed` · `recording-off` · `recorder-failed` · `asleep-or-paused` · `before-first-record`). `events`, newest first: `sessions-opened` · `sessions-ended` (several within 5 minutes are one) · `app-started` · `recording-stopped` · `recording-resumed` · `memory-pressure` · `disk-drop` · `macos-memory-report` |
+| GET | `/v1/resources/at?time=…&limit=30` | `{ asked, at, grewSince, totals, users, usersTotal }` — who used it at that moment, largest growth first; `usersTotal` over the number of `users` means the limit left some out. `grewBytes` is the change since `grewSince`: an hour before, or the first record when that is later. `cpuPercent` is of one core. `memoryKnown` is `exact`, `recent` (a macOS program, measured within the ten minutes before) or `at-least` (its full memory is not known). `processes: 0` ended within that minute: see `memoryPeakBytes`. `at` null: nothing was recorded then |
+
+A time is milliseconds since 1970 or an ISO time **with its zone** (`2026-12-24T06:18:00+09:00`); one without is refused, since it
+would be another moment on another Mac. The zone's `+` may be sent as it is or as `%2B`. Anything else wrong is `400 bad_request`.
+
+```bash
+# who filled the MacBook's memory at 06:18?
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/hosts/MacBook/api/v1/resources/at?time=2026-12-24T06:18:00%2B09:00&limit=5"
+```
+
 ## Agent conversations
 
 The desktop session menu and Control API share `AgentConversations` (`agentConversations.ts`).

@@ -545,6 +545,38 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } }
     },
     {
+        name: 'get_resources',
+        description:
+            "This Mac's computing resources now: CPU (share of all cores), memory — what programs hold, how much of it was moved to disk, and macOS's own pressure level (normal · warning · critical: the one that says whether it is short) — free disk, each core's share, how many sessions run on it, work or wait for the person (`unseen`: not known) and what they hold, and whether a history is being kept. For another Mac: host_api with /v1/resources.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'get_resource_history',
+        description:
+            "This Mac's CPU, memory moved to disk and free disk over a stretch, as evenly spaced points (averages, with each point's peak beside them; null where nothing was recorded, and `gaps` says why: the Mac slept, CLI Manager was closed, the recording was off), and `events`, newest first: sessions opened and ended, the recording stopped and gone on, memory pressure, disk that filled, macOS's own memory reports. Use it to find when something went wrong, then get_resources_at for who. Seven days are kept. For another Mac: host_api with /v1/resources/history?range=24h.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                range: { type: 'string', enum: ['1h', '6h', '24h', '7d'], description: 'The stretch that ends now (default 24h). Or from and to.' },
+                from: { type: 'string', description: 'ISO time with its zone, or milliseconds since 1970.' },
+                to: { type: 'string', description: 'The same; now when left out.' },
+                points: { type: 'integer', minimum: 1, maximum: 1000, description: 'At most this many points (default 240, never finer than a minute).' }
+            }
+        }
+    },
+    {
+        name: 'get_resources_at',
+        description:
+            "Who used this Mac at a moment: every session with the programs in it, and every other program of some size — CPU (percent of one core), memory, and `grewBytes`, the change since an hour before (`grewSince`), largest first. A session that has ended since keeps the name it had. `memoryKnown` «at-least» marks a macOS program whose full memory is not known. `processes` 0: it ended within that minute, and `memoryPeakBytes` is what it reached. `at` is the recorded moment used, null when nothing was recorded then. For another Mac: host_api with /v1/resources/at?time=….",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                time: { type: 'string', description: 'ISO time with its zone, e.g. 2026-12-24T06:18:00+09:00, or milliseconds since 1970; now when left out.' },
+                limit: { type: 'integer', minimum: 1, maximum: 500, description: 'At most this many (default 30); `usersTotal` says how many there are.' }
+            }
+        }
+    },
+    {
         name: 'get_settings',
         description:
             "This Mac's CLI Manager settings (the Settings window): each key's saved value (null: the app's default applies), whether the API may change it (`keys[key].access` open · locked · read-only, with the reason), and the settings that have routes of their own (`elsewhere`: remote hosts, «Sessions from other Macs», the Claude account on this Mac, bot webhooks). Holds no secret.",
@@ -1480,6 +1512,12 @@ async function callTool(
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
         }
+        case 'get_resources':
+            return JSON.stringify(service.resources(), null, 1)
+        case 'get_resource_history':
+            return JSON.stringify(service.resourceHistory(args), null, 1)
+        case 'get_resources_at':
+            return JSON.stringify(service.resourcesAt(args), null, 1)
         case 'get_settings':
             return JSON.stringify(service.getSettings(), null, 1)
         case 'update_settings': {
