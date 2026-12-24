@@ -220,7 +220,7 @@ test.describe('T218 server process', () => {
         const server = new PluginServer(path.join(root, 'server.js'), root, process.env, () => undefined)
         server.start()
         expect(await server.call('echo', 1, 5000)).toBe(1)
-        const alive = (): boolean => execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' }).includes(path.join(root, 'server.js'))
+        const alive = (): boolean => execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).includes(path.join(root, 'server.js'))
         expect(alive()).toBe(true)
         server.stop(true)
         await until(() => !alive(), 3000)
@@ -513,7 +513,7 @@ test.describe('T218 manager', () => {
 
     // review findings (independent review 11-29): process lifecycle races and a refused approve
     const processesOf = (root: string): number =>
-        execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
+        execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
             .split('\n')
             .filter((line) => line.includes(path.join(root, 'server.js'))).length
 
