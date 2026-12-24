@@ -1124,7 +1124,7 @@ async function onChecklistOwner(service: ControlApiService, name: string, args: 
             case 'checklist_update': return { method: 'POST', body: { title: args.title, due: args.due, project: args.project } }
             case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
             case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
-            case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, askedBy: caller } }
+            case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, ...service.askerHere(caller) } }
             case 'checklist_answer': return { method: 'POST', rest: `${itemPath}/answer`, body: { text: str(args, 'text', true), itemId: args.item_id, askId: args.ask_id } }
             case 'checklist_check': return { method: 'POST', rest: itemPath, body: { done: bool(args, 'done') ?? true } }
             case 'checklist_remove_item': return { method: 'DELETE', rest: itemPath }

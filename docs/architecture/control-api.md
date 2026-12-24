@@ -827,7 +827,7 @@ Every route under `/v1/checklists/:checklist`, and the MCP tools with a `checkli
 have**: the call goes once to the Mac that has it, and its answer comes back. A checklist here wins over one of the same
 title elsewhere; the same title on two other Macs is `409 ambiguous_checklist` with each Mac and id, and so is an id two of
 them have (call the one you mean through `/v1/hosts/:host/api`). A question passed on by itself keeps the session that
-asked when the owner shows it as another Mac's session — the answer goes back to it; one put through `/v1/hosts/:host/api`
+asked when the owner shows that session of that Mac — the answer goes back to it; one put through `/v1/hosts/:host/api`
 does not. An owner that is off is
 `502 owner_unreachable` (nothing was done), an answer that was lost `502 owner_unknown` (it may have been done — read it
 before trying again). The owner sees the caller as `<client>@<this Mac>`. `GET /v1/checklists` lists this Mac's own. A

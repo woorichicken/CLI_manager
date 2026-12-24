@@ -27,13 +27,15 @@ test.describe('T888 another Mac\'s checklists', () => {
     let extra: Array<{ owner: string; ownerName: string; title: string; id: string }>
     let calls: string[]
     let frozen: Checklist[] | null
+    let bookSaysWho: boolean
     /** Sessions in Mini's list: another Mac's, or its own. */
     let shownOnMini: Array<{ id: string; remote?: { host: string; via: 'daemon'; hostOwned: true } }>
 
     test.beforeEach(async () => {
         box = sandbox({ tmux: false, apiForward: true })
         shownOnMini = []
-        mini = await owner(box, { store: { get: (key: string) => (key === 'workspaces' ? [{ id: 'w', name: 'W', path: '/w', sessions: shownOnMini.map((session) => ({ name: session.id, ...session })) }] : undefined), set: () => undefined } } as never)
+        bookSaysWho = true
+        mini = await owner(box, { macRunning: (remote?: { host: string }) => (remote ? { book: 'mac-book', copy: 'mac-copy' }[remote.host] : 'mac-mini'), store: { get: (key: string) => (key === 'workspaces' ? [{ id: 'w', name: 'W', path: '/w', sessions: shownOnMini.map((session) => ({ name: session.id, ...session })) }] : undefined), set: () => undefined } } as never)
         list = mini.checklists.create({ title: 'Release', items: [{ text: 'build' }, { text: 'tag' }], client: 'clim' } as never)!.checklist
         extra = []
         calls = []
@@ -58,7 +60,8 @@ test.describe('T888 another Mac\'s checklists', () => {
         const service = new ControlApiService({
             store, terminals: { on: () => undefined, events: { on: () => undefined }, hasTerminal: () => false }, mirror: quiet, broadcast: () => undefined, hookStatus: () => null, relations: quiet,
             sessionFolders: { list: () => [] }, inbox: quiet, checklists: own, remoteHosts: () => [],
-            askOwner: (mac: string, request: never) => ownerCalls.ask(mac, request), readOwner: (mac: string, route: string) => ownerCalls.read(mac, route), checklistElsewhere: (ref: string) => shared.find(ref)
+            askOwner: (mac: string, request: never) => ownerCalls.ask(mac, request), readOwner: (mac: string, route: string) => ownerCalls.read(mac, route), checklistElsewhere: (ref: string) => shared.find(ref),
+            macRunning: () => (bookSaysWho ? 'mac-book' : undefined)
         } as unknown as ControlApiDeps)
         server = new ControlApiServer({ service, store, appVersion: 't888', homeDir: path.join(box.root, 'book') } as never)
         const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
@@ -199,12 +202,17 @@ test.describe('T888 another Mac\'s checklists', () => {
         expect((await http('POST', '/v1/checklists/Release/items/1', ask, as)).status).toBe(200)
         await viaMcp(2)
         expect(now().items.map((item) => item.ask?.by)).toEqual(['asker-1', 'asker-1'])
-        for (const [why, shown] of [['a session that Mac does not show is nobody it could answer', []], ['its own session under the same id did not ask', [{ id: 'asker-1' }]]] as const) {
+        for (const [why, shown] of [['a session that Mac does not show is nobody it could answer', []], ['its own session under the same id did not ask', [{ id: 'asker-1' }]],
+            ['another Mac\'s session under the same id did not ask', [{ id: 'asker-1', remote: { host: 'copy', via: 'daemon', hostOwned: true } }]]] as const) {
             shownOnMini = [...shown]
             expect((await http('POST', '/v1/checklists/Release/items/1', ask, as)).status).toBe(200)
             expect(now().items[0].ask, why).toMatchObject({ text: 'Go?' })
             expect(now().items[0].ask?.by, why).toBeUndefined()
         }
+        shownOnMini = [{ id: 'asker-1', remote: { host: 'book', via: 'daemon', hostOwned: true } }]
+        bookSaysWho = false
+        await http('POST', '/v1/checklists/Release/items/1', ask, as)
+        expect(now().items[0].ask?.by, 'a Mac that does not say which one it is').toBeUndefined()
     })
 
     test('ids and kinds are checked before a path is made of them; an answer that is no checklist is not shown', async () => {

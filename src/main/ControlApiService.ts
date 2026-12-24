@@ -703,6 +703,8 @@ export interface ControlApiDeps {
     noticesLookedAt?: () => void
     /** Where a checklist that is not on this Mac is (decision 0034 slice 4). */
     checklistElsewhere?: (ref: string) => ChecklistElsewhere
+    /** The id of the Mac a session runs on: this one's without `remote`, none for a Mac that never said its id here. */
+    macRunning?: (remote?: RemoteTarget) => string | undefined
     readOwner?: (macId: string, path: string) => Promise<OwnerCallResult>
     /** Asks the Mac that owns something to change it, once. */
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
@@ -3545,12 +3547,18 @@ export class ControlApiService {
         return checklistItemRev(target.items.find((item) => item.id === itemId)!)
     }
 
+    /** Who asks, for the Mac a question is passed on to: the session, and the Mac it runs on. */
+    askerHere(sessionId: string | undefined): { askedBy?: string; askedOn?: string } {
+        return sessionId ? { askedBy: sessionId, askedOn: this.deps.macRunning?.(this.findSession(sessionId)?.session.remote) } : {}
+    }
+
     /**
-     * The session a passed-on question came from, when this Mac shows it as another Mac's. A session of this Mac under
-     * the same id (one Mac's data copied to another) is a different one: the answer must not be typed there.
+     * The session a passed-on question came from, when this Mac shows that Mac's session. One under the same id on
+     * another Mac, or here (one Mac's data copied to another), is a different one: the answer must not be typed there.
      */
-    askerElsewhere(sessionId: unknown): string | undefined {
-        return typeof sessionId === 'string' && this.findSession(sessionId)?.session.remote ? sessionId : undefined
+    askerElsewhere(sessionId: unknown, macId: unknown): string | undefined {
+        const remote = typeof sessionId === 'string' ? this.findSession(sessionId)?.session.remote : undefined
+        return remote && typeof macId === 'string' && this.deps.macRunning?.(remote) === macId ? (sessionId as string) : undefined
     }
 
     /**

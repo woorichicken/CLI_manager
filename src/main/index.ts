@@ -1132,6 +1132,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     askOwner: (macId, request) => ownerCalls.ask(macId, request),
     readOwner: (macId, path) => ownerCalls.read(macId, path),
     checklistElsewhere: (ref) => sharedChecklists.find(ref),
+    macRunning: (remote) => hostCatalog.macRunning(remote),
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     loopLauncher: () => loopLauncher,
