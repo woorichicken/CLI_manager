@@ -666,9 +666,9 @@ test.describe('T236 remote sessions — the Chat\'s copy of a host transcript (2
     test('review: a conversation a stored session holds points at its copy before the first sync — never elsewhere', () => {
         const remote = new RemoteTranscripts({ sessions: () => [], onConversation: () => undefined, dir: '/x/copies', controlDir: '/x/cm' })
         expect(remote.fileFor(CONV)).toBeUndefined()
-        remote.remember(SESSION_ID, CONV)
+        remote.remember(SESSION_ID, { agent: 'claude', id: CONV })
         expect(remote.fileFor(CONV)).toBe(`/x/copies/${SESSION_ID}.jsonl`)
-        remote.remember(SESSION_ID, CONV2)
+        remote.remember(SESSION_ID, { agent: 'claude', id: CONV2 })
         expect(remote.fileFor(CONV)).toBeUndefined()
         expect(remote.fileFor(CONV2)).toBe(`/x/copies/${SESSION_ID}.jsonl`)
         remote.forget(SESSION_ID)
