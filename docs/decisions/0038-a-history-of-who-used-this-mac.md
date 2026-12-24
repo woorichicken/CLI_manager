@@ -45,6 +45,8 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble â
   sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk nothing is written.
 - **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across, and rows with a hole between them are
   not thinned into one.
+- **Memory in use is the RAM taken plus what was moved to disk.** The first build used the kernel's count of pages before
+  they were compressed; on that MacBook it said 78 GB where programs held 47.5 and macOS 5.5. RAM and swap give 55.
 - **Memory is short when macOS says so** (`kern.memorystatus_vm_pressure_level`), not when it is full.
 - **A macOS memory report (JetsamEvent) says what its reason says.** `per-process-limit` is one program over the limit set for that
   program, not the Mac running out. Both reports seen on 2026-12-23 and 24 were that. Only a shortage reason is worded as one.

@@ -17,7 +17,7 @@ export interface ResourceTotals {
     cores: number
     memory: {
         totalBytes: number
-        /** What programs and macOS hold, in memory, compressed or moved to disk: it can be more than the Mac has. */
+        /** The RAM programs and macOS take, and what was moved to disk: it can be more than the Mac has. */
         inUseBytes: number
         compressedBytes: number
         movedToDiskBytes: number

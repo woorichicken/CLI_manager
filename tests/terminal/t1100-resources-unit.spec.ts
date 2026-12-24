@@ -471,13 +471,25 @@ test.describe('T1100 the recording', () => {
 
 test('T1100 what the helper prints is read, and a tool that gave nothing is «not looked at»', () => {
     const lines = new HelperLines()
-    const T = ['T', T0, 288, 1, 2, 3, 4, 5, 6, 2, 8, 9, 12, 100, 356].join('\t')
+    const T = ['T', T0, 288, 1, 3, 4, 5, 6, 2, 8, 9, 12, 100, 356].join('\t')
     const feed = (list: string[]): HelperTick | null => list.map((line) => lines.take(line)).find(Boolean) ?? null
     const read = feed(['N\t7\t5\t/A b/c', T, 'P\t7\t1\t5\t10\t20\t30', 'O\t8\t1\t9\t99', 'F\t8\t100', 'E\to\tf'])!
     expect(read).toMatchObject({ named: [{ pid: 7, start: 5, path: '/A b/c' }], own: [{ pid: 7, ppid: 1, start: 5, cpuMs: 10, reapedMs: 20, memKB: 30 }], others: [{ pid: 8, residentKB: 99 }], footprints: [{ pid: 8, memKB: 100 }] })
     expect(read.system).toMatchObject({ at: T0, cpuPermille: 288, pressure: 2, bootAt: 100_000 })
     expect(feed([T, 'E\to\tf'])).toMatchObject({ others: null, footprints: null, own: [] })
     expect(feed(['P\tx\ty', 'E\t-\t-'])).toBeNull()
+})
+
+test('T1100 memory in use is the RAM taken and what was moved to disk', () => {
+    // read on a 32 GB MacBook on 2026-12-24: its programs held 47.5 GB by footprint, macOS another 5.5
+    const GIB = 1024 ** 3
+    const [total, used, compressed, swapUsed, swapTotal] = [32, 28.4, 11.6, 26.4, 27].map((gb) => Math.round(gb * GIB))
+    const lines = new HelperLines()
+    lines.take(['T', T0, 500, total, used, compressed, swapUsed, swapTotal, 2, 34 * GB, 995 * GB, 12, 100, 5].join('\t'))
+    const { system } = lines.take('E\t-\t-')!
+    expect(system).toMatchObject({ demand: used + swapUsed, used, compressed, swapUsed, pressure: 2, diskFree: 34 * GB, diskTotal: 995 * GB, cores: 12 })
+    expect(system.demand / GIB).toBeGreaterThan(47.5)
+    expect(system.demand / GIB).toBeLessThan(60)
 })
 
 test('T1100 what may be asked', () => {

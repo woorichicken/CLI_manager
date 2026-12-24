@@ -7,6 +7,10 @@ export interface SystemReading {
     at: number
     cpuPermille: number
     memTotal: number
+    /**
+     * RAM taken and what was moved to disk. Not the kernel's `total_uncompressed_pages_in_compressor`: on a MacBook with
+     * 26 GB of swap that made 78 GB where its programs held 47 (2026-12-24, macOS 26.7).
+     */
     demand: number
     used: number
     compressed: number
@@ -32,7 +36,7 @@ export interface HelperTick {
     footprints: Array<{ pid: number; memKB: number }> | null
 }
 
-const T_FIELDS = 14
+const T_FIELDS = 13
 
 export class HelperLines {
     private named: HelperTick['named'] = []
@@ -58,8 +62,8 @@ export class HelperLines {
         else if (kind === 'F' && n.length === 2) this.footprints.push({ pid: n[0], memKB: n[1] })
         else if (kind === 'T' && n.length === T_FIELDS) {
             this.system = {
-                at: n[0], cpuPermille: n[1], memTotal: n[2], demand: n[3], used: n[4], compressed: n[5], swapUsed: n[6], swapTotal: n[7],
-                pressure: n[8], diskFree: n[9], diskTotal: n[10], cores: n[11], bootAt: n[12] * 1000, helperCpuMs: n[13]
+                at: n[0], cpuPermille: n[1], memTotal: n[2], demand: n[3] + n[5], used: n[3], compressed: n[4], swapUsed: n[5], swapTotal: n[6],
+                pressure: n[7], diskFree: n[8], diskTotal: n[9], cores: n[10], bootAt: n[11] * 1000, helperCpuMs: n[12]
             }
         }
         return null

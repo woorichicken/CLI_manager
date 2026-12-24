@@ -5,7 +5,7 @@
 //
 // Lines, tab separated:
 //   N pid start path             a process seen for the first time, or now another program (its executable; never its arguments)
-//   T epochMs cpuPermille memTotal demand used compressed swapUsed swapTotal pressure diskFree diskTotal cores bootEpochS ownCpuMs
+//   T epochMs cpuPermille memTotal used compressed swapUsed swapTotal pressure diskFree diskTotal cores bootEpochS ownCpuMs
 //   P pid ppid start cpuMs reapedMs footprintKB            this user's process
 //   O pid ppid cpuMs residentKB                            another user's: macOS gives its footprint to setuid tools only
 //   F pid footprintKB                                      another user's footprint, from top
@@ -70,20 +70,18 @@ func cpuTicks() -> (busy: UInt64, all: UInt64) {
     return (user + system + nice, user + system + nice + idle)
 }
 
-func memory() -> (demand: UInt64, used: UInt64, compressed: UInt64) {
+func memory() -> (used: UInt64, compressed: UInt64) {
     var info = vm_statistics64()
     var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
     let result = withUnsafeMutablePointer(to: &info) {
         $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(host, HOST_VM_INFO64, $0, &count) }
     }
-    guard result == KERN_SUCCESS else { return (0, 0, 0) }
+    guard result == KERN_SUCCESS else { return (0, 0) }
     let page = UInt64(pageSize)
     let programs = UInt64(info.internal_page_count) - min(UInt64(info.internal_page_count), UInt64(info.purgeable_count))
     let wired = UInt64(info.wire_count)
     let compressor = UInt64(info.compressor_page_count)
-    // pages the compressor stands for, on disk or not: what programs hold beyond the pages that are in memory as they are
-    let stoodFor = UInt64(info.total_uncompressed_pages_in_compressor)
-    return ((programs + wired + stoodFor) * page, (programs + wired + compressor) * page, compressor * page)
+    return ((programs + wired + compressor) * page, compressor * page)
 }
 
 func ownCpuMs() -> Int {
@@ -217,7 +215,7 @@ func tick() {
     gettimeofday(&now, nil)
     let epochMs = Int64(now.tv_sec) * 1000 + Int64(now.tv_usec) / 1000
     let block = UInt64(disk.f_bsize)
-    out += "T\t\(epochMs)\t\(permille)\t\(memTotal)\t\(mem.demand)\t\(mem.used)\t\(mem.compressed)\t\(swap.xsu_used)\t\(swap.xsu_total)\t\(pressure)\t\(UInt64(disk.f_bavail) * block)\t\(UInt64(disk.f_blocks) * block)\t\(cores)\t\(boot.tv_sec)\t\(ownCpuMs())\n"
+    out += "T\t\(epochMs)\t\(permille)\t\(memTotal)\t\(mem.used)\t\(mem.compressed)\t\(swap.xsu_used)\t\(swap.xsu_total)\t\(pressure)\t\(UInt64(disk.f_bavail) * block)\t\(UInt64(disk.f_blocks) * block)\t\(cores)\t\(boot.tv_sec)\t\(ownCpuMs())\n"
     out += lines
     out += "E\t\(wantsOthers ? "o" : "-")\t\(wantsFootprints ? "f" : "-")\n"
     FileHandle.standardOutput.write(out.data(using: .utf8)!)
