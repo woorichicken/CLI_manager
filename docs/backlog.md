@@ -165,6 +165,22 @@ Any session may append to `## Open` without running a curation skill.
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
+### 맥 그룹을 API 로 만들고 빼기 (2026-12-24 사람 결정: 열기 — 다음 그룹 PR)
+
+- 관찰 — 그룹은 API 로 읽기만 된다(`GET /v1/group`). 결정 0035 「Only the person adds or removes」 가 막아 두었고, 멤버의 `DELETE /v1/hosts/:host` 는 409 `in_group` 이다. 사람(12-24): 「당연히 필요하고 관리할 수 있어야」.
+- 방향 — 이미 등록된 맥끼리 묶기와 빼기를 REST·MCP 로. 화면과 같은 함수(`MacGroup.confirm`·`remove`·`removePlan`)를 쓴다. 새 맥 넣기는 암호를 물을 수 있어 화면에서만. 같은 PR 에서 0035 의 그 규칙을 먼저 고친다.
+- 트리거 — 맥 그룹이 든 첫 판(12-25 새벽 릴리즈 예정)이 나간 뒤.
+
+### 폰에서 맥 그룹에 넣기·빼기 (2026-12-24 사람 결정: 백로그)
+
+- 관찰 — My Macs(보기·넣기·빼기)는 Mac 화면에만 있다(결정 0035). 폰에서 맥끼리의 로그인을 바꾸는 길은 없다.
+- 트리거 — 밖에서 맥을 빼야 하는 일(잃어버린 맥 등)이 실제로 생길 때. 방향 — 보기와 빼기부터.
+
+### ssh 연결 폴더 주인 확인을 그룹 밖의 원격 연결에도 (2026-12-24 사람 결정: 보류)
+
+- 관찰 — 이어 둔 연결은 `/tmp/climanager-ssh-<uid>`(`src/main/index.ts` `remoteSshControlDir`)에 있고 이름을 누구나 짐작할 수 있다. 링크나 남의 폴더인지 보는 `privateFolder`(`src/main/group/groupFiles.ts`)는 그룹의 연결(`AddMac.ts`·`groupOverSsh.ts`)만 부른다. 같은 맥에 다른 사용자가 있을 때만 문제가 된다. 코드로만 확인.
+- 트리거 — 여러 사람이 쓰는 맥에서 원격 연결을 쓰거나 `remoteSshControlDir` 를 다시 만질 때. 방향 — 폴더를 만드는 자리마다 `privateFolder` 를 부른다.
+
 ### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
 
 - 관찰 — 폰에는 Autocron·체크리스트·Loop·인박스 화면이 없다(봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
