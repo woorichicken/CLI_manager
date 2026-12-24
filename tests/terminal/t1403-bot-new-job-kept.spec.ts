@@ -1,23 +1,34 @@
 import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
-/** T1403 — on the bot screen of another Mac's bot, a new job being written stays when an earlier Edit is answered late. */
+/**
+ * T1403 — on the bot screen of another Mac's bot: a new job being written stays when an earlier Edit is answered late, and
+ * the jobs under the form say what happened to them once it is closed.
+ */
 
 const ENTRY = `
 import { createRoot } from 'react-dom/client'
 import { BotsPage } from '@r/components/Bots/BotsPage'
 
 document.hasFocus = () => true
-const cron = { id: 'c1', name: 'Morning round', enabled: true, schedule: '0 9 * * *', mode: 'bot', bot: 'ops', prompt: 'look around', nextRunAt: null, createdBy: 'app', lastRun: null, runs: [] }
+const cron = { id: 'c1', name: 'Morning round', enabled: true, schedule: '0 9 * * *', mode: 'bot', bot: 'ops', prompt: 'look around', missed: { policy: 'once', withinMinutes: 360 }, nextRunAt: null, createdBy: 'app', lastRun: null, runs: [] }
 const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
+const crons = [cron]
 let answer = () => {}
 const api = {
     listBots: async () => ({ root: '', bots: [] }),
     listRemoteBots: async () => [{ hostId: 'h', hostName: 'Mini', host: 'mini', problem: null, bots: [{ name: 'ops', sessionId: null, openItems: 0, needsYou: 0, memory: null }] }],
     listCrons: async () => ({ success: true, data: { crons: [] } }),
     getSharedWork: async () => ({ macs: [mini], items: [] }),
-    remoteBotDetails: async () => ({ memory: null, details: null, crons: [cron], webhooks: null, problems: {}, readAt: 1 }),
+    remoteBotDetails: async () => ({ memory: null, details: null, crons: [...crons], webhooks: null, problems: {}, readAt: 1 }),
     getOwnerCron: () => new Promise((resolve) => { answer = () => resolve({ ok: true, value: { cron, rev: 'r1' } }) }),
+    saveOwnerCron: async (mac, id, input) => {
+        const saved = { ...cron, id: 'c2', name: input.name }
+        crons.push(saved)
+        return { ok: true, value: { cron: saved, rev: 'r2' } }
+    },
+    actOnOwnerCron: async () => ({ ok: false, message: 'Mini does not answer.' }),
+    remoteBotCron: async () => ({ ok: false, message: 'Mini refused.' }),
     getOwnerCronChoices: async () => ({ ok: true, value: { folders: [], bots: ['ops'], loops: [] } }),
     getChecklists: async () => [], getRemoteSessionStates: async () => ({}), getHostCatalog: async () => ({ hosts: [] }), listRemoteBotItems: async () => ({ items: [], problem: null }),
     getBotWebhooks: async () => ({ enabled: false, port: 0, running: false, hooks: [] })
@@ -65,4 +76,32 @@ test('T1403 a line being written for the bot while Edit waits is still there aft
     await expect(line).toBeHidden()
     await view.page.getByTestId('autocron-form').getByRole('button', { name: 'Cancel' }).click()
     await expect(line).toHaveValue('look at the queue')
+})
+
+const job = (id: string) => view.page.locator(`[data-bot-cron="${id}"]`)
+const cancel = (): Promise<void> => view.page.getByTestId('autocron-form').getByRole('button', { name: 'Cancel' }).click()
+
+test('T1403 a new job that was saved but not run says so', async () => {
+    await view.page.locator('[data-bot-cron-new="prompt"]').click()
+    await view.page.getByRole('button', { name: 'Save & run now' }).click()
+    await expect(job('c2').locator('[data-bot-cron-message]')).toHaveText('Saved, but not run. Mini does not answer.')
+})
+
+test('T1403 a refusal is not shown any more once the job was opened', async () => {
+    await answerEdit()
+    await cancel()
+    await job('c1').locator('[data-bot-cron-run]').click()
+    await expect(job('c1').locator('[data-bot-cron-message]')).toHaveText('Mini refused.')
+    await job('c1').locator('[data-bot-cron-edit]').click()
+    await answerEdit()
+    await cancel()
+    await expect(job('c1').locator('[data-bot-cron-message]')).toHaveCount(0)
+})
+
+test('T1403 a new job given up while Edit waits leaves the jobs usable', async () => {
+    await expect(job('c1').locator('[data-bot-cron-run]')).toBeDisabled()
+    await view.page.locator('[data-bot-cron-new="prompt"]').click()
+    await cancel()
+    await expect(job('c1').locator('[data-bot-cron-run]')).toBeEnabled()
+    await expect(job('c1').locator('[data-bot-cron-edit]')).toBeEnabled()
 })
