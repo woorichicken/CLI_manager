@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { startupPromptAnswer } from '../../src/renderer/src/utils/startupPrompts'
+import { Terminal } from '@xterm/headless'
+import { startupPromptAnswer, watchStartupPrompts } from '../../src/renderer/src/utils/startupPrompts'
 
 /**
  * T1452 (unit) — After a restart the app answers Claude's folder question for a session it resumes. It answers the question
@@ -22,4 +23,19 @@ test('T1452 the question itself is still answered', () => {
     expect(startupPromptAnswer(live)).toEqual(['\x1b[B', '\r'])
     expect(startupPromptAnswer(['⏺ It asks:', ...DIALOG, '', '', ...live])).toEqual(['\x1b[B', '\r'])
     expect(startupPromptAnswer(['  No, exit', '❯ Yes, I trust this folder'])).toEqual(['\r'])
+})
+
+test('T1452 the program is answered at the bottom of its terminal, also while the person reads further up', async () => {
+    const term = new Terminal({ cols: 80, rows: 8, scrollback: 100, allowProposedApi: true })
+    const write = (rows: string[]): Promise<void> => new Promise((done) => term.write(rows.join('\r\n'), done))
+    await write(['✨ Update available! 0.155.1 -> 0.159.2', '› 1. Update now', '  2. Skip', '  Press enter to continue', ...Array<string>(20).fill('')])
+    term.scrollToTop()
+
+    const keys: string[] = []
+    const stop = watchStartupPrompts(term, (key) => keys.push(key))
+    await write([' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel'])
+    expect(term.buffer.active.viewportY).toBe(0)
+    await expect.poll(() => keys, { timeout: 5_000 }).toEqual(['\x1b[B', '\r'])
+    stop()
+    term.dispose()
 })

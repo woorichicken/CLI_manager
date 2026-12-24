@@ -93,7 +93,7 @@ export function startupPromptAnswer(screenLines: string[]): string[] | null {
 /** The slice of an xterm Terminal the watcher reads. */
 export interface PromptWatchTerminal {
     rows: number
-    buffer: { active: { viewportY: number; getLine(row: number): { translateToString(trimRight?: boolean): string } | undefined } }
+    buffer: { active: { baseY: number; getLine(row: number): { translateToString(trimRight?: boolean): string } | undefined } }
     onWriteParsed(listener: () => void): { dispose(): void }
 }
 
@@ -106,11 +106,12 @@ const SETTLE_MS = 1_500
 /** Codex can ask twice in a row (update, then trust); a few retries on top. */
 const MAX_ANSWERS = 5
 
+/** The rows the program draws on, also while the person has scrolled up to read. */
 function screenLines(term: PromptWatchTerminal): string[] {
     const buffer = term.buffer.active
     const lines: string[] = []
     for (let row = 0; row < term.rows; row++) {
-        lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '')
+        lines.push(buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
     }
     return lines
 }
