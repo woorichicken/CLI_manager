@@ -1,0 +1,99 @@
+import { test, expect } from '@playwright/test'
+import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+
+/**
+ * T1447 — What is typed on the phone's Terminal is not lost: back after a while away the terminal opens a fresh socket, as
+ * the chat does (the old one can look open and be dead) and shows the same lines as before.
+ */
+
+const LIMIT = 16_000
+
+const ENTRY = `
+import { createRoot } from 'react-dom/client'
+import { PhoneTerminal } from '@r/phone/PhoneTerminal'
+
+const HISTORY = Array.from({ length: 200 }, (_, n) => 'line ' + n).join('\\r\\n')
+const state = { sockets: [] as FakeSocket[], delivered: [] as string[] }
+class FakeSocket {
+    static OPEN = 1
+    readyState = 1
+    dead = false
+    onmessage: ((event: { data: string }) => void) | null = null
+    onclose: (() => void) | null = null
+    constructor() {
+        state.sockets.push(this)
+        setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'snapshot', data: HISTORY, cols: 80, rows: 24, role: 'drive' }) }), 0)
+    }
+    send(raw: string) {
+        if (this.dead) return
+        const { data } = JSON.parse(raw)
+        if (data.length > ${LIMIT}) this.onmessage?.({ data: JSON.stringify({ type: 'error', reason: 'too_large', message: 'Input is limited.' }) })
+        else state.delivered.push(data)
+    }
+    close() { this.readyState = 3 }
+}
+Object.assign(window, {
+    WebSocket: FakeSocket,
+    phone: state,
+    away(ms: number) {
+        const show = (value: string) => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value })
+            document.dispatchEvent(new Event('visibilitychange'))
+        }
+        show('hidden')
+        const now = Date.now
+        Date.now = () => now() + ms
+        if (ms > 5_000) state.sockets.forEach((socket) => { socket.dead = true })
+        show('visible')
+    }
+})
+createRoot(document.getElementById('root')!).render(<PhoneTerminal sessionId="s-1" deviceRole="drive" />)
+`
+
+let view: ComponentPage
+
+test.beforeEach(async () => {
+    view = await openComponentPage(ENTRY)
+    view.page.setDefaultTimeout(5_000)
+    await expect(view.page.getByTestId('phone-terminal')).toHaveAttribute('data-status', 'live')
+    await view.page.getByTestId('phone-terminal-type').click()
+})
+test.afterEach(async () => view.close())
+
+const delivered = (): Promise<string[]> => view.page.evaluate(() => (window as any).phone.delivered)
+const type = async (text: string): Promise<void> => {
+    await view.page.getByTestId('phone-terminal-line').fill(text)
+    await view.page.getByTestId('phone-terminal-send').click()
+}
+
+test('a line goes with its Enter', async () => {
+    await type('ls')
+    await expect.poll(delivered).toEqual(['ls', '\r'])
+})
+
+test('a line typed after the phone was away reaches the Mac', async () => {
+    await view.page.evaluate(() => (window as any).away(60_000))
+    await expect(view.page.getByTestId('phone-terminal')).toHaveAttribute('data-status', 'live')
+    await type('ls')
+    await expect.poll(delivered).toEqual(['ls', '\r'])
+})
+
+test('a short look elsewhere keeps the connection', async () => {
+    await view.page.evaluate(() => (window as any).away(2_000))
+    await type('ls')
+    await expect.poll(delivered).toEqual(['ls', '\r'])
+    expect(await view.page.evaluate(() => (window as any).phone.sockets.length)).toBe(1)
+})
+
+test('lines read further up are still there after the phone was away', async () => {
+    const top = view.page.locator('.xterm-rows > div').first()
+    await expect(top).toHaveText('line 176')
+    await view.page.getByLabel('Page up').click()
+    await view.page.getByLabel('Page up').click()
+    await expect(top).not.toHaveText('line 176')
+    const read = await top.innerText()
+    await view.page.evaluate(() => (window as any).away(60_000))
+    await expect(view.page.getByTestId('phone-terminal')).toHaveAttribute('data-status', 'live')
+    await view.page.waitForTimeout(500)
+    await expect(top).toHaveText(read)
+})

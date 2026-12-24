@@ -27,6 +27,8 @@ export const TERMINAL_THEME = { background: '#0f0f12', foreground: '#e0e0e0', cu
 const RECONNECT_BASE_MS = 250
 const RECONNECT_MAX_MS = 5000
 const STABLE_MS = 10_000
+/** Away from the page this long, the socket is not trusted on return — the chat's rule (phoneChatTransport.ts). */
+const STALE_AFTER_MS = 5_000
 export const FONT_SIZE = 13
 /** before the bundled font has loaded, and for what it does not hold (box drawing, symbols) */
 const FALLBACK_FONT = 'Menlo, "SF Mono", Monaco, "Courier New", monospace'
@@ -138,15 +140,20 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                     return
                 }
                 switch (message.type) {
-                    case 'snapshot':
+                    case 'snapshot': {
+                        // read further up: as far from the end after the new history as before it, as the chat keeps its place
+                        const above = term.buffer.active.baseY - term.buffer.active.viewportY
                         term.reset()
                         term.resize(message.cols, message.rows)
-                        term.write(message.data)
+                        term.write(message.data, () => {
+                            if (above > 0 && termRef.current === term) term.scrollLines(-above)
+                        })
                         setSize({ cols: message.cols, rows: message.rows })
                         setRole(message.role)
                         setStatus('live')
                         liveSince = Date.now()
                         break
+                    }
                     case 'output':
                         term.write(message.data)
                         break
@@ -177,12 +184,31 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             }
         }
         open()
-        // back on the page or the network: a waiting retry goes now
-        const now = (): void => {
-            if (stopped || retry === null || document.visibilityState !== 'visible') return
-            window.clearTimeout(retry)
-            retry = null
-            open()
+        // Back on the page or the network: a waiting retry goes now. Back after a while away, the socket may look open and
+        // be dead (Android froze the page): a line typed into it was cleared from the box and never reached the Mac.
+        let hiddenAt: number | null = null
+        const now = (event: Event): void => {
+            if (document.visibilityState !== 'visible') {
+                hiddenAt ??= Date.now()
+                return
+            }
+            const away = (hiddenAt !== null && Date.now() - hiddenAt >= STALE_AFTER_MS) || (event as PageTransitionEvent).persisted === true
+            hiddenAt = null
+            if (stopped) return
+            if (retry !== null) {
+                window.clearTimeout(retry)
+                retry = null
+                open()
+            } else if (away) {
+                const old = socketRef.current
+                if (old) {
+                    old.onclose = null
+                    old.onmessage = null
+                    old.close()
+                }
+                liveSince = 0
+                open()
+            }
         }
         document.addEventListener('visibilitychange', now)
         window.addEventListener('online', now)
