@@ -220,7 +220,8 @@ has to be seen there, and an answer given there must not be lost without a word.
   (`canSendAnswerAgain`; only the bots the phone shows). Watch and drive read it, from the phone page only (another site 403). Every
   text is masked. A link goes along only when it is a web address the mask leaves alone and is not the Mac itself (`localhost`,
   `127.*`, `[::1]`, `0.0.0.0`, `*.local`); a view-only device gets none that may sign it in (`visitUrl`: codes,
-  invites, resets), nor one written in the words. Else the row says that there is one. The list's
+  invites, resets; and any address with a login in it or something after `#`, which that check does not see), nor one written in the
+  words of a request or an answer. Else the row says that there is one. The list's
   poll carries `needs`, the count on the bell in the list's head: the number the Mac's bell last counted and the checklists that
   poll has read, no read of its own. The same button holds the alerts switch now.
 - **Marking.** `POST /api/phone/inbox/read` `{ requests: [{ id, seenAt, clear? }] }`, `drive` only, asked again after the

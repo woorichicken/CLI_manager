@@ -18,25 +18,32 @@ export function maskSentAnswer<T extends PhoneUndeliveredAnswer>(row: T, mask: M
 
 const MAC_ITSELF = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]|.+\.local)\.?$/
 
-/** The link as this phone gets it, or null: `localhost` on a phone is the phone. A view-only device gets none that may sign it in. */
-function linkFor(url: string, role: PhoneRole, mask: Mask): string | null {
-    if (!URL.canParse(url)) return null
-    const { protocol, hostname } = new URL(url)
-    if (!/^https?:$/.test(protocol) || MAC_ITSELF.test(hostname) || mask.maskLine(url) !== url) return null
-    return role === 'drive' ? url : visitUrl(url)
-}
-
-/** The same for an address written in the words. */
+/** Sign-in links out of the words. `visitUrl` judges an address without its login and what follows `#`, so one that has either goes too. */
 const withoutSignIns = (text: string): string => text.replace(ADDRESS, (found) => {
-    const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(found) ? found : `https://${found}`
-    return /^https?:/i.test(address) && visitUrl(address) === null ? '(link)' : found
+    const address = `https://${found.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}`
+    if (!URL.canParse(address)) return '(link)'
+    const { username, password, hash } = new URL(address)
+    return username || password || hash || visitUrl(address) === null ? '(link)' : found
 })
 
-function maskRequest({ url, linkHidden, ...request }: PhoneInboxRequest, role: PhoneRole, mask: Mask): PhoneInboxRequest {
-    const link = url === undefined ? null : linkFor(url, role, mask)
-    const words = mask.maskLine(request.text)
+/** What a device may read: a view-only one gets no address that may sign it in. */
+function maskFor(role: PhoneRole, mask: Mask): Mask {
+    if (role === 'drive') return mask
+    const line = (text: string): string => withoutSignIns(mask.maskLine(text))
+    return { maskLine: line, maskLines: (lines) => mask.maskLines?.(lines).map(withoutSignIns) ?? lines.map(line) }
+}
+
+/** The link as this phone gets it, or null: `localhost` on a phone is the phone. */
+function linkFor(url: string, mask: Mask): string | null {
+    if (!URL.canParse(url)) return null
+    const { protocol, hostname } = new URL(url)
+    return /^https?:$/.test(protocol) && !MAC_ITSELF.test(hostname) && mask.maskLine(url) === url ? url : null
+}
+
+function maskRequest({ url, linkHidden, ...request }: PhoneInboxRequest, mask: Mask): PhoneInboxRequest {
+    const link = url === undefined ? null : linkFor(url, mask)
     return {
-        ...request, sessionName: request.sessionName === null ? null : mask.maskLine(request.sessionName), text: role === 'drive' ? words : withoutSignIns(words),
+        ...request, sessionName: request.sessionName === null ? null : mask.maskLine(request.sessionName), text: mask.maskLine(request.text),
         ...(link !== null ? { url: link } : url !== undefined || linkHidden ? { linkHidden: true as const } : {})
     }
 }
@@ -59,10 +66,11 @@ export async function handlePhoneInbox(req: http.IncomingMessage, res: http.Serv
         else if (!deps.stillAllowed()) refuseRevoked(res)
         else {
             const { requests, undelivered, pending } = inbox.read()
+            const mask = maskFor(deps.access.role, deps)
             const reply: PhoneInboxResponse = {
-                requests: requests.map((request) => maskRequest(request, deps.access.role, deps)),
-                undelivered: undelivered.map((row) => maskSentAnswer(row, deps)),
-                ...(pending ? { pending: pending.map((row) => maskSentAnswer(row, deps)) } : {})
+                requests: requests.map((request) => maskRequest(request, mask)),
+                undelivered: undelivered.map((row) => maskSentAnswer(row, mask)),
+                ...(pending ? { pending: pending.map((row) => maskSentAnswer(row, mask)) } : {})
             }
             send(res, 200, reply)
         }

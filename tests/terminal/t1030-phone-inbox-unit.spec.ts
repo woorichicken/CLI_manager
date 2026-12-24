@@ -218,6 +218,37 @@ test.describe('T1030 phone inbox', () => {
         expect(await links(watch.cookie)).toEqual({ given: [...plain].sort(), hidden: mac.length + signIn.length })
     })
 
+    test('what signs in after the #, a login in the address or an app\'s own link does not reach a view-only phone, in a request or an answer', async () => {
+        const drive = pairAs('drive')
+        const watch = pairAs('watch')
+        const secret = 'abc123'
+        const hidden = [
+            `https://app.example.com/#/reset?code=${secret}`, `https://app.example.com/#/invite/${secret}`, `https://app.example.com/cb#access_token=${secret}`,
+            `https://app.example.com/#${secret}`, `https://sam:${secret}@app.example.com/x`, `app.example.com/#/invite/${secret}`, `slack://T0/magic-login/${secret}`
+        ]
+        for (const [i, url] of hidden.entries()) {
+            ask(`Open ${url} now`, undefined, 100 + i)
+            if (/^https/.test(url)) ask(`button ${i}`, url, 200 + i)
+        }
+        ask('See https://github.com/a/b/pull/12 and climanager://session/1a2b3c4d', 'https://github.com/a/b/pull/12', 300)
+        it.store.data.checklists = [{
+            id: 'c1', title: 'Trip', client: 'x', createdAt: 1, updatedAt: 1,
+            items: [{ id: 'i1', text: 'Which page?', createdAt: 1, assignee: { kind: 'bot', name: 'scout' }, status: 'working', answer: { id: 'n', text: `this one\n${hidden[0]}`, at: 1, client: 'app', wake: { status: 'failed', resend: true, at: 1 } } }]
+        }]
+
+        const seen = await read(watch.cookie)
+        expect(JSON.stringify(seen)).not.toContain(secret)
+        expect(seen.requests.filter((row) => row.text.startsWith('Open ')).map((row) => row.text)).toEqual(hidden.map(() => 'Open (link) now'))
+        const buttons = seen.requests.filter((row) => row.text.startsWith('button '))
+        expect(buttons.map((row) => [row.url, row.linkHidden])).toEqual(buttons.map(() => [undefined, true]))
+        expect(seen.requests.find((row) => row.text.startsWith('See '))).toMatchObject({ text: 'See https://github.com/a/b/pull/12 and climanager://session/1a2b3c4d', url: 'https://github.com/a/b/pull/12' })
+        expect(seen.undelivered.map((row) => row.answer)).toEqual(['this one\n(link)'])
+
+        const typed = await read(drive.cookie)
+        expect(typed.requests.find((row) => row.text === 'button 0')?.url, 'a phone that can type gets it whole').toBe(hidden[0])
+        expect(typed.undelivered.map((row) => row.answer)).toEqual([`this one\n${hidden[0]}`])
+    })
+
     test('a device disconnected while its request is on the way marks nothing', async () => {
         const { cookie, id } = pairAs('drive')
         ask('one')
