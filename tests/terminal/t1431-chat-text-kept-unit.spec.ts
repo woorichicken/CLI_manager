@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test'
 import { parseMarkdown, type InlineNode, type MarkdownBlock } from '../../src/renderer/src/components/ChatView/markdown/parseMarkdown'
 
 /**
- * T1431 (unit) — An answer's own characters stay in it: a `*` with a space on its inner side is a star someone wrote, and an escaped
- * `\|` stays in its table cell.
+ * T1431 (unit) — An answer's own characters stay in it: a `*` with a space on its inner side is a star someone wrote, an escaped
+ * `\|` stays in its table cell, and an address with a pair of parentheses is linked whole.
  */
 
 const words = (nodes: InlineNode[]): string =>
@@ -43,4 +43,21 @@ test('an escaped pipe stays in its cell', () => {
 
 test('a table without one is read as before', () => {
     expect(table('| A | B |\n|---|---|\n| 1 | 2 |\n|  | 4 |')).toEqual([['1', '2'], ['', '4']])
+})
+
+test('a link keeps the parentheses of its address', () => {
+    expect(line('See [the page](https://example.com/wiki/Mercury_(planet)) first')).toEqual([
+        { type: 'text', value: 'See ' },
+        { type: 'link', href: 'https://example.com/wiki/Mercury_(planet)', children: [{ type: 'text', value: 'the page' }] },
+        { type: 'text', value: ' first' }
+    ])
+    expect(line('[shot](/tmp/shot(1).png)')).toEqual([{ type: 'file', path: '/tmp/shot(1).png', children: [{ type: 'text', value: 'shot' }] }])
+})
+
+test('a link in parentheses ends where it did', () => {
+    expect(line('([the page](https://example.com/a))')).toEqual([
+        { type: 'text', value: '(' },
+        { type: 'link', href: 'https://example.com/a', children: [{ type: 'text', value: 'the page' }] },
+        { type: 'text', value: ')' }
+    ])
 })
