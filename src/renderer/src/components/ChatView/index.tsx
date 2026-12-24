@@ -85,6 +85,8 @@ export interface ChatViewProps {
      * conversation, so the thread-only empty states and «Show earlier replies» stay off.
      */
     inPanel?: boolean
+    /** The message box takes the keyboard when the chat appears (default true). */
+    focusOnShow?: boolean
     placeholder?: string
     onOpenSessionTerminal?: (sessionId: string, command?: string) => void
     /** Rename a session from the chat — the thread panel's name (b808043e). Absent: the name is only shown. */
@@ -201,7 +203,7 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
     return wrapped
 }
 
-export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, placeholder, onOpenSessionTerminal, onRenameSession, onEndSession, isThread = false, lead, onOpenThreadSession, onShowCopied }: ChatViewProps) {
+export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, focusOnShow = true, placeholder, onOpenSessionTerminal, onRenameSession, onEndSession, isThread = false, lead, onOpenThreadSession, onShowCopied }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
     // The panel beside the Board or the Map keeps its own place: the same session's Chat may be open in the main
@@ -1230,7 +1232,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             onCancelPick={() => setPicked(null)}
                             preferences={preferences}
                             touch={touch}
-                            autoFocus={!panelLike}
+                            autoFocus={!panelLike && focusOnShow}
                             escapeStops={!inPanel}
                             placeholder={placeholder}
                             onSend={sendText}
