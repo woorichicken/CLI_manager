@@ -1,9 +1,8 @@
 import { spawn } from 'child_process'
-import { join } from 'path'
 import { isValidRemoteHost, shQuote } from '../../shared/remoteSession'
 import { GROUP_MAC_ID, type GroupTold } from '../../shared/macGroup'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
-import { privateFolder } from './groupFiles'
+import { groupSshArgs, privateFolder, sshControlPath } from './groupFiles'
 
 const TIMEOUT_MS = 30_000
 const CONNECT_TIMEOUT_SECONDS = 10
@@ -12,12 +11,17 @@ const KILL_GRACE_MS = 2_000
 const INFO_MAX_BYTES = 256 * 1024
 export const TOLD_SENTINEL = '__CLIM_GROUP_TOLD__'
 const ASK_SENTINEL = '__CLIM_GROUP_SAYS__'
+const OPEN_SENTINEL = '__CLIM_GROUP_OPEN__'
 
 export interface OverSshOptions {
     sshBinary?: string
     /** ssh's ControlPath folder, shared with the Control API's calls. */
     controlDir: string
     timeoutMs?: number
+    /** Another connection than the one the rest of the app uses (`signInControlPath`). */
+    controlPath?: string
+    /** More of ssh's options (`signInHostKeys`). */
+    options?: string[]
 }
 
 /**
@@ -49,6 +53,21 @@ export const askCommand = (): string => `exec /bin/sh -c ${shQuote([
     'echo'
 ].join('\n'))}`
 
+/** CLI Manager is open there: something listens where its Control API says it does. The file is gone when it was quit. */
+const openCommand = (): string => `exec /bin/sh -c ${shQuote([
+    'f="${CLIMANAGER_HOME:-$HOME/.climanager}/control-api.json"',
+    'p=$(sed -n \'s|.*"url": *"http://127.0.0.1:\\([0-9][0-9]*\\)".*|\\1|p\' "$f" 2>/dev/null)',
+    `[ -n "$p" ] && /usr/bin/nc -z -w 3 127.0.0.1 "$p" >/dev/null 2>&1 && echo ${OPEN_SENTINEL}`,
+    'exit 0'
+].join('\n'))}`
+
+export async function openOverSsh(destination: string, options: OverSshOptions): Promise<boolean> {
+    return (await runOverSsh(destination, openCommand(), Buffer.alloc(0), options)).split('\n').some((line) => line.trim() === OPEN_SENTINEL)
+}
+
+/** It has no such file: an app from before decision 0035, or one that was never open. */
+export class NothingSaid extends Error {}
+
 /** Tells one Mac of the group, over this Mac's own ssh. Doing it twice changes nothing there. */
 export async function tellOverSsh(destination: string, told: GroupTold, options: OverSshOptions): Promise<void> {
     const body = Buffer.from(JSON.stringify(told))
@@ -64,7 +83,7 @@ export async function askOverSsh(destination: string, options: OverSshOptions): 
     const out = await runOverSsh(destination, askCommand(), Buffer.alloc(0), options)
     const lines = out.split('\n')
     const said = lines.slice(lines.findIndex((line) => line.trim() === ASK_SENTINEL) + 1).join('\n').trim()
-    if (!said) throw new Error('Its CLI Manager has written nothing about groups yet.')
+    if (!said) throw new NothingSaid('Its CLI Manager has written nothing about groups yet.')
     return JSON.parse(said)
 }
 
@@ -77,11 +96,13 @@ function runOverSsh(destination: string, command: string, input: Buffer, options
     }
     return new Promise((resolve, reject) => {
         const child = spawn(options.sshBinary ?? 'ssh', [
+            ...groupSshArgs(destination),
             '-o', 'BatchMode=yes',
             '-o', `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
             '-o', 'ControlMaster=auto',
-            '-o', `ControlPath=${join(options.controlDir, '%C')}`,
+            '-o', `ControlPath=${options.controlPath ?? sshControlPath(destination, options.controlDir)}`,
             '-o', `ControlPersist=${CONTROL_PERSIST_SECONDS}`,
+            ...(options.options ?? []),
             destination,
             command
         ], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })

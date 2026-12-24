@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { setRemoteHostNames } from '../../shared/remoteSession'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
 import { SendToAgentHost } from './components/SendToAgentDialog'
@@ -182,6 +183,16 @@ function App() {
     useEffect(() => {
         activeSessionIdRef.current = activeSession?.id ?? null
     }, [activeSession])
+    // what a Mac of the group is called, for every place that shows where a session runs
+    const [, setHostNamesRead] = useState(0)
+    useEffect(() => {
+        const read = (hosts: Parameters<typeof setRemoteHostNames>[0]): void => {
+            setRemoteHostNames(hosts)
+            setHostNamesRead((times) => times + 1)
+        }
+        void window.api.listRemoteHosts().then(read).catch(() => undefined)
+        return window.api.onRemoteHostsChanged(read)
+    }, [])
     const [settingsOpen, setSettingsOpen] = useState(false)
     useEffect(() => {
         if (settingsOpen) noteScreenChoice()

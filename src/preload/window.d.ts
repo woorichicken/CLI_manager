@@ -46,7 +46,15 @@ declare global {
             removeRemoteHost: (id: string) => Promise<boolean>
             getMacGroup: () => Promise<import('../shared/macGroup').MacGroupView>
             confirmMacGroup: (macIds: string[]) => Promise<{ ok: true } | { ok: false; message: string }>
+            startAddMac: (address: string, newKey?: boolean) => Promise<import('../shared/macGroup').GroupAddStep>
+            signInToMac: (cols: number, rows: number) => Promise<boolean>
+            typeToMac: (data: string) => void
+            lookAtMac: () => Promise<import('../shared/macGroup').GroupAddStep>
+            confirmAddMac: () => Promise<{ ok: true } | { ok: false; message: string }>
+            cancelAddMac: () => Promise<void>
+            onMacSignIn: (callback: (said: { data?: string; signedIn?: boolean }) => void) => () => void
             macGroupNotNow: () => Promise<void>
+            makeMacLogins: (macId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             onMacGroupChanged: (callback: () => void) => () => void
             listChatMacs: () => Promise<import('../shared/macMention').ChatMac[]>
             openChatOnMac: (sessionId: string, macId: string, task: string) => Promise<import('../shared/macMention').OpenOnMacResult>

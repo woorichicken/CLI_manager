@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Loader2, Monitor } from 'lucide-react'
+import { Loader2, Monitor, Plus } from 'lucide-react'
 import { asOfWords } from '../../../../shared/hostCatalog'
-import { groupMacWords, macNames, type GroupCandidate, type GroupChip, type GroupMacView, type MacGroupView } from '../../../../shared/macGroup'
+import { GROUP_PROBLEM_TEXT, groupMacWords, macNames, type GroupCandidate, type GroupChip, type GroupMacView, type MacGroupView } from '../../../../shared/macGroup'
 import type { RemoteHost } from '../../../../shared/remoteHosts'
+import { AddMacDialog } from './AddMacDialog'
 import { RemoteHostForm } from './RemoteHostForm'
 import { CheckResult, useHostCheck } from './RemoteHostRow'
 
@@ -35,8 +36,27 @@ function accountOf(host: RemoteHost): string | null {
     return host.claudeAccount.mode === 'aswap' ? 'Claude: follows aswap' : `Claude: ${host.claudeAccount.name}`
 }
 
+/** Which login is missing, what the app would write to make it, and the button: nothing is written before it. */
+function MissingLogins({ mac }: { mac: GroupMacView }) {
+    const [error, setError] = useState<string | null>(null)
+    const on = (pick: 'from' | 'to'): string => macNames([...new Set(mac.missing.map((login) => login[pick]))])
+    const make = async (): Promise<void> => {
+        const answer = await window.api.makeMacLogins(mac.id).catch(() => ({ ok: false as const, message: 'Could not ask for it.' }))
+        setError(answer.ok ? null : answer.message)
+    }
+    return (
+        <div className="mt-2 space-y-1.5" data-testid="group-mac-missing">
+            <p className="text-[11px] text-gray-400">
+                {mac.missing.map((login) => `${login.from} cannot open ${login.to}`).join(', ')}. CLI Manager can make {mac.missing.length > 1 ? 'those logins' : 'that login'}: an ssh key on {on('from')}, and a line marked climanager-group in ~/.ssh/authorized_keys on {on('to')}. Your own lines are not touched.
+            </p>
+            <button type="button" onClick={() => void make()} className={button} data-testid="group-mac-make-logins">Make {mac.missing.length > 1 ? 'those logins' : 'that login'}</button>
+            {error && <p className="text-[11px] text-red-400" role="alert">{error}</p>}
+        </div>
+    )
+}
+
 /** One Mac of the group, once however many names it has here. */
-function MacRow({ mac, hosts }: { mac: GroupMacView; hosts: RemoteHost[] }) {
+function MacRow({ mac, hosts, onSignIn }: { mac: GroupMacView; hosts: RemoteHost[]; onSignIn: (address: string) => void }) {
     const entries = hosts.filter((host) => mac.hostIds.includes(host.id))
     const [editing, setEditing] = useState<string | null>(null)
     const { checking, result, run } = useHostCheck(entries[0])
@@ -74,6 +94,10 @@ function MacRow({ mac, hosts }: { mac: GroupMacView; hosts: RemoteHost[] }) {
                     {warnings.map((warning) => <p key={warning} className="text-[11px] text-amber-300" data-group-mac-warning>{warning}</p>)}
                 </div>
             </div>
+            {mac.missing.length > 0 && <MissingLogins mac={mac} />}
+            {mac.signIn && (
+                <button type="button" onClick={() => onSignIn(mac.signIn!)} className={`${button} mt-2`} data-testid="group-mac-sign-in">Sign in again…</button>
+            )}
             {entries.length > 0 && (
                 <div className="mt-2 flex items-center gap-2 flex-wrap">
                     <button type="button" onClick={run} disabled={checking} className={`${button} flex items-center gap-1`} data-testid="group-mac-check">
@@ -92,6 +116,28 @@ function MacRow({ mac, hosts }: { mac: GroupMacView; hosts: RemoteHost[] }) {
     )
 }
 
+/** This Mac, with what another one needs to add it: its address, and the fingerprint ssh will show there. */
+function ThisMac({ me }: { me: MacGroupView['me'] }) {
+    return (
+        <li className="rounded border border-white/10 bg-black/20 p-3 flex items-start gap-3" data-group-mac={me.id}>
+            <Monitor size={15} className="mt-0.5 shrink-0 text-teal-300" />
+            <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                    <span className="text-sm text-white truncate" data-group-mac-name>{me.name}</span>
+                    <span className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-gray-400 bg-white/5">This Mac</span>
+                </div>
+                {me.address && me.fingerprint && (
+                    <p className="text-[11px] text-gray-500 break-all select-text" data-testid="this-mac-address">
+                        To add it from another Mac: <span className="font-mono text-gray-300">{me.address}</span> · <span className="font-mono">{me.fingerprint}</span>
+                    </p>
+                )}
+                {!me.problem && me.off && <p className="text-[11px] text-gray-500" data-testid="this-mac-remote-login-off">To add this Mac from another one, turn on Remote Login for your user: System Settings › General › Sharing.</p>}
+                {me.problem && <p className="text-[11px] text-amber-300" data-testid="this-mac-problem">{GROUP_PROBLEM_TEXT[me.problem].replace(/\bthere\b/g, 'here').replace(/^Its /, 'This Mac\'s ')}</p>}
+            </div>
+        </li>
+    )
+}
+
 /** What a Mac is waiting for, before it is confirmed. */
 function candidateLines(macs: GroupCandidate[], me: string): string[] {
     const named = (pick: (mac: GroupCandidate) => boolean): string[] => macs.filter(pick).map((mac) => mac.name)
@@ -99,11 +145,14 @@ function candidateLines(macs: GroupCandidate[], me: string): string[] {
     const update = named((mac) => mac.update)
     const oneWay = named((mac) => !mac.off && !mac.update && mac.reachesBack === false)
     const twice = named((mac) => mac.otherNames.length > 0)
+    const logins = macs.flatMap((mac) => mac.needs)
     return [
         ...(twice.length ? [`${macNames(twice)} ${twice.length > 1 ? 'are' : 'is'} listed here under two names. ${twice.length > 1 ? 'Each' : 'It'} counts as one Mac; both names and their Claude accounts stay.`] : []),
         ...(off.length ? [`${macNames(off)} ${off.length > 1 ? 'are' : 'is'} off and hears of it when it is on.`] : []),
         ...(update.length ? [`${macNames(update)}: its CLI Manager is too old for groups. It takes part after its update.`] : []),
-        ...(oneWay.length ? [`${macNames(oneWay)} does not have ${me} in its own Remote hosts.`] : [])
+        ...(logins.length
+            ? [`${logins.map((login) => `${login.from} cannot open ${login.to} yet`).join(', ')}: CLI Manager makes ${logins.length > 1 ? 'those logins' : 'that login'} — an ssh key on ${macNames([...new Set(logins.map((login) => login.from))])}, and a line marked climanager-group in ~/.ssh/authorized_keys on ${macNames([...new Set(logins.map((login) => login.to))])}. Your own lines are not touched.`]
+            : [...(oneWay.length ? [`${macNames(oneWay)} does not have ${me} in its own Remote hosts.`] : []), 'No key or ssh file is changed.'])
     ]
 }
 
@@ -150,7 +199,7 @@ function Offer({ view, macs, onNotNow }: { view: MacGroupView; macs: GroupCandid
                             ))}
                         </div>
                     )}
-                    <p className="text-xs text-gray-400" data-mac-group-lines>{[...candidateLines(free, view.me.name), 'No key or ssh file is changed.'].join(' ')}</p>
+                    <p className="text-xs text-gray-400" data-mac-group-lines>{candidateLines(free, view.me.name).join(' ')}</p>
                 </>
             )}
             {elsewhere.map((mac) => (
@@ -176,23 +225,28 @@ function Offer({ view, macs, onNotNow }: { view: MacGroupView; macs: GroupCandid
 /** Settings › Remote hosts › My Macs (decision 0035): the person's Macs that are one group. */
 export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[] }) {
     const [asked, setAsked] = useState(false)
+    const [adding, setAdding] = useState<{ address?: string } | null>(null)
     const offered = view.candidates.length > 0 && (!view.dismissed || asked)
     return (
         <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="my-macs" data-group={view.macs ? 'true' : 'false'}>
-            <h3 className="text-sm font-semibold text-white">My Macs</h3>
+            <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-white">My Macs</h3>
+                {(view.macs || view.candidates.length === 0 || view.dismissed) && (
+                    <button type="button" onClick={() => setAdding({})} className="px-2.5 py-1 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1" data-testid="add-mac">
+                        <Plus size={12} /> Add a Mac
+                    </button>
+                )}
+            </div>
+            {adding && <AddMacDialog address={adding.address} onClose={() => setAdding(null)} />}
             <p className="text-xs text-gray-400">
                 Your Macs that run CLI Manager. Each is registered on the others, and notices, Autocron jobs, checklists, loops and the inbox are shared
                 between them.
             </p>
             {view.apiOff && <p className="text-xs text-amber-300" data-testid="my-macs-api-off">This Mac&apos;s Control API is off (Settings › Agents), so your other Macs are not reached and nothing is shared.</p>}
-            {view.macs && (
+            {(view.macs || view.candidates.length === 0) && (
                 <ul className="space-y-2" data-testid="my-macs-list">
-                    <li className="rounded border border-white/10 bg-black/20 p-3 flex items-center gap-3" data-group-mac={view.me.id}>
-                        <Monitor size={15} className="shrink-0 text-teal-300" />
-                        <span className="text-sm text-white truncate" data-group-mac-name>{view.me.name}</span>
-                        <span className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-gray-400 bg-white/5">This Mac</span>
-                    </li>
-                    {view.macs.map((mac) => <MacRow key={mac.id} mac={mac} hosts={hosts} />)}
+                    <ThisMac me={view.me} />
+                    {(view.macs ?? []).map((mac) => <MacRow key={mac.id} mac={mac} hosts={hosts} onSignIn={(address) => setAdding({ address })} />)}
                 </ul>
             )}
             {offered && <Offer view={view} macs={view.candidates} onNotNow={() => { setAsked(false); void window.api.macGroupNotNow() }} />}
@@ -203,7 +257,7 @@ export function MyMacs({ view, hosts }: { view: MacGroupView; hosts: RemoteHost[
             )}
             {!view.macs && view.candidates.length === 0 && (
                 <p className="text-xs text-gray-500" data-testid="my-macs-empty">
-                    No other Mac yet. Add one below with «Open new sessions in CLI Manager on this host» on; once it answers, it can join here.
+                    No other Mac yet. Add one with CLI Manager on it: you sign in there once.
                 </p>
             )}
         </div>

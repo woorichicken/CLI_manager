@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { aliasMac } from '../../../../shared/macGroup'
 import { BUILTIN_AGENT_TEMPLATES } from '../../../../shared/gettingStarted'
 import { useMainAgent } from '../../hooks/useMainAgent'
 import { remoteHostDestination, type RemoteHost, type RemoteHostInput, type RemoteHostSaveResult } from '../../../../shared/remoteHosts'
@@ -32,6 +33,8 @@ export function RemoteHostForm({ host, initialTarget, member, onSave, onDone }: 
     const [error, setError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
     const destination = remoteHostDestination(target)
+    // an entry the group made: its address is the app's to keep
+    const made = !!host && aliasMac(host.target) !== null
 
     const save = async (): Promise<void> => {
         if (saving) return
@@ -69,8 +72,8 @@ export function RemoteHostForm({ host, initialTarget, member, onSave, onDone }: 
             <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-name">Name</label>
                 <input id="remote-host-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Mac mini" className={fieldClass} data-testid="remote-host-name" autoFocus />
-                <label className="text-[11px] text-gray-500" htmlFor="remote-host-target">ssh target</label>
-                <input id="remote-host-target" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="macmini · user@host · user@host:2222" className={`${fieldClass} font-mono`} data-testid="remote-host-target" spellCheck={false} />
+                {!made && <label className="text-[11px] text-gray-500" htmlFor="remote-host-target">ssh target</label>}
+                {!made && <input id="remote-host-target" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="macmini · user@host · user@host:2222" className={`${fieldClass} font-mono`} data-testid="remote-host-target" spellCheck={false} />}
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-cwd">Default folder</label>
                 <input id="remote-host-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~" className={`${fieldClass} font-mono`} data-testid="remote-host-cwd" spellCheck={false} />
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-agent">Agent</label>
@@ -135,7 +138,7 @@ export function RemoteHostForm({ host, initialTarget, member, onSave, onDone }: 
                 </span>
             </label>}
             <p className="text-[11px] text-gray-500 font-mono truncate" data-testid="remote-host-destination">
-                {target.trim() === '' ? 'Keys and jump hosts stay in ~/.ssh/config.' : destination ? `ssh ${destination}` : 'Not an ssh target this app accepts.'}
+                {made ? 'Reached with the login CLI Manager made for your Macs.' : target.trim() === '' ? 'Keys and jump hosts stay in ~/.ssh/config.' : destination ? `ssh ${destination}` : 'Not an ssh target this app accepts.'}
             </p>
             <div className="flex items-center gap-2">
                 {error && <span className="text-[11px] text-red-400" role="alert" data-testid="remote-host-error">{error}</span>}

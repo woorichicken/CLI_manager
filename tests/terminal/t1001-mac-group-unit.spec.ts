@@ -472,8 +472,10 @@ test.describe('T1001 what one Mac writes on another', () => {
         expect(readGroupTold({ ...told, rows: [...told.rows, { id: 'x y', name: 'n', version: 1, at: 1, by: 'mac-Book' }] })).toBeNull()
         expect(readGroupTold({ ...told, rows: [told.rows[0], told.rows[0]] })).toBeNull()
         expect(readGroupTold({ ...told, from: '../../etc' })).toBeNull()
-        expect(readGroupData({ id: 'group-1', rows: Array.from({ length: 41 }, (_, i) => ({ id: `m${i}`, name: 'n', version: 1, at: 1, by: 'm0' })) })).toBeNull()
-        expect(readGroupData({ id: 'group-12', rows: [{ id: 'm', name: 'a\u0000\n b\u2028c', version: 1, at: 1, by: 'm' }] })!.rows[0].name).toBe('a b c')
+        // too short to be told from an alias of the person's: the app's own ssh config would be passed by
+        expect(readGroupTold({ ...told, rows: [...told.rows, { id: 'mac', name: 'n', version: 1, at: 1, by: 'mac-Book' }] })).toBeNull()
+        expect(readGroupData({ id: 'group-1', rows: Array.from({ length: 41 }, (_, i) => ({ id: `mac-000${i}`, name: 'n', version: 1, at: 1, by: 'mac-0000' })) })).toBeNull()
+        expect(readGroupData({ id: 'group-12', rows: [{ id: 'mac-0001', name: 'a\u0000\n b\u2028c', version: 1, at: 1, by: 'mac-0001' }] })!.rows[0].name).toBe('a b c')
         const row = (over: Partial<GroupRow>): GroupRow => ({ id: 'm', name: 'M', version: 2, at: 1, by: 'a', ...over })
         const pairs: Array<[GroupRow, GroupRow, GroupRow]> = [
             [row({}), row({ version: 3 }), row({ version: 3 })],
@@ -489,7 +491,7 @@ test.describe('T1001 what one Mac writes on another', () => {
     })
 
     test('the words of a row', () => {
-        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, ...over })
+        const mac = (over: Partial<GroupMacView>): GroupMacView => ({ id: 'm', name: 'M', hostIds: ['h'], off: null, appClosed: false, update: false, bothWith: ['A', 'B'], without: [], notTold: [], otherGroup: null, setting: false, signIn: null, problems: [], sameNetwork: false, missing: [], ...over })
         const words = (over: Partial<GroupMacView>): ReturnType<typeof groupMacWords> => groupMacWords(mac(over), () => '3:22 PM')
         expect(words({})).toEqual({ chip: { tone: 'ok', text: 'Registered both ways' }, notes: [], warnings: [] })
         expect(words({ without: [{ name: 'C', off: true }] })).toEqual({ chip: { tone: 'wait', text: 'Registered · 2 of 3' }, notes: ['Registered both ways with A and B.'], warnings: ['C is off.'] })

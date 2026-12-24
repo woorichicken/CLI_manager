@@ -145,7 +145,7 @@ export class CatalogNet {
                 ownItems: () => (mac.before34 ? [] : mac.items),
                 onItemsChange: () => void (mac.itemsTold += 1),
                 macName: () => name,
-                newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`,
+                newMacId: () => `mac-${name.padEnd(4, 'x')}${mac.generation++ ? `-g${mac.generation}` : ''}`,
                 ...this.extras(mac)
             })
             mac.catalog.load()
@@ -216,12 +216,17 @@ export class CatalogNet {
         return { status: 200, body }
     }
 
+    /** The Mac an entry leads to; a net with other names than the Macs' own puts its own in its place. */
+    macOf(target: string): SimMac | undefined {
+        return this.macs.get(target)
+    }
+
     /** One 10 s round: every Mac that is up looks once (and the daemon look of each host it lists reports as it stands). */
     async round(stepMs = 10_000): Promise<void> {
         this.now += stepMs
         for (const mac of this.macs.values()) {
             if (mac.down || mac.appClosed) continue
-            for (const host of mac.hosts) mac.catalog.noteDaemon(host.hostId, this.macs.get(host.target)!.down ? 'down' : 'ok')
+            for (const host of mac.hosts) mac.catalog.noteDaemon(host.hostId, this.macOf(host.target)?.down !== false ? 'down' : 'ok')
             await mac.catalog.tick()
         }
     }
