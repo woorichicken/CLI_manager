@@ -1,6 +1,6 @@
 """Attaches to a pid as a debugger does (ptrace), lets it run, and lets go of it at the first line on stdin.
 With a second argument it does not let go: the program may end, and is held that many seconds more."""
-import ctypes, os, signal, sys, time
+import ctypes, os, signal, subprocess, sys, time
 
 PT_CONTINUE, PT_ATTACH, PT_DETACH = 7, 10, 11
 AS_IT_WAS = ctypes.c_void_p(1)
@@ -22,4 +22,10 @@ sys.stdin.readline()
 os.kill(pid, signal.SIGSTOP)
 os.waitpid(pid, os.WUNTRACED)
 libc.ptrace(PT_DETACH, pid, AS_IT_WAS, 0)
-os.kill(pid, signal.SIGCONT)
+# One SIGCONT may come before the stop is over and be lost, and the program would stay stopped.
+while True:
+    os.kill(pid, signal.SIGCONT)
+    time.sleep(0.05)
+    state = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+    if not state.startswith("T"):
+        break
