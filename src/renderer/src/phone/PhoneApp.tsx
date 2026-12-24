@@ -10,7 +10,7 @@ import { PairScreen } from './PairScreen'
 import { PhoneBoardPanel } from './PhoneBoardPanel'
 import { PhoneMapPanel } from './PhoneMapPanel'
 import { PhoneInboxPanel } from './PhoneInboxPanel'
-import { PhoneJobsPanel } from './PhoneJobsPanel'
+import { isJobsEntry, jobOfEntry, JOBS_ENTRY, PhoneJobsPanel } from './PhoneJobsPanel'
 import { PhoneTabBar, type PhoneTab } from './PhoneTabBar'
 import { keepLayout, readLayout, type ListLayout } from './phoneListLayout'
 import { PhoneDockPanel } from './PhoneDockPanel'
@@ -61,9 +61,9 @@ const USAGE_ENTRY = 'phone-usage'
 const BOARD_ENTRY = 'phone-board'
 const MAP_ENTRY = 'phone-map'
 /** The inbox and Autocron, each open while its entry is the current one, as the Board is: Back from a session opened there lands on it again. */
-const WORK_ENTRIES = { inbox: 'phone-inbox', jobs: 'phone-jobs' } as const
+const WORK_ENTRIES = { inbox: 'phone-inbox', jobs: JOBS_ENTRY } as const
 type WorkPanel = keyof typeof WORK_ENTRIES
-const workPanelOf = (state: unknown): WorkPanel | null => (state === WORK_ENTRIES.inbox ? 'inbox' : state === WORK_ENTRIES.jobs ? 'jobs' : null)
+const workPanelOf = (state: unknown): WorkPanel | null => (state === WORK_ENTRIES.inbox ? 'inbox' : isJobsEntry(state) ? 'jobs' : null)
 /**
  * The entry the session's Related sheet pushed (same address). On a wide screen the list stays tappable beside the
  * sheet, so Board, Dock, Usage or a row can be opened over it: each takes this entry's place, as they take one
@@ -568,7 +568,8 @@ export function PhoneApp() {
     }, [])
     const closeWorkPanel = useCallback(() => {
         setWorkPanel(null)
-        if (workPanelOf(window.history.state) !== null) window.history.back()
+        // a job's own entry lies on the list's
+        if (workPanelOf(window.history.state) !== null) window.history.go(jobOfEntry(window.history.state) ? -2 : -1)
     }, [])
 
     // the session's Related sheet: drawn by SessionScreen, its entry kept here with the panels' (see RELATED_ENTRY)
@@ -856,7 +857,7 @@ export function PhoneApp() {
             {boardOpen && <PhoneBoardPanel data={data} onClose={closeBoard} onOpen={open} />}
             {mapOpen && <PhoneMapPanel data={data} startId={session?.id ?? lastSessionId.current} onClose={closeMap} onOpen={open} />}
             {workPanel === 'inbox' && <PhoneInboxPanel role={me.role} onClose={closeWorkPanel} onOpenSession={openBotSession} />}
-            {workPanel === 'jobs' && <PhoneJobsPanel role={me.role} onClose={closeWorkPanel} onOpenSession={openBotSession} />}
+            {workPanel === 'jobs' && <PhoneJobsPanel role={me.role} macName={me.macName ?? 'This Mac'} onClose={closeWorkPanel} onOpenSession={openBotSession} />}
             {dockPanelOpen && <PhoneDockPanel onClose={closeDockPanel} onOpenSession={openDockSession} {...(me.role === 'drive' ? { onOpenDoc: openDockDoc } : {})} />}
             {dockPanelOpen && dockFile && me.role === 'drive' && ('dock' in dockFile || opensAsDocument(dockFile) ? (
                 <PhoneDocPanel

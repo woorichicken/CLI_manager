@@ -1,9 +1,9 @@
 ---
-description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots
+description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots or Autocron jobs
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-24
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -178,6 +178,30 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   reaches what the Mac person can see in the Bots section, no more.
 - **Still on the Mac.** Making a bot, Wake… with words, End session, the memory and its tidy-up, Remove from Sidebar,
   and any checklist that is not a bot's.
+
+## Amendment 2026-12-24 — the phone sees Autocron jobs, pauses them and runs one now
+
+The person, 2026-12-24, asked for the Mac's work to be reachable from the phone, and set how far for Autocron: see the
+jobs, pause or resume one, run one now. Making, editing and deleting a job stay on the Mac.
+
+- **What «Run now» is.** It starts a job the Mac already has, with the prompt, folder and command kept there: the phone
+  sends which job and nothing else. The run may open a session, as the schedule would have at its time. The phone still
+  makes no job and no session of its own, and nothing it sends becomes a prompt, a folder or a command.
+- **Seeing.** `GET /api/phone/jobs` lists this Mac's jobs and the other Macs' copies
+  ([0034](0034-shared-work-has-one-owner-mac.md)); `GET /api/phone/jobs/<mac|here>/<job>` is one job with its prompt and
+  its last 50 runs, read from the Mac that has it. Watch and drive devices read both, only from the phone page itself.
+  Names, commands, notes and prompts are masked; a job's folder is not sent. While its Mac does not give the job, the
+  answer is the copy kept here and why (`copyOnly`), and the page offers no action.
+- **Acting.** `POST /api/phone/jobs/<mac|here>/<job>/<run|pause|resume>` `{ rev, press }`: `drive` only (403
+  `view_only`), the Host/Origin checks as every POST, the device asked again after the body (401). A job is found by its
+  id, never by a name (404). `rev` is the job as the phone read it: changed since, 409 `changed` and nothing is done.
+  Pause and resume are what the Control API's do; another Mac's job is asked of that Mac, once.
+- **Never twice, never called done when it is not known.** `press` names one press: the same one arriving again (a
+  browser resends a POST when a kept connection dies) gets the first answer. A lost answer is 504 `unknown`, or none at
+  all: the page says it may or may not have started, sends nothing again, and keeps the button off while it watches the
+  runs, which say what happened. «Run now» takes two taps.
+- **The log.** On this Mac, the job's last session gets a `phone-input` line («ran its Autocron job now», «paused …»)
+  when it still exists.
 
 ## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
 
