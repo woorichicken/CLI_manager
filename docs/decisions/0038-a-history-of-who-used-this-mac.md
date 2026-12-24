@@ -31,6 +31,9 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble â
   | Others' CPU and rss (`ps`) | about 20 ms | 1 min | 0.03% |
   | Others' footprint (`top`) | about 340 ms | 10 min | 0.06% |
 
+  Measured together, a ten-minute cycle takes the helper and the tools it calls 0.95 s of CPU: 0.16% of a core. The app itself used
+  0.04% more over 64 minutes than one that did not record.
+
   `top` for everything, once a minute, would be 0.6% here and 3.3% on the MacBook (2.0 s a run there).
 - **A process counts once.** It belongs to the session whose terminal it descends from, else to its program. It stays with that
   session when its parent ends or the session does. Programs that come and go between two looks are counted through the time
