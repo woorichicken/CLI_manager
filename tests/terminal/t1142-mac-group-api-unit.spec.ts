@@ -165,7 +165,7 @@ test('what the person agreed to in the window is the list they saw: another one 
     const before = four.map(keys)
     const shown = (): { members: string[]; logins: Array<{ from: string; to: string }> } => {
         const view = group.view()
-        return { members: view.macs!.map((mac) => mac.id), logins: view.candidates.filter((mac) => mac.name === 'Office').flatMap((mac) => mac.needs) }
+        return { members: view.macs!.map((mac) => mac.id), logins: view.candidates.filter((mac) => mac.name === 'Office').flatMap((mac) => mac.needs).map((login) => ({ from: login.fromId, to: login.toId })) }
     }
     const fresh = net.newMac('Studio')
     let letGo: () => void = () => undefined
@@ -221,4 +221,31 @@ test('a call adds nobody while a Mac of the group is too old for it or does not 
     await net.round(3)
     for (const name of all) expect(net.macs.get(name)!.group.members(), name).toHaveLength(3)
     expect(all.map(lines)).toEqual([0, 0, 0])
+})
+
+test('a Mac that has another name here than its own is the same Mac: what was shown is what is made', async () => {
+    test.setTimeout(90_000)
+    for (const name of all) await net.add(name)
+    net.own('Book', 'Office', { name: 'desk' })
+    net.own('Office', 'Book', { name: 'laptop' })
+    net.own('Book', 'Studio', { name: 'lab' })
+    net.own('Studio', 'Book')
+    await net.round(3)
+    const book = api('Book')
+    const { group } = net.macs.get('Book')!
+    expect((await book.addToMacGroup({ macs: ['desk'] })).added).toEqual(['desk'])
+    await net.round(3)
+    expect(group.group!.rows.map((row) => row.name).sort(), 'its own name is in the group').toEqual(['Book', 'Office'])
+    const { macs, candidates } = group.view()
+    expect(candidates.map((mac) => mac.name)).toEqual(['lab'])
+    // read with the names the person gave, told apart by id
+    expect(candidates[0].needs.map(({ from, to }) => `${from} > ${to}`).sort()).toEqual(['desk > lab', 'lab > desk'])
+    const shown = { members: macs!.map((mac) => mac.id), logins: candidates[0].needs.map((login) => ({ from: login.fromId, to: login.toId })) }
+    expect(shown.logins).toContainEqual({ from: net.id('Office'), to: net.id('Studio') })
+    expect(await refused(() => book.addToMacGroup({ macs: ['lab'] }))).toEqual([409, 'needs_logins'])
+    expect(await group.confirm([net.id('Studio')], undefined, { shown: { ...shown, logins: shown.logins.slice(1) } })).toMatchObject({ ok: false, message: expect.stringContaining('not the ones listed') })
+    expect(await group.confirm([net.id('Studio')], undefined, { shown })).toEqual({ ok: true })
+    await net.round(12)
+    expect(all.map(lines)).toEqual([0, 1, 1])
+    expect(book.macRemoval('desk').plan.name).toBe('desk')
 })

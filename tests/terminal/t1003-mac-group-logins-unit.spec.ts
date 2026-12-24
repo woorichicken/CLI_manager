@@ -309,7 +309,7 @@ test.describe('T1003 a new Mac, over real ssh', () => {
         net.own('Book', 'Office')
         await net.round(3)
         const offer = net.view('Book').candidates[0]
-        expect(offer.needs).toEqual([{ from: 'Office', to: 'Book' }])
+        expect(offer.needs).toEqual([{ from: 'Office', to: 'Book', fromId: net.id('Office'), toId: net.id('Book') }])
         expect(fs.readFileSync(net.macs.get('Book')!.box.keysFile, 'latin1')).toBe(Buffer.from(PERSON).toString('latin1'))
         await net.macs.get('Book')!.group.confirm([net.id('Office')])
         await net.round(past)

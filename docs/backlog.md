@@ -177,7 +177,6 @@ Any session may append to `## Open` without running a curation skill.
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
-### 폰 — 다른 맥의 체크리스트·Loop (Mac 짝: 결정 0034 조각 4–5)
 ### 폰에서 맥 그룹에 넣기·빼기 (2026-12-24 사람 결정: 백로그)
 
 - 관찰 — My Macs(보기·넣기·빼기)는 Mac 화면에만 있다(결정 0035). 폰에서 맥끼리의 로그인을 바꾸는 길은 없다.
@@ -188,7 +187,7 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 — 이어 둔 연결은 `/tmp/climanager-ssh-<uid>`(`src/main/index.ts` `remoteSshControlDir`)에 있고 이름을 누구나 짐작할 수 있다. 링크나 남의 폴더인지 보는 `privateFolder`(`src/main/group/groupFiles.ts`)는 그룹의 연결(`AddMac.ts`·`groupOverSsh.ts`)만 부른다. 같은 맥에 다른 사용자가 있을 때만 문제가 된다. 코드로만 확인.
 - 트리거 — 여러 사람이 쓰는 맥에서 원격 연결을 쓰거나 `remoteSshControlDir` 를 다시 만질 때. 방향 — 폴더를 만드는 자리마다 `privateFolder` 를 부른다.
 
-### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
+### 폰 — 다른 맥의 체크리스트·Loop (Mac 짝: 결정 0034 조각 4–5)
 
 - 관찰 — 폰에는 체크리스트·Loop 화면이 없다(인박스·Autocron·봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
 - 트리거 — 밖에서 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.

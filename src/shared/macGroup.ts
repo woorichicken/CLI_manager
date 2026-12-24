@@ -79,7 +79,15 @@ export interface GroupReach {
 export const KEEPS_NO_LOGINS = 'no-logins'
 export const GROUP_FEATURES: readonly string[] = [KEEPS_NO_LOGINS]
 
-/** What the person was looking at when they agreed: the other members, and the logins that would be made, by name. */
+/** A direction that needs a login made by the app: `from` signs in to `to`. The names are for reading; Macs are told apart by id. */
+export interface GroupLogin {
+    from: string
+    to: string
+    fromId: string
+    toId: string
+}
+
+/** What the person was looking at when they agreed: the other members, and the logins that would be made. All by id: a Mac can have one name here and another of its own. */
 export interface GroupShown {
     members: string[]
     logins: Array<{ from: string; to: string }>
@@ -412,7 +420,7 @@ export interface GroupCandidate {
     reaches: string[] | null
     otherGroup: string[] | null
     /** Directions that need a login made by the app: who will sign in to whom. */
-    needs: Array<{ from: string; to: string }>
+    needs: GroupLogin[]
 }
 
 export interface MacGroupView {

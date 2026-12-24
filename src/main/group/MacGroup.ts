@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto'
 import {
     aliasMac, appLogin, eachHasTheOther, goneFrom, GROUP_FEATURES, GROUP_MAC_ID, GROUP_MACS_MAX, GROUP_VERSION_MAX, groupMacName, groupOf, heardCards, isGroupUser, KEEPS_NO_LOGINS, liveRows, macNames, mergeRows, readGroupCard, readGroupData,
     readGroupInfo, rowsMissing, sameCard, userRefusedText, type GroupCandidate, type GroupCard, type GroupData, type GroupInfo, type GroupMacView, type GroupRemovePlan, type GroupProblem, type GroupReach, type GroupRow,
-    type GroupShown, type GroupTold, type LeavingMacView, type MacGroupView
+    type GroupLogin, type GroupShown, type GroupTold, type LeavingMacView, type MacGroupView
 } from '../../shared/macGroup'
 import type { AppliedLogins } from './GroupLogins'
 import { keyFingerprint } from './selfReach'
@@ -182,7 +182,7 @@ export type GroupAnswer = { ok: true } | { ok: false; message: string }
 /** By id; `leftOut`: listed Macs a first group stops sharing with, by name. `needs`: refused only because these ssh logins would have to be made. */
 export type JoinAnswer = { ok: true; joined: string[]; already: string[]; leftOut: string[] }
     /** `update`, `silent`: Macs whose build is too old for a call to add one, and that did not say. */
-    | { ok: false; message: string; needs?: Array<{ from: string; to: string }>; update?: string[]; silent?: string[] }
+    | { ok: false; message: string; needs?: GroupLogin[]; update?: string[]; silent?: string[] }
 /** What the person agreed to in a window: with another list by the time it is its turn, nothing is written. */
 export interface Agreed { shown?: GroupShown; /** False: they pressed Cancel since. */ isWanted?: () => boolean }
 export const CHANGED_SINCE_SHOWN = 'Your Macs are not the ones listed above any more. Look at the new list and press again — nothing was changed.'
@@ -400,19 +400,21 @@ export class MacGroup {
             if (others) return no(`${mac.name} is in a group with ${macNames(others) || 'other Macs'}. Take it out there first — nothing was changed.`)
         }
         const nameOf = (id: string): string => (id === me.id ? me.name : direct.get(id)?.name ?? liveRows(this.kept.group).find((row) => row.id === id)?.name ?? id)
-        const needs = this.needs(adding).map(({ from, to }) => ({ from: nameOf(from), to: nameOf(to) }))
+        const needs = this.needs(adding).map(({ from, to }): GroupLogin => ({ from: nameOf(from), to: nameOf(to), fromId: from, toId: to }))
         if (byCall) {
-            const silent = asked.filter((id) => !answered.get(id))
-            const old = asked.filter((id) => answered.get(id) && !this.kept.seen[id]?.info.mac.features?.includes(KEEPS_NO_LOGINS))
+            // an app from before the groups is up and has nothing to say of them
+            const isBefore = (id: string): boolean => direct.get(id)?.reachable === true && direct.get(id)!.mark === null
+            const silent = asked.filter((id) => !answered.get(id) && !isBefore(id))
+            const old = asked.filter((id) => isBefore(id) || (answered.get(id) && !this.kept.seen[id]?.info.mac.features?.includes(KEEPS_NO_LOGINS)))
             if (silent.length + old.length) {
                 const said = [
                     ...(old.length ? [`${macNames(old.map(nameOf))} ${old.length > 1 ? 'have' : 'has'} a CLI Manager that is too old for this: update it there.`] : []),
-                    ...(silent.length ? [`${macNames(silent.map(nameOf))} did not answer, and every Mac of the group has to say it can do this: turn it on, with CLI Manager open.`] : [])
+                    ...(silent.length ? [`${macNames(silent.map(nameOf))} did not answer, and every Mac of the group has to say it can do this: turn it on, with CLI Manager open and its Control API on (Settings › Agents).`] : [])
                 ]
                 return { ok: false, update: old.map(nameOf), silent: silent.map(nameOf), message: `${said.join(' ')} The person can still add Macs in Settings › Remote hosts › My Macs. Nothing was changed.` }
             }
             if (needs.length) return { ok: false, needs, message: `${needs.map(({ from, to }) => `${from} cannot open ${to}`).join(', ')}. Nothing was changed.` }
-        } else if (agreed.shown && needs.some((login) => !agreed.shown!.logins.some(({ from, to }) => from === login.from && to === login.to))) return no(CHANGED_SINCE_SHOWN)
+        } else if (agreed.shown && needs.some((login) => !agreed.shown!.logins.some(({ from, to }) => from === login.fromId && to === login.toId))) return no(CHANGED_SINCE_SHOWN)
         const at = this.now()
         const isFirst = !this.kept.group
         const group: GroupData = this.kept.group ?? { id: this.deps.newGroupId?.() ?? randomUUID(), rows: [] }
@@ -749,7 +751,6 @@ export class MacGroup {
         this.finding ??= this.findLost(macs).catch((error) => console.warn('[group] could not look for a Mac:', error)).finally(() => { this.finding = null })
     }
 
-    /** A steady group costs nothing here: a Mac is asked only when its mark in the exchange is not the one last seen. */
     /** Asked now; whether it answered, so that what `seen` has of it is what it says today. */
     private async asks(mac: GroupDirectMac | undefined): Promise<boolean> {
         if (!mac?.id) return false
@@ -759,6 +760,7 @@ export class MacGroup {
         return !!after && after !== before
     }
 
+    /** A steady group costs nothing here: a Mac is asked only when its mark in the exchange is not the one last seen. */
     private async hear(mac: GroupDirectMac, now = false): Promise<void> {
         if (!mac.id || !mac.reachable || !mac.mark || (!now && this.kept.seen[mac.id]?.mark === mac.mark)) return
         let info: GroupInfo | null
@@ -920,7 +922,7 @@ export class MacGroup {
         const members = new Set(liveRows(this.kept.group).map((row) => row.id))
         const me = this.deps.me().id
         const listed = this.deps.macs().filter((mac) => mac.id && mac.id !== me && !members.has(mac.id))
-        const names = new Map([[me, this.deps.me().name], ...liveRows(this.kept.group).map((row): [string, string] => [row.id, row.name]), ...listed.map((mac): [string, string] => [mac.id!, mac.name])])
+        const names = new Map([[me, this.deps.me().name], ...liveRows(this.kept.group).filter((row) => row.id !== me).map((row): [string, string] => [row.id, this.deps.macs().find((mac) => mac.id === row.id)?.name ?? row.name]), ...listed.map((mac): [string, string] => [mac.id!, mac.name])])
         const needs = this.deps.logins ? this.needs(listed.filter((mac) => !this.elsewhere(mac.id!)).map((mac) => mac.id!)) : []
         return listed.map((mac) => {
             const said = this.kept.seen[mac.id!]?.info
@@ -928,7 +930,7 @@ export class MacGroup {
                 id: mac.id!, name: mac.name, hostIds: mac.hostIds, otherNames: mac.otherNames, off: !mac.reachable, update: mac.reachable && mac.mark === null,
                 reachesBack: said ? said.reaches.includes(me) : null, reaches: said?.reaches ?? null, otherGroup: this.elsewhere(mac.id!),
                 needs: needs.filter((login) => login.from === mac.id || login.to === mac.id).filter((login) => [login.from, login.to].find((id) => listed.some((other) => other.id === id)) === mac.id)
-                    .map((login) => ({ from: names.get(login.from)!, to: names.get(login.to)! }))
+                    .map((login) => ({ from: names.get(login.from)!, to: names.get(login.to)!, fromId: login.from, toId: login.to }))
             }
         })
     }
