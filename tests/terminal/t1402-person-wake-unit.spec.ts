@@ -102,7 +102,7 @@ test.describe('T1402 a bot woken by the person', () => {
         }
     })
 
-    test('an agent\'s wake keeps its mark, whatever it says of itself', async () => {
+    test('an agent\'s wake through this Mac\'s API keeps its mark, also when it says a person wrote it', async () => {
         const w = await world()
         try {
             expect((await w.post({ prompt: 'from an agent' }, { 'X-Client-Name': 'clim' })).status).toBe(200)

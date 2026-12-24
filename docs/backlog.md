@@ -381,7 +381,7 @@ Any session may append to `## Open` without running a curation skill.
 - Discovered: 2026-12-18 bots-talk-1217 앱 화면 캡처 68장(`_batches/bots-talk-1217/flow-report/app-shots/manifest.json` 의 note 42건, 워크트리 feat-bot-memory-tidy-1217 @2a53ac57). 사람이 캡처를 본 뒤 「봇을 Playground 처럼 사이드바에 · Playground 기본 끔」을 정했고(PR 6 feat/bots-sidebar-1217), 그 PR 은 Bots 탭이 없어지며 사라지는 것(390 폭·헤더 버튼·단축키·카드 Up next·카드 상태 두 말·빈 봇 워크스페이스 폴더)만 푼다.
 - Evidence(manifest id · 남는 것):
   1. 오류 글 색이 폼마다 다름 — New bot 폼 이름 오류는 회색 안내 줄(`j1-form-bad-name`·`j1-form-taken`), 일감 담당 폼은 빨강(`j4-assign-bad`), Bots 폴더 설정은 오류인데 테두리 초록(`j8-invalid`).
-  2. 앱 안에서 누른 Wake·답이 말풍선에 「Sent through the Control API」 표지로 흐리게 그려진다(`j2-preamble`·`j5-peek-arrived`) — 앱 IPC 가 `client: 'app'` 으로 Control API 입력 길을 타서 API 입력 기록(`ApiInputLog`)에 남는다.
+  2. 앱 안에서 누른 답이 말풍선에 「Sent through the Control API」 표지로 흐리게 그려진다(`j2-preamble`·`j5-peek-arrived`) — 앱 IPC 가 `client: 'app'` 으로 Control API 입력 길을 타서 API 입력 기록(`ApiInputLog`)에 남는다.
   3. 세션을 전체 UUID 로 말하는 문구(`j3-in-use` — 「already has a session (<uuid>)」).
   4. 체크리스트 일감: 담당 지정 버튼이 마우스를 올려야 보임(`j4-hover`) · Bot 칸이 봇 목록이 아닌 빈 글 칸(`j4-assign-form`) · 상태·끝이란은 사람 화면에서 바꿀 칸이 없음(`j4-working`) · 빠른 답 뒤 「Sent」 없이 줄만 사라짐(`j5-quick-reply`) · 답 뒤 Working 으로 돌아가는데 깨웠다는 말이 없음(`j5-panel-after-quick`) · 답 textarea 가 안 늘어남(`j5-direct-typed`) · 답 칸 포커스에서 Esc 로 패널이 안 닫힘(`j5-bots-after`).
   5. Autocron: 빈 상태 안내에 봇 깨우기가 없음(`j6-autocron-empty`) · 새 작업 자리표시가 진한 글(`j6-new-job`) · tidy 실행 중 RUNS 에 진행 줄 없음(`j6-tidy-starting`) · 실패 이유가 API 호출자용 「pass force: true」이고 실패 줄에 Open session 이 없음(`j6-failed`) · 옛 실행 줄 Open session 이 같은 봇의 지금 세션 대신 닫힌 세션을 가리켜 막힘(`j6-open-closed`).
