@@ -356,6 +356,21 @@ function closesFence(line: string, ticks: number, indent: number): boolean {
   const close = /^(\s*)(`{3,})\s*$/.exec(line);
   return close !== null && (close[2] ?? "").length >= ticks && (close[1] ?? "").length <= indent + 3;
 }
+/** The code from line `start` on, without `indent`. In a list item (`within` > 0) it ends at a line outside the item too. */
+function parseFence(lines: string[], start: number, fence: RegExpExecArray, indent: string, within = 0): { block: MarkdownBlock; next: number; closed: boolean } {
+  const ticks = (fence[2] ?? "").length;
+  const outside = (line: string): boolean => line.trim() !== "" && !/^ *\t/.test(line) && (/^\s*/.exec(line)?.[0].length ?? 0) < within;
+  const body: string[] = [];
+  // outside its item a line of backticks closes code that has begun; before that it opens a block of its own
+  const closes = (line: string): boolean => closesFence(line, ticks, indent.length) && (!outside(line) || body.some((read) => read.trim() !== ""));
+  let index = start;
+  while (index < lines.length && !closes(lineAt(lines, index)) && !outside(lineAt(lines, index))) {
+    const line = lineAt(lines, index++);
+    body.push(line.startsWith(indent) ? line.slice(indent.length) : line.trimStart());
+  }
+  const closed = index < lines.length && closes(lineAt(lines, index));
+  return { block: { type: "code", language: /\S+/.exec(fence[3] ?? "")?.[0] ?? "", value: body.join("\n") }, next: closed ? index + 1 : index, closed };
+}
 
 function startsBlock(lines: string[], index: number, html = false): boolean {
   const line = lines[index] ?? "";
@@ -428,8 +443,15 @@ function parseList(lines: string[], start: number): { block: ListBlock; next: nu
       continue;
     }
     if ((match[1] ?? "").length !== baseIndent || /\d/.test(match[2] ?? "") !== ordered) break;
-    block.items.push(listItem(match[3] ?? ""));
+    const text = match[3] ?? "";
     index += 1;
+    const fence = fenceOpen.exec(text);
+    const code = fence && parseFence(lines, index, fence, " ".repeat(match[0].length - text.length), baseIndent + 2);
+    // with no code and no closing line yet, the backticks are the item's words
+    if (code !== null && (code.closed || lines.slice(index, code.next).some((line) => line.trim() !== ""))) {
+      block.items.push({ content: [], blocks: [code.block] });
+      index = code.next;
+    } else block.items.push(listItem(text));
   }
   return { block, next: index };
 }
@@ -489,16 +511,9 @@ export function parseMarkdown(source: string, depth = 0, html = false): Markdown
     // a fence may be indented (inside a list item, as agents write them): its lines lose that indent
     const fence = fenceOpen.exec(line);
     if (fence !== null) {
-      const indent = fence[1] ?? "";
-      const ticks = (fence[2] ?? "").length;
-      const body: string[] = [];
-      index += 1;
-      while (index < lines.length && !closesFence(lineAt(lines, index), ticks, indent.length)) {
-        const bodyLine = lineAt(lines, index++);
-        body.push(bodyLine.startsWith(indent) ? bodyLine.slice(indent.length) : bodyLine.trimStart());
-      }
-      if (index < lines.length) index += 1;
-      blocks.push({ type: "code", language: /\S+/.exec(fence[3] ?? "")?.[0] ?? "", value: body.join("\n") });
+      const code = parseFence(lines, index + 1, fence, fence[1] ?? "");
+      blocks.push(code.block);
+      index = code.next;
       continue;
     }
 

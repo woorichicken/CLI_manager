@@ -3,8 +3,8 @@ import { parseMarkdown, type InlineNode, type MarkdownBlock } from '../../src/re
 
 /**
  * T1430 (unit) — Code in an answer is drawn as the agent wrote it, and what follows it stays an answer: a fence longer
- * than three backticks closes at its own length, a fence under a nested or a two-digit list item is code, and a line
- * that opens and closes its backticks is a line of text.
+ * than three backticks closes at its own length, a fence under a nested or a two-digit list item is code, so is one an
+ * item begins with, and a line that opens and closes its backticks is a line of text.
  */
 
 const words = (nodes: InlineNode[]): string =>
@@ -39,6 +39,31 @@ for (const [name, lines] of [
         expect(codes(parseMarkdown(lines.join('\n')))).toEqual([{ language: 'bash', value: 'rm -f build/*.log dist/*.tmp' }])
     })
 }
+
+for (const [name, lines] of [
+    ['a nested item', ['- One', '  - ```bash', '    ls *.log *.tmp', '    ```', '  - Three']],
+    ['a first-level item', ['1. ```bash', '   ls *.log *.tmp', '   ```', '2. Two']]
+] as const) {
+    test(`a fence that ${name} begins with is code, and the answer goes on after it`, () => {
+        const blocks = parseMarkdown([...lines, '', 'After it.'].join('\n'))
+        expect(codes(blocks)).toEqual([{ language: 'bash', value: 'ls *.log *.tmp' }])
+        expect(paragraphs(blocks)).toEqual(['After it.'])
+    })
+}
+
+test('a fence an item begins with and never closes ends with the item', () => {
+    const writing = '- One\n- ```bash\n  ls *.log *.tmp'
+    expect(codes(parseMarkdown(writing))).toEqual([{ language: 'bash', value: 'ls *.log *.tmp' }])
+    const blocks = parseMarkdown(`${writing}\n- Three\n\nAfter it.`)
+    expect(codes(blocks)).toEqual([{ language: 'bash', value: 'ls *.log *.tmp' }])
+    expect(paragraphs(blocks)).toEqual(['After it.'])
+})
+
+test('an item about three backticks keeps its words, and the block after it is drawn', () => {
+    const about = parseMarkdown('- Two\n- ``` opens a block\n\n```\nls\n```')
+    expect(codes(about)).toEqual([{ language: '', value: 'ls' }])
+    expect(about.flatMap((block) => (block.type === 'list' ? block.items.map((item) => words(item.content)) : []))).toEqual(['Two', '``` opens a block'])
+})
 
 test('three backticks closed on their own line open no block', () => {
     const blocks = parseMarkdown('```npm test``` first.\n\nThen the build.')
