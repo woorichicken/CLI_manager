@@ -324,7 +324,7 @@ export class HostCatalog {
             this.lookingSince = null
         }
         // nobody looks: say so once, then check in now and then, so the others do not take this Mac for gone
-        if (looking || !this.restingSent || now - this.exchangedAt >= HOST_CATALOG_RESTING_ASK_MS) {
+        if (looking || !this.restingSent || now < this.exchangedAt || now - this.exchangedAt >= HOST_CATALOG_RESTING_ASK_MS) {
             this.exchangedAt = now
             this.restingSent = !looking
             this.refreshOwn(now)
@@ -579,7 +579,7 @@ export class HostCatalog {
     }
 
     private refreshOwn(now: number, force = false): void {
-        if (!force && !this.ownStale && now - this.ownAt < OWN_ROWS_MS) return
+        if (!force && !this.ownStale && now >= this.ownAt && now - this.ownAt < OWN_ROWS_MS) return
         this.ownAt = now
         this.ownStale = false
         if (this.deps.phoneUrl && this.store.setPhoneUrl(this.deps.phoneUrl(), now)) this.markDirty(false)
@@ -770,7 +770,7 @@ export class HostCatalog {
     private saveIfDue(): void {
         if (!this.dirty) return
         const now = this.now()
-        if (!this.rowsDirty && !this.itemsDirty && now - this.savedAt < HOST_CATALOG_SAVE_MS) return
+        if (!this.rowsDirty && !this.itemsDirty && now >= this.savedAt && now - this.savedAt < HOST_CATALOG_SAVE_MS) return
         this.save()
     }
 

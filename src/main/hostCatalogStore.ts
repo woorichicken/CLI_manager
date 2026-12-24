@@ -236,7 +236,7 @@ export class CatalogStore {
     /** This Mac answers: its pulse goes up (at most every few seconds unless its rows changed) with its own clock. */
     pulse(now: number, force = false, resting = false): void {
         const own = this.ensureOwn()
-        if (!force && own.pulse > 0 && now - own.answeredAt < HOST_CATALOG_PULSE_MS && !!own.resting === resting) return
+        if (!force && own.pulse > 0 && now >= own.answeredAt && now - own.answeredAt < HOST_CATALOG_PULSE_MS && !!own.resting === resting) return
         own.pulse = this.bump()
         own.seq = own.pulse
         own.answeredAt = now

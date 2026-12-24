@@ -357,6 +357,53 @@ test.describe('T800 Macs passing rows on', () => {
         expect(net.view('z', 'c')?.rows).toHaveLength(5)
     })
 
+    test('this Mac\'s clock is set back an hour: its changes still go out', async () => {
+        net = new CatalogNet()
+        const a = net.add('a', { rows: sessionRows('a', 2) })
+        net.add('b')
+        net.link('b', 'a')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        a.clockOffset = -3_600_000
+        a.rows = sessionRows('a', 2).map((row) => ({ ...row, name: `renamed ${row.id}` }))
+        for (let i = 0; i < 2; i += 1) await net.round()
+        expect(net.view('b', 'a')?.rows.map((row) => row.name)).toEqual(['renamed a-s0000', 'renamed a-s0001'])
+    })
+
+    test('a quiet Mac whose clock is set back still saves its counter', async () => {
+        net = new CatalogNet()
+        const a = net.add('a', { rows: sessionRows('a', 2) })
+        net.add('b')
+        net.link('a', 'b')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        const saved = (): number => JSON.parse(net.snapshot('a')).store.seq
+        const before = saved()
+        a.clockOffset = -3_600_000
+        for (let i = 0; i < 10; i += 1) await net.round()
+        expect(saved()).toBeGreaterThan(before)
+    })
+
+    test('a quiet Mac whose clock is set back is still reached: one that rests, and one heard of through another', async () => {
+        net = new CatalogNet()
+        const a = net.add('a', { rows: sessionRows('a', 2) })
+        net.add('b')
+        net.add('c')
+        const resting = net.add('r', { rows: sessionRows('r', 1), visible: false })
+        net.link('b', 'a')
+        net.link('c', 'b')
+        net.link('r', 'b')
+        for (let i = 0; i < 3; i += 1) await net.round()
+        a.clockOffset = -600_000
+        resting.clockOffset = -3_600_000
+        for (let i = 0; i < 10; i += 1) await net.round()
+        expect(net.view('c', 'a')).toMatchObject({ passedOn: true, unreachable: false })
+        for (let i = 0; i < 65; i += 1) await net.round()
+        expect(net.view('b', 'r')).toMatchObject({ passedOn: true, unreachable: false })
+        // one that is really gone is still told
+        resting.down = true
+        for (let i = 0; i < 70; i += 1) await net.round()
+        expect(net.view('b', 'r')?.unreachable).toBe(true)
+    })
+
     test('review 3 — a Mac that only receives pushes, off past the dropped «gone» marks, drops the ended session too', async () => {
         net = new CatalogNet()
         const o = net.add('o', { rows: sessionRows('o', 2) })
