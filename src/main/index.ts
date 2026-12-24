@@ -42,7 +42,7 @@ import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
 import { SharedInbox } from './SharedInbox'
-import type { InboxRow } from '../shared/sharedInbox'
+import type { InboxRow, ReadRequest } from '../shared/sharedInbox'
 import type { OwnerAnswer } from '../shared/sharedCrons'
 import type { InboxRequest } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
@@ -713,7 +713,9 @@ const feedbackTerminalContext = (sessionId: unknown) => buildFeedbackTerminalCon
 })
 
 /** Unread inbox requests on the Dock icon, so a request is seen from the browser the user is signing in with. */
+let inboxUnread = 0
 function updateInboxBadge(unread: number): void {
+    inboxUnread = unread
     if (process.platform !== 'darwin' || !app.dock) return
     app.dock.setBadge(unread > 0 ? String(unread) : '')
 }
@@ -726,7 +728,7 @@ const inbox = new InboxStore(store, (requests) => {
     if (request.client !== 'autocron') phone?.server.inboxAsks(request)
 })
 /** Every Mac's requests, newest first (decision 0034 slice 6): this Mac's and the others' as copied here. */
-function everyInbox(own = inbox.list(), theirs = sharedInbox?.rows() ?? []): InboxRow[] {
+function everyInbox(own = inbox.list(), theirs = !sharedInbox || sharedInbox.idle ? [] : sharedInbox.rows()): InboxRow[] {
     return [...own, ...theirs].sort((a, b) => b.at - a.at)
 }
 function showInbox(own?: InboxRequest[], theirs?: InboxRow[]): void {
@@ -739,6 +741,11 @@ function markInboxRead(id: string): boolean {
     if (!sharedInbox?.markRead((row) => row.id === id)) return false
     showInbox()
     return true
+}
+/** Read, or dropped, on a phone: only as it showed them. */
+function markInboxSeen(requests: ReadRequest[]): void {
+    const theirs = sharedInbox?.markSeen(requests) ?? false
+    if (!inbox.markSeen(requests) && theirs) showInbox()
 }
 function markInboxAllRead(): void {
     inbox.markAllRead()
@@ -6544,9 +6551,8 @@ app.whenReady().then(async () => {
         },
         inbox: {
             rows: () => everyInbox(),
-            markRead: (id) => markInboxRead(id),
-            markAllRead: () => markInboxAllRead(),
-            clearRead: () => clearInboxRead()
+            unread: () => inboxUnread,
+            markSeen: (requests) => markInboxSeen(requests)
         },
         jobs: {
             own: () => cronService.views(),

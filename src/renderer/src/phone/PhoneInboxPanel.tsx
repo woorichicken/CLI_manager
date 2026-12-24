@@ -10,12 +10,17 @@ import { fallbackTargetUrl, probeMacImage } from './macFallback'
 import { PhoneAnswerDelivery } from './PhoneAnswerDelivery'
 import { PhoneBotFace } from './PhoneBotFace'
 import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
+import { usePolled } from './usePolled'
 import './phone-dock.css'
 import './phone-inbox.css'
 
 const POLL_MS = 4_000
 /** While an answer sent from here is on its way. */
 const SENDING_POLL_MS = 1_000
+/** A phone between networks gets its buttons back after this. */
+const WRITE_TIMEOUT_MS = 20_000
+
+const NOT_LISTED = 'This session is not in the list: Show Worktrees or Show Playground is off on the Mac (Settings › Sidebar).'
 
 const answerKey = (row: { itemId: string; answerId?: string }): string => `${row.itemId}/${row.answerId ?? ''}`
 const NO_BOTS: PhoneBot[] = []
@@ -23,7 +28,7 @@ const NO_BOTS: PhoneBot[] = []
 function RequestRow({ request, busy, isHere, onOpenSession, onRead }: {
     request: PhoneInboxRequest
     busy: boolean
-    /** the session is in this Mac's list, whichever Mac it runs on */
+    /** the phone's list has the session, whichever Mac it runs on */
     isHere: boolean
     onOpenSession: (sessionId: string) => void
     /** absent: read already, or a view-only device */
@@ -41,8 +46,9 @@ function RequestRow({ request, busy, isHere, onOpenSession, onRead }: {
     const { mac } = request
 
     const open = async (): Promise<void> => {
-        if (!mac || isHere) return onOpenSession(request.sessionId)
+        if (isHere) return onOpenSession(request.sessionId)
         if (said) return setSaid(null)
+        if (!mac) return setSaid(NOT_LISTED)
         if (!mac.url) return setSaid(mac.why ?? `This phone cannot open sessions on ${mac.name}.`)
         setAsking(true)
         const answers = await probeMacImage(mac.url)
@@ -54,7 +60,7 @@ function RequestRow({ request, busy, isHere, onOpenSession, onRead }: {
 
     return (
         <article className="phone-inbox-row" data-testid="phone-inbox-row" data-request-id={request.id} data-kind={request.kind} data-read={request.readAt ? 'true' : undefined}>
-            <button type="button" className="phone-inbox-open" data-testid="phone-inbox-open" disabled={asking} {...(mac && !isHere ? { 'aria-expanded': said !== null } : {})} onClick={() => void open()}>
+            <button type="button" className="phone-inbox-open" data-testid="phone-inbox-open" disabled={asking} {...(!isHere ? { 'aria-expanded': said !== null } : {})} onClick={() => void open()}>
                 <Icon size={16} className="phone-inbox-kind-icon" aria-hidden="true" />
                 <span className="phone-inbox-text">
                     <span className="phone-inbox-who">
@@ -104,8 +110,6 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
     /** the bell's count and the bots' counts changed with something done here */
     onChanged: () => void
 }) {
-    const [inbox, setInbox] = useState<PhoneInboxResponse | null>(null)
-    const [failed, setFailed] = useState(false)
     const [problem, setProblem] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
     const [readShown, setReadShown] = useState(false)
@@ -114,51 +118,34 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
     const [resent, setResent] = useState<ReadonlySet<string>>(new Set())
     const canDrive = role === 'drive'
 
-    const asked = useRef(0)
-    const shown = useRef(0)
-    const take = useCallback(async (read: () => Promise<PhoneInboxResponse>): Promise<void> => {
-        const turn = ++asked.current
-        const next = await read()
-        if (turn < shown.current) return
-        shown.current = turn
-        setInbox(next)
-        setFailed(false)
-    }, [])
-    const load = useCallback(() => take(() => getJson<PhoneInboxResponse>(PHONE_API.inbox)).catch(() => setFailed(true)), [take])
+    const [sending, setSending] = useState(false)
+    const read = useCallback((signal: AbortSignal) => getJson<PhoneInboxResponse>(PHONE_API.inbox, { signal }), [])
+    const { value: inbox, failed, reload } = usePolled(read, sending ? SENDING_POLL_MS : POLL_MS)
 
     const followed = (inbox?.pending ?? []).filter((row) => resent.has(answerKey(row)))
-    const sending = followed.some((row) => row.state === 'sending')
-    useEffect(() => {
-        const tick = (): void => {
-            if (document.visibilityState === 'visible') void load()
-        }
-        tick()
-        const timer = window.setInterval(tick, sending ? SENDING_POLL_MS : POLL_MS)
-        document.addEventListener('visibilitychange', tick)
-        return () => {
-            window.clearInterval(timer)
-            document.removeEventListener('visibilitychange', tick)
-        }
-    }, [load, sending])
+    const onItsWay = followed.some((row) => row.state === 'sending')
+    useEffect(() => setSending(onItsWay), [onItsWay])
 
-    const mark = async (what: PhoneInboxReadRequest): Promise<void> => {
+    /** What the person has in front of them, and no more: a request that came since they last looked stays unread. */
+    const mark = async (rows: PhoneInboxRequest[], clear?: true): Promise<void> => {
         if (busy) return
         setBusy(true)
         setProblem(null)
+        const what: PhoneInboxReadRequest = { requests: rows.map(({ id, at }) => ({ id, seenAt: at, ...(clear ? { clear } : {}) })) }
         try {
-            await take(() => postJson<PhoneInboxResponse>(`${PHONE_API.inbox}/read`, what))
+            await postJson(`${PHONE_API.inbox}/read`, what, { signal: AbortSignal.timeout(WRITE_TIMEOUT_MS) })
         } catch (failure) {
-            setProblem(failure instanceof PhoneApiError ? failure.message : "That did not reach the Mac — it did not answer.")
-            await load()
+            setProblem(failure instanceof PhoneApiError ? failure.message : 'That did not reach the Mac — it did not answer.')
         } finally {
             setBusy(false)
+            void reload()
             onChanged()
         }
     }
 
     const answers: PhoneSentAnswer[] = [...followed, ...(inbox?.undelivered ?? []).map((row) => ({ ...row, state: 'undelivered' as const }))]
     const unread = (inbox?.requests ?? []).filter((request) => !request.readAt)
-    const read = (inbox?.requests ?? []).filter((request) => request.readAt)
+    const done = (inbox?.requests ?? []).filter((request) => request.readAt)
     const asking = bots.filter((bot) => bot.needsYou > 0)
     const botOf = (name: string): PhoneBot => bots.find((bot) => bot.name === name) ?? { name, sessionId: null, needsYou: 0, todo: 0 }
     const nothing = inbox !== null && answers.length === 0 && unread.length === 0 && asking.length === 0
@@ -171,7 +158,7 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
             busy={busy}
             isHere={isHere(request.sessionId)}
             onOpenSession={onOpenSession}
-            {...(canDrive && !request.readAt ? { onRead: () => void mark({ id: request.id }) } : {})}
+            {...(canDrive && !request.readAt ? { onRead: () => void mark([request]) } : {})}
         />
     )
 
@@ -185,10 +172,10 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
                     <X size={18} />
                 </button>
             </header>
-            {failed && <p className="phone-dock-status" role="status" data-testid="phone-inbox-failed">Couldn't read the inbox — the Mac did not answer.{inbox ? ' This is the last list.' : ''}</p>}
+            {failed !== null && <p className="phone-dock-status" role="status" data-testid="phone-inbox-failed">Couldn't read the inbox — the Mac did not answer.{inbox ? ' This is the last list.' : ''}</p>}
             {problem && <p className="phone-dock-status" role="alert" data-testid="phone-inbox-problem">{problem}</p>}
             <div className="phone-dock-list" data-testid="phone-inbox-list">
-                {!inbox && !failed && <p className="phone-inbox-note">Loading…</p>}
+                {!inbox && failed === null && <p className="phone-inbox-note">Loading…</p>}
                 {answers.length > 0 && (
                     <section data-testid="phone-inbox-undelivered">
                         <h2 className="phone-inbox-section">Not delivered</h2>
@@ -203,7 +190,7 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
                                     canSend={canDrive}
                                     onSent={() => {
                                         setResent((before) => new Set(before).add(answerKey(answer)))
-                                        void load()
+                                        void reload()
                                         onChanged()
                                     }}
                                     {...(sessionId ? { onOpenChat: () => onOpenSession(sessionId) } : {})}
@@ -217,7 +204,7 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
                         <div className="phone-inbox-section">
                             <h2>Requests ({unread.length})</h2>
                             {canDrive && (
-                                <button type="button" className="phone-inbox-action" data-testid="phone-inbox-mark-all" disabled={busy} onClick={() => void mark({ all: true })}>
+                                <button type="button" className="phone-inbox-action" data-testid="phone-inbox-mark-all" disabled={busy} onClick={() => void mark(unread)}>
                                     <CheckCheck size={14} aria-hidden="true" /> Mark all read
                                 </button>
                             )}
@@ -243,19 +230,19 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
                         Nothing waiting for you. When a session needs you — a sign-in, a review, a question — it shows up here.
                     </p>
                 )}
-                {read.length > 0 && (
+                {done.length > 0 && (
                     <section className="phone-inbox-read" data-testid="phone-inbox-read">
                         <div className="phone-inbox-section">
                             <button type="button" className="phone-inbox-fold" aria-expanded={readShown} data-testid="phone-inbox-read-toggle" onClick={() => setReadShown((open) => !open)}>
-                                {readShown ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />} Read ({read.length})
+                                {readShown ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />} Read ({done.length})
                             </button>
                             {canDrive && (
-                                <button type="button" className="phone-inbox-action" data-testid="phone-inbox-clear-read" disabled={busy} onClick={() => void mark({ clear: true })}>
+                                <button type="button" className="phone-inbox-action" data-testid="phone-inbox-clear-read" disabled={busy} onClick={() => void mark(done, true)}>
                                     <Trash2 size={14} aria-hidden="true" /> Clear read
                                 </button>
                             )}
                         </div>
-                        {readShown && read.map(row)}
+                        {readShown && done.map(row)}
                     </section>
                 )}
             </div>
@@ -267,7 +254,7 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
                     canAnswer={canDrive}
                     onClose={closeSheet}
                     onAnswered={() => {
-                        void load()
+                        void reload()
                         onChanged()
                     }}
                 />

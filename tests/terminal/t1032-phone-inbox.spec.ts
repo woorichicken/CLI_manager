@@ -1,4 +1,4 @@
-import { test, expect, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type CDPSession, type ElectronApplication, type Page, type Route } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -9,7 +9,8 @@ import { REPO_ROOT, closeApp, launchAppWithWorkspaces, resizeMainWindow, waitFor
  * inbox), a mark on the session screen's drawer button, a row that opens its session and stays unread, ✓, Mark all read,
  * Read (n) and Clear read as on the Mac, the alert a new request sends, and a view-only device that only reads.
  *
- * Fails on the code before: the bell is the alerts menu and the inbox panel is empty. T1032_SHOTS=<dir> saves
+ * Fails on the code before: the bell is the alerts menu and the inbox panel is empty. Also: one read at a time, a late
+ * failure says nothing over a newer list, «Mark all read» leaves what the phone had not shown, and a session the lists leave out. T1032_SHOTS=<dir> saves
  * `<label>-<screen>-<light|dark>.png` (T1032_LABEL, default after); T1032_BEFORE=1 only captures, for the old build.
  */
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
@@ -19,6 +20,7 @@ const LABEL = process.env.T1032_LABEL ?? 'after'
 const KEYS = { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM', auth: 'tBHItJI5svbpez7KI4CCXg' }
 const SHOP = 'bbbbbbbb-1032-4000-8000-000000000001'
 const EVENTS = 'bbbbbbbb-1032-4000-8000-000000000002'
+const DRAFT = 'bbbbbbbb-1032-4000-8000-000000000003'
 const SIZE = { width: 344, height: 746 }
 
 let ctx: LaunchResult | null = null
@@ -76,7 +78,7 @@ test('T1032 the inbox on the phone', async () => {
         sessions: ([[SHOP, '쿠팡 주문 정리'], [EVENTS, '이벤트 신청 돌리기 — 12월 넷째 주']] as const).map(([id, name]) => ({
             id, name, cliSessionId: path.basename(record(id), '.jsonl'), cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${record(id)} --work-ms 200`
         }))
-    }], {
+    }, { id: 'w-play', name: 'Playground', path: home, isPlayground: true, sessions: [{ id: DRAFT, name: '연습장' }] }], {
         settings: { controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
         env: { HOME: home, CLIMANAGER_HOME: path.join(home, 'clim'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_PHONE_PUSH_LOG: pushLog }
     })
@@ -196,10 +198,9 @@ test('T1032 the inbox on the phone', async () => {
 
     // one that comes while it is open, and its alert: once, however often it is asked
     const alerts = (): string[] => (fs.existsSync(pushLog) ? fs.readFileSync(pushLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line).payload.title as string) : []).filter((title) => title.endsWith('asks you'))
-    expect(alerts()).toHaveLength(3)
+    expect(alerts().sort(), 'two requests of one session within the minute are one alert now').toEqual(['이벤트 신청 돌리기 — 12월 넷째 주 asks you', '쿠팡 주문 정리 asks you'])
     for (let i = 0; i < 2; i++) await ask(SHOP, 'other', '한 가지 더 봐 주세요')
     await expect(panel.locator(id('phone-inbox-unread')).locator(id('phone-inbox-row')).first()).toContainText('한 가지 더 봐 주세요', { timeout: 10_000 })
-    expect(alerts().slice(3)).toEqual(['쿠팡 주문 정리 asks you'])
 
     // a view-only device reads the same list, with nothing to press but the rows
     await page.locator('[title^="Settings"]').first().click()
@@ -214,6 +215,46 @@ test('T1032 the inbox on the phone', async () => {
     await tap(id('phone-inbox-button'), watch, watchCdp)
     await expect(watch.locator(id('phone-inbox-row'))).toHaveCount(3)
     for (const button of ['phone-inbox-mark-read', 'phone-inbox-mark-all', 'phone-inbox-clear-read']) await expect(watch.locator(id(button))).toHaveCount(0)
+
+    // one read at a time, and one that fails after a newer list came says nothing over it
+    const inboxPath = '**/api/phone/inbox'
+    const held: Route[] = []
+    let holding = true
+    // unrouting would let the held ones through
+    await phone.route(inboxPath, (route) => (holding ? void held.push(route) : route.continue()))
+    await expect.poll(() => held.length, { timeout: 10_000 }).toBe(1)
+    await phone.waitForTimeout(6_000)
+    expect(held, 'the next waits for this one').toHaveLength(1)
+    holding = false
+    const newer = phone.waitForResponse((res) => res.url().endsWith('/api/phone/inbox') && res.ok())
+    await tap(id('phone-inbox-mark-read'))
+    await newer
+    await held[0].abort()
+    await expect(panel.locator(id('phone-inbox-unread')).locator(id('phone-inbox-row'))).toHaveCount(2)
+    await phone.waitForTimeout(200)
+    expect(await panel.locator(id('phone-inbox-failed')).count(), 'read at once: the next good read would clear it').toBe(0)
+    await phone.unroute(inboxPath)
+
+    // «Mark all read» is what the person sees: one that came while the phone could not read stays
+    await phone.route(inboxPath, (route) => route.abort())
+    await expect(panel.locator(id('phone-inbox-failed'))).toContainText('This is the last list.', { timeout: 10_000 })
+    await ask(EVENTS, 'question', '그사이에 온 요청')
+    await expect(macBell).toHaveAttribute('data-unread', '3')
+    await tap(id('phone-inbox-mark-all'))
+    await expect(macBell).toHaveAttribute('data-unread', '1')
+    await phone.unroute(inboxPath)
+    await expect(panel.locator(id('phone-inbox-unread')).locator(id('phone-inbox-words'))).toHaveText(['그사이에 온 요청'], { timeout: 10_000 })
+    await expect(panel.locator(id('phone-inbox-failed'))).toHaveCount(0)
+
+    // a session the Mac's lists leave out (Show Playground is off)
+    await ask(DRAFT, 'other', '목록에 없는 세션에서')
+    const unlisted = panel.locator(id('phone-inbox-row')).filter({ hasText: '목록에 없는 세션에서' })
+    await expect(unlisted).toBeVisible({ timeout: 10_000 })
+    const here = phone.url()
+    await tap(`[data-request-id="${await unlisted.getAttribute('data-request-id')}"] ${id('phone-inbox-open')}`)
+    await expect(unlisted.locator(id('phone-inbox-said'))).toContainText('Show Playground is off on the Mac')
+    expect(phone.url()).toBe(here)
+    await shot(phone, 'not-listed')
 
     await tap(id('phone-inbox-mark-all'))
     await expect(panel.locator(id('phone-inbox-unread'))).toHaveCount(0)

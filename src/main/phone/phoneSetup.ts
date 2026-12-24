@@ -285,9 +285,13 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const forest = mergedForest(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []), hosts)
         const otherMacs = phoneOtherMacs({ hosts, forest, macs: phoneMacs(settings), maskLine })
         let bots: PhoneBot[] | undefined
+        let undelivered = 0
         if (deps.bots && botsShown(settings)) {
-            const items = botItems(deps.bots.checklists())
-            bots = shownBots(settings, homes).map((bot): PhoneBot => {
+            const checklists = deps.bots.checklists()
+            const items = botItems(checklists)
+            const shownHere = shownBots(settings, homes)
+            undelivered = sentAnswers(checklists, () => shownHere.map((bot) => bot.name)).filter((row) => row.state === 'undelivered').length
+            bots = shownHere.map((bot): PhoneBot => {
                 const shown = { name: bot.name, ...(bot.displayName ? { displayName: bot.displayName } : {}), ...(bot.picture ? { picture: bot.picture } : {}) }
                 const own = botOwnSession(bot, all)
                 const needsYou = needsYouCount(items, bot.name)
@@ -315,7 +319,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                   }
                 : {}),
             ...(otherMacs.length > 0 ? { otherMacs } : {}),
-            ...(inbox ? { needs: inbox.needs() } : {})
+            ...(deps.inbox ? { needs: deps.inbox.unread() + undelivered } : {})
         }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
@@ -554,7 +558,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         deps.store.set('settings', { ...saved, phone: next })
         const state = await server.apply(next)
         // turned off: nothing a phone queued is typed after it (F03)
-        if (!next.enabled) queueHooks.phoneOff()
+        if (!next.enabled) {
+            queueHooks.phoneOff()
+            push.dropWaitingAsks()
+        }
         return state
     })
     ipcMain.handle('phone-start-pairing', (_e, role: unknown): PhoneState => {

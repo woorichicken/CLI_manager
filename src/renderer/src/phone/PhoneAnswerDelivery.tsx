@@ -6,6 +6,9 @@ import { whyNotDelivered } from '../components/Checklists/AnswerDelivery'
 import { PhoneApiError, postJson } from './api'
 import './phone-inbox.css'
 
+/** A phone between networks gets its button back after this; the Mac sends an answer once, however often it is asked. */
+const SEND_TIMEOUT_MS = 20_000
+
 const STATE_WORDS: Record<Exclude<PhoneSentAnswer['state'], 'sending'>, string> = {
     undelivered: 'Not delivered',
     unconfirmed: 'Not confirmed — look in its chat'
@@ -31,7 +34,7 @@ export function PhoneAnswerDelivery({ row, title, canSend, onSent, onOpenChat }:
         setProblem(null)
         const which: PhoneSendAgainRequest = { checklistId: row.checklistId, itemId: row.itemId, ...(row.answerId ? { answerId: row.answerId } : {}) }
         try {
-            await postJson<PhoneBotAnswerResponse>(`${PHONE_API.inbox}/send-again`, which)
+            await postJson<PhoneBotAnswerResponse>(`${PHONE_API.inbox}/send-again`, which, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) })
         } catch (failure) {
             setProblem(failure instanceof PhoneApiError ? failure.message : "Couldn't send it — the Mac did not answer.")
         } finally {
