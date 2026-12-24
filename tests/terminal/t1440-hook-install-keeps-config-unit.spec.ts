@@ -81,3 +81,15 @@ for (const [what, notify] of [
     installer.uninstall()
     expect(fs.readFileSync(codexFile(), 'utf8')).toContain('/opt/some-tool/notifier')
 })
+
+test('T1440 a notifier below a long text with a bracketed line is found, not written a second time', () => {
+    fs.writeFileSync(codexFile(), 'developer_instructions = """\n[Style]\nShort answers.\n"""\nnotify = ["/opt/some-tool/notifier"]\n')
+    new HookInstaller().install(ALL)
+    expect(fs.readFileSync(codexFile(), 'utf8').match(/^\s*notify\s*=/gm)).toHaveLength(1)
+})
+
+test('T1440 a notifier between two one-line strings that hold three quotes is replaced, not doubled', () => {
+    fs.writeFileSync(codexFile(), `a = '"""'\nnotify = ["/opt/some-tool/notifier"]\nb = '"""'\n`)
+    new HookInstaller().install(ALL)
+    expect(fs.readFileSync(codexFile(), 'utf8').match(/^\s*notify\s*=/gm)).toHaveLength(1)
+})

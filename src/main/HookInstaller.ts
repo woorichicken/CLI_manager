@@ -264,10 +264,11 @@ export class HookInstaller {
         const serialized = value ? `notify = [${value.map((v) => JSON.stringify(v)).join(', ')}]` : null
 
         // Root keys must precede the first table header in TOML.
-        let boundary = lines.findIndex((line) => /^\s*\[/.test(line))
+        const inText = this.linesInsideText(lines)
+        let boundary = lines.findIndex((line, i) => !inText[i] && /^\s*\[/.test(line))
         if (boundary === -1) boundary = lines.length
 
-        const existingIndex = lines.findIndex((line, i) => i < boundary && /^\s*notify\s*=/.test(line))
+        const existingIndex = lines.findIndex((line, i) => i < boundary && !inText[i] && /^\s*notify\s*=/.test(line))
 
         if (existingIndex === -1) {
             if (!serialized) return { lines }
@@ -305,6 +306,34 @@ export class HookInstaller {
             next.splice(existingIndex, 1)
         }
         return { lines: next, previous }
+    }
+
+    /** Which lines begin inside a multi-line string, where `[` and `notify =` are only words. */
+    private linesInsideText(lines: string[]): boolean[] {
+        let open: string | null = null
+        const inside = lines.map((line) => {
+            const startsInside = open !== null
+            // a comment, the start of a multi-line string, or a whole string on this line (which may hold """ itself)
+            const token = /#|"""|'''|"(?:\\.|[^"\\])*"|'[^']*'/g
+            const unescaped = line.replace(/\\./g, '__')
+            for (let at = 0; at < line.length; ) {
+                if (open !== null) {
+                    const end = (open === '"""' ? unescaped : line).indexOf(open, at)
+                    if (end === -1) break
+                    at = end + open.length
+                    open = null
+                    continue
+                }
+                token.lastIndex = at
+                const found = token.exec(line)?.[0]
+                if (!found || found === '#') break
+                if (found === '"""' || found === "'''") open = found
+                at = token.lastIndex
+            }
+            return startsInside
+        })
+        // one that never ends was misread: go by the lines alone
+        return open === null ? inside : lines.map(() => false)
     }
 
     private installCodexNotify(): HookTargetState {
