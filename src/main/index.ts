@@ -901,7 +901,7 @@ const remoteTranscripts = new RemoteTranscripts({
             .flatMap((w) => w.sessions ?? [])
             .filter((s) => s.remote && states[s.id] === 'connected')
             .flatMap((s) => {
-                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id), pty: terminalManager.attachedPty(s.id) }
+                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id), pty: terminalManager.attachedPty(s.id), watched: conversationService.isWatched(s.id) }
                 if (s.remote!.via !== 'daemon') return [row]
                 // in the host's daemon: the pty's pid is the shell there (decision 0024)
                 const pid = terminalManager.remotePtyPid(s.id)
@@ -919,7 +919,7 @@ const remoteTranscripts = new RemoteTranscripts({
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
 })
 for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? [])) {
-    if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation.id)
+    if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation)
 }
 remoteTranscripts.start()
 
@@ -1046,7 +1046,7 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         if (session.remote.conversation?.id === conversation?.id && session.remote.conversation?.agent === conversation?.agent) return
         if (conversation) session.remote.conversation = conversation
         else delete session.remote.conversation
-        remoteTranscripts.remember(sessionId, conversation?.id ?? null)
+        remoteTranscripts.remember(sessionId, conversation)
         store.set('workspaces', workspaces)
         broadcast('remote-conversation', { workspaceId: ws.id, sessionId, conversation })
         return

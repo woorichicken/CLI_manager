@@ -205,7 +205,7 @@ function app(kind: Kind, own?: string) {
         ...remoteResume,
         terminalManager: tm, terminalMirror: mirror, remoteSessions, store, sessionById, statSync: () => ({ size: 1 }), path, os, process,
         RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't844-none') },
-        broadcast: () => {}, ptyPidOf: () => 1, cliSessionTracker, hostCatalog: { inputRefusal: () => null },
+        broadcast: () => {}, ptyPidOf: () => 1, cliSessionTracker, conversationService: { isWatched: () => false }, hostCatalog: { inputRefusal: () => null },
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
     }
