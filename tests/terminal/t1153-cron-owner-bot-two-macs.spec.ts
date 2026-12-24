@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { withTwoMacs, type Api } from './fixtures/two-macs'
 import { resizeMainWindow } from './helpers'
+import { cronRev } from '../../src/main/sharedWorkRows'
 
 /**
  * T1153 — the Mini's script job on the screen of the Mini's bot, looked at from the MacBook: listed with what it runs,
@@ -67,8 +68,10 @@ test('T1153 another Mac\'s script job on its bot\'s screen', async () => {
         await row.locator('[data-bot-cron-edit]').click()
         await form.getByTestId('autocron-owner-bot').selectOption('')
         await form.getByTestId('autocron-save').click()
-        await expect(row).toHaveCount(0, { timeout: 30_000 })
-        expect(await there()).not.toHaveProperty('ownerBot')
+        await expect.poll(async () => 'ownerBot' in (await there()), { timeout: 20_000 }).toBe(false)
+        await expect(form).toHaveCount(0)
+        await expect(page.locator('[data-bot-detail="h-mini/event"] [data-bot-cron-empty]')).toBeVisible({ timeout: 30_000 })
+        await expect(row).toHaveCount(0)
         expect((await macCall('GET', '/v1/crons')).json.crons, 'none of it is a job here').toEqual([])
     })
 })
@@ -99,7 +102,6 @@ test('T1153 a Mac whose app does not keep the field', async () => {
         const own = await addJob(macCall, miniHome, { name: 'mine', ownerBot: 'event' })
         const kept = (await macCall('GET', `/v1/crons/${own}`)).json.cron
         expect(kept).toMatchObject({ ownerBot: 'event', ownerBotMissing: true, enabled: true })
-        const { cronRev } = await import('../../src/main/sharedWorkRows')
         const { ownerBot: _field, ...asReadThere } = kept
         expect((await macCall('POST', `/v1/crons/${own}/pause?rev=${cronRev(asReadThere)}`)).status).toBe(200)
         expect((await macCall('POST', `/v1/crons/${own}`, { name: 'mine, edited there' })).json.cron).toMatchObject({ ownerBot: 'event' })
