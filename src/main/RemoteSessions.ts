@@ -335,17 +335,18 @@ export class RemoteSessions {
      * The session was ended (sidebar, tab, the API, the phone, its workspace removed): stop its tmux
      * session on the host in the background, and drop the launcher. Never waits and never throws —
      * an unreachable host leaves the remote session running, which is what a drop would do anyway.
+     * Settles when that ssh is over.
      */
-    end(sessionId: string, target: RemoteTarget, options: { runsOn?: boolean } = {}): void {
+    end(sessionId: string, target: RemoteTarget, options: { runsOn?: boolean } = {}): Promise<void> {
         rmSync(this.scriptPath(sessionId), { force: true })
         rmSync(this.retryFlag(sessionId), { force: true })
         rmSync(this.sshPidFile(sessionId), { force: true })
         this.noteExited(sessionId)
         // it leaves this Mac's list only
-        if (options.runsOn || !isValidRemoteHost(target.host)) return
+        if (options.runsOn || !isValidRemoteHost(target.host)) return Promise.resolve()
         // attached to the person's own tmux: theirs to keep, it only detaches
         const kill = remoteKillCommand(sessionId, target)
-        if (kill === null) return
+        if (kill === null) return Promise.resolve()
         try {
             const child = spawn(this.ssh, [
                 ...groupSshArgs(target.host),
@@ -356,8 +357,13 @@ export class RemoteSessions {
             ], { stdio: 'ignore', detached: true })
             child.on('error', (error) => console.warn('[remote] could not stop the session on', target.host, error.message))
             child.unref()
+            return new Promise((resolve) => {
+                child.once('error', () => resolve())
+                child.once('close', () => resolve())
+            })
         } catch (error) {
             console.warn('[remote] could not stop the session on', target.host, error)
+            return Promise.resolve()
         }
     }
 

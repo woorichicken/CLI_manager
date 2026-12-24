@@ -1095,6 +1095,8 @@ const agentStarts: AgentStarts = new AgentStarts({
     hasTerminal: (id) => terminalManager.hasTerminal(id) && !terminalMirror.hasExited(id),
     isAlive: isProcessAlive
 })
+/** Set while a Mac is being taken out: the ends that are sent to it then. */
+let endsGoing: Array<Promise<void>> | null = null
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
@@ -1190,13 +1192,15 @@ const controlApiService: ControlApiService = new ControlApiService({
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
-            if (!runningOn.has(sessionId)) terminalManager.endRemoteSession(sessionId)
+            const went = runningOn.has(sessionId) ? null : terminalManager.endRemoteSession(sessionId)
+            if (went) endsGoing?.push(went)
             remoteSessions.noteExited(sessionId)
             // its Chat copy goes too: a host session shown here again under the same id (slice 3b, a bot's press) finds
             // its conversation afresh — a kept copy made the next look see nothing new, and the Chat never came back
             remoteTranscripts.forget(sessionId)
         } else if (remote) {
-            remoteSessions.end(sessionId, remote, { runsOn: runningOn.has(sessionId) })
+            const went = remoteSessions.end(sessionId, remote, { runsOn: runningOn.has(sessionId) })
+            endsGoing?.push(went)
             remoteTranscripts.forget(sessionId)
         }
         remoteStarts.delete(sessionId)
@@ -1427,7 +1431,11 @@ const macGroup: MacGroup = new MacGroup({
     say: (text) => { if (!process.env.CLIMANGER_TEST_USERDATA || process.env.CLIMANAGER_HOME) writePrivate(path.join(groupDir(), 'info.json'), text) },
     closeDoor: (destination) => addMac.closeConnection(destination),
     // a Mac that was signed in to by hand is told over that connection
-    tell: (host, told) => tellOverSsh(host.target, told, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir }),
+    tell: async (host, told) => {
+        // it closes this Mac's way in as soon as it reads that it is out
+        await lastEnds.get(told.to)
+        await tellOverSsh(host.target, told, host.hostId.startsWith('door-') ? signInSsh : { sshBinary: remoteSshBinary, controlDir: remoteSshControlDir })
+    },
     drop: dropGroupEntries,
     onRange: () => {
         hostCatalog.rangeChanged()
@@ -1439,9 +1447,18 @@ const macGroup: MacGroup = new MacGroup({
 })
 /** Being closed here because their Mac was taken out of the group: they run on there. */
 const runningOn = new Set<string>()
+/** A Mac that is taken out hears it only after what ends there first went, for this long at most. */
+const LAST_ENDS_MS = 5_000
+const lastEnds = new Map<string, Promise<unknown>>()
 /** Their Mac is out: its entries go, and its sessions leave the list. */
 function dropGroupEntries(entries: Array<{ hostId: string; destination: string }>, macIds: readonly string[]): void {
     const destinations = new Set(entries.map((entry) => entry.destination))
+    const isAnswering = groupMacs().some((mac) => mac.reachable && mac.entries.some((entry) => destinations.has(entry.destination)))
+    // one the person ended and can still undo ends now, while its Mac is reached; an Undo later would list it again
+    const ends: Array<Promise<void>> = []
+    endsGoing = ends
+    endedSessions.finishWhere((session) => session.remote !== undefined && destinations.has(session.remote.host))
+    endsGoing = null
     const sessions = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => workspace.sessions ?? []).filter((session) => session.remote && destinations.has(session.remote.host))
     for (const { id } of sessions) {
         runningOn.add(id)
@@ -1455,10 +1472,22 @@ function dropGroupEntries(entries: Array<{ hostId: string; destination: string }
         }
     }
     for (const { hostId } of entries) remoteHostStore.remove(hostId)
-    for (const destination of destinations) {
-        terminalManager.leaveHost(destination)
-        hostSessions.forgetHost(destination)
+    const leaveHosts = (): void => {
+        const listed = new Set(remoteHostStore.list().map((entry) => remoteHostDestination(entry.target)))
+        for (const destination of destinations) if (!listed.has(destination)) terminalManager.leaveHost(destination)
     }
+    const allWent = Promise.allSettled(ends)
+    if (ends.length && isAnswering) {
+        const went = Promise.race([allWent, new Promise((resolve) => setTimeout(resolve, LAST_ENDS_MS))])
+        for (const id of macIds) lastEnds.set(id, went)
+        void went.then(() => {
+            for (const id of macIds) if (lastEnds.get(id) === went) lastEnds.delete(id)
+            leaveHosts()
+        })
+    } else leaveHosts()
+    // asking a Mac that did not answer in time may have opened its connection again
+    if (ends.length) void allWent.then(leaveHosts)
+    for (const destination of destinations) hostSessions.forgetHost(destination)
     // not by who is shared with: with no group left that is everyone, and this Mac could never take them back
     if (macIds.length) notices.dropCopiesFrom((id) => macIds.includes(id))
 }
