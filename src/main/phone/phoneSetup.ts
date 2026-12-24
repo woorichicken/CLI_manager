@@ -33,6 +33,8 @@ import type { BotPictureBytes } from '../botProfile'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
+import type { PhoneInboxDeps } from './phoneInbox'
+import type { PhoneJobsDeps } from './phoneJobs'
 import { PhonePush } from './PhonePush'
 import { PhoneServer } from './PhoneServer'
 import { phoneTemplateLogo } from './templateLogos'
@@ -109,6 +111,8 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
+    inbox?: PhoneInboxDeps
+    jobs?: PhoneJobsDeps
     /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
     otherMacs?(): HostReachView[]
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
@@ -438,6 +442,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         ...(deps.bots ? { botQuestions, botUpNext, openBot, answerBotItem, botPicture } : {}),
+        ...(deps.inbox ? { inbox: deps.inbox } : {}),
+        ...(deps.jobs ? { jobs: deps.jobs } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

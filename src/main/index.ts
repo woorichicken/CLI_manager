@@ -23,7 +23,7 @@ import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHAN
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
-import { SharedWorkRows } from './sharedWorkRows'
+import { cronRev, SharedWorkRows } from './sharedWorkRows'
 import { maskSecretLines } from './maskSecrets'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
@@ -729,6 +729,22 @@ function showInbox(own?: InboxRequest[], theirs?: InboxRow[]): void {
     const requests = everyInbox(own, theirs)
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
+}
+function markInboxRead(id: string): boolean {
+    if (inbox.markRead(id)) return true
+    if (!sharedInbox?.markRead((row) => row.id === id)) return false
+    showInbox()
+    return true
+}
+function markInboxAllRead(): void {
+    inbox.markAllRead()
+    if (sharedInbox?.markRead(() => true)) showInbox()
+}
+function clearInboxRead(): number {
+    const theirs = sharedInbox?.clearRead() ?? 0
+    const own = inbox.clearRead()
+    if (theirs && !own) showInbox()
+    return own + theirs
 }
 
 const checklists = new ChecklistStore(store, (all) => {
@@ -5815,18 +5831,10 @@ app.whenReady().then(async () => {
             : { ok: false, message: `That session runs on ${name} and cannot be shown here now. Open it there.` }
     })
     ipcMain.handle('mark-inbox-read', (_e, id: string): void => {
-        if (typeof id === 'string' && !inbox.markRead(id) && sharedInbox?.markRead((row) => row.id === id)) showInbox()
+        if (typeof id === 'string') markInboxRead(id)
     })
-    ipcMain.handle('mark-inbox-all-read', (): void => {
-        inbox.markAllRead()
-        if (sharedInbox?.markRead(() => true)) showInbox()
-    })
-    ipcMain.handle('clear-inbox-read', (): number => {
-        const theirs = sharedInbox?.clearRead() ?? 0
-        const own = inbox.clearRead()
-        if (theirs && !own) showInbox()
-        return own + theirs
-    })
+    ipcMain.handle('mark-inbox-all-read', () => markInboxAllRead())
+    ipcMain.handle('clear-inbox-read', () => clearInboxRead())
     // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
     ipcMain.handle('get-notices', (): NoticeView[] => {
         noticeShare?.lookedAt()
@@ -6505,6 +6513,34 @@ app.whenReady().then(async () => {
                     console.warn('[bots] wake after a phone answer:', error)
                 }
                 return { status: 'answered' }
+            }
+        },
+        inbox: {
+            rows: () => everyInbox(),
+            markRead: (id) => markInboxRead(id),
+            markAllRead: () => markInboxAllRead(),
+            clearRead: () => clearInboxRead()
+        },
+        jobs: {
+            own: () => cronService.views(),
+            others: () => ({ macs: hostCatalog.otherMacs(), items: hostCatalog.items('cron').filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) }),
+            detail: async (macId, jobId) => {
+                if (macId !== null) return sharedCrons.detail(macId, jobId)
+                const cron = cronService.get(jobId)
+                return cron ? { ok: true, value: { cron, runs: cronService.runs(jobId) ?? [], rev: cronRev(cron) } } : { ok: false, message: 'That job is gone.' }
+            },
+            act: async (macId, jobId, action, rev) => {
+                if (macId !== null) return sharedCrons.act(macId, jobId, action, rev)
+                const cron = cronService.get(jobId)
+                if (!cron) return { ok: false, message: 'That job is gone.' }
+                if (rev !== null && rev !== cronRev(cron)) return { ok: false, changed: true, message: 'The job changed since this phone read it. Look again.' }
+                if (action === 'run') {
+                    // how it went is its run row: an agent can take a minute to come up
+                    void cronService.runNow(cron.id).catch((error) => console.warn('[phone] run now:', error))
+                    return { ok: true, value: null }
+                }
+                const updated = cronService.update(cron.id, { enabled: action === 'resume' })
+                return updated.ok ? { ok: true, value: null } : { ok: false, message: updated.message }
             }
         },
         hookStatus: shownHookStatus,

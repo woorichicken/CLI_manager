@@ -40,6 +40,8 @@ import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
 import { handlePhoneFile, isPhoneFilePath, phoneAttachmentImage, type PhoneFilesDeps } from './phoneFiles'
+import { handlePhoneInbox, type PhoneInboxDeps } from './phoneInbox'
+import { handlePhoneJobs, type PhoneJobsDeps } from './phoneJobs'
 import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
@@ -156,6 +158,10 @@ export interface PhoneApiDeps {
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
     /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
+    /** absent: no inbox routes (phoneInbox.ts) */
+    inbox?: PhoneInboxDeps
+    /** absent: no Autocron routes (phoneJobs.ts) */
+    jobs?: PhoneJobsDeps
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
     /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
@@ -180,7 +186,7 @@ export interface PhoneBotAnswered extends PhoneBotAnswerResponse {
     sessionId: string | null
 }
 
-function refuseRevoked(res: http.ServerResponse): void {
+export function refuseRevoked(res: http.ServerResponse): void {
     send(res, 401, { status: 'rejected', reason: 'revoked', error: 'revoked', message: 'This device was disconnected from the Mac.' })
 }
 
@@ -198,7 +204,7 @@ function headerValue(req: http.IncomingMessage, name: string): string | null {
  * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
  * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
  */
-function askedByThePage(req: http.IncomingMessage): boolean {
+export function askedByThePage(req: http.IncomingMessage): boolean {
     const header = (name: string): string | undefined => {
         const value = req.headers[name]
         return Array.isArray(value) ? value[0] : value
@@ -539,6 +545,9 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         return
     }
 
+    if (await handlePhoneInbox(req, res, path, method, deps)) return
+    if (await handlePhoneJobs(req, res, path, method, deps)) return
+
     const chat = /^\/api\/phone\/chat\/([^/]+)\/([a-z-]+)$/.exec(path)
     if (chat) {
         const sessionId = decodeURIComponent(chat[1])
@@ -808,7 +817,7 @@ function memoWriteOf(raw: Buffer): { pages: string[]; revision: string } | 'too_
 }
 
 /** A session id from the path: a broken `%` sequence names no session (404), it does not throw. */
-function decodedSegment(segment: string): string | null {
+export function decodedSegment(segment: string): string | null {
     try {
         return decodeURIComponent(segment)
     } catch {
