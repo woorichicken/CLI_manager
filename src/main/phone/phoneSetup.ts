@@ -111,6 +111,8 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
+    /** Shows a background session in the lists, as opening it on the Mac does (ControlApiService.revealSession). */
+    revealSession?(sessionId: string): void
     inbox?: PhoneInboxDeps
     jobs?: PhoneJobsDeps
     /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
@@ -442,6 +444,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         ...(deps.bots ? { botQuestions, botUpNext, openBot, answerBotItem, botPicture } : {}),
+        ...(deps.revealSession ? { personWrites: deps.revealSession } : {}),
         ...(deps.inbox ? { inbox: deps.inbox } : {}),
         ...(deps.jobs ? { jobs: deps.jobs } : {}),
         dock,

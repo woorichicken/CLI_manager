@@ -6515,6 +6515,7 @@ app.whenReady().then(async () => {
                 return { status: 'answered' }
             }
         },
+        revealSession: (id) => void controlApiService.revealSession(id),
         inbox: {
             rows: () => everyInbox(),
             markRead: (id) => markInboxRead(id),

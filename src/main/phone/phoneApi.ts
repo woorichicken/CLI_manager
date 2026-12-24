@@ -158,6 +158,8 @@ export interface PhoneApiDeps {
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
     /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
+    /** A person writes into this session from the phone: one Autocron opened in the background is theirs from here on. */
+    personWrites?(sessionId: string): void
     /** absent: no inbox routes (phoneInbox.ts) */
     inbox?: PhoneInboxDeps
     /** absent: no Autocron routes (phoneJobs.ts) */
@@ -216,6 +218,8 @@ export function askedByThePage(req: http.IncomingMessage): boolean {
 }
 
 const DRIVE_ONLY = new Set(['send', 'draft-to-terminal', 'draft-from-terminal', 'cancel-queued', 'discard-queued', 'send-queued-now', 'interrupt', 'answer', 'attach', 'fork'])
+
+const WRITES = new Set(['send', 'send-queued-now', 'draft-to-terminal', 'answer'])
 
 export async function handlePhoneApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: PhoneApiDeps): Promise<void> {
     const path = url.pathname
@@ -667,6 +671,7 @@ async function handleChat(
     }
     const body = (await readJson(req)) ?? {}
     if (!deps.stillAllowed()) return refuseRevoked(res)
+    if (WRITES.has(action)) deps.personWrites?.(sessionId)
     // the service waits (flushes, its lane, the queue): it asks again before typing
     const sender: ChatSender = { origin: deps.owner, allowed: () => deps.stillAllowed() }
     switch (action) {

@@ -202,6 +202,8 @@ jobs, pause or resume one, run one now. Making, editing and deleting a job stay 
   runs, which say what happened. «Run now» takes two taps.
 - **The log.** On this Mac, the job's last session gets a `phone-input` line («ran its Autocron job now», «paused …»)
   when it still exists.
+- **A run's background session.** Autocron closes one after ten quiet minutes. Words sent into it from the phone, in the Chat or the
+  terminal, bring it into the lists as opening it on the Mac does, and it is no longer closed (T1044). Reading it changes nothing.
 
 ## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
 
