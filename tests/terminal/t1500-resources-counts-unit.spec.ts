@@ -3,8 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { HelperTick, OtherProcess, OwnProcess } from '../../src/main/resources/helperLines'
-import { condenseUsers, type UserRow } from '../../src/main/resources/condense'
-import { ResourceHistory } from '../../src/main/resources/ResourceHistory'
+import { condenseUsers, packUsers, unpackUsers, type UserRow } from '../../src/main/resources/condense'
+import { kept, ResourceHistory } from '../../src/main/resources/ResourceHistory'
 import { ResourceTally, type TallySession } from '../../src/main/resources/ResourceTally'
 import { SessionsByPid } from '../../src/main/resources/sessionsByPid'
 
@@ -97,6 +97,31 @@ test.describe('T1500 CPU of what ran as root under a session (sudo)', () => {
         expect(told(ticks).ms).toBeCloseTo(SHORT, 3)
     })
 
+    /** One core from `from` to `to`, seconds after T0; the shell reaps it as it ends. */
+    function rootRun(from: number, to: number, failedLooks: number[] = []): HelperTick[] {
+        const last = (Math.ceil(to / 60) + 2) * TICKS_A_MINUTE
+        return Array.from({ length: last + 1 }, (_, n) => {
+            const s = (n * TICK) / 1000
+            const one = tick(n, [shell(s >= to ? (to - from) * 1000 : 0)], s >= from && s < to ? [other(WORK, SHELL, (s - from) * 1000)] : [])
+            return failedLooks.includes(s) ? { ...one, others: null } : one
+        })
+    }
+
+    for (const [from, to] of [[5, 70], [5, 125], [50, 130], [5, 310], [65, 190]]) {
+        test(`one core from second ${from} to ${to} is ${to - from} seconds, the part before the first look too`, () => {
+            expect(told(rootRun(from, to)).ms / 1000).toBeCloseTo(to - from, 3)
+        })
+    }
+
+    test('the same when the look that would have seen it first failed', () => {
+        expect(told(rootRun(5, 200, [60])).ms / 1000).toBeCloseTo(195, 3)
+    })
+
+    test('keeps: what it used before the recording began is not told', () => {
+        const ticks = Array.from({ length: 2 * TICKS_A_MINUTE + 1 }, (_, n) => tick(n, [shell()], [other(WORK, SHELL, 3_600_000 + n * TICK)]))
+        expect(told(ticks).ms).toBeCloseTo(2 * MINUTE, 3)
+    })
+
     test('a program of one\'s own that ends while one of root runs is told in the same minute, and nothing twice when root\'s ends', () => {
         const [BUILD, TOOK] = [60, 9_000]
         const look = 2 * TICKS_A_MINUTE
@@ -134,12 +159,53 @@ test.describe('T1500 what is not measured is not told as something else', () => 
         expect(names).not.toContain('unknown')
     })
 
+    const user = (cpu: number | null): UserRow => ({ who: 1, programs: 0, processes: 1, cpu, cpuPeak: cpu, memMB: 10, memPeakMB: 10, known: 'exact' })
+
     test('in five minutes made one, a minute not measured is not 0%; one it was not there for is', () => {
-        const user = (cpu: number | null): UserRow => ({ who: 1, programs: 0, processes: 1, cpu, cpuPeak: cpu, memMB: 10, memPeakMB: 10, known: 'exact' })
         const stretch = (...users: UserRow[]): { ms: number; users: UserRow[] } => ({ ms: MINUTE, users })
         expect(condenseUsers([stretch(user(null)), stretch(user(2_000))])[0].cpu).toBe(2_000)
         expect(condenseUsers([stretch(), stretch(user(2_000))])[0].cpu).toBe(1_000)
         expect(condenseUsers([stretch(user(null))])[0].cpu).toBeNull()
+    })
+
+    test.describe('a look at other users\' programs that failed', () => {
+        const BACKUP = 90
+        /** One core all along, as the log keeps it: minute by minute, then five made one. */
+        function minutes(failed: number[], count = 5): Array<{ ms: number; users: UserRow[] }> {
+            const tally = new ResourceTally()
+            const found: Array<{ ms: number; users: UserRow[] }> = []
+            for (let n = 0; n <= count * TICKS_A_MINUTE; n++) {
+                const one = tick(n, [], [{ ...other(BACKUP, 1, 5_000 + n * TICK), residentKB: 500 * 1024 }], n ? {} : { [BACKUP]: '/usr/libexec/backupd' })
+                const stretch = tally.take(failed.includes(n / TICKS_A_MINUTE) ? { ...one, others: null } : one, new Map())
+                if (!stretch || stretch.from === null) continue
+                const users = kept(stretch.rows).filter((row) => row.name === 'backupd').map((row): UserRow => ({ ...row, who: 1, programs: 0 }))
+                found.push({ ms: MINUTE, users: unpackUsers(packUsers(users)) })
+            }
+            return found
+        }
+        const cpuOf = (stretches: Array<{ ms: number; users: UserRow[] }>): number | null => condenseUsers(stretches)[0].cpu
+
+        for (const failed of [[2], [2, 3], [1, 2, 3, 4], [1, 3]]) {
+            test(`minute ${failed.join(', ')}: its time comes with the next look, and the five minutes are 100%`, () => {
+                const found = minutes(failed)
+                expect(found.map(({ users }) => users[0].cpu === null)).toEqual([1, 2, 3, 4, 5].map((n) => failed.includes(n)))
+                expect(cpuOf(found)).toBe(1_000)
+            })
+        }
+
+        test('the last of the five: what was measured is told, and its time is not taken for 0%', () => {
+            expect(cpuOf(minutes([5]))).toBe(1_000)
+        })
+
+        test('the first look of all failed: there is nothing to compare the second with, which is not 0%', () => {
+            const found = minutes([0])
+            expect(found[0].users[0].cpu).toBeNull()
+            expect(cpuOf(found)).toBe(1_000)
+        })
+
+        test('keeps: rows written before are read as they were', () => {
+            expect(unpackUsers('[[1,0,1,null,null,10,10,0]]')).toEqual([user(null)])
+        })
     })
 })
 

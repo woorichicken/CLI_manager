@@ -19,6 +19,8 @@ export interface TallyRow {
     /** Percent of one core over the stretch, and in its busiest tick; null before there is a tick to compare with. */
     cpu: number | null
     cpuPeak: number | null
+    /** `cpu` is null because the look at other users' programs failed: the next one that works brings this time too. */
+    cpuLater?: true
     memKB: number
     memPeakKB: number
     /** As well as the least known of its processes is. */
@@ -106,11 +108,13 @@ export class ResourceTally {
         if (!tick.minute) return null
         const from = this.stretchFrom
         const running = new Set([...now.values()].map((process) => this.rowKey(process, member)))
-        const measured = new Set([...now.values()].filter((process) => process.own || tick.others !== null).map((process) => this.rowKey(process, member)))
+        const comparable = this.othersAt !== null
+        const measured = new Set([...now.values()].filter((process) => process.own || (tick.others !== null && comparable)).map((process) => this.rowKey(process, member)))
         const rows = [...this.seen.values()].map((row) => {
             const used = this.withUse(row, from, at)
             if (!running.has(row.key)) return { ...used, processes: 0, memKB: 0 }
-            return measured.has(row.key) ? used : { ...used, cpu: null, cpuPeak: null }
+            if (measured.has(row.key)) return used
+            return { ...used, cpu: null, cpuPeak: null, ...(comparable && { cpuLater: true as const }) }
         })
         if (tick.others) this.othersAt = at
         this.stretchFrom = at
@@ -222,8 +226,8 @@ export class ResourceTally {
             const known = before.get(process.pid)
             const same = known && isStill(known, process) ? known : null
             if (!process.own) {
-                // its time was last read at `othersAt`, not a tick ago
-                if (same) spent.set(process.pid, over(process.cpuMs - same.cpuMs, this.othersAt))
+                // its time was last read at `othersAt`, not a tick ago; one that was not there then has spent all of it since
+                if (this.othersAt !== null) spent.set(process.pid, over(process.cpuMs - (same?.cpuMs ?? 0), this.othersAt))
                 continue
             }
             // a program first seen now that began before the last tick was not looked at then: its past is not this tick's

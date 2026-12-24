@@ -451,14 +451,14 @@ export function kept(rows: TallyRow[]): KeptUser[] {
         if (row.kind !== 'session' && row.memPeakKB < NAMED_MEMORY_KB && (row.cpuPeak ?? 0) < NAMED_CPU_PERCENT) rest.push(row)
         else named.push({
             kind: row.kind, key: row.kind === 'session' ? row.key.slice(SESSION_KEY.length) : row.name, name: row.name, workspace: row.workspace, words: row.programs, processes: row.processes,
-            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), known: row.known
+            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), ...(row.cpuLater && { cpuLater: row.cpuLater }), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), known: row.known
         })
     }
     if (!rest.length) return named
     const sum = (of: (row: TallyRow) => number): number => rest.reduce((total, row) => total + of(row), 0)
     const cpu = rest.some((row) => row.cpu !== null) ? tenths(sum((row) => row.cpu ?? 0)) : null
     return [...named, {
-        kind: 'rest', key: REST_NAME, name: REST_NAME, workspace: '', words: '', processes: sum((row) => row.processes), cpu, cpuPeak: cpu,
+        kind: 'rest', key: REST_NAME, name: REST_NAME, workspace: '', words: '', processes: sum((row) => row.processes), cpu, cpuPeak: cpu, ...(cpu === null && rest.some((row) => row.cpuLater) && { cpuLater: true as const }),
         memMB: Math.round(sum((row) => row.memKB) / 1024), memPeakMB: Math.round(sum((row) => row.memPeakKB) / 1024), known: rest.map((row) => row.known).reduce(leastKnown)
     }]
 }
