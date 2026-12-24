@@ -17,16 +17,23 @@ const FILE_EXTENSIONS = 'tsx|jsx|cjs|mjs|cts|mts|ts|js|json|mdx|md|scss|sass|les
 //
 // TRAILING: the extension may not be followed by another word character, so
 // `.com` no longer matches `c` and `.tsx:411` still does.
-const PATH_START_GUARD = '(?<![:/\\w])'
+//
+// Nor may it start inside a longer path: the tail of `my-app/src/a.ts`, `../src/a.ts` or `(site)/a.ts` names another file.
+// What stands for the project's folder is no part of one: webpack's `webpack-internal:///(rsc)/./src/a.ts`, Turbopack's
+// `[project]/src/a.ts`, a shell's `$(pwd)/src/a.ts`.
+const PATH_START_GUARD = '(?<![:/\\w.])(?<![\\p{L}\\p{M}\\p{N}_)\\]}]-+)(?<![/\\w]@)'
+const RELATIVE_START_GUARD = `(?:${PATH_START_GUARD}|(?=\\.\\.?/)(?<=webpack(?:-internal)?://\\S*/))`
+const PROJECT_FOLDER = '(?<![\\p{L}\\p{M}\\p{N}_.)\\]}-]/)\\[project\\]|\\$\\([^()]*\\)|\\$\\{(?!HOME\\})\\w+\\}'
+const ROOT_START_GUARD = `${PATH_START_GUARD}(?:(?<![~)\\]}\\p{L}\\p{M}\\p{N}])|(?<=${PROJECT_FOLDER}))`
 const EXTENSION_END_GUARD = '(?![\\w])'
 
 // Regex for file paths
 // Group 1: path, Group 2: line, Group 3: column
 const FILE_PATH_REGEX = new RegExp(
-    PATH_START_GUARD +
+    RELATIVE_START_GUARD +
     '(' +
     // Relative path starting with known dirs (supports [id], [slug], etc.)
-    `(?:\\./|(?:src|app|lib|pages|components|utils|hooks|types|styles|tests?|spec|__tests__|public|assets|api|services|models|packages|modules|features|core|common|shared|apps)/)` +
+    `(?:\\.\\.?/|(?:src|app|lib|pages|components|utils|hooks|types|styles|tests?|spec|__tests__|public|assets|api|services|models|packages|modules|features|core|common|shared|apps)/)` +
     `[\\w\\-./\\[\\]]+\\.(?:${FILE_EXTENSIONS})` +
     ')' +
     EXTENSION_END_GUARD +
@@ -34,20 +41,20 @@ const FILE_PATH_REGEX = new RegExp(
     `(?::(\\d+))?` +
     // Optional column number
     `(?::(\\d+))?`,
-    'g'
+    'gu'
 )
 
 // Separate regex for absolute paths or project-root paths
-// Matches /path/to/file.ext (will be resolved by main process)
+// Matches /path/to/file.ext and ~/file.ext (will be resolved by main process)
 const ABSOLUTE_PATH_REGEX = new RegExp(
-    PATH_START_GUARD +
+    ROOT_START_GUARD +
     '(' +
-    `/[\\w\\-./\\[\\]]+\\.(?:${FILE_EXTENSIONS})` +
+    `~?/[\\w\\-./\\[\\]]+\\.(?:${FILE_EXTENSIONS})` +
     ')' +
     EXTENSION_END_GUARD +
     `(?::(\\d+))?` +
     `(?::(\\d+))?`,
-    'g'
+    'gu'
 )
 
 /**
@@ -75,8 +82,8 @@ class FilePathLinkProvider implements ILinkProvider {
 
         // Use both regexes
         const regexes = [
-            new RegExp(FILE_PATH_REGEX.source, 'g'),
-            new RegExp(ABSOLUTE_PATH_REGEX.source, 'g')
+            new RegExp(FILE_PATH_REGEX.source, 'gu'),
+            new RegExp(ABSOLUTE_PATH_REGEX.source, 'gu')
         ]
 
         // Track matched ranges to avoid overlapping matches
