@@ -72,7 +72,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
         same: (remote: RemoteTranscripts, n: number): boolean => read(remote.copyPath(ids[n])) === read(transcript(n)),
         copied: (remote: RemoteTranscripts): number => ids.reduce((sum, id) => { try { return sum + statSync(remote.copyPath(id)).size } catch { return sum } }, 0),
         receivedBytes: (): number => readFileSync(received, 'utf8').split('\n').reduce((sum, n) => sum + Number(n), 0),
-        remove: () => rmSync(box.root, { recursive: true, force: true })
+        remove: () => rmSync(box.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
 }
 

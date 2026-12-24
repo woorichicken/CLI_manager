@@ -6822,7 +6822,7 @@ ipcMain.handle('check-for-update', async () => {
         console.log('Latest version:', latestVersion)
         console.log('Update info:', JSON.stringify(result?.updateInfo, null, 2))
 
-        if (latestVersion && latestVersion !== currentVersion) {
+        if (latestVersion && result?.isUpdateAvailable) {
             return { success: true, version: latestVersion, hasUpdate: true }
         } else {
             return { success: true, version: currentVersion, hasUpdate: false }
@@ -6841,6 +6841,7 @@ ipcMain.handle('download-update', async () => {
         return { success: true }
     } catch (error: any) {
         console.error('Download update error:', error)
+        sendUpdateStatus('error', { message: error.message, downloadFailed: true })
         return { success: false, error: error.message }
     }
 })
