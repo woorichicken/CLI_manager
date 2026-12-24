@@ -601,6 +601,11 @@ export class HostCatalog {
         if (rows) this.rowsDirty = true
     }
 
+    /** Of these Macs, whose rows were not here, only what changed came, from them or through another: each is asked for all of it. */
+    private askWhole(macIds: string[]): void {
+        for (const entry of this.entries.values()) if (entry.macId !== null && macIds.includes(entry.macId)) entry.needFull = true
+    }
+
     private noteMerge(result: MergeResult, now: number): void {
         for (const id of result.rose) this.riseAt.set(id, now)
         if (result.changed) this.markDirty(result.rowsChanged)
@@ -686,7 +691,8 @@ export class HostCatalog {
         entry.groupMark = parsed.group?.mark ?? null
         this.takeItems(parsed.shared, parsed.mac.id, true)
         // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
-        // turned on by its push while this one was away: what came back starts at `since`, not at the beginning
+        this.askWhole(result.unknown)
+        // turned on while this one was away: what came back starts at `since`, not at the beginning
         const askedLess = entry.needFull && since > 0
         entry.needFull = askedLess || changedMac || parsed.seq < since || result.unknown.length > 0
         entry.since = parsed.seq
@@ -760,8 +766,7 @@ export class HostCatalog {
             this.noteMerge(result, now)
             this.takeItems(theirs, peer, false)
             resend ||= result.unknown.length > 0
-            // it pushed what changed, to a Mac that had dropped the rest of its rows: not its whole list until it comes
-            if (result.unknown.includes(peer)) for (const entry of this.entries.values()) if (entry.macId === peer) entry.needFull = true
+            this.askWhole(result.unknown)
             // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
             shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
         }

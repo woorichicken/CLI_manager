@@ -190,6 +190,44 @@ test.describe('T1401 a list that has not come whole is not known', () => {
         expect([after, asked]).toEqual([null, 5])
     })
 
+    for (const how of ['pushes', 'answers'] as const) {
+        test(`a third Mac ${how} what changed there first: not known, then whole`, async () => {
+            const { net, a, m } = await pair(['one', 'two'])
+            const n = net.add('N', { rows: sessionRows('N', 1) })
+            n.hosts.push({ target: 'M', hostId: 'm', name: 'M' }, { target: 'A', hostId: 'a', name: 'A' })
+            a.hosts.push({ target: 'N', hostId: 'n', name: 'N' })
+            for (let look = 0; look < 3; look++) await net.round()
+            a.hosts.shift()
+            ;(a.catalog as unknown as { forgetGone(ids: Set<string>): void }).forgetGone(new Set(['two', 'n']))
+            m.rows = [{ ...m.rows[0], lastLine: 'another line' }, ...m.rows.slice(1)]
+            net.now += 10_000
+            const exchange = net.exchange.bind(net)
+            // N hears of the change, then tells A before M answers it
+            net.exchange = async (from, host, request) => (from === n && host.target === 'A' && how === 'answers' ? Promise.reject(new Error('later')) : exchange(from, host, request))
+            await n.catalog.tick(true)
+            let arrive = (): void => {}
+            const later = new Promise<void>((resolve) => (arrive = resolve))
+            net.exchange = async (from, host, request) => {
+                if (from === a && host.target === 'M') await later
+                return exchange(from, host, request)
+            }
+            const asking = how === 'answers' ? a.catalog.tick(true) : Promise.resolve()
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            const rowsHere = (a.catalog as unknown as { store: { liveRows(id: string): unknown[] } }).store.liveRows('mac-Mxxx').length
+            const told = listed(a, 'two')
+            arrive()
+            await asking
+            for (let look = 0; look < 2; look++) {
+                net.now += 10_000
+                await a.catalog.tick(true)
+            }
+            const asked = listed(a, 'two')
+            net.close()
+            expect(rowsHere, 'what N passed on is not all of it').toBeLessThan(5)
+            expect([told, asked]).toEqual([null, 5])
+        })
+    }
+
     test('a Mac heard from again after a month', async () => {
         const { net, a, m } = await pair(['one'])
         m.down = true
