@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test'
+import type { HostCatalog } from '../../src/main/HostCatalog'
 import { HostSessions, readHostSessionsSettings } from '../../src/main/HostSessions'
 import type { PtyDaemonTerminalInfo } from '../../src/main/ptyDaemon/protocol'
 import { catalogOnlyRows, readHostCatalogRows } from '../../src/shared/hostCatalog'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
+import { CatalogNet, sessionRows, type SimMac } from './fixtures/host-catalog-net'
 
 /** T1401 — a session of another Mac that was closed here does not come back as a list row when its shell ends there. */
 
@@ -90,5 +92,78 @@ test.describe('T1401 a session of another Mac closed here', () => {
     test('stored values that do not read are left out', () => {
         expect(readHostSessionsSettings({ dismissed: { mini: ['a', 1] }, ended: { mini: ['b', '../x'], other: 'no' } })).toEqual({ dismissed: { mini: ['a'] }, ended: { mini: ['b'] } })
         expect(readHostSessionsSettings({ dismissed: { mini: ['a'] } })).toEqual({ dismissed: { mini: ['a'] }, ended: {} })
+    })
+})
+
+test.describe('T1401 a list that has not come whole is not known', () => {
+    const DAY = 86_400_000
+    const listed = (mac: SimMac, hostId: string): number | null => (mac.catalog as unknown as HostCatalog).listedIds(hostId)?.size ?? null
+    /** A looks at M, which has five sessions; `names` are its entries for M. */
+    async function pair(names: string[]) {
+        const net = new CatalogNet()
+        const a = net.add('A', { rows: sessionRows('A', 1) })
+        const m = net.add('M', { rows: sessionRows('M', 5) })
+        a.hosts.push(...names.map((name) => ({ target: 'M', hostId: name, name })))
+        await net.round()
+        await net.round()
+        expect(names.map((name) => listed(a, name))).toEqual(names.map(() => 5))
+        return { net, a, m }
+    }
+
+    for (const changed of [false, true]) {
+        test(`one of a Mac's two names is removed${changed ? ' while its sessions change' : ''}`, async () => {
+            const { net, a, m } = await pair(['one', 'two'])
+            a.hosts.shift()
+            if (changed) m.rows = [{ ...m.rows[0], lastLine: 'another line' }, ...m.rows.slice(1)]
+            const seen: Array<number | null> = []
+            for (let look = 0; look < 4; look++) {
+                await a.catalog.tick(true)
+                seen.push(listed(a, 'two'))
+                net.now += 10_000
+            }
+            net.close()
+            expect(seen).toEqual([null, null, 5, 5])
+        })
+    }
+
+    test('a Mac heard from again after a month', async () => {
+        const { net, a, m } = await pair(['one'])
+        m.down = true
+        net.now += 31 * DAY
+        await net.round()
+        m.down = false
+        const seen: Array<number | null> = []
+        for (let look = 0; look < 3; look++) {
+            await net.round()
+            seen.push(listed(a, 'one'))
+        }
+        net.close()
+        expect(seen).toEqual([null, 5, 5])
+    })
+
+    test('other Macs coming up behind it do not make its list unknown for more than a look', async () => {
+        const { net, a, m } = await pair(['one'])
+        const seen: Array<number | null> = []
+        for (let more = 0; more < 4; more++) {
+            const name = `N${more}`
+            net.add(name, { rows: sessionRows(name, 2) })
+            m.hosts.push({ target: name, hostId: name, name })
+            for (let look = 0; look < 3; look++) await net.round()
+            seen.push(listed(a, 'one'))
+        }
+        net.close()
+        expect(seen).toEqual([5, 5, 5, 5])
+    })
+
+    test('while it is not known, what was closed here is kept, and a session that runs again shows', async () => {
+        const w = world()
+        await w.look(['a', 'b'], ['a', 'b'])
+        w.closeHere('a')
+        w.closeHere('b')
+        for (let look = 0; look < 3; look++) await w.look([], null)
+        expect(w.closedHere()).toEqual(['a', 'b'])
+        await w.look(['a'], null)
+        expect(w.here()).toEqual(['a'])
+        expect(w.closedHere()).toEqual(['b'])
     })
 })
