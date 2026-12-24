@@ -19,7 +19,7 @@ import { memory, owner } from './fixtures/owner-mac'
 
 interface Shell { alive: boolean; agent: string | null; printed: number; typed: string[]; ignores: number }
 
-function bench(options: { kept?: { agent: string | null }; spoken?: () => boolean; startMs?: number; ignores?: number; neverReady?: boolean; prompt?: () => Promise<string | null> } = {}) {
+function bench(options: { kept?: { agent: string | null }; spoken?: () => boolean; startMs?: number; ignores?: number; neverReady?: boolean; changing?: () => boolean; prompt?: () => Promise<string | null> } = {}) {
     let now = 1_000_000
     const shells = new Map<string, Shell>()
     const store = memory({ workspaces: [{ id: 'w', name: 'Company', path: '/w', sessions: [] }] })
@@ -45,12 +45,14 @@ function bench(options: { kept?: { agent: string | null }; spoken?: () => boolea
         foreground: async (id) => shells.get(id)?.agent ?? null,
         lastOutputAt: (id) => shells.get(id)?.printed ?? 0,
         write: (id, data) => {
+            if (options.changing?.()) return false
             const shell = shells.get(id)!
             shell.typed.push(shell.agent ? `agent:${data}` : data)
             if (data === '\x03') {
                 if (shell.agent && shell.ignores-- <= 0) shell.agent = null
             } else if (!shell.agent) shell.agent = '77'
             shell.printed = now
+            return true
         },
         end: (id) => {
             ended.push(id)
@@ -103,6 +105,16 @@ test.describe('T890 a loop with no page', () => {
         await expect(b.launcher.launch(project.id, { restart: true })).rejects.toMatchObject({ code: 'loop_not_ending' })
         expect(b.only().typed.filter((line) => line.startsWith('agent:claude'))).toEqual([])
         expect(b.only().typed.at(-1)).toBe('agent:\x03')
+    })
+
+    test('its terminal\'s daemon is changing its code: whoever starts it is told, and nothing is typed', async () => {
+        let changing = true
+        const b = bench({ changing: () => changing, spoken: () => false })
+        await expect(b.launcher.create('w', 'look')).rejects.toMatchObject({ code: 'loop_not_started', message: expect.stringContaining('changing to the new version') })
+        expect([b.only().typed, b.prompts]).toEqual([[], []])
+        changing = false
+        await b.launcher.create('w', 'look')
+        expect(b.only().typed.at(-1)).toBe('claude --session-id abc\r')
     })
 
     test('a shell that never comes up gets nothing typed, and can be started later', async () => {

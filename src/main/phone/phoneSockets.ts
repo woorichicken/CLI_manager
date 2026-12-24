@@ -27,7 +27,7 @@ const PING_MS = 25_000
 export interface PhoneSocketDeps {
     terminals: {
         attachRemote(id: string, sink: (data: string) => void): Promise<{ snapshot: string | null; cols: number; rows: number; detach: () => void } | null>
-        writeInput(id: string, data: string): boolean
+        writeInput(id: string, data: string, source: 'keys'): boolean
         events: TerminalEventBus
     }
     recordPhoneInput(sessionId: string, detail: string): void
@@ -133,7 +133,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             sendMessage({ type: 'error', reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
             return
         }
-        if (deps.terminals.writeInput(sessionId, message.data)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
+        if (deps.terminals.writeInput(sessionId, message.data, 'keys')) deps.recordPhoneInput(sessionId, 'typed in the terminal')
     })
 
     void deps.terminals.attachRemote(sessionId, sink).then((attached) => {

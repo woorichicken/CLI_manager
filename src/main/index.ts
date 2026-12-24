@@ -17,6 +17,7 @@ import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, handsOverFrom, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { HOST_CHANGING, HOST_CHANGING_CODE } from './ptyDaemon/hostChanging'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -594,7 +595,8 @@ const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
     entry: path.join(__dirname, 'ptyDaemon.js'),
     appVersion: app.getVersion(),
-    handsOver: handsOverFrom({ packaged: app.isPackaged, ownUserData: Boolean(process.env.CLIMANGER_TEST_USERDATA) })
+    handsOver: handsOverFrom({ packaged: app.isPackaged, ownUserData: Boolean(process.env.CLIMANGER_TEST_USERDATA) }),
+    handoffAllowed: () => (store.get('settings') as UserSettings | undefined)?.updateTerminalHostInPlace !== false
 })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
@@ -1044,6 +1046,9 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
+/** Why nothing but a person's own keys may go into a session now. */
+const inputRefusal = (sessionId: string): string | null =>
+    remoteRefusal(sessionId) ?? (terminalManager.hostChanging(sessionId) ? HOST_CHANGING : null)
 const workspaceNameOf = (sessionId: string): string =>
     (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
 const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
@@ -1790,7 +1795,7 @@ const conversationService: ConversationService = new ConversationService({
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     attachedPty: (id) => terminalManager.attachedPty(id),
-    inputRefusal: (id) => remoteRefusal(id),
+    inputRefusal,
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote
         return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined
@@ -1931,6 +1936,7 @@ const agentConversations = new AgentConversations({
         if (pending.text || pending.uncertain || continued) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
     beforeInput: (id) => {
+        if (terminalManager.hostChanging(id)) throw new AgentConversationError(409, HOST_CHANGING_CODE, HOST_CHANGING)
         const pending = cliSessionTracker.getPendingInput(id)
         if (pending.text || pending.uncertain) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
@@ -4087,7 +4093,7 @@ app.whenReady().then(async () => {
     const shellLineDeps: ShellLineDeps = {
         terminals: terminalManager,
         mirror: terminalMirror,
-        refusal: (id) => remoteRefusal(id),
+        refusal: inputRefusal,
         inLane: (id, work) => controlApiService.inTypingLane(id, work),
         mask: shellMask
     }
@@ -6081,7 +6087,9 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('send-text-to-terminal', (_e, terminalId: string, text: string): IPCResult<null> => {
         try {
-            terminalManager.writeInput(terminalId, text)
+            if (!terminalManager.writeInput(terminalId, text)) {
+                return { success: false, error: terminalManager.hostChanging(terminalId) ? HOST_CHANGING : 'The terminal did not take it.', errorType: 'UNKNOWN_ERROR' }
+            }
             return { success: true, data: null }
         } catch (e: any) {
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }

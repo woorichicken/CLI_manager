@@ -46,7 +46,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Bots (0027) | The sidebar's «BOTS» heading (`PREVIEW_SIDEBAR_SECTIONS`), Settings › Sidebar «Show Bots», and View ▾ › Bots → (the bot detail tab, back on 2026-12-22 — `PREVIEW_TAB_PAGES`) |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
-  | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
+  | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch. «Update the Background Process in Place» under it, the same |
   | Finished-session line (0037) | Settings › Agents › the «Tell the session above when one finishes» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off |
   | Phone Mac order (0024 slice 4) | Settings › Phone › the «Mac order» heading (`PREVIEW_SETTINGS`) — Settings › Phone itself stays unmarked |
   | Documents in the chat (0013) | Settings › Chat › «Show documents in the chat» (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off |

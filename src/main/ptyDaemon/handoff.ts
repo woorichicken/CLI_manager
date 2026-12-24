@@ -197,6 +197,14 @@ export function environmentFor(target: HandoffTarget, variable: string, file: st
 /** ESC, and the C1 controls that open a sequence without it: DCS, SOS, CSI, OSC, PM, APC. */
 const SEQUENCE_STARTS = ['\x1b', '\x90', '\x98', '\x9b', '\x9d', '\x9e', '\x9f']
 
+/** A string sequence (DCS, OSC, APC…) may never be closed: everything a program prints after it would be kept. */
+export const OPEN_ESCAPE_MAX = 64 * 1024
+
+/** Its opener alone leaves another terminal in the same place: it too takes what follows, up to the end, for the string. */
+function openerOf(sequence: string): string {
+    return sequence.slice(0, sequence[0] === '\x1b' ? 2 : 1)
+}
+
 /**
  * Follows a terminal's output for a sequence that a read cut in half. The terminal has taken its start and shows nothing
  * for it; the rest alone, given to another terminal, would be printed as text.
@@ -213,7 +221,8 @@ export class OpenEscape {
             return
         }
         const start = Math.max(...SEQUENCE_STARTS.map((c) => data.lastIndexOf(c)))
-        this.open = start >= 0 ? data.slice(start) : this.open + data
+        const open = start >= 0 ? data.slice(start) : this.open + data
+        this.open = open.length > OPEN_ESCAPE_MAX ? openerOf(open) : open
     }
 
     get text(): string {

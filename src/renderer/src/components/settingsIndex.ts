@@ -67,6 +67,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'terminal', title: 'File Links in Terminal', keywords: 'file link links path click' },
     { category: 'terminal', title: 'App Links in Terminal', keywords: 'app link links scheme url obsidian' },
     { category: 'terminal', title: 'Keep Sessions Across Restarts', keywords: 'daemon update restart keep sessions alive background process persist' },
+    { category: 'terminal', title: 'Update the Background Process in Place', keywords: 'daemon host update version change handoff in place off' },
     { category: 'chat', title: 'Chat view', keywords: 'chat' },
     { category: 'chat', title: 'Open new sessions in', keywords: 'default view new session open start terminal gui' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },

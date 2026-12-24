@@ -1,5 +1,6 @@
 import type { LoopProject, LoopSession } from '../shared/types'
 import type { LoopManager } from './LoopManager'
+import { HOST_CHANGING } from './ptyDaemon/hostChanging'
 
 const SHELL_READY_MS = 15_000
 const SHELL_QUIET_MS = 500
@@ -31,7 +32,8 @@ export interface LoopLauncherDeps {
     foreground(terminalId: string): Promise<string | null>
     /** When it last printed something (ms), 0 for never. */
     lastOutputAt(terminalId: string): number
-    write(terminalId: string, data: string): void
+    /** False when the terminal took nothing: its daemon is changing its code. */
+    write(terminalId: string, data: string): boolean
     end(terminalId: string): void
     /** Types the first prompt once the agent takes it; what went wrong, or null. */
     typePrompt(terminalId: string, prompt: string): Promise<string | null>
@@ -88,7 +90,7 @@ export class LoopLauncher {
                 // from here on a job that asked while the agent was leaving is refused: relaunch ends its turn to type
                 const command = this.deps.loops.relaunch(session.id)
                 if (!command) throw new LoopLaunchError('unknown_loop', `"${project.name}" was removed meanwhile.`)
-                this.deps.write(session.terminalId, `${command}\r`)
+                this.type(session.terminalId, `${command}\r`)
             })
             if (options.prompt?.trim()) void this.firstPrompt(projectId, session.terminalId, options.prompt.trim())
         } finally {
@@ -115,7 +117,7 @@ export class LoopLauncher {
         if (!fresh && (await this.deps.foreground(terminalId)) !== null) {
             if (!endAgent) throw new LoopLaunchError('loop_running', `"${project.name}" is running. Restart it to begin again.`)
             for (let i = 0; i < INTERRUPTS && (await this.deps.foreground(terminalId)) !== null; i++) {
-                this.deps.write(terminalId, CTRL_C)
+                this.type(terminalId, CTRL_C)
                 await this.sleep(INTERRUPT_GAP_MS)
             }
             const leaving = this.now() + LEAVING_MS
@@ -123,7 +125,7 @@ export class LoopLauncher {
             if ((await this.deps.foreground(terminalId)) !== null) throw new LoopLaunchError('loop_not_ending', `What runs in "${project.name}" did not end, so nothing was typed. End it in its terminal.`)
         }
         // half a command left at the prompt would become the start of this one
-        if (!fresh) this.deps.write(terminalId, CTRL_C)
+        if (!fresh) this.type(terminalId, CTRL_C)
         const deadline = this.now() + SHELL_READY_MS
         while (this.now() < deadline) {
             if (!this.deps.alive(terminalId)) break
@@ -133,6 +135,10 @@ export class LoopLauncher {
             await this.sleep(POLL_MS)
         }
         throw new LoopLaunchError('loop_not_started', `The shell of "${project.name}" was not ready, so nothing was typed.`)
+    }
+
+    private type(terminalId: string, data: string): void {
+        if (!this.deps.write(terminalId, data)) throw new LoopLaunchError('loop_not_started', HOST_CHANGING)
     }
 
     private async firstPrompt(projectId: string, terminalId: string, prompt: string): Promise<void> {

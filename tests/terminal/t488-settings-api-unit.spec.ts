@@ -33,6 +33,7 @@ function userSettingsKeys(): string[] {
 
 const REQUIRED_OPEN = [
     'keepSessionsAcrossRestarts',
+    'updateTerminalHostInPlace',
     'portMonitorEnabled',
     'portFilter',
     'ignoredPorts',

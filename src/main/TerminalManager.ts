@@ -39,7 +39,8 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // per-chunk IPC sends flood the renderer event loop. 4ms is imperceptible
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
-type InputSource = 'direct' | 'startup' | 'control'
+/** `keys`: pressed by a person, here or on a phone. `direct`: typed for them by the app (Chat, a panel's line, a loop). */
+type InputSource = 'keys' | 'direct' | 'startup' | 'control'
 /** xterm sends focus through onData like a key (Claude Code turns ?1004 on). Other reports share bytes with keys: a cursor position is also Shift+F3. */
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
@@ -912,9 +913,9 @@ export class TerminalManager {
             // a new manual resume would overwrite the original remembered options.
             if (mode === true) {
                 try {
-                    if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data)
+                    if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data, true)
                 } finally { this.events.emit('restoreInputFinished', id) }
-            } else this.writeInput(id, data, mode === 'startup' ? 'startup' : 'direct')
+            } else this.writeInput(id, data, mode === 'startup' ? 'startup' : 'keys')
         })
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
@@ -1013,7 +1014,7 @@ export class TerminalManager {
      * Keyboard input as if the user typed it. Goes through the CLI session
      * tracker exactly like renderer keystrokes, so input from the Control API
      * gets the same `--session-id` injection a human would.
-     * Returns false when the terminal does not exist (yet).
+     * Returns false when the terminal does not exist (yet), or did not take it (`hostChanging`).
      */
     writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
         // Never kept for a terminal that is to come: the Control API waits, and looks which one it is before it writes.
@@ -1031,6 +1032,7 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
+        if (source !== 'keys' && source !== 'startup' && this.hostChanging(id)) return false
         if ((ptyProcess as { owner?: string }).owner === 'daemon' && !(ptyProcess as DaemonPty).writable) {
             if (!this.keysRefusedTold.has(id)) {
                 this.keysRefusedTold.add(id)
@@ -1047,21 +1049,27 @@ export class TerminalManager {
             else this.lineOpen.add(id)
         }
 
+        const byHand = source === 'keys' || source === 'direct'
         if (this.cliTracker) {
-            if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
+            if (byHand && data === '\x1b') this.events.emit('directInput', id)
             const intercepted = this.cliTracker.processInput(
                 id,
                 data,
                 (d) => ptyProcess.write(d),
-                source === 'direct' && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
+                byHand && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
             )
             if (intercepted) return true
-        } else if (source === 'direct' && data) {
+        } else if (byHand && data) {
             this.events.emit('directInput', id)
         }
 
         ptyProcess.write(data)
         return true
+    }
+
+    /** The terminal daemon is changing its code: only a person's keys are taken, everyone else tries again after it. */
+    hostChanging(id: string): boolean {
+        return (this.terminals.get(id) as Partial<DaemonPty> | undefined)?.hostChanging === true
     }
 
     /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
@@ -1536,7 +1544,7 @@ export class TerminalManager {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
         if (!this.terminals.has(id)) return
-        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
+        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, source)
     }
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
@@ -1558,7 +1566,7 @@ export class TerminalManager {
             this.daemonStartInput.delete(id)
             // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
             if (this.terminals.has(id)) {
-                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
+                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, source)
             } else if (queued.length > 0) this.daemonStartInput.set(id, queued)
         }
     }
@@ -1814,8 +1822,11 @@ export class TerminalManager {
      *
      * @param id   - terminal id
      * @param data - raw data to write (use '\r' as line terminator, not '\n')
+     * @param byPerson - a person's own press, or what a session starts with: kept while the terminal daemon changes its code
+     * @returns false when it was refused because the daemon is changing its code (`hostChanging`)
      */
-    public writeToTerminal(id: string, data: string): void {
+    public writeToTerminal(id: string, data: string, byPerson = false): boolean {
+        if (!byPerson && this.hostChanging(id)) return false
         try {
             const ptyProcess = this.terminals.get(id)
             if (!ptyProcess) this.queueDaemonStartInput(id, data, 'raw')
@@ -1826,6 +1837,7 @@ export class TerminalManager {
         } catch (e) {
             console.warn(`[TerminalManager] writeToTerminal(${id}) failed:`, e)
         }
+        return true
     }
 
     /**

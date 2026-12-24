@@ -357,6 +357,17 @@ export class DaemonPty {
         return this.client.isAttached(this)
     }
 
+    /** @internal Its daemon left for new code and this app has not laid down the screen it came back with. */
+    changingHost = false
+
+    /**
+     * The daemon is changing its code: what this app shows of the terminal may be behind it. Only a person's own keys are
+     * kept for the other side; an Enter the app presses for someone else could answer a question that came up meanwhile.
+     */
+    get hostChanging(): boolean {
+        return this.client.keepsInput || this.changingHost
+    }
+
     resize(cols: number, rows: number): void {
         this.requestedSize = { cols, rows }
         this.resendsLeft = 1
@@ -511,6 +522,8 @@ export interface PtyDaemonLaunch {
      * data, and the sessions a person works in would go on inside its node_modules.
      */
     handsOver?: boolean
+    /** Settings › Terminal: asked right before, so switching it off counts at once. */
+    handoffAllowed?: () => boolean
 }
 
 export function handsOverFrom(app: { packaged: boolean; ownUserData: boolean }): boolean {
@@ -659,7 +672,7 @@ export class PtyDaemonClient {
         try {
             const identity = JSON.parse(fs.readFileSync(path.join(this.paths.dir, 'daemon.identity'), 'utf8')) as { appVersion?: unknown; startedAtMs?: unknown }
             const version = typeof identity.appVersion === 'string' && /^[\w.+-]{1,40}$/.test(identity.appVersion) ? identity.appVersion : null
-            return { version, startedAtMs: Number(identity.startedAtMs) }
+            return { version, startedAtMs: Number(identity.startedAtMs), stays: this.handoffNotAsked() }
         } catch {
             return null
         }
@@ -936,12 +949,19 @@ export class PtyDaemonClient {
         if (this.met.has(generation)) return
         this.met.add(generation)
         const version = this.launch.appVersion
-        if (this.options.transport || !this.launch.handsOver || !version || !this.daemonVersion || this.daemonVersion === version) return
-        if (!this.features.includes(PTY_DAEMON_HANDOFF_FEATURE)) return
+        if (this.options.transport || !version || !this.daemonVersion || this.daemonVersion === version) return
+        if (this.handoffNotAsked()) return
         void this.handOver(version).then((problem) => {
             this.handoffProblem = problem
             if (problem) console.warn(`[pty-daemon] the terminal host stays on ${this.daemonVersion ?? 'its version'}: ${problem}`)
         })
+    }
+
+    /** What a daemon can do is known once this client has met it: until then it is not called too old. */
+    private handoffNotAsked(): PtyDaemonRunning['stays'] {
+        if (this.met.size > 0 && !this.features.includes(PTY_DAEMON_HANDOFF_FEATURE)) return 'too_old'
+        if (!this.launch.handsOver) return 'not_asked'
+        return this.launch.handoffAllowed?.() === false ? 'off' : null
     }
 
     private async handOver(version: string): Promise<string | null> {
@@ -952,6 +972,7 @@ export class PtyDaemonClient {
         )
         if (!check.ok) return check.error
         if (!(await this.quiet(connection))) return 'the connection was never at rest'
+        if (this.handoffNotAsked()) return 'it was switched off in Settings meanwhile'
         this.kept = []
         const answer = this.request({ t: 'handoff', rid: 0 })
         this.leaving = answer.then(() => {
@@ -1262,6 +1283,7 @@ export class PtyDaemonClient {
                 }
                 this.pending.clear()
                 const lost = [...this.ptys.values()]
+                for (const p of lost) p.changingHost ||= handedOver
                 this.ptys.clear()
                 this.unconfirmed.clear()
                 void this.recover(lost, generation, handedOver).finally(() => {
@@ -1306,7 +1328,10 @@ export class PtyDaemonClient {
             }
         }
         if (!back) {
-            for (const p of lost) p.emitExit({ exitCode: -1, hostLost: true })
+            for (const p of lost) {
+                p.changingHost = false
+                p.emitExit({ exitCode: -1, hostLost: true })
+            }
             this.onLost?.()
             return
         }
@@ -1367,6 +1392,7 @@ export class PtyDaemonClient {
             }
         } finally {
             p.reattaching = false
+            p.changingHost = false
         }
     }
 

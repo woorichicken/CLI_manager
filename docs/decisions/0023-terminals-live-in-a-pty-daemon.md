@@ -329,6 +329,7 @@ What the feature adds, and what rolling back leaves:
 | | With the switch on | After rolling back |
 | --- | --- | --- |
 | `settings.keepSessionsAcrossRestarts` | `true` | `false` (the key stays) |
+| `settings.updateTerminalHostInPlace` | absent (on) or `false` | stays, read by nothing |
 | `<userData>/pty-daemon/` (0700): `v3.sock`, `token`, `token.v<n>`, `abandoned`, `daemon.pid`, `daemon.identity`, `daemon.log` | present | the folder and `daemon.log` stay; the socket and token go with the daemon |
 | `$TMPDIR/climanager-pty-<hash>/` (only when the socket path is over 103 bytes) | present | empty folder may stay |
 | A second launch on the same user data | hands over to the first | runs beside it, as before |
@@ -353,12 +354,19 @@ code reads that state, opens a shell and a listener of its own, execs itself by 
 finds both working on the other side. Then, when nothing is half asked or half attached, the app sends `handoff`: the
 daemon stops reading its ptys, lets what it has read run through its mirrors, writes what only its memory holds to a
 0600 file, and execs. The process, its children, the pty descriptors and the listener stay; connections drop, and the
-app attaches again to the same `generation` and takes a snapshot, by the path a dropped connection already had. Input
-typed meanwhile is kept by the app and sent first on the other side; if that took so long that a terminal's last key is
-over 5 s old, none of that terminal's goes in — never only the end of a line, which could be another command.
+app attaches again to the same `generation` and takes a snapshot, by the path a dropped connection already had. **A
+person's own keys** (this Mac's terminal, a phone's) and the command a new session starts with are kept by the app and
+sent first on the other side; if that took so long that a terminal's last key is over 5 s old, none of that terminal's
+goes in — never only the end of a line, which could be another command. **Nothing the app types for someone is kept**: the
+Control API, Chat, notices, Autocron and loops are refused until the app has laid down the screen the terminal came back
+with (`TerminalManager.hostChanging`, API 409 `host_updating`), and whoever asked is told. Their Enter would otherwise
+answer a question that came up in between, on a screen nobody had read (PR review 2026-12-24).
 
 **Who asks**: the installed app, never a checkout (`handsOverFrom`). `pnpm dev` uses the installed app's user data, and the
-sessions a person works in would go on inside that checkout's `node_modules`.
+sessions a person works in would go on inside that checkout's `node_modules`. Settings › Terminal «Update the Background
+Process in Place» (`settings.updateTerminalHostInPlace`, default on, Preview) turns the asking off: read right before the
+check and again right before the handoff, so it counts at once. «daemon v…» under the app's version says which of these
+holds a daemon back (`PtyDaemonRunning.stays`).
 
 | Way | Why not |
 | --- | --- |
@@ -376,7 +384,8 @@ every shell (T996 with the real 1.60.0 daemon).
 
 **What crosses** is `HandoffState` in `src/main/ptyDaemon/handoff.ts`. Easy to forget, each with a test: how a program
 ended that no app has heard (kept, or left as a zombie for the new code — `keepExitStatus` reaps only on the loop), bytes
-of a character or an escape sequence cut by the last read, what the wipe guard holds, input the program has not taken, a
+of a character or an escape sequence cut by the last read (a string a program never closes is carried as its opener
+alone past 64 KB — it would otherwise be kept without end, handoff or not), what the wipe guard holds, input the program has not taken, a
 program that closed its terminal, one told to end that has not, `startedAtMs` (a new `process.uptime()` starts at 0 while
 `ps` keeps the old start time), and that another Mac was watching (its size stands for 15 s while it comes back).
 
@@ -389,7 +398,7 @@ In a packaged app (signed ad hoc) whose bundle was just replaced, as an update d
 new code at its first start, and the rehearsal takes that wait instead of the terminals — then stopped for 81–145 ms.
 
 **What it does not do**
-- *The first update that has it.* The daemons running today (1.60.0 and before) have no code to change with: they stay as
+- *The first update that has it.* The daemons running today (1.61.x and before) have no code to change with: they stay as
   before, until their sessions end or the person ends them.
 - *A protocol bump.* The new code refuses another protocol's state, so 0023's old rule holds: the old daemon is left
   behind on its own socket. The release that bumps the number has to add listening under the new name here first.
@@ -414,5 +423,6 @@ new code at its first start, and the rehearsal takes that wait instead of the te
   does — the app side does not change.
 - If Node's memory or GC pauses show up in a daemon holding many busy terminals, the protocol is the seam for a Rust
   host (Orca's path); it can take over by the same exec if it reads the state file.
-- If a handoff ever ends shells in a real update, stop offering it (`PtyDaemonClient.offerHandoff`): daemons then stay on
-  their first code as in stage 1, and nothing else changes.
+- If a handoff ever ends shells in a real update, turn «Update the Background Process in Place» off (each Mac, also over
+  the Control API: `PATCH /v1/settings { "updateTerminalHostInPlace": false }`), then stop offering it
+  (`PtyDaemonClient.offerHandoff`): daemons then stay on their first code as in stage 1, and nothing else changes.

@@ -380,9 +380,22 @@ export class TerminalMirror {
                 this.refreshScreen(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
+                if (existing) this.noteCaughtUp(id, mirror)
                 resolve()
             })
         })
+    }
+
+    /**
+     * What was printed while the connection was down is in the history just laid down and never came as output. Readers
+     * keep what they read until there is new output: without this a turn that ended meanwhile stays «working». Not a screen
+     * change (`lastScreenChangeAt`): that would be work the program did just now.
+     */
+    private noteCaughtUp(id: string, mirror: Mirror): void {
+        mirror.lastOutputAt = this.now()
+        mirror.outputCount++
+        mirror.parsedCount++
+        this.notifyParsed(id)
     }
 
     /**

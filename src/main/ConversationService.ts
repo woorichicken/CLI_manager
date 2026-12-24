@@ -41,6 +41,7 @@ import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
+import { HOST_CHANGING, HOST_CHANGING_CODE } from './ptyDaemon/hostChanging'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -1662,7 +1663,10 @@ export class ConversationService {
      */
     async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
-        const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
+        const away = (): NoticeAttempt => {
+            const refusal = this.refusal(sessionId)
+            return wait(refusal === REMOTE_AGENT_STARTING || refusal === HOST_CHANGING ? 'starting' : 'remote_disconnected')
+        }
         if (!this.deps.session(sessionId)) return { status: 'gone' }
         if (!this.deps.hasTerminal(sessionId)) return wait('not_running')
         if (this.deps.mirror.hasExited(sessionId)) return wait('exited')
@@ -1689,7 +1693,7 @@ export class ConversationService {
                     if (code === 'exited') return wait('exited')
                     if (code === 'no_foreground') return wait('no_agent')
                     if (code === 'remote_disconnected') return wait('remote_disconnected')
-                    if (code === AGENT_STARTING_CODE) return wait('starting')
+                    if (code === AGENT_STARTING_CODE || code === HOST_CHANGING_CODE) return wait('starting')
                     if (code === 'not_started') return wait('not_running')
                     console.warn('[notices] typing failed', sessionId, error)
                     return wait('failed')
@@ -2032,7 +2036,7 @@ export class ConversationService {
             } catch (error) {
                 // A question appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
-                if (code === 'awaiting_input' || code === AGENT_STARTING_CODE || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
+                if (code === 'awaiting_input' || code === AGENT_STARTING_CODE || (code === HOST_CHANGING_CODE && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
                 else if (code === 'revoked') console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
                 else {
                     console.error('[conversation] queued send failed', sessionId, error)

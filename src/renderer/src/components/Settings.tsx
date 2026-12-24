@@ -1437,6 +1437,44 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         </div>
                                     </div>
 
+                                    <div className="mt-6 pt-6 border-t border-white/10" data-setting="update-terminal-host-in-place">
+                                        <div className="flex items-center justify-between">
+                                            <div>
+                                                <h3 className="text-sm font-semibold text-white mb-1">
+                                                    {PREVIEW_SETTINGS.has('updateTerminalHostInPlace')
+                                                        ? <PreviewMark>Update the Background Process in Place</PreviewMark>
+                                                        : 'Update the Background Process in Place'}
+                                                </h3>
+                                                <p className="text-xs text-gray-400">
+                                                    After an app update, the process that keeps your terminals changes to
+                                                    the new version while they run. Off: it stays on the version it has
+                                                    until every session in it has ended
+                                                </p>
+                                            </div>
+                                            <button
+                                                role="switch"
+                                                aria-checked={settings.updateTerminalHostInPlace ?? true}
+                                                aria-label="Update the Background Process in Place"
+                                                data-testid="update-host-switch"
+                                                onClick={() => setSettings(prev => ({
+                                                    ...prev,
+                                                    updateTerminalHostInPlace: !(prev.updateTerminalHostInPlace ?? true)
+                                                }))}
+                                                className={`relative w-11 h-6 shrink-0 ml-4 rounded-full transition-colors ${
+                                                    (settings.updateTerminalHostInPlace ?? true)
+                                                        ? 'bg-emerald-600'
+                                                        : 'bg-white/20'
+                                                }`}
+                                            >
+                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
+                                                    (settings.updateTerminalHostInPlace ?? true)
+                                                        ? 'translate-x-6'
+                                                        : 'translate-x-1'
+                                                }`} />
+                                            </button>
+                                        </div>
+                                    </div>
+
                                     <div className="mt-6 pt-6 border-t border-white/10">
                                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                                             <p className="text-xs text-blue-200">

@@ -29,6 +29,7 @@ import type { AgentConversationConnectInput, AgentConversationConnectResult, Age
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
+import { HOST_CHANGING, HOST_CHANGING_CODE } from './ptyDaemon/hostChanging'
 import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
@@ -1699,7 +1700,8 @@ export class ControlApiService {
             if (!terminals.hasTerminal(terminalId) || mirror.hasExited(terminalId) || terminals.attachedPty(terminalId) !== pty) return 'gone'
             return generation !== undefined && this.controlGeneration(terminalId) !== generation ? 'released' : null
         }
-        const write = (data: string): boolean => !stopped() && this.write(terminalId, data, data === '\r')
+        const hostChanging = (): boolean => this.deps.terminals.hostChanging?.(terminalId) === true
+        const write = (data: string): boolean => !stopped() && !hostChanging() && this.write(terminalId, data, data === '\r')
         const shellLeft = (): Promise<boolean> => this.shellLeft(terminalId, agent)
         const before = stopped()
         if (before) return before
@@ -1713,10 +1715,10 @@ export class ControlApiService {
         await this.settleAfterEscape(terminalId)
         if (await shellLeft()) return 'ended'
         const typedAt = Date.now()
-        if (!write(line)) return stopped() ?? 'gone'
+        if (!write(line)) return stopped() ?? (hostChanging() ? 'updating' : 'gone')
         await sleep(submitDelay(line.length))
         const enter = async (): Promise<boolean> => !(await shellLeft()) && write('\r')
-        if (!(await enter())) return stopped() === 'released' ? 'released' : 'lost'
+        if (!(await enter())) return stopped() === 'released' ? 'released' : !stopped() && hostChanging() ? 'stuck' : 'lost'
         const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop)
         // A new or closed terminal, or a shell, also has an empty box. That does not confirm the old prompt.
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
@@ -1950,6 +1952,7 @@ export class ControlApiService {
     }
 
     private write(sessionId: string, data: string, begun: boolean): boolean {
+        if (this.deps.terminals.hostChanging?.(sessionId)) throw inputStopped(HOST_CHANGING_CODE, HOST_CHANGING, begun)
         this.refuseRemote(sessionId, begun)
         const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
