@@ -94,7 +94,7 @@ import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './compo
 import { browserTabLabel } from '../../shared/browser'
 import { chatPreferencesOf } from '../../shared/conversation'
 import { openInBrowserTab } from './utils/openInBrowserTab'
-import { appendDraft } from './components/ChatView/draftStore'
+import { addToDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
 import { placeInList, type PlaceInList } from '../../shared/endedSessions'
 import { BoardPage } from './components/Board/BoardPage'
@@ -1692,8 +1692,8 @@ function App() {
         [sortedWorkspaces]
     )
     const insertBrowserPick = (sessionId: string, text: string): void => {
-        appendDraft(sessionId, text)
-        setSessionViewMode(sessionId, 'chat')
+        addToDraft(sessionId, text)
+        switchSessionView(sessionId, 'chat')
         showSessions([sessionId])
         pluginTabs.hide()
     }
