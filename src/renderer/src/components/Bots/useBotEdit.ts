@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { BotSaveResult } from '../../../../shared/bots'
 import { keepsLockedLines } from '../../../../shared/bots'
 
@@ -15,6 +15,8 @@ interface Draft {
 
 /** Unsaved edits by bot and part: they outlast picking another bot, the job form and closing the tab — not the app. */
 const drafts = new Map<string, Draft>()
+/** Saves on their way, by the same key: the editor of a bot picked again meanwhile waits for its save as the one that began it did. */
+const sends = new Map<string, Promise<BotSaveResult>>()
 
 export interface BotEdit {
     /** Null while it is only read. */
@@ -42,7 +44,7 @@ export interface BotEdit {
  */
 export function useBotEdit(key: string, current: EditBase | null, onSave: (text: string, revision: string) => Promise<BotSaveResult>, reread: () => Promise<void>): BotEdit {
     const [draft, setDraft] = useState<Draft | null>(() => drafts.get(key) ?? null)
-    const [saving, setSaving] = useState(false)
+    const [saving, setSaving] = useState(() => sends.has(key))
     const [refused, setRefused] = useState(false)
     const [message, setMessage] = useState<BotEdit['message']>(null)
 
@@ -56,25 +58,49 @@ export function useBotEdit(key: string, current: EditBase | null, onSave: (text:
     const newer = draft !== null && current !== null && current.text !== draft.base.text && current.text !== draft.text
     const changed = draft !== null && (newer || refused)
 
-    const send = async (text: string, base: EditBase): Promise<void> => {
-        setSaving(true)
-        setMessage(null)
-        let result: BotSaveResult
-        try {
-            result = await onSave(text, base.revision)
-            await reread()
-        } catch (error) {
-            result = { ok: false, message: error instanceof Error ? error.message : String(error) }
-        }
+    const settle = useCallback((result: BotSaveResult): void => {
         setSaving(false)
+        setDraft(drafts.get(key) ?? null)
         if (result.ok) {
             setRefused(false)
-            put(null)
             setMessage({ text: 'Saved.', bad: false })
             return
         }
         if (result.changed) setRefused(true)
         else setMessage({ text: result.message, bad: true })
+    }, [key])
+
+    useEffect(() => {
+        const running = sends.get(key)
+        if (!running) {
+            // it ended between the first draw and here
+            setSaving(false)
+            setDraft(drafts.get(key) ?? null)
+            return
+        }
+        let here = true
+        void running.then((result) => {
+            if (here) settle(result)
+        })
+        return () => { here = false }
+    }, [key, settle])
+
+    const send = async (text: string, base: EditBase): Promise<void> => {
+        setSaving(true)
+        setMessage(null)
+        const save = async (): Promise<BotSaveResult> => {
+            try {
+                const result = await onSave(text, base.revision)
+                await reread()
+                if (result.ok) drafts.delete(key)
+                return result
+            } catch (error) {
+                return { ok: false, message: error instanceof Error ? error.message : String(error) }
+            }
+        }
+        const running = save().finally(() => sends.delete(key))
+        sends.set(key, running)
+        settle(await running)
     }
 
     const dirty = draft !== null && draft.text !== (changed ? draft.base.text : current?.text ?? draft.base.text)
