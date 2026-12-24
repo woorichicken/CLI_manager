@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchList } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchList } from 'react'
 import { Minus, Plus, Search, Share2, X } from 'lucide-react'
 import type { PhoneRelatedResponse, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PHONE_API } from '../../../shared/phone'
@@ -106,10 +106,21 @@ export function PhoneMapPanel({
         follow.current = { id, align }
         setJump((n) => n + 1)
     }
-    const noteLead = useCallback((): void => {
+    /** where the last jump left the map, and how big it was then */
+    const jumpedTo = useRef<number[]>([])
+    const placeOf = (element: HTMLElement): number[] => [element.scrollLeft, element.scrollTop, element.clientWidth, element.clientHeight, element.scrollHeight]
+    /** where on the screen the picked lead stood after its jump: anywhere else, what the person sees is what counts */
+    const pickedSpot = useRef<{ y: number; height: number } | null>(null)
+    const noteLead = (): void => {
         const element = canvas.current
-        if (element) setSeenLead(leadAt(leads, viewLine(element.scrollTop, element.clientHeight, element.scrollHeight) / shownZoom))
-    }, [leads, shownZoom])
+        if (!element) return
+        setSeenLead(leadAt(leads, viewLine(element.scrollTop, element.clientHeight, element.scrollHeight) / shownZoom))
+        const node = pickedLead === null ? undefined : layout?.nodes.find(({ id }) => id === pickedLead)
+        const spot = node ? { y: node.y * shownZoom - element.scrollTop, height: element.clientHeight } : null
+        const last = pickedSpot.current
+        if (!spot || !last || follow.current) pickedSpot.current = spot
+        else if (Math.abs(spot.y - last.y) > 1 || spot.height !== last.height) setPickedLead(null)
+    }
 
     // a jump stays on its pill while the keyboard goes away or the list refreshes, until a finger takes the map over
     useLayoutEffect(() => {
@@ -125,6 +136,7 @@ export function PhoneMapPanel({
         if (target) {
             const left = follow.current?.align === 'start' ? (target.x - layout.pillWidth / 2 - FOREST_MARGIN) * shownZoom : target.x * shownZoom - element.clientWidth / 2
             element.scrollTo({ left, top: target.y * shownZoom - element.clientHeight / 2 })
+            jumpedTo.current = placeOf(element)
         }
         noteLead()
     })
@@ -144,10 +156,6 @@ export function PhoneMapPanel({
     const putInMiddle = (id: string): void => {
         setCentreId(id)
         show('around')
-    }
-    const zoomTo = (next: number): void => {
-        if (!follow.current) setPickedLead(null)
-        setZoom(next)
     }
     const closeSearch = (): void => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -213,8 +221,10 @@ export function PhoneMapPanel({
                     data-testid="phone-map-canvas"
                     data-mode={mode}
                     onScroll={(event) => {
-                        // moved by the person, wherever the finger or the wheel began: what they see now is what counts
-                        if (!follow.current) setPickedLead(null)
+                        // scrolled with no finger or wheel (a keyboard, VoiceOver); one that came with a new size is the browser's own
+                        const [left, top, ...size] = placeOf(event.currentTarget)
+                        const [wasLeft, wasTop, ...wasSize] = jumpedTo.current
+                        if (size.every((side, i) => side === wasSize[i]) && Math.abs(left - wasLeft) + Math.abs(top - wasTop) > 1) follow.current = null
                         if (placed.current === 'all') allScroll.current = { left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop }
                         noteLead()
                     }}
@@ -243,7 +253,7 @@ export function PhoneMapPanel({
                     onTouchMove={(event) => {
                         if (!pinch.current || event.touches.length !== 2) return
                         const next = pinch.current.zoom * (spread(event.touches) / pinch.current.distance)
-                        zoomTo(Math.min(MAP_ZOOM_STEPS[MAP_ZOOM_STEPS.length - 1], Math.max(MAP_ZOOM_STEPS[0], Math.round(next * 100) / 100)))
+                        setZoom(Math.min(MAP_ZOOM_STEPS[MAP_ZOOM_STEPS.length - 1], Math.max(MAP_ZOOM_STEPS[0], Math.round(next * 100) / 100)))
                     }}
                     onTouchEnd={(event) => {
                         if (event.touches.length < 2) pinch.current = null
@@ -258,7 +268,7 @@ export function PhoneMapPanel({
                                 <PhoneMapOutline
                                     groups={leads}
                                     sessions={byId}
-                                    current={pickedLead ?? seenLead}
+                                    current={leads.some(({ id }) => id === pickedLead) ? pickedLead : seenLead}
                                     open={outlineOpen}
                                     width={width}
                                     height={height}
@@ -323,13 +333,13 @@ export function PhoneMapPanel({
             {mode === 'around' && layout && !searching && <p className="phone-map-hint">Tap to open · hold to put it in the middle</p>}
             {mode === 'all' && layout && !searching && (
                 <div className="phone-map-zoom" role="group" aria-label="Zoom">
-                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom out" data-testid="phone-map-zoom-out" onClick={() => zoomTo(nextMapZoom(shownZoom, -1))}>
+                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom out" data-testid="phone-map-zoom-out" onClick={() => setZoom(nextMapZoom(shownZoom, -1))}>
                         <Minus size={18} />
                     </button>
                     <span className="phone-map-zoom-level" data-testid="phone-map-zoom-level">
                         {Math.round(shownZoom * 100)}%
                     </span>
-                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom in" data-testid="phone-map-zoom-in" onClick={() => zoomTo(nextMapZoom(shownZoom, 1))}>
+                    <button type="button" className="phone-map-zoom-button" aria-label="Zoom in" data-testid="phone-map-zoom-in" onClick={() => setZoom(nextMapZoom(shownZoom, 1))}>
                         <Plus size={18} />
                     </button>
                 </div>

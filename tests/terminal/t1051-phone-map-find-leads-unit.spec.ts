@@ -99,80 +99,152 @@ test('T1051 search: every word in any order and case, NFD names, ids; not a thre
     expect(ids('  ')).toBeNull()
 })
 
-test.describe('T1051 the lead picked by name stays marked until the person moves the map', () => {
+test.describe('T1051 the lead picked by name stays marked until the map shows something else', () => {
     const LEADS = Array.from({ length: 5 }, (_, i) => `lead-${i}`)
-    const rows = LEADS.flatMap((lead) => [{ id: lead, depth: 0 }, ...Array.from({ length: 12 }, (_, i) => ({ id: `${lead}-${i}`, depth: 1 }))])
-    const sessions = rows.map(({ id }) => ({ id, name: id, state: 'idle', icon: {} }))
-    const data = { sessions, sessionFolders: [], tree: { rows, unlinked: [] } } as unknown as PhoneSessionsResponse
+    const dataWithout = (...gone: string[]): PhoneSessionsResponse => {
+        const rows = LEADS.filter((lead) => !gone.includes(lead)).flatMap((lead) => [{ id: lead, depth: 0 }, ...Array.from({ length: 12 }, (_, i) => ({ id: `${lead}-${i}`, depth: 1 }))])
+        return { sessions: rows.map(({ id }) => ({ id, name: id, state: 'idle', icon: {} })), sessionFolders: [], tree: { rows, unlinked: [] } } as unknown as PhoneSessionsResponse
+    }
 
     test.afterEach(() => {
         for (const name of ['window', 'ResizeObserver']) delete (globalThis as Record<string, unknown>)[name]
     })
 
+    /** Map › All with a canvas and an open list that scroll as a browser does: an event after each move, `scrollIntoView` moving both. */
     async function openAll() {
-        let map: ComponentRunner | undefined
+        let drawn: ComponentRunner | undefined
+        let moved = false
         const canvas = {
             clientWidth: 344, clientHeight: 560, scrollLeft: 0, scrollTop: 0,
             get scrollHeight(): number {
-                return Math.max(560, map?.all((drawn) => drawn.props.className === 'phone-map-scale')[0]?.props.style.height ?? 0)
+                return Math.max(560, drawn?.all(({ props }) => props.className === 'phone-map-scale')[0]?.props.style.height ?? 0)
             },
-            scrollTo({ left = 0, top = 0 }: { left?: number; top?: number }) {
-                Object.assign(canvas, { scrollLeft: Math.max(0, left), scrollTop: Math.min(Math.max(0, top), Math.max(0, canvas.scrollHeight - canvas.clientHeight)) })
+            scrollTo({ top = 0 }: { top?: number }) {
+                const next = Math.round(Math.min(Math.max(0, top), canvas.scrollHeight - canvas.clientHeight))
+                moved ||= next !== canvas.scrollTop
+                canvas.scrollTop = next
             }
         }
-        Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) }, ResizeObserver: class { observe(): void {} disconnect(): void {} } })
+        const list = {
+            offsetTop: 49, clientHeight: 144, scrollTop: 0,
+            querySelector: () => {
+                const at = drawn!.byTestId('phone-map-outline-row').findIndex((row) => row.props['aria-current'])
+                return at < 0 ? null : { offsetTop: 49 + at * 48, offsetHeight: 48, scrollIntoView: () => canvas.scrollTo({ top: canvas.scrollTop - 196 }) }
+            }
+        }
+        let resized = (): void => {}
+        Object.assign(globalThis, {
+            window: { matchMedia: () => ({ matches: false }) },
+            ResizeObserver: class { constructor(heard: () => void) { resized = heard } observe(): void {} disconnect(): void {} }
+        })
         const { PhoneMapPanel } = await loadComponent<{ PhoneMapPanel: (props: unknown) => unknown }>('src/renderer/src/phone/PhoneMapPanel.tsx')
-        const drawn = (map = new ComponentRunner(PhoneMapPanel, { data, startId: null, onClose: () => {}, onOpen: () => {} }, (props) => (props['data-testid'] === 'phone-map-canvas' ? canvas : null)))
-        const on = (event: string, given: unknown = {}): void => drawn.act(() => drawn.byTestId('phone-map-canvas')[0].props[event]?.(given))
+        const map = (drawn = new ComponentRunner(PhoneMapPanel, { data: dataWithout(), startId: null, onClose: () => {}, onOpen: () => {} }, (props) =>
+            props['data-testid'] === 'phone-map-canvas' ? canvas : props.className === 'phone-map-outline-list' ? list : null
+        ))
+        const act = (what: () => void): void => {
+            map.act(what)
+            // a map grown shorter than where it stood is clamped
+            canvas.scrollTo({ top: canvas.scrollTop })
+            while (moved) {
+                moved = false
+                map.act(() => map.byTestId('phone-map-canvas')[0].props.onScroll({ currentTarget: canvas }))
+            }
+        }
+        const on = (event: string, given: unknown = {}): void => act(() => map.byTestId('phone-map-canvas')[0].props[event]?.(given))
         const press = (where: 'rail' | 'map'): void => on('onPointerDownCapture', { target: { closest: (selector: string) => (where === 'rail' && selector === '.phone-map-float' ? {} : null) } })
-        const scroll = (top?: number): void => {
-            if (top !== undefined) canvas.scrollTo({ top })
-            on('onScroll', { currentTarget: canvas })
+        const click = (id: string): void => act(() => map.byTestId(id)[0].props.onClick())
+        const openList = (): void => {
+            press('rail')
+            click('phone-map-outline-rail')
         }
         const pick = (lead: string): void => {
+            if (map.byTestId('phone-map-outline-rail').length > 0) openList()
             press('rail')
-            drawn.act(() => drawn.byTestId('phone-map-outline-rail')[0].props.onClick())
-            press('rail')
-            drawn.act(() => drawn.byTestId('phone-map-outline-row').find((row) => row.props['data-session-id'] === lead)!.props.onClick())
-            scroll()
+            act(() => map.byTestId('phone-map-outline-row').find((row) => row.props['data-session-id'] === lead)!.props.onClick())
         }
-        const marked = (): number => drawn.all(({ props }) => props.className === 'phone-map-rail-mark').findIndex((mark) => mark.props['data-current'])
-        return { map: drawn, canvas, on, press, scroll, pick, marked }
+        const scroll = (top: number): void => act(() => canvas.scrollTo({ top }))
+        const show = (data: PhoneSessionsResponse): void => act(() => map.update({ data }))
+        const resize = (clientWidth: number, clientHeight: number): void => act(() => {
+            Object.assign(canvas, { clientWidth, clientHeight })
+            resized()
+        })
+        const marked = (): string | null => {
+            const rows = map.byTestId('phone-map-outline-row')
+            if (rows.length > 0) return rows.find((row) => row.props['aria-current'])?.props['data-session-id'] ?? null
+            const at = map.all(({ props }) => props.className === 'phone-map-rail-mark').findIndex(({ props }) => props['data-current'])
+            return LEADS.filter((lead) => map.byTestId('phone-map-node').some((pill) => pill.props['data-session-id'] === lead))[at] ?? null
+        }
+        /** The lead the map itself shows now. */
+        const seen = (data: PhoneSessionsResponse): string | null => {
+            const { rows } = data.tree as { rows: Array<{ id: string; depth: number }> }
+            const zoom = Number(map.all(({ props }) => 'data-zoom' in props)[0].props['data-zoom'])
+            const groups = leadGroups(rows, [], forestLayout(rows, [], canvas.clientWidth), new Map(data.sessions.map((session) => [session.id, session])))
+            return leadAt(groups, viewLine(canvas.scrollTop, canvas.clientHeight, canvas.scrollHeight) / zoom)
+        }
+        return { canvas, list, on, press, click, openList, pick, scroll, show, resize, marked, seen }
     }
 
-    test('the jump and a touch leave it; a pan that starts on the rail, a wheel and one on the map do not', async () => {
-        const { map, canvas, on, press, scroll, pick, marked } = await openAll()
-        pick(LEADS[0])
-        expect(marked()).toBe(0)
-        press('rail')
-        expect(marked(), 'touched, not moved').toBe(0)
+    test('a pan that starts on the rail, a wheel, one on the map and a scroll with neither move it', async () => {
+        const { canvas, on, press, pick, scroll, show, marked } = await openAll()
         const end = canvas.scrollHeight
-        scroll(end)
-        expect(marked(), 'a pan from the rail').toBe(4)
-        for (const start of [() => on('onWheel'), () => press('map')]) {
+        for (const start of [() => press('rail'), () => on('onWheel'), () => press('map'), () => {}]) {
             pick(LEADS[1])
-            expect(marked()).toBe(1)
+            expect(marked()).toBe(LEADS[1])
             start()
             scroll(end)
-            expect(marked()).toBe(4)
+            const at = canvas.scrollTop
+            show(dataWithout())
+            expect(canvas.scrollTop, 'the next list does not take the map back').toBe(at)
+            expect(marked()).toBe(LEADS[4])
         }
-        pick(LEADS[3])
-        const top = canvas.scrollTop
-        map.act(() => map.byTestId('phone-map-zoom-in')[0].props.onClick())
-        expect(marked(), 'zoomed around the lead it jumped to').toBe(3)
-        expect(canvas.scrollTop).toBeGreaterThan(top)
     })
 
-    test('zoomed after the leads were opened and closed again, the mark is where the map is', async () => {
-        const { map, canvas, press, pick, marked } = await openAll()
-        pick(LEADS[4])
+    test('opening the list scrolls the list, not the map, and a zoom around the lead keeps it', async () => {
+        const { canvas, list, openList, pick, click, marked } = await openAll()
+        pick(LEADS[3])
+        const at = canvas.scrollTop
+        openList()
+        expect([canvas.scrollTop, list.scrollTop]).toEqual([at, 3 * 48 - 48])
+        expect(marked()).toBe(LEADS[3])
+        pick(LEADS[3])
+        click('phone-map-zoom-in')
+        expect(canvas.scrollTop).toBeGreaterThan(at)
+        expect(marked()).toBe(LEADS[3])
+    })
+
+    test('a map that changes without a scroll: the mark is where the map is', async () => {
+        const { canvas, press, pick, click, show, resize, marked, seen } = await openAll()
+        const all = dataWithout()
+        pick(LEADS[3])
         press('rail')
-        for (let i = 0; i < 4; i++) map.act(() => map.byTestId('phone-map-zoom-in')[0].props.onClick())
-        const zoom = Number(map.all((drawn) => 'data-zoom' in drawn.props)[0].props['data-zoom'])
-        const layout = forestLayout(rows, [], canvas.clientWidth)
-        const groups = leadGroups(rows, [], layout, new Map(sessions.map((session) => [session.id, session as unknown as PhoneSession])))
-        const seen = LEADS.indexOf(leadAt(groups, viewLine(canvas.scrollTop, canvas.clientHeight, canvas.scrollHeight) / zoom)!)
-        expect(seen, 'the map shows another lead by now').not.toBe(4)
-        expect(marked()).toBe(seen)
+        show(dataWithout())
+        expect(marked(), 'the same list again').toBe(LEADS[3])
+
+        const cases: Array<[string, PhoneSessionsResponse, () => void]> = [
+            ['zoomed', all, () => { for (let i = 0; i < 4; i++) click('phone-map-zoom-in') }],
+            ['sessions above it ended', dataWithout(LEADS[0]), () => show(dataWithout(LEADS[0]))],
+            ['turned', all, () => resize(746, 300)]
+        ]
+        for (const [what, now, change] of cases) {
+            resize(344, 560)
+            show(all)
+            pick(LEADS[3])
+            press('rail')
+            const top = canvas.scrollTop
+            change()
+            expect(canvas.scrollTop, `${what}: no scroll`).toBe(top)
+            expect(seen(now), what).not.toBeNull()
+            expect(marked(), what).toBe(seen(now))
+        }
+    })
+
+    test('the picked lead ended: the one on screen is marked', async () => {
+        const { pick, show, click, marked, seen } = await openAll()
+        pick(LEADS[2])
+        show(dataWithout(LEADS[2]))
+        expect(marked()).not.toBeNull()
+        expect(marked()).toBe(seen(dataWithout(LEADS[2])))
+        click('phone-map-zoom-in')
+        expect(marked()).toBe(seen(dataWithout(LEADS[2])))
     })
 })

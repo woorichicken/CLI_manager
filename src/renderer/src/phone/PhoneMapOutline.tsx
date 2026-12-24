@@ -37,7 +37,10 @@ export function PhoneMapOutline({
 }) {
     const list = useRef<HTMLDivElement>(null)
     useEffect(() => {
-        if (open) list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'center', inline: 'nearest' })
+        const rows = list.current
+        const row = open ? rows?.querySelector<HTMLElement>('[aria-current="true"]') : null
+        // not scrollIntoView: the list stands inside the map's scroller, which it would scroll too
+        if (rows && row) rows.scrollTop = row.offsetTop - rows.offsetTop - (rows.clientHeight - row.offsetHeight) / 2
     }, [open])
     return (
         <div className="phone-map-float" data-testid="phone-map-outline">

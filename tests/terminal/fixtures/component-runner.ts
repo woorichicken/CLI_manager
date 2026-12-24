@@ -48,7 +48,7 @@ export class ComponentRunner {
     private changed = false
     private effects: Array<() => void> = []
 
-    constructor(private readonly component: (props: any) => unknown, private readonly props: Record<string, unknown>, private readonly elementFor: (props: Record<string, any>) => unknown) {
+    constructor(private readonly component: (props: any) => unknown, private props: Record<string, unknown>, private readonly elementFor: (props: Record<string, any>) => unknown) {
         this.settle()
     }
 
@@ -56,6 +56,12 @@ export class ComponentRunner {
     act(what: () => void): void {
         what()
         if (this.changed) this.settle()
+    }
+
+    /** The parent draws it again with other props. */
+    update(props: Record<string, unknown>): void {
+        this.props = { ...this.props, ...props }
+        this.settle()
     }
 
     all(find: (drawn: Drawn) => boolean, from = this.tree): Drawn[] {
