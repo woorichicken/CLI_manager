@@ -2017,6 +2017,7 @@ export class ControlApiService {
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
             if (input.requireForeground === 'not-shell') await checkBot()
+            stillAllowed()
             this.refuseBehind(sessionId, written)
             if (!input.force && looks.outdated()) {
                 throw inputStopped(HOST_BEHIND.reconnecting.code, "The terminal's screen was drawn again after its connection dropped, so the rest was not typed. Read the screen, then send what is still needed.", written)

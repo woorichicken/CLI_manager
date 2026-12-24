@@ -457,6 +457,37 @@ test('keys sent on their own stop when the screen they were chosen on is gone', 
     }
 })
 
+test('a session closed or released between two keys is answered as that, not as a connection coming back', async () => {
+    for (const [how, answer] of [['closed', { status: 404 }], ['released', { status: 409, code: 'disconnected' }]] as const) {
+        const events = new EventEmitter()
+        const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
+        events.emit('created', 's', COLS, ROWS)
+        await mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+        const session = { id: 's', initialCommand: 'claude', cliToolName: 'claude' }
+        const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [session] }] }
+        const writes: string[] = []
+        const service: ControlApiService = new ControlApiService({
+            store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
+            broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} }, mirror,
+            terminals: {
+                events, hasTerminal: () => true, attachedPty: () => 'pty', hasChildProcess: async () => true,
+                foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:10', behind: () => null,
+                writeInput: (_id: string, value: string) => {
+                    writes.push(value)
+                    service.endControlGeneration('s')
+                    if (how === 'closed') {
+                        state.workspaces = [{ id: 'ws', name: 'ws', path: '/', sessions: [] }]
+                        mirror.detach('s')
+                    } else void mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+                    return true
+                }
+            }
+        } as unknown as ControlApiDeps)
+        await expect(service.sendInput('s', { keys: ['down', 'enter'] }), how).rejects.toMatchObject(answer)
+        expect(writes, how).toEqual(['\x1b[B'])
+    }
+})
+
 /** Taken with «yes» while its terminal starts, so nobody would hear a «no» when it is typed at last. */
 const START_INPUT = [['one', 'direct'], ['two', 'keys'], ['three\r', 'startup']] as const
 
