@@ -134,6 +134,8 @@ export class ForeignSessions {
             }
             for (const info of plan.adopt) {
                 if (!this.settings().enabled) break
+                // closed while the one before it opened
+                if (this.settings().dismissed.includes(info.id)) continue
                 await this.deps.open(info).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
             }
             this.deps.bringRelationsBack?.()
