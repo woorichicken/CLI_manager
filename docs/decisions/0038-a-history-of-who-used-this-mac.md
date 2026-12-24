@@ -42,7 +42,8 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble â
 - **Kept: names and numbers.** A session's name and workspace as they were then, a program's name, CPU, memory. No path, no
   arguments: keys travel in arguments. `userData/resource-history/history.sqlite`, 0600 in a 0700 folder.
 - **Seven days**, also after recording is switched off: a row a minute for the last day, then one per five minutes with the highest values beside the averages. A week of 85
-  sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk only when the recording began or stopped is written.
+  sessions and programs at a time takes 13 MB; past 60 MB the oldest go first. Under 2 GB of free disk no
+  minute is added: only when the recording began or stopped is written, and the hourly tidying goes on, which makes room.
 - **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across, and rows with a hole between them are
   not thinned into one. Why it is empty is written down when it happens: the recording switched off, the helper that kept ending,
   CLI Manager quit, and each time the recording went on. An empty stretch is cut at those marks, and one table (`WHY_EMPTY` in
