@@ -1,4 +1,5 @@
 import { Terminal, ILinkProvider, ILink, IBufferCell, IDisposable } from '@xterm/xterm'
+import { wrappedRowCells } from '../../../shared/terminalWrap'
 
 /**
  * File Path Link Provider for xterm.js
@@ -195,7 +196,9 @@ class FilePathLinkProvider implements ILinkProvider {
             const line = buffer.getLine(y)
             if (!line) return [-1, -1]
 
-            for (let i = x; i < line.length && remaining > 0; i++) {
+            // a wide character that did not fit the last cell leaves it empty: not a character of the line
+            const cells = wrappedRowCells(line, buffer.getLine(y + 1), line.length)
+            for (let i = x; i < cells && remaining > 0; i++) {
                 line.getCell(i, nullCell)
                 const chars = nullCell.getChars()
                 const width = nullCell.getWidth()

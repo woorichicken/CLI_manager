@@ -126,8 +126,8 @@ test.describe('T790 bot screen (unit)', () => {
             null
         ]
         expect(parseRemoteBotCrons({ crons: jobs }, 'event')).toEqual([
-            { id: 'c1', name: 'Morning', enabled: true, schedule: '0 8 * * *', prompt: 'go', nextRunAt: 1000, createdBy: 'app', lastRun: { status: 'failed', at: 900, trigger: 'manual', note: 'a question is on screen' } },
-            { id: 'c2', name: 'Tidy', enabled: false, schedule: '0 3 * * *', task: 'tidy', prompt: '', nextRunAt: null, createdBy: 'app', stoppedReason: 'failed 10 times', lastRun: null }
+            { id: 'c1', name: 'Morning', enabled: true, schedule: '0 8 * * *', mode: 'bot', prompt: 'go', nextRunAt: 1000, createdBy: 'app', lastRun: { status: 'failed', at: 900, trigger: 'manual', note: 'a question is on screen' } },
+            { id: 'c2', name: 'Tidy', enabled: false, schedule: '0 3 * * *', mode: 'bot', task: 'tidy', prompt: '', nextRunAt: null, createdBy: 'app', stoppedReason: 'failed 10 times', lastRun: null }
         ])
         const many = Array.from({ length: REMOTE_BOT_CRONS_MAX + 3 }, (_, i) => ({ id: `c${i}`, name: 'n', enabled: true, schedule: '0 8 * * *', mode: 'bot', bot: 'event', prompt: '' }))
         expect(parseRemoteBotCrons({ crons: many }, 'event')).toHaveLength(REMOTE_BOT_CRONS_MAX)

@@ -11,6 +11,7 @@
 // «compacted» marker. ovis joins every text part and drops compactions.
 import { join, resolve } from 'path'
 import type { ConversationMeta, ConversationPart, ConversationTurn, SkillActivity, ToolPart } from '../../shared/conversation'
+import { cutText } from '../../shared/cutText'
 import { record, toolSummary } from './records'
 import { trimOutput } from './toolOutput'
 
@@ -175,7 +176,7 @@ function stepParts(message: OpencodeMessage): ConversationPart[] {
             const part: ToolPart = {
                 kind: 'tool',
                 name: block.tool,
-                summary: skill?.name ?? (summary === block.tool && typeof input.query === 'string' ? input.query.slice(0, 120) : summary),
+                summary: skill?.name ?? (summary === block.tool && typeof input.query === 'string' ? cutText(input.query, 120) : summary),
                 input: JSON.stringify(input, null, 2),
                 output: ''
             }

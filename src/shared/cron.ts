@@ -246,6 +246,9 @@ function daysInWords(field: string): string | null {
  * A schedule in plain words for a person (the bot screen's job list): `0 8 * * *` → «Every day at 08:00», `0 9 * * 1-5`
  * → «Weekdays at 09:00», `*\/30 * * * *` → «Every 30 minutes». A shape it has no words for reads «Cron <expression>»;
  * an expression parseCron refuses reads «Not a schedule: <why>».
+ *
+ * A step counts again from 0 each hour (each day for hours), so runs are N apart only when N divides 60 (24): `*\/45` runs
+ * at :00 and :45, `*\/90` every hour. Those have no words.
  */
 export function describeSchedule(expression: string): string {
     const trimmed = expression.trim()
@@ -256,11 +259,11 @@ export function describeSchedule(expression: string): string {
     const minuteStep = EVERY.exec(minute)
     if (anyDay && hour === '*') {
         if (minute === '*') return 'Every minute'
-        if (minuteStep) return Number(minuteStep[1]) === 1 ? 'Every minute' : `Every ${minuteStep[1]} minutes`
+        if (minuteStep && 60 % Number(minuteStep[1]) === 0) return Number(minuteStep[1]) === 1 ? 'Every minute' : `Every ${minuteStep[1]} minutes`
         if (NUMBER.test(minute)) return Number(minute) === 0 ? 'Every hour' : `Every hour at :${twoDigits(minute)}`
     }
     const hourStep = EVERY.exec(hour)
-    if (anyDay && hourStep && NUMBER.test(minute)) return `Every ${hourStep[1]} hours at :${twoDigits(minute)}`
+    if (anyDay && hourStep && 24 % Number(hourStep[1]) === 0 && NUMBER.test(minute)) return `Every ${hourStep[1]} hours at :${twoDigits(minute)}`
     if (!NUMBER.test(minute) || !NUMBERS.test(hour) || month !== '*') return `Cron ${trimmed}`
     const times = hour.split(',').map((value) => `${twoDigits(value)}:${twoDigits(minute)}`).join(', ')
     if (dayOfMonth === '*' && dayOfWeek === '*') return `Every day at ${times}`

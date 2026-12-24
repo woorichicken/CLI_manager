@@ -1,6 +1,7 @@
 import type { BotWebhookList } from './botWebhooks'
 import type { BotDetails, BotProfile } from './bots'
 import type { BotMemoryView } from './botMemoryTidy'
+import type { CronMode } from './autocron'
 
 /** A bot that lives on another Mac (a Remote hosts entry that runs CLI Manager), as this app's sidebar shows it. */
 export interface RemoteBotView extends BotProfile {
@@ -35,6 +36,10 @@ export interface BotCronView {
     name: string
     enabled: boolean
     schedule: string
+    /** `new` and `attach`: put under the bot (`ownerBot`); it is not woken. */
+    mode: CronMode
+    agent?: string
+    template?: string
     task?: 'tidy'
     prompt: string
     nextRunAt: number | null
