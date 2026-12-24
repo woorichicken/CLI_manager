@@ -187,7 +187,7 @@ test.describe('T194 OpenCode command lines', () => {
             expect(opencodeStartCommand(`opencode /w/proj ${own}`)).toBe('opencode /w/proj')
         }
         for (const ran of ['run fix it', 'serve', 'session list', '--version']) expect(opencodeStartCommand(`opencode ${ran}`)).toBe('opencode')
-        for (const screen of ['attach http://localhost:4096 --dir /w/p', 'mini']) {
+        for (const screen of ['attach http://localhost:4096 --dir /w/p', 'mini', '--model a/b mini', '--print-logs attach http://localhost:4096']) {
             expect(opencodeStartCommand(`opencode ${screen}`)).toBe(`opencode ${screen}`)
             expect(opencodeStartCommand(`opencode ${screen} -s ses_1`)).toBe(`opencode ${screen}`)
         }

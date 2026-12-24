@@ -75,7 +75,7 @@ const LSOF_TIMEOUT_MS = 10_000
 /** OpenCode 1.x/2.x subcommands outside the full-screen TUI, and CLI-only global switches. */
 const NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
 /** Subcommands with a screen of their own: a stored one is opened again as it was. */
-const OWN_SCREEN = /^opencode (?:attach|mini)(?= |$)/
+const OWN_SCREEN = new Set(['attach', 'mini'])
 /** Its options that take a value, so the value stays with its option. */
 const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
 /** Options that name the session: dropped from a restart command (`--session <id>` is added). */
@@ -268,12 +268,20 @@ function storeFromFiles(files: string[]): string | undefined {
 export function isInteractiveOpencode(args: string): boolean {
     const all = opencodeArguments(args)
     if (all === null) return false
-    const prompt = all.findIndex((word) => PROMPT_FLAG.test(word))
-    const rest = prompt < 0 ? all : all.slice(0, prompt)
+    const rest = beforePrompt(all)
     if (rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]) && word.startsWith('-'))) return false
-    // the first plain word is a subcommand or the project folder (`opencode ~/work`)
-    const first = rest.find((word, index) => !word.startsWith('-') && !VALUE_FLAGS.has(rest[index - 1] ?? '') && !SESSION_FLAGS.has(rest[index - 1] ?? ''))
+    const first = firstPlainWord(rest)
     return first === undefined || !NOT_INTERACTIVE.has(first)
+}
+
+function beforePrompt(words: readonly string[]): readonly string[] {
+    const prompt = words.findIndex((word) => PROMPT_FLAG.test(word))
+    return prompt < 0 ? words : words.slice(0, prompt)
+}
+
+/** A subcommand, or the project folder (`opencode ~/work`). */
+function firstPlainWord(words: readonly string[]): string | undefined {
+    return words.find((word, index) => !word.startsWith('-') && !VALUE_FLAGS.has(words[index - 1] ?? '') && !SESSION_FLAGS.has(words[index - 1] ?? ''))
 }
 
 /** The session `--session <id>` / `-s <id>` / `--session=<id>` names, or null. */
@@ -322,7 +330,8 @@ export function opencodeStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
     const command = stored?.trim() ?? ''
     if (!/^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(command)) return 'opencode'
-    return isInteractiveOpencode(command) || OWN_SCREEN.test(command) ? resumableCommand(command, true) : 'opencode'
+    const ownScreen = OWN_SCREEN.has(firstPlainWord(beforePrompt(opencodeArguments(command) ?? [])) ?? '')
+    return ownScreen || isInteractiveOpencode(command) ? resumableCommand(command, true) : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
