@@ -71,6 +71,8 @@ interface HostEntry {
     groupMark: string | null | undefined
     /** The Mac that answered here before `macId` did. */
     was: string | null
+    /** That Mac, when it answered at the same address and nothing tells yet whether `macId` is the same one under a new id. */
+    former: { id: string; name: string; sessions: ReadonlySet<string> } | null
 }
 
 /** A session here, as far as this class needs it. */
@@ -669,23 +671,30 @@ export class HostCatalog {
         }
         this.checkKnownPulse(Math.max(parsed.yourPulse, parsed.shared.holds[this.store.me.id] ?? 0), now)
         let changedMac = false
-        const before = entry.macId === null ? null : this.store.mac(entry.macId)
+        const sameAddress = entry.macTarget === host.target
+        if (!sameAddress) entry.former = null
         if (entry.macId !== null && entry.macId !== parsed.mac.id) {
+            const before = this.store.mac(entry.macId)
+            entry.former = sameAddress && before ? { id: before.id, name: before.name, sessions: new Set(this.store.liveRows(before.id).map((row) => row.id)) } : null
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
             if (this.store.forgetMac(entry.macId)) this.markDirty(true)
             entry.was = entry.macId
             changedMac = true
         }
         const firstAnswer = entry.macId === null
-        const sameAddress = entry.macTarget === host.target
         entry.macId = parsed.mac.id
         entry.macTarget = host.target
         const result = this.store.merge({ macs: parsed.macs, rows: parsed.rows, whole: parsed.whole }, parsed.mac.id, now)
         this.noteMerge(result, now)
         const mac = this.store.mac(parsed.mac.id)
-        // the same Mac under a new id: it says nothing of the old one, which the other Macs would pass on for a month. The
-        // name alone does not tell: two Macs can have one, and the entry may have been pointed at the other
-        if (changedMac && sameAddress && before && mac && mac.name === before.name && this.store.retire(before.id, mac.answeredAt)) this.markDirty(true)
+        // the same Mac under a new id: it says nothing of the old one, which the other Macs would pass on for a month. Its
+        // name and address do not tell: the address can lead to another Mac of that name by now, while this one sleeps. A
+        // session of the old one does, and that may come only with a later answer
+        const former = entry.former
+        if (former && mac?.name === former.name && this.store.liveRows(mac.id).some((row) => former.sessions.has(row.id))) {
+            entry.former = null
+            if (this.store.retire(former.id, mac.answeredAt)) this.markDirty(true)
+        }
         entry.kinds = parsed.shared.kinds
         entry.holds = parsed.shared.holds
         entry.groupMark = parsed.group?.mark ?? null
@@ -832,7 +841,7 @@ export class HostCatalog {
             entry = {
                 macId: null, macTarget: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
                 daemon: 'unknown', refusal: null, daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0,
-                groupMark: undefined, was: null
+                groupMark: undefined, was: null, former: null
             }
             this.entries.set(hostId, entry)
         }
