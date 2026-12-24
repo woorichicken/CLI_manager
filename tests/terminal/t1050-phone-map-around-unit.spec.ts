@@ -76,3 +76,11 @@ test('T1050 the lines are one path down the gutter, one branch for each edge', (
     expect(path).not.toContain('NaN')
     expect(edgePath({ ...layout, edges: [{ from: 'gone', to: 'me' }] })).toBe('')
 })
+
+test('T1050 a line only where the levels say who opened whom', () => {
+    const lines = (parts: Partial<PhoneRelatedResponse>): string[] => aroundLayout('me', around(parts), 344).edges.map(({ from, to }) => `${from}>${to}`).sort()
+    expect(lines({ above: [row('top', 0), row('lead', 1)], beside: [row('s')] })).toEqual(['lead>me', 'lead>s', 'top>lead'])
+    expect(lines({ above: [row('top1', 0), row('top2', 0), row('lead', 1)] }), 'both opened the one under them').toEqual(['lead>me', 'top1>lead', 'top2>lead'])
+    expect(lines({ above: [row('top1', 0), row('top2', 0), row('lead1', 1), row('lead2', 1)], beside: [row('s')] }), 'which of the two is not known').toEqual(['lead1>me', 'lead2>me'])
+    expect(lines({ above: [row('top', 0), row('lead1', 1), row('lead2', 1)] }), 'one of the two at least, and not which').toEqual(['lead1>me', 'lead2>me'])
+})

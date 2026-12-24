@@ -52,6 +52,7 @@ export function aroundPillWidth(width: number): number {
 /**
  * One session and what is around it, top to bottom, two pills to a row with the lines in the gutter between them:
  * the sessions above it level by level, the ones beside it, itself, the ones it opened, then the ones those opened.
+ * `related` has levels, not who opened whom in them: a line is drawn only where the levels leave no doubt.
  */
 export function aroundLayout(centerId: string, related: PhoneRelatedResponse, width: number, unfolded: ReadonlySet<AroundPart> = new Set()): MapLayout {
     const middle = width / 2
@@ -87,7 +88,7 @@ export function aroundLayout(centerId: string, related: PhoneRelatedResponse, wi
     let parents: string[] = []
     for (const indent of [...new Set(above.map((row) => row.indent))].sort((a, b) => a - b)) {
         const level = above.filter((row) => row.indent === indent).map((row) => row.id)
-        for (const from of parents) for (const to of level) edges.push({ from, to })
+        if (level.length === 1) for (const from of parents) edges.push({ from, to: level[0] })
         rows(level, 'above', true)
         top += AROUND_PART_GAP - AROUND_ROW_GAP
         parents = level
@@ -100,7 +101,8 @@ export function aroundLayout(centerId: string, related: PhoneRelatedResponse, wi
         toggle('beside', related.beside.length, beside.length)
         top += AROUND_PART_GAP - AROUND_ROW_GAP
     }
-    for (const from of parents) for (const to of [...beside, centerId]) edges.push({ from, to })
+    for (const from of parents) edges.push({ from, to: centerId })
+    if (parents.length === 1) for (const to of beside) edges.push({ from: parents[0], to })
 
     nodes.push({ id: centerId, x: middle, y: top + AROUND_PILL_HEIGHT / 2, role: 'center', width: Math.min(AROUND_CENTRE_MAX_WIDTH, width - AROUND_MARGIN * 4) })
     top += AROUND_PILL_HEIGHT + AROUND_PART_GAP
