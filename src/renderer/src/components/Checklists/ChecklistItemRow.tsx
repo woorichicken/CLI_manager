@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { UserPlus, X } from 'lucide-react'
 import type { ChecklistItem } from '../../../../shared/types'
 import { itemState } from '../../../../shared/bots'
-import type { ChecklistOps } from '../../utils/checklistOps'
+import type { ChecklistOpResult, ChecklistOps } from '../../utils/checklistOps'
 import { ItemWorkChips } from './ItemWorkChips'
 import { ItemAskBox } from './ItemAskBox'
 import { ItemAssignForm } from './ItemAssignForm'
@@ -51,6 +51,14 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, bus
     }
     // Esc ends the edit by blurring the input; the blur must not save what Esc discarded.
     const discardRef = useRef(false)
+    const assign = async (assignee: string | null): Promise<ChecklistOpResult> => {
+        // told that it changed, the person tries again on the item as it is shown by then; that is the one seen until told so again
+        const seen = assignSeenRef.current ?? ops.itemSeen(item.id)
+        assignSeenRef.current = seen
+        const result = await ops.assign(item.id, assignee, seen)
+        if (!result.ok && result.changed) assignSeenRef.current = undefined
+        return result
+    }
 
     useEffect(() => {
         if (editing) inputRef.current?.select()
@@ -164,7 +172,7 @@ export function ChecklistItemRow({ checklistId, item, ops, readOnly = false, bus
                     <ItemAskBox reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                 )}
                 {assigning && (
-                    <ItemAssignForm onAssign={(assignee) => ops.assign(item.id, assignee, assignSeenRef.current)} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
+                    <ItemAssignForm onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
                 )}
             </div>
         </li>

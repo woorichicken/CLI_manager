@@ -5,7 +5,7 @@ import { asOfWords } from '../../../shared/hostCatalog'
 import type { HeaderChecklist } from '../hooks/useChecklists'
 
 /** `headRev`: another Mac's title and deadline as this change left them. */
-export type ChecklistOpResult = { ok: true; headRev?: string } | { ok: false; message: string }
+export type ChecklistOpResult = { ok: true; headRev?: string } | { ok: false; message: string; /** Refused because it is not what the person saw. */ changed?: true }
 
 /** How long until a checklist its Mac did not answer whole is asked for again, while the panel shows it (ms). */
 const WHOLE_RETRY_MS = 5_000
