@@ -49,10 +49,18 @@ export function EndedSessionsBand() {
         >
             {rows.map((row) => (
                 <div key={row.sessionId} data-ended-session={row.sessionId} className="flex items-center gap-2.5 pl-3 pr-1.5 py-1.5 text-xs text-gray-300">
-                    <TimeLeft endsAt={row.endsAt} />
-                    <span className="min-w-0 truncate" title={row.runsOn ? `${row.name} — it keeps running on its own Mac` : row.name}>
-                        {row.runsOn ? 'Closed here' : 'Ended'} <span className="text-white">{row.name}</span>
-                    </span>
+                    {row.undoFailed ? (
+                        <span className="min-w-0 break-words" data-undo-failed>
+                            <span className="text-white">{row.name}</span> could not be put back in the list. It has not been ended. Press Undo to try again.
+                        </span>
+                    ) : (
+                        <>
+                            <TimeLeft endsAt={row.endsAt} />
+                            <span className="min-w-0 truncate" title={row.runsOn ? `${row.name} — it keeps running on its own Mac` : row.name}>
+                                {row.runsOn ? 'Closed here' : 'Ended'} <span className="text-white">{row.name}</span>
+                            </span>
+                        </>
+                    )}
                     <button
                         type="button"
                         data-testid="undo-session-end"

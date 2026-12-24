@@ -457,6 +457,23 @@ test.describe('T218 manager', () => {
         m.stopAll()
     })
 
+    test('a server that cannot come up again (its folder went) is turned off with the reason, not left as running', async () => {
+        const root = tmp()
+        const { m, store } = manager(root)
+        await m.start()
+        const folder = copyPlugin(path.join(root, 'a'))
+        await installFolder(m, folder)
+        await m.setGlobal(true)
+        await until(async () => (await m.call('hello-todos', 'echo', 1)).ok)
+        fs.rmSync(folder, { recursive: true })
+        void m.call('hello-todos', 'crash', null)
+        await until(async () => ['crashed', 'broken'].includes((await m.overview()).plugins[0].state))
+        expect((await m.overview()).plugins[0].reason).toBeTruthy()
+        expect((await m.call('hello-todos', 'echo', 2)).ok).toBe(false)
+        expect((store.get(PLUGINS_STORE_KEY) as { list: { enabled: boolean }[] }).list[0].enabled).toBe(false)
+        m.stopAll()
+    })
+
     test('an app too old keeps it off with the reason; a broken folder says so; remove keeps a folder', async () => {
         const root = tmp()
         const { m } = manager(root)
