@@ -17,6 +17,7 @@ const did: string[] = []
 Object.assign(window, {
     did,
     api: {
+        listBots: async () => ({ bots: [], root: '' }),
         createCron: async (input: { name: string }) => { did.push('create ' + input.name); return { success: true, data: { ...job, ...input, id: 'new' } } },
         updateCron: async (id: string, input: { name: string; loopProjectId?: string }) => {
             if (!jobs.some((entry) => entry.id === id)) return { success: false, error: 'no such job' }

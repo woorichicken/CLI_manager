@@ -15,7 +15,7 @@ Object.assign(window, { reads: () => reads, api: {
     listLoops: async () => ({ success: true, data: { projects: [], sessions: [] } }), onLoopUpdate: off,
     listCrons: async () => { reads++; return { success: true, data: { crons: [], runs: [] } } }, onCronState: off,
     getSharedWork: async () => ({ macs: [], items: [] }), onSharedWork: off, onHostCatalog: off,
-    getSettings: async () => ({}), onSettingsChanged: off, getWorkspaces: async () => []
+    getSettings: async () => ({}), onSettingsChanged: off, getWorkspaces: async () => [], listBots: async () => ({ bots: [], root: '' })
 } })
 // the loops' hook takes window.api as it is loaded
 void import('@r/components/LoopDashboard').then(({ LoopDashboard }) => {

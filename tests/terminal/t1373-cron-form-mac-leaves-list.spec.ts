@@ -15,6 +15,7 @@ import { CronForm } from '@r/components/LoopDashboard/AutocronPanel'
 const did: string[] = []
 const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
 Object.assign(window, { did, api: {
+    listBots: async () => ({ bots: [], root: '' }),
     getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: [], loops: [] } }),
     createCron: async (input: { cwd: string }) => { did.push('here ' + input.cwd); return { success: true, data: { ...input, id: 'new' } } },
     saveOwnerCron: async (mac: string, _id: string | null, input: { cwd: string; loopProjectId?: string }) => { did.push(mac + ' ' + (input.loopProjectId === undefined ? input.cwd : 'loop «' + input.loopProjectId + '»')); return { ok: false, message: 'no answer' } }
