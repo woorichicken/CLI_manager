@@ -512,7 +512,7 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
-    /** Internal (answers): no text and no Enter into a question that came up after the first look, nor where another Mac's agent is not seen. */
+    /** Internal (answers): no text and no Enter into a question that came up after the first look, and no text into a shell left alone on another Mac. */
     refuseNewQuestion?: true
     checkCronTarget?: () => void
     /** Internal (first message or input with a wait): the control generation on receipt. */
@@ -722,6 +722,8 @@ export interface ControlApiDeps {
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
+    /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
+    remoteShellInFront?: (sessionId: string) => Promise<boolean | null>
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -1899,8 +1901,6 @@ export class ControlApiService {
             if (!input.refuseNewQuestion) return
             await this.deps.mirror.flush(sessionId)
             if (written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text) : asks(sessionId)) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
-            const remote = this.requireSession(sessionId).session.remote
-            if (remote && !this.showsRemoteAgent(sessionId, remote)) throw inputStopped('no_foreground', 'No agent is seen in that session on its Mac now.', written)
         }
         let submitted = true
         if (input.text !== undefined) {
@@ -1918,6 +1918,7 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
+                    if (input.refuseNewQuestion) await this.refuseRemoteShell(sessionId)
                     await refreshBeforeWrite()
                     await refuseNewQuestion(text)
                     stillAllowed()
@@ -2135,9 +2136,15 @@ export class ControlApiService {
         return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
     }
 
-    /** The processes there are not seen from here: its Mac names the conversation while an agent runs, and the agent's input line is drawn. */
-    private showsRemoteAgent(sessionId: string, remote: RemoteTarget): boolean {
-        return remote.conversation !== undefined && this.promptBox(sessionId, remote.conversation.agent) !== null
+    /** Refuses only a shell its Mac is sure of: an agent whose conversation is not found there looks the same from here. */
+    private async refuseRemoteShell(sessionId: string): Promise<void> {
+        const remote = this.requireSession(sessionId).session.remote
+        if (!remote) return
+        await this.deps.mirror.flush(sessionId)
+        if (remote.conversation && this.promptBox(sessionId, remote.conversation.agent) !== null) return
+        if ((await this.deps.remoteShellInFront?.(sessionId).catch(() => null)) === true) {
+            throw inputStopped('no_foreground', 'Only a shell is in front in that session on its Mac.', false)
+        }
     }
 
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */

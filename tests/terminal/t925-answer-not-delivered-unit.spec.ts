@@ -243,10 +243,49 @@ test('T925 an item whose own words read like a question is typed and sent', asyn
     expect(writes[1]).toBe('\r')
 })
 
+const workerOf = (it: ReturnType<typeof setup>): Record<string, unknown> => (it.data.workspaces as Array<{ sessions: Array<Record<string, unknown>> }>)[0].sessions[0]
+
+for (const [name, front] of [['another program than the shell is in front there', false], ['its Mac cannot tell what is in front', null]] as const) {
+    test(`T925 an agent on another Mac whose conversation is not found gets its answer: ${name}`, async () => {
+        const it = setup()
+        const { mirror, paint, writes } = await withScreen(it)
+        // an empty composer shows its dim placeholder, and the cursor is on the `›` row
+        const codex = (typed: string, above = '• Ready.'): string[] =>
+            [above, '', `› ${typed || '\x1b[2mAsk Codex to do anything\x1b[22m'}`, '', '  gpt-5.5-codex medium · ~/work\x1b[3;3H']
+        Object.assign(it.api['deps'], { pendingAgent: () => undefined, remoteShellInFront: async () => front })
+        it.api['deps'].terminals.writeInput = ((_id: string, data: string) => {
+            writes.push(data)
+            paint(data === '\r' ? codex('', '• Working (1s • esc to interrupt)') : codex(data.replace(/\x1b\[20[01]~/g, '')))
+        }) as never
+        workerOf(it).remote = { host: 'mini', via: 'daemon', command: 'codex' }
+        paint(codex(''))
+        await mirror.flush(WORKER)
+        expect(await it.answer()).toMatchObject({ status: 'typed' })
+        expect(writes).toEqual([expect.stringContaining('[Item #1 «Pick» answered] blue'), '\r'])
+    })
+}
+
+test('T925 an answer typed on another Mac gets its Enter also while the screen is being drawn again', async () => {
+    const it = setup()
+    const { mirror, paint, writes } = await withScreen(it)
+    it.api['deps'].remoteShellInFront = async () => true
+    it.api['deps'].terminals.writeInput = ((_id: string, data: string) => {
+        writes.push(data)
+        paint(data === '\r' ? inputBox() : ['⏺ Ready', ''])
+    }) as never
+    workerOf(it).remote = { host: 'mini', via: 'daemon', conversation: { agent: 'claude', id: 'c-1' } }
+    paint(inputBox())
+    await mirror.flush(WORKER)
+    expect(await it.answer()).toMatchObject({ status: 'typed' })
+    expect(writes.at(-1)).toBe('\r')
+    expect(writes).toHaveLength(2)
+})
+
 test('T925 a session on another Mac whose agent ended: nothing goes to its shell, and the answer goes once the agent is back', async () => {
     const it = setup()
     const { mirror, paint, writes } = await withScreen(it)
-    const worker = (it.data.workspaces as Array<{ sessions: Array<Record<string, unknown>> }>)[0].sessions[0]
+    it.api['deps'].remoteShellInFront = async () => true
+    const worker = workerOf(it)
     const conversation = { agent: 'claude', id: 'c-1' }
     const ended: Array<[string, object, string[]]> = [
         ['only a shell, and its Mac says so', {}, ['me@mini ~ %']],
@@ -257,7 +296,7 @@ test('T925 a session on another Mac whose agent ended: nothing goes to its shell
         worker.remote = { host: 'mini', via: 'daemon', ...says }
         paint(screen)
         await mirror.flush(WORKER)
-        expect(await it.answer(), why).toMatchObject({ status: 'failed', resend: true, note: expect.stringContaining('No agent is seen') })
+        expect(await it.answer(), why).toMatchObject({ status: 'failed', resend: true, note: expect.stringContaining('Only a shell is in front') })
         expect(writes, why).toEqual([])
     }
     worker.remote = { host: 'mini', via: 'daemon', conversation }
