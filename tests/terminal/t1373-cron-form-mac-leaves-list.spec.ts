@@ -14,9 +14,10 @@ import { CronForm } from '@r/components/LoopDashboard/AutocronPanel'
 
 const did: string[] = []
 const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
-Object.assign(window, { did, api: {
+let loops: [] | null = []
+Object.assign(window, { did, saysNoLoops: () => { loops = null }, api: {
     listBots: async () => ({ bots: [{ name: 'mine' }], root: '' }),
-    getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: ['its-own'], loops: [] } }),
+    getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: ['its-own'], loops } }),
     createCron: async (input: { cwd: string }) => { did.push('here ' + input.cwd); return { success: true, data: { ...input, id: 'new' } } },
     saveOwnerCron: async (mac: string, _id: string | null, input: { cwd: string; loopProjectId?: string }) => { did.push(mac + ' ' + (input.loopProjectId === undefined ? input.cwd : 'loop «' + input.loopProjectId + '»')); return { ok: false, message: 'no answer' } }
 } })
@@ -102,4 +103,17 @@ test('with that Mac gone, the folders to pick from are still that Mac\'s', async
     await view.page.getByTestId('autocron-mac').selectOption({ label: 'This Mac' })
     await expect(chooseHere).toHaveCount(1)
     await expect(theirs).toHaveCount(0)
+})
+
+test('a Mac that did not say which loops it has is still the one spoken of once it is gone', async () => {
+    const mac = view.page.getByTestId('autocron-mac')
+    await view.page.evaluate(() => (window as unknown as { saysNoLoops: () => void }).saysNoLoops())
+    await mac.selectOption({ label: 'This Mac' })
+    await mac.selectOption('mini')
+    await view.page.getByTestId('autocron-mode-attach').click()
+    const said = view.page.getByText('Mini did not say which loops it has.')
+    await expect(said).toBeVisible()
+    await view.page.evaluate(() => (window as unknown as { leave: () => void }).leave())
+    await view.page.waitForTimeout(200)
+    await expect(said).toBeVisible()
 })

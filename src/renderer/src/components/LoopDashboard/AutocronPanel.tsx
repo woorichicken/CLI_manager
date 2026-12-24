@@ -354,8 +354,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                 ) : (
                     <div>
                         <span className={label}>Loop</span>
-                        {mac && there && !there.loops ? (
-                            <p className="text-xs text-amber-300">{mac.name} did not say which loops it has.</p>
+                        {picked && there && !there.loops ? (
+                            <p className="text-xs text-amber-300">{picked.name} did not say which loops it has.</p>
                         ) : loopProjects.length === 0 ? (
                             <p className="text-xs text-gray-500">No loop projects yet — promote a workspace to Loop first.</p>
                         ) : (
