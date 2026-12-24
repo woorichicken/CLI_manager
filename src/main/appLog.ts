@@ -4,7 +4,7 @@ import { dictationLogDay } from './DictationLog'
 import { maskSecretLines } from './maskSecrets'
 
 /**
- * The app's own log (Settings › General › App Log, default on — decision 0038).
+ * The app's own log (Settings › General › App Log, default on — decision 0039).
  *
  *   userData/app-log/YYYY-MM-DD.jsonl   one line per event, then YYYY-MM-DD.2.jsonl … when a day's file is full
  *
@@ -116,9 +116,14 @@ export class AppLog {
 
     setEnabled(enabled: boolean): void {
         if (enabled === this.enabled) return
-        if (!enabled) this.flush()
-        this.enabled = enabled
-        this.event(enabled ? 'log-on' : 'log-off')
+        if (enabled) {
+            this.enabled = true
+            this.event('log-on')
+        } else {
+            this.event('log-off')
+            this.flush()
+            this.enabled = false
+        }
     }
 
     /** `session` is shortened; a string that is not one plain word is left out. Never throws. */

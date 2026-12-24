@@ -5,7 +5,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 
 /**
- * T1111 — the app's own log in the app (decision 0038): on without being asked, in userData/app-log, with no word that
+ * T1111 — the app's own log in the app (decision 0039): on without being asked, in userData/app-log, with no word that
  * was typed or printed. T1110 has the units.
  */
 

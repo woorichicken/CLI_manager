@@ -1750,7 +1750,7 @@ export class ControlApiService {
         return this.logInput(sessionId, this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent)))
     }
 
-    /** One line for input that did not go to the agent: refused, left unsent, or taken by a shell in front (decision 0038). */
+    /** One line for input that did not go to the agent: refused, left unsent, or taken by a shell in front (decision 0039). */
     private logInput(sessionId: string, typing: Promise<boolean>): Promise<boolean> {
         if (!appLog.on) return typing
         void typing.then(async (submitted) => {

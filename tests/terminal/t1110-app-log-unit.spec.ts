@@ -8,7 +8,7 @@ import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../s
 import { slowHost } from './fixtures/slow-host'
 
 /**
- * T1110 — the app's own log (decision 0038): what happened, never what was said. Every way in is given a marked text
+ * T1110 — the app's own log (decision 0039): what happened, never what was said. Every way in is given a marked text
  * and the files must not hold it. Electron-less; T1111 is the app.
  */
 
@@ -154,7 +154,7 @@ test('T1110 off: nothing is written, old files still expire; the switch works wh
     log.event('two')
     log.setEnabled(false)
     log.event('three')
-    expect(lines().map((line) => line.event)).toEqual(['log-on', 'two'])
+    expect(lines().map((line) => line.event)).toEqual(['log-on', 'two', 'log-off'])
     const never = new AppLog()
     never.event('before start')
     expect(never.on).toBe(false)

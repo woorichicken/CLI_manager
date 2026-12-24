@@ -394,7 +394,7 @@ export interface UserSettings {
     usageAlerts?: UsageAlertSettings
     // Feedback email for issue reporting
     feedbackEmail?: string
-    /** The app's own log in userData/app-log — default on; it stays on this Mac (decision 0038). */
+    /** The app's own log in userData/app-log — default on; it stays on this Mac (decision 0039). */
     appLog?: boolean
     // Loop Dashboard: loop-count detection tuning
     loopDetection?: LoopDetectionConfig

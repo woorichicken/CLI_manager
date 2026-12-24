@@ -6,7 +6,7 @@ interface AppLogSettingProps {
     onChange: (on: NonNullable<UserSettings['appLog']>) => void
 }
 
-/** Settings › General › App Log (decision 0038). */
+/** Settings › General › App Log (decision 0039). */
 export function AppLogSetting({ on, onChange }: AppLogSettingProps) {
     const [missing, setMissing] = useState(false)
     return (

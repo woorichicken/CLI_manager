@@ -5,7 +5,7 @@ import { appLog, errorKind } from './appLog'
 
 export const APP_LOG_FOLDER = 'app-log'
 
-/** Starts the app's log and gives it what this process prints and how its parts end (decision 0038). */
+/** Starts the app's log and gives it what this process prints and how its parts end (decision 0039). */
 export function startAppLog(enabled: boolean): void {
     appLog.start({ dir: path.join(app.getPath('userData'), APP_LOG_FOLDER), enabled })
     appLog.event('app-start', { version: `v${app.getVersion()}`, pid: process.pid })

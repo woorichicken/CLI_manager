@@ -6,7 +6,7 @@ owner: maintainer
 last-reviewed: 2026-12-24
 ---
 
-# 0038. The app log says what happened, not what was said
+# 0039. The app log says what happened, not what was said
 
 ## Context
 
