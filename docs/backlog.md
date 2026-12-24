@@ -18,6 +18,8 @@ Any session may append to `## Open` without running a curation skill.
 - **다른 맥이 안 닿을 때 지운 메모가 되살아날 수 있음** (2026-12-24 PR 리뷰에서 재현, 전부터) — 그 맥에 못 전한 지우기는 이 맥의 세션 기록(`hostMemo.unsent`)에만 있는데, `src/main/ClosedMemos.ts` `keep` 은 빈 메모를 보관하지 않는다. 그 세션이 목록에서 빠졌다가 다시 보이면 지웠다는 것을 잊고 그 맥의 옛 글을 받는다. Memos 카드에 휴지통이 생겨(ad465d91) 만나기 쉬워졌다. 트리거: 지운 메모가 돌아왔다는 제보, 또는 `ClosedMemos`·`HostMemos` 를 다시 만질 때. 방향: 못 전한 지우기면 빈 메모도 `base` 와 함께 남겼다가 다시 보일 때 먼저 보낸다.
 - **낮은 창에서 위로 밀린 메뉴도 창 끌기 영역에 걸려 안 눌릴 수 있음** (2026-12-24 6e36cb4e 를 고치며 코드로 확인, 재현 안 함) — 세션 우클릭 메뉴와 봇 메뉴는 창 위쪽 y 8 까지 올라가고 헤더의 끌기 영역은 y 9~49 다: `Sidebar/ContextMenus.tsx`, `SidebarBotMenu.tsx`, `SidebarRemoteBotMenu.tsx`, `PageSessionMenu.tsx`. 트리거: 메뉴 위쪽 줄이 안 눌린다는 제보. 방향: 봇 일감 목록에 한 것처럼 그 메뉴들을 끌기 영역에서 뺀다.
 - **영어 화면에 맥 언어를 따라간 날짜·시각이 섞임** (2026-12-24 42203123 을 고치며 셈, 고친 것은 daemon 날짜뿐) — 한국어 맥에서: Git 패널 커밋 시각(`GitPanel.tsx` 는 `ko-KR` 고정이라 영어 맥에서도 한국어) · Autocron 「Today 오후 03:04」(`AutocronPanel.tsx`) · 다른 맥 「as of 오후 9:04」(`shared/hostCatalog.ts`) · 대화 연결 창 · Settings › Phone 기기와 연결 · Settings 포트 기록 · 플러그인 찾기 · 툴팁(별표·스레드·옆 칸·인박스) · 맥 알림(사용량·놓친 Autocron·승인). Chat 답 아래 시각은 일부러 그렇다(T122). 트리거: 같은 제보가 한 번 더. 방향: 날짜 만드는 곳을 하나로 두고 영어로 — 여러 곳을 묶는 일이라 먼저 컨펌.
+- **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
+- **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
 - **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
 - **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
@@ -165,6 +167,22 @@ Any session may append to `## Open` without running a curation skill.
   - Loop 를 지우는 동안 시작이 줄에서 기다리면 새 셸이 남을 수 있다(`LoopLauncher.ts`).
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
+
+### 맥 그룹을 API 로 만들고 빼기 (2026-12-24 사람 결정: 열기 — 다음 그룹 PR)
+
+- 관찰 — 그룹은 API 로 읽기만 된다(`GET /v1/group`). 결정 0035 「Only the person adds or removes」 가 막아 두었고, 멤버의 `DELETE /v1/hosts/:host` 는 409 `in_group` 이다. 사람(12-24): 「당연히 필요하고 관리할 수 있어야」.
+- 방향 — 이미 등록된 맥끼리 묶기와 빼기를 REST·MCP 로. 화면과 같은 함수(`MacGroup.confirm`·`remove`·`removePlan`)를 쓴다. 새 맥 넣기는 암호를 물을 수 있어 화면에서만. 같은 PR 에서 0035 의 그 규칙을 먼저 고친다.
+- 트리거 — 맥 그룹이 든 첫 판(12-25 새벽 릴리즈 예정)이 나간 뒤.
+
+### 폰에서 맥 그룹에 넣기·빼기 (2026-12-24 사람 결정: 백로그)
+
+- 관찰 — My Macs(보기·넣기·빼기)는 Mac 화면에만 있다(결정 0035). 폰에서 맥끼리의 로그인을 바꾸는 길은 없다.
+- 트리거 — 밖에서 맥을 빼야 하는 일(잃어버린 맥 등)이 실제로 생길 때. 방향 — 보기와 빼기부터.
+
+### ssh 연결 폴더 주인 확인을 그룹 밖의 원격 연결에도 (2026-12-24 사람 결정: 보류)
+
+- 관찰 — 이어 둔 연결은 `/tmp/climanager-ssh-<uid>`(`src/main/index.ts` `remoteSshControlDir`)에 있고 이름을 누구나 짐작할 수 있다. 링크나 남의 폴더인지 보는 `privateFolder`(`src/main/group/groupFiles.ts`)는 그룹의 연결(`AddMac.ts`·`groupOverSsh.ts`)만 부른다. 같은 맥에 다른 사용자가 있을 때만 문제가 된다. 코드로만 확인.
+- 트리거 — 여러 사람이 쓰는 맥에서 원격 연결을 쓰거나 `remoteSshControlDir` 를 다시 만질 때. 방향 — 폴더를 만드는 자리마다 `privateFolder` 를 부른다.
 
 ### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
 
