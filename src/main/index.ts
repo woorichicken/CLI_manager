@@ -39,6 +39,11 @@ import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_C
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
+import { OtherMacResources } from './resources/otherMacs'
+import { readAtRequest, readHistoryRequest } from './resources/requests'
+import { ResourceHistory } from './resources/ResourceHistory'
+import { SessionsByPid } from './resources/sessionsByPid'
+import type { ResourceAnswer, ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
 import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
@@ -420,6 +425,25 @@ const statusService = createStatusService(() => {
     return { command: settings?.statusCommand, actionCommand: settings?.statusActionCommand }
 })
 registerStatusCommandIpc(statusService)
+
+const testNumber = (name: string): number | undefined => (process.env.CLIMANGER_TEST_USERDATA && Number(process.env[name])) || undefined
+const thisMacName = (): string => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, '')
+const resourceSessions = new SessionsByPid({
+    shells: () => terminalManager.listPtyPids(),
+    hosted: () => terminalManager.hostedShells(),
+    workspaces: () => storedWorkspaces()
+})
+// Decision 0038. A test app records only when its spec asks for it (CLIMANAGER_TEST_RESOURCES_MS).
+const resourceHistory = new ResourceHistory({
+    dir: path.join(app.getPath('userData'), 'resource-history'),
+    helperPath: app.isPackaged ? path.join(process.resourcesPath, 'resources', 'climanager-resources') : path.join(app.getAppPath(), 'native', 'resources', 'bin', 'climanager-resources'),
+    enabled: () => (store.get('settings') as UserSettings | undefined)?.resourceHistory !== false && (!process.env.CLIMANGER_TEST_USERDATA || testNumber('CLIMANAGER_TEST_RESOURCES_MS') !== undefined),
+    macName: thisMacName,
+    sessions: () => resourceSessions.read(),
+    knownAtStart: () => storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)),
+    tickMs: testNumber('CLIMANAGER_TEST_RESOURCES_MS'),
+    reportsDir: (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_REPORTS_DIR) || undefined
+})
 
 /**
  * The Loop tab in the main window is in front (fb-1204 6a5d4ff2 — it was a window of its own). Loop and Autocron
@@ -1081,6 +1105,7 @@ const agentStarts: AgentStarts = new AgentStarts({
 })
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
+    resources: () => resourceHistory,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     hostCatalogExchange: (body) => hostCatalog.answer(body),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
@@ -1326,7 +1351,7 @@ const hostCatalog = new HostCatalog({
     },
     ownRows: () => controlApiService.listCatalog(),
     ownItems: () => sharedWorkRows.rows(Date.now()),
-    macName: () => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, ''),
+    macName: thisMacName,
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
@@ -1369,6 +1394,10 @@ const ownerCalls = new OwnerCalls({
     apiOn: () => controlApiServer.state().running,
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
+})
+const otherMacResources = new OtherMacResources({
+    read: (macId, path) => ownerCalls.read(macId, path),
+    nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac'
 })
 sharedInbox = new SharedInbox({
     store,
@@ -2216,6 +2245,7 @@ function commitSettings(settings: UserSettings): void {
     store.set('settings', settings)
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
+    resourceHistory.apply()
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
     finishedSessions?.poke()
 }
@@ -3242,6 +3272,24 @@ app.whenReady().then(async () => {
     // ④: the person's «Retry now» on a dropped remote session
     ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
         typeof sessionId === 'string' && remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), 'person'))
+    const otherMac = (macId: unknown): string | null => (typeof macId === 'string' && macId ? macId : null)
+    ipcMain.handle('resources-macs', () => ({ here: thisMacName(), others: hostCatalog.otherMacs() }))
+    ipcMain.handle('resources-now', (_e, macId: unknown): Promise<ResourceAnswer<ResourcesNow>> | ResourceAnswer<ResourcesNow> => {
+        const there = otherMac(macId)
+        return there ? otherMacResources.current(there) : { ok: true, value: resourceHistory.current() }
+    })
+    ipcMain.handle('resources-history', (_e, macId: unknown, raw: unknown): Promise<ResourceAnswer<ResourceHistoryView>> | ResourceAnswer<ResourceHistoryView> => {
+        const asked = readHistoryRequest(raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}, Date.now())
+        if (!asked.ok) return asked
+        const there = otherMac(macId)
+        return there ? otherMacResources.history(there, asked.value.from, asked.value.to, asked.value.points) : { ok: true, value: resourceHistory.history(asked.value) }
+    })
+    ipcMain.handle('resources-at', (_e, macId: unknown, raw: unknown): Promise<ResourceAnswer<ResourcesAtView>> | ResourceAnswer<ResourcesAtView> => {
+        const asked = readAtRequest(raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}, Date.now())
+        if (!asked.ok) return asked
+        const there = otherMac(macId)
+        return there ? otherMacResources.at(there, asked.value.time, asked.value.limit) : { ok: true, value: resourceHistory.at(asked.value.time, asked.value.limit) }
+    })
     ipcMain.handle('host-catalog-get', () => hostCatalog.state())
     ipcMain.handle('shared-work-get', (_e, kind: unknown) => ({
         macs: hostCatalog.otherMacs(),
@@ -6141,6 +6189,7 @@ app.whenReady().then(async () => {
     foreignSessions.apply()
     hostSessions.start()
     hostCatalog.start()
+    resourceHistory.apply()
     // the copies are read from disk now: they count in the badge, and what a Mac was not told yet goes on being told
     tellSharedInbox()
     // a loop the daemon kept through the restart runs: it is counted, typed into by its jobs and shown to the other Macs
@@ -6315,6 +6364,7 @@ app.on('will-quit', () => {
     foreignSessions.stop()
     hostSessions.stop()
     hostCatalog.stop()
+    resourceHistory.stop()
     noticeShare?.stop()
     cronService.stop()
     botWebhooks.stop()

@@ -1,4 +1,5 @@
-import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, SharedWorkState } from '../shared/sharedCrons'
+import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
+import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { InboxRow } from '../shared/sharedInbox'
@@ -388,6 +389,12 @@ const api = {
 
     // System Monitor
     getSystemInfo: (): Promise<SystemInfo> => ipcRenderer.invoke('get-system-info'),
+    getResourceMacs: (): Promise<{ here: string; others: OwnerMac[] }> => ipcRenderer.invoke('resources-macs'),
+    /** `macId`: another Mac of the group, asked of that Mac; null is this one. */
+    getResourcesNow: (macId: string | null): Promise<ResourceAnswer<ResourcesNow>> => ipcRenderer.invoke('resources-now', macId),
+    getResourceHistory: (macId: string | null, asked: { range?: ResourceRange; from?: number; to?: number; points?: number }): Promise<ResourceAnswer<ResourceHistoryView>> =>
+        ipcRenderer.invoke('resources-history', macId, asked),
+    getResourcesAt: (macId: string | null, asked: { time?: number; limit?: number }): Promise<ResourceAnswer<ResourcesAtView>> => ipcRenderer.invoke('resources-at', macId, asked),
     getStatusReport: (): Promise<StatusCommandResult> => ipcRenderer.invoke('get-status-report'),
 
     // Ports

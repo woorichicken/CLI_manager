@@ -275,6 +275,8 @@ export interface UserSettings {
      * offers for that row right now are run. Empty or unset: every row is read-only (decision 0014).
      */
     statusActionCommand?: string
+    /** Settings › General «Keep a resource history» (decision 0038): what the System Monitor's past is drawn from. Default on. */
+    resourceHistory?: boolean
     portFilter?: {
         enabled: boolean
         minPort: number

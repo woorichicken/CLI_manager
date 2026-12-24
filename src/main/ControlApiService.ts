@@ -1,3 +1,6 @@
+import type { ResourceHistory } from './resources/ResourceHistory'
+import { readAtRequest, readHistoryRequest } from './resources/requests'
+import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import os from 'os'
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
@@ -665,6 +668,8 @@ export interface ApiBrowserTab {
 export interface ControlApiDeps {
     /** The in-app Browser (decision 0026); absent in builds without it. */
     browser?: () => BrowserService | null
+    /** The System Monitor's recording (decision 0038). */
+    resources?: () => ResourceHistory | null
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
@@ -2936,6 +2941,31 @@ export class ControlApiService {
         const enabled = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).enabled : undefined
         if (typeof enabled !== 'boolean') throw new ControlApiError(400, 'bad_request', 'Send { "enabled": true } or { "enabled": false }.')
         return { enabled: this.otherMacsSwitch().set(enabled).enabled }
+    }
+
+    /** `GET /v1/resources`: this Mac's CPU, memory and disk now, and how its history is being kept. */
+    resources(): ResourcesNow {
+        return this.resourceLog().current()
+    }
+
+    /** `GET /v1/resources/history`: a stretch as evenly spaced points, and what happened in it. */
+    resourceHistory(raw: Record<string, unknown>): ResourceHistoryView {
+        const asked = readHistoryRequest(raw, Date.now())
+        if (!asked.ok) throw new ControlApiError(400, 'bad_request', asked.message)
+        return this.resourceLog().history(asked.value)
+    }
+
+    /** `GET /v1/resources/at`: who used this Mac at a moment, and how much more than an hour before. */
+    resourcesAt(raw: Record<string, unknown>): ResourcesAtView {
+        const asked = readAtRequest(raw, Date.now())
+        if (!asked.ok) throw new ControlApiError(400, 'bad_request', asked.message)
+        return this.resourceLog().at(asked.value.time, asked.value.limit)
+    }
+
+    private resourceLog(): ResourceHistory {
+        const log = this.deps.resources?.()
+        if (!log) throw new ControlApiError(503, 'unavailable', 'This build keeps no resource history.')
+        return log
     }
 
     /** `GET /v1/settings`: each setting's saved value (null: the default applies), whether the API may change it, and the settings with routes of their own. */

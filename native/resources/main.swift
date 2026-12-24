@@ -4,7 +4,7 @@
 //   climanager-resources watch [--tick-ms 15000] [--others-every 4] [--footprint-every 40]
 //
 // Lines, tab separated:
-//   N pid start kind-path        a process seen for the first time (its executable path; never its arguments)
+//   N pid start path             a process seen for the first time, or now another program (its executable; never its arguments)
 //   T epochMs cpuPermille memTotal demand used compressed swapUsed swapTotal pressure diskFree diskTotal cores bootEpochS ownCpuMs
 //   P pid ppid start cpuMs reapedMs footprintKB            this user's process
 //   O pid ppid cpuMs residentKB                            another user's: macOS gives its footprint to setuid tools only
@@ -146,7 +146,8 @@ func commName<T>(_ tuple: T) -> String {
     withUnsafeBytes(of: tuple) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
 }
 
-struct Seen { var start: UInt64; var tick: Int }
+/// `comm` changes when a process becomes another program (exec): its path is sent again then.
+struct Seen { var start: UInt64; var tick: Int; var comm: String }
 var named: [pid_t: Seen] = [:]
 var ticks = 0
 var lastCpu = cpuTicks()
@@ -157,10 +158,10 @@ func tick() {
     var out = ""
     out.reserveCapacity(65_536)
 
-    func name(_ pid: pid_t, _ start: UInt64, _ fallback: @autoclosure () -> String) {
-        if let seen = named[pid], seen.start == start { named[pid]!.tick = ticks; return }
-        named[pid] = Seen(start: start, tick: ticks)
-        out += "N\t\(pid)\t\(start)\t\(processPath(pid, fallback()))\n"
+    func name(_ pid: pid_t, _ start: UInt64, _ comm: String) {
+        if let seen = named[pid], seen.start == start, seen.comm == comm { named[pid]!.tick = ticks; return }
+        named[pid] = Seen(start: start, tick: ticks, comm: comm)
+        out += "N\t\(pid)\t\(start)\t\(processPath(pid, comm))\n"
     }
 
     let capacity = Int(proc_listallpids(nil, 0)) + 128

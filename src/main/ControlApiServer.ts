@@ -815,7 +815,8 @@ export class ControlApiServer {
                 })
             }),
             ...this.cronRoutes(),
-            ...this.queueRoutes()
+            ...this.queueRoutes(),
+            ...this.resourceRoutes()
         ]
     }
 
@@ -888,6 +889,16 @@ export class ControlApiServer {
             }),
             route('POST', '/v1/crons/:cron/pause', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron }))),
             route('POST', '/v1/crons/:cron/resume', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron })))
+        ]
+    }
+
+    private resourceRoutes(): Route[] {
+        const { service } = this.options
+        const asked = (query: URLSearchParams): Record<string, string> => Object.fromEntries(query)
+        return [
+            route('GET', '/v1/resources', () => service.resources()),
+            route('GET', '/v1/resources/history', ({ query }) => service.resourceHistory(asked(query))),
+            route('GET', '/v1/resources/at', ({ query }) => service.resourcesAt(asked(query)))
         ]
     }
 

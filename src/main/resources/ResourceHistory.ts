@@ -1,0 +1,341 @@
+import { readdirSync, readFileSync, statSync } from 'fs'
+import { join } from 'path'
+import {
+    resourceStatus,
+    RESOURCE_RANGES,
+    type RecordingInfo,
+    type RecordingState,
+    type ResourceHistoryView,
+    type ResourcesAtView,
+    type ResourcesNow,
+    type ResourceTotals,
+    type ResourceUser,
+    type ResourceUserKind
+} from '../../shared/resources'
+import type { SystemRow } from './condense'
+import { condenseSystem } from './condense'
+import type { HelperTick, SystemReading } from './helperLines'
+import { eventsOf, gapsOf, pointsOf, pressureOf } from './history'
+import { MEMORY_REPORT_FILE, readMemoryReport } from './memoryReport'
+import { ResourceHelper, TICK_MS } from './ResourceHelper'
+import { KEEP_DAYS, MIN_FREE_DISK_BYTES, ResourceLog, type UsersAt } from './ResourceLog'
+import { ResourceTally, type TallyRow, type TallySession } from './ResourceTally'
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const TIDY_EVERY_MS = HOUR_MS
+/** Programs smaller than both go into «Everything else»; sessions are always named. */
+const NAMED_MEMORY_KB = 50 * 1024
+const NAMED_CPU_PERCENT = 2
+export const REST_NAME = 'Everything else'
+export const MEMORY_REPORTS_DIR = '/Library/Logs/DiagnosticReports'
+const MEMORY_REPORT_MAX_BYTES = 16 * 1024 * 1024
+export const POINTS_DEFAULT = 240
+export const POINTS_MAX = 1000
+/** A record this much older than the moment asked for is another moment. */
+const NEAR_MS = 3 * MINUTE_MS
+
+export interface ResourceHistoryOptions {
+    dir: string
+    /** The built helper, or null when this build has none. */
+    helperPath: string | null
+    enabled: () => boolean
+    macName: () => string
+    /** Each terminal's shell pid → its session, as they are now. Asked on every tick. */
+    sessions: () => Map<number, TallySession>
+    /** The sessions the app had when it started: their terminals coming up are not «opened». */
+    knownAtStart: () => string[]
+    reportsDir?: string
+    tickMs?: number
+    footprintsEvery?: number
+    now?: () => number
+}
+
+/**
+ * Records what this Mac's resources are and who uses them, all the time CLI Manager runs (decision 0038), and answers
+ * what they were at a moment. Everything stays on this Mac.
+ */
+export class ResourceHistory {
+    private readonly log: ResourceLog
+    private readonly tally = new ResourceTally()
+    private readonly tickMs: number
+    private readonly now: () => number
+    private helper: ResourceHelper | null = null
+    private state: RecordingState = 'off'
+    private latest: SystemReading | null = null
+    private latestRows: TallyRow[] = []
+    private minute: Array<SystemRow> = []
+    private lastTickAt: number | null = null
+    private live = new Map<string, TallySession>()
+    private known = new Set<string>()
+    private tidiedAt = 0
+    private reportsSeenAt = -1
+    private eventNo = 0
+
+    constructor(private readonly options: ResourceHistoryOptions) {
+        this.log = new ResourceLog(options.dir)
+        this.tickMs = options.tickMs ?? TICK_MS
+        this.now = options.now ?? Date.now
+    }
+
+    get helperPid(): number | undefined {
+        return this.helper?.pid
+    }
+
+    /** Starts or stops the recording as the setting says. What was recorded stays until it is a week old. */
+    apply(): void {
+        if (!this.options.enabled()) {
+            this.stop()
+            this.state = 'off'
+            return
+        }
+        if (this.helper) return
+        if (!ResourceHelper.available(this.options.helperPath)) {
+            this.state = 'unavailable'
+            return
+        }
+        try {
+            this.log.open()
+        } catch (error) {
+            console.warn('[resources] no history can be kept:', error)
+            this.state = 'failed'
+            return
+        }
+        this.state = 'starting'
+        this.known = new Set(this.options.knownAtStart())
+        this.helper = new ResourceHelper({
+            path: this.options.helperPath, tickMs: this.tickMs, footprintsEvery: this.options.footprintsEvery,
+            onTick: (tick) => this.take(tick),
+            onEnd: (gaveUp) => {
+                this.pause()
+                if (gaveUp) this.state = 'failed'
+            }
+        })
+        this.helper.start()
+    }
+
+    stop(): void {
+        this.helper?.stop()
+        this.helper = null
+        this.pause()
+        this.latest = null
+        this.latestRows = []
+        this.live.clear()
+        this.log.close()
+    }
+
+    take(tick: HelperTick): void {
+        const { system } = tick
+        const first = this.latest === null
+        // asleep, or the clock was set: what was before cannot be compared with now
+        if (this.lastTickAt !== null && (system.at - this.lastTickAt > this.tickMs * 3 || system.at <= this.lastTickAt)) this.pause()
+        const sessions = this.options.sessions()
+        const stretch = this.tally.take(tick, sessions)
+        if (this.lastTickAt !== null) this.minute.push(systemRow(system, system.at - this.lastTickAt))
+        this.lastTickAt = system.at
+        this.latest = system
+        if (stretch) this.latestRows = stretch.rows
+        const roomy = system.diskFree >= MIN_FREE_DISK_BYTES
+        this.write(() => {
+            if (!roomy) return
+            if (first) this.noteStart(system)
+            this.noteSessions(sessions, system.at)
+            if (stretch && this.minute.length) {
+                this.log.addMinute(condenseSystem(this.minute), kept(stretch.rows))
+                this.minute = []
+                this.noteReports()
+                if (system.at - this.tidiedAt > TIDY_EVERY_MS) {
+                    this.tidiedAt = system.at
+                    this.log.tidy(system.at)
+                }
+            }
+        }, roomy)
+        if (!roomy) this.minute = []
+    }
+
+    private write(work: () => void, roomy: boolean): void {
+        try {
+            work()
+            this.state = roomy ? 'on' : 'disk-full'
+        } catch (error) {
+            if (this.state !== 'failed') console.warn('[resources] could not write the history:', error)
+            this.state = 'failed'
+            this.minute = []
+        }
+    }
+
+    private pause(): void {
+        this.tally.pause()
+        this.minute = []
+        this.lastTickAt = null
+    }
+
+    private noteStart(system: SystemReading): void {
+        const last = this.log.lastAt()
+        this.log.addEvent(`started-${system.at}`, { at: system.at, kind: 'started', afterRestart: last !== null && system.bootAt > last })
+    }
+
+    private noteSessions(sessions: Map<number, TallySession>, at: number): void {
+        const live = new Map([...sessions.values()].map((session) => [session.id, session]))
+        for (const [id, session] of live) {
+            if (!this.live.has(id) && !this.known.has(id)) this.log.addEvent(`opened-${id}-${at}`, { at, kind: 'opened', name: session.name })
+            this.known.add(id)
+        }
+        for (const [id, session] of this.live) if (!live.has(id)) {
+            this.log.addEvent(`ended-${id}-${at}`, { at, kind: 'ended', name: session.name })
+            this.known.delete(id)
+        }
+        this.live = live
+    }
+
+    /** macOS's memory reports not taken yet; the folder is only listed when it changed. */
+    private noteReports(): void {
+        const dir = this.options.reportsDir ?? MEMORY_REPORTS_DIR
+        try {
+            const changed = statSync(dir).mtimeMs
+            if (changed === this.reportsSeenAt) return
+            this.reportsSeenAt = changed
+            for (const file of readdirSync(dir)) {
+                if (!MEMORY_REPORT_FILE.test(file) || this.log.hasEvent(file)) continue
+                const report = readMemoryReport(file, readSmall(join(dir, file)))
+                if (report && report.at > this.now() - KEEP_DAYS * 24 * HOUR_MS) this.log.addEvent(file, { kind: 'report', ...report })
+            }
+        } catch {
+            this.reportsSeenAt = -1
+        }
+    }
+
+    /** The log for reading, also while recording is off or paused; null when there is none. */
+    private reading<T>(read: (log: ResourceLog) => T, none: T): T {
+        try {
+            this.log.open()
+            return read(this.log)
+        } catch (error) {
+            console.warn('[resources] could not read the history:', error)
+            return none
+        } finally {
+            if (!this.helper) this.log.close()
+        }
+    }
+
+    recording(): RecordingInfo {
+        const stored = this.state === 'unavailable' ? { since: null, sizeBytes: 0 } : this.reading((log) => ({ since: log.since(), sizeBytes: log.fileBytes() }), { since: null, sizeBytes: 0 })
+        return { state: this.state, ...stored, keepDays: KEEP_DAYS }
+    }
+
+    current(): ResourcesNow {
+        const now = this.latest && totalsOf(this.latest)
+        const sessions = this.latestRows.filter((row) => row.kind === 'session')
+        return {
+            mac: this.options.macName(), recording: this.recording(), status: resourceStatus(now), now,
+            sessions: { count: sessions.length, agents: sessions.filter((row) => row.agent).length, memoryBytes: sessions.reduce((sum, row) => sum + row.memKB, 0) * 1024 }
+        }
+    }
+
+    history({ from, to, points = POINTS_DEFAULT }: { from: number; to: number; points?: number }): ResourceHistoryView {
+        const count = Math.max(1, Math.min(POINTS_MAX, Math.round(points)))
+        // no finer than what is kept: a minute, and five of them for what is over a day old
+        const stepMs = Math.max(MINUTE_MS, Math.ceil((to - from) / count))
+        const { rows, stored, since } = this.reading((log) => ({ rows: log.system(from, to), stored: log.events(from, to), since: log.since() }), { rows: [], stored: [], since: null })
+        const shown = this.withThisMinute(rows, to)
+        const starts = stored.flatMap((event) => (event.kind === 'started' ? [event.at] : []))
+        return {
+            mac: this.options.macName(), from, to, stepMs, memoryTotalBytes: this.latest?.memTotal ?? null,
+            points: pointsOf(shown, from, to, stepMs), events: eventsOf(shown, stored),
+            gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), starts, since), recording: this.recording()
+        }
+    }
+
+    /** The minute under way belongs to a history that reaches now. */
+    private withThisMinute(rows: SystemRow[], to: number): SystemRow[] {
+        if (!this.minute.length) return rows
+        const current = condenseSystem(this.minute)
+        return current.at - current.ms < to ? [...rows, current] : rows
+    }
+
+    at(asked: number, limit = 100): ResourcesAtView {
+        const { found, before, system } = this.reading((log) => {
+            const found = log.usersAt(asked, NEAR_MS)
+            const hourBefore = found ? found.at - HOUR_MS : 0
+            const before = found && (log.usersAt(hourBefore, NEAR_MS) ?? log.firstUsersFrom(hourBefore, found.at - MINUTE_MS))
+            return { found, before, system: found ? log.system(found.at - found.ms, found.at).at(-1) ?? null : null }
+        }, { found: null, before: null, system: null })
+        const mac = this.options.macName()
+        if (!found) return { mac, asked, at: null, grewSince: null, totals: null, users: [] }
+        return { mac, asked, at: found.at, grewSince: before?.at ?? null, totals: system && this.totalsAt(system), users: usersOf(found, before).slice(0, limit) }
+    }
+
+    private totalsAt(row: SystemRow): ResourcesAtView['totals'] {
+        return {
+            at: row.at, cpuPercent: Math.round(row.cpu * 10) / 10,
+            memory: { totalBytes: this.latest?.memTotal ?? 0, inUseBytes: row.demand, compressedBytes: row.compressed, movedToDiskBytes: row.swap, pressure: pressureOf(row.pressure) },
+            disk: { freeBytes: row.diskFree, totalBytes: this.latest?.diskTotal ?? 0 }
+        }
+    }
+
+    static range(range: keyof typeof RESOURCE_RANGES, to: number): { from: number; to: number } {
+        return { from: to - RESOURCE_RANGES[range], to }
+    }
+}
+
+function readSmall(path: string): string | null {
+    try {
+        return statSync(path).size > MEMORY_REPORT_MAX_BYTES ? null : readFileSync(path, 'utf8')
+    } catch {
+        return null
+    }
+}
+
+function systemRow(s: SystemReading, ms: number): SystemRow {
+    const cpu = s.cpuPermille / 10
+    return { at: s.at, ms, cpu, cpuPeak: cpu, demand: s.demand, compressed: s.compressed, swap: s.swapUsed, swapPeak: s.swapUsed, pressure: s.pressure, diskFree: s.diskFree }
+}
+
+function totalsOf(s: SystemReading): ResourceTotals {
+    return {
+        at: s.at, cpuPercent: s.cpuPermille / 10, cores: s.cores,
+        memory: { totalBytes: s.memTotal, inUseBytes: s.demand, compressedBytes: s.compressed, movedToDiskBytes: s.swapUsed, pressure: pressureOf(s.pressure) },
+        disk: { freeBytes: s.diskFree, totalBytes: s.diskTotal }
+    }
+}
+
+type KeptUser = Parameters<ResourceLog['addMinute']>[1][number]
+
+const tenths = (percent: number | null): number | null => (percent === null ? null : Math.round(percent * 10))
+
+/** What is written of a minute: every session, every program of some size, and the rest as one line. */
+export function kept(rows: TallyRow[]): KeptUser[] {
+    const named: KeptUser[] = []
+    const rest: TallyRow[] = []
+    for (const row of rows) {
+        if (row.kind !== 'session' && row.memPeakKB < NAMED_MEMORY_KB && (row.cpuPeak ?? 0) < NAMED_CPU_PERCENT) rest.push(row)
+        else named.push({
+            kind: row.kind, key: row.kind === 'session' ? row.key.slice('session:'.length) : row.name, name: row.name, workspace: row.workspace, words: row.programs, processes: row.processes,
+            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), atLeast: row.atLeast
+        })
+    }
+    if (!rest.length) return named
+    const sum = (of: (row: TallyRow) => number): number => rest.reduce((total, row) => total + of(row), 0)
+    const cpu = rest.some((row) => row.cpu !== null) ? tenths(sum((row) => row.cpu ?? 0)) : null
+    return [...named, {
+        kind: 'rest', key: REST_NAME, name: REST_NAME, workspace: '', words: '', processes: sum((row) => row.processes), cpu, cpuPeak: cpu,
+        memMB: Math.round(sum((row) => row.memKB) / 1024), memPeakMB: Math.round(sum((row) => row.memPeakKB) / 1024), atLeast: rest.some((row) => row.atLeast)
+    }]
+}
+
+const MB = 1024 ** 2
+
+function usersOf(found: UsersAt, before: UsersAt | null): ResourceUser[] {
+    const id = (user: { kind: string; key: string }): string => `${user.kind}:${user.key}`
+    const then = new Map((before?.users ?? []).map((user) => [id(user), user]))
+    const users = found.users.map((user): ResourceUser => {
+        const earlier = then.get(id(user))
+        const known = before !== null && !user.atLeast && !earlier?.atLeast
+        return {
+            kind: user.kind as ResourceUserKind, key: user.key, name: user.name, ...(user.kind === 'session' ? { workspace: user.workspace, programs: user.words } : {}),
+            processes: user.processes, cpuPercent: user.cpu === null ? null : user.cpu / 10, cpuPeakPercent: user.cpuPeak === null ? null : user.cpuPeak / 10,
+            memoryBytes: user.memMB * MB, memoryKnown: user.atLeast ? 'at-least' : 'exact', grewBytes: known ? (user.memMB - (earlier?.memMB ?? 0)) * MB : null
+        }
+    })
+    return users.sort((a, b) => (b.grewBytes ?? 0) - (a.grewBytes ?? 0) || (b.memoryBytes ?? 0) - (a.memoryBytes ?? 0))
+}

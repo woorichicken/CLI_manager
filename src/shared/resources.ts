@@ -1,0 +1,144 @@
+/** What this Mac's computing resources were, when, and who used them (decision 0038). Times are ms since 1970, sizes bytes. */
+
+export type ResourceUserKind = 'session' | 'app' | 'program' | 'macos' | 'rest'
+export type MemoryPressure = 'normal' | 'warning' | 'critical'
+export type ResourceStatus = 'ok' | 'memory-short' | 'disk-low'
+
+export const RESOURCE_RANGES = { '1h': 3_600_000, '6h': 6 * 3_600_000, '24h': 24 * 3_600_000, '7d': 7 * 24 * 3_600_000 } as const
+export type ResourceRange = keyof typeof RESOURCE_RANGES
+
+/** Below this much free disk macOS itself starts to fail (no room to move memory to). */
+export const LOW_DISK_BYTES = 10 * 1000 ** 3
+
+export interface ResourceTotals {
+    at: number
+    /** Share of all cores, 0–100. */
+    cpuPercent: number
+    cores: number
+    memory: {
+        totalBytes: number
+        /** What programs and macOS hold, in memory, compressed or moved to disk: it can be more than the Mac has. */
+        inUseBytes: number
+        compressedBytes: number
+        movedToDiskBytes: number
+        pressure: MemoryPressure
+    }
+    disk: { freeBytes: number; totalBytes: number }
+}
+
+export interface ResourceUser {
+    kind: ResourceUserKind
+    /** The session's id, or the program's name. */
+    key: string
+    name: string
+    /** Sessions: the workspace it was in. */
+    workspace?: string
+    /** Sessions: the programs in it, most memory first — «claude, node ×6». */
+    programs?: string
+    processes: number
+    /** Percent of one core, as Activity Monitor and top count it (212 = a little over two cores); null: not measured yet. */
+    cpuPercent: number | null
+    cpuPeakPercent: number | null
+    /** null: macOS does not tell. */
+    memoryBytes: number | null
+    /** `at-least`: another user's program whose memory outside RAM is unknown — the real number is this or more. */
+    memoryKnown: 'exact' | 'at-least'
+    /** Change since `grewSince`; null when either end is not known exactly. */
+    grewBytes: number | null
+}
+
+export type ResourceEventKind = 'sessions-opened' | 'sessions-ended' | 'app-started' | 'memory-pressure' | 'disk-drop' | 'macos-memory-report'
+
+export interface ResourceEvent {
+    at: number
+    /** The end of what happened, when it took a while. */
+    until?: number
+    kind: ResourceEventKind
+    title: string
+    detail: string
+    severe: boolean
+}
+
+export type RecordingState = 'on' | 'off' | 'starting' | 'disk-full' | 'failed' | 'unavailable'
+
+export interface RecordingInfo {
+    state: RecordingState
+    /** The oldest moment kept. */
+    since: number | null
+    sizeBytes: number
+    keepDays: number
+}
+
+export interface ResourcesNow {
+    mac: string
+    recording: RecordingInfo
+    status: ResourceStatus
+    now: ResourceTotals | null
+    sessions: { count: number; agents: number; memoryBytes: number }
+}
+
+export interface ResourcePoint {
+    /** The start of the stretch this point stands for. */
+    at: number
+    /** null everywhere: nothing was recorded then (the Mac slept, or CLI Manager was closed). */
+    cpuPercent: number | null
+    cpuPeakPercent: number | null
+    inUseBytes: number | null
+    movedToDiskBytes: number | null
+    /** The highest in the stretch; a point's other numbers are averages. */
+    movedToDiskPeakBytes: number | null
+    pressure: MemoryPressure | null
+    /** The lowest in the stretch. */
+    diskFreeBytes: number | null
+}
+
+export interface ResourceHistoryView {
+    mac: string
+    from: number
+    to: number
+    stepMs: number
+    memoryTotalBytes: number | null
+    points: ResourcePoint[]
+    events: ResourceEvent[]
+    /** Stretches over two minutes with nothing recorded. */
+    gaps: Array<{ from: number; to: number; why: 'app-closed' | 'asleep-or-paused' | 'before-first-record' }>
+    recording: RecordingInfo
+}
+
+export interface ResourcesAtView {
+    mac: string
+    asked: number
+    /** The recorded moment nearest before `asked`; null: nothing was recorded then. */
+    at: number | null
+    /** What `grewBytes` compares with: an hour before, or the earliest record when that is later. */
+    grewSince: number | null
+    totals: Omit<ResourceTotals, 'cores'> | null
+    /** Largest growth first. */
+    users: ResourceUser[]
+}
+
+/** One Mac's answer to the window, or why there is none. */
+export type ResourceAnswer<T> = { ok: true; value: T } | { ok: false; message: string }
+
+export function resourceStatus(totals: ResourceTotals | null): ResourceStatus {
+    if (!totals) return 'ok'
+    if (totals.memory.pressure !== 'normal') return 'memory-short'
+    return totals.disk.freeBytes < LOW_DISK_BYTES ? 'disk-low' : 'ok'
+}
+
+const GIB = 1024 ** 3
+const MIB = 1024 ** 2
+
+/** Memory in binary units, as Activity Monitor and About This Mac print it. */
+export function memoryWords(bytes: number): string {
+    const size = Math.abs(bytes)
+    const words = size >= 100 * GIB ? `${Math.round(size / GIB)} GB` : size >= 0.05 * GIB ? `${(size / GIB).toFixed(1)} GB` : `${Math.round(size / MIB)} MB`
+    return bytes < 0 ? `−${words}` : words
+}
+
+/** Disk space in decimal units, as Finder prints it. */
+export function diskWords(bytes: number): string {
+    const gb = bytes / 1000 ** 3
+    if (gb >= 1000) return `${(gb / 1000).toFixed(1)} TB`
+    return gb >= 100 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`
+}
