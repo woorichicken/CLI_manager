@@ -8,7 +8,7 @@ import type { RemoteConnectionState } from '../../../../shared/remoteSession'
 import type { BotItemView } from '../../../../shared/botItems'
 import { botItemSections } from '../../../../shared/botItems'
 import { tidiedWords, wakePromptProblem } from '../../utils/bots'
-import { keptDrafts } from '../../utils/keptDrafts'
+import { sayOfBot, sendWake, typeWake, useWakeDraft } from '../../utils/wakeDrafts'
 import type { BotsPageSection } from '../../utils/botsPageRequest'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
@@ -102,25 +102,16 @@ function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: s
     )
 }
 
-interface BotMessage { text: string; bad: boolean }
-interface WakeStatus { waking: boolean; message: BotMessage | null }
-const QUIET: WakeStatus = { waking: false, message: null }
-const WAKING: WakeStatus = { waking: true, message: null }
-/** by bot: looking at another bot loses neither the line nor what became of it */
-const wakeDrafts = keptDrafts<WakeStatus>(QUIET)
-
 /**
  * One bot on the bot screen (decision 0027, 2026-12-22): talk and Wake…, then what it holds — the command a wake
  * starts, its memory and soul (read and edited here), its items, the Autocron jobs that wake it, and its webhooks.
  */
 export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null; cronMessage?: { cronId: string; message: string } | null }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
-    const { text: prompt, status } = wakeDrafts.use(bot.key)
+    const { text: prompt, status } = useWakeDraft(bot.key)
     const { message } = status
     const [doing, setDoing] = useState<'talk' | 'undo' | null>(null)
     const busy = status.waking ? 'wake' : doing
-    // an answer to Talk or Undo can come while a wake is on its way: only the wake's own end ends it
-    const setMessage = (message: BotMessage): void => wakeDrafts.set(bot.key, { status: { ...wakeDrafts.get(bot.key).status, message } })
     const connection = useRemoteBotConnection(bot.host ?? NO_PROBLEM, bot.sessionId)
     const openFile = actions.onOpenFile
     const editorWhy = bot.host ? `The file is on ${bot.host.hostName} — open it there, or use Edit here.` : undefined
@@ -132,10 +123,11 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
     const where = bot.host ? ` on ${bot.host.hostName}` : ''
     const memory = bot.memory
 
-    // what went well was read here; what did not go stays said, with its words
+    // what went well was read here; what did not stays said until something is done about it
+    const said = useRef(message)
+    said.current = message
     useEffect(() => () => {
-        const last = wakeDrafts.get(bot.key).status
-        if (last.message && !last.message.bad) wakeDrafts.set(bot.key, { status: { ...last, message: null } })
+        if (said.current && !said.current.bad) sayOfBot(bot.key, null)
     }, [bot.key])
     useEffect(() => {
         if (!section || section.name === 'overview') return
@@ -144,25 +136,14 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
 
     const talk = async (): Promise<void> => {
         setDoing('talk')
+        sayOfBot(bot.key, null)
         const failed = await actions.onTalk()
         setDoing(null)
-        if (failed) setMessage({ text: failed, bad: true })
-    }
-    const wake = async (): Promise<void> => {
-        const why = wakePromptProblem(prompt)
-        if (why) {
-            setMessage({ text: why, bad: true })
-            return
-        }
-        wakeDrafts.set(bot.key, { status: WAKING })
-        const result = await actions.onWake(prompt.trim()).catch((error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : 'Could not wake it.' }))
-        const ended = { waking: false, message: { text: result.message, bad: !result.ok } }
-        if (result.ok) wakeDrafts.sent(bot.key, prompt, ended)
-        else wakeDrafts.set(bot.key, { status: ended })
+        if (failed) sayOfBot(bot.key, { text: failed, bad: true })
     }
     const undo = async (): Promise<void> => {
         setDoing('undo')
-        setMessage({ text: await actions.onUndo(), bad: false })
+        sayOfBot(bot.key, { text: await actions.onUndo(), bad: false })
         setDoing(null)
     }
     const undoWhy = !memory
@@ -209,12 +190,12 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                     data-bot-wake-form
                     onSubmit={(event) => {
                         event.preventDefault()
-                        void wake()
+                        void sendWake(bot.key, actions.onWake)
                     }}
                 >
                     <input
                         value={prompt}
-                        onChange={(event) => wakeDrafts.set(bot.key, { text: event.target.value })}
+                        onChange={(event) => typeWake(bot.key, event.target.value)}
                         placeholder={`One line of work for ${bot.name}${where}`}
                         aria-label={`Wake ${bot.name}`}
                         data-bot-wake-input

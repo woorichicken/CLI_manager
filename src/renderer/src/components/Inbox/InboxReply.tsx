@@ -2,16 +2,20 @@ import React, { useEffect } from 'react'
 import { Reply, Send } from 'lucide-react'
 import clsx from 'clsx'
 import type { ChatSendResult } from '../../../../shared/conversation'
-import { keptDrafts } from '../../utils/keptDrafts'
+import { keptDrafts, type KeptDraft } from '../../utils/keptDrafts'
 
 type ReplyState =
     | { state: 'idle' }
     | { state: 'sending' }
-    | { state: 'sent' | 'queued' | 'rejected'; message: string }
+    /** `check`: it may have gone, or goes with one key pressed there */
+    | { state: 'sent' | 'queued' | 'rejected' | 'check'; message: string }
 
 const IDLE: ReplyState = { state: 'idle' }
 /** by request: closing the box, the popover or the row loses neither the words nor that they did not go */
 export const replyDrafts = keptDrafts<ReplyState>(IDLE)
+/** Words that did not go, or may not have: their request says so, and the bell. */
+export const replyNeedsLook = (draft: KeptDraft<ReplyState> | undefined): boolean =>
+    draft !== undefined && draft.text.trim() !== '' && (draft.status.state === 'rejected' || draft.status.state === 'check')
 
 const SENT_MESSAGE = 'Sent'
 const QUEUED_MESSAGE = 'Queued — it goes in when the agent finishes its turn'
@@ -53,7 +57,6 @@ export function InboxReplyToggle({ open, disabledReason, onToggle }: { open: boo
 export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpen: (() => void) | null }) {
     const { text, status } = replyDrafts.use(requestId)
     if (!text.trim() || status.state === 'sending') return null
-    const rejected = status.state === 'rejected'
     return (
         <button
             data-testid="inbox-reply-kept"
@@ -61,9 +64,9 @@ export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpe
             onClick={onOpen ?? undefined}
             disabled={!onOpen}
             title={text}
-            className={clsx('block max-w-full truncate px-3 pb-2 pl-8 text-left text-[11px] enabled:hover:underline', rejected ? 'text-red-300' : 'text-gray-400')}
+            className={clsx('block max-w-full truncate px-3 pb-2 pl-8 text-left text-[11px] enabled:hover:underline', status.state === 'rejected' ? 'text-red-300' : status.state === 'check' ? 'text-amber-300' : 'text-gray-400')}
         >
-            {rejected ? `Reply not sent — ${status.message}` : `Unsent reply: ${text}`}
+            {status.state === 'rejected' ? `Reply not sent — ${status.message}` : status.state === 'check' ? `Check whether your reply went — ${status.message}` : `Unsent reply: ${text}`}
         </button>
     )
 }
@@ -76,7 +79,6 @@ export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpe
  */
 export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: string; sessionId: string; onClose: () => void }) {
     const { text, status } = replyDrafts.use(requestId)
-    const setStatus = (next: ReplyState): void => replyDrafts.set(requestId, { status: next })
     // «Sent» was read here; what did not go stays said
     useEffect(() => () => {
         const { state } = replyDrafts.get(requestId).status
@@ -86,21 +88,17 @@ export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: st
 
     const send = async (): Promise<void> => {
         if (sending || !text.trim()) return
-        const sent = text
-        setStatus({ state: 'sending' })
-        let result: ChatSendResult
-        try {
-            result = await window.api.sendChatMessage(sessionId, sent)
-        } catch {
-            result = { status: 'rejected', reason: 'not_running', message: 'Could not reach the session.' }
-        }
-        if (result.status === 'rejected') {
-            // Keep the text: the person answers the question (or clears the box) and sends again.
-            setStatus({ state: 'rejected', message: result.message })
-            return
-        }
-        // The box stays editable while sending; what was typed after Enter is the next reply, not this one.
-        replyDrafts.sent(requestId, sent, result.status === 'queued' ? { state: 'queued', message: result.notice ?? QUEUED_MESSAGE } : { state: 'sent', message: SENT_MESSAGE })
+        await replyDrafts.send<ChatSendResult>(
+            requestId,
+            { state: 'sending' },
+            (words) => window.api.sendChatMessage(sessionId, words).catch(() => ({ status: 'rejected', reason: 'not_running', message: 'Could not reach the session.' })),
+            (result) => {
+                // the person answers the question (or clears the box there) and sends again
+                if (result.status === 'rejected') return { status: { state: result.reason === 'not_submitted' ? 'check' : 'rejected', message: result.message }, back: true }
+                if (result.status === 'queued') return { status: { state: 'queued', message: result.notice ?? QUEUED_MESSAGE }, back: false }
+                return { status: result.notice ? { state: 'check', message: result.notice } : { state: 'sent', message: SENT_MESSAGE }, back: false }
+            }
+        )
     }
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -151,7 +149,7 @@ export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: st
                 role="status"
                 className={clsx(
                     'mt-1 text-[10px]',
-                    status.state === 'rejected' ? 'text-red-300' : status.state === 'idle' || status.state === 'sending' ? 'text-gray-500' : 'text-green-300'
+                    status.state === 'rejected' ? 'text-red-300' : status.state === 'check' ? 'text-amber-300' : status.state === 'idle' || status.state === 'sending' ? 'text-gray-500' : 'text-green-300'
                 )}
             >
                 {status.state === 'idle'

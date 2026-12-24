@@ -5,6 +5,7 @@ import { botTitle, type BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { BotFace, botFaceTitle } from '../BotFace'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
+import type { BotMessage } from '../../utils/wakeDrafts'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from './SessionItem'
 
 interface SidebarBotRowProps {
@@ -132,10 +133,11 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
  */
 export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
-    const [message, setMessage] = useState<string | null>(null)
+    /** what its last wake came to; one that did not go is said in the box while that is open */
+    const [message, setMessage] = useState<BotMessage | null>(null)
 
-    const closeWake = (note: string | null): void => {
-        setMessage(note)
+    const closeWake = (): void => {
+        setMessage((last) => (last?.bad ? null : last))
         onWakeDone()
         window.requestAnimationFrame(() => rowRef.current?.focus())
     }
@@ -182,15 +184,18 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
             </div>
             {waking && (
                 <SidebarBotWakeForm
+                    botKey={bot.name}
                     name={bot.name}
                     send={async (prompt) => {
                         setMessage(null)
-                        return window.api.wakeBot(bot.name, prompt)
+                        const result = await window.api.wakeBot(bot.name, prompt)
+                        if (!result.ok || result.note) setMessage({ text: result.ok ? result.note! : result.message, bad: !result.ok })
+                        return result
                     }}
                     onClose={closeWake}
                 />
             )}
-            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
+            {message && !(message.bad && waking) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )

@@ -7,7 +7,7 @@ import type { InboxRow } from '../../../../shared/sharedInbox'
 import { isLinkAllowed } from '../../utils/terminalLinks'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { formatInboxAge, INBOX_KIND_META, shortLink } from './inboxFormat'
-import { InboxKeptReply, InboxReplyBox, InboxReplyToggle } from './InboxReply'
+import { InboxKeptReply, InboxReplyBox, InboxReplyToggle, replyDrafts, replyNeedsLook } from './InboxReply'
 import { isAgentSession, useAgentPendingVersion } from '../../utils/agentSession'
 
 const POPOVER_WIDTH = 360
@@ -86,7 +86,8 @@ export function InboxPopover({
     const unreadRequests = requests.filter((r) => !r.readAt)
     const readRequests = requests.filter((r) => r.readAt)
     const unread = unreadRequests.length
-    const [readOpen, setReadOpen] = useState(false)
+    // open when the bell's mark is about one of them
+    const [readOpen, setReadOpen] = useState(() => readRequests.some((r) => replyNeedsLook(replyDrafts.get(r.id))))
     const now = Date.now()
 
     useEffect(() => {

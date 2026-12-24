@@ -8,6 +8,7 @@ import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { BotItemsCount, BotSettingsButton, BotState } from './SidebarBotRow'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
+import type { BotMessage } from '../../utils/wakeDrafts'
 
 interface SidebarRemoteBotRowProps {
     host: RemoteBotHost
@@ -41,7 +42,7 @@ interface SidebarRemoteBotRowProps {
  */
 export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, onSettings, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
-    const [message, setMessage] = useState<string | null>(null)
+    const [message, setMessage] = useState<BotMessage | null>(null)
     const connection = useRemoteBotConnection(host, sessionId)
     const elsewhere = !sessionId && bot.sessionId !== null
     const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : 'asleep'
@@ -91,21 +92,23 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
             </div>
             {waking && (
                 <SidebarBotWakeForm
+                    botKey={remoteBotKey(host.hostId, bot.name)}
                     name={bot.name}
                     where={`on ${host.hostName}`}
                     send={async (prompt) => {
                         setMessage(null)
                         const result = await window.api.wakeRemoteBot(host.hostId, bot.name, prompt)
-                        return result.ok ? { ok: true, note: result.message } : result
+                        if (result.message) setMessage({ text: result.message, bad: !result.ok })
+                        return result.ok ? { ok: true } : result
                     }}
-                    onClose={(note) => {
-                        setMessage(note)
+                    onClose={() => {
+                        setMessage((last) => (last?.bad ? null : last))
                         onWakeDone()
                         window.requestAnimationFrame(() => rowRef.current?.focus())
                     }}
                 />
             )}
-            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
+            {message && !(message.bad && waking) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )

@@ -1,7 +1,18 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { Send } from 'lucide-react'
 import type { ChecklistItemAsk } from '../../../../shared/types'
 import { ITEM_WORK_LIMITS } from '../../../../shared/bots'
+import { keptDrafts } from '../../utils/keptDrafts'
+
+type Answered = { ok: true } | { ok: false; message: string }
+interface AnswerStatus {
+    sending: boolean
+    error: string | null
+}
+const IDLE: AnswerStatus = { sending: false, error: null }
+const SENDING: AnswerStatus = { sending: true, error: null }
+/** by question: closing the list it is in does not lose the answer being written */
+const answers = keptDrafts<AnswerStatus>(IDLE)
 
 interface ItemAskBoxProps {
     checklistId: string
@@ -9,7 +20,7 @@ interface ItemAskBoxProps {
     ask: ChecklistItemAsk
     askedBy?: string
     /** Where the answer goes; this Mac's checklist when not given (a bot on another Mac answers on that Mac). */
-    onAnswer?: (text: string) => Promise<{ ok: true } | { ok: false; message: string }>
+    onAnswer?: (text: string) => Promise<Answered>
     /** The question is not here whole yet: nobody answers one they have read half of. */
     reading?: boolean
 }
@@ -19,24 +30,30 @@ interface ItemAskBoxProps {
  * the user's own words. Answering sends it to main, which moves the item back to working.
  */
 export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, reading = false }: ItemAskBoxProps) {
-    const [text, setText] = useState('')
-    const [sending, setSending] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const question = `${checklistId}/${itemId}/${ask.id ?? ask.at}`
+    const { text, status } = answers.use(question)
+    const { sending, error } = status
 
-    const answer = async (words: string): Promise<void> => {
-        if (sending || reading || !words.trim()) return
-        setSending(true)
-        const result = onAnswer ? await onAnswer(words.trim()) : await window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)
-        setSending(false)
-        if (result.ok) setText('')
-        else setError(result.message)
+    const deliver = (words: string): Promise<Answered> =>
+        (onAnswer ? onAnswer(words.trim()) : window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)).catch((): Answered => ({ ok: false, message: 'Could not send the answer.' }))
+    const statusAfter = (result: Answered): AnswerStatus => (result.ok ? IDLE : { sending: false, error: result.message })
+    const busy = (): boolean => reading || answers.get(question).status.sending
+    const answer = async (): Promise<void> => {
+        if (busy() || !text.trim()) return
+        await answers.send(question, SENDING, deliver, (result) => ({ status: statusAfter(result), back: !result.ok }))
+    }
+    /** A quick reply is not the words in the box: those stay. */
+    const answerWith = async (reply: string): Promise<void> => {
+        if (busy()) return
+        answers.set(question, { status: SENDING })
+        answers.set(question, { status: statusAfter(await deliver(reply)) })
     }
 
     const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
         e.stopPropagation()
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            void answer(text)
+            void answer()
         }
     }
 
@@ -54,7 +71,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
                             key={reply}
                             data-testid="checklist-item-reply"
                             disabled={sending || reading}
-                            onClick={() => void answer(reply)}
+                            onClick={() => void answerWith(reply)}
                             className="rounded border border-amber-400/40 px-1.5 h-5 text-[11px] text-amber-100 hover:bg-amber-500/20 disabled:opacity-40"
                         >
                             {reply}
@@ -67,10 +84,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
                     data-testid="checklist-item-answer-input"
                     rows={1}
                     value={text}
-                    onChange={(e) => {
-                        setText(e.target.value)
-                        setError(null)
-                    }}
+                    onChange={(e) => answers.set(question, { text: e.target.value, status: sending ? SENDING : IDLE })}
                     onKeyDown={keys}
                     maxLength={ITEM_WORK_LIMITS.answer}
                     placeholder="Answer in your own words…"
@@ -79,7 +93,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
                 <button
                     data-testid="checklist-item-answer-send"
                     disabled={sending || reading || !text.trim()}
-                    onClick={() => void answer(text)}
+                    onClick={() => void answer()}
                     className="shrink-0 p-1 rounded text-amber-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
                     title="Send answer (Enter)"
                     aria-label="Send answer"

@@ -167,7 +167,8 @@ test.describe('T1498 written words are kept', () => {
 
         // what is typed while a wake is on its way is the next line
         await page.locator('[data-bot-wake-send]').click()
-        await line.fill('and then the logs')
+        await line.press('End')
+        await line.pressSequentially('and then the logs')
         await answer({ ok: true, sessionId: 'x', status: 'typed' })
         await expect(page.locator('[data-bot-detail-message]')).toContainText('Woke scout')
         await expect(line).toHaveValue('and then the logs')

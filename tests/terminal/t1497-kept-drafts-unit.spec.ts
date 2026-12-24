@@ -13,14 +13,29 @@ test.describe('T1497 kept drafts', () => {
         expect(drafts.get('a')).toBe(drafts.get('c'))
     })
 
-    test('a send that went takes its own words, not those typed since', () => {
+    for (const [what, went, typed, left] of [
+        ['went', true, '', ''],
+        ['went, more typed since', true, 'and the logs', 'and the logs'],
+        ['did not go', false, '', 'the queue'],
+        ['did not go, more typed since', false, 'and the logs', 'the queue / and the logs']
+    ] as const) {
+        test(`a send that ${what}`, async () => {
+            const drafts = keptDrafts<string>('idle', ' / ')
+            drafts.set('a', { text: 'the queue' })
+            const sent = drafts.send('a', 'sending', async (text) => {
+                expect([text, drafts.get('a')]).toEqual(['the queue', { text: '', status: 'sending' }])
+                drafts.set('a', { text: typed })
+                return went
+            }, (result) => ({ status: result ? 'sent' : 'rejected', back: !result }))
+            expect(await sent).toBe(went)
+            expect(drafts.get('a')).toEqual({ text: left, status: went ? 'sent' : 'rejected' })
+        })
+    }
+
+    test('a send that broke gives its words back', async () => {
         const drafts = keptDrafts<string>('idle')
-        drafts.set('a', { text: 'first', status: 'sending' })
-        drafts.sent('a', 'first', 'sent')
-        expect(drafts.get('a')).toEqual({ text: '', status: 'sent' })
-        drafts.set('a', { text: 'second', status: 'sending' })
-        drafts.set('a', { text: 'second, and third' })
-        drafts.sent('a', 'second', 'sent')
-        expect(drafts.get('a')).toEqual({ text: 'second, and third', status: 'sent' })
+        drafts.set('a', { text: 'the queue' })
+        await expect(drafts.send('a', 'sending', () => Promise.reject(new Error('gone')), () => ({ status: 'sent', back: false }))).rejects.toThrow('gone')
+        expect(drafts.get('a')).toEqual({ text: 'the queue', status: 'idle' })
     })
 })
