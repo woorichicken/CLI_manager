@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
 import { remoteBotKey, type BotCronView, type RemoteBotHost, type RemoteBotView } from '../../../../shared/remoteBots'
@@ -8,6 +8,7 @@ import { useBots } from '../../hooks/useBots'
 import { reloadRemoteBots, useRemoteBots } from '../../hooks/useRemoteBots'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
+import { noteScreenChoice, screenChoiceCount } from '../../utils/screenChoice'
 import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
 import { botTitle } from '../../../../shared/bots'
 import type { BotFaceInfo } from '../../hooks/useBotFaces'
@@ -97,7 +98,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const [target, setTarget] = useState<BotsPageTarget | null>(first?.target ?? null)
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
     const [editing, setEditing] = useState<{ cron?: CronView; defaults?: CronFormDefaults; there?: { mac: OwnerMac; rev?: string } } | null>(null)
-    const [pendingSession, setPendingSession] = useState<string | null>(null)
+    const [pendingTalk, setPendingTalk] = useState<{ sessionId: string; choice: number } | null>(null)
     // only the last Edit or New pressed on the bot in view opens a form
     const editAsked = useRef(0)
     const [notRun, setNotRun] = useState<{ cronId: string; message: string } | null>(null)
@@ -131,18 +132,19 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
         }
     }, [target, bots, hosts])
 
-    // Talk opened a session that the window lists a moment later
+    // Talk opened a session that the window lists a moment later: shown unless the person went on to something else
     useEffect(() => {
-        if (!pendingSession) return
-        if (!workspaces.some((workspace) => (workspace.sessions ?? []).some((session) => session.id === pendingSession))) return
-        setPendingSession(null)
-        onShowSession(pendingSession)
-    }, [pendingSession, workspaces, onShowSession])
-
-    const talkTo = useCallback((sessionId: string) => {
+        if (!pendingTalk) return
+        const { sessionId, choice } = pendingTalk
+        if (screenChoiceCount() !== choice) {
+            setPendingTalk(null)
+            return
+        }
+        if (!workspaces.some((workspace) => (workspace.sessions ?? []).some((session) => session.id === sessionId))) return
+        setPendingTalk(null)
         setSessionViewMode(sessionId, 'chat')
-        setPendingSession(sessionId)
-    }, [])
+        onShowSession(sessionId)
+    }, [pendingTalk, workspaces, onShowSession])
 
     const actions = useMemo<BotScreenActions | null>(() => {
         if (!target) return null
@@ -163,10 +165,12 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
         }
         return {
             onTalk: async () => {
+                noteScreenChoice()
+                const choice = screenChoiceCount()
                 const result = remote ? await window.api.openRemoteBot(remote, target.name) : await window.api.openBot(target.name)
                 if (!result.ok) return result.message
                 if (remote) reloadRemoteBots()
-                talkTo(result.sessionId)
+                if (screenChoiceCount() === choice) setPendingTalk({ sessionId: result.sessionId, choice })
                 return null
             },
             onWake: async (prompt) => {
@@ -236,7 +240,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             },
             onRefresh: refresh
         }
-    }, [target, refresh, reload, talkTo, bot?.details?.home, otherMacs])
+    }, [target, refresh, reload, bot?.details?.home, otherMacs])
 
     const selectedKey = target ? botsPageKey(target) : null
     const isFormOpen = editing !== null && target !== null && (!target.hostId || Boolean(editing.there))
