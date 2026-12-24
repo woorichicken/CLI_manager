@@ -186,6 +186,8 @@ declare global {
             hasRunningProcess: (id: string) => Promise<boolean>
             getTerminalPreview: (id: string, lineCount?: number) => Promise<string[]>
             writeTerminal: (id: string, data: string, source?: 'startup') => void
+            /** False when the terminal did not take the key. */
+            answerStartupPrompt: (id: string, key: string) => Promise<boolean>
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
             onTerminalRedraw: (id: string, callback: () => void) => () => void
             fitTerminalHere: (id: string, cols: number, rows: number, reason: FitHereReason) => Promise<FitHereResult>

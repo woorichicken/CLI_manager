@@ -918,6 +918,9 @@ export class TerminalManager {
             } else this.writeInput(id, data, mode === 'startup' ? 'startup' : 'keys')
         })
 
+        // The app's own answer to an agent's startup question, one key a call: false stops the keys after it.
+        ipcMain.handle('terminal-startup-answer', (_, id: string, key: string) => this.writeInput(id, key, 'direct'))
+
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
             // Another Mac's own session keeps that Mac's size (its daemon refuses this one): the mirror stays at the pty's.
             if (this.attachOnlyPtys.has(id) || this.lentSizes.has(id)) return

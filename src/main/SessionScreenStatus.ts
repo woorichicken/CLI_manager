@@ -30,6 +30,8 @@ interface ScreenReader {
     ids(): string[]
     hasExited(id: string): boolean
     lastOutputAt(id: string): number
+    /** TerminalMirror.screenGivenAt; lastOutputAt without it. */
+    screenGivenAt?(id: string): number
     screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry }
     showsIdleInputBox?(id: string): boolean
 }
@@ -198,7 +200,8 @@ export class SessionScreenStatusPoller {
         if (this.deps.mirror.hasExited(id)) return { sessionId: id, state: 'idle' }
 
         let read = this.reads.get(id)
-        if (!read || this.deps.mirror.lastOutputAt(id) >= read.readAt - PARSE_SETTLE_MS) {
+        const { mirror } = this.deps
+        if (!read || (mirror.screenGivenAt?.(id) ?? mirror.lastOutputAt(id)) >= read.readAt - PARSE_SETTLE_MS) {
             read = { ...this.deps.mirror.screenStatus(id), idleBox: this.deps.mirror.showsIdleInputBox?.(id) ?? false, readAt: now }
             this.reads.set(id, read)
         }

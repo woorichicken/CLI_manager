@@ -13,6 +13,8 @@ import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { OpenEscape } from '../../src/main/ptyDaemon/handoff'
 import { PtyDaemonClient, ptyDaemonPaths, type PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import { ApprovalAlerts } from '../../src/main/ApprovalAlerts'
+import { startupPromptAnswer, watchStartupPrompts } from '../../src/renderer/src/utils/startupPrompts'
 import { daemonBehind } from '../../src/renderer/src/utils/daemonVersion'
 import { REPO_ROOT } from './helpers'
 
@@ -24,12 +26,15 @@ import { REPO_ROOT } from './helpers'
 type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
 const moduleWithLoad = Module as unknown as { _load: Loader }
 const realLoad = moduleWithLoad._load
+type Handler = (event: unknown, ...args: unknown[]) => unknown
+/** What the window asks the last manager made. */
+const handlers = new Map<string, Handler>()
 const MANAGER = require.resolve('../../src/main/TerminalManager')
 const loadedBefore = require.cache[MANAGER]
 delete require.cache[MANAGER]
 moduleWithLoad._load = function (request, parent, isMain) {
     if (request === 'node-pty') return {}
-    if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
+    if (request === 'electron') return { ipcMain: { handle: (channel: string, listener: Handler) => void handlers.set(channel, listener), on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
     return realLoad.call(this, request, parent, isMain)
 }
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -164,6 +169,7 @@ test('while the daemon changes its code a person\'s keys wait for it, and nothin
         expect(terminals.writeInput('sh', '\r', 'control'), 'its Enter').toBe(false)
         expect(terminals.writeInput('sh', '\x1b'), 'Chat').toBe(false)
         expect(terminals.writeToTerminal('sh', 'claude\r'), 'a loop').toBe(false)
+        expect(handlers.get('terminal-startup-answer')!({}, 'sh', '\r'), 'an answer to a startup question').toBe(false)
     }
     refusedAll()
     expect(terminals.writeInput('sh', 'k', 'keys' as never)).toBe(true)
@@ -307,29 +313,101 @@ test('a Chat message that waited its turn waits on, unless its text already went
     }
 })
 
+/** One session on a real mirror, read by the sidebar's poller. */
+async function watched(screen: string) {
+    let now = 1_000_000
+    const events = new EventEmitter()
+    const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never, () => now)
+    const reader = Object.assign(Object.create(mirror) as TerminalMirror, { ids: () => ['s'] })
+    const poller = new SessionScreenStatusPoller({ mirror: reader, hookStatus: () => null, publish: () => undefined, now: () => now } as never)
+    events.emit('created', 's', COLS, ROWS)
+    events.emit('output', 's', screen)
+    await mirror.flush('s')
+    return { mirror, reader, poller, now: () => now, pass: (ms: number) => void (now += ms), again: (history: string) => mirror.adopt('s', { cols: COLS, rows: ROWS }, history) }
+}
+
 test('a turn that ends, or a question that comes up, while the daemon is away is seen on the new screen', async () => {
     for (const [after, expected] of [[RESTING, { state: 'idle' }], [ASKING, { state: 'waiting', question: 'Do you want to proceed?' }]] as const) {
-        let now = 1_000_000
-        const events = new EventEmitter()
-        const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never, () => now)
-        const poller = new SessionScreenStatusPoller({
-            mirror: Object.assign(Object.create(mirror), { ids: () => ['s'] }),
-            hookStatus: () => null,
-            publish: () => undefined,
-            now: () => now
-        } as never)
-        events.emit('created', 's', COLS, ROWS)
-        events.emit('output', 's', BUSY)
-        await mirror.flush('s')
-        expect(poller.tick()).toMatchObject([{ sessionId: 's', state: 'working' }])
-        const seen = mirror.outputCount('s')
-
-        now += 60_000
-        await mirror.adopt('s', { cols: COLS, rows: ROWS }, after)
-        now += 60_000
-        expect(poller.tick()).toMatchObject([{ sessionId: 's', ...expected }])
-        expect(mirror.outputCount('s')).toBeGreaterThan(seen)
+        const s = await watched(BUSY)
+        expect(s.poller.tick()).toMatchObject([{ sessionId: 's', state: 'working' }])
+        const seen = s.mirror.outputCount('s')
+        s.pass(60_000)
+        await s.again(after)
+        const back = s.now()
+        s.pass(60_000)
+        expect(s.poller.tick()).toMatchObject([{ sessionId: 's', ...expected }])
+        expect(s.mirror.outputCount('s')).toBeGreaterThan(seen)
+        expect(s.mirror.lastOutputAt('s')).toBe(back)
     }
+})
+
+test('a session at rest printed when it did, however often it is attached to again', async () => {
+    const s = await watched(RESTING)
+    const printed = s.now()
+    s.poller.tick()
+    const DAY = 24 * 60 * 60_000
+    for (let i = 0; i < 3; i++) {
+        s.pass(DAY)
+        const seen = s.mirror.outputCount('s')
+        await s.again(`${'an older line\r\n'.repeat(3 * ROWS)}\x1b[2J\x1b[H${RESTING}`)
+        expect(s.mirror.lastOutputAt('s')).toBe(printed)
+        expect(s.mirror.outputCount('s'), 'readers look again all the same').toBeGreaterThan(seen)
+        expect(s.poller.tick()).toEqual([])
+    }
+})
+
+test('a look while the screen is being laid down again sees the one before it, not half of one', async () => {
+    const working = await watched(BUSY)
+    working.poller.tick()
+    working.pass(60_000)
+    const laid = working.again(BUSY)
+    expect(working.poller.tick(), 'still working, nothing «finished»').toEqual([])
+    const again = working.again(RESTING)
+    expect(working.poller.tick()).toEqual([])
+    await Promise.all([laid, again])
+    working.pass(1_000)
+    expect(working.poller.tick()).toMatchObject([{ sessionId: 's', state: 'idle' }])
+
+    const approval = fs.readFileSync(path.join(__dirname, 'fixtures/prompts/claude-2.1.357-timed-rm-110.txt'), 'utf8').split('\n').join('\r\n')
+    const asking = await watched(approval)
+    const shown: string[] = []
+    const alerts = new ApprovalAlerts({
+        mirror: asking.reader, sessionName: () => 'S', hookWaits: () => false, isSeen: () => false, isSilentHere: () => false, enabled: () => true,
+        show: () => (shown.push('shown'), { close: () => void shown.push('taken back') }), phone: () => undefined, now: asking.now
+    } as never) as unknown as { tick(): void }
+    alerts.tick()
+    expect(shown).toEqual(['shown'])
+    asking.pass(1_000)
+    const back = asking.again(approval)
+    alerts.tick()
+    await back
+    asking.pass(1_000)
+    alerts.tick()
+    expect(shown).toEqual(['shown'])
+})
+
+test('an answer to a startup question stops at the first key the terminal did not take: its Enter alone would pick «No, exit»', async () => {
+    const rows = ['Do you trust the files in this folder?', '', '  1. Yes, I trust this folder', '❯ 2. No, exit', '', 'Enter to confirm · Esc to cancel']
+    const answer = startupPromptAnswer(rows)!
+    expect(answer).toEqual(['\x1b[A', '\r'])
+    const pressed: string[] = []
+    let changing = true
+    let parsed = (): void => undefined
+    const stop = watchStartupPrompts(
+        {
+            rows: rows.length,
+            buffer: { active: { viewportY: 0, getLine: (row) => ({ translateToString: () => rows[row] }) } },
+            onWriteParsed: (listener) => ((parsed = listener), { dispose: () => undefined })
+        },
+        async (key) => {
+            pressed.push(key)
+            return !changing || ((changing = false), false)
+        }
+    )
+    cleanups.push(stop)
+    parsed()
+    await expect.poll(() => pressed.length, { timeout: 8_000 }).toBe(3)
+    expect(pressed, 'refused, then the whole answer again').toEqual([answer[0], ...answer])
 })
 
 test('a terminal taken over as the app starts has printed nothing yet', async () => {

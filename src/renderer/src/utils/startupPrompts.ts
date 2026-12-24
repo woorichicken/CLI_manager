@@ -113,9 +113,11 @@ function screenLines(term: PromptWatchTerminal): string[] {
 /**
  * Watches a just-restored session and answers each known startup question once
  * the screen settles. Stops after STARTUP_PROMPT_WATCH_MS or MAX_ANSWERS
- * answers. Returns a stop function.
+ * answers. Returns a stop function. `send` says whether the terminal took the key:
+ * the first one it did not take ends that answer — an Enter without the arrow
+ * before it picks «No, exit». The question is looked at again after it.
  */
-export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: string) => void): () => void {
+export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: string) => Promise<boolean>): () => void {
     let done = false
     let answers = 0
     let settleTimer: ReturnType<typeof setTimeout> | undefined
@@ -126,6 +128,12 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
         clearTimeout(settleTimer)
         subscription.dispose()
     }
+    const press = async (keys: string[]): Promise<void> => {
+        for (const [index, key] of keys.entries()) {
+            if (index > 0) await new Promise((resolve) => setTimeout(resolve, KEY_GAP_MS))
+            if (!(await send(key).catch(() => false))) return
+        }
+    }
     const answerIfAsked = (): void => {
         if (done) return
         const keys = startupPromptAnswer(screenLines(term))
@@ -135,7 +143,7 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
             return
         }
         answers++
-        keys.forEach((key, index) => setTimeout(() => send(key), index * KEY_GAP_MS))
+        void press(keys)
         // Look again after the keys went out, even if the program prints nothing.
         clearTimeout(settleTimer)
         settleTimer = setTimeout(answerIfAsked, keys.length * KEY_GAP_MS + SETTLE_MS)
