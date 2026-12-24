@@ -770,6 +770,9 @@ body.phone-body #root {
 .phone-session-offline {
     flex-shrink: 0;
 }
+/* the phone itself is cut off: what the Mac last said of its own copy is old */
+.phone-offline ~ .phone-session-body .chat-catching-up,
+.phone-mac-fallback ~ .phone-session-body .chat-catching-up { display: none; }
 .phone-session-refreshing {
     position: absolute;
     top: 0;
