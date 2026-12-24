@@ -76,15 +76,13 @@ test.describe('T1007 an update download that breaks off', () => {
         const configPath = path.join(home, 'app-update.yml')
         fs.writeFileSync(configPath, `provider: generic\nurl: ${url}\nupdaterCacheDirName: cli-manager-updater-test\n`)
         ctx = await launchAppWithWorkspaces(
-            [{ id: 'ws-1', name: 'T1007', sessions: [{ id: 's-1', name: 'T1007A' }] }],
-            { env: { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager') } }
+            [{ id: 'ws-1', name: 'T1007', path: home, sessions: [{ id: 's-1', name: 'T1007A' }] }],
+            { electronArgs: ['-r', path.join(__dirname, 'fixtures/capture-updater.cjs')], env: { HOME: home, CLIMANAGER_HOME: path.join(home, '.climanager') } }
         )
-        const cachePath = await ctx.app.evaluate(({ ipcMain, app }, { configPath, url }) => {
-            const require = process.getBuiltinModule('module').createRequire(`${app.getAppPath()}/index.js`)
+        const cachePath = await ctx.app.evaluate(({ ipcMain }, { configPath, url }) => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const updater = require('electron-updater').autoUpdater as any
-            const g = globalThis as { __updater?: unknown; __quitAndInstall?: number }
-            g.__updater = updater
+            const g = globalThis as { __updater?: any; __quitAndInstall?: number }
+            const updater = g.__updater
             g.__quitAndInstall = 0
             updater.forceDevUpdateConfig = true
             updater.autoInstallOnAppQuit = false
@@ -96,7 +94,7 @@ test.describe('T1007 an update download that breaks off', () => {
             ipcMain.handle('check-for-update', async () => {
                 try {
                     const result = await updater.checkForUpdates()
-                    return { success: true, version: result.updateInfo.version, hasUpdate: true }
+                    return { success: true, version: result.updateInfo.version, hasUpdate: result.isUpdateAvailable }
                 } catch (error) {
                     return { success: false, error: (error as Error).message }
                 }
@@ -127,6 +125,7 @@ test.describe('T1007 an update download that breaks off', () => {
         await expect(popup(page)).toContainText('Update Available')
 
         server.mode = 'half'
+        expect(server.zipRequests, 'nothing is downloaded before the person asks').toBe(0)
         await popup(page).getByRole('button', { name: 'Download' }).click()
         await expect(popup(page)).toContainText(/Downloading\.\.\. [1-9]\d?%/)
 
@@ -140,7 +139,7 @@ test.describe('T1007 an update download that breaks off', () => {
         await page.waitForTimeout(1500)
         await shot(page, 'popup')
         await expect(popup(page)).toContainText('Download Failed')
-        await expect(popup(page).locator('[data-update-error]')).not.toBeEmpty()
+        await expect(popup(page).locator('[data-update-error]')).toContainText('net::ERR_')
         await expect(popup(page)).toContainText(`v${NEW_VERSION}`)
         await expect(popup(page).getByRole('button', { name: 'Later' })).toBeVisible()
 
@@ -177,6 +176,7 @@ test.describe('T1007 an update download that breaks off', () => {
         await expect(popup(page)).toContainText('Update Available')
 
         server.mode = 'half'
+        expect(server.zipRequests, 'nothing is downloaded before the person asks').toBe(0)
         await popup(page).getByRole('button', { name: 'Download' }).click()
         await expect.poll(() => server.zipRequests).toBe(1)
         server.cut()

@@ -294,6 +294,8 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: v1.14.2 릴리즈 중 설치본에서 세션 링크를 캡처하다가.
 - Impact: 평소 사용자에겐 안 보인다(게시 뒤엔 최신 = 지금 버전). 릴리즈를 내려 최신이 한 단계 낮아졌을 때와, 게시 전 빌드를 돌릴 때
   다운그레이드를 권한다. 「Download」를 누르면 무엇이 되는지는 확인하지 않았다(`autoUpdater.allowDowngrade` 는 설정하지 않음).
+- Update 2026-12-24: 「Download」는 받지 못한다 — electron-updater 는 더 낮은 판을 업데이트로 기억하지 않아 「Please check update first」로 거절한다
+  (`AppUpdater.js` `isUpdateAvailable`·`downloadUpdate`, 코드로 확인). T1007 고침부터는 작은 창이 그 이유를 보이지만 Try Again 도 같은 이유로 실패한다.
 - Workaround: 「Later」.
 - Fix direction: semver 로 `latest > current` 일 때만 `hasUpdate`. electron-updater 의 `update-available` 이벤트는 이미 크기를 비교하니
   그 결과(`result.isUpdateAvailable` 등)를 그대로 쓰는 쪽이 간단하다.
