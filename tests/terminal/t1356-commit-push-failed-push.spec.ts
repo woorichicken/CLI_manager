@@ -3,8 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1356 — Commit & Push whose push fails says so, and shows the commit as done: the message box is empty and nothing is
- * staged any more. A commit that failed keeps its message. The key commits once, and when
- * git made no commit, it says so.
+ * staged any more. A commit that failed keeps its message. The key commits once, also where nothing is seen to
+ * commit (a merge in a worktree); when git then made no commit, it says so.
  */
 
 const ENTRY = `
@@ -98,6 +98,22 @@ test('the commit key pressed again while the commit runs does not commit twice',
     expect(await probe('did')).toEqual(['commit /a'])
 })
 
+const repo = async (change: { isMerging?: boolean; conflicted?: string[] }): Promise<void> => {
+    await view.page.evaluate((given) => (window as unknown as { repo: (path: string, change: object) => void }).repo('/a', given), change)
+    await view.page.getByTitle('Refresh').first().click()
+    await expect(view.page.getByRole('button', { name: /^Commit \(0\)/ })).toBeVisible()
+    await message().fill('Merge branch other')
+}
+
+for (const how of ['the key', 'the button']) {
+    test(`a merge settled all for this side, with nothing staged, is committed by ${how}`, async () => {
+        await repo({ isMerging: true })
+        if (how === 'the key') await message().press('ControlOrMeta+Enter')
+        else await view.page.getByRole('button', { name: /^Commit \(0\)/ }).click()
+        await expect.poll(() => probe('did')).toEqual(['commit /a Merge branch other'])
+    })
+}
+
 /** Closed on screen before it is opened: on a busy Mac the two would be drawn as one, and nothing be read again. */
 const reopen = async (): Promise<void> => {
     await probe('open', false)
@@ -107,6 +123,27 @@ const reopen = async (): Promise<void> => {
 }
 
 const git = (how: string): Promise<void> => view.page.evaluate((given) => (window as unknown as { git: (how: string) => void }).git(given), how)
+
+test('the key commits a merge the status does not know of', async () => {
+    await repo({})
+    await message().press('ControlOrMeta+Enter')
+    await expect(message()).toHaveValue('')
+    expect(await probe('did')).toEqual(['commit /a Merge branch other'])
+})
+
+for (const [how, said, change] of [
+    ['nothing', /made no commit/, {}],
+    ['unmerged', /you have unmerged files/, { isMerging: true, conflicted: ['a.txt'] }]
+] as const) {
+    test(`the key says why there is no commit, and the message stays: ${how}`, async () => {
+        await repo(change as { isMerging?: boolean; conflicted?: string[] })
+        await git(how)
+        await message().press('ControlOrMeta+Enter')
+        await expect(view.page.getByText(said)).toBeVisible()
+        await expect(message()).toHaveValue('Merge branch other')
+        await expect(view.page.getByRole('button', { name: /^Commit \(0\)/ })).toBeDisabled()
+    })
+}
 
 test('the panel closed and opened again while the commit runs does not commit twice', async () => {
     await view.page.evaluate(() => {
