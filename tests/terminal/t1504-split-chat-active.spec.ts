@@ -128,7 +128,7 @@ test('T1504 a thread\'s card in the parent\'s Chat is the parent\'s pane, also w
     await expect(page.locator('[data-pane-header]')).toHaveCount(2)
     await expect(card).toBeVisible({ timeout: 10_000 })
 
-    await page.locator(`[data-pane-header="${THREAD_CHILD}"]`).click()
+    await page.locator(`[data-pane-header="${THREAD_CHILD}"] [data-crumb="session"]`).click()
     await expect.poll(() => activeTab(page)).toBe(THREAD_CHILD)
     await card.locator('textarea[data-app-shortcuts="true"]').click()
     await expect.poll(() => activeTab(page)).toBe(THREAD_PARENT)
