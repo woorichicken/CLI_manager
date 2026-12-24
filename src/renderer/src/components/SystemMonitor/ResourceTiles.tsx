@@ -52,7 +52,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
             />
             <Tile
                 name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : !sessions ? '—' : `${total} session${total === 1 ? '' : 's'}`}
-                title={`${total} session${total === 1 ? '' : 's'}${unseen ? `\n${unseen} opened from another Mac and not shown here: whether ${unseen === 1 ? 'it works' : 'they work'} is not known` : ''}`}
+                title={`${total} session${total === 1 ? '' : 's'}${unseen ? `\n${unseen} with no screen here: whether ${unseen === 1 ? 'it works' : 'they work'} is not known` : ''}`}
                 detail={(
                     <>
                         <span className="sr-only" data-system-monitor-total>{total}</span>

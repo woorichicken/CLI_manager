@@ -71,19 +71,24 @@ function whyEmpty(began: RecordingMark | undefined, next: RecordingMark | undefi
 
 type Gap = ResourceHistoryView['gaps'][number]
 
-/** One empty stretch, cut at each mark in it; a piece too short to be a gap goes with the one before it, the first with the one after. */
-function explained(marks: RecordingMark[], from: number, to: number, last: SystemRow | undefined): Gap[] {
+/**
+ * One empty stretch, cut at each mark in it; a piece too short to be a gap goes with the one before it, the first with the
+ * one after. `reach`: how far past its end the mark that ended it may be.
+ */
+function explained(marks: RecordingMark[], from: number, to: number, reach: number, last: SystemRow | undefined): Gap[] {
     let began = marks.filter((mark) => mark.at <= from).at(-1)
     // recorded since that mark: whatever stopped it then is over
     if (began && last && began.at <= last.at - last.ms) began = undefined
     const pieces: Gap[] = []
     let start = from
     for (const mark of marks) {
-        if (mark.at <= from || mark.at > to + SEAM_MS || (mark.kind === 'stopped' && mark.at >= to)) continue
+        if (mark.at <= from) continue
+        if (mark.at > reach) break
         const end = Math.min(mark.at, to)
         pieces.push({ from: start, to: end, why: whyEmpty(began, mark) })
         began = mark
         start = end
+        if (mark.at >= to) break
     }
     if (start < to) pieces.push({ from: start, to, why: whyEmpty(began, undefined) })
     const length = (piece: Gap): number => piece.to - piece.from
@@ -99,22 +104,27 @@ function explained(marks: RecordingMark[], from: number, to: number, last: Syste
     return gaps
 }
 
-/** Stretches inside [from, to] with no row; `marks` are all there are, in order: one before `from` may say why it is still empty. */
-export function gapsOf(rows: SystemRow[], from: number, to: number, marks: RecordingMark[], since: number | null): Gap[] {
+/**
+ * Stretches inside [from, to] with no row; `marks` are all there are, in order: one before `from` may say why it is still
+ * empty. `known` (at least `to`): up to when marks are looked at — the minute under way is no gap yet, but what began in it
+ * tells what ended.
+ */
+export function gapsOf(rows: SystemRow[], from: number, to: number, marks: RecordingMark[], since: number | null, known = to): Gap[] {
     const gaps: Gap[] = []
     let covered = from
     let last: SystemRow | undefined
-    const add = (start: number, end: number): void => {
+    const add = (start: number, until: number, reach: number): void => {
+        const end = Math.min(until, to)
         if (end - start <= GAP_MS) return
         if (since === null || end <= since + SEAM_MS) gaps.push({ from: start, to: end, why: 'before-first-record' })
-        else gaps.push(...explained(marks, start, end, last))
+        else gaps.push(...explained(marks, start, end, reach, last))
     }
     for (const row of rows) {
-        add(covered, Math.min(row.at - row.ms, to))
+        add(covered, row.at - row.ms, row.at - row.ms + SEAM_MS)
         if (row.at >= covered) last = row
         covered = Math.max(covered, row.at)
     }
-    add(covered, to)
+    add(covered, to, known)
     return gaps
 }
 

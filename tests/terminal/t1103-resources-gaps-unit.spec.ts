@@ -11,7 +11,7 @@ import type { ResourceGapWhy } from '../../src/shared/resources'
 
 /**
  * T1103 — why a stretch of the resource history is empty (decision 0038), without Electron: the rule's own table, then
- * CLI Manager switched, quit, put to sleep, failing and short of disk in every order, against what really went on.
+ * CLI Manager switched, quit, killed, put to sleep, failing and short of disk in every order, against what really went on.
  */
 
 const T0 = 1_800_000_000_000
@@ -74,7 +74,11 @@ test('T1103 a part of a stretch asked for alone says what the whole would', () =
     expect(gapsOf([], at(12), at(18), [MARKS.off(10.5), MARKS['on again'](20), ...marks], T0).map((g) => g.why)).toEqual(['recording-off'])
 })
 
-/** CLI Manager's days, one tick at a time, with what went on written beside. */
+type State = ResourceGapWhy | 'going'
+/** The parts of the service a life needs that no caller has: the helper that ends, and an app that is gone without a word. */
+interface Inside { helper: { options: { onEnd(gaveUp: boolean): void } }; halt(): void; expiry: ReturnType<typeof setInterval>; log: { open(): void; lastAt(): number | null; marks(): RecordingMark[]; addEvent(...args: unknown[]): void } }
+
+/** CLI Manager's days with what went on written beside. */
 class Life {
     clock = 0
     history: ResourceHistory | null = null
@@ -82,7 +86,11 @@ class Life {
     asleep = false
     failed = false
     full = false
-    truth: Array<Set<ResourceGapWhy | 'going'>> = []
+    truth: Array<{ at: number; was: Set<State> }> = []
+    /** Killed after the helper gave up: nothing tells when «stopped» became «closed». */
+    private killedFailed = false
+    /** The helper is tried again and has read nothing yet: recording has not gone on. */
+    private trying = false
     private sinceHelper = 0
 
     constructor(private readonly dir: string) {
@@ -90,26 +98,48 @@ class Life {
     }
 
     get ms(): number { return T0 + this.clock * TICK }
+    get inside(): Inside { return this.history as unknown as Inside }
     get running(): boolean { return !!this.history && this.on && !this.failed }
 
     launch(): void {
         this.history = new ResourceHistory({ dir: this.dir, helperPath: '/bin/sh', enabled: () => this.on, macName: () => 'Test Mac', sessions: () => new Map(), knownAtStart: () => [], reportsDir: path.join(this.dir, 'none'), now: () => this.ms })
         this.history.apply()
         this.sinceHelper = 0
+        this.killedFailed = false
     }
 
+    /** 0: a few seconds, in which nothing is read. */
     pass(ticks: number): void {
+        if (!ticks) this.clock += 0.25
         for (let i = 0; i < ticks; i++) {
             this.clock++
-            const now = new Set<ResourceGapWhy | 'going'>()
+            const now = new Set<State>()
             if (!this.history) now.add('app-closed')
             if (!this.on) now.add('recording-off')
-            if (this.failed) now.add('recorder-failed')
+            if (this.failed || this.killedFailed || this.trying) now.add('recorder-failed')
             if (this.asleep || this.full) now.add('asleep-or-paused')
             if (!now.size) now.add('going')
-            this.truth[this.clock] = now
-            if (this.running && !this.asleep) this.history!.take(this.reading())
+            this.truth.push({ at: this.clock, was: now })
+            if (this.running && !this.asleep) {
+                this.history!.take(this.reading())
+                this.trying = false
+            }
         }
+    }
+
+    /** A power cut or `kill -9`: no mark, and nothing in memory is kept. */
+    private kill(): void {
+        const { log } = this.inside
+        log.open()
+        const written = Math.max(log.lastAt() ?? 0, log.marks().at(-1)?.at ?? 0)
+        // decision 0038, «not told apart»: with nothing written since, a sleep or a full disk is one with the time closed
+        for (const { at: when, was } of this.truth) if (T0 + when * TICK > written && was.has('asleep-or-paused')) was.add('app-closed')
+        this.killedFailed = this.failed || this.trying
+        this.trying = false
+        this.failed = this.asleep = false
+        clearInterval(this.inside.expiry)
+        this.inside.halt()
+        this.history = null
     }
 
     private reading(): HelperTick {
@@ -122,15 +152,17 @@ class Life {
 
     /** What can happen now; each turns one thing round. */
     readonly turns: Record<string, { can: () => boolean; turn: () => void }> = {
-        switch: { can: () => !!this.history && !this.asleep, turn: () => { this.on = !this.on; this.failed = false; this.sinceHelper = 0; this.history!.apply() } },
-        app: { can: () => !this.asleep, turn: () => { if (this.history) { this.history.stop(); this.history = null; this.failed = false } else this.launch() } },
+        switch: { can: () => !!this.history && !this.asleep, turn: () => { this.on = !this.on; this.failed = this.trying = false; this.sinceHelper = 0; this.history!.apply() } },
+        app: { can: () => !this.asleep, turn: () => { if (this.history) { this.history.stop(); this.history = null; this.failed = this.trying = false } else this.launch() } },
+        kill: { can: () => !!this.history, turn: () => this.kill() },
         sleep: { can: () => !!this.history, turn: () => { this.asleep = !this.asleep } },
         fail: {
             can: () => this.failed ? !this.asleep : this.running && !this.asleep,
             turn: () => {
                 this.failed = !this.failed
+                this.trying = !this.failed
                 this.sinceHelper = 0
-                if (this.failed) (this.history as unknown as { helper: { options: { onEnd(gaveUp: boolean): void } } }).helper.options.onEnd(true)
+                if (this.failed) this.inside.helper.options.onEnd(true)
                 else this.history!.apply()
             }
         },
@@ -143,19 +175,23 @@ class Life {
         const wrong: string[] = []
         const near = 12
         for (const gap of this.history!.history({ from: T0, to: this.ms }).gaps) {
-            for (let tick = Math.ceil((gap.from - T0) / TICK) + 1; tick <= (gap.to - T0) / TICK; tick++) {
-                const around = this.truth.slice(Math.max(1, tick - near), tick + near + 1)
-                if (!around.some((then) => then.has('going') || then.has(gap.why as ResourceGapWhy))) wrong.push(`${gap.why} at ${tick}: ${[...this.truth[tick]].join('+')}`)
-            }
+            this.truth.forEach(({ at: when, was }, index) => {
+                if (T0 + (when - 1) * TICK < gap.from || T0 + when * TICK > gap.to) return
+                const around = this.truth.slice(Math.max(0, index - near), index + near + 1).filter((then) => Math.abs(then.at - when) <= near)
+                if (!around.some((then) => then.was.has('going') || then.was.has(gap.why))) wrong.push(`${gap.why} at ${when}: ${[...was].join('+')}`)
+            })
         }
         this.history!.stop()
         return wrong
     }
 }
 
+const MOMENT = 0
 const SHORT = 1
 const LONG = 48
-const TURNS = ['switch', 'app', 'sleep', 'fail', 'disk']
+const TURNS = ['switch', 'app', 'kill', 'sleep', 'fail', 'disk']
+const LASTS = [MOMENT, SHORT, LONG]
+const LENGTHS: Record<number, string> = { [MOMENT]: '', [SHORT]: ' .', [LONG]: ' …' }
 
 test.describe('T1103 every order of things', () => {
     let dir = ''
@@ -183,18 +219,18 @@ test.describe('T1103 every order of things', () => {
             life.pass(ticks)
         }
         const [first] = life.lies()
-        return first ? `${steps.map(([name, ticks]) => `${name}${ticks === SHORT ? '' : ' …'}`).join(' → ')}: ${first}` : ''
+        return first ? `${steps.map(([name, ticks]) => `${name}${LENGTHS[ticks]}`).join(' → ')}: ${first}` : ''
     }
 
-    test('three in a row, each a moment or twelve minutes long', () => {
+    test('three in a row, each a moment, one reading or twelve minutes long', () => {
         test.setTimeout(120_000)
-        const steps = TURNS.flatMap((turn) => [SHORT, LONG].map((ticks): [string, number] => [turn, ticks]))
+        const steps = TURNS.flatMap((turn) => LASTS.map((ticks): [string, number] => [turn, ticks]))
         const told: string[] = []
         for (const a of steps) for (const b of steps) for (const c of steps) {
             const one = live([a, b, c])
             if (one !== null) told.push(one)
         }
-        expect(told.length).toBeGreaterThan(400)
+        expect(told.length).toBeGreaterThan(1_500)
         expect(told.filter(Boolean)).toEqual([])
     })
 
@@ -204,7 +240,7 @@ test.describe('T1103 every order of things', () => {
         const dice = (sides: number): number => (seed = (seed * 48_271) % 2_147_483_647) % sides
         const told: string[] = []
         while (told.length < 150) {
-            const one = live(Array.from({ length: 8 }, (): [string, number] => [TURNS[dice(TURNS.length)], dice(2) ? SHORT : LONG]))
+            const one = live(Array.from({ length: 8 }, (): [string, number] => [TURNS[dice(TURNS.length)], LASTS[dice(LASTS.length)]]))
             if (one !== null) told.push(one)
         }
         expect(told.filter(Boolean)).toEqual([])
@@ -213,7 +249,7 @@ test.describe('T1103 every order of things', () => {
     test('a mark that could not be written is written with the next reading, in its order', () => {
         const life = new Life(path.join(dir, 'locked'))
         life.pass(LONG)
-        const { log } = life.history as unknown as { log: { addEvent: (...args: unknown[]) => void } }
+        const { log } = life.inside
         const write = log.addEvent
         log.addEvent = () => { throw new Error('locked') }
         life.turns.switch.turn()
@@ -230,6 +266,51 @@ test.describe('T1103 every order of things', () => {
         life.turns.sleep.turn()
         life.pass(LONG)
         expect(life.history!.history({ from: T0, to: life.ms }).gaps.map((gap) => gap.why)).toEqual(['recording-off', 'asleep-or-paused'])
+        life.history!.stop()
+    })
+
+    test('switched off while nothing can be written: quitting writes it', () => {
+        const life = new Life(path.join(dir, 'quit'))
+        life.pass(LONG)
+        const { log } = life.inside
+        const write = log.addEvent
+        log.addEvent = () => { throw new Error('locked') }
+        life.turns.switch.turn()
+        log.addEvent = write
+        life.pass(LONG)
+        life.turns.app.turn()
+        life.pass(LONG)
+        life.turns.app.turn()
+        life.pass(LONG)
+        expect(life.history!.history({ from: T0, to: life.ms }).gaps.map((gap) => gap.why)).toEqual(['recording-off'])
+        life.history!.stop()
+    })
+
+    test('killed, and started a few seconds ago: closed, before any minute is written', () => {
+        const life = new Life(path.join(dir, 'killed'))
+        life.pass(LONG)
+        life.turns.kill.turn()
+        life.pass(LONG)
+        life.turns.app.turn()
+        for (let reading = 0; reading < 6; reading++) {
+            life.pass(1)
+            expect(life.history!.history({ from: T0, to: life.ms }).gaps.map((gap) => gap.why), `${reading + 1} readings later`).toEqual(['app-closed'])
+        }
+        life.history!.stop()
+    })
+
+    test('switched on, and quit before the first reading: closed from then on', () => {
+        const life = new Life(path.join(dir, 'on-quit'))
+        life.pass(LONG)
+        life.turns.switch.turn()
+        life.pass(LONG)
+        life.turns.switch.turn()
+        life.pass(MOMENT)
+        life.turns.app.turn()
+        life.pass(LONG)
+        life.turns.app.turn()
+        life.pass(LONG)
+        expect(life.history!.history({ from: T0, to: life.ms }).gaps.map((gap) => gap.why)).toEqual(['recording-off', 'app-closed'])
         life.history!.stop()
     })
 

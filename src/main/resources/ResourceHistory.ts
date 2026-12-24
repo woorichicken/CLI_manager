@@ -55,6 +55,7 @@ export interface ResourceHistoryOptions {
     /** How many of these sessions work and how many wait for the person. Asked on every tick. */
     activity?: (ids: ReadonlySet<string>) => SessionActivity
     coreTimes?: () => CpuTimes[]
+    bootedAt?: () => number
     reportsDir?: string
     tickMs?: number
     footprintsEvery?: number
@@ -120,6 +121,7 @@ export class ResourceHistory {
             this.state = 'unavailable'
             return
         }
+        if (this.lastMark?.kind === 'stopped' && this.lastMark.why === 'off') this.note({ at: this.now(), kind: 'resumed', after: 'off' })
         try {
             this.log.open()
         } catch (error) {
@@ -166,6 +168,7 @@ export class ResourceHistory {
 
     /** With a recording the log is tidied as it is written. */
     private expire(): void {
+        this.writeMarks()
         if (!this.helper) this.reading((log) => log.tidy(this.now()), undefined)
     }
 
@@ -193,9 +196,11 @@ export class ResourceHistory {
         this.lastTickAt = system.at
         this.latest = system
         this.latestRows = this.tally.running
-        this.activity = this.options.activity?.(new Set([...sessions.values()].map((session) => session.id))) ?? NO_ACTIVITY
+        // `sessions` can be a minute old: only those whose shell runs
+        this.activity = this.options.activity?.(new Set([...sessions].filter(([pid]) => this.tally.runs(pid)).map(([, session]) => session.id))) ?? NO_ACTIVITY
         this.readCores()
-        if (this.lastMark?.kind === 'stopped' && this.lastMark.why !== 'closed') this.note({ at: system.at, kind: 'resumed', after: this.lastMark.why })
+        // switched on is noted then; a helper that ended runs again once it has read something
+        if (this.lastMark?.kind === 'stopped' && this.lastMark.why === 'failed') this.note({ at: system.at, kind: 'resumed', after: 'failed' })
         else this.writeMarks()
         const roomy = system.diskFree >= MIN_FREE_DISK_BYTES
         this.write(() => {
@@ -244,19 +249,20 @@ export class ResourceHistory {
         const at = this.now()
         const { mark, lastRow } = this.reading((log) => ({ mark: log.marks().at(-1) ?? null, lastRow: log.lastAt() }), { mark: null, lastRow: null })
         const enabled = this.options.enabled()
+        const lastSeen = Math.max(lastRow ?? 0, mark?.at ?? 0)
         // off all along, also while CLI Manager was closed
         if (!enabled && mark?.kind === 'stopped' && mark.why === 'off') {
             this.lastMark = mark
             return
         }
-        this.note({ at, kind: 'started', afterRestart: lastRow !== null && Date.now() - uptime() * 1000 > lastRow })
+        this.note({ at, kind: 'started', afterRestart: lastSeen > 0 && (this.options.bootedAt ?? (() => Date.now() - uptime() * 1000))() > lastSeen })
         if (!enabled) this.note({ at, kind: 'stopped', why: 'off', sinceStart: true })
     }
 
     private noteStop(why: StopReason): void {
         const last = this.lastMark?.kind === 'stopped' ? this.lastMark.why : null
         // quit while it is off: still off
-        if (last === why || (last === 'off' && why === 'closed')) return
+        if (last === why || (last === 'off' && why === 'closed')) return this.writeMarks()
         this.note({ at: this.now(), kind: 'stopped', why })
     }
 
@@ -351,10 +357,11 @@ export class ResourceHistory {
         const stepMs = Math.max(this.tickMs * OTHERS_EVERY, Math.ceil((to - from) / count))
         const { rows, stored, marks, since } = this.reading((log) => ({ rows: log.system(from, to), stored: log.events(from, to), marks: log.marks(), since: log.since() }), { rows: [], stored: [], marks: [], since: null })
         const shown = this.withThisMinute(rows, to)
+        const known = Math.min(to, this.now())
         return {
             mac: this.options.macName(), from, to, stepMs, memoryTotalBytes: this.latest?.memTotal ?? shown.at(-1)?.memTotal ?? null,
             points: pointsOf(shown, from, to, stepMs), events: eventsOf(shown, stored),
-            gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), marks, since), recording: this.recording()
+            gaps: gapsOf(shown, from, Math.min(to, this.now() - MINUTE_MS), marks, since, known), recording: this.recording()
         }
     }
 

@@ -117,6 +117,11 @@ export class ResourceTally {
         return { from, to: at, rows }
     }
 
+    /** Whether this process ran at the last tick. */
+    runs(pid: number): boolean {
+        return this.processes.has(pid)
+    }
+
     /** After a pause (sleep, the helper restarted): nothing before it is compared with what comes. Memberships stay. */
     pause(): void {
         this.lastAt = null

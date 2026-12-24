@@ -47,8 +47,10 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
   not thinned into one. Why it is empty is written down when it happens: the recording switched off, the helper that kept ending,
   CLI Manager quit, and each time the recording went on. An empty stretch is cut at those marks, and one table (`WHY_EMPTY` in
   `src/main/resources/history.ts`: what began it × what came next) gives each piece its reason. A mark that could not be written
-  waits for the next reading. What no mark explains is «asleep, or recording paused». Not told apart: an app killed within a
-  minute of the Mac waking is «closed» from before the sleep on.
+  waits for the next reading. What no mark explains is «asleep, or recording paused». Not told apart, because an app that is
+  killed (a power cut, an update of the connected Macs) writes no mark: killed within a minute of waking, or while the disk was
+  full, the stretch is «closed» from its last written minute on; killed after the helper gave up, the time closed is «stopped».
+  After a helper gave up, recording has gone on once the new one has read something; what comes before that is «stopped» too.
 - **A helper that ends four times in ten minutes** is left alone for half an hour, then tried again. Until then there is no «now»:
   its last numbers are not shown as such.
 - **«Now» is one reading**: CPU, cores, memory, and the sessions of this Mac that run, work or wait come from the same tick.

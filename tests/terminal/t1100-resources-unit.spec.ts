@@ -499,7 +499,7 @@ test.describe('T1100 the recording', () => {
         feed(history, 92, 100)
         const view = history.history(stretch)
         expect(view.gaps.map((g) => g.why)).toEqual(['recording-off'])
-        expect(view.events.map((e) => [e.kind, e.at])).toEqual([['recording-resumed', T0 + 92 * TICK], ['recording-stopped', T0 + 8 * TICK], ['app-started', T0]])
+        expect(view.events.map((e) => [e.kind, e.at])).toEqual([['recording-resumed', T0 + 90 * TICK], ['recording-stopped', T0 + 8 * TICK], ['app-started', T0]])
         history.stop()
     })
 
@@ -581,6 +581,34 @@ test.describe('T1100 the recording', () => {
         expect(asked).toEqual([['s-talk'], ['s-talk']])
         history.stop()
         expect(history.current()).toMatchObject({ now: null, corePercents: null, sessions: { working: 0, waiting: 0, unseen: 0 } })
+    })
+
+    test('a session just closed is not one whose work is not known', () => {
+        const asked: string[][] = []
+        // the terminal host's list is up to a minute old: both shells stay in it
+        const history = recorder(() => new Map([[20, TALK], [10, VIDEO]]), [], { activity: (ids) => { asked.push([...ids].sort()); return { working: 0, waiting: 0, unseen: 0 } } })
+        history.take(tick(0, { own: [own(20, 5, 10), own(10, 5, 10)], others: [other(1, 0, 1)] }))
+        history.take(tick(1, { own: [own(20, 5, 10)] }))
+        expect(asked).toEqual([['s-talk', 's-video'], ['s-talk']])
+        history.stop()
+    })
+
+    test('the Mac restarted is told once, also when no minute could be written since', () => {
+        const bootedAt = (): number => T0 + 50 * TICK
+        const first = recorder(() => new Map(), [], { bootedAt: () => T0 - 1 })
+        for (let n = 0; n <= 8; n++) first.take(tick(n, { own: [own(20, 5, 10)], others: n % 4 === 0 ? [other(1, 0, 1)] : null }))
+        first.stop()
+        for (const n of [60, 80, 100]) {
+            clock = T0 + n * TICK
+            const again = recorder(() => new Map(), [], { bootedAt })
+            again.stop()
+        }
+        clock = T0 + 120 * TICK
+        const last = recorder(() => new Map(), [], { bootedAt })
+        const titles = last.history({ from: T0, to: clock }).events.map((e) => e.title)
+        expect(titles.filter((title) => title === 'The Mac restarted')).toHaveLength(1)
+        expect(titles.filter((title) => title === 'CLI Manager started')).toHaveLength(4)
+        last.stop()
     })
 
     test('a nearly full disk stops the writing, and it goes on when there is room', () => {
