@@ -44,6 +44,10 @@ declare global {
             addRemoteHost: (input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
+            getMacGroup: () => Promise<import('../shared/macGroup').MacGroupView>
+            confirmMacGroup: (macIds: string[]) => Promise<{ ok: true } | { ok: false; message: string }>
+            macGroupNotNow: () => Promise<void>
+            onMacGroupChanged: (callback: () => void) => () => void
             listChatMacs: () => Promise<import('../shared/macMention').ChatMac[]>
             openChatOnMac: (sessionId: string, macId: string, task: string) => Promise<import('../shared/macMention').OpenOnMacResult>
             checkRemoteHost: (id: string) => Promise<import('../shared/remoteHosts').RemoteHostCheckResult>

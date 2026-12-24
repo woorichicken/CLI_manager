@@ -710,6 +710,7 @@ export class ControlApiServer {
             route('POST', '/v1/hosts/:host', ({ params, body }) => service.updateRemoteHost(params.host, body)),
             route('DELETE', '/v1/hosts/:host', ({ params }) => service.removeRemoteHost(params.host)),
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
+            route('GET', '/v1/group', () => service.macGroup()),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
             route('GET', '/v1/settings', () => service.getSettings()),

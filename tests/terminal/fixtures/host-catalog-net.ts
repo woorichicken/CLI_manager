@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { readHostCatalogRows, type HostCatalogRow, type HostCatalogState } from '../../../src/shared/hostCatalog'
-import { HostCatalog, type HostCatalogRequest } from '../../../src/main/HostCatalog'
+import { HostCatalog, type HostCatalogDeps, type HostCatalogRequest } from '../../../src/main/HostCatalog'
 import { readSharedItem, type SharedItem } from '../../../src/shared/sharedWork'
 import type { HostSessionsHost } from '../../../src/main/HostSessions'
 
@@ -104,6 +104,9 @@ export class CatalogNet {
     stats: NetStats = { requests: 0, bytesUp: 0, bytesDown: 0 }
     readonly root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-catalog-net-'))
 
+    /** More of what a Mac's app gives its `HostCatalog` (the group of decision 0035). */
+    extras: (mac: SimMac) => Partial<HostCatalogDeps> = () => ({})
+
     constructor(private readonly kind: 'new' | 'old' = 'new', private readonly oldModule?: { HostCatalog: new (deps: unknown) => OldOrNew }) {}
 
     add(name: string, options: { rows?: HostCatalogRow[]; items?: SharedItem[]; before34?: boolean; source?: typeof HostCatalog; clockOffset?: number; visible?: boolean } = {}): SimMac {
@@ -142,7 +145,8 @@ export class CatalogNet {
                 ownItems: () => (mac.before34 ? [] : mac.items),
                 onItemsChange: () => void (mac.itemsTold += 1),
                 macName: () => name,
-                newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`
+                newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`,
+                ...this.extras(mac)
             })
             mac.catalog.load()
         }
