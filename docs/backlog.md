@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **맥에서 `build:win`·`build:linux`·`publish:all` 을 돌리면 Windows·Linux 앱에 macOS 용 node-pty 가 실린다** (2026-12-24 Intel 앱 고침의 리뷰에서 코드로 확인, 전부터 — 묶어 보지는 않음) — `electron-builder.yml` 이 `npmRebuild: false` 라 `node_modules` 의 것을 그대로 담고, `scripts/after-pack.cjs` 는 macOS 앱만 본다. 트리거: Windows 나 Linux 판을 낼 때. 방향: 그 OS 에서 묶거나, 훅이 다른 OS 의 앱에 macOS 용이 들었으면 멈추게 한다.
 - **자원 기록 — 헬퍼가 멈추거나 파일 가운데가 깨진 때** (2026-12-24 #543 리뷰, 코드와 유닛으로 확인 — 실제로 겪은 사람은 없음) — ① 헬퍼가 죽지 않고 멈추면 `ResourceHistory` 가 모르고 마지막 숫자를 「지금」으로 준다 ② `history.sqlite` 의 가운데가 깨지면 `open()` 은 성공하고 `tidy()` 가 계속 던져 60MB 상한과 7일 삭제가 안 돈다(`ResourceLog.open` 은 여는 순간의 손상만 치운다) ③ 시계가 7일 넘게 앞으로 튀었다 돌아오면 기록이 다 지워진다 ④ 디스크가 거의 차서 쓰기를 멈춘 동안에는 7일 지난 것도 안 지운다 ⑤ 창을 최소화해도 모니터 탭이 앞이면 다른 맥을 1분마다 묻는다. 트리거: 자원 기록이 멈춰 있거나 60MB 를 넘었다는 제보, 또는 이 파일을 다시 고칠 때. 방향: ①은 마지막 읽기가 세 번 넘게 늦으면 `now` 를 비우고 헬퍼를 다시 띄움, ②는 `tidy` 의 손상 오류도 파일을 옆으로 치움, ⑤는 창이 보일 때만.
 - **시험들이 이 맥의 시스템 클립보드를 같이 써서 서로의 글을 읽음** (2026-12-24 resource-history-1224 작업 중 재현) — T1101 이 Copy 뒤 `clipboard.readText()` 로 다른 세션 시험의 글(「It is a single pixel…」)을 받았다. `heavy-run` 이 둘을 동시에 돌리면 T28·T72·T292·T349·T352 처럼 클립보드를 읽는 시험이 가끔 실패할 수 있다. T1101 은 페이지 안에서 `navigator.clipboard.writeText` 를 받아 피했다. 트리거: 클립보드를 읽는 시험이 단독으로는 통과하는데 가끔 실패할 때. 방향: 같은 방법을 `helpers.ts` 에 두고 옮긴다.
 - **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
@@ -86,10 +87,11 @@ Any session may append to `## Open` without running a curation skill.
 - 6px 로도 안 맞는 격자의 가장자리에 닿을 수 없다 — 큰 호스트 격자를 좁은 분할 칸에서 열면 넘친 열·행이 잘리고 가로로 옮길 길이 없다(`hostSizedTerminal.ts` `MIN_FONT_SIZE`).
 - 호스트에 살아 있는 자기 터미널이 없을 때 그 데몬이 죽으면 앱이 다시 안 띄운다 — T838 을 쓰다 봄(Mini 의 세션을 Enter 로 살리지 않으면 `daemon.pid` 가 20초 넘게 그대로). `sessionsFromOtherMacs` 가 켜져 있어도 다른 맥은 `no-daemon` 을 본다. 원인 코드는 아직 안 봤다.
 - 재검수(같은 날, 근거 `~/briefs/fb-review-1222/report-r2.md`)에서 뒤로 미룬 것:
-  - 두 봇이 같은 자식을 가졌을 때, 한 봇이 새 세션으로 와 자식을 되찾으면 다른 봇 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 그 봇이 돌아오면 사람이 뺀 짝이 다시 생긴다.
   - AskUserQuestion 의 미리보기 글에 「Esc to interrupt」가 있으면 노랑이 파랑으로 바뀐다 — 미리보기는 마지막 보기 아래에 그려져 `TerminalMirror.ts` `asksInItsOwnWords` 가 도는 턴으로 읽는다.
   - job control 을 끈 셸(`set +m`)에서 백그라운드 작업이 돌면 셸이 바쁘다고 읽혀 대화를 이어 열지 않는다(`RemoteTranscripts.ts` `shellInFront` 가 그룹 인원을 센다). 16번 본 뒤 다시 시도하지 않는다.
   - 사람이 시작 명령에 직접 적은 `--resume`·`-c` 는 앞에 다른 프로그램이 있는지 보지 않고 그대로 들어간다(`remoteResume.ts` `launchStep`, 1.58.0 과 같음).
+  - 같은 봇의 두 세션이 같은 자식을 가졌을 때, 한 세션이 자식을 되찾으면 다른 세션 쪽의 삭제 표식도 지워진다(`SessionRelations.ts` `dropWaiting` 이 받는 쪽만 본다) — 사람이 뺀 짝이 다시 생길 수 있다. 봇이 서로 다르면 나지 않는다(#539).
+  - 자식이 부재 중일 때 `handTo` 로 넘기며 닫으면 그 자식의 짝을 잃는다 — `inherit` 은 살아 있는 짝만 읽고, 이어지는 `forget` 이 기다리는 짝을 버린다(`SessionRelations.ts` `inherit`). 2026-12-24 T1131 작업 중 발견, 이전부터 있음.
   - 부재 세션 둘이 같은 때 만료되고 그 전에 사람이 부모를 바꿨으면, 고리가 아닌 짝 하나가 빠질 수 있다(`SessionRelations.ts` `expired`).
   - 다른 맥이 막 연 세션을 이 맥이 받아 여는 동안 그 맥이 끝내면, 목록에서 최대 15초 늦게 빠진다 — `ForeignSessions.ts` `tick` 이 `openSession` 을 기다리고, 그 안의 터미널 기다림이 `PTY_START_TIMEOUT_MS` 15초다. 1.58.0 도 같다. T421 이 같은 15초를 기다려 드물게 실패한다(12-22 9회 중 1회).
   - 이어 열기를 건너뛴 이유가 화면에 없다 — 빈 셸만 보인다(`index.ts` `remoteCommandToType`).
@@ -438,12 +440,12 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
 - Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
 
-### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
-- Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
-- Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
-- Why deferred: QA 범위(제보만)라 손대지 않았다. 사람 화면에는 영향이 없다.
-- Trigger: 에이전트가 인박스 링크를 잘못된 이름으로 보내 링크 없는 요청이 쌓인 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
-- Fix direction: 경로마다 받는 필드 목록을 두고 모르는 필드는 400 `unknown_field`(이름 포함) — settingsApi 의 `SETTING_RULES` 처럼 한 표로.
+### Control API — 인박스 밖의 경로와 도구는 모르는 필드를 조용히 버린다
+- Discovered: 2026-12-17 qa-1217 갈래 A(인박스에서), 2026-12-24 PR #532 리뷰에서 나머지를 확인.
+- Evidence: `POST /v1/inbox` 와 MCP `inbox_notify` 는 이제 모르는 이름을 거절한다. `POST /v1/sessions` · `POST /v1/checklists` 와 다른 MCP 도구는 아무 말 없이 버린다.
+- Why deferred: 경로마다 받는 필드 목록을 세야 하고, 옛 clim·다른 맥이 보내는 칸을 하나라도 빠뜨리면 되던 요청이 막힌다.
+- Trigger: 잘못된 이름으로 보낸 값이 사라진 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
+- Fix direction: 경로마다 받는 필드 목록을 두고 `rejectUnknownFields`(ControlApiServer) · `refuseUnknown`(controlApiMcp)을 쓴다. 옛 판이 보내는 칸은 받는 것으로 적는다.
 - Owner: 없음
 
 ### `record-claude.cjs` 로 메뉴를 한 키씩 밟을 수 없다

@@ -31,6 +31,7 @@ export function climCronNew(input: CronInput): string | null {
     option('--agent', 'agent')
     option('--template', 'template')
     option('--bot', 'bot')
+    option('--owner-bot', 'ownerBot')
     if (body.task === 'tidy') words.push('--tidy')
     option('--prompt', 'prompt')
     const missed = body.missed as { policy: MissedPolicy; withinMinutes: number } | undefined

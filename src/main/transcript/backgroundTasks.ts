@@ -18,6 +18,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import type { BackgroundTask } from '../../shared/conversation'
+import { cutText } from '../../shared/cutText'
 import { taskNotification, type TaskNotification } from './subagents'
 
 /** how much of a transcript the first read covers: older launches are not found (ovis PARENT_WINDOW) */
@@ -38,7 +39,7 @@ type Row = Record<string, unknown>
 type Status = BackgroundTask['status']
 type Ended = { at: number; status: Exclude<Status, 'running' | 'lost'> }
 const row = (value: unknown): Row | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Row) : null)
-const text = (value: unknown): string | null => (typeof value === 'string' && value.trim().length > 0 ? value.trim().slice(0, 300) : null)
+const text = (value: unknown): string | null => (typeof value === 'string' && value.trim().length > 0 ? cutText(value.trim(), 300) : null)
 const stamp = (value: unknown): number | null => {
     const at = typeof value === 'string' ? Date.parse(value) : NaN
     return Number.isFinite(at) ? at : null
@@ -147,7 +148,7 @@ export function scanParentLine(parent: Parent, line: string): void {
             const input = row(block.input)
             if (block.name === 'Bash') {
                 const title = text(input?.description) ?? text(input?.command)
-                if (title !== null) remember(parent.calls, block.id, title.slice(0, TITLE_LENGTH), 512)
+                if (title !== null) remember(parent.calls, block.id, cutText(title, TITLE_LENGTH), 512)
             } else if (block.name === 'Agent' || block.name === 'Task') {
                 parent.agentCalls.add(block.id)
             } else if (block.name === 'TaskStop') {

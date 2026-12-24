@@ -9,6 +9,7 @@
 // `status` (DONE · RUNNING), `created_at`, `content`; a planner response adds `model`, token counts,
 // `thinking` and `tool_calls` ({ name, args }); a GENERIC step is a tool's result, with no call id.
 import type { ConversationPart, ConversationTurn, ToolPart } from '../../shared/conversation'
+import { cutText } from '../../shared/cutText'
 import { record, type TranscriptParser } from './records'
 import { trimOutput } from './toolOutput'
 
@@ -44,7 +45,7 @@ export function agyResultText(content: string): string {
 function callSummary(name: string, args: Record<string, unknown>): string {
     const first = [args.toolSummary, args.CommandLine, args.Path, args.AbsolutePath, args.TargetFile, args.Query, args.Url]
         .find((value) => typeof value === 'string' && value.trim() !== '')
-    return (typeof first === 'string' ? first : name).slice(0, 120)
+    return cutText(typeof first === 'string' ? first : name, 120)
 }
 
 function stepOf(line: string): Step | null {

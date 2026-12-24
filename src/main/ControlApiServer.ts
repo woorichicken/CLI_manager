@@ -10,7 +10,7 @@ import { ControlApiError, ControlApiService, ControlApiStore } from './ControlAp
 import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
-import type { CronInput } from '../shared/autocron'
+import { CRON_OWNER_BOT_FEATURE, type CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
 import { ITEM_CHANGED_CODE } from './OwnerCalls'
@@ -124,6 +124,21 @@ function optionalNumber(value: unknown, key: string): number | undefined {
     const n = typeof value === 'string' ? Number(value) : value
     if (typeof n !== 'number' || !Number.isFinite(n)) throw new ControlApiError(400, 'bad_request', `${key} must be a number`)
     return n
+}
+
+/** What POST /v1/inbox reads of a body. The MCP tool inbox_notify does not come this way and refuses on its own (controlApiMcp). */
+const INBOX_BODY_FIELDS = ['kind', 'text', 'url', 'sessionId'] as const
+
+/** A body key the route does not read is a caller's mistake (a link sent as `link` is silently lost) — refused, like PATCH /v1/settings refuses an unknown setting. */
+function rejectUnknownFields(body: Record<string, unknown>, known: readonly string[], path: string): void {
+    const unknown = Object.keys(body).filter((key) => !known.includes(key))
+    if (unknown.length === 0) return
+    throw new ControlApiError(
+        400,
+        'unknown_field',
+        `Unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((key) => `"${key}"`).join(', ')}. ${path} takes: ${known.join(', ')}.`,
+        { fields: unknown, known }
+    )
 }
 
 function controlledOnly(query: URLSearchParams): boolean {
@@ -470,7 +485,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', 'input-require-agent', ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CRON_OWNER_BOT_FEATURE, 'input-require-agent', ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -698,8 +713,9 @@ export class ControlApiServer {
                 return service.renameSessionFolder(params.folder, name)
             }),
             route('DELETE', '/v1/session-folders/:folder', ({ params }) => service.deleteSessionFolder(params.folder)),
-            route('POST', '/v1/inbox', ({ body, client, caller }) =>
-                service.notifyInbox({
+            route('POST', '/v1/inbox', ({ body, client, caller }) => {
+                rejectUnknownFields(body, INBOX_BODY_FIELDS, 'POST /v1/inbox')
+                return service.notifyInbox({
                     kind: body.kind,
                     text: body.text,
                     url: body.url,
@@ -707,7 +723,7 @@ export class ControlApiServer {
                     client,
                     caller
                 })
-            ),
+            }),
             route('GET', '/v1/hosts', () => service.listRemoteHosts()),
             route('POST', '/v1/hosts', ({ body }) => created(service.addRemoteHost(body))),
             route('POST', '/v1/hosts/:host', ({ params, body }) => service.updateRemoteHost(params.host, body)),
@@ -849,7 +865,7 @@ export class ControlApiServer {
         const jobNow = ({ cron }: Record<string, string>): string => cronRev(job(cron))
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
-            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
+            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, ownerBot: body.ownerBot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),

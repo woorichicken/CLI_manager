@@ -64,7 +64,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
+import { holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -2047,7 +2047,7 @@ export class ControlApiService {
             return this.promptBox(sessionId, kind)
         }
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
-            box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
+            box !== null && (holdsWords(box, head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
         if (kind === 'opencode') {
             return this.confirmOpencodeSubmitted(sessionId, input, holds, pressEnter)
         }
