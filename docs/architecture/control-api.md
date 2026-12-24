@@ -887,6 +887,20 @@ asks who is in front (`TerminalManager.isShellInput`) before the text, before ea
 - A shell younger than 20 seconds is waited for, since its agent may still be starting. What the app cannot tell
   (no process list, a session on another Mac) is typed into as before.
 
+After this app has restarted, it types the resume (or start) command of each agent session into a new shell. Until that
+agent has drawn its input, whatever goes in through the app — `/input` (also with `force`, also `keys`), a bot's wake,
+Autocron, a webhook, an answer, a notice, the Chat — waits, because the shell would run it and the resume would then not
+be typed:
+
+- `/input`, the Chat and a conditional Autocron run wait up to 22 seconds, then get `409 agent_starting` with
+  `written: false`: send it again. The others wait up to 90 seconds.
+- An agent that does not come back within 90 seconds and leaves only its shell: `409 no_foreground`, `written: false`.
+  An Autocron run is recorded `failed` with that reason; its prompt stays in the job, and Run now sends it.
+- A startup question that stays for 5 seconds is a question like any other (`409 awaiting_input`); the app answers the
+  ones it knows itself.
+- Sessions that run no agent, and agents the terminal daemon kept through the restart, are typed into at once. So is a
+  terminal a person typed into first. Loops are not opened by the restart: a job for one that is not running is `failed`.
+
 When a guarded close detects unsent text, the session stays open. Its Related links and AI mark stay
 in place, and no links are copied to an heir.
 

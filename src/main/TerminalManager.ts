@@ -120,6 +120,8 @@ export interface TerminalEvents {
     startFailed: (id: string) => void
     directInput: (id: string) => void
     restoreInputFinished: (id: string) => void
+    /** The app typed the command that starts or resumes the session's agent. Before `restoreInputFinished`. */
+    startCommandTyped: (id: string) => void
     output: (id: string, data: string) => void
     /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
     resized: (id: string, cols: number, rows: number, afterOutput?: boolean) => void
@@ -912,11 +914,16 @@ export class TerminalManager {
         ipcMain.on('terminal-input', (_, id: string, data: string, mode?: boolean | 'startup') => {
             // A restored conversation is already identified. Observing the projected input as
             // a new manual resume would overwrite the original remembered options.
-            if (mode === true) {
-                try {
-                    if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data)
-                } finally { this.events.emit('restoreInputFinished', id) }
-            } else this.writeInput(id, data, mode === 'startup' ? 'startup' : 'direct')
+            if (mode !== true && mode !== 'startup') {
+                this.writeInput(id, data, 'direct')
+                return
+            }
+            try {
+                if (mode === true && this.beforeRestoredInput?.(id) === false) return
+                if (mode === true) this.writeToTerminal(id, data)
+                else this.writeInput(id, data, 'startup')
+                this.events.emit('startCommandTyped', id)
+            } finally { this.events.emit('restoreInputFinished', id) }
         })
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {

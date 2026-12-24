@@ -1085,6 +1085,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     hostCatalogExchange: (body) => hostCatalog.answer(body),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
+    reopenPending: (id) => pendingSessionRestores.has(id),
+    ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_REOPEN_MS) > 0 ? { reopenMs: Number(process.env.CLIMANAGER_TEST_REOPEN_MS) } : {}),
     store,
     terminals: terminalManager,
     mirror: terminalMirror,
@@ -2855,7 +2857,7 @@ app.whenReady().then(async () => {
         for (const { bot, sessionId } of botService.ownSessions()) sessionRelations.noteBotSession(sessionId, localBotKey(bot), present)
     })
     for (const ws of (store.get('workspaces') as Workspace[])) {
-        for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
+        for (const session of ws.sessions) if ((session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) || (session.initialCommand && !session.remote)) pendingSessionRestores.add(session.id)
     }
 
     // Histories of sessions deleted since the last run; then keep saving.
