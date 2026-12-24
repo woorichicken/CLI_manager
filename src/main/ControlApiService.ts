@@ -119,6 +119,14 @@ const WAIT_POLL_MS = 200
 const SHELL_RUNS_PROGRAM = /^\s*(?:\S*\/)?(?:zsh|bash|sh|dash|ksh)(?:\s+-[^\sc]+)*\s+(?:-\S*c|[^-\s])/
 /** A shell this new may still be starting its agent. */
 const AGENT_START_MS = 20_000
+/** How long after a restart input waits for a session's agent to be back. Under Autocron's two minutes of grace: its tick waits too. */
+const REOPEN_MS = 90_000
+/** An agent in front that has drawn no input yet: dozens starting at once have taken over three minutes. */
+const REOPEN_UNREAD_MS = 5 * 60_000
+/** …and over REST, whose callers give a request 30 seconds. */
+const REOPEN_REQUEST_MS = 22_000
+/** A restored agent's startup question is answered by the app itself (startupPrompts.ts); one that stays is for a person. */
+const REOPEN_QUESTION_MS = 5_000
 const READY_ASK_MS = 500
 /** How long after a pending first prompt went in its opener's own second send of it is still taken for the same one. */
 const SAME_PROMPT_MS = 2 * 60_000
@@ -520,6 +528,8 @@ export interface SendInputInput {
     otherwise?: string
     /** Internal (finished sessions, decision 0037): the app's own line, so nobody stepped into the work (closeOwnedWork). */
     appLine?: boolean
+    /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
+    reopenWaitMs?: number
 }
 
 export interface WaitInput {
@@ -669,6 +679,9 @@ export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
+    /** Since the app started, the session's resume or start command has not been typed yet. */
+    reopenPending?: (sessionId: string) => boolean
+    reopenMs?: number
     /** Decision 0030 slice 5: another Mac's catalog exchange — what changed here since its `since`, and its own push taken. */
     hostCatalogExchange?: (body: unknown) => unknown
     store: ControlApiStore
@@ -807,6 +820,9 @@ export class ControlApiService {
     /** First prompts answered `promptPending`, with who opened the session: that caller's same text is not typed, once. */
     private readonly pendingPrompts = new Map<string, { text: string; caller?: string; client?: string; until: number }>()
 
+    /** Sessions the app is opening again after a restart: when their shell came up, then when the agent's command was typed into it. */
+    private readonly reopening = new Map<string, { since: number; typed: boolean }>()
+
     controlGeneration(sessionId: string): number {
         return this.controlGenerations.get(sessionId) ?? 0
     }
@@ -860,6 +876,15 @@ export class ControlApiService {
             this.openedBy.delete(id)
         })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
+        const opening = (typed: boolean) => (id: string): void => {
+            if (deps.reopenPending?.(id)) this.reopening.set(id, { since: Date.now(), typed })
+        }
+        deps.terminals.events.on('created', opening(false))
+        deps.terminals.events.on('startCommandTyped', opening(true))
+        deps.terminals.events.on('restoreInputFinished', (id: string) => {
+            if (this.reopening.get(id)?.typed === false) this.reopening.delete(id)
+        })
+        deps.terminals.events.on('exited', (id: string) => this.reopening.delete(id))
     }
 
     private noteWorkInput(sessionId: string, caller?: string): void {
@@ -1661,7 +1686,7 @@ export class ControlApiService {
             return { ...this.describe(workspace, session), submitted: true, note: PROMPT_ALREADY_GIVEN }
         }
         const typedAt = Date.now()
-        const submitted = await this.typeAndSubmit(sessionId, input)
+        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS })
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
@@ -1681,7 +1706,7 @@ export class ControlApiService {
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            { text, submit: true, pty: options.pty, ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1782,6 +1807,7 @@ export class ControlApiService {
             throw new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
 
+        await this.waitForReopen(sessionId, input.reopenWaitMs, stillAllowed)
         const started = await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS)
         refuseRevoked()
         if (!started) {
@@ -2558,7 +2584,7 @@ export class ControlApiService {
             }
             checkCronTarget()
             const typedAt = Date.now()
-            const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, requireForeground: true, checkCronTarget })
+            const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, requireForeground: true, checkCronTarget, reopenWaitMs: REOPEN_REQUEST_MS })
             if (submitted) this.deps.noteApiInput?.(sessionId, prompt, { client: 'autocron' }, typedAt)
             return submitted
         })
@@ -4182,6 +4208,67 @@ export class ControlApiService {
         }
         if (requireBracketedPaste) throw new CronChangedError()
         return text.replace(/\r?\n/g, '\r')
+    }
+
+    /**
+     * After a restart the app types each agent's own command into a new shell. Anything typed before that agent reads
+     * input runs as a shell command, and the resume is then not typed at all (index.ts beforeRestoredInput).
+     */
+    private async waitForReopen(sessionId: string, waitMs = Infinity, stillAllowed: () => void): Promise<void> {
+        const windowMs = this.deps.reopenMs ?? REOPEN_MS
+        const until = Date.now() + Math.min(waitMs, windowMs)
+        let waited = false
+        for (;;) {
+            const opening = this.reopening.get(sessionId)
+            const unopened = !this.deps.terminals.hasTerminal(sessionId) && this.deps.reopenPending?.(sessionId) === true
+            if (!unopened && !opening) break
+            if (opening && await this.reopenOver(sessionId, opening.since, windowMs)) {
+                this.reopening.delete(sessionId)
+                break
+            }
+            if (!waited && !(await this.startsAgent(sessionId))) break
+            if (opening?.typed && await this.agentReads(sessionId, opening.since)) {
+                this.reopening.delete(sessionId)
+                return
+            }
+            if (Date.now() >= until) {
+                throw inputStopped(AGENT_STARTING_CODE, "The app has restarted and this session's agent is not back yet, so nothing was typed. Look at its terminal, then send it again.", false)
+            }
+            waited = true
+            await sleep(WAIT_POLL_MS)
+            stillAllowed()
+            this.requireSession(sessionId)
+        }
+        if (waited && (await this.frontIsShell(sessionId)) === true) {
+            throw inputStopped('no_foreground', "This session's agent did not open again after the restart: only a shell is in front. Nothing was typed. Start the agent in it, then send it again.", false)
+        }
+    }
+
+    /** The agent never came up, or something runs there that draws no input this app knows. */
+    private async reopenOver(sessionId: string, since: number, windowMs: number): Promise<boolean> {
+        const age = Date.now() - since
+        return age >= Math.max(windowMs, REOPEN_UNREAD_MS) || (age >= windowMs && (await this.frontIsShell(sessionId)) === true)
+    }
+
+    /** What the app opens again in this session is an agent, not a plain command such as a dev server. */
+    private async startsAgent(sessionId: string): Promise<boolean> {
+        const { session } = this.requireSession(sessionId)
+        if (session.cliSessionId || session.bot) return true
+        await this.deps.aliasesReady?.().catch(() => undefined)
+        return (commandAgent(session.initialCommand, this.deps.resolveAlias) ?? agentOfCommand(session.initialCommand)) != null
+    }
+
+    private async agentReads(sessionId: string, since: number): Promise<boolean> {
+        const { mirror } = this.deps
+        if (mirror.lastOutputAt(sessionId) <= since || (await this.frontIsShell(sessionId)) === true) return false
+        await mirror.flush(sessionId)
+        const stillFor = Date.now() - this.startupChangeAt(sessionId)
+        if (mirror.showsAwaitingInput(sessionId)) return stillFor >= REOPEN_QUESTION_MS
+        // a bot's own program may draw no input box this app knows
+        const { session } = this.requireSession(sessionId)
+        const drawsBox = !session.bot || Boolean(session.cliToolName ?? commandAgent(session.initialCommand, this.deps.resolveAlias) ?? agentOfCommand(session.initialCommand))
+        if (drawsBox && !mirror.showsComposer(sessionId)) return false
+        return mirror.showsBusy(sessionId) ? drawsBox : stillFor >= STARTUP_QUIET_MS
     }
 
     private waitForPty(sessionId: string, timeoutMs: number): Promise<boolean> {
