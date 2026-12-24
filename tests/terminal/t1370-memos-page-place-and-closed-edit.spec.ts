@@ -33,8 +33,8 @@ function Page() {
         closed = [{ sessionId: first.id, name: first.name, folder: 'W', pages: [first.memo], closedAt: 99 }, ...closed]
         redraw((n) => n + 1)
         tell(closed)
-    }, back: () => {
-        sessions = [session(1), ...sessions]
+    }, back: (memo = 'memo 1') => {
+        sessions = [{ ...session(1), memo }, ...sessions]
         closed = closed.filter((memo) => memo.sessionId !== 's1')
         redraw((n) => n + 1)
         tell(closed)
@@ -103,3 +103,21 @@ for (const list of ['open', 'folded']) {
         await expect(find).toBeFocused()
     })
 }
+
+test('a memo removed after its session closed a second time does not come back with the session', async () => {
+    const cards = view.page.locator('[data-memo-card="s1"]')
+    const act = (what: 'end' | 'back', memo?: string): Promise<void> => view.page.evaluate(([name, given]) => (window as unknown as Record<string, (memo?: string) => void>)[name!](given), [what, memo] as const)
+    await act('end')
+    await expect(view.page.locator('[data-memos-closed] [data-memo-card="s1"]')).toHaveCount(1)
+    await act('back')
+    await cards.hover()
+    await cards.locator('[data-memo-edit]').click({ force: true })
+    await cards.locator('[data-memo-box]').fill('written in between')
+    await cards.locator('[data-memo-box]').press('Escape')
+    await expect.poll(() => view.page.evaluate(() => (window as unknown as { saves: string[][] }).saves.length)).toBe(1)
+    await act('end')
+    await expect(view.page.locator('[data-memos-closed] [data-memo-card="s1"]')).toHaveCount(1)
+    await act('back', '')
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(15)
+    await expect(cards).toHaveCount(0)
+})

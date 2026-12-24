@@ -71,11 +71,15 @@ function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, 
     const [read, setRead] = useState(false)
     const closedAt = useRef(new Map<string, number>())
     useEffect(() => {
+        let closedNow = new Set<string>()
         const off = window.api.onClosedMemosChanged((next) => {
-            for (const { sessionId } of next) if (!closedAt.current.has(sessionId)) closedAt.current.set(sessionId, lastMemoWriteSeq())
+            // another Mac's session can be closed, seen again and closed once more
+            for (const { sessionId } of next) if (!closedNow.has(sessionId)) closedAt.current.set(sessionId, lastMemoWriteSeq())
+            closedNow = new Set(next.map(({ sessionId }) => sessionId))
             setMemos(next)
         })
         window.api.listClosedMemos().then((now) => {
+            closedNow = new Set(now.map(({ sessionId }) => sessionId))
             setMemos(now)
             setRead(true)
         }).catch((error) => console.error('[memos] closed ones could not be read', error))
