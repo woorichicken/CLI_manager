@@ -8,6 +8,7 @@ import type { RemoteConnectionState } from '../../../../shared/remoteSession'
 import type { BotItemView } from '../../../../shared/botItems'
 import { botItemSections } from '../../../../shared/botItems'
 import { tidiedWords, wakePromptProblem } from '../../utils/bots'
+import { keptDrafts } from '../../utils/keptDrafts'
 import type { BotsPageSection } from '../../utils/botsPageRequest'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
@@ -101,15 +102,24 @@ function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: s
     )
 }
 
+interface BotMessage { text: string; bad: boolean }
+interface WakeStatus { waking: boolean; message: BotMessage | null }
+const QUIET: WakeStatus = { waking: false, message: null }
+const WAKING: WakeStatus = { waking: true, message: null }
+/** by bot: looking at another bot loses neither the line nor what became of it */
+const wakeDrafts = keptDrafts<WakeStatus>(QUIET)
+
 /**
  * One bot on the bot screen (decision 0027, 2026-12-22): talk and Wake…, then what it holds — the command a wake
  * starts, its memory and soul (read and edited here), its items, the Autocron jobs that wake it, and its webhooks.
  */
 export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null; cronMessage?: { cronId: string; message: string } | null }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
-    const [prompt, setPrompt] = useState('')
-    const [busy, setBusy] = useState<'talk' | 'wake' | 'undo' | null>(null)
-    const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null)
+    const { text: prompt, status } = wakeDrafts.use(bot.key)
+    const { message } = status
+    const [doing, setDoing] = useState<'talk' | 'undo' | null>(null)
+    const busy = status.waking ? 'wake' : doing
+    const setMessage = (next: BotMessage | null): void => wakeDrafts.set(bot.key, { status: next ? { waking: false, message: next } : QUIET })
     const connection = useRemoteBotConnection(bot.host ?? NO_PROBLEM, bot.sessionId)
     const openFile = actions.onOpenFile
     const editorWhy = bot.host ? `The file is on ${bot.host.hostName} — open it there, or use Edit here.` : undefined
@@ -121,9 +131,10 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
     const where = bot.host ? ` on ${bot.host.hostName}` : ''
     const memory = bot.memory
 
-    useEffect(() => {
-        setPrompt('')
-        setMessage(null)
+    // what went well was read here; what did not go stays said, with its words
+    useEffect(() => () => {
+        const last = wakeDrafts.get(bot.key).status
+        if (last.message && !last.message.bad) wakeDrafts.set(bot.key, { status: { ...last, message: null } })
     }, [bot.key])
     useEffect(() => {
         if (!section || section.name === 'overview') return
@@ -131,9 +142,9 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
     }, [section])
 
     const talk = async (): Promise<void> => {
-        setBusy('talk')
+        setDoing('talk')
         const failed = await actions.onTalk()
-        setBusy(null)
+        setDoing(null)
         if (failed) setMessage({ text: failed, bad: true })
     }
     const wake = async (): Promise<void> => {
@@ -142,16 +153,16 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
             setMessage({ text: why, bad: true })
             return
         }
-        setBusy('wake')
-        const result = await actions.onWake(prompt.trim())
-        setBusy(null)
-        setMessage({ text: result.message, bad: !result.ok })
-        if (result.ok) setPrompt('')
+        wakeDrafts.set(bot.key, { status: WAKING })
+        const result = await actions.onWake(prompt.trim()).catch((error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : 'Could not wake it.' }))
+        const ended = { waking: false, message: { text: result.message, bad: !result.ok } }
+        if (result.ok) wakeDrafts.sent(bot.key, prompt, ended)
+        else wakeDrafts.set(bot.key, { status: ended })
     }
     const undo = async (): Promise<void> => {
-        setBusy('undo')
+        setDoing('undo')
         setMessage({ text: await actions.onUndo(), bad: false })
-        setBusy(null)
+        setDoing(null)
     }
     const undoWhy = !memory
         ? bot.memoryProblem ?? 'MEMORY.md could not be read.'
@@ -202,7 +213,7 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                 >
                     <input
                         value={prompt}
-                        onChange={(event) => setPrompt(event.target.value)}
+                        onChange={(event) => wakeDrafts.set(bot.key, { text: event.target.value })}
                         placeholder={`One line of work for ${bot.name}${where}`}
                         aria-label={`Wake ${bot.name}`}
                         data-bot-wake-input

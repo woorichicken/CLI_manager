@@ -1,12 +1,17 @@
-import React, { useState } from 'react'
+import React, { useEffect } from 'react'
 import { Reply, Send } from 'lucide-react'
 import clsx from 'clsx'
 import type { ChatSendResult } from '../../../../shared/conversation'
+import { keptDrafts } from '../../utils/keptDrafts'
 
 type ReplyState =
     | { state: 'idle' }
     | { state: 'sending' }
     | { state: 'sent' | 'queued' | 'rejected'; message: string }
+
+const IDLE: ReplyState = { state: 'idle' }
+/** by request: closing the box, the popover or the row loses neither the words nor that they did not go */
+export const replyDrafts = keptDrafts<ReplyState>(IDLE)
 
 const SENT_MESSAGE = 'Sent'
 const QUEUED_MESSAGE = 'Queued — it goes in when the agent finishes its turn'
@@ -44,15 +49,39 @@ export function InboxReplyToggle({ open, disabledReason, onToggle }: { open: boo
     )
 }
 
+/** Under a request whose reply box is closed: the reply still there, or that it did not go. */
+export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpen: (() => void) | null }) {
+    const { text, status } = replyDrafts.use(requestId)
+    if (!text.trim() || status.state === 'sending') return null
+    const rejected = status.state === 'rejected'
+    return (
+        <button
+            data-testid="inbox-reply-kept"
+            data-state={status.state}
+            onClick={onOpen ?? undefined}
+            disabled={!onOpen}
+            title={text}
+            className={clsx('block max-w-full truncate px-3 pb-2 pl-8 text-left text-[11px] enabled:hover:underline', rejected ? 'text-red-300' : 'text-gray-400')}
+        >
+            {rejected ? `Reply not sent — ${status.message}` : `Unsent reply: ${text}`}
+        </button>
+    )
+}
+
 /**
  * The reply box under a request: the text goes to the session through the Chat view's send, so the
  * same rules hold — a question on the agent's screen or text left in its input box refuses it, a
  * working agent gets it when its turn ends, and the session gets no AI mark. Replying does not read
  * the request: only the check or Mark all read does (b165acc4).
  */
-export function InboxReplyBox({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
-    const [text, setText] = useState('')
-    const [status, setStatus] = useState<ReplyState>({ state: 'idle' })
+export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: string; sessionId: string; onClose: () => void }) {
+    const { text, status } = replyDrafts.use(requestId)
+    const setStatus = (next: ReplyState): void => replyDrafts.set(requestId, { status: next })
+    // «Sent» was read here; what did not go stays said
+    useEffect(() => () => {
+        const { state } = replyDrafts.get(requestId).status
+        if (state === 'sent' || state === 'queued') replyDrafts.set(requestId, { status: IDLE })
+    }, [requestId])
     const sending = status.state === 'sending'
 
     const send = async (): Promise<void> => {
@@ -71,8 +100,7 @@ export function InboxReplyBox({ sessionId, onClose }: { sessionId: string; onClo
             return
         }
         // The box stays editable while sending; what was typed after Enter is the next reply, not this one.
-        setText((current) => (current === sent ? '' : current))
-        setStatus(result.status === 'queued' ? { state: 'queued', message: result.notice ?? QUEUED_MESSAGE } : { state: 'sent', message: SENT_MESSAGE })
+        replyDrafts.sent(requestId, sent, result.status === 'queued' ? { state: 'queued', message: result.notice ?? QUEUED_MESSAGE } : { state: 'sent', message: SENT_MESSAGE })
     }
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -100,8 +128,7 @@ export function InboxReplyBox({ sessionId, onClose }: { sessionId: string; onClo
                     rows={2}
                     value={text}
                     onChange={(e) => {
-                        setText(e.target.value)
-                        if (status.state !== 'sending') setStatus({ state: 'idle' })
+                        replyDrafts.set(requestId, { text: e.target.value, ...(status.state === 'sending' ? {} : { status: IDLE }) })
                     }}
                     onKeyDown={handleKeyDown}
                     placeholder="Reply to this session…"

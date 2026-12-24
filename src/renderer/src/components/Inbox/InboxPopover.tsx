@@ -7,7 +7,7 @@ import type { InboxRow } from '../../../../shared/sharedInbox'
 import { isLinkAllowed } from '../../utils/terminalLinks'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { formatInboxAge, INBOX_KIND_META, shortLink } from './inboxFormat'
-import { InboxReplyBox, InboxReplyToggle } from './InboxReply'
+import { InboxKeptReply, InboxReplyBox, InboxReplyToggle } from './InboxReply'
 import { isAgentSession, useAgentPendingVersion } from '../../utils/agentSession'
 
 const POPOVER_WIDTH = 360
@@ -167,9 +167,9 @@ export function InboxPopover({
                     </div>
                 </div>
                 {/* Beside the row, not in it: the row's click and Enter open the session */}
-                {replyingId === request.id && !where.replyBlocked && (
-                    <InboxReplyBox sessionId={request.sessionId} onClose={() => closeReply(request.id)} />
-                )}
+                {replyingId === request.id && !where.replyBlocked
+                    ? <InboxReplyBox requestId={request.id} sessionId={request.sessionId} onClose={() => closeReply(request.id)} />
+                    : <InboxKeptReply requestId={request.id} onOpen={where.replyBlocked ? null : () => setReplyingId(request.id)} />}
             </li>
         )
     }
