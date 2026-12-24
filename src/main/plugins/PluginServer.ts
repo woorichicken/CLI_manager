@@ -101,21 +101,26 @@ export class PluginServer {
         })
         // a write to a dead pipe is an exit we hear about below, not a throw out of main
         child.stdin?.on('error', () => undefined)
-        child.on('error', (error) => this.addLog(`[app] ${error.message}`))
-        child.on('exit', (code, signal) => {
-            if (this.child !== child) return
-            this.child = null
-            if (this.stdoutRest) this.addLog(this.stdoutRest)
-            if (this.stderrRest) this.addLog(this.stderrRest)
-            this.stdoutRest = ''
-            this.stderrRest = ''
-            const why = signal ? `stopped by ${signal}` : `exited with code ${code ?? '?'}`
-            this.failAll(new Error(`the plugin's server ${why}`))
-            if (!this.stopping) {
-                this.addLog(`[app] ${why}`)
-                this.onExit(why)
-            }
+        child.on('error', (error) => {
+            this.addLog(`[app] ${error.message}`)
+            // Node tells of a process that never came up (its folder is gone, no process is left to be had) by this event alone
+            if (child.pid === undefined) this.ended(child, 'could not start')
         })
+        child.on('exit', (code, signal) => this.ended(child, signal ? `stopped by ${signal}` : `exited with code ${code ?? '?'}`))
+    }
+
+    private ended(child: ChildProcess, why: string): void {
+        if (this.child !== child) return
+        this.child = null
+        if (this.stdoutRest) this.addLog(this.stdoutRest)
+        if (this.stderrRest) this.addLog(this.stderrRest)
+        this.stdoutRest = ''
+        this.stderrRest = ''
+        this.failAll(new Error(`the plugin's server ${why}`))
+        if (!this.stopping) {
+            this.addLog(`[app] ${why}`)
+            this.onExit(why)
+        }
     }
 
     /**
