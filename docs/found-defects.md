@@ -37,6 +37,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: 같은 리뷰, 코드로 확인.
 - Fix direction: `onFrameFocus` 로 그 칸을 활성으로 한다.
 
+### ❓ 끝낸 세션 되돌리기 — 다른 맥에서 이미 끝난 세션이 여기 목록에 10초쯤 다시 보일 수 있다
+- Date: 2026-12-25
+- Where: `src/main/EndedSessions.ts` `timeUp`(실패한 Undo 를 시간이 되면 저절로 되돌림) · `src/main/HostSessions.ts`·`src/main/ForeignSessions.ts`(10초마다 살펴봄).
+- What: 여기서 끝낸 다른 맥의 세션(그 맥 자기 세션, 또는 그 맥이 여기서 연 세션)을 Undo 했는데 설정을 못 써 실패하고, 그사이 그 맥에서 그 세션을 끝낸 때만이다. 설정을 다시 쓸 수 있게 되면 줄이 저절로 돌아왔다가, 다음 살펴보기(10초마다, 그 맥이나 데몬이 답할 때)에 다시 빠진다. 잃는 것은 없다. 두 클래스를 이어 불러 확인했고 앱으로는 안 봤다.
+- Why not fixed: 세션 종류마다 갈래를 두기보다 Undo 의 규칙을 어디서나 같게 둔다(결정 0036).
+- Surfaced by: 결정 0036 의 저절로 되돌리기를 넣으며 끝내는 길을 하나씩 대 본 것.
+
 ### 🐛 4줄 이상인 `/스킬` 메시지는 진짜 Claude Code 가 명령으로 읽지 않는다 — Send to agent 는 늘 그렇다
 - Date: 2026-12-24
 - Where: `src/renderer/src/utils/sendToAgent.ts` `sendToAgentText`(말 + 빈 줄 + 세션 정보 2~3줄) · Chat 에 사람이 직접 쓴 4줄 이상의 `/스킬 …`.
