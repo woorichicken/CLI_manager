@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { test, expect, _electron as electron, type ElectronApplication, type Frame, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -52,7 +52,7 @@ const START = Date.now() - 3_600_000
 const at = (row: number): string => new Date(START + row * 10_000).toISOString()
 
 /** Questions and long answers whose paragraphs are numbered, a table and code in the last one. */
-function writeTranscript(file: string, cwd: string, id: string): void {
+function writeTranscript(file: string, cwd: string, id: string, lastAnswer?: string): void {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const rows: unknown[] = []
     const add = (type: 'user' | 'assistant', text: string): void => {
@@ -72,11 +72,15 @@ function writeTranscript(file: string, cwd: string, id: string): void {
         '```ts\nexport function guard(value: string | undefined): string {\n    if (!value) throw new Error("a value is needed here, and the message says which one is missing")\n    return value.trim()\n}\n```',
         'Run `pnpm test` to see it pass.'
     ].join('\n\n'))
+    if (lastAnswer) {
+        add('user', 'Show me the report')
+        add('assistant', lastAnswer)
+    }
     fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
 }
 
 let env: Record<string, string> = {}
-async function launch(): Promise<Page> {
+async function launch(settings: Record<string, unknown> = {}, lastAnswer?: (home: string) => string): Promise<Page> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1060-'))
     dirs.push(home)
     const project = path.join(home, 'project')
@@ -85,7 +89,7 @@ async function launch(): Promise<Page> {
     const agent = (session: string): { cliSessionId: string; cliToolName: string; cliCommand: string } => {
         const id = conversation[session]
         const transcript = path.join(claudeDir, 'projects', slug(project), `${id}.jsonl`)
-        writeTranscript(transcript, project, id)
+        writeTranscript(transcript, project, id, lastAnswer?.(home))
         return { cliSessionId: id, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` }
     }
     env = { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') }
@@ -98,7 +102,7 @@ async function launch(): Promise<Page> {
             { id: SHELL, name: 'Plain shell' }
         ] }],
         {
-            settings: { previewSessionTabs: false },
+            settings: { previewSessionTabs: false, ...settings },
             // hung on the last answer, so its chip is at the end of the chat
             config: { sessionRelations: [THREAD, THREAD_2].map((to) => ({ from: AGENT, to, kind: 'opened', at: START + 11 * 10_000 - 1, anchor: { turnTs: at(11) } })) },
             env
@@ -434,6 +438,134 @@ test('T1060: one zoom for the split panes, a thread card and the Map\'s panel; t
     await again.waitForFunction(() => Boolean((window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().length), undefined, { timeout: 30_000 })
     await waitForBufferText(again, AGENT, 'Claude Code (mock)', 30_000)
     await expect(own(await showChat(again)).getByTestId('chat-zoom-badge')).toHaveText('125%')
+})
+
+const REPORT = `<!doctype html><html><head><meta charset="utf-8"><title>Report</title><style>
+body{margin:0;font:15px/1.6 -apple-system,sans-serif;color:#1f2937;background:#fff}h1{margin:0;padding:18px 24px;font-size:22px;background:#2563eb;color:#fff}
+p{margin:12px 24px}.row{display:flex;gap:12px;margin:0 24px}button{width:90px;height:32px}</style></head>
+<body><h1>Weekly report</h1><p>The numbers for this week, and what is left to decide.</p>
+<div class="row"><button id="a">First</button><button id="b">Second</button><button id="c">Third</button></div>
+${'<p>One more line of the report, long enough to wrap when the page is narrow, so its width shows.</p>'.repeat(30)}
+<script>window.hits=[];document.addEventListener('click',function(e){window.hits.push(e.target.id||e.target.tagName)})</script></body></html>`
+
+test('T1060: a document in an answer at 125% and 150%', async () => {
+    test.setTimeout(120_000)
+    const page = await launch({ showDocumentsInChat: true }, (home) => {
+        const file = path.join(fs.realpathSync(home), 'report.html')
+        fs.writeFileSync(file, REPORT)
+        return `The report is ready.\n\n\`${file}\``
+    })
+    const { app } = result!
+    const chat = await showChat(page)
+    const main = own(chat)
+    const box = main.getByTestId('chat-composer')
+    const badge = main.getByTestId('chat-zoom-badge')
+    const doc = main.getByTestId('chat-doc')
+    await expect(doc).toHaveAttribute('data-up', 'true', { timeout: 15_000 })
+    const drawnReport = (): Frame | undefined => page.frames().find((candidate) => candidate.url().endsWith('/report.html'))
+    await expect.poll(() => drawnReport() !== undefined, { timeout: 15_000 }).toBe(true)
+    const frame = drawnReport()!
+    const report: unknown[] = []
+
+    for (const [level, times] of [['100%', 0], ['125%', 2], ['150%', 1]] as const) {
+        await box.click()
+        await press(app, '=', times)
+        if (times) await expect(badge).toHaveText(level)
+        const zoom = parseInt(level, 10) / 100
+
+        await doc.getByTestId('chat-doc-toggle').click()
+        await expect(doc).toHaveAttribute('data-state', 'expanded')
+        await page.waitForTimeout(400)
+        const [whole, seen, card, drawnFrame] = [await rect(doc), await rect(scroller(chat)), await rect(doc.locator('.chat-doc-body')), await rect(doc.locator('iframe'))]
+        const inside = await frame.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, ratio: window.devicePixelRatio, sideways: document.documentElement.scrollWidth > window.innerWidth }))
+        report.push({ level, whole, seen, drawnFrame, inside })
+        fs.writeFileSync(path.join(REPO_ROOT, 'tests/terminal/results', LABEL, 't1060-document.json'), JSON.stringify(report, null, 2))
+        await shot(page, `document-1280-${parseInt(level, 10)}`)
+        expect.soft(whole.y, `${level}: its Fold line is on screen`).toBeGreaterThanOrEqual(seen.y - 1)
+        expect.soft(whole.y + whole.height, `${level}: and its end`).toBeLessThanOrEqual(seen.y + seen.height + 1)
+        expect.soft(Math.abs(drawnFrame.width - card.width), `${level}: the page fills the card`).toBeLessThanOrEqual(3)
+        expect.soft(Math.abs(drawnFrame.height - card.height)).toBeLessThanOrEqual(3)
+        expect.soft(drawnFrame.width / inside.width, `${level}: the page is drawn at the chat's zoom`).toBeCloseTo(zoom, 1)
+        expect.soft(inside.sideways, `${level}: its lines wrap in the card`).toBe(false)
+        // a real press at where each button is drawn
+        await frame.evaluate(() => { (window as unknown as { hits: string[] }).hits.length = 0 })
+        for (const id of ['a', 'b', 'c']) {
+            const at = await frame.evaluate((name) => { const r = document.getElementById(name)!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } }, id)
+            const scale = drawnFrame.width / inside.width
+            await page.mouse.click(drawnFrame.x + at.x * scale, drawnFrame.y + at.y * scale)
+        }
+        await page.waitForTimeout(200)
+        expect.soft(await frame.evaluate(() => (window as unknown as { hits: string[] }).hits), `${level}: a press lands on what is drawn there`).toEqual(['a', 'b', 'c'])
+        await doc.getByTestId('chat-doc-toggle').click()
+        await expect(doc).toHaveAttribute('data-state', 'folded')
+    }
+
+})
+
+test('T1060: the question card at 125% and 150%', async () => {
+    test.setTimeout(120_000)
+    const page = await launch()
+    const { app } = result!
+    const chat = await showChat(page)
+    const main = own(chat)
+    const box = main.getByTestId('chat-composer')
+    const badge = main.getByTestId('chat-zoom-badge')
+    const card = main.getByTestId('chat-prompt-card')
+    const cut = (): Promise<string[]> => card.evaluate((element) => {
+        const edge = element.getBoundingClientRect()
+        const out: string[] = []
+        const chat = element.closest('.chat-main')!
+        const [whole, talk, message] = [chat, chat.querySelector('.chat-scroll')!, chat.querySelector('.chat-composer')!].map((part) => part.getBoundingClientRect())
+        if (edge.bottom > message.top || message.bottom > whole.bottom) out.push(`card to ${edge.bottom}, message box ${message.top}–${message.bottom}, chat to ${whole.bottom}`)
+        if (talk.height < 75) out.push(`${talk.height}px of the conversation left`)
+        for (const part of Array.from(element.querySelectorAll<HTMLElement>('.chat-prompt-question, .chat-prompt-option, .chat-prompt-custom, .chat-prompt-body'))) {
+            const r = part.getBoundingClientRect()
+            if (r.left < edge.left - 1 || r.right > edge.right + 1 || part.scrollWidth > part.clientWidth + 1) out.push(`${part.className} ${r.left}–${r.right} in ${edge.left}–${edge.right}`)
+        }
+        return out
+    })
+    const pressable = async (target: Locator): Promise<boolean> => {
+        await target.scrollIntoViewIfNeeded()
+        const at = await rect(target)
+        return target.evaluate((element, [x, y]) => element.contains(document.elementFromPoint(x, y)), [at.x + at.width / 2, at.y + at.height / 2] as const)
+    }
+    const ask = async (question: string): Promise<void> => {
+        await box.fill(question)
+        await box.press('Enter')
+        await expect(card).toBeVisible({ timeout: 10_000 })
+        await page.waitForTimeout(400)
+    }
+    for (const [level, times] of [['125%', 2], ['150%', 1]] as const) {
+        await box.click()
+        await press(app, '=', times)
+        await expect(badge).toHaveText(level)
+        await ask('QUESTION')
+        await shot(page, `question-1280-${parseInt(level, 10)}`)
+        expect(await cut(), level).toEqual([])
+        const options = card.getByTestId('chat-prompt-option')
+        for (let i = 0; i < await options.count(); i++) expect(await pressable(options.nth(i)), `${level}: option ${i + 1}`).toBe(true)
+        const picked = await rect(options.nth(1))
+        await page.mouse.click(picked.x + picked.width / 2, picked.y + picked.height / 2)
+        await waitForBufferText(page, AGENT, 'CHOSE: 파랑', 10_000)
+        await expect(card).toHaveCount(0, { timeout: 10_000 })
+
+        await ask('QUESTION')
+        const field = card.getByTestId('chat-prompt-custom-input')
+        expect(await pressable(field), `${level}: the typed answer`).toBe(true)
+        await field.click()
+        await page.keyboard.type(`초록 ${level}`)
+        await card.getByTestId('chat-prompt-custom-send').click()
+        await waitForBufferText(page, AGENT, `CHOSE: custom 초록 ${level}`, 10_000)
+        await expect(card).toHaveCount(0, { timeout: 10_000 })
+    }
+
+    // four tabs, taller than the room: the card scrolls
+    await resizeMainWindow(app, 900, 700)
+    await ask('FORM4')
+    await shot(page, 'question-form4-900-150')
+    expect(await cut()).toEqual([])
+    const options = card.getByTestId('chat-prompt-option')
+    for (let i = 0; i < await options.count(); i++) expect(await pressable(options.nth(i)), `form option ${i + 1}`).toBe(true)
 })
 
 test('T1060 captures for the review: the main chat at 100, 125 and 150%, 1280 and 900 wide', async () => {

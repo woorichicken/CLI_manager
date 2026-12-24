@@ -347,7 +347,6 @@ export function ModelChip({
     )
 }
 
-/** The agent's mode (5c35cff8). Words only: the terminal's shift+tab changes it, the chat cannot. */
 export function ZoomBadge({ zoom, onReset }: { zoom: number; onReset: () => void }) {
     if (zoom === 1) return null
     const percent = Math.round(zoom * 100)
@@ -366,6 +365,7 @@ export function ZoomBadge({ zoom, onReset }: { zoom: number; onReset: () => void
     )
 }
 
+/** The agent's mode (5c35cff8). Words only: the terminal's shift+tab changes it, the chat cannot. */
 export function ModeChip({ agent, meta }: { agent: ChatAgent | null; meta: ConversationMeta | null }) {
     const mode = meta?.mode
     if (!agent || !mode) return null
