@@ -17,6 +17,9 @@ const STATE_WORDS: Partial<Record<NonNullable<PhoneBot['state']>, string>> = {
     stopped: 'Not running'
 }
 
+/** The session on screen, as PhoneApp writes it in the address: known here also after the list has closed. */
+const sessionOnScreen = (): string | null => new URLSearchParams(window.location.search).get('session')
+
 export function PhoneBotsGroup({
     bots,
     activeId,
@@ -48,9 +51,11 @@ export function PhoneBotsGroup({
             return
         }
         setOpening(bot.name)
+        const before = sessionOnScreen()
         try {
             const opened = await postJson<PhoneBotOpenResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot.name)}/open`, {})
-            onOpened(opened.sessionId)
+            // another session chosen while the bot woke up stays on screen, as on the Mac
+            if (sessionOnScreen() === before) onOpened(opened.sessionId)
         } catch (failure) {
             setProblem({ bot: bot.name, text: failure instanceof PhoneApiError ? failure.message : "Couldn't wake it — the Mac did not answer." })
         } finally {
