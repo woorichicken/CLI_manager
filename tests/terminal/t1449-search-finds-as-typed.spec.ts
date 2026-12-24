@@ -7,24 +7,26 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 
 /**
  * T1449 — In the app, a search finds what was typed also when it reads as a pattern that matches nothing or nearly every
- * line, when it differs in capitals, and when it is only in a file git ignores. Asked of the app and not of one function:
- * which of its searches answers may change, what is found may not.
+ * line, when it differs in capitals, and when it is only in a file git ignores, UTF-8 or not. Asked of the app and not of
+ * one function: which of its searches answers may change, what is found may not.
  */
 
 /** Each line matches the pattern `i++`: more than is read of ripgrep's answer. */
 const PAGES = 1_200
+const PRICES = Buffer.concat([Buffer.from([0xb1, 0xe8, 0xc4, 0xa1]), Buffer.from(',discount\n')]) // «김치» in EUC-KR
 
 let ctx: LaunchResult | undefined
 let folder: string
 
 test.beforeAll(async () => {
     folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't1449-')))
-    const write = (name: string, text: string): void => {
+    const write = (name: string, text: string | Buffer): void => {
         fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
         fs.writeFileSync(path.join(folder, name), text)
     }
     for (let n = 0; n < PAGES; n++) write(`pages/${n}.txt`, `a line in a list ${'x'.repeat(300)}\n`.repeat(5))
-    write('.gitignore', 'local.txt\n')
+    write('.gitignore', 'local.txt\nprices.csv\n')
+    write('prices.csv', PRICES)
     write('code.ts', 'const first = row[0]\nreturn user?.name\nsee the readme\nfor (;;) i++\n/** a note */\n')
     write('local.txt', 'only on this machine\n')
     write('node_modules/left-out.ts', 'const first = row[0]\n')
@@ -48,4 +50,11 @@ for (const [typed, found] of [
     const answer = await ctx!.page.evaluate(([dir, query]) => window.api.searchContent(dir, query), [folder, typed] as const)
     expect(answer.success).toBe(true)
     expect(answer.results.map((row) => `${path.basename(row.relativePath)}:${row.line} ${row.text.trim()}`)).toEqual(found)
+})
+
+test('T1449 a line that is not UTF-8, with what was found marked in it', async () => {
+    const answer = await ctx!.page.evaluate((dir) => window.api.searchContent(dir, 'discount'), folder)
+    const [row] = answer.results
+    expect(row.text.trim()).toBe(PRICES.toString('utf8').trim())
+    expect(row.matches.map(({ start, end }) => row.text.slice(start, end))).toEqual(['discount'])
 })

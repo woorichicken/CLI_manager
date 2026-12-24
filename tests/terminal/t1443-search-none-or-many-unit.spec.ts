@@ -97,3 +97,11 @@ for (const [pattern, lines] of [['apple|pear', ['an apple\n', 'a pear\n']], ['\\
         expect(found(await ripgrepJson(rgPath, folder, pattern, []))).toEqual(lines)
     })
 }
+
+test('T1443 a line that is not UTF-8 is text like the others, and what was found is marked in it', async () => {
+    const line = Buffer.concat([Buffer.from([0xb1, 0xe8, 0xc4, 0xa1]), Buffer.from(',needle,needle\n')]) // «김치» in EUC-KR
+    fs.writeFileSync(path.join(folder, 'prices.csv'), line)
+    const [match] = (await ripgrepJson(rgPath, folder, 'needle', [])).split('\n').filter((text) => text.startsWith('{"type":"match"')).map((text) => JSON.parse(text).data)
+    expect(match.lines).toEqual({ text: line.toString('utf8') })
+    expect(match.submatches.map((part: { start: number; end: number }) => match.lines.text.slice(part.start, part.end))).toEqual(['needle', 'needle'])
+})

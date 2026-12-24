@@ -26,6 +26,20 @@ function answerOf(ended: ExecFileException & { stdout?: string }): string {
     return `${lines}${CUT_LINE}\n`
 }
 
+/**
+ * ripgrep gives a line that is not UTF-8 (a file in EUC-KR) as bytes. It becomes what can be read of it, and the places of
+ * what was found, which ripgrep counts in bytes, are counted in that text.
+ */
+function readable(line: string): string {
+    if (!line.includes('"lines":{"bytes":"')) return line
+    const found = JSON.parse(line)
+    const bytes = Buffer.from(found.data.lines.bytes, 'base64')
+    const place = (offset: number): number => bytes.toString('utf8', 0, offset).length
+    found.data.lines = { text: bytes.toString('utf8') }
+    for (const part of found.data.submatches) Object.assign(part, { start: place(part.start), end: place(part.end) })
+    return JSON.stringify(found)
+}
+
 const AS_PATTERN = ['--smart-case']
 
 /** The letters as they are, small or capital, also in the files git ignores. Not in dot folders, nor in files over 1 MB. */
@@ -58,7 +72,7 @@ function search(rgPath: string, folder: string, query: string, leftOut: readonly
         ...leftOut.map((name) => `--glob=!${name}/`),
         '-e', query,
         '--', '.'
-    ], { cwd: folder }).then(({ stdout }) => stdout, answerOf)
+    ], { cwd: folder }).then(({ stdout }) => stdout, answerOf).then((answer) => answer.split('\n').map(readable).join('\n'))
 }
 
 export interface PullRequestText {
