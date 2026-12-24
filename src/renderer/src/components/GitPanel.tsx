@@ -232,8 +232,8 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
         try {
             const result = await window.api.ghCreatePR(workspacePath, prTitle, prBody)
             if (result.success) {
-                setPrTitle('')
-                setPrBody('')
+                setPrTitle((now) => (now === prTitle ? '' : now))
+                setPrBody((now) => (now === prBody ? '' : now))
                 await checkGitHubAuth() // Refresh PR list
             }
         } catch (err: any) {

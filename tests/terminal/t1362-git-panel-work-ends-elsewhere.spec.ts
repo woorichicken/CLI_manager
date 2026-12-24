@@ -4,7 +4,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1362 — Work begun in Source Control ends in the folder it was begun in, also when the person is looking at another one
  * by then: what was sent is not in the boxes any more, and a failure says why when they come back. Nothing of it shows in
- * the other folder.
+ * the other folder. What was written since it was sent stays.
  */
 
 const ENTRY = `
@@ -87,6 +87,23 @@ test('a pull request made meanwhile leaves its boxes empty', async () => {
     if (!(await title.isVisible())) await view.page.getByTitle('GitHub').click()
     await expect(title).toHaveValue('')
     await expect(view.page.getByPlaceholder(/PR description/)).toHaveValue('')
+    expect(await did()).toEqual(['pr /a Parser'])
+})
+
+test('a title and a description written while a pull request is made are kept', async () => {
+    const title = view.page.getByPlaceholder('PR title')
+    const description = view.page.getByPlaceholder(/PR description/)
+    await view.page.getByTitle('GitHub').click()
+    await title.fill('Parser')
+    await description.fill('Fixes it')
+    await view.page.getByRole('button', { name: 'Create PR' }).click()
+    await waitsFor('pr')
+    await title.fill('Printer')
+    await description.fill('Next one')
+    await call('end', 'pr')
+    await expect(view.page.getByRole('button', { name: 'Create PR' })).toBeEnabled()
+    await expect(title).toHaveValue('Printer')
+    await expect(description).toHaveValue('Next one')
     expect(await did()).toEqual(['pr /a Parser'])
 })
 
