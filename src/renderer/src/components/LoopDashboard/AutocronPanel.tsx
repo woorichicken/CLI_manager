@@ -125,7 +125,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
     const [initial] = useState(asked)
     const [macId, setMacId] = useState<string | null>(owner?.mac.id ?? null)
     const mac = owner?.mac ?? macs.find((entry) => entry.id === macId) ?? null
-    // the Mac picked as it was last listed: gone from the list, its bots are still the ones to pick from, not this Mac's
+    // the Mac picked as it was last listed: gone from the list, its folders and bots are still the ones to pick from, not this Mac's
     const lastListed = useRef(mac)
     if (mac) lastListed.current = mac
     const picked = macId ? lastListed.current : null
@@ -323,19 +323,19 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                             <span className={label}>Folder</span>
                             <div className="flex gap-2">
                                 <input className={field} value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/project" data-testid="autocron-cwd" />
-                                {mac && (
+                                {picked && (
                                     <select
-                                        aria-label={`Folders on ${mac.name}`}
+                                        aria-label={`Folders on ${picked.name}`}
                                         className={`${box} w-40 shrink-0`}
                                         value={there?.folders.some((entry) => entry.path === cwd) ? cwd : ''}
                                         onChange={(e) => e.target.value && setCwd(e.target.value)}
                                         data-testid="autocron-folders"
                                     >
-                                        <option value="">{there ? `Folders on ${mac.name}…` : 'Reading…'}</option>
+                                        <option value="">{there ? `Folders on ${picked.name}…` : 'Reading…'}</option>
                                         {there?.folders.map((entry) => <option key={entry.path} value={entry.path} title={entry.path}>{entry.name}</option>)}
                                     </select>
                                 )}
-                                {!mac && <button
+                                {!picked && <button
                                     type="button"
                                     className="px-2 rounded border border-white/10 text-gray-400 hover:text-gray-200"
                                     title="Choose folder"

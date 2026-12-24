@@ -4,7 +4,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1373 — A new Autocron job is written for another Mac and that Mac leaves the list meanwhile (its host entry removed,
  * out of the group): Save does not make the job on this Mac, with the other's folder in it. When it is listed again, the
- * job goes to it with no loop and no bot of this Mac's in it.
+ * job goes to it with no folder, loop or bot of this Mac's in it.
  */
 
 const ENTRY = `
@@ -89,3 +89,17 @@ for (const [kind, field] of [['new', 'autocron-owner-bot'], ['bot', 'autocron-bo
         await expect(bots.locator('option[value="its-own"]')).toHaveCount(0)
     })
 }
+
+test('with that Mac gone, the folders to pick from are still that Mac\'s', async () => {
+    const theirs = view.page.getByTestId('autocron-folders').locator('option[value="/mini/work"]')
+    const chooseHere = view.page.getByRole('button', { name: 'Choose folder' })
+    await expect(theirs).toHaveCount(1)
+    await expect(chooseHere).toHaveCount(0)
+    await view.page.evaluate(() => (window as unknown as { leave: () => void }).leave())
+    await view.page.waitForTimeout(200)
+    await expect(chooseHere).toHaveCount(0)
+    await expect(theirs).toHaveCount(1)
+    await view.page.getByTestId('autocron-mac').selectOption({ label: 'This Mac' })
+    await expect(chooseHere).toHaveCount(1)
+    await expect(theirs).toHaveCount(0)
+})
