@@ -69,10 +69,11 @@ const AS_PATTERN = ['--smart-case']
 const AS_LETTERS = ['--fixed-strings', '--ignore-case']
 
 /**
- * The letters as they are, small or capital, also in the files git ignores and behind links. Not in dot folders, nor in files
- * over 1 MB. A link that leads nowhere, or back to a folder it is in, makes this a failure.
+ * What the slower search finds, for a search that stands in for it: small or capital, also in the files git ignores and behind
+ * links, not in dot folders, nor in files over 1 MB. A link that leads nowhere, or back to a folder it is in, makes this a failure.
  */
-const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore', '--follow', '--glob=!.*/', SMALL_FILES]
+const AS_THE_SLOWER_SEARCH = ['--ignore-case', '--no-ignore', '--follow', '--glob=!.*/', SMALL_FILES]
+const AS_LETTERS_EVERYWHERE = ['--fixed-strings', ...AS_THE_SLOWER_SEARCH]
 
 /**
  * ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read.
@@ -110,8 +111,8 @@ async function search(rgPath: string, folder: string, query: string, leftOut: re
 
     const answer = await ask(how).catch(async (ended: ExecFileException) => {
         if (!saidTooMuch(ended) || how.includes(SMALL_FILES)) throw ended
-        // small or capital, as the slower search: this answer stands in for its answer. The last of two such flags counts
-        const ofSmallFiles = await ask([...how, SMALL_FILES, '--ignore-case'])
+        // of --smart-case and --ignore-case the last one counts
+        const ofSmallFiles = await ask([...how, ...AS_THE_SLOWER_SEARCH])
         // read whole or not, the large files hold more
         return !ofSmallFiles || wasCut(ofSmallFiles) ? ofSmallFiles : `${ofSmallFiles}${CUT_LINE}\n`
     })

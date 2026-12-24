@@ -83,6 +83,18 @@ test('T1443 a word with a capital is found small too when only a bundle made the
     for (let again = 0; again < 8; again++) expect(found(await ripgrepJson(rgPath, folder, 'Readme', [])).sort(), `search ${again + 1}`).toEqual(['Readme first\n', 'see the readme\n'])
 })
 
+test('T1443 lines in a file git ignores and in a linked folder are found too when only a bundle made the answer too long', async () => {
+    for (const name of ['work', 'work/.git', 'work/.cache', 'elsewhere']) fs.mkdirSync(path.join(folder, name))
+    write('elsewhere/far.ts', 'needle far away\n')
+    fs.symlinkSync('../elsewhere', path.join(folder, 'work', 'linked'))
+    write('work/.gitignore', 'notes.local\n')
+    write('work/notes.local', 'needle on this machine\n')
+    write('work/code.ts', 'needle here\n')
+    write('work/.cache/kept.ts', 'needle in a dot folder\n')
+    write('work/bundle.js', bundleWith('needle'))
+    for (let again = 0; again < 8; again++) expect(found(await ripgrepJson(rgPath, path.join(folder, 'work'), 'needle', [])).sort(), `search ${again + 1}`).toEqual(['needle far away\n', 'needle here\n', 'needle on this machine\n'])
+})
+
 test('T1443 long lines in small files: an answer cut before it has the lines to show is a failure', async () => {
     for (let n = 0; n < 150; n++) write(`small-${n}.ts`, 'needle\n')
     for (let n = 0; n < 40; n++) write(`log-${n}.jsonl`, `{"needle":"${'x'.repeat(100_000)}"}\n`)
