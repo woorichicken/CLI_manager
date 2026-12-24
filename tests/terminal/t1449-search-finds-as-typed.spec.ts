@@ -127,3 +127,12 @@ test('T1449 a word with signs in a large folder, beside a folder that may not be
         fs.chmodSync(closed, 0o700)
     }
 })
+
+test('T1449 a word with a capital, beside a bundle with one long line that holds it', async () => {
+    const dir = otherFolder()
+    const write = writeIn(dir)
+    write('a.md', 'Readme first\n')
+    write('b.ts', 'see the readme\n')
+    write('bundle.js', `Readme ${'x'.repeat(2 * 1024 * 1024)}\n`)
+    for (let again = 0; again < 4; again++) expect((await rowsOf(dir, 'Readme')).sort(), `search ${again + 1}`).toEqual(['a.md:1', 'b.ts:1'])
+})

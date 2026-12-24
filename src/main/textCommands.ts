@@ -110,7 +110,8 @@ async function search(rgPath: string, folder: string, query: string, leftOut: re
 
     const answer = await ask(how).catch(async (ended: ExecFileException) => {
         if (!saidTooMuch(ended) || how.includes(SMALL_FILES)) throw ended
-        const ofSmallFiles = await ask([...how, SMALL_FILES])
+        // small or capital, as the slower search: this answer stands in for its answer. The last of two such flags counts
+        const ofSmallFiles = await ask([...how, SMALL_FILES, '--ignore-case'])
         // read whole or not, the large files hold more
         return !ofSmallFiles || wasCut(ofSmallFiles) ? ofSmallFiles : `${ofSmallFiles}${CUT_LINE}\n`
     })

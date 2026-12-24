@@ -76,6 +76,13 @@ test('T1443 a word with signs is found where it stands also when only a bundle m
     for (let again = 0; again < 8; again++) expect(found(await ripgrepJson(rgPath, folder, '[i]', [])), `search ${again + 1}`).toEqual(['const name = names[i]\n'])
 })
 
+test('T1443 a word with a capital is found small too when only a bundle made the answer too long', async () => {
+    write('a.md', 'Readme first\n')
+    write('b.ts', 'see the readme\n')
+    write('bundle.js', bundleWith('Readme'))
+    for (let again = 0; again < 8; again++) expect(found(await ripgrepJson(rgPath, folder, 'Readme', [])).sort(), `search ${again + 1}`).toEqual(['Readme first\n', 'see the readme\n'])
+})
+
 test('T1443 long lines in small files: an answer cut before it has the lines to show is a failure', async () => {
     for (let n = 0; n < 150; n++) write(`small-${n}.ts`, 'needle\n')
     for (let n = 0; n < 40; n++) write(`log-${n}.jsonl`, `{"needle":"${'x'.repeat(100_000)}"}\n`)
