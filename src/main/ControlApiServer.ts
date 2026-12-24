@@ -124,6 +124,21 @@ function optionalNumber(value: unknown, key: string): number | undefined {
     return n
 }
 
+/** What POST /v1/inbox reads of a body. The MCP tool inbox_notify does not come this way and refuses on its own (controlApiMcp). */
+const INBOX_BODY_FIELDS = ['kind', 'text', 'url', 'sessionId'] as const
+
+/** A body key the route does not read is a caller's mistake (a link sent as `link` is silently lost) — refused, like PATCH /v1/settings refuses an unknown setting. */
+function rejectUnknownFields(body: Record<string, unknown>, known: readonly string[], path: string): void {
+    const unknown = Object.keys(body).filter((key) => !known.includes(key))
+    if (unknown.length === 0) return
+    throw new ControlApiError(
+        400,
+        'unknown_field',
+        `Unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((key) => `"${key}"`).join(', ')}. ${path} takes: ${known.join(', ')}.`,
+        { fields: unknown, known }
+    )
+}
+
 function controlledOnly(query: URLSearchParams): boolean {
     const value = query.get('controlledOnly')
     if (value !== null && value !== '1') {
@@ -695,8 +710,9 @@ export class ControlApiServer {
                 return service.renameSessionFolder(params.folder, name)
             }),
             route('DELETE', '/v1/session-folders/:folder', ({ params }) => service.deleteSessionFolder(params.folder)),
-            route('POST', '/v1/inbox', ({ body, client, caller }) =>
-                service.notifyInbox({
+            route('POST', '/v1/inbox', ({ body, client, caller }) => {
+                rejectUnknownFields(body, INBOX_BODY_FIELDS, 'POST /v1/inbox')
+                return service.notifyInbox({
                     kind: body.kind,
                     text: body.text,
                     url: body.url,
@@ -704,7 +720,7 @@ export class ControlApiServer {
                     client,
                     caller
                 })
-            ),
+            }),
             route('GET', '/v1/hosts', () => service.listRemoteHosts()),
             route('POST', '/v1/hosts', ({ body }) => created(service.addRemoteHost(body))),
             route('POST', '/v1/hosts/:host', ({ params, body }) => service.updateRemoteHost(params.host, body)),
