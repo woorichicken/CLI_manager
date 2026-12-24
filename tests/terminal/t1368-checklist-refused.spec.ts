@@ -16,8 +16,20 @@ let second = false
 let reach = false
 let revNow = 'i'
 let asleep = false
+let readable = false
+let headNow = 'h1'
+let slow = 0
 const asked: string[] = []
-Object.assign(window, { makeRoom: () => { full = false }, api: { addChecklistItem: async (id: string) => { if (!second) return !full; if (id !== 'a') return true; await new Promise((resolve) => setTimeout(resolve, 300)); return false }, editOwnerChecklist: async (_mac: string, _id: string, edit: { kind: string }, rev?: string) => { if (edit.kind !== 'item') return new Promise(() => {}); asked.push(rev + ''); if (asleep) return { ok: false, message: 'Mini is asleep.' }; return rev === revNow ? { ok: true } : { ok: false, changed: true, message: 'It was changed on Mini meanwhile.' } }, getOwnerChecklist: async () => ({ ok: false, message: 'no answer' }) } })
+const updateHead = async (rev?: string) => {
+    asked.push(rev + '')
+    const taken = rev === headNow
+    await new Promise((resolve) => setTimeout(resolve, slow))
+    if (asleep) return { ok: false, message: 'Mini is asleep.' }
+    if (!taken) return { ok: false, changed: true, message: 'It was changed on Mini meanwhile.' }
+    headNow += '+'
+    return { ok: true, value: { headRev: headNow } }
+}
+Object.assign(window, { makeRoom: () => { full = false }, api: { addChecklistItem: async (id: string) => { if (!second) return !full; if (id !== 'a') return true; await new Promise((resolve) => setTimeout(resolve, 300)); return false }, editOwnerChecklist: async (_mac: string, _id: string, edit: { kind: string }, rev?: string) => { if (edit.kind === 'update') return updateHead(rev); if (edit.kind !== 'item') return new Promise(() => {}); asked.push(rev + ''); if (asleep) return { ok: false, message: 'Mini is asleep.' }; return rev === revNow ? { ok: true } : { ok: false, changed: true, message: 'It was changed on Mini meanwhile.' } }, getOwnerChecklist: async () => readable ? { ok: true, value: { checklist: { ...own, id: 'b', title: 'Theirs' }, revs: { rev: headNow, headRev: headNow, itemRevs: { one: 'i' } } } } : { ok: false, message: 'no answer' } } })
 const own = { id: 'a', title: 'Release', client: 'app', createdAt: 1, updatedAt: 1, items: [{ id: 'one', text: 'Build', createdAt: 1 }] }
 const mac = { id: 'mini', name: 'Mini', hostIds: [], direct: true, get reachable() { return reach }, older: false, asOf: null }
 const theirs = { ...own, id: 'b', title: 'Theirs', other: { mac, rev: 'r', itemRevs: { one: 'i' }, project: null, assigneeNames: {}, sessionNames: {} } }
@@ -27,8 +39,10 @@ function Page() {
     const [twoOwn, setTwoOwn] = useState(false)
     Object.assign(window, { twin: () => { reach = true; setSameId(true) }, secondOwn: () => { second = true; setTwoOwn(true) } })
     const [itemRev, setItemRev] = useState('i')
+    const [listRev, setListRev] = useState('r')
+    Object.assign(window, { readMini: () => { reach = true; readable = true; setListRev('h1') }, slowMini: (ms: number) => { slow = ms }, changeHead: () => { headNow = 'h' + (parseInt(headNow.slice(1)) + 1) }, showHead: () => setListRev(headNow) })
     Object.assign(window, { asked, reachMini: () => { reach = true; setItemRev((now) => now + '') }, sleep: () => { asleep = true }, wake: () => { asleep = false }, changeThere: () => { revNow = 'i' + (Number(revNow.slice(1) || 1) + 1) }, showChange: () => setItemRev(revNow) })
-    const lists = [own, twoOwn ? { ...own, id: 'c', title: 'Next' } : sameId ? { ...theirs, id: own.id } : { ...theirs, other: { ...theirs.other, itemRevs: { one: itemRev } } }]
+    const lists = [own, twoOwn ? { ...own, id: 'c', title: 'Next' } : sameId ? { ...theirs, id: own.id } : { ...theirs, other: { ...theirs.other, rev: listRev, itemRevs: { one: itemRev } } }]
     const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: () => {}, index, page: () => setIndex((now) => 1 - now), select: () => {} }
     return <ChecklistPanel nav={nav as never} workspaces={[]} todayKey="2026-12-24" onClose={() => {}} style={{ position: 'fixed', top: 10, left: 10, width: 320 }} />
 }
@@ -179,4 +193,88 @@ test('nor one that did not reach it after the person was told of an earlier chan
     await assign()
     await expect(form).toContainText('changed on Mini')
     expect(await view.page.evaluate(() => (window as unknown as { asked: string[] }).asked)).toEqual(['i', 'i2', 'i2'])
+})
+
+const call = (what: string): Promise<void> => view.page.evaluate((name) => (window as unknown as Record<string, () => void>)[name](), what)
+const askedWith = (): Promise<string[]> => view.page.evaluate(() => (window as unknown as { asked: string[] }).asked)
+const refusal = () => view.page.getByTestId('checklist-owner-problem')
+/** The other Mac's checklist, read whole, with its deadline open. */
+const openDue = async (): Promise<void> => {
+    await call('readMini')
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
+    await view.page.getByTestId('checklist-set-due').click()
+}
+const pickDue = (day: string): Promise<void> => view.page.getByTestId('checklist-due-input').fill(day)
+/** Someone changes the checklist on its Mac, and the panel shows it. */
+const changedThere = async (): Promise<void> => {
+    await call('changeHead')
+    await call('showHead')
+    await view.page.waitForTimeout(100)
+}
+
+test('a deadline refused because the checklist changed goes through when another day is picked', async () => {
+    await openDue()
+    await changedThere()
+    await pickDue('2027-01-05')
+    await expect(refusal()).toContainText('changed on Mini')
+    await pickDue('2027-01-06')
+    await expect.poll(askedWith).toEqual(['h1', 'h2'])
+    await expect(refusal()).toHaveCount(0)
+})
+
+test('a deadline that did not reach the Mac is not put over what someone else set there since', async () => {
+    await openDue()
+    await call('sleep')
+    await pickDue('2027-01-05')
+    await expect(refusal()).toContainText('asleep')
+    await call('wake')
+    await changedThere()
+    await pickDue('2027-01-06')
+    await expect(refusal()).toContainText('changed on Mini')
+    await pickDue('2027-01-07')
+    await expect.poll(askedWith).toEqual(['h1', 'h1', 'h2'])
+})
+
+const slowMini = (ms: number): Promise<void> => view.page.evaluate((wait) => (window as unknown as { slowMini: (ms: number) => void }).slowMini(wait), ms)
+// the refusal comes after the second day is saved, or while that day still waits to be
+for (const answersIn of [1500, 400]) {
+    test(`nor is a day picked before the refusal of the one before it came, ${answersIn} ms later`, async () => {
+        await openDue()
+        await slowMini(answersIn)
+        await changedThere()
+        await pickDue('2027-01-05')
+        await expect.poll(askedWith, { intervals: [20] }).toHaveLength(1)
+        await pickDue('2027-01-06')
+        await expect.poll(askedWith, { timeout: 5_000 }).toHaveLength(2)
+        await view.page.waitForTimeout(answersIn + 200)
+        expect(await askedWith()).toEqual(['h1', 'h1'])
+        await expect(refusal()).toContainText('changed on Mini')
+        // told by now, the next day is about what is shown
+        await pickDue('2027-01-07')
+        await expect.poll(askedWith, { timeout: 5_000 }).toEqual(['h1', 'h1', 'h2'])
+        await expect(refusal()).toHaveCount(0, { timeout: 5_000 })
+    })
+}
+
+test('nor is one picked while the day before it is still asked about, when the first refusal is off the panel again', async () => {
+    await openDue()
+    await slowMini(1500)
+    await changedThere()
+    await pickDue('2027-01-05')
+    await expect.poll(askedWith).toHaveLength(1)
+    await pickDue('2027-01-06')
+    await expect.poll(askedWith).toHaveLength(2)
+    await expect(refusal()).toHaveCount(0)
+    await pickDue('2027-01-07')
+    await expect.poll(askedWith, { timeout: 5_000 }).toEqual(['h1', 'h1', 'h1'])
+    await expect(refusal()).toContainText('changed on Mini')
+    await pickDue('2027-01-08')
+    await expect.poll(askedWith, { timeout: 5_000 }).toEqual(['h1', 'h1', 'h1', 'h2'])
+    // that one is taken; what someone else sets after it is not gone over either
+    await view.page.waitForTimeout(1700)
+    await changedThere()
+    await pickDue('2027-01-09')
+    await expect.poll(askedWith, { timeout: 5_000 }).toEqual(['h1', 'h1', 'h1', 'h2', 'h2+'])
+    await expect(refusal()).toContainText('changed on Mini')
 })

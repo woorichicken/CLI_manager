@@ -48,7 +48,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
     const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
     // one edit of the deadline can save more than once: each starts from what the one before it left
-    const dueEditRef = useRef<{ seen: string | undefined; saved: Promise<void> }>({ seen: undefined, saved: Promise.resolve() })
+    const dueEditRef = useRef<{ seen: string | undefined; saved: Promise<void>; changed?: boolean }>({ seen: undefined, saved: Promise.resolve() })
     // two Macs set up from one copy can hold checklists of the same id
     const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
@@ -146,11 +146,24 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
     }
 
+    // Told that it changed, the day picked next is about the checklist as it is shown by then. Seen to at the pick: a day
+    // is saved a moment after it, and one picked before the person was told must not go over what changed.
+    const pickDue = (): void => {
+        const edit = dueEditRef.current
+        const shown = ops.headSeen()
+        if (!edit.changed || !shown) return
+        edit.seen = shown
+        edit.changed = false
+    }
+
     const saveDue = (due: string | null): void => {
         const edit = dueEditRef.current
         const save = async (): Promise<void> => {
+            // asking again takes the refusal off the panel
+            edit.changed = false
             const answer = await ops.update({ due }, edit.seen)
             if (answer.ok && answer.headRev) edit.seen = answer.headRev
+            if (!answer.ok && answer.changed) edit.changed = true
         }
         edit.saved = edit.saved.then(save, save)
     }
@@ -244,7 +257,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <X size={12} />
                         </button>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2 text-[11px] text-gray-400">
+                    <div onChange={pickDue} className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2 text-[11px] text-gray-400">
                         {other && <OwnerMacMark mac={other.mac} />}
                         {other && other.project && <span data-testid="checklist-project-name" className="max-w-[9rem] truncate" title={`Project on ${other.mac.name}`}>{other.project}</span>}
                         {!other && <select
