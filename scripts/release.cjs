@@ -433,7 +433,7 @@ const BUILT_APPS = [
     { arch: 'x64', folder: 'mac' }
 ]
 
-/** Gatekeeper's own verdict on a built app, who signed it, and whether everything in it runs on the app's chip. */
+/** Gatekeeper's own verdict on a built app, who signed it, and whether everything in it is built for the app's chip. */
 function verifyBuiltApp(arch, appPath) {
     if (!existsSync(appPath)) {
         fail(`${arch} app not found`, appPath)
@@ -458,7 +458,7 @@ function verifyBuiltApp(arch, appPath) {
 
     try {
         const { chip, count, wrong } = checkAppChips(appPath, arch)
-        if (wrong.length === 0) pass(`${arch} programs`, `all ${count} run on ${chip}`)
+        if (wrong.length === 0) pass(`${arch} programs`, `all ${count} built for ${chip}`)
         else fail(`${arch} app holds programs for another chip`, describeWrong(wrong), 'see scripts/after-pack.cjs')
     } catch (error) {
         fail(`${arch} programs could not be read`, error.message)

@@ -6,7 +6,7 @@ import os from 'os'
 import path from 'path'
 
 /**
- * T1410 — every program inside a released app runs on that app's chip.
+ * T1410 — every program inside a released app is built for that app's chip.
  * The packaging hook is the one electron-builder.yml names, called as electron-builder calls it on a folder shaped like
  * a packed app; the release check runs in a throwaway checkout with stand-ins for spctl and codesign. No app is launched.
  */

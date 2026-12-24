@@ -96,7 +96,7 @@ function programsIn(folder) {
     })
 }
 
-/** `arch` is electron-builder's name. `wrong` are the programs that cannot run on it, by their path in the app. */
+/** `arch` is electron-builder's name. `wrong` are the programs not built for it, by their path in the app. */
 function checkAppChips(appPath, arch) {
     const chip = CHIP_NAMES[arch]
     if (!chip) throw new Error(`no such chip: ${arch}`)
@@ -118,10 +118,10 @@ function main() {
     }
     const { chip, count, wrong } = checkAppChips(appPath, arch)
     if (wrong.length === 0) {
-        console.log(`OK — all ${count} programs run on ${chip}`)
+        console.log(`OK — all ${count} programs are built for ${chip}`)
         return 0
     }
-    console.log(`WRONG CHIP — ${wrong.length} of ${count} programs do not run on ${chip}:`)
+    console.log(`WRONG CHIP — ${wrong.length} of ${count} programs are not built for ${chip}:`)
     for (const { file, chips } of wrong) console.log(`  ${file} (${chips.join(' ')})`)
     return 1
 }

@@ -75,7 +75,7 @@ hygiene, typecheck, a fresh `pnpm build` and tests — the tests launch the app 
 
 After the build it asks the artifacts — not the build log — whether they are
 publishable: for the arm64 app and the x64 app alike, `spctl` must report
-`source=Notarized Developer ID` and every program inside must run on the app's chip
+`source=Notarized Developer ID` and every program inside must be built for the app's chip
 (`app-chips.cjs`), and `latest-mac.yml` must advertise the version being released. electron-builder can
 exit 0 with an app Gatekeeper will reject, so the build's own success is not
 evidence.
