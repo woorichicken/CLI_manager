@@ -560,6 +560,8 @@ export function readBotConfig(home: string): { raw: string | null; config: Recor
     const start = readPlainStart(path)
     if (!start || start.cut) return { fixed: 'bad_config' }
     const raw = start.bytes.toString('utf-8')
+    // a save writes the other keys again too: characters that cannot be read would be replaced in them
+    if (!Buffer.from(raw, 'utf-8').equals(start.bytes)) return { fixed: 'bad_config' }
     try {
         const config = JSON.parse(raw) as unknown
         if (!config || typeof config !== 'object' || Array.isArray(config)) return { fixed: 'bad_config' }
