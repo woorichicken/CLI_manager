@@ -5,6 +5,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
  * T1525 — a question of a bot on another Mac was asked again while it was being answered here. That Mac refuses the
  * answer, and the list shows the new question at once, not the old one until the next regular read (20 s). What was
  * typed and why it was refused stay. A question answered elsewhere keeps its box, with the reason, until that read.
+ * One press on a quick reply answers one question: a double-click or a key held down does not answer the new one too.
  */
 
 const ENTRY = `
@@ -96,6 +97,41 @@ test('T1525 a quick reply to the question before shows the new one too', async (
     await expect(view.page.getByText(/question changed/i)).toBeVisible()
     expect(await sent()).toEqual([])
 })
+
+/** The first press goes to the question before; `rest` is what is left of that press once the new question is there. */
+const longPresses: Array<[string, () => Promise<void>, () => Promise<void>]> = [
+    ['double-click', async () => {
+        const at = (await view.page.getByTestId('checklist-item-reply').boundingBox())!
+        await view.page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+        await view.page.mouse.down({ clickCount: 1 })
+        await view.page.mouse.up({ clickCount: 1 })
+    }, async () => {
+        await view.page.mouse.down({ clickCount: 2 })
+        await view.page.mouse.up({ clickCount: 2 })
+    }],
+    ['Enter held down', async () => {
+        await view.page.getByTestId('checklist-item-reply').focus()
+        await view.page.keyboard.down('Enter')
+    }, async () => {
+        for (let i = 0; i < 3; i++) await view.page.keyboard.down('Enter')
+        await view.page.keyboard.up('Enter')
+    }]
+]
+for (const [how, first, rest] of longPresses) {
+    test(`T1525 a quick reply, ${how}: the new question that came up under it is not answered with it`, async () => {
+        await openQuestions()
+        await askAgain()
+        await first()
+        await expect(view.page.getByText('Release to everyone?')).toBeVisible()
+        await rest()
+        await view.page.waitForTimeout(READ_AGAIN_MS)
+        expect(await sent()).toEqual([])
+        await expect(view.page.getByText(/question changed/i)).toBeVisible()
+        // read by now, it is answered by the next press
+        await view.page.getByTestId('checklist-item-reply').click()
+        await expect.poll(sent).toEqual([['q1b', 'Yes']])
+    })
+}
 
 test('T1525 a question answered elsewhere keeps its box and the reason until the next regular read', async () => {
     await openQuestions()
