@@ -83,6 +83,9 @@ asar: true
 # Disable npm rebuild (use electron-rebuild manually before build)
 npmRebuild: false
 
+# Puts node-pty for the app's own chip into each app, before it is signed. node_modules holds one chip's only.
+afterPack: ./scripts/after-pack.cjs
+
 # Cookies on disk are encrypted with the OS key (Keychain item "CLI Manager Safe Storage"). One-way: a build without this fuse cannot read them.
 electronFuses:
   enableCookieEncryption: true
