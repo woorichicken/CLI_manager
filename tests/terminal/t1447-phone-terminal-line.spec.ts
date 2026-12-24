@@ -99,6 +99,28 @@ test('lines read further up are still there after the phone was away', async () 
     await expect(top).toHaveText(read)
 })
 
+test('the wrapped view stays where it was read after the phone was away', async () => {
+    await view.page.addStyleTag({ content: '[data-testid="phone-terminal-fold"] { height: 200px; overflow-y: auto }' })
+    await view.page.getByTestId('phone-terminal-wrap').click()
+    const wrapped = view.page.getByTestId('phone-terminal-fold')
+    await expect(wrapped).toContainText('line 199')
+    const place = (): Promise<{ top: number; end: number }> => wrapped.evaluate((element) => ({ top: Math.round(element.scrollTop), end: element.scrollHeight - element.clientHeight }))
+    const back = async (): Promise<void> => {
+        await view.page.evaluate(() => (window as any).away(60_000))
+        await expect(view.page.getByTestId('phone-terminal')).toHaveAttribute('data-status', 'live')
+        await view.page.waitForTimeout(500)
+    }
+    await wrapped.evaluate((element) => { element.scrollTop = 60 })
+    expect((await place()).end).toBeGreaterThan(100)
+    await back()
+    expect((await place()).top).toBe(60)
+
+    await wrapped.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    await back()
+    const { top, end } = await place()
+    expect(end - top).toBeLessThanOrEqual(1)
+})
+
 test('a line over the limit stays in the box and sends no Enter', async () => {
     const long = 'x'.repeat(LIMIT + 1)
     await type(long)

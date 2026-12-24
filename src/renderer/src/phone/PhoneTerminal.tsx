@@ -306,7 +306,8 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                 <div className="phone-term-sizer" style={natural ? { width: natural.width * scale, height: natural.height * scale } : undefined}>
                     <div ref={host} className="phone-term-host" style={{ transform: `scale(${scale})` }} data-testid="phone-terminal-host" />
                 </div>
-                {wrap && term.status !== 'connecting' && <PhoneTerminalFold term={term} />}
+                {/* once drawn it stays while a new connection is made: taken away, it would come back at its end */}
+                {wrap && (term.size !== null || term.status !== 'connecting') && <PhoneTerminalFold term={term} />}
                 {statusText && <div className="phone-term-status">{statusText}</div>}
             </div>
             {term.notice && <div className="phone-toast" role="status" data-testid="phone-terminal-notice">{term.notice}</div>}

@@ -119,10 +119,13 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 .catch(() => undefined) // not loaded: the fallback stays
         }
         let frame = 0
+        // a snapshot is on its way into the emptied grid: what it shows until then is not the Mac's screen
+        let filling = false
         const changed = (): void => {
-            if (frame || listeners.current.size === 0) return
+            if (frame || filling || listeners.current.size === 0) return
             frame = window.requestAnimationFrame(() => {
                 frame = 0
+                if (filling) return
                 for (const listener of listeners.current) listener()
             })
         }
@@ -148,10 +151,14 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                     case 'snapshot': {
                         // read further up: as far from the end after the new history as before it, as the chat keeps its place
                         const above = term.buffer.active.baseY - term.buffer.active.viewportY
+                        filling = true
                         term.reset()
                         term.resize(message.cols, message.rows)
                         term.write(message.data, () => {
-                            if (above > 0 && termRef.current === term) term.scrollLines(-above)
+                            if (termRef.current !== term) return
+                            filling = false
+                            if (above > 0) term.scrollLines(-above)
+                            changed()
                         })
                         setSize({ cols: message.cols, rows: message.rows })
                         setRole(message.role)

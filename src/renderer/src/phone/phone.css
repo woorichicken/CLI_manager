@@ -936,6 +936,8 @@ body.phone-body #root {
 }
 .phone-term-status {
     position: absolute;
+    /* over the wrapped view, which stays while the terminal connects again */
+    z-index: 2;
     top: 8px;
     left: 50%;
     transform: translateX(-50%);
