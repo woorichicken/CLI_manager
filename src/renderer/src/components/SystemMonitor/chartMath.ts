@@ -19,21 +19,28 @@ export function niceMax(value: number): number {
 }
 
 const TICK_STEPS_MIN = [10, 15, 30, 60, 120, 180, 360, 720, 1440]
+/** Longer than this the words are dates. */
+const DATES_FROM_MS = 1.5 * DAY_MS
 
-/** Round moments of this Mac's clock, few enough to leave `minGapPx` between them. */
+/** Round moments of this Mac's clock, few enough to leave `minGapPx` between them; under dates, each midnight. */
 export function timeTicks(from: number, to: number, width: number, minGapPx = 90): number[] {
     const most = Math.max(2, Math.floor(width / minGapPx))
     const minutes = TICK_STEPS_MIN.find((step) => (to - from) / (step * 60_000) <= most) ?? TICK_STEPS_MIN[TICK_STEPS_MIN.length - 1]
     const midnight = new Date(from)
     midnight.setHours(0, 0, 0, 0)
     const ticks: number[] = []
+    if (to - from > DATES_FROM_MS) {
+        // by the calendar: a day is not always 24 hours
+        for (; midnight.getTime() <= to; midnight.setDate(midnight.getDate() + 1)) if (midnight.getTime() >= from) ticks.push(midnight.getTime())
+        return ticks
+    }
     for (let at = midnight.getTime(); at <= to; at += minutes * 60_000) if (at >= from) ticks.push(at)
     return ticks
 }
 
 export const tickWords = (at: number, from: number, to: number): string => {
     const date = new Date(at)
-    return to - from > 1.5 * DAY_MS ? `${MONTHS[date.getMonth()]} ${date.getDate()}` : `${pad(date.getHours())}:${pad(date.getMinutes())}`
+    return to - from > DATES_FROM_MS ? `${MONTHS[date.getMonth()]} ${date.getDate()}` : `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 /** Runs of points that have a value: a line is drawn along each, never from one to the next, nor over a gap shorter than a point. */

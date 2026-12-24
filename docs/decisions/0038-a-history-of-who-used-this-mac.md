@@ -59,6 +59,14 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
   - Asked through the API for a stretch that ends while CLI Manager was closed after being killed, the answer is «asleep, or
     recording paused»: only the start that comes later tells it was closed.
   - After the clock is set back, a sleep that spans the time CLI Manager was quit by the old clock is «closed».
+- **What a program used is counted once, also when it ran as another user.** macOS adds the time of a child that ended to its
+  parent whoever the child ran as: measured on 2026-12-25 with the setuid `/usr/bin/top` (it runs as root) under a process of this
+  user, directly and with a shell between, about 1,015 ms each. Not measured with `sudo` itself, which asks for a password. Another
+  user's program is looked at once a minute, so until the next look as much of its parent's time as was counted of it is held back.
+  No stretch is told to have used more than all cores.
+- **Which session a program belongs to is not kept over a start of CLI Manager.** One that its session left behind has a row of its
+  own from then on. Its growth is «not known» until it grows past its first record there: it is not told as new.
+- **A session counts while its shell runs.** What it left behind stays its own in «who used it», and is no session in the count.
 - **A helper that ends four times in ten minutes** is left alone for half an hour, then tried again. Until then there is no «now»:
   its last numbers are not shown as such.
 - **«Now» is one reading**: CPU, cores, memory, and the sessions of this Mac that run, work or wait come from the same tick.

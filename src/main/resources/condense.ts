@@ -66,7 +66,7 @@ export function condenseSystem(rows: SystemRow[]): SystemRow {
  * `sameUser`: the names in the log that are one user — a session renamed in between is not two.
  */
 export function condenseUsers(stretches: Array<{ ms: number; users: UserRow[] }>, sameUser: (who: number) => string = String): UserRow[] {
-    const all = new Map<string, { last: UserRow; used: number; measuredMs: number; cpuPeak: number | null; memPeakMB: number }>()
+    const all = new Map<string, { last: UserRow; used: number; measuredMs: number; unmeasuredMs: number; cpuPeak: number | null; memPeakMB: number }>()
     const total = stretches.reduce((sum, s) => sum + s.ms, 0)
     for (const { ms, users } of stretches) {
         for (const user of users) {
@@ -76,12 +76,14 @@ export function condenseUsers(stretches: Array<{ ms: number; users: UserRow[] }>
                 last: user,
                 used: (kept?.used ?? 0) + (user.cpu ?? 0) * ms,
                 measuredMs: (kept?.measuredMs ?? 0) + (user.cpu === null ? 0 : ms),
+                unmeasuredMs: (kept?.unmeasuredMs ?? 0) + (user.cpu === null ? ms : 0),
                 cpuPeak: user.cpuPeak === null ? kept?.cpuPeak ?? null : Math.max(kept?.cpuPeak ?? 0, user.cpuPeak),
                 memPeakMB: Math.max(kept?.memPeakMB ?? 0, user.memPeakMB)
             })
         }
     }
-    return [...all.values()].map(({ last, used, measuredMs, cpuPeak, memPeakMB }) => ({
-        ...last, cpu: measuredMs > 0 ? Math.round(used / total) : null, cpuPeak, memPeakMB
+    return [...all.values()].map(({ last, used, measuredMs, unmeasuredMs, cpuPeak, memPeakMB }) => ({
+        // not there is 0, not measured is not
+        ...last, cpu: measuredMs > 0 ? Math.round(used / (total - unmeasuredMs)) : null, cpuPeak, memPeakMB
     }))
 }
