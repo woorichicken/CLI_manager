@@ -7,7 +7,7 @@ import type { PtyDaemonRunning } from '../../../shared/types'
 export function DaemonVersion({ daemon, appVersion }: { daemon: PtyDaemonRunning; appVersion: string }) {
     const started = new Date(daemon.startedAtMs)
     const older = daemon.version !== appVersion
-    const since = `Running since ${started.toLocaleString()}.`
+    const since = `Running since ${started.toLocaleString('en-US')}.`
     return (
         <div
             data-testid="settings-daemon-version"
@@ -15,7 +15,7 @@ export function DaemonVersion({ daemon, appVersion }: { daemon: PtyDaemonRunning
             className={`text-[10px] ${older ? 'text-amber-300/80' : 'text-gray-500'}`}
             title={older ? `${since} It keeps your sessions through app updates, so it stays on the version that started it until every session in it has ended.` : since}
         >
-            {daemon.version ? `daemon v${daemon.version}` : `daemon since ${started.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}
+            {daemon.version ? `daemon v${daemon.version}` : `daemon since ${started.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}
         </div>
     )
 }
