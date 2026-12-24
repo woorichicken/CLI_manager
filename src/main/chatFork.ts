@@ -67,6 +67,9 @@ export function claudePermissionMode(words: string | null | undefined): string |
 
 const SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 const PERMISSION_MODE = '--permission-mode'
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+const asWritten = (words: { raw: string }[]): string => words.map((word) => word.raw).join(' ')
 
 /** The command's words without the flags that pick a start mode; null when there were none to take out. */
 function withoutModeFlags(words: { text: string; raw: string }[]): { text: string; raw: string }[] | null {
@@ -89,27 +92,46 @@ function withoutModeFlags(words: { text: string; raw: string }[]): { text: strin
 }
 
 /**
+ * `command` with the alias it runs written out where the shell would put it: a `NAME=value` before it and what the
+ * alias runs first stay in front. `namedMode`: the alias picked a start mode, taken out here. Null: no alias is left.
+ */
+function writeOutAlias(command: string, seen: Set<string>, resolveAlias?: AliasResolver): { command: string; namedMode: boolean } | null {
+    const last = lastCommandWords(command)
+    const at = last ? last.words.findIndex((word) => !ASSIGNMENT.test(word.text)) : -1
+    if (!last || at < 0) return null
+    const name = last.words[at].text
+    if (name === 'claude' || seen.has(name)) return null
+    seen.add(name)
+    const expansion = resolveAlias?.(name)
+    const inner = expansion ? lastCommandWords(expansion) : null
+    if (!expansion || !inner) return null
+    const kept = withoutModeFlags(inner.words)
+    const before = command.slice(0, last.start) + last.words.slice(0, at).map((word) => `${word.raw} `).join('')
+    return {
+        command: before + expansion.slice(0, inner.start) + asWritten([...(kept ?? inner.words), ...last.words.slice(at + 1)]),
+        namedMode: kept !== null
+    }
+}
+
+/**
  * `command` started in permission mode `mode` (a `--permission-mode` value) instead of the one it names
  * (fb-1117 d2b9bf31): a fork kept the parent's start command, so a parent opened with
  * `--permission-mode default` and switched to auto with Shift+Tab forked a child that asked for every tool.
  * Measured on 2.1.326: the last `--permission-mode` wins, but `--dangerously-skip-permissions` beats any of
- * them — so both are taken out of the agent's own words (and out of an alias that hides them, which is
- * then typed expanded) before `--permission-mode <mode>` is added. A command it cannot read gets the flag
- * added as it is. `mode` null: the command as it was.
+ * them — so both are taken out of the agent's own words, and out of an alias that hides them (or runs one
+ * that does), which is then typed expanded as far as the last that names a mode, before `--permission-mode
+ * <mode>` is added. A command it cannot read gets the flag added as it is. `mode` null: the command as it was.
  */
 export function withPermissionMode(command: string, mode: string | null, resolveAlias?: AliasResolver): string {
     if (!mode) return command
     const last = lastCommandWords(command)
     if (!last) return `${command} ${PERMISSION_MODE} ${mode}`
-    const prefix = command.slice(0, last.start)
-    let words = withoutModeFlags(last.words) ?? last.words
-    // an alias carrying a mode flag (`cldy` = claude --dangerously-skip-permissions): its expansion is typed instead
-    const executable = words[0]
-    const expansion = executable && executable.text !== 'claude' ? resolveAlias?.(executable.text) : undefined
-    const expanded = expansion ? lastCommandWords(expansion) : null
-    const expandedWords = expanded && expanded.start === 0 ? withoutModeFlags(expanded.words) : null
-    if (expandedWords && expandedWords.length > 0) words = [...expandedWords, ...words.slice(1)]
-    return `${prefix}${words.map((word) => word.raw).join(' ')} ${PERMISSION_MODE} ${mode}`
+    let typed = command.slice(0, last.start) + asWritten(withoutModeFlags(last.words) ?? last.words)
+    const seen = new Set<string>()
+    for (let next = writeOutAlias(typed, seen, resolveAlias); next; next = writeOutAlias(next.command, seen, resolveAlias)) {
+        if (next.namedMode) typed = next.command
+    }
+    return `${typed} ${PERMISSION_MODE} ${mode}`
 }
 
 /**
