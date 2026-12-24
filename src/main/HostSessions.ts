@@ -210,6 +210,9 @@ export class HostSessions {
                     down = true
                     return null
                 })
+                // taken out of the list while it was asked: nothing would close here again what is shown now
+                const isListed = (): boolean => this.deps.hosts().some((entry) => entry.target === host.target)
+                if (!isListed()) continue
                 this.deps.noteLook?.(host, down ? 'down' : live === null ? 'unsupported' : 'ok')
                 if (live === null) continue
                 const settings = this.settings()
@@ -222,21 +225,16 @@ export class HostSessions {
                     else delete next[host.target]
                     this.save({ dismissed: next })
                 }
-                for (const id of plan.drop) {
-                    this.dropping.add(id)
-                    try {
-                        this.deps.setRelationsAside?.(id)
-                        this.related.delete(id)
-                        this.deps.close(id)
-                    } catch (error) {
-                        console.warn('[host-sessions] could not close', id, error)
-                    } finally {
-                        this.dropping.delete(id)
-                    }
-                }
+                for (const id of plan.drop) this.letGo(id)
                 for (const info of plan.adopt) {
-                    await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
+                    if (!isListed()) break
+                    const isShown = await this.deps.open(info, host).then(() => true, (error) => {
+                        console.warn('[host-sessions] could not show', info.id, error)
+                        return false
+                    })
+                    if (isShown && !isListed()) this.letGo(info.id)
                 }
+                if (!isListed()) continue
                 this.deps.bringRelationsBack?.()
                 this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
                 if (live.some(t => !t.exited)) this.deps.refreshMetadata?.(host)
@@ -249,6 +247,19 @@ export class HostSessions {
                 this.again = false
                 void this.tick()
             }
+        }
+    }
+
+    private letGo(id: string): void {
+        this.dropping.add(id)
+        try {
+            this.deps.setRelationsAside?.(id)
+            this.related.delete(id)
+            this.deps.close(id)
+        } catch (error) {
+            console.warn('[host-sessions] could not close', id, error)
+        } finally {
+            this.dropping.delete(id)
         }
     }
 

@@ -9,6 +9,7 @@ import { MacGroup, TELL_LEAVING_MAX_MS, type NewMac } from '../../src/main/group
 import { GroupNet } from './fixtures/group-net'
 import { GroupSshNet } from './fixtures/group-ssh-net'
 import { GroupLogins, LOOK_FOR_MS } from '../../src/main/group/GroupLogins'
+import { HostSessions } from '../../src/main/HostSessions'
 import { RemoteHostStore } from '../../src/main/RemoteHostStore'
 import { ownLogin, sshRun } from './fixtures/ssh-box'
 
@@ -477,6 +478,21 @@ test.describe('T1005 taking a Mac out', () => {
         } finally {
             fs.rmSync(dir, { recursive: true, force: true })
         }
+    })
+
+    for (const when of ['its list was being read', 'one of its sessions was being shown']) test(`taken out while ${when}: none of its sessions comes back`, async () => {
+        let hosts = [{ target: 'mini', hostId: 'h-mini', name: 'Mini' }]
+        const shown: string[] = []
+        const live = ['s-1', 's-2'].map((id) => ({ id, pid: 1, exited: false, hostOwn: true, meta: { name: id } }))
+        const takeOut = (): void => { hosts = [] }
+        const sessions = new HostSessions({
+            store: { get: () => undefined, set: () => undefined }, hosts: () => hosts,
+            list: async () => { if (when.startsWith('its list')) takeOut(); return live },
+            open: async (info: { id: string }) => { takeOut(); await Promise.resolve(); shown.push(info.id) },
+            close: (id: string) => { shown.splice(shown.indexOf(id), 1) }
+        } as never)
+        await sessions.tick()
+        expect(shown).toEqual([])
     })
 
     test('an old word does not bring it back; taken in again it is back everywhere', async () => {

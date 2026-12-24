@@ -134,7 +134,7 @@ test('T1006 the sessions on it leave the list and run on', async () => {
 })
 
 /** Three sessions of the MacBook's list, ended with an Undo that still waits: one it opened on the Mini, the Mini's own, one of its own. */
-async function endedAndWaiting(run: (pair: Pair & { opened: string; waiting: () => Promise<string[]>; undo: (id: string) => Promise<boolean>; listed: (call: Api) => Promise<string[]>; remove: () => Promise<void>; end: () => Promise<void> }) => Promise<void>): Promise<void> {
+async function endedAndWaiting(run: (pair: Pair & { opened: string; waiting: () => Promise<string[]>; undo: (id: string) => Promise<boolean>; listed: (call: Api) => Promise<string[]>; ofTheMini: () => Promise<string[]>; remove: () => Promise<void>; end: () => Promise<void> }) => Promise<void>): Promise<void> {
     await withTwoMacs(undefined, async (pair) => {
         const { mac, macCall, miniCall, miniSession, macSession } = pair
         const { page } = mac
@@ -149,6 +149,7 @@ async function endedAndWaiting(run: (pair: Pair & { opened: string; waiting: () 
         const waiting = (): Promise<string[]> => page.evaluate(async () => (await window.api.getEndedSessions()).map((ended) => ended.sessionId))
         await run({
             ...pair, opened, listed, waiting,
+            ofTheMini: async () => (await macCall('GET', '/v1/sessions?scope=all')).json.filter((session: { remote: unknown }) => session.remote).map((session: { name: string }) => session.name),
             undo: (id) => page.evaluate((session) => window.api.undoSessionEnd(session), id),
             remove: async () => {
                 await row(page, 'Mini').getByTestId('group-mac-remove').click()
@@ -168,7 +169,7 @@ async function endedAndWaiting(run: (pair: Pair & { opened: string; waiting: () 
 
 test('T1006 what waits for its Undo: ended there before its Mac goes, let go of when it is that Mac\'s own, and the other ones wait on', async () => {
     test.setTimeout(240_000)
-    await endedAndWaiting(async ({ macCall, miniCall, miniSession, macSession, opened, listed, waiting, undo, remove, end }) => {
+    await endedAndWaiting(async ({ macCall, miniCall, miniSession, macSession, opened, listed, ofTheMini, waiting, undo, remove, end }) => {
         await end()
         await remove()
         await expect.poll(waiting, { timeout: 5_000 }).toEqual([macSession])
@@ -178,13 +179,14 @@ test('T1006 what waits for its Undo: ended there before its Mac goes, let go of 
         await miniCall('POST', `/v1/sessions/${miniSession}/input`, { text: 'still here' })
         await expect.poll(async () => JSON.stringify((await miniCall('GET', `/v1/sessions/${miniSession}/output`)).json), { timeout: 20_000 }).toContain('still here')
         await expect.poll(async () => (await miniCall('GET', '/v1/group')).json.group, { timeout: 30_000 }).toBeNull()
-        expect(await listed(macCall)).toEqual([macSession])
+        expect(await listed(macCall)).toContain(macSession)
+        expect(await ofTheMini()).toEqual([])
     })
 })
 
 test('T1006 taken out on another Mac: what waited for its Undo does not come back', async () => {
     test.setTimeout(240_000)
-    await endedAndWaiting(async ({ macCall, macSession, opened, miniSession, listed, waiting, undo, end, macApi }) => {
+    await endedAndWaiting(async ({ macCall, macSession, opened, miniSession, listed, ofTheMini, waiting, undo, end, macApi }) => {
         const { group } = (await macCall('GET', '/v1/group')).json
         const [me, mini] = ['MacBook', 'Mini'].map((name) => group.rows.find((entry: { name: string }) => entry.name === name))
         await end()
@@ -198,21 +200,27 @@ test('T1006 taken out on another Mac: what waited for its Undo does not come bac
         expect((await macCall('GET', '/v1/group')).json.group).toBeNull()
         for (const id of [opened, miniSession]) expect(await undo(id)).toBe(false)
         expect(await undo(macSession)).toBe(true)
-        expect(await listed(macCall)).toEqual([macSession])
+        expect(await listed(macCall)).toContain(macSession)
+        expect(await ofTheMini()).toEqual([])
     })
 })
 
 test('T1006 a Mac that does not answer is taken out without a wait', async () => {
     test.setTimeout(240_000)
-    await endedAndWaiting(async ({ mini, mac, macCall, macSession, listed, waiting, remove, end, daemonPid }) => {
-        await closeApp(mini)
-        process.kill(daemonPid, 'SIGKILL')
-        await expect(row(mac.page, 'Mini').locator('[data-group-mac-chip]')).toHaveText(/^Off/, { timeout: 60_000 })
-        await end()
-        await remove()
-        await expect.poll(async () => (await macCall('GET', '/v1/group')).json.group, { timeout: 2_000 }).toBeNull()
-        expect(await waiting()).toEqual([macSession])
-        expect(await listed(macCall)).toEqual([])
+    await endedAndWaiting(async ({ mini, mac, macCall, macSession, ofTheMini, waiting, remove, end, daemonPid }) => {
+        // asleep: nothing there answers, and nothing says so
+        const asleep = [mini.app.process().pid!, daemonPid]
+        for (const pid of asleep) process.kill(pid, 'SIGSTOP')
+        try {
+            await expect(row(mac.page, 'Mini').locator('[data-group-mac-chip]')).toHaveText(/^Off/, { timeout: 90_000 })
+            await end()
+            await remove()
+            await expect.poll(async () => (await macCall('GET', '/v1/group')).json.group, { timeout: 2_000 }).toBeNull()
+            expect(await waiting()).toEqual([macSession])
+            expect(await ofTheMini()).toEqual([])
+        } finally {
+            for (const pid of asleep) process.kill(pid, 'SIGCONT')
+        }
     })
 })
 
