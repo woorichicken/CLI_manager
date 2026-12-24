@@ -169,16 +169,16 @@ function stitch(buffer: PathBuffer, columns: number, fromRow: number, toRow: num
         const current = readRow(buffer, row)
         if (!current) break
         const rowEntries = current.entries
-        // Trailing blanks are painted padding, not text — except the single gap that separates words.
+        const more = continuesBelow(buffer, row, columns)
+        // Trailing blanks are painted padding, not text — unless the line goes on by itself below: what was printed there is a space.
         let keep = rowEntries.length
-        while (keep > 0 && rowEntries[keep - 1].ch === ' ') keep--
+        while (keep > 0 && rowEntries[keep - 1].ch === ' ' && (more !== 'wrap' || rowEntries[keep - 1].col >= current.painted)) keep--
         const kind = row > first ? continuesBelow(buffer, row - 1, columns) : null
         let from = 0
         if (kind === 'indent') {
             while (from < rowEntries.length && WHITESPACE.test(rowEntries[from].ch)) from++
         }
         for (let i = from; i < keep; i++) entries.push(rowEntries[i])
-        const more = continuesBelow(buffer, row, columns)
         if (!more && row >= toRow) break
         if (!more) {
             // A hard line break between two rows of the selection: keep it as whitespace.
