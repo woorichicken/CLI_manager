@@ -44,12 +44,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: 넘겨받은 질문이 누구에게서 왔는지 고치던 것(T888)의 리뷰.
 - Fix direction: 다른 맥의 체크리스트에도 결과를 보인다. 「Send again」 은 주인 맥에 부탁한다.
 
-### 🐛 체크리스트 — 이 맥의 세션에서 에이전트가 끝나고 셸만 남으면, 답이 그 셸에 들어간다
+### 🐛 체크리스트 — 답을 보낼 때, 에이전트가 끝나고 셸만 남은 세션을 아직 다 가르지 못한다
 - Date: 2026-12-25
-- Where: `src/main/ControlApiService.ts` `finishWakeAfterAnswer` — 세션 담당에게 칠 때 셸이 앞인지 안 본다. 봇 깨우기·예약·Loop 는 본다.
-- What: `[Item #n «…» answered] …` 과 Enter 가 셸로 간다. 전부터 있던 것이고, 다른 맥 세션은 막았다(T925).
-- Surfaced by: 다른 맥 세션의 같은 길을 고치던 중.
-- Fix direction: 이 맥 세션에는 `requireForeground: 'not-shell'` 을 넘긴다. 못 보낸 답은 이미 「Send again」 으로 남는다.
+- Where: `src/main/ControlApiService.ts` `finishWakeAfterAnswer` · `refuseRemoteShell`.
+- What: 다른 맥의 CLI Manager 에서 도는 세션은 셸만 앞에 있으면 보내지 않고 「Send again」 으로 남긴다(T925). 이 맥의 세션, ssh + tmux 세션, 감싼 스크립트가 안쪽 셸을 남긴 세션은 아직 가르지 못한다. 봇 깨우기·예약·Loop 는 이 맥에서 이미 가른다.
+- Surfaced by: 다른 맥 세션의 답을 고치던 중과 그 리뷰.
+- Fix direction: 화면이 아니라 세션이 도는 맥에 앞에 있는 프로그램을 묻는다(tmux 는 칸의 pid 로). 끝난 에이전트의 입력칸은 화면에 남을 수 있어 화면으로는 못 정한다.
 
 ### 🐛 Electron — 보이지 않는 창에서 자동완성 목록(`<datalist>`)이 뜨면 앱이 죽는다
 - Date: 2026-12-23
