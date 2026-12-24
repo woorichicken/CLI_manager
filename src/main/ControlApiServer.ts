@@ -42,6 +42,8 @@ type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
 
 interface RequestContext {
     body: Record<string, unknown>
+    /** Something came with it, also where a body is not read (DELETE). */
+    hasBody?: boolean
     query: URLSearchParams
     params: Record<string, string>
     client: string
@@ -406,6 +408,7 @@ export class ControlApiServer {
 
                 const result = await r.handler({
                     body,
+                    hasBody: Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined,
                     query: url.searchParams,
                     params,
                     client: sanitizeClient(req.headers['x-client-name'], 'api'),
@@ -713,9 +716,9 @@ export class ControlApiServer {
             route('GET', '/v1/group', () => service.macGroup()),
             route('POST', '/v1/group/macs', async ({ body, forwarded }) => created(await service.addToMacGroup(body, forwarded))),
             route('GET', '/v1/group/macs/:mac/removal', ({ params }) => service.macRemoval(params.mac)),
-            route('DELETE', '/v1/group/macs/:mac', ({ params, query, body, forwarded }) => {
+            route('DELETE', '/v1/group/macs/:mac', ({ params, query, hasBody, forwarded }) => {
                 // a caller that means «only look» must not take the Mac out
-                if ([...query.keys()].length || Object.keys(body).length) throw new ControlApiError(400, 'bad_request', 'This call takes nothing else. GET /v1/group/macs/:mac/removal says what it would do.')
+                if (query.size || hasBody) throw new ControlApiError(400, 'bad_request', 'This call takes nothing else. GET /v1/group/macs/:mac/removal says what it would do.')
                 return service.removeFromMacGroup(params.mac, forwarded)
             }),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
