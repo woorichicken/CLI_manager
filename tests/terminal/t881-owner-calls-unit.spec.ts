@@ -148,7 +148,7 @@ test.describe('T881 an edit is asked of the owner, once', () => {
         // once the file is there, a passed-on call ends as it says; `hang` never ends
         fs.writeFileSync(ssh, [
             '#!/bin/sh',
-            `if [ -f '${words}' ]; then case "$*" in *"-W "*) grep -qx hang '${words}' && sleep 30; cat '${words}' >&2; sleep 0.1; exit 255 ;; esac; fi`,
+            `if [ -f '${words}' ]; then case "$*" in *"-W "*) grep -qx hang '${words}' && sleep 30; cat '${words}' >&2; sleep 0.1; grep -q '^climanager: ' '${words}' && exit 77; exit 255 ;; esac; fi`,
             `exec '${path.join(box.bin, 'ssh')}' "$@"`,
             ''
         ].join('\n'))
@@ -167,6 +167,8 @@ test.describe('T881 an edit is asked of the owner, once', () => {
             // the host took the connection but not the greeting (ssh 10.5)
             'Connection timed out during banner exchange\nConnection to 192.0.2.1 port 22 timed out',
             'kex_exchange_identification: read: Connection reset by peer\nConnection reset by 192.0.2.1 port 22',
+            // the host's gate, which ends with 77
+            'climanager: this Mac is not in the group',
             'Connection to mini closed by remote host.',
             // one that was up can end with the same last line
             'Connection reset by 192.0.2.1 port 22',
@@ -180,6 +182,6 @@ test.describe('T881 an edit is asked of the owner, once', () => {
             const error = await call().then(() => null, (e: RemoteApiError) => e)
             reached[said] = error!.mayHaveReached
         }
-        expect(Object.values(reached)).toEqual([false, false, false, false, false, false, true, true, true, true, true])
+        expect(Object.values(reached)).toEqual([false, false, false, false, false, false, false, true, true, true, true, true])
     })
 })

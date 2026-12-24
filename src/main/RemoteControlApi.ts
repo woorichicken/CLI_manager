@@ -24,6 +24,9 @@ const REMOTE_PORT_PATTERN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/
 const REMOTE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
 /** ssh's words when the host has no listener on the forwarded port (`-W` implies ExitOnForwardFailure). */
 const FORWARD_REFUSED = /open failed|stdio forwarding failed/i
+/** How a group's gate on the host ends a connection it does not let in (decision 0035): before anything reaches the API. */
+const GATE_REFUSED = 77
+
 /**
  * The last thing ssh says when it never got a session on the host (OpenSSH 9/10): nothing was sent. Earlier lines do not
  * tell — «Load key …: Permission denied» comes before a connection made with another key — and any other end may have
@@ -367,7 +370,7 @@ export class RemoteControlApi {
     private sshFailure(label: string, stderr: string, code: number | null, sending = false): RemoteApiError {
         const last = lastStderrLine(stderr)
         const why = last ? maskSshLine(last) : code === 255 ? 'ssh could not connect.' : `ssh ended (exit ${code ?? 'signal'}).`
-        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && !neverConnected(stderr))
+        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && code !== GATE_REFUSED && !neverConnected(stderr))
     }
 
     private send(destination: string, label: string, credentials: Credentials, request: RemoteApiRequest, deadline: number): Promise<SendOutcome> {
