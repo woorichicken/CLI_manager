@@ -44,6 +44,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: 넘겨받은 질문이 누구에게서 왔는지 고치던 것(T888)의 리뷰.
 - Fix direction: 다른 맥의 체크리스트에도 결과를 보인다. 「Send again」 은 주인 맥에 부탁한다.
 
+### 🐛 체크리스트 — 이 맥의 세션에서 에이전트가 끝나고 셸만 남으면, 답이 그 셸에 들어간다
+- Date: 2026-12-25
+- Where: `src/main/ControlApiService.ts` `finishWakeAfterAnswer` — 세션 담당에게 칠 때 셸이 앞인지 안 본다. 봇 깨우기·예약·Loop 는 본다.
+- What: `[Item #n «…» answered] …` 과 Enter 가 셸로 간다. 전부터 있던 것이고, 다른 맥 세션은 막았다(T925).
+- Surfaced by: 다른 맥 세션의 같은 길을 고치던 중.
+- Fix direction: 이 맥 세션에는 `requireForeground: 'not-shell'` 을 넘긴다. 못 보낸 답은 이미 「Send again」 으로 남는다.
+
 ### 🐛 Electron — 보이지 않는 창에서 자동완성 목록(`<datalist>`)이 뜨면 앱이 죽는다
 - Date: 2026-12-23
 - Where: Electron 자체(본체 프로세스 SIGSEGV). 제품에서 남은 자리는 Autocron 폼의 Agent 칸(`AutocronPanel.tsx` `autocron-agents`) 하나.

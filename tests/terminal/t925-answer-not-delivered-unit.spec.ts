@@ -243,6 +243,30 @@ test('T925 an item whose own words read like a question is typed and sent', asyn
     expect(writes[1]).toBe('\r')
 })
 
+test('T925 a session on another Mac whose agent ended: nothing goes to its shell, and the answer goes once the agent is back', async () => {
+    const it = setup()
+    const { mirror, paint, writes } = await withScreen(it)
+    const worker = (it.data.workspaces as Array<{ sessions: Array<Record<string, unknown>> }>)[0].sessions[0]
+    const conversation = { agent: 'claude', id: 'c-1' }
+    const ended: Array<[string, object, string[]]> = [
+        ['only a shell, and its Mac says so', {}, ['me@mini ~ %']],
+        ['its Mac has not said so yet', { conversation }, ['Resume this session with:', 'claude --resume c-1', 'me@mini ~ %']],
+        ['the agent\'s last box is still on screen', {}, [...inputBox(), 'me@mini ~ %']]
+    ]
+    for (const [why, says, screen] of ended) {
+        worker.remote = { host: 'mini', via: 'daemon', ...says }
+        paint(screen)
+        await mirror.flush(WORKER)
+        expect(await it.answer(), why).toMatchObject({ status: 'failed', resend: true, note: expect.stringContaining('No agent is seen') })
+        expect(writes, why).toEqual([])
+    }
+    worker.remote = { host: 'mini', via: 'daemon', conversation }
+    paint(inputBox())
+    await mirror.flush(WORKER)
+    expect(await it.answer()).toMatchObject({ status: 'typed' })
+    expect(writes).toHaveLength(2)
+})
+
 test('T925 a bot session: the same rule goes with its wake', async () => {
     const it = setup('bot:ops')
     const { writes, menuAfter } = await withScreen(it)

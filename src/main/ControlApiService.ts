@@ -512,7 +512,7 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
-    /** Internal (answers): no text and no Enter into a question that came up after the first look. */
+    /** Internal (answers): no text and no Enter into a question that came up after the first look, nor where another Mac's agent is not seen. */
     refuseNewQuestion?: true
     checkCronTarget?: () => void
     /** Internal (first message or input with a wait): the control generation on receipt. */
@@ -1899,6 +1899,8 @@ export class ControlApiService {
             if (!input.refuseNewQuestion) return
             await this.deps.mirror.flush(sessionId)
             if (written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text) : asks(sessionId)) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
+            const remote = this.requireSession(sessionId).session.remote
+            if (remote && !this.showsRemoteAgent(sessionId, remote)) throw inputStopped('no_foreground', 'No agent is seen in that session on its Mac now.', written)
         }
         let submitted = true
         if (input.text !== undefined) {
@@ -2131,6 +2133,11 @@ export class ControlApiService {
     private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
         if (this.workspaces().some((workspace) => workspace.sessions.some((session) => session.id === sessionId && session.remote))) return null
         return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+    }
+
+    /** The processes there are not seen from here: its Mac names the conversation while an agent runs, and the agent's input line is drawn. */
+    private showsRemoteAgent(sessionId: string, remote: RemoteTarget): boolean {
+        return remote.conversation !== undefined && this.promptBox(sessionId, remote.conversation.agent) !== null
     }
 
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
