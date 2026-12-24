@@ -39,15 +39,19 @@ export interface ChecklistInPanel {
     itemWhole: (itemId: string) => boolean
 }
 
-const done = (ok: boolean): ChecklistOpResult => (ok ? { ok: true } : { ok: false, message: 'That did not go through.' })
-
-function here(id: string): ChecklistOps {
+function here(id: string, say: (problem: string | null) => void): ChecklistOps {
+    const done = async (went: Promise<boolean>, message = 'That did not go through.'): Promise<ChecklistOpResult> => {
+        say(null)
+        if (await went) return { ok: true }
+        say(message)
+        return { ok: false, message }
+    }
     return {
-        update: async (patch) => done(await window.api.updateChecklist(id, patch)),
-        remove: async () => done(await window.api.removeChecklist(id)),
-        addItem: async (text) => done(await window.api.addChecklistItem(id, text)),
-        updateItem: async (itemId, patch) => done(await window.api.updateChecklistItem(id, itemId, patch)),
-        removeItem: async (itemId) => done(await window.api.removeChecklistItem(id, itemId)),
+        update: (patch) => done(window.api.updateChecklist(id, patch)),
+        remove: () => done(window.api.removeChecklist(id)),
+        addItem: (text) => done(window.api.addChecklistItem(id, text), 'The item was not added — the checklist is full, or was deleted meanwhile.'),
+        updateItem: (itemId, patch) => done(window.api.updateChecklistItem(id, itemId, patch)),
+        removeItem: (itemId) => done(window.api.removeChecklistItem(id, itemId)),
         assign: (itemId, assignee) => window.api.setChecklistItemWork(id, itemId, { assignee }),
         answer: (itemId, text, askId) => window.api.answerChecklistItem(id, itemId, text, askId),
         headSeen: () => undefined,
@@ -98,7 +102,7 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) 
  * Mac answers; every change is asked of that Mac, and while it does not answer the checklist can only be read.
  */
 export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel {
-    const [said, setSaid] = useState<{ id: string; text: string } | null>(null)
+    const [said, setSaid] = useState<ReadonlyMap<string, string>>(new Map())
     const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
     const [read, setRead] = useState<{ of: string; key: string; whole: WholeChecklist } | null>(null)
     const [unread, setUnread] = useState<{ of: string; message: string } | null>(null)
@@ -151,10 +155,18 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     }, [list, read, key])
 
     const ops = useMemo(() => {
-        if (!list?.other) return here(id ?? '')
+        const say = (text: string | null): void => {
+            if (!alive.current) return
+            setSaid((kept) => {
+                const next = new Map(kept)
+                if (text === null) next.delete(id ?? '')
+                else next.set(id ?? '', text)
+                return next
+            })
+        }
+        if (!list?.other) return here(id ?? '', say)
         return there(
-            list, view.seen,
-            (text) => alive.current && setSaid(text === null ? null : { id: list.id, text }),
+            list, view.seen, say,
             (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, what] : [...kept].filter((entry) => entry !== what)))
         )
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,7 +178,7 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
                 : !mac.direct ? `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
     const partly = unread && unread.of === of && !view.titleWhole ? `Only a short copy is shown: ${unread.message} Trying again…` : null
     return {
-        shown: view.shown, readOnly: why !== null, ops, problem: why ?? (said && said.id === id ? said.text : null) ?? partly, asked,
+        shown: view.shown, readOnly: why !== null, ops, problem: why ?? said.get(id ?? '') ?? partly, asked,
         titleWhole: view.titleWhole, itemWhole: (itemId) => !view.whole || view.whole.has(itemId)
     }
 }

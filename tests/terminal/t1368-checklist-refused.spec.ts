@@ -1,0 +1,76 @@
+import { test, expect } from '@playwright/test'
+import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+
+/**
+ * T1368 — A change a checklist refused says so on that checklist and keeps the words: this Mac's when it is full, another
+ * Mac's when the item changed there meanwhile. Two Macs can hold checklists of the same id.
+ */
+
+const ENTRY = `
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ChecklistPanel } from '@r/components/Checklists/ChecklistPanel'
+
+let full = true
+let second = false
+let reach = false
+let revNow = 'i'
+let asleep = false
+const asked: string[] = []
+Object.assign(window, { makeRoom: () => { full = false }, api: { addChecklistItem: async (id: string) => { if (!second) return !full; if (id !== 'a') return true; await new Promise((resolve) => setTimeout(resolve, 300)); return false }, editOwnerChecklist: async (_mac: string, _id: string, edit: { kind: string }, rev?: string) => { if (edit.kind !== 'item') return new Promise(() => {}); asked.push(rev + ''); if (asleep) return { ok: false, message: 'Mini is asleep.' }; return rev === revNow ? { ok: true } : { ok: false, changed: true, message: 'It was changed on Mini meanwhile.' } }, getOwnerChecklist: async () => ({ ok: false, message: 'no answer' }) } })
+const own = { id: 'a', title: 'Release', client: 'app', createdAt: 1, updatedAt: 1, items: [{ id: 'one', text: 'Build', createdAt: 1 }] }
+const mac = { id: 'mini', name: 'Mini', hostIds: [], direct: true, get reachable() { return reach }, older: false, asOf: null }
+const theirs = { ...own, id: 'b', title: 'Theirs', other: { mac, rev: 'r', itemRevs: { one: 'i' }, project: null, assigneeNames: {}, sessionNames: {} } }
+function Page() {
+    const [index, setIndex] = useState(0)
+    const [sameId, setSameId] = useState(false)
+    const [twoOwn, setTwoOwn] = useState(false)
+    Object.assign(window, { twin: () => { reach = true; setSameId(true) }, secondOwn: () => { second = true; setTwoOwn(true) } })
+    const [itemRev, setItemRev] = useState('i')
+    Object.assign(window, { asked, reachMini: () => { reach = true; setItemRev((now) => now + '') }, sleep: () => { asleep = true }, wake: () => { asleep = false }, changeThere: () => { revNow = 'i' + (Number(revNow.slice(1) || 1) + 1) }, showChange: () => setItemRev(revNow) })
+    const lists = [own, twoOwn ? { ...own, id: 'c', title: 'Next' } : sameId ? { ...theirs, id: own.id } : { ...theirs, other: { ...theirs.other, itemRevs: { one: itemRev } } }]
+    const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: () => {}, index, page: () => setIndex((now) => 1 - now), select: () => {} }
+    return <ChecklistPanel nav={nav as never} workspaces={[]} todayKey="2026-12-24" onClose={() => {}} style={{ position: 'fixed', top: 10, left: 10, width: 320 }} />
+}
+createRoot(document.getElementById('root')!).render(<Page />)
+`
+
+let view: ComponentPage
+
+test.beforeAll(async () => {
+    view = await openComponentPage(ENTRY)
+    view.page.setDefaultTimeout(5_000)
+})
+test.beforeEach(async () => {
+    await view.page.reload()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
+})
+test.afterAll(async () => view.close())
+
+test('an item the full checklist does not take stays in the box, with the reason', async () => {
+    const box = view.page.getByTestId('checklist-add-input')
+    await box.fill('One more')
+    await box.press('Enter')
+    await expect(view.page.getByTestId('checklist-owner-problem')).toContainText(/not added/)
+    await expect(box).toHaveValue('One more')
+    await view.page.evaluate(() => (window as unknown as { makeRoom: () => void }).makeRoom())
+    await box.press('Enter')
+    await expect(box).toHaveValue('')
+    await expect(view.page.getByTestId('checklist-owner-problem')).toHaveCount(0)
+})
+
+test('a refusal that came while another checklist was shown is still there on the way back', async () => {
+    const box = view.page.getByTestId('checklist-add-input')
+    await view.page.evaluate(() => (window as unknown as { secondOwn: () => void }).secondOwn())
+    await box.fill('One more')
+    await box.press('Enter')
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Next')
+    await view.page.waitForTimeout(500)
+    await box.fill('Something else')
+    await box.press('Enter')
+    await expect(box).toHaveValue('')
+    await view.page.getByTestId('checklist-next').click()
+    await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
+    await expect(view.page.getByTestId('checklist-owner-problem')).toContainText(/not added/)
+})
