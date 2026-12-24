@@ -93,13 +93,21 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     const text = pages[shown] ?? ''
 
     const [copied, setCopied] = useFlash(COPIED_MS)
-    const [confirming, setConfirming] = useFlash(CONFIRM_MS)
+    // the second press is for the words the first one was on, not for others that took their place meanwhile
+    const [asked, setAsked] = useState<{ about: string } | null>(null)
+    const confirming = asked !== null && asked.about === text
+    const askFirst = (): void => setAsked({ about: text })
+    useEffect(() => {
+        if (!asked) return
+        const timer = setTimeout(() => setAsked(null), CONFIRM_MS)
+        return () => clearTimeout(timer)
+    }, [asked])
     const [expanded, setExpanded] = useState(false)
     const [long, setLong] = useState(false)
     const folded = !editing && !expanded && !query.trim()
 
     const turn = (step: number): void => {
-        setConfirming(false)
+        setAsked(null)
         setCopied(false)
         setTurnedTo(turnMemoPage(shown, step, pages.length))
     }
@@ -121,10 +129,11 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         addPage()
     })
     const deletePage = (): void => {
-        if (text && !confirming) return setConfirming(true)
-        setConfirming(false)
+        if (text && !confirming) return askFirst()
+        setAsked(null)
         const left = deleteMemoPage(pages, shown)
         write(left.pages)
+        if (!editing) saveNow()
         setTurnedTo(left.index)
     }
 
@@ -181,7 +190,8 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
             {copied ? <Check size={12} /> : <Copy size={12} />}
         </button>
     )
-    const deleteWords = closed ? (confirming ? 'Click again to delete this memo' : 'Delete this memo') : confirming ? 'Click again to delete this page' : 'Delete this page'
+    const deletes = pages.length === 1 ? 'this memo' : closed ? `this memo, all ${pages.length} pages` : 'this page'
+    const deleteWords = confirming ? `Click again to delete ${deletes}` : `Delete ${deletes}`
     const deleteButton = (onClick: () => void): React.ReactElement => (
         <button type="button" className="memo-tool" data-memo-delete data-tone={confirming ? 'warn' : undefined} onMouseDown={keepCaret} onClick={onClick} title={deleteWords} aria-label={deleteWords}>
             <Trash2 size={12} />
@@ -264,13 +274,14 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
                     <button type="button" className="memo-end memo-name" onClick={() => onGo(sessionId)}>Go to session <ArrowRight size={11} /></button>
                 ) : (
                     <span className="memo-end">
-                        <span className="memo-hover-tool" data-asking={closed && confirming ? '' : undefined}>
-                            {closed ? deleteButton(() => (confirming ? onRemoveClosed(sessionId) : setConfirming(true))) : (
+                        <span className="memo-hover-tool" data-asking={confirming ? '' : undefined}>
+                            {!closed && (
                                 <button type="button" className="memo-tool" data-memo-edit onClick={() => {
                                     setTurnedTo(shown)
                                     onEdit(sessionId)
                                 }} title="Edit memo" aria-label="Edit memo"><Pencil size={12} /></button>
                             )}
+                            {deleteButton(closed ? () => (confirming ? onRemoveClosed(sessionId) : askFirst()) : deletePage)}
                         </span>
                         {pager}
                         {ago && <span title="When its session was closed">{ago}</span>}
