@@ -49,6 +49,8 @@ export interface SharedCron extends SharedBase {
     nextRunAt: number | null
     lastRun: SharedCronRun | null
     problem: string | null
+    /** The bot it belongs to; absent for a job that wakes one. */
+    ownerBot?: string
 }
 
 export interface SharedChecklist extends SharedBase {
@@ -204,6 +206,7 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
             ? { at, status: run.text('status', SHORT_MAX) ?? '', trigger: run.text('trigger', SHORT_MAX) ?? '', note: run.text('note'), sessionId: run.id('sessionId') }
             : null
         if (run?.cut) f.cut = true
+        const ownerBot = f.text('ownerBot', SHORT_MAX)
         return {
             name,
             enabled: f.on('enabled'),
@@ -216,7 +219,8 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
             createdBy: f.text('createdBy', SHORT_MAX) ?? '',
             nextRunAt: f.time('nextRunAt'),
             lastRun,
-            problem: f.text('problem')
+            problem: f.text('problem'),
+            ...(ownerBot ? { ownerBot } : {})
         }
     },
     checklist: (f) => {
