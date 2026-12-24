@@ -10,9 +10,9 @@ interface HistoryState {
 }
 
 /** The steps that lead somewhere: a closed session is skipped, and so is one that would show what is on screen already. */
-function stepsFrom(ids: string[], current: string | undefined, exists: (id: string) => boolean): string[] {
+function stepsFrom(ids: string[], onScreen: string | undefined, exists: (id: string) => boolean): string[] {
     const open = ids.filter(exists)
-    while (open.length > 0 && open[open.length - 1] === current) open.pop()
+    while (open.length > 0 && open[open.length - 1] === onScreen) open.pop()
     return open
 }
 
@@ -43,8 +43,8 @@ export function useSessionHistory(activeSessionId: string | undefined, sessionEx
     }, [activeSessionId])
 
     // both nearest step last
-    const backSteps = stepsFrom(history.back, history.current, sessionExists)
-    const forwardSteps = stepsFrom([...history.forward].reverse(), history.current, sessionExists)
+    const backSteps = stepsFrom(history.back, activeSessionId, sessionExists)
+    const forwardSteps = stepsFrom([...history.forward].reverse(), activeSessionId, sessionExists)
 
     const goBack = (): string | undefined => {
         const back = [...backSteps]

@@ -38,3 +38,21 @@ test('T1451 one press of Back after ending a session', async () => {
     await expect(onScreen(page, ID.second)).toBeVisible()
     await expect(page.locator('[data-session-forward]')).toBeDisabled()
 })
+
+test('T1451 Back brings back the session whose tab was closed after another was ended', async () => {
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }, { id: ID.third, name: 'third one' }] }]
+    )
+    const { page } = ctx
+    for (const name of ['first one', 'second one', 'third one']) await activateSession(page, name)
+    await expect(onScreen(page, ID.third)).toBeVisible()
+    // preview tabs: the one tab there is follows the session on screen
+    await page.keyboard.press('Meta+w')
+    await expect(onScreen(page, ID.second)).toBeVisible()
+    await page.locator(`[data-session-tab-close="${ID.second}"]`).click()
+    await expect(page.getByTestId('session-tab-bar')).toHaveCount(0)
+    await expect(onScreen(page, ID.second)).not.toBeVisible()
+    await page.keyboard.press('Meta+Alt+BracketLeft')
+    await expect(onScreen(page, ID.second)).toBeVisible()
+    await expect(onScreen(page, ID.first)).not.toBeVisible()
+})
