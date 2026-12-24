@@ -45,14 +45,14 @@ function bench(options: { kept?: { agent: string | null }; spoken?: () => boolea
         foreground: async (id) => shells.get(id)?.agent ?? null,
         lastOutputAt: (id) => shells.get(id)?.printed ?? 0,
         write: (id, data) => {
-            if (options.changing?.()) return false
+            if (options.changing?.()) return 'The terminal is changing to the new version.'
             const shell = shells.get(id)!
             shell.typed.push(shell.agent ? `agent:${data}` : data)
             if (data === '\x03') {
                 if (shell.agent && shell.ignores-- <= 0) shell.agent = null
             } else if (!shell.agent) shell.agent = '77'
             shell.printed = now
-            return true
+            return null
         },
         end: (id) => {
             ended.push(id)

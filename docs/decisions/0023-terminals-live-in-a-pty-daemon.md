@@ -359,9 +359,12 @@ person's own keys** (this Mac's terminal, a phone's) and the command a new sessi
 sent first on the other side; if that took so long that a terminal's last key is over 5 s old, none of that terminal's
 goes in — never only the end of a line, which could be another command. **Nothing the app types for someone is kept**: the
 Control API, Chat, notices, Autocron, loops and the app's own answers to an agent's startup question are refused until the app has laid down the screen the terminal came back
-with (`TerminalManager.hostChanging`, API 409 `host_updating`), and whoever asked is told. Their Enter would otherwise
+with (`TerminalManager.behind`, API 409 `host_updating`), and whoever asked is told. Their Enter would otherwise
 answer a question that came up in between, on a screen nobody had read (PR review 2026-12-24). A startup answer stops at
-the first key that was refused (`terminal-startup-answer`) and is worked out anew from the next screen.
+the first key that was refused (`terminal-startup-answer`) and is worked out anew from the next screen. The same holds after
+any dropped connection, to this Mac's daemon or another Mac's (409 `host_reconnecting`): from the reconnect until a
+terminal's own screen is laid down, only a person's keys go in. A question looked for on the screen from before is looked
+for again on the new one before a key is typed (`TerminalMirror.timesLaidDown`).
 
 **Who asks**: the installed app, never a checkout (`handsOverFrom`). `pnpm dev` uses the installed app's user data, and the
 sessions a person works in would go on inside that checkout's `node_modules`. Settings › Terminal «Update the Background
@@ -408,9 +411,8 @@ new code at its first start, and the rehearsal takes that wait instead of the te
 - *An update in the last instant.* The build is compared with the one that was checked right before the exec, after the
   state is written. What replaces the files between that look and the new code having loaded (tens of ms) is not seen.
 - *Another app on the daemon* (another Mac) did not ask and keeps no input: what is typed there in that instant is
-  refused or lost, as when its connection drops. It attaches again by itself. Nor is it protected as the asking app is
-  (`hostChanging`): right after it attaches again, what it types for someone goes in while it still shows the screen from
-  before, as after any dropped connection.
+  refused or lost, as when its connection drops. It attaches again by itself, and until then types nothing for anyone, as
+  after any dropped connection.
 - *A hangup in about 30 ms of that start.* Node sets every signal back to its default as it starts, after the exec and
   before the daemon's first line; a SIGHUP then ends the daemon (measured: from 28 to 60 ms after the exec). Neither
   ignoring nor blocking it before the exec survives that. The daemon has no controlling terminal and nothing here sends

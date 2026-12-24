@@ -13,6 +13,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { checkSocketFolder, PtyDaemonEndpointError } from './socketFolder'
+import type { HostBehind } from './hostChanging'
 import { withGuessedMouseEncoding } from '../../shared/terminalSnapshot'
 import { execFileSync, spawn } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
@@ -357,15 +358,17 @@ export class DaemonPty {
         return this.client.isAttached(this)
     }
 
-    /** @internal Its daemon left for new code and this app has not laid down the screen it came back with. */
-    changingHost = false
+    /** @internal The connection dropped, and the screen it came back with is not laid down yet. */
+    dropped: HostBehind | null = null
 
     /**
-     * The daemon is changing its code: what this app shows of the terminal may be behind it. Only a person's own keys are
-     * kept for the other side; an Enter the app presses for someone else could answer a question that came up meanwhile.
+     * What this app shows of the terminal may be behind it. Only a person's own keys go in then: an Enter the app presses
+     * for someone else could answer a question that came up meanwhile. Null while there is no connection at all: nothing
+     * goes in, and `writable` says so.
      */
-    get hostChanging(): boolean {
-        return this.client.keepsInput || this.changingHost
+    get behind(): HostBehind | null {
+        if (this.client.keepsInput) return 'updating'
+        return this.client.connected ? this.dropped : null
     }
 
     resize(cols: number, rows: number): void {
@@ -432,6 +435,7 @@ export class DaemonPty {
         // Once: the daemon may also answer a later message for this id with an exit (G12).
         if (this.exited) return
         this.exited = true
+        this.dropped = null
         if (this.exitListeners.length === 0) this.earlyExit = exit
         for (const listener of this.exitListeners) listener(exit)
     }
@@ -1283,7 +1287,7 @@ export class PtyDaemonClient {
                 }
                 this.pending.clear()
                 const lost = [...this.ptys.values()]
-                for (const p of lost) p.changingHost ||= handedOver
+                for (const p of lost) p.dropped = handedOver || p.dropped === 'updating' ? 'updating' : 'reconnecting'
                 this.ptys.clear()
                 this.unconfirmed.clear()
                 void this.recover(lost, generation, handedOver).finally(() => {
@@ -1328,10 +1332,7 @@ export class PtyDaemonClient {
             }
         }
         if (!back) {
-            for (const p of lost) {
-                p.changingHost = false
-                p.emitExit({ exitCode: -1, hostLost: true })
-            }
+            for (const p of lost) p.emitExit({ exitCode: -1, hostLost: true })
             this.onLost?.()
             return
         }
@@ -1378,8 +1379,15 @@ export class PtyDaemonClient {
                     return
                 }
                 p.resizedSinceAttach = false
-                if (p.onReattached) await p.onReattached(this.attachFromDaemon(reply.attach))
-                else p.confirmAttached()
+                // After a gap too, though only now: what floods a terminal until it is dropped must still take a ⌃C.
+                p.dropped ??= 'reconnecting'
+                try {
+                    if (p.onReattached) await p.onReattached(this.attachFromDaemon(reply.attach))
+                    else p.confirmAttached()
+                } finally {
+                    // Dropped again meanwhile: the next attach brings the screen.
+                    if (this.socket === connection) p.dropped = null
+                }
                 if (this.closed || this.ptys.get(p.id) !== p) return
                 if (this.socket !== connection) continue
                 // A size the daemon never confirmed: dropped with the connection, or written into one that was dying.
@@ -1392,7 +1400,6 @@ export class PtyDaemonClient {
             }
         } finally {
             p.reattaching = false
-            p.changingHost = false
         }
     }
 

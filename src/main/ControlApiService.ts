@@ -30,7 +30,7 @@ import type { AgentConversationConnectInput, AgentConversationConnectResult, Age
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
-import { HOST_CHANGING, HOST_CHANGING_CODE } from './ptyDaemon/hostChanging'
+import { HOST_BEHIND, type HostBehind } from './ptyDaemon/hostChanging'
 import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
@@ -1729,12 +1729,21 @@ export class ControlApiService {
             if (!terminals.hasTerminal(terminalId) || mirror.hasExited(terminalId) || terminals.attachedPty(terminalId) !== pty) return 'gone'
             return generation !== undefined && this.controlGeneration(terminalId) !== generation ? 'released' : null
         }
-        const hostChanging = (): boolean => this.deps.terminals.hostChanging?.(terminalId) === true
-        const write = (data: string): boolean => !stopped() && !hostChanging() && this.write(terminalId, data, data === '\r')
+        const behind = () => this.deps.terminals.behind?.(terminalId) ?? null
+        const write = (data: string): boolean => !stopped() && !behind() && this.write(terminalId, data, data === '\r')
         const shellLeft = (): Promise<boolean> => this.shellLeft(terminalId, agent)
-        const before = stopped()
+        const looks = this.questionLooks(terminalId)
+        const inTheWay = async (typed?: string): Promise<'asking' | HostBehind | null> => {
+            while (looks.outdated()) {
+                if (behind()) return behind()
+                await looks.see()
+                if (behind()) return behind()
+                if (this.deps.mirror.showsAwaitingInput(terminalId, 'guard', typed)) return 'asking'
+            }
+            return null
+        }
+        const before = stopped() ?? (await inTheWay())
         if (before) return before
-        await this.deps.mirror.flush(terminalId)
         const box = this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
         const initialScreen = !box && agent === 'claude' ? this.deps.mirror.screen(terminalId) : undefined
@@ -1743,11 +1752,18 @@ export class ControlApiService {
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
         if (await shellLeft()) return 'ended'
+        const meanwhile = await inTheWay()
+        if (meanwhile) return meanwhile
         const typedAt = Date.now()
-        if (!write(line)) return stopped() ?? (hostChanging() ? 'updating' : 'gone')
+        if (!write(line)) return stopped() ?? behind() ?? 'gone'
         await sleep(submitDelay(line.length))
-        const enter = async (): Promise<boolean> => !(await shellLeft()) && write('\r')
-        if (!(await enter())) return stopped() === 'released' ? 'released' : !stopped() && hostChanging() ? 'stuck' : 'lost'
+        let held = false
+        const enter = async (): Promise<boolean> => {
+            if (await shellLeft()) return false
+            held = (await inTheWay(line)) !== null
+            return !held && write('\r')
+        }
+        if (!(await enter())) return stopped() === 'released' ? 'released' : !stopped() && (held || behind()) ? 'stuck' : 'lost'
         const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop)
         // A new or closed terminal, or a shell, also has an empty box. That does not confirm the old prompt.
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
@@ -1755,6 +1771,28 @@ export class ControlApiService {
         if (!submitted) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
+    }
+
+    /**
+     * Whether the screen a question was last looked for on is still the one there. After an update or a dropped connection
+     * the terminal's screen is laid down again: an Enter meant for the one before could answer what is on the new one.
+     */
+    private questionLooks(sessionId: string): { outdated(): boolean; see(): Promise<void> } {
+        const { mirror } = this.deps
+        const times = (): number => mirror.timesLaidDown?.(sessionId) ?? 0
+        let seen: number | null = null
+        return {
+            outdated: () => seen !== times(),
+            see: async () => {
+                seen = times()
+                await mirror.flush(sessionId)
+            }
+        }
+    }
+
+    private refuseBehind(sessionId: string, written: boolean): void {
+        const behind = this.deps.terminals.behind?.(sessionId)
+        if (behind) throw inputStopped(HOST_BEHIND[behind].code, HOST_BEHIND[behind].message, written)
     }
 
     private typeAndSubmit(
@@ -1843,9 +1881,22 @@ export class ControlApiService {
             }
         }
 
+        const looks = this.questionLooks(sessionId)
+        /** Right before a key: nothing may wait between this and the write. */
+        const lookIfLaidDownAgain = async (text: string): Promise<void> => {
+            while (!input.force && looks.outdated()) {
+                this.refuseBehind(sessionId, written)
+                await looks.see()
+                this.refuseBehind(sessionId, written)
+                if (written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text) : asks(sessionId)) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
+            }
+        }
+
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         if (input.text !== undefined && !input.force) {
-            await this.deps.mirror.flush(sessionId)
+            this.refuseBehind(sessionId, written)
+            await looks.see()
+            this.refuseBehind(sessionId, written)
             stillAllowed()
             refuseQuestion()
             this.refuseUnwanted(sessionId, input, agent)
@@ -1918,6 +1969,7 @@ export class ControlApiService {
                     await this.settleAfterEscape(sessionId)
                     await refreshBeforeWrite()
                     await refuseNewQuestion(text)
+                    await lookIfLaidDownAgain(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
                     write(this.encodeText(sessionId, text, !!input.checkCronTarget))
@@ -1927,6 +1979,7 @@ export class ControlApiService {
                     if (text.length === 0) await refreshBeforeWrite()
                     else if (input.requireForeground) await checkBot()
                     await refuseNewQuestion(text)
+                    await lookIfLaidDownAgain(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     write('\r')
@@ -1994,7 +2047,7 @@ export class ControlApiService {
     }
 
     private write(sessionId: string, data: string, begun: boolean): boolean {
-        if (this.deps.terminals.hostChanging?.(sessionId)) throw inputStopped(HOST_CHANGING_CODE, HOST_CHANGING, begun)
+        this.refuseBehind(sessionId, begun)
         this.refuseRemote(sessionId, begun)
         const written = this.deps.terminals.writeInput(sessionId, data, 'control')
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())

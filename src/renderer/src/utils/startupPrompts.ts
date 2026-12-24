@@ -120,6 +120,7 @@ function screenLines(term: PromptWatchTerminal): string[] {
 export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: string) => Promise<boolean>): () => void {
     let done = false
     let answers = 0
+    let pressing = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const stop = (): void => {
         if (done) return
@@ -128,14 +129,21 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
         clearTimeout(settleTimer)
         subscription.dispose()
     }
-    const press = async (keys: string[]): Promise<void> => {
+    /** False when the terminal did not take all of it. */
+    const press = async (keys: string[]): Promise<boolean> => {
         for (const [index, key] of keys.entries()) {
             if (index > 0) await new Promise((resolve) => setTimeout(resolve, KEY_GAP_MS))
-            if (!(await send(key).catch(() => false))) return
+            if (!(await send(key).catch(() => false))) return false
         }
+        return true
+    }
+    const lookAgain = (): void => {
+        clearTimeout(settleTimer)
+        if (!done) settleTimer = setTimeout(answerIfAsked, SETTLE_MS)
     }
     const answerIfAsked = (): void => {
-        if (done) return
+        // A key may take long to be taken: read meanwhile, the question would get the arrow twice.
+        if (done || pressing) return
         const keys = startupPromptAnswer(screenLines(term))
         if (!keys) return
         if (answers >= MAX_ANSWERS) {
@@ -143,16 +151,16 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
             return
         }
         answers++
-        void press(keys)
+        pressing = true
         // Look again after the keys went out, even if the program prints nothing.
-        clearTimeout(settleTimer)
-        settleTimer = setTimeout(answerIfAsked, keys.length * KEY_GAP_MS + SETTLE_MS)
+        void press(keys).then((taken) => {
+            if (!taken) answers--
+            pressing = false
+            lookAgain()
+        })
     }
     // Every write restarts the quiet window; an answer goes out once it has been quiet.
-    const subscription = term.onWriteParsed(() => {
-        clearTimeout(settleTimer)
-        settleTimer = setTimeout(answerIfAsked, SETTLE_MS)
-    })
+    const subscription = term.onWriteParsed(lookAgain)
     const timer = setTimeout(stop, STARTUP_PROMPT_WATCH_MS)
     return stop
 }

@@ -12,6 +12,7 @@ import { SessionScreenStatusPoller } from '../../src/main/SessionScreenStatus'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { OpenEscape } from '../../src/main/ptyDaemon/handoff'
+import type { HostBehind } from '../../src/main/ptyDaemon/hostChanging'
 import { PtyDaemonClient, ptyDaemonPaths, type PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { ApprovalAlerts } from '../../src/main/ApprovalAlerts'
 import { startupPromptAnswer, watchStartupPrompts } from '../../src/renderer/src/utils/startupPrompts'
@@ -50,6 +51,8 @@ const BUSY = ['✳ Galloping… (8s · ↓ 527 tokens)', '', RULE, '❯ ', RULE,
 const RESTING = ['✻ Cogitated for 11s', '', RULE, '❯ ', RULE, '  ? for shortcuts'].join('\r\n')
 const ASKING = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel · Tab to amend'].join('\r\n')
 
+const MORE_THAN_XTERM_KEEPS_WAITING = 51_000_000
+
 const cleanups: Array<() => void> = []
 test.afterEach(() => {
     for (const clean of cleanups.splice(0).reverse()) clean()
@@ -70,6 +73,9 @@ class StandIn {
     holdHello = false
     holdAttach = false
     holdSpawn = false
+    cols = COLS
+    rows = ROWS
+    ended = false
     private waiting: Array<() => void> = []
     private readonly server: net.Server
     private readonly sockets = new Set<net.Socket>()
@@ -106,6 +112,15 @@ class StandIn {
         else work()
     }
 
+    say(message: object): void {
+        for (const socket of this.sockets) socket.write(JSON.stringify(message) + '\n')
+    }
+
+    drop(): void {
+        for (const socket of this.sockets) socket.destroy()
+        this.sockets.clear()
+    }
+
     release(): void {
         for (const work of this.waiting.splice(0)) work()
     }
@@ -115,8 +130,14 @@ class StandIn {
         const ok = (more: object = {}): void => say({ t: 'reply', rid: m.rid, ok: true, ...more })
         if (m.t !== 'hello') this.heard.push(m)
         if (m.t === 'hello') this.later(this.holdHello, () => say({ t: 'hello', ok: true, protocol: 3, pid: process.pid, generation: 'g', appVersion: this.version, features: this.features }))
-        if (m.t === 'list') ok({ terminals: [{ id: 'sh', gen: 'one', pid: process.pid, cols: COLS, rows: ROWS, exited: null }] })
-        if (m.t === 'attach') this.later(this.holdAttach, () => ok({ attach: { gen: 'one', pid: process.pid, snapshot: this.screen, cols: COLS, rows: ROWS, exited: null, title: null } }))
+        if (m.t === 'list') ok({ terminals: [{ id: 'sh', gen: 'one', pid: process.pid, cols: this.cols, rows: this.rows, exited: null }] })
+        if (m.t === 'attach') {
+            this.later(this.holdAttach, () =>
+                this.ended
+                    ? say({ t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
+                    : ok({ attach: { gen: 'one', pid: process.pid, snapshot: this.screen, cols: this.cols, rows: this.rows, exited: null, title: null } })
+            )
+        }
         if (m.t === 'spawn') this.later(this.holdSpawn, () => ok({ pid: process.pid }))
         if (m.t === 'handoff-check') ok()
         if (m.t === 'handoff') {
@@ -141,8 +162,8 @@ function client(daemon: StandIn, more: object = {}): PtyDaemonClient {
     return made
 }
 
-async function appOn(daemon: StandIn) {
-    const app = client(daemon)
+async function appOn(daemon: StandIn, launch: object = {}) {
+    const app = client(daemon, launch)
     const terminals = new TerminalManager()
     const mirror = new TerminalMirror(terminals)
     terminals.setHistoryProvider({
@@ -152,7 +173,7 @@ async function appOn(daemon: StandIn) {
         adopt: (id, s) => mirror.adopt(id, { cols: s.cols, rows: s.rows }, s.data, s.title ?? null)
     })
     terminals.setPtyDaemon(app, { spawnNew: true })
-    await (terminals as any).attachView('sh', os.tmpdir(), COLS, ROWS)
+    await (terminals as any).attachView('sh', os.tmpdir(), daemon.cols, daemon.rows)
     return { app, terminals, mirror }
 }
 
@@ -197,9 +218,138 @@ test('a daemon that is gone after all does not leave its terminals «changing»'
     await daemon.listen()
     const { app, terminals } = await appOn(daemon)
     await expect.poll(() => app.keepsInput).toBe(true)
-    expect(terminals.hostChanging('sh')).toBe(true)
+    expect(terminals.behind('sh')).toBe('updating')
     daemon.stop()
-    await expect.poll(() => terminals.hostChanging('sh'), { timeout: 15_000 }).toBe(false)
+    await expect.poll(() => terminals.awaitsNewShell('sh'), { timeout: 15_000 }).toBe(true)
+    expect(terminals.behind('sh')).toBeNull()
+})
+
+const prompt = (name: string): string => fs.readFileSync(path.join(__dirname, 'fixtures/prompts', name), 'utf8').replace(/\s+$/, '').split('\n').join('\r\n')
+
+/** No change of code: the connection drops and comes back, as one to another Mac does. The screen comes when `release` lets it. */
+async function droppedOn(screen: string) {
+    const daemon = new StandIn()
+    daemon.cols = 120
+    daemon.rows = 45
+    daemon.screen = screen
+    await daemon.listen()
+    const on = await appOn(daemon, { handsOver: false })
+    await on.mirror.flush('sh')
+    const drop = async (next: string): Promise<void> => {
+        const attached = daemon.asked('attach')
+        daemon.screen = next
+        daemon.holdAttach = true
+        daemon.drop()
+        await expect.poll(() => daemon.asked('attach')).toBeGreaterThan(attached)
+    }
+    const release = (): void => {
+        daemon.holdAttach = false
+        daemon.release()
+    }
+    return { daemon, ...on, drop, release }
+}
+
+test('after a dropped connection a card is not answered on the screen from before: the question there may be another one', async () => {
+    const [first, second] = [prompt('claude-2.1.322-askuserquestion.txt'), prompt('claude-2.1.348-ask-single.txt')]
+    const { daemon, terminals, mirror, drop, release } = await droppedOn(first)
+    const chat = new ConversationService({
+        session: () => ({ cwd: '/w', cliToolName: 'claude' }),
+        reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+        mirror,
+        hasTerminal: () => true,
+        writeInput: (id, data) => terminals.writeInput(id, data),
+        type: async () => true,
+        agentProcess: async () => '42',
+        onChange: () => undefined
+    })
+    const card = async () => (await chat.getConversation('sh')).prompt!
+    const shown = await card()
+    const highlighted = shown.options.findIndex((option) => option.selected)
+    expect(highlighted).toBeGreaterThanOrEqual(0)
+
+    await drop(second)
+    expect(await chat.answerPrompt('sh', { signature: shown.signature, optionIndex: highlighted })).toMatchObject({ status: 'rejected' })
+    expect(terminals.writeInput('sh', '\r', 'control')).toBe(false)
+    expect(daemon.typed(), 'no Enter for a question nobody saw').toEqual([])
+    expect(terminals.behind('sh')).toBe('reconnecting')
+    expect(terminals.writeInput('sh', 'k', 'keys')).toBe(true)
+
+    release()
+    await expect.poll(() => terminals.behind('sh')).toBeNull()
+    const now = await card()
+    expect(now.question).not.toBe(shown.question)
+    expect(await chat.answerPrompt('sh', { signature: now.signature, optionIndex: now.options.findIndex((option) => option.selected) })).toEqual({ status: 'answered' })
+    await expect.poll(() => daemon.typed()).toEqual(['k', '\r'])
+})
+
+test('each terminal is let go of the refusal: when its own screen is back, also after a second drop, or when it has ended', async () => {
+    const { daemon, app, terminals, mirror, drop, release } = await droppedOn(BUSY)
+    await drop(BUSY)
+    // Dropped again before the screen came: the first answer never does.
+    await drop(RESTING)
+    expect(terminals.behind('sh')).toBe('reconnecting')
+    release()
+    await expect.poll(() => terminals.behind('sh')).toBeNull()
+    expect(mirror.showsBusy('sh')).toBe(false)
+    expect(terminals.writeInput('sh', 'go on', 'control')).toBe(true)
+
+    await drop(RESTING)
+    const pty = (terminals as any).terminals.get('sh')
+    daemon.ended = true
+    release()
+    await expect.poll(() => mirror.hasExited('sh')).toBe(true)
+    expect(app.connected).toBe(true)
+    expect([pty.behind, terminals.behind('sh')]).toEqual([null, null])
+})
+
+test('waiting for the screen outlasts the wait\'s own limit while a screen is being laid down', async () => {
+    const mirror = new TerminalMirror({ events: new EventEmitter(), getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
+    await mirror.adopt('s', { cols: COLS, rows: ROWS }, BUSY)
+    const term = (mirror as any).mirrors.get('s').term
+    const write = term.write.bind(term)
+    // A parser that is slower than the limit of one second.
+    term.write = (data: string, done?: () => void) => setTimeout(() => write(data, done), 1_400)
+    const laid = mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+    await mirror.flush('s')
+    expect(mirror.showsAwaitingInput('s')).toBe(true)
+    await laid
+})
+
+test('a screen that is not laid down in time: waiting for it ends, and nothing is typed for anyone until it is there', async () => {
+    const { daemon, terminals, mirror } = await droppedOn(ASKING)
+    const term = (mirror as any).mirrors.get('sh').term
+    const write = term.write.bind(term)
+    const held: Array<() => void> = []
+    term.write = (data: string, done?: () => void) => void held.push(() => write(data, done))
+    daemon.screen = RESTING
+    // The daemon cut what this app was too slow to read, and sends the screen again.
+    daemon.say({ t: 'gap', id: 'sh', gen: 'one', dropped: 1 })
+    await expect.poll(() => held.length).toBeGreaterThan(0)
+    await mirror.flush('sh')
+    expect(mirror.showsAwaitingInput('sh'), 'still the screen from before').toBe(true)
+    expect(terminals.writeInput('sh', '\r', 'control')).toBe(false)
+    expect(terminals.writeInput('sh', 'k', 'keys')).toBe(true)
+
+    term.write = write
+    for (const each of held) each()
+    await expect.poll(() => mirror.showsAwaitingInput('sh')).toBe(false)
+    await expect.poll(() => terminals.writeInput('sh', 'go on', 'control')).toBe(true)
+    await expect.poll(() => daemon.typed()).toEqual(['k', 'go on'])
+})
+
+test('a screen that comes back over more output than the parser holds is shown all the same', async () => {
+    const s = await watched(ASKING)
+    s.poller.tick()
+    s.events.emit('output', 's', 'x'.repeat(MORE_THAN_XTERM_KEEPS_WAITING))
+    s.pass(1_000)
+    await s.again(RESTING)
+    expect(s.mirror.showsAwaitingInput('s'), 'the question from before').toBe(false)
+    expect(s.mirror.showsIdleInputBox('s')).toBe(true)
+    s.pass(1_000)
+    expect(s.poller.tick()).toMatchObject([{ sessionId: 's', state: 'idle' }])
+    s.events.emit('output', 's', `\x1b[2J\x1b[H${BUSY}`)
+    await s.mirror.flush('s')
+    expect(s.mirror.showsBusy('s'), 'and what comes next').toBe(true)
 })
 
 /** Taken with «yes» while its terminal starts, so nobody would hear a «no» when it is typed at last. */
@@ -239,7 +389,7 @@ test('the daemon is not told to go while a terminal is starting, nor before that
 })
 
 /** One terminal whose daemon changes its code once `changesAfter` writes went in. */
-function api(changesAfter: number) {
+function api(changesAfter: number, why: HostBehind = 'updating') {
     const writes: string[] = []
     const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', initialCommand: 'claude', cliToolName: 'claude' }] }] }
     const changing = (): boolean => writes.length >= changesAfter
@@ -248,7 +398,7 @@ function api(changesAfter: number) {
         broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} },
         terminals: {
             events: new EventEmitter(), hasTerminal: () => true, attachedPty: () => 'pty', hasChildProcess: async () => true,
-            foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:10', hostChanging: changing,
+            foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:10', behind: () => (changing() ? why : null),
             writeInput: (_id: string, value: string) => !changing() && writes.push(value) > 0
         },
         mirror: new Proxy({
@@ -270,10 +420,54 @@ test('whoever asked for the input is told: refused before the text, or before it
     await expect(between.service.sendInput('s', { text: 'go on' })).rejects.toMatchObject({ code: 'host_updating', details: { written: true } })
     expect(between.writes).toEqual(['go on'])
     expect(await api(1).service.typeIntoLoop('s', 'go on', 'claude'), 'it is in the box, unsent').toBe('stuck')
+
+    const dropped = api(0, 'reconnecting')
+    await expect(dropped.service.sendInput('s', { text: 'go on' })).rejects.toMatchObject({ status: 409, code: 'host_reconnecting', details: { written: false } })
+    expect(await dropped.service.typeIntoLoop('s', 'go on', 'claude')).toBe('reconnecting')
+    expect(dropped.writes).toEqual([])
+})
+
+test('a question looked for on the screen from before is looked for again on the one that came back', async () => {
+    type Service = ControlApiService
+    const WAYS = {
+        'a bot is woken': (service: Service) => service.sendInput('s', { text: 'go on', requireForeground: true }).then(() => 'typed', (e) => e.code),
+        '/input for an agent': (service: Service) => service.sendInput('s', { text: 'go on', requireForeground: 'not-shell' }).then(() => 'typed', (e) => e.code),
+        'a loop': (service: Service) => service.typeIntoLoop('s', 'go on', 'claude')
+    }
+    for (const [way, type] of Object.entries(WAYS)) {
+        for (const from of ['updating', null] as const) {
+            const events = new EventEmitter()
+            const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
+            events.emit('created', 's', COLS, ROWS)
+            events.emit('output', 's', RESTING)
+            await mirror.flush('s')
+            let behind: HostBehind | null = from
+            const writes: string[] = []
+            const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', initialCommand: 'claude', cliToolName: 'claude' }] }] }
+            // While it is asked what runs in front, the terminal's own screen comes back.
+            const front = async (): Promise<string> => {
+                await mirror.adopt('s', { cols: COLS, rows: ROWS }, ASKING)
+                behind = null
+                return '42:10'
+            }
+            const service = new ControlApiService({
+                store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
+                broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} }, mirror,
+                terminals: {
+                    events, hasTerminal: () => true, attachedPty: () => 'pty', hasChildProcess: async () => true,
+                    foregroundProgram: front, foregroundBotProcess: front, behind: () => behind,
+                    writeInput: (_id: string, value: string) => !behind && writes.push(value) > 0
+                }
+            } as unknown as ControlApiDeps)
+            const refused = from ? (way === 'a loop' ? 'updating' : 'host_updating') : way === 'a loop' ? 'asking' : 'awaiting_input'
+            expect(await type(service), `${way}, ${from}`).toBe(refused)
+            expect(writes, `${way}, ${from}: nothing for a question nobody saw`).toEqual([])
+        }
+    }
 })
 
 test('a Chat message that waited its turn waits on, unless its text already went in', async () => {
-    for (const written of [false, true]) {
+    for (const [written, code] of [[false, 'host_updating'], [true, 'host_updating'], [false, 'host_reconnecting'], [true, 'host_reconnecting']] as const) {
         const events = new EventEmitter()
         const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
         events.emit('created', 's', COLS, ROWS)
@@ -293,7 +487,7 @@ test('a Chat message that waited its turn waits on, unless its text already went
             writeInput: () => undefined,
             type: async (_id, text) => {
                 if (changing) refused++
-                if (changing) throw Object.assign(new Error('changing'), { code: 'host_updating', details: { written } })
+                if (changing) throw Object.assign(new Error('changing'), { code, details: { written } })
                 return typed.push(text) > 0
             },
             agentProcess: async () => '42',
@@ -323,7 +517,7 @@ async function watched(screen: string) {
     events.emit('created', 's', COLS, ROWS)
     events.emit('output', 's', screen)
     await mirror.flush('s')
-    return { mirror, reader, poller, now: () => now, pass: (ms: number) => void (now += ms), again: (history: string) => mirror.adopt('s', { cols: COLS, rows: ROWS }, history) }
+    return { events, mirror, reader, poller, now: () => now, pass: (ms: number) => void (now += ms), again: (history: string) => mirror.adopt('s', { cols: COLS, rows: ROWS }, history) }
 }
 
 test('a turn that ends, or a question that comes up, while the daemon is away is seen on the new screen', async () => {
@@ -408,6 +602,34 @@ test('an answer to a startup question stops at the first key the terminal did no
     parsed()
     await expect.poll(() => pressed.length, { timeout: 8_000 }).toBe(3)
     expect(pressed, 'refused, then the whole answer again').toEqual([answer[0], ...answer])
+})
+
+test('a startup question is not read again while its answer is still going in: the arrow twice picks «No, exit»', async () => {
+    const options = ['  1. Yes, I trust this folder', '  2. No, exit']
+    let at = 1
+    let chosen: number | null = null
+    const rows = (): string[] =>
+        chosen === null ? ['Do you trust the files in this folder?', '', ...options.map((row, i) => (i === at ? row.replace(' ', '❯') : row)), '', 'Enter to confirm · Esc to cancel'] : ['Welcome back']
+    let parsed = (): void => undefined
+    cleanups.push(
+        watchStartupPrompts(
+            {
+                rows: 6,
+                buffer: { active: { viewportY: 0, getLine: (row) => ({ translateToString: () => rows()[row] ?? '' }) } },
+                onWriteParsed: (listener) => ((parsed = listener), { dispose: () => undefined })
+            },
+            async (key) => {
+                // Main is busy: it takes the key, and the screen shows it, long after it was sent.
+                await new Promise((resolve) => setTimeout(resolve, 2_000))
+                if (key === '\r') chosen = at
+                else at = (at + options.length - 1) % options.length
+                return true
+            }
+        )
+    )
+    parsed()
+    await expect.poll(() => chosen, { timeout: 12_000 }).not.toBeNull()
+    expect(options[chosen!]).toContain('Yes')
 })
 
 test('a terminal taken over as the app starts has printed nothing yet', async () => {

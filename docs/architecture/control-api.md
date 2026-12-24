@@ -1064,7 +1064,8 @@ notices do not type a message again on their own after `written: true`: it is ke
 
 While the terminal daemon changes to a new version of the app (decision 0023 — a fraction of a second after the app starts
 on an update), text and keys get 409 `host_updating` with `written`, a Loop's start 409 `loop_not_started`, and a loop job is
-recorded as failed: send it again in a moment. Nothing is kept for later.
+recorded as failed: send it again in a moment. Nothing is kept for later. After a dropped connection to a terminal (often one
+in another Mac's daemon) the same goes for the moment between the reconnect and its screen: 409 `host_reconnecting`.
 
 While this app starts a session's shell again on another Mac and its command (the agent) is not running yet, text, keys,
 a Loop's prompt and Autocron's get 409 `agent_starting` with `written`: send again in a few seconds. It ends once the
@@ -1113,7 +1114,7 @@ still answers with the open session, so do not open it again: `promptSent: false
 the program did not finish starting or a question is showing: without `promptRefused`, those three were not a release.
 
 Every other refusal of the prompt answers the same way, with the `status` and `code` that `POST /v1/sessions/:id/input`
-would give — `not_started`, `agent_starting`, `host_updating`, `remote_disconnected`, `awaiting_input`, `exited`, `too_large`: the session is
+would give — `not_started`, `agent_starting`, `host_updating`, `host_reconnecting`, `remote_disconnected`, `awaiting_input`, `exited`, `too_large`: the session is
 open, so the call never answers with an error that leaves its id out. With `written: true` the prompt is in the input box, or
 its Enter already went in and could not be confirmed: read the screen before sending anything, or it may go in twice. A session closed meanwhile is 404 `not_found`.
 

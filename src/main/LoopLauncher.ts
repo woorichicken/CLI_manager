@@ -1,6 +1,5 @@
 import type { LoopProject, LoopSession } from '../shared/types'
 import type { LoopManager } from './LoopManager'
-import { HOST_CHANGING } from './ptyDaemon/hostChanging'
 
 const SHELL_READY_MS = 15_000
 const SHELL_QUIET_MS = 500
@@ -32,8 +31,8 @@ export interface LoopLauncherDeps {
     foreground(terminalId: string): Promise<string | null>
     /** When it last printed something (ms), 0 for never. */
     lastOutputAt(terminalId: string): number
-    /** False when the terminal took nothing: its daemon is changing its code. */
-    write(terminalId: string, data: string): boolean
+    /** Why the terminal took nothing, or null. */
+    write(terminalId: string, data: string): string | null
     end(terminalId: string): void
     /** Types the first prompt once the agent takes it; what went wrong, or null. */
     typePrompt(terminalId: string, prompt: string): Promise<string | null>
@@ -138,7 +137,8 @@ export class LoopLauncher {
     }
 
     private type(terminalId: string, data: string): void {
-        if (!this.deps.write(terminalId, data)) throw new LoopLaunchError('loop_not_started', HOST_CHANGING)
+        const refused = this.deps.write(terminalId, data)
+        if (refused) throw new LoopLaunchError('loop_not_started', refused)
     }
 
     private async firstPrompt(projectId: string, terminalId: string, prompt: string): Promise<void> {

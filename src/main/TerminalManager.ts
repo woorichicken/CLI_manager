@@ -11,6 +11,7 @@ import { basename, join } from 'path'
 import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
+import type { HostBehind } from './ptyDaemon/hostChanging'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { hostRefusalOf, remoteDaemonRefusal, remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
 import type { HostRefusal } from '../shared/hostCatalog'
@@ -1038,7 +1039,7 @@ export class TerminalManager {
      * Keyboard input as if the user typed it. Goes through the CLI session
      * tracker exactly like renderer keystrokes, so input from the Control API
      * gets the same `--session-id` injection a human would.
-     * Returns false when the terminal does not exist (yet), or did not take it (`hostChanging`).
+     * Returns false when the terminal does not exist (yet), or did not take it (`behind`).
      */
     writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
         // Never kept for a terminal that is to come: the Control API waits, and looks which one it is before it writes.
@@ -1056,7 +1057,6 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        if (source !== 'keys' && source !== 'startup' && this.hostChanging(id)) return false
         if ((ptyProcess as { owner?: string }).owner === 'daemon' && !(ptyProcess as DaemonPty).writable) {
             if (!this.keysRefusedTold.has(id)) {
                 this.keysRefusedTold.add(id)
@@ -1065,6 +1065,7 @@ export class TerminalManager {
             // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
             return false
         }
+        if (source !== 'keys' && source !== 'startup' && this.behind(id)) return false
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
@@ -1091,9 +1092,9 @@ export class TerminalManager {
         return true
     }
 
-    /** The terminal daemon is changing its code: only a person's keys are taken, everyone else tries again after it. */
-    hostChanging(id: string): boolean {
-        return (this.terminals.get(id) as Partial<DaemonPty> | undefined)?.hostChanging === true
+    /** The screen here may be behind the terminal's: only a person's keys are taken, everyone else tries again after it. */
+    behind(id: string): HostBehind | null {
+        return (this.terminals.get(id) as Partial<DaemonPty> | undefined)?.behind ?? null
     }
 
     /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
@@ -1847,10 +1848,10 @@ export class TerminalManager {
      * @param id   - terminal id
      * @param data - raw data to write (use '\r' as line terminator, not '\n')
      * @param byPerson - a person's own press, or what a session starts with: kept while the terminal daemon changes its code
-     * @returns false when nothing was typed: no terminal, or its daemon is changing its code (`hostChanging`)
+     * @returns false when nothing was typed: no terminal, or its screen here is behind (`behind`)
      */
     public writeToTerminal(id: string, data: string, byPerson = false): boolean {
-        if (!byPerson && this.hostChanging(id)) return false
+        if (!byPerson && this.behind(id)) return false
         try {
             const ptyProcess = this.terminals.get(id)
             if (!ptyProcess) return this.queueDaemonStartInput(id, data, 'raw')

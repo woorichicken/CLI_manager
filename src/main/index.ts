@@ -20,7 +20,7 @@ import { appLog } from './appLog'
 import { startAppLog } from './appLogSetup'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, handsOverFrom, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
-import { HOST_CHANGING, HOST_CHANGING_CODE } from './ptyDaemon/hostChanging'
+import { HOST_BEHIND } from './ptyDaemon/hostChanging'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -1070,7 +1070,11 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
 }
 /** Why nothing but a person's own keys may go into a session now. */
 const inputRefusal = (sessionId: string): string | null =>
-    remoteRefusal(sessionId) ?? (terminalManager.hostChanging(sessionId) ? HOST_CHANGING : null)
+    remoteRefusal(sessionId) ?? behindRefusal(sessionId)?.message ?? null
+const behindRefusal = (sessionId: string): { code: string; message: string } | null => {
+    const behind = terminalManager.behind(sessionId)
+    return behind && HOST_BEHIND[behind]
+}
 const workspaceNameOf = (sessionId: string): string =>
     (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
 const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
@@ -1090,7 +1094,7 @@ const loopLauncher = new LoopLauncher({
     startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
     foreground: (id) => terminalManager.foregroundProgram(id),
     lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
-    write: (id, data) => terminalManager.writeToTerminal(id, data) || !terminalManager.hostChanging(id),
+    write: (id, data) => (terminalManager.writeToTerminal(id, data) ? null : behindRefusal(id)?.message ?? null),
     end: (id) => terminalManager.killTerminal(id),
     typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
     changed: () => sharedWorkChanged('loop')
@@ -2161,7 +2165,8 @@ const agentConversations = new AgentConversations({
         if (pending.text || pending.uncertain || continued) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
     beforeInput: (id) => {
-        if (terminalManager.hostChanging(id)) throw new AgentConversationError(409, HOST_CHANGING_CODE, HOST_CHANGING)
+        const behind = behindRefusal(id)
+        if (behind) throw new AgentConversationError(409, behind.code, behind.message)
         const pending = cliSessionTracker.getPendingInput(id)
         if (pending.text || pending.uncertain) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
@@ -6351,7 +6356,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('send-text-to-terminal', (_e, terminalId: string, text: string): IPCResult<null> => {
         try {
             if (!terminalManager.writeInput(terminalId, text)) {
-                return { success: false, error: terminalManager.hostChanging(terminalId) ? HOST_CHANGING : 'The terminal did not take it.', errorType: 'UNKNOWN_ERROR' }
+                return { success: false, error: behindRefusal(terminalId)?.message ?? 'The terminal did not take it.', errorType: 'UNKNOWN_ERROR' }
             }
             return { success: true, data: null }
         } catch (e: any) {

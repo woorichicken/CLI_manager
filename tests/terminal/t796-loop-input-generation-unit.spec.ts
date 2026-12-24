@@ -37,7 +37,7 @@ function schedule(stop: Stop, phase: Phase) {
     const service = new ControlApiService({
         store, terminals, broadcast() {}, hookStatus: () => null,
         mirror: {
-            flush: async () => {}, hasExited: () => !live, inputBox: () => ({ typed }),
+            flush: async () => {}, showsAwaitingInput: () => false, hasExited: () => !live, inputBox: () => ({ typed }),
             screen: () => [], screenStatus: () => ({ busy: false, question: null })
         }
     } as unknown as ControlApiDeps)
