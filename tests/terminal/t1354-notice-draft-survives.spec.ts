@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1354 — A notice being written, or changed, is still there after the person looked at a session and came back to the
- * Notices tab. A tab behind with nothing written reads nothing.
+ * Notices tab. A tab behind with nothing written reads nothing. How long a changed notice lasts is sent only when it was
+ * chosen in the form, however late it is saved.
  */
 
 const ENTRY = `
@@ -11,14 +12,26 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { NoticesPage } from '@r/components/Notices/NoticesPage'
 
-const notice = { id: 'n1', text: 'Use the work account', status: 'active', target: { all: true }, targetLabel: 'All sessions', until: null, createdAt: 1, client: 'app', sessions: [], macs: [] }
+// the page's day, moved on by the tests
+const RealDate = Date
+let noon = new RealDate(2026, 11, 25, 12).getTime()
+globalThis.Date = class extends RealDate {
+    constructor(...given: unknown[]) { super(...((given.length ? given : [noon]) as [number])) }
+    static now(): number { return noon }
+} as DateConstructor
+let notice = { id: 'n1', text: 'Use the work account', status: 'active', target: { all: true }, targetLabel: 'All sessions', until: null as string | null, createdAt: 1, client: 'app', sessions: [], macs: [] }
 let reads = 0
 const posted: unknown[] = []
+const saved: unknown[] = []
+let changed = () => {}
 Object.assign(window, {
-    reads: () => reads, posted,
+    reads: () => reads, posted, saved,
+    day: (day: number) => { noon = new RealDate(2026, 11, day, 12).getTime() },
+    lasts: (until: string | null) => { notice = { ...notice, until }; changed() },
     api: {
-        getNotices: async () => { reads++; return [notice] }, onNoticesChanged: () => () => {}, getNoticeMacs: async () => [], getMacGroup: async () => ({ macs: null }),
-        getSessionFolders: async () => [], onSessionFolders: () => () => {}, createNotice: async (draft: unknown) => { posted.push(draft); return { ok: true } }
+        getNotices: async () => { reads++; return [notice] }, onNoticesChanged: (listener: () => void) => { changed = listener; return () => { changed = () => {} } }, getNoticeMacs: async () => [], getMacGroup: async () => ({ macs: null }),
+        getSessionFolders: async () => [], onSessionFolders: () => () => {}, createNotice: async (draft: unknown) => { posted.push(draft); return { ok: true } },
+        updateNotice: async (_id: string, changes: unknown) => { saved.push(changes); return { ok: true } }
     }
 })
 function Page() {
@@ -30,7 +43,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
-type Probe = { front: (on: boolean) => void; change: () => void; reads: () => number; posted: Array<{ text: string; until: string | null }> }
+type Probe = { front: (on: boolean) => void; change: () => void; reads: () => number; posted: Array<{ text: string; until: string | null }>; saved: unknown[]; day: (day: number) => void; lasts: (until: string | null) => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -92,4 +105,86 @@ test('behind with a notice half written it reads nothing either', async () => {
     await view.page.evaluate(() => (window as unknown as Probe).change())
     await view.page.waitForTimeout(300)
     expect(await reads()).toBe(before)
+})
+
+const WORDS = 'Use the personal account'
+const lasts = (until: string | null): Promise<void> => view.page.evaluate((value) => (window as unknown as Probe).lasts(value), until)
+const day = (value: number): Promise<void> => view.page.evaluate((given) => (window as unknown as Probe).day(given), value)
+/** The notice's words changed on December 25, the tab left, and back on the 26th. */
+async function wordsChangedYesterday(until: string | null): Promise<void> {
+    await lasts(until)
+    await view.page.locator('[data-notice-edit]').click()
+    await view.page.locator('[data-notice-text]').fill(WORDS)
+    await front(false)
+    await day(26)
+    await front(true)
+}
+const choose = (length: 'today' | 'days' | 'released'): Promise<void> => view.page.locator(`[data-notice-length="${length}"]`).click()
+async function expectSaved(changes: object): Promise<void> {
+    await view.page.locator('[data-notice-post]').click()
+    await expect(view.page.locator('[data-notice-form]')).toHaveCount(0)
+    expect(await view.page.evaluate(() => (window as unknown as Probe).saved)).toEqual([changes])
+}
+
+test('only the words changed, saved the day after: the notice ends on the day it did', async () => {
+    await wordsChangedYesterday('2026-12-27')
+    await expect(view.page.locator('[data-notice-preview]')).toHaveText('[Notice · until 12-27]')
+    await expect(view.page.locator('[data-notice-days]')).toHaveValue('2')
+    await expectSaved({ text: WORDS })
+})
+
+test('only the words changed of a notice without an end: it has none still', async () => {
+    await wordsChangedYesterday(null)
+    await expectSaved({ text: WORDS })
+})
+
+for (const { title, pick, until } of [
+    { title: 'today', pick: () => choose('today'), until: '2026-12-26' },
+    { title: 'a number of days', pick: () => view.page.locator('[data-notice-days]').fill('3'), until: '2026-12-28' },
+    { title: 'until released', pick: () => choose('released'), until: null }
+]) {
+    test(`how long it lasts chosen anew is what is saved: ${title}`, async () => {
+        await wordsChangedYesterday('2026-12-27')
+        await pick()
+        await expectSaved({ text: WORDS, until })
+    })
+}
+
+test('how long it lasts chosen and put back changes nothing', async () => {
+    await wordsChangedYesterday('2026-12-27')
+    await choose('released')
+    await choose('days')
+    await expectSaved({ text: WORDS })
+})
+
+test('a notice whose last day went by while its words were changed is not started again', async () => {
+    await lasts('2026-12-25')
+    await view.page.locator('[data-notice-edit]').click()
+    await day(26)
+    await view.page.locator('[data-notice-text]').fill(WORDS)
+    await expectSaved({ text: WORDS })
+})
+
+test('the last day changed elsewhere meanwhile stays, unless one is chosen here', async () => {
+    for (const { pick, changes } of [
+        { pick: async () => {}, changes: { text: WORDS } },
+        { pick: () => view.page.locator('[data-notice-days]').fill('3'), changes: { text: WORDS, until: '2026-12-27' } }
+    ]) {
+        await view.page.reload()
+        await lasts('2026-12-27')
+        await view.page.locator('[data-notice-edit]').click()
+        await view.page.locator('[data-notice-text]').fill(WORDS)
+        await lasts('2026-12-30')
+        await expect(view.page.locator('[data-notice-days]')).toHaveValue('6')
+        await expect(view.page.locator('[data-notice-text]')).toHaveValue(WORDS)
+        await pick()
+        await expectSaved(changes)
+    }
+})
+
+test('a new notice always says how long it lasts', async () => {
+    await view.page.locator('[data-notice-new]').click()
+    await view.page.locator('[data-notice-text]').fill('Lunch')
+    await view.page.locator('[data-notice-post]').click()
+    await expect.poll(() => view.page.evaluate(() => (window as unknown as Probe).posted.map((draft) => draft.until).join())).toBe('2026-12-25')
 })
