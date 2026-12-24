@@ -97,7 +97,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
     const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults; there?: { mac: OwnerMac; cron?: CronView; rev?: string } } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
-    // only the last Edit pressed on the bot in view opens a form
+    // only the last Edit or New pressed on the bot in view opens a form
     const editAsked = useRef(0)
     const [notRun, setNotRun] = useState<{ cronId: string; message: string } | null>(null)
     useEffect(() => {
@@ -200,7 +200,10 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                     setEditing({ cronId: cron.id, there: { mac, cron: answer.value.cron, rev: answer.value.rev } })
                     return null
                 },
-                onNewCron: (task: 'prompt' | 'tidy') => setEditing({ defaults: newCronFor(task), there: { mac } })
+                onNewCron: (task: 'prompt' | 'tidy') => {
+                    editAsked.current++
+                    setEditing({ defaults: newCronFor(task), there: { mac } })
+                }
             } : {}),
             onSaveText: (file, text, revision) => remote
                 ? window.api.saveRemoteBotText(remote, target.name, file, text, revision)
