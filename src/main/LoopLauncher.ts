@@ -111,6 +111,8 @@ export class LoopLauncher {
     /** Leaves the loop's shell waiting for a command: started when it was not, and with no agent in front. */
     private async freeShell(project: LoopProject, session: LoopSession, endAgent: boolean): Promise<void> {
         const { terminalId } = session
+        // of the shell before, when it exited in this run: it says nothing of the new one
+        const lastOfBefore = this.deps.alive(terminalId) ? 0 : this.deps.lastOutputAt(terminalId)
         const fresh = !this.deps.alive(terminalId) && !(await this.deps.startTerminal(terminalId, project.path))
         if (!fresh && (await this.deps.foreground(terminalId)) !== null) {
             if (!endAgent) throw new LoopLaunchError('loop_running', `"${project.name}" is running. Restart it to begin again.`)
@@ -129,7 +131,7 @@ export class LoopLauncher {
             if (!this.deps.alive(terminalId)) break
             const last = this.deps.lastOutputAt(terminalId)
             // a new shell has read its profile once it printed a prompt; an old one prints one after the Ctrl-C
-            if (last > 0 && this.now() - last >= SHELL_QUIET_MS && (await this.deps.foreground(terminalId)) === null) return
+            if (last > lastOfBefore && this.now() - last >= SHELL_QUIET_MS && (await this.deps.foreground(terminalId)) === null) return
             await this.sleep(POLL_MS)
         }
         throw new LoopLaunchError('loop_not_started', `The shell of "${project.name}" was not ready, so nothing was typed.`)

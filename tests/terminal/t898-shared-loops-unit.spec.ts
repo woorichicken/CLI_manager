@@ -34,7 +34,7 @@ function bench(options: { kept?: { agent: string | null }; spoken?: () => boolea
         alive: (id) => shells.get(id)?.alive === true,
         alone: (_id, work) => work(),
         startTerminal: async (id) => {
-            now += options.startMs ?? 0
+            now += options.startMs ?? 1
             if (options.kept && !shells.has(id)) {
                 shells.set(id, { alive: true, agent: options.kept.agent, printed: 0, typed: [], ignores: 0 })
                 return true
