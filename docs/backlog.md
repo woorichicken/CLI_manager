@@ -1903,6 +1903,14 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 마지막 턴이 끊긴 아래 세션은 「멈췄다」고 알리거나 버리고, 끊긴 위 세션에는 다시 말을 걸 때까지 들고 있는다. 진짜 Claude 의 `[Request interrupted by user]` 기록과 답을 쓰다 끊긴 턴으로 시험한다. 같이: 밖에서 `X-Client-Name: finished` 를 쓰면 앱 줄로 보인다(`sanitizeClient`).
 - Owner: 없음
 
+### Chat 입력칸 — 칸 폭이 바뀌면 높이를 다시 안 재고, 칩 줄 스크롤 막대가 흰색이다 (2026-12-24 302a5ede 작업 중 발견)
+- Discovered: 2026-12-24 Chat 확대 작업의 전후 캡처(v1.61.1 빌드에도 같음).
+- Evidence: 창 1280 → 900 분할 두 칸에서 안내 글 「Message Claude (Enter to send)」 둘째 줄이 잘린다 — `Composer.tsx` 높이 계산이 글·배율이 바뀔 때만 돈다. 같은 화면에서 `.chat-composer-status` 가 넘치면 어두운 화면에 흰 가로 스크롤 막대가 뜬다(`scrollbar-width: thin` 이 `::-webkit-scrollbar` 규칙을 끈다 · 스크롤 막대를 늘 보이는 Mac). 확대하면 더 넓은 칸에서도 보인다.
+- Why deferred: 확대와 별개인 기존 결함이고, 칩 줄 CSS 는 폰과 같이 쓴다.
+- Trigger: 입력칸이나 칩 줄을 다시 만질 때, 또는 같은 제보.
+- Fix direction: 입력칸 폭을 `ResizeObserver` 로 보고 높이를 다시 잰다 · 줄에 `scrollbar-color` 를 준다(폰 캡처와 함께).
+- Owner: 없음
+
 ## Blocked
 
 없음.
