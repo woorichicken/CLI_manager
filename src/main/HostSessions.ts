@@ -23,19 +23,30 @@ export interface HostSessionsHost {
 /** Ids the person closed here, per host destination: not shown again while their pty runs there. */
 export interface HostSessionsSettings {
     dismissed: Record<string, string[]>
+    /** Closed here, and their pty ended there since: that Mac may still list them. */
+    ended: Record<string, string[]>
 }
 
 export function readHostSessionsSettings(value: unknown): HostSessionsSettings {
-    const raw = value && typeof value === 'object' ? ((value as Record<string, unknown>).dismissed as unknown) : undefined
-    const dismissed: Record<string, string[]> = {}
+    const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+    return { dismissed: readIdsByHost(raw.dismissed), ended: readIdsByHost(raw.ended) }
+}
+
+function readIdsByHost(raw: unknown): Record<string, string[]> {
+    const byHost: Record<string, string[]> = {}
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
         for (const [host, ids] of Object.entries(raw as Record<string, unknown>)) {
             if (!Array.isArray(ids)) continue
             const kept = ids.filter((id): id is string => typeof id === 'string' && ID.test(id)).slice(-MAX_DISMISSED)
-            if (kept.length) dismissed[host] = kept
+            if (kept.length) byHost[host] = kept
         }
     }
-    return { dismissed }
+    return byHost
+}
+
+function withIds(byHost: Record<string, string[]>, host: string, ids: string[]): Record<string, string[]> {
+    const { [host]: _before, ...others } = byHost
+    return ids.length ? { ...others, [host]: ids.slice(-MAX_DISMISSED) } : others
 }
 
 export function hostSessionsHosts(entries: RemoteHost[]): HostSessionsHost[] {
@@ -118,6 +129,8 @@ export interface HostSessionsDeps {
      * `host-sessions` feature); throws when it does not answer. Either way nothing is shown or closed for that host.
      */
     list(target: string): Promise<PtyDaemonTerminalInfo[] | null>
+    /** The ids that Mac's app lists, as last read; null when it did not answer the last look. */
+    listed?(host: HostSessionsHost): ReadonlySet<string> | null
     open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
@@ -170,13 +183,19 @@ export class HostSessions {
         const current = this.settings()
         const ids = current.dismissed[host] ?? []
         if (ids.includes(session.id)) return
-        this.save({ dismissed: { ...current.dismissed, [host]: [...ids, session.id].slice(-MAX_DISMISSED) } })
+        this.save({ ...current, dismissed: withIds(current.dismissed, host, [...ids, session.id]) })
     }
 
     /** That host is in the list no more: what was closed here of it is forgotten, so a later entry for it shows all. */
     forgetHost(target: string): void {
-        const { [target]: gone, ...dismissed } = this.settings().dismissed
-        if (gone) this.save({ dismissed })
+        const { dismissed, ended } = this.settings()
+        if (dismissed[target] || ended[target]) this.save({ dismissed: withIds(dismissed, target, []), ended: withIds(ended, target, []) })
+    }
+
+    /** What was closed here of that host's sessions: neither a session nor a list row here. */
+    closedHere(target: string): string[] {
+        const { dismissed, ended } = this.settings()
+        return [...(dismissed[target] ?? []), ...(ended[target] ?? [])]
     }
 
     /**
@@ -185,13 +204,9 @@ export class HostSessions {
      */
     reveal(target: string, sessionId: string): void {
         const current = this.settings()
-        const ids = current.dismissed[target]
-        if (ids?.includes(sessionId)) {
-            const left = ids.filter((id) => id !== sessionId)
-            const next = { ...current.dismissed }
-            if (left.length) next[target] = left
-            else delete next[target]
-            this.save({ dismissed: next })
+        if (this.closedHere(target).includes(sessionId)) {
+            const without = (byHost: Record<string, string[]>): Record<string, string[]> => withIds(byHost, target, (byHost[target] ?? []).filter((id) => id !== sessionId))
+            this.save({ dismissed: without(current.dismissed), ended: without(current.ended) })
         }
         void this.tick()
     }
@@ -218,12 +233,15 @@ export class HostSessions {
                 const settings = this.settings()
                 const dismissed = settings.dismissed[host.target] ?? []
                 const plan = planHostSessions({ target: host.target, live, sessions: this.sessions(), dismissed })
-                if (plan.forget.length) {
-                    const left = dismissed.filter((id) => !plan.forget.includes(id))
-                    const next = { ...settings.dismissed }
-                    if (left.length) next[host.target] = left
-                    else delete next[host.target]
-                    this.save({ dismissed: next })
+                const endedBefore = settings.ended[host.target] ?? []
+                const listed = endedBefore.length || plan.forget.length ? this.deps.listed?.(host) ?? null : null
+                const running = new Set(live.filter((t) => !t.exited).map((t) => t.id))
+                const ended = [...endedBefore, ...plan.forget].filter((id) => !running.has(id) && (listed === null || listed.has(id)))
+                if (plan.forget.length || ended.length !== endedBefore.length) {
+                    this.save({
+                        dismissed: withIds(settings.dismissed, host.target, dismissed.filter((id) => !plan.forget.includes(id))),
+                        ended: withIds(settings.ended, host.target, ended)
+                    })
                 }
                 for (const id of plan.drop) this.letGo(id)
                 for (const info of plan.adopt) {
