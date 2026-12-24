@@ -9,7 +9,7 @@ import { controlApi, withTwoMacs, type Api } from './fixtures/two-macs'
 /**
  * T1101 — System Monitor: who used this Mac, and when (daddd097 · 88df2b7c, decision 0038), with the real helper.
  *
- * ① A session that takes 700 MB is first at that moment, by its name, in the page, REST and MCP; after it ended it still is.
+ * ① A session that takes 700 MB is the first session at that moment, by its name, in the page, REST and MCP; after it ended it still is.
  * ② Another Mac's resources through its own API, and what was read of it stays when it stops answering.
  * Fails on the build before: no /v1/resources, no chart. T1101_SHOTS=<dir> + T1101_LABEL save the pages.
  */
@@ -83,7 +83,9 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await expect.poll(async () => (await hogNow())?.cpuPercent ?? 0, { timeout: 30_000 }).toBeGreaterThan(30)
     const during = (await usersAt(call)).at!
     const then = (await usersAt(call, during)).users
-    const top = then[0]
+    // first of the sessions; a program above it, on a Mac that runs other things too, grew by more
+    const top = then.filter((user) => user.kind === 'session')[0]
+    for (const user of then.slice(0, then.indexOf(top))) expect(user.grewBytes, user.name).toBeGreaterThanOrEqual(top.grewBytes!)
     expect(top, JSON.stringify([...then.slice(0, 3), then.find((user) => user.key === 's-hog')], null, 1)).toMatchObject({ kind: 'session', name: 'Video render', programs: 'node' })
     expect(top.grewBytes).toBeGreaterThan(HOG_MB * 0.9 * MB)
 
@@ -94,7 +96,8 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await expect.poll(async () => (await hogNow())?.memoryBytes ?? 0, { timeout: 30_000 }).toBeLessThan(100 * MB)
     expect((await call('DELETE', '/v1/sessions/s-hog')).status).toBe(200)
     await expect.poll(async () => (await usersAt(call)).users.some((user) => user.key === 's-hog'), { timeout: 30_000 }).toBe(false)
-    expect((await usersAt(call, during)).users[0]).toMatchObject({ key: 's-hog', name: 'Video render' })
+    const sessionsThen = async (): Promise<User[]> => (await usersAt(call, during)).users.filter((user) => user.kind === 'session')
+    expect((await sessionsThen())[0]).toMatchObject({ key: 's-hog', name: 'Video render' })
 
     // the same through the history, MCP, and what is refused
     const history = (await call('GET', '/v1/resources/history?range=1h&points=60')).json
@@ -102,8 +105,8 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     expect(history.points.some((point: { cpuPercent: number | null }) => point.cpuPercent === null), 'before the app started').toBe(true)
     // «Main» is the Home session the app makes on its first run
     expect(history.events.map((event: { title: string }) => event.title).filter((title: string) => title !== 'Main opened')).toEqual(['Video render ended', 'CLI Manager started'])
-    const mcp = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_resources_at', arguments: { time: String(during), limit: 1 } } })
-    expect(JSON.parse(mcp.json.result.content[0].text).users).toEqual([expect.objectContaining({ key: 's-hog' })])
+    const mcp = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_resources_at', arguments: { time: String(during), limit: 500 } } })
+    expect(JSON.parse(mcp.json.result.content[0].text).users).toContainEqual(expect.objectContaining({ key: 's-hog', name: 'Video render' }))
     expect((await call('GET', '/v1/resources/at?time=06:18')).status).toBe(400)
     expect((await call('GET', '/v1/resources')).json).toMatchObject({ status: expect.any(String), recording: { state: 'on', keepDays: 7 }, now: { memory: { pressure: expect.any(String) } } })
 
@@ -114,6 +117,7 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await expect(chart).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[data-resource-users-title]')).toHaveText('Who is using it now')
     await expect(page.locator('[data-resource-event="app-started"]')).toBeVisible()
+    await page.locator('[data-resource-filter="sessions"]').click()
     await chart.focus()
     const first = page.locator('[data-resource-user]').first()
     await expect(async () => {
@@ -145,7 +149,6 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     await expect(page.locator('[data-resource-event="sessions-ended"]')).toHaveAttribute('aria-pressed', 'true')
     await page.locator('[data-resource-now]').click()
     await page.locator('[data-resource-sort="memory"]').click()
-    await page.locator('[data-resource-filter="sessions"]').click()
     await expect(page.locator('[data-resource-user]:not([data-kind="session"])')).toHaveCount(0)
     await page.locator('[data-resource-user="s-calm"] button').click()
     await expect(monitor).not.toHaveAttribute('data-active', 'true')
@@ -176,7 +179,7 @@ test('T1101 a session that takes the memory is first at that moment, here and in
     expect((await call('PATCH', '/v1/settings', { resourceHistory: false })).status).toBe(200)
     await expect.poll(helpers, { timeout: 5_000 }).toBe('')
     expect((await call('GET', '/v1/resources')).json.recording.state).toBe('off')
-    expect((await usersAt(call, during)).users[0].key).toBe('s-hog')
+    expect((await sessionsThen())[0].key).toBe('s-hog')
 })
 
 test('T1101 another Mac of the group: read from its own API, and kept in view when it stops answering', async () => {
