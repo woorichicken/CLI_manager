@@ -131,7 +131,13 @@ export class ScrollbackStore {
         if (ids.length === 0) return
 
         const kept = this.keptIds()
-        mkdirSync(this.dir, { recursive: true })
+        try {
+            mkdirSync(this.dir, { recursive: true })
+        } catch (e) {
+            console.warn('[ScrollbackStore] no folder to save in:', e)
+            for (const id of ids) this.dirty.add(id)
+            return
+        }
         for (const id of ids) {
             const file = this.fileFor(id)
             if (!file || !kept.has(id)) continue
