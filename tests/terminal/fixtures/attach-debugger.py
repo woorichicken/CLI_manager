@@ -1,5 +1,6 @@
-"""Attaches to a pid as a debugger does (ptrace), lets it run, and lets go of it at the first line on stdin."""
-import ctypes, os, signal, sys
+"""Attaches to a pid as a debugger does (ptrace), lets it run, and lets go of it at the first line on stdin.
+With a second argument it does not let go: the program may end, and is held that many seconds more."""
+import ctypes, os, signal, sys, time
 
 PT_CONTINUE, PT_ATTACH, PT_DETACH = 7, 10, 11
 AS_IT_WAS = ctypes.c_void_p(1)
@@ -13,6 +14,10 @@ if libc.ptrace(PT_ATTACH, pid, None, 0):
 os.waitpid(pid, os.WUNTRACED)
 libc.ptrace(PT_CONTINUE, pid, AS_IT_WAS, 0)
 print("attached", flush=True)
+if len(sys.argv) > 2:
+    time.sleep(float(sys.argv[2]))
+    os.waitpid(pid, 0)
+    sys.exit()
 sys.stdin.readline()
 os.kill(pid, signal.SIGSTOP)
 os.waitpid(pid, os.WUNTRACED)

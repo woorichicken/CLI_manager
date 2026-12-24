@@ -2,6 +2,7 @@
 const path = require('path')
 const net = require('net')
 const fs = require('fs')
+const { spawn } = require('child_process')
 const pty = require(path.join(process.env.T995_ROOT, 'node_modules/node-pty'))
 const { native } = pty
 const SIGHUP = 1
@@ -16,6 +17,31 @@ const isStill = (fd, ino) => { try { return fs.fstatSync(fd).ino === ino } catch
 const shell = (script) => pty.spawn('/bin/sh', ['-c', script], { cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
 const ended = (p) => new Promise((r) => p.onExit(r))
 
+/** Seconds a debugger keeps a program after its attach, the program's end included. */
+const HELD_S = 2
+/** A program a debugger may be put on; it answers what it reads and ends with 7 on «bye». */
+const debuggee = async () => {
+    const reads = `process.stdin.on('data', (d) => { if (/bye/.test(d)) process.exit(7); console.log('got:' + String(d).trim()) })`
+    native.keepExitStatus()
+    const p = pty.spawn(process.env.DEBUGGEE, ['-e', reads], { cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin', DYLD_LIBRARY_PATH: process.env.DEBUGGEE_LIBS } })
+    p.out = ''
+    p.onData((d) => { p.out += d })
+    p.write('ready\r')
+    if (!(await until(() => p.out.includes('got:ready')))) throw new Error(`the program to debug did not start: ${p.out}`)
+    return p
+}
+/** Says so and ends when this machine lets no debugger attach. */
+const debug = async (p, holdS) => {
+    const tracer = spawn(process.env.PYTHON, ['-I', path.join(__dirname, 'attach-debugger.py'), String(p.pid), ...(holdS ? [String(holdS)] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
+    let said = ''
+    for (const s of [tracer.stdout, tracer.stderr]) s.on('data', (d) => { said += d })
+    await until(() => said.includes('\n'))
+    if (said.startsWith('attached')) return tracer
+    say({ refused: said.trim() })
+    p.kill('SIGKILL')
+    process.exit(0)
+}
+
 const modes = {
     async exits() {
         const run = () => Promise.all([ended(shell('exit 0')), ended(shell('exit 7')), ended(shell('kill -TERM $$'))])
@@ -29,26 +55,15 @@ const modes = {
     },
     // A debugger on one shell while another ends: the first is still ours and still runs.
     async debugged() {
-        const { spawn } = require('child_process')
-        const reads = `process.stdin.on('data', (d) => { if (/bye/.test(d)) process.exit(7); console.log('got:' + String(d).trim()) })`
-        native.keepExitStatus()
-        const p = pty.spawn(process.env.DEBUGGEE, ['-e', reads], { cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin', DYLD_LIBRARY_PATH: process.env.DEBUGGEE_LIBS } })
-        let out = ''
+        const p = await debuggee()
         let exit = null
-        p.onData((d) => { out += d })
         p.onExit((e) => { exit = e })
-        p.write('ready\r')
-        if (!(await until(() => out.includes('got:ready')))) throw new Error(`the program to debug did not start: ${out}`)
-        const tracer = spawn(process.env.PYTHON, ['-I', path.join(__dirname, 'attach-debugger.py'), String(p.pid)], { stdio: ['pipe', 'pipe', 'pipe'] })
-        let said = ''
-        for (const s of [tracer.stdout, tracer.stderr]) s.on('data', (d) => { said += d })
-        await until(() => said.includes('\n'))
-        if (!said.startsWith('attached')) { say({ refused: said.trim() }); p.kill('SIGKILL'); return process.exit(0) }
+        const tracer = await debug(p)
         await ended(shell('exit 0'))
         await sleep(600)
         const heardWhileDebugged = exit
         p.write('still\r')
-        const answered = await until(() => out.includes('got:still'), 3000)
+        const answered = await until(() => p.out.includes('got:still'), 3000)
         tracer.stdin.write('\n')
         await new Promise((r) => tracer.once('exit', r))
         p.write('bye\r')
@@ -56,6 +71,18 @@ const modes = {
         say({ heardWhileDebugged, answered, exit })
         p.kill('SIGKILL')
         process.exit(0)
+    },
+    // It ends with the debugger still holding it, and only then does the next image start to wait for it.
+    async debuggedEnd() {
+        if (process.env.HOP) {
+            native.watch(Number(process.env.SHELL_PID), (exitCode, signal) => { say({ exitCode, signal }); process.exit(0) })
+            return
+        }
+        const p = await debuggee()
+        await debug(p, HELD_S)
+        p.write('bye\r')
+        await sleep(500)
+        say({ failed: again({ HOP: '1', SHELL_PID: String(p.pid) }, []) })
     },
     async handover() {
         if (!process.env.HOP) {
