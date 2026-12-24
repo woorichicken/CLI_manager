@@ -175,8 +175,8 @@ test.describe('T1401 a list that has not come whole is not known', () => {
         net.now += 10_000
         const asking = a.catalog.tick(true)
         await new Promise((resolve) => setTimeout(resolve, 20))
-        ;(a.catalog as unknown as { forgetGone(ids: Set<string>): void }).forgetGone(new Set(['two']))
         a.hosts.shift()
+        ;(a.catalog as unknown as HostCatalog).hostsChanged()
         m.rows = [{ ...m.rows[0], lastLine: 'another line' }, ...m.rows.slice(1)]
         await m.catalog.tick(true)
         arrive()
@@ -198,7 +198,7 @@ test.describe('T1401 a list that has not come whole is not known', () => {
             a.hosts.push({ target: 'N', hostId: 'n', name: 'N' })
             for (let look = 0; look < 3; look++) await net.round()
             a.hosts.shift()
-            ;(a.catalog as unknown as { forgetGone(ids: Set<string>): void }).forgetGone(new Set(['two', 'n']))
+            ;(a.catalog as unknown as HostCatalog).hostsChanged()
             m.rows = [{ ...m.rows[0], lastLine: 'another line' }, ...m.rows.slice(1)]
             net.now += 10_000
             const exchange = net.exchange.bind(net)
