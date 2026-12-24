@@ -101,6 +101,7 @@ const NOT_SUBMITTED: ChatSendResult = {
     reason: 'not_submitted',
     message: 'The message is in the terminal input line but was not submitted. Press Enter there, or clear it.'
 }
+const NOT_TAKING_INPUT = 'The terminal is not taking input right now. Look at it, then try again.'
 /** A phone device disconnected (or the phone switched off) while its request waited (F02). */
 const REVOKED = {
     status: 'rejected',
@@ -240,7 +241,8 @@ export interface ConversationServiceDeps {
     hasTerminal(id: string): boolean
     /** the terminal host took the session's shell down and Enter there starts a new one (TerminalManager) */
     awaitsNewShell?(id: string): boolean
-    writeInput(id: string, data: string): void
+    /** false: the terminal did not take it */
+    writeInput(id: string, data: string): boolean | void
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -1244,7 +1246,10 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return { status: 'rejected', reason: 'not_running', message: refusal }
         }
-        this.deps.writeInput(sessionId, INTERRUPT_KEY)
+        if (!this.write(sessionId, INTERRUPT_KEY)) {
+            this.dropIfIdle(sessionId, entry)
+            return { status: 'rejected', reason: 'not_running', message: NOT_TAKING_INPUT }
+        }
         if (opencode && !armed) await this.secondEsc(sessionId, sender)
         this.bump(sessionId, entry)
         this.dropIfIdle(sessionId, entry)
@@ -1263,9 +1268,14 @@ export class ConversationService {
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
             if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
-            this.deps.writeInput(sessionId, INTERRUPT_KEY)
+            this.write(sessionId, INTERRUPT_KEY)
             return
         }
+    }
+
+    /** Whether the terminal took the keys. One that waits for a new shell takes none, and Enter there would start it. */
+    private write(sessionId: string, data: string): boolean {
+        return !this.deps.awaitsNewShell?.(sessionId) && this.deps.writeInput(sessionId, data) !== false
     }
 
     private refusal(sessionId: string): string | null {
@@ -1531,8 +1541,11 @@ export class ConversationService {
                 }
                 // checked before every key: a drop between two keys must not send the rest to this Mac
                 const refusal = this.refusal(sessionId)
-                if (refusal) return { status: 'rejected', reason: 'not_running', message: refusal }
-                this.deps.writeInput(sessionId, 'key' in step ? step.key : step.text)
+                if (refusal || !this.write(sessionId, 'key' in step ? step.key : step.text)) {
+                    this.letAnswerGo(sessionId)
+                    this.bump(sessionId, entry)
+                    return { status: 'rejected', reason: 'not_running', message: refusal ?? NOT_TAKING_INPUT }
+                }
             }
         } finally {
             entry.sending = false
@@ -1649,9 +1662,9 @@ export class ConversationService {
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
                 // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
                 if (refused()) return false
-                this.deps.writeInput(sessionId, BACKSPACE)
+                if (!this.write(sessionId, BACKSPACE)) return false
             }
-            for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
+            for (const key of CLEAR_INPUT_KEYS) if (!this.write(sessionId, key)) return false
             if (rounds > 1) await sleep(CLEAR_POLL_MS)
         }
         const deadline = Date.now() + CLEAR_WAIT_MS
@@ -1755,8 +1768,7 @@ export class ConversationService {
         if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
         if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
         const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
-        this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
-        return { status: 'placed' }
+        return this.write(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text) ? { status: 'placed' } : { status: 'refused', reason: 'not_running' }
     }
 
     /**
