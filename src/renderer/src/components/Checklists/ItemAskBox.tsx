@@ -47,7 +47,8 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
         e.stopPropagation()
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            answerTyped()
+            // a key held down is one press: it does not also answer the question it was just told about
+            if (!e.repeat) answerTyped()
         }
     }
 
@@ -91,7 +92,13 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy, onAnswer, readin
                 <button
                     data-testid="checklist-item-answer-send"
                     disabled={sending || reading || !text.trim()}
-                    onClick={answerTyped}
+                    onClick={(e) => {
+                        // nor does the second click of a double-click
+                        if (e.detail < 2) answerTyped()
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' && e.repeat) e.preventDefault()
+                    }}
                     className="shrink-0 p-1 rounded text-amber-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
                     title="Send answer (Enter)"
                     aria-label="Send answer"

@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1359 — An answer typed for one question is not sent as the answer to the question that took its place while it was
- * typed: the box says the question changed and keeps the words, and the next Enter sends them.
+ * typed: the box says the question changed and keeps the words, and the next Enter sends them. A key held down or a
+ * double-click is one press: it does not go on to answer the new question.
  */
 
 const ENTRY = `
@@ -46,6 +47,7 @@ const nextQuestion = async (): Promise<void> => {
     await expect(view.page.getByText('Release to everyone?')).toBeVisible()
 }
 const box = () => view.page.getByTestId('checklist-item-answer-input')
+const sendButton = () => view.page.getByTestId('checklist-item-answer-send')
 
 test('words typed for the question before wait for a second Enter', async () => {
     await box().fill('yes, go on')
@@ -57,6 +59,37 @@ test('words typed for the question before wait for a second Enter', async () => 
     await expect(box()).toHaveValue('yes, go on')
     await box().press('Enter')
     await expect.poll(sent).toEqual([['q2', 'yes, go on']])
+    await expect(box()).toHaveValue('')
+})
+
+/** Down again before it came up: the browser reports the later ones as repeats, as of a key held. */
+const holdEnter = async (): Promise<void> => {
+    for (let i = 0; i < 4; i++) await view.page.keyboard.down('Enter')
+    await view.page.keyboard.up('Enter')
+}
+const longPresses: Array<[string, () => Promise<void>]> = [
+    ['Enter held down in the box', async () => { await box().focus(); await holdEnter() }],
+    ['Enter held down on the send button', async () => { await sendButton().focus(); await holdEnter() }],
+    ['a double-click on the send button', () => sendButton().dblclick()]
+]
+for (const [how, act] of longPresses) {
+    test(`${how} says the question changed once and sends nothing; the next press sends`, async () => {
+        await box().fill('yes, go on')
+        await nextQuestion()
+        await act()
+        await view.page.waitForTimeout(200)
+        expect(await sent()).toEqual([])
+        await expect(view.page.getByText(/question changed/i)).toBeVisible()
+        await expect(box()).toHaveValue('yes, go on')
+        await box().press('Enter')
+        await expect.poll(sent).toEqual([['q2', 'yes, go on']])
+    })
+}
+
+test('Enter held down on an answer to the question on screen sends it once', async () => {
+    await box().fill('yes')
+    await holdEnter()
+    await expect.poll(sent).toEqual([['q1', 'yes']])
     await expect(box()).toHaveValue('')
 })
 
