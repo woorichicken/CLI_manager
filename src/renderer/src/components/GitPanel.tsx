@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { Component, useState, useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { GitBranch, GitCommit, GitPullRequest, Upload, RefreshCw, Check, X, FileText, Github, ExternalLink, Play, CheckCircle2, XCircle, Clock, AlertTriangle, GitMerge, Trash2, FilePlus, ArrowRightLeft, FileEdit, Copy } from 'lucide-react'
 
@@ -36,6 +36,35 @@ interface GitPanelProps {
     onClose: () => void
 }
 
+type PanelRef = RefObject<HTMLDivElement | null>
+
+interface KeyboardStaysProps {
+    folder: string
+    isOpen: boolean
+    panel: PanelRef
+    children: ReactNode
+}
+
+/**
+ * The keyboard stays with an open panel when its folder changes, if the panel had it. The panel itself holds it, not the
+ * next folder's commit box: what is typed next was not meant for that folder. A class, because only
+ * `getSnapshotBeforeUpdate` sees where the keyboard is before the last folder's boxes leave the page.
+ */
+class KeyboardStays extends Component<KeyboardStaysProps> {
+    getSnapshotBeforeUpdate(before: KeyboardStaysProps): boolean {
+        const { folder, isOpen, panel } = this.props
+        return before.isOpen && isOpen && before.folder !== folder && panel.current !== null && panel.current.contains(document.activeElement)
+    }
+
+    componentDidUpdate(_before: KeyboardStaysProps, _state: unknown, hadKeyboard: boolean): void {
+        if (hadKeyboard) this.props.panel.current?.focus()
+    }
+
+    render(): ReactNode {
+        return this.props.children
+    }
+}
+
 /**
  * One panel per folder: what it shows, what was written in it and the end of work begun in it stay with that folder. A
  * folder's panel is kept, drawing nothing, while another folder is on screen.
@@ -44,16 +73,17 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
     const folder = workspacePath ?? ''
     const [opened, setOpened] = useState<string[]>([])
     if (isOpen && !opened.includes(folder)) setOpened([...opened, folder])
+    const panel = useRef<HTMLDivElement>(null)
     return (
-        <>
+        <KeyboardStays folder={folder} isOpen={isOpen} panel={panel}>
             {opened.map((path) => (
-                <FolderGitPanel key={path} workspacePath={path || undefined} isOpen={isOpen && path === folder} onClose={onClose} />
+                <FolderGitPanel key={path} workspacePath={path || undefined} isOpen={isOpen && path === folder} onClose={onClose} panel={panel} />
             ))}
-        </>
+        </KeyboardStays>
     )
 }
 
-function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
+function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps & { panel: PanelRef }) {
     const [status, setStatus] = useState<GitStatus | null>(null)
     const [loading, setLoading] = useState(false)
     const [commitMessage, setCommitMessage] = useState('')
@@ -446,7 +476,9 @@ function FolderGitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         <div className="fixed inset-0 z-[500] bg-black/20" onClick={onClose}>
             {/* Panel */}
             <div
-                className="absolute right-0 top-0 bottom-0 w-96 bg-[#1e1e20] border-l border-white/10 shadow-2xl flex flex-col"
+                ref={panel}
+                tabIndex={-1}
+                className="absolute right-0 top-0 bottom-0 w-96 bg-[#1e1e20] border-l border-white/10 shadow-2xl flex flex-col outline-none"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}
