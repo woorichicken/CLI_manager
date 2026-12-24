@@ -1,18 +1,21 @@
 diff --git a/src/unix/pty.cc b/src/unix/pty.cc
-index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f6462071f18 100644
+index cb5649eff179294c9be25b659eed9dcfc5920cec..a23a4957595fe8240a3972d49f9da60524aed5e4 100644
 --- a/src/unix/pty.cc
 +++ b/src/unix/pty.cc
-@@ -59,6 +59,9 @@
+@@ -58,7 +58,12 @@
+ #include <paths.h>
  #include <spawn.h>
  #include <sys/event.h>
++#include <sys/sysctl.h>
  #include <termios.h>
++#include <algorithm>
 +#include <string>
 +#include <utility>
 +#include <vector>
  #endif
  
  /* NSIG - macro for highest signal + 1, should be defined */
-@@ -107,6 +110,9 @@ struct pty_baton {
+@@ -107,6 +112,9 @@ struct pty_baton {
    int exit_code;
    int signal_code;
    pid_t pid;
@@ -22,7 +25,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
    uv_async_t async;
    uv_thread_t tid;
  };
-@@ -119,6 +125,11 @@ NAN_METHOD(PtyFork);
+@@ -119,6 +127,11 @@ NAN_METHOD(PtyFork);
  NAN_METHOD(PtyOpen);
  NAN_METHOD(PtyResize);
  NAN_METHOD(PtyGetProc);
@@ -34,7 +37,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
  
  /**
   * Functions
-@@ -144,6 +155,11 @@ pty_after_waitpid(uv_async_t *);
+@@ -144,6 +157,11 @@ pty_after_waitpid(uv_async_t *);
  static void
  pty_after_close(uv_handle_t *);
  
@@ -46,7 +49,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
  #if defined(__APPLE__) || defined(__OpenBSD__)
  static void
  pty_posix_spawn(char** argv, char** env,
-@@ -371,6 +387,9 @@ NAN_METHOD(PtyFork) {
+@@ -371,6 +389,9 @@ NAN_METHOD(PtyFork) {
      baton->signal_code = 0;
      baton->cb.Reset(v8::Local<v8::Function>::Cast(info[10]));
      baton->pid = pid;
@@ -56,24 +59,77 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
      baton->async.data = baton;
  
      uv_async_init(uv_default_loop(), &baton->async, pty_after_waitpid);
-@@ -529,6 +548,16 @@ pty_waitpid(void *data) {
+@@ -517,6 +538,55 @@ pty_nonblock(int fd) {
+   return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+ }
+ 
++#if defined(__APPLE__)
++// CLI Manager patch (2026-12-24, decision 0023 stage 2).
++// While a debugger is attached to a child, macOS makes the debugger its parent (XNU sys_ptrace, PT_ATTACHEXC) and
++// keeps ours in p_oppid. wait*() then answers ECHILD for it though it runs, so ECHILD alone says nothing.
++static bool
++pty_is_our_child(pid_t pid) {
++  struct kinfo_proc info = {};
++  size_t size = sizeof(info);
++  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
++  if (sysctl(name, 4, &info, &size, NULL, 0) == -1 || size == 0) return false;
++  pid_t parent = (info.kp_proc.p_flag & P_TRACED) ? info.kp_proc.p_oppid : info.kp_eproc.e_ppid;
++  return parent == getpid();
++}
++
++// Whether waiting is over: the child can be reaped, or there is none of ours to wait for. Reaps nothing.
++static bool
++pty_can_reap(pid_t pid) {
++  siginfo_t info = {};
++  if (HANDLE_EINTR(waitid(P_PID, pid, &info, WEXITED | WNOWAIT | WNOHANG)) == 0) return info.si_pid == pid;
++  return !pty_is_our_child(pid);
++}
++
++static void
++pty_await_zombie(pid_t pid) {
++  const useconds_t first_wait_us = 1000;
++  const useconds_t longest_wait_us = 100000;
++
++  if (pty_can_reap(pid)) return;
++
++  int kq = HANDLE_EINTR(kqueue());
++  if (kq != -1) {
++    fcntl(kq, F_SETFD, FD_CLOEXEC);
++    struct kevent change = {};
++    EV_SET(&change, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
++    // ESRCH: it has died already, or is dying.
++    if (HANDLE_EINTR(kevent(kq, &change, 1, NULL, 0, NULL)) != -1) {
++      struct kevent event = {};
++      HANDLE_EINTR(kevent(kq, NULL, 0, &event, 1, NULL));
++    }
++    close(kq);
++  }
++
++  // NOTE_EXIT comes before it can be waited for, and a debugger may hold it a while longer before it is ours again.
++  for (useconds_t wait_us = first_wait_us; !pty_can_reap(pid); wait_us = std::min(wait_us * 2, longest_wait_us)) {
++    usleep(wait_us);
++  }
++}
++#endif
++
+ /**
+  * pty_waitpid
+  * Wait for SIGCHLD to read exit status.
+@@ -529,6 +599,13 @@ pty_waitpid(void *data) {
    pty_baton *baton = static_cast<pty_baton*>(data);
    errno = 0;
  #if defined(__APPLE__)
 +  if (baton->reap_on_loop) {
 +    // Leave the zombie: pty_after_waitpid takes the status. If the process image is replaced in between, the child
 +    // is still there to be waited for, so its exit status is not lost.
-+    siginfo_t info;
-+    do {
-+      ret = waitid(P_PID, baton->pid, &info, WEXITED | WNOWAIT);
-+    } while (ret == -1 && errno == EINTR);
++    pty_await_zombie(baton->pid);
 +    uv_async_send(&baton->async);
 +    return;
 +  }
    // Based on
    // https://source.chromium.org/chromium/chromium/src/+/main:base/process/kill_mac.cc;l=35-69?
    int kq = HANDLE_EINTR(kqueue());
-@@ -599,6 +628,18 @@ pty_after_waitpid(uv_async_t *async) {
+@@ -599,6 +676,18 @@ pty_after_waitpid(uv_async_t *async) {
    Nan::HandleScope scope;
    pty_baton *baton = static_cast<pty_baton*>(async->data);
  
@@ -92,7 +148,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
    v8::Local<v8::Value> argv[] = {
      Nan::New<v8::Integer>(baton->exit_code),
      Nan::New<v8::Integer>(baton->signal_code),
-@@ -718,8 +759,14 @@ pty_posix_spawn(char** argv, char** env,
+@@ -718,8 +807,14 @@ pty_posix_spawn(char** argv, char** env,
                  int* master,
                  pid_t* pid,
                  int* err) {
@@ -107,7 +163,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
  
    for (; count < 3; count++) {
      low_fds[count] = posix_openpt(O_RDWR);
-@@ -731,59 +778,65 @@ pty_posix_spawn(char** argv, char** env,
+@@ -731,59 +826,65 @@ pty_posix_spawn(char** argv, char** env,
                POSIX_SPAWN_SETSIGDEF |
                POSIX_SPAWN_SETSIGMASK |
                POSIX_SPAWN_SETSID;
@@ -187,7 +243,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
    /* Reset all signal the child to their default behavior */
    sigfillset(&signal_set);
    *err = posix_spawnattr_setsigdefault(&attrs, &signal_set);
-@@ -804,13 +857,141 @@ pty_posix_spawn(char** argv, char** env,
+@@ -804,10 +905,138 @@ pty_posix_spawn(char** argv, char** env,
  done:
    posix_spawn_file_actions_destroy(&acts);
    posix_spawnattr_destroy(&attrs);
@@ -198,15 +254,13 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
 +    close(*master);
 +    *master = -1;
 +  }
- 
--  for (; count > 0; count--) {
--    close(low_fds[count]);
++
 +  for (size_t i = 0; i <= count && i < 3; i++) {
 +    if (low_fds[i] != -1) close(low_fds[i]);
-   }
- }
- #endif
- 
++  }
++}
++#endif
++
 +#if defined(__APPLE__)
 +/**
 + * CLI Manager patch (2026-12-24, decision 0023 stage 2): what a process needs to exec a newer build of itself while
@@ -230,7 +284,9 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
 +  if (pid <= 1) {
 +    return Nan::ThrowError("pty.watch: not a child pid");
 +  }
-+
+ 
+-  for (; count > 0; count--) {
+-    close(low_fds[count]);
 +  pty_baton *baton = new pty_baton();
 +  baton->exit_code = 0;
 +  baton->signal_code = 0;
@@ -308,7 +364,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
 +    int f = fcntl(keep[i], F_GETFD);
 +    if (f == -1 || fcntl(keep[i], F_SETFD, f & ~FD_CLOEXEC) == -1) err = errno;
 +    else flags.push_back(std::make_pair(keep[i], f));
-+  }
+   }
 +  for (size_t i = 0; err == 0 && i < ignore.size(); i++) {
 +    struct sigaction act = {}, old;
 +    act.sa_handler = SIG_IGN;
@@ -325,13 +381,10 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..3f76439a7d40f75424cc837222452f64
 +  for (size_t i = actions.size(); i > 0; i--) sigaction(actions[i - 1].first, &actions[i - 1].second, NULL);
 +  for (size_t i = flags.size(); i > 0; i--) fcntl(flags[i - 1].first, F_SETFD, flags[i - 1].second);
 +  info.GetReturnValue().Set(Nan::New<v8::Number>(err));
-+}
-+#endif
-+
- /**
-  * Init
-  */
-@@ -821,6 +1002,11 @@ NAN_MODULE_INIT(init) {
+ }
+ #endif
+ 
+@@ -821,6 +1050,11 @@ NAN_MODULE_INIT(init) {
    Nan::Export(target, "open", PtyOpen);
    Nan::Export(target, "resize", PtyResize);
    Nan::Export(target, "process", PtyGetProc);
