@@ -5,7 +5,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
  * T1361 — A document's comment whose answer was lost may be in the chat already. The sheet says so and offers the chat,
  * instead of «The Mac is not answering» beside a Send that would put it there twice. The Mac may not know
  * either (the first words of a new conversation with a bot on another Mac, whose answer was lost): the sheet stays with
- * what it says, without a Send.
+ * what it says, without a Send. While the agent's input is not up yet nothing was typed: the same Send goes again.
  */
 
 const ENTRY = `
@@ -14,10 +14,11 @@ import { DocSendSheet } from '@r/phone/DocSendSheet'
 
 const arrived: string[] = []
 const opened: string[] = []
-let answer: 'lost' | 'sent' | 'off' | 'unsure' = 'lost'
+let answer: 'lost' | 'sent' | 'off' | 'unsure' | 'agent_starting' | 'no_input_line' = 'lost'
 Object.assign(window, { arrived, opened, answers: (next: typeof answer) => { answer = next } })
 window.fetch = (async (_: string, init: RequestInit) => {
     if (answer === 'off') return new Response(JSON.stringify({ error: 'phone_off', message: 'Phone is off on the Mac.' }), { status: 403 })
+    if (answer === 'agent_starting' || answer === 'no_input_line') return new Response(JSON.stringify({ status: 'rejected', reason: answer, message: 'Not typed: ' + answer }), { status: 200 })
     arrived.push(JSON.parse(String(init.body)).text)
     if (answer === 'lost') throw new TypeError('Load failed')
     return new Response(JSON.stringify({ status: 'sent', ...(answer === 'unsure' ? { notice: 'No answer from Mini. It may have been sent.' } : {}) }), { status: 200 })
@@ -27,7 +28,7 @@ createRoot(document.getElementById('root')!).render(
 )
 `
 
-type Probe = { arrived: string[]; opened: string[]; answers: (next: 'lost' | 'sent' | 'off' | 'unsure') => void }
+type Probe = { arrived: string[]; opened: string[]; answers: (next: 'lost' | 'sent' | 'off' | 'unsure' | 'agent_starting' | 'no_input_line') => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -76,3 +77,18 @@ test('what the Mac does not know of a comment stays in the sheet, with the way t
     await view.page.getByTestId('phone-doc-open-chat').click()
     expect(await list('opened')).toEqual(['s1'])
 })
+
+for (const [reason, chats] of [['agent_starting', 0], ['no_input_line', 1]] as const) {
+    test(`nothing was typed yet (${reason}): Send goes again, and the comment arrives once`, async () => {
+        await view.page.evaluate((next) => (window as unknown as Probe).answers(next), reason)
+        const send = view.page.getByTestId('phone-doc-send')
+        await send.click()
+        await expect(view.page.getByTestId('phone-doc-refusal')).toHaveText(`Not typed: ${reason}`)
+        await expect(view.page.getByTestId('phone-doc-open-chat')).toHaveCount(chats)
+        await expect(send).toHaveText('Send again')
+        await view.page.evaluate(() => (window as unknown as Probe).answers('sent'))
+        await send.click()
+        await expect.poll(() => view.page.title()).toBe('Sent to Report')
+        expect(await list('arrived')).toEqual(['[Phone comment] fix the title'])
+    })
+}

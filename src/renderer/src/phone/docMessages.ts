@@ -77,6 +77,10 @@ export function sendOutcome(result: ChatSendResult, target: PhoneDocTarget): Sen
     switch (result.reason) {
         case 'awaiting_input':
             return refused(true, false, true, 'The agent is asking a question. Answer it, then send this again.')
+        case 'agent_starting':
+            return refused(true)
+        case 'no_input_line':
+            return refused(true, false, true)
         case 'input_busy':
             return result.draft !== undefined ? { kind: 'busy', draft: result.draft } : refused(true)
         // already typed, and Enter did not take: sending again would type it twice
