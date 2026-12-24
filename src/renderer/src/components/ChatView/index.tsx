@@ -952,7 +952,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     useEffect(() => setWantedAnswer(null), [sessionId])
     useEffect(() => {
         if (!wantedAnswer || !sourceSnapshot) return
-        const found = answerRepliedTo(sourceSnapshot.turns, wantedAnswer)
+        const found = answerRepliedTo(sourceSnapshot.turns, wantedAnswer, sourceSnapshot.turns.length >= sourceSnapshot.totalTurns && !sourceSnapshot.truncated)
         const readable = Math.min(sourceSnapshot.totalTurns, CHAT_TURN_MAX)
         if (found < 0 && sourceSnapshot.turns.length < readable) {
             setLimit((current) => Math.max(current, readable))

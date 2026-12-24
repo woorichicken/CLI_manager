@@ -21,6 +21,7 @@ const HEAD = '[Reply] To your answer'
 const WHICH = '\\[Reply\\] To your answer(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:'
 const BEFORE = new RegExp(`^\\s*${WHICH}\\n((?:>[^\\n]*(?:\\n|$))+)\\n?`)
 const AFTER = new RegExp(`\\n{1,2}${WHICH}[\\n ]((?:>[^\\n]*(?:\\n|$))+)\\s*$`)
+const BARE_COMMAND = /^(\s*\/\S+) (?=\[Reply\] To your answer)/
 
 function stamp(at: string | null): string | null {
     const date = at ? new Date(at) : null
@@ -65,7 +66,8 @@ export function withSkillReply(reply: ReplyTo, words: string): string | null {
 /** A message one of the two made, taken apart again; any other comes back as its words. */
 export function splitReply(message: string): { reply: ReplyTo | null; words: string } {
     if (!message.includes(HEAD)) return { reply: null, words: message }
-    const text = message.replace(/\r\n?/g, '\n')
+    // Claude Code records `/skill` and what follows on the next line as one line
+    const text = message.replace(/\r\n?/g, '\n').replace(BARE_COMMAND, '$1\n')
     const opensWithCommand = /^\s*\//.test(text)
     const found = (opensWithCommand ? AFTER : BEFORE).exec(text)
     if (!found) return { reply: null, words: message }

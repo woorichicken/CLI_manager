@@ -8,7 +8,7 @@ import { joinMessages, splitReply, withReply, type ReplyTo } from '../../../../s
 import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyMessage, sendsQueuedNow, skillTriggerFor } from './chatLib'
 import { ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
-import { appendDraft, onDraftReplaced, readDraft, returnToDraft, saveDraft } from './draftStore'
+import { appendDraft, onDraftReplaced, readDraft, replaceDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
 import { useChatZoom } from './chatZoom'
 import { useDictation } from './useDictation'
@@ -230,6 +230,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     attachmentsRef.current = attachments
     const shownSession = useRef(sessionId)
     shownSession.current = sessionId
+    const gone = useRef(false)
+    useEffect(() => {
+        gone.current = false
+        return () => {
+            gone.current = true
+        }
+    }, [])
     const textRef = useRef(text)
     textRef.current = text
 
@@ -646,6 +653,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             result = { status: 'rejected', reason: 'not_running', message: error instanceof Error ? error.message : String(error) }
         }
         setSending((count) => count - 1)
+        if (result.status === 'rejected' && (gone.current || shownSession.current !== sessionId)) {
+            // this box is closed or shows another session: what was written in this one since is in its saved draft
+            const draft = readDraft(sessionId)
+            if (taken) returnToDraft(sessionId, takenReply ? withReply(takenReply, words) : words)
+            else if (takenReply && !splitReply(draft).reply) replaceDraft(sessionId, withReply(takenReply, draft))
+            return
+        }
         if (result.status === 'rejected') {
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)
             else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })

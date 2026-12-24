@@ -341,7 +341,7 @@ export function replyPlace(words: string, commands: readonly ChatCommand[]): 'be
     return command.source === 'builtin' ? null : 'after'
 }
 
-/** `words` with the quote as they go to the agent, or why they do not go with it. `commandNotice`: the list is not whole yet. */
+/** `words` with the quote as they go to the agent, or why they do not go with it. `commandNotice`: the list is not whole yet; an empty one: this agent's are not known here (OpenCode). */
 export function replyMessage(
     reply: ReplyTo,
     words: string,
@@ -351,7 +351,10 @@ export function replyMessage(
     const name = /^\s*(\S+)/.exec(words)?.[1] ?? ''
     const place = replyPlace(words, commands ?? [])
     if (place === null) return { refused: `${name} runs without a quote — take the quote off (✕) to send it.` }
-    if (place === 'before' && commandNotice && /^\/[\w:.-]+$/.test(name)) return { refused: `${commandNotice} Send it again, or take the quote off (✕).` }
+    if (place === 'before' && /^\/[\w:.-]+$/.test(name)) {
+        if (commandNotice) return { refused: `${commandNotice} Send it again, or take the quote off (✕).` }
+        if (commands?.length === 0) return { refused: `${name} may be a command of ${agentName}'s — take the quote off (✕) to send it.` }
+    }
     if (place === 'before' || !shortSkills) return { text: withReply(reply, words, place) }
     const text = withSkillReply(reply, words)
     return text === null
@@ -362,8 +365,11 @@ export function replyMessage(
 const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '')
 const sameSecond = (a: string | null | undefined, b: string): boolean => !!a && Math.floor(Date.parse(a) / 1000) === Math.floor(Date.parse(b) / 1000)
 
-/** The answer a reply quotes among `turns`, or -1, never a near one: by its time, else by its words when one answer alone has them. */
-export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo): number {
+/**
+ * The answer a reply quotes among `turns`, or -1, never a near one: by its time, else by its words when one answer alone
+ * has them — which only the `whole` conversation can tell.
+ */
+export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
     const answers = turns.flatMap((turn, index) => (turn.role === 'assistant' ? [index] : []))
     const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
     const hasWords = (index: number): boolean => {
@@ -372,6 +378,7 @@ export function answerRepliedTo(turns: readonly ConversationTurn[], reply: Reply
     }
     const timed = reply.at === null ? [] : answers.filter((index) => sameSecond(turns[index].end_ts, reply.at!) || sameSecond(turns[index].ts, reply.at!))
     if (timed.length === 1) return timed[0]
+    if (timed.length === 0 && !whole) return -1
     const worded = (timed.length > 0 ? timed : answers).filter(hasWords)
     return worded.length === 1 ? worded[0] : -1
 }

@@ -2,7 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Locator, 
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { splitReply } from '../../src/shared/replyTo'
+import { splitReply, withReply } from '../../src/shared/replyTo'
 import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
 
@@ -51,7 +51,7 @@ interface World {
     port: () => Promise<number>
 }
 
-async function open(options: { talk?: string[]; flags?: string } = {}): Promise<World> {
+async function open(options: { talk?: string[]; flags?: string; start?: number; chat?: Record<string, unknown> } = {}): Promise<World> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1121-'))
     const project = path.join(home, 'project')
     const claudeDir = path.join(home, 'claude')
@@ -61,7 +61,7 @@ async function open(options: { talk?: string[]; flags?: string } = {}): Promise<
     const transcript = path.join(claudeDir, 'projects', slug(project), `${CONVERSATION}.jsonl`)
     fs.mkdirSync(path.dirname(transcript), { recursive: true })
     const talk = options.talk ?? TALK
-    const start = Date.now() - 3_600_000
+    const start = options.start ?? Date.now() - 3_600_000
     fs.writeFileSync(transcript, talk.map((text, i) => JSON.stringify({
         type: i % 2 ? 'assistant' : 'user', uuid: `u-${i}`, parentUuid: i ? `u-${i - 1}` : null, timestamp: new Date(start + i * 7_000).toISOString(), sessionId: CONVERSATION, cwd: project,
         message: { role: i % 2 ? 'assistant' : 'user', content: i % 2 ? [{ type: 'text', text }] : text }
@@ -73,7 +73,7 @@ async function open(options: { talk?: string[]; flags?: string } = {}): Promise<
             { id: AGENT, name: '예약 화면 개선', cliSessionId: CONVERSATION, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --continue ${options.flags ?? ''}` },
             { id: OTHER, name: '결제 화면 시안' }
         ] }],
-        { settings: { phone: { enabled: true, port: 0 }, showSessionStatus: false, showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim'), CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile } }
+        { settings: { phone: { enabled: true, port: 0 }, showSessionStatus: false, showHomeWorkspace: false, ...(options.chat ? { chat: options.chat } : {}) }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim'), CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile } }
     )
     const { app, page } = result
     await resizeMainWindow(app, 1200, 800)
@@ -304,25 +304,73 @@ test('T1121 Mac: commands, the queue and Stop keep the quote with its words', as
     const last = chat.locator('[data-testid="chat-turn"][data-role="user"]').last()
     await expect(last.getByTestId('chat-reply-quote')).toContainText('알림은 두 번이면')
     await expect(last.getByTestId('chat-user-text')).toContainText('/eli5 쉽게')
+
+    await expect(chat.getByTestId('chat-working')).toHaveCount(0, { timeout: 15_000 })
+    await reply(5)
+    await type('/eli5')
+    await expect(last.getByTestId('chat-reply-quote')).toContainText('알림은 두 번이면', { timeout: 15_000 })
+    await expect(last.getByTestId('chat-user-text')).toHaveText(/\/eli5$/)
+    await expect(last).not.toContainText('[Reply]')
 })
 
 test('T1121 Mac: a quote of an answer not read yet goes there', async () => {
     test.skip(BEFORE)
     test.setTimeout(120_000)
     const talk = Array.from({ length: 260 }, (_, i) => (i % 2 ? `답 ${i} 입니다.` : `질문 ${i}`))
-    const early = new Date(Math.floor((Date.now() - 3_600_000) / 1000) * 1000)
-    talk.push(`[Reply] To your answer of ${early.toISOString().slice(0, 10)} 00:00:00 (UTC+00:00):\n> 답 11 입니다.\n\n아까 그 답`, '네.', '[Reply] To your answer:\n> 없던 답\n\n이건 없는 답', '네.')
-    const { page } = await open({ talk })
+    talk[255] = '앞에서 「답 11 입니다.」 라고 했습니다.'
+    const start = Math.floor((Date.now() - 3_600_000) / 1000) * 1000
+    const early = new Date(start)
+    talk.push(
+        `[Reply] To your answer of ${early.toISOString().slice(0, 10)} 00:00:00 (UTC+00:00):\n> 답 13 입니다.\n\n아까 그 답`, '네.', '[Reply] To your answer:\n> 없던 답\n\n이건 없는 답', '네.',
+        withReply({ at: new Date(start + 11 * 7_000).toISOString(), quote: '답 11 입니다.' }, '같은 말이 뒤에도 있는 답'), '네.'
+    )
+    const { page } = await open({ talk, start })
     const chat = await openChat(page)
-    await expect(chat.getByTestId('chat-older-note')).toContainText('of 264')
+    await expect(chat.getByTestId('chat-older-note')).toContainText('of 266')
     const quotes = chat.getByTestId('chat-reply-quote')
-    await expect(quotes).toHaveCount(2)
-    await quotes.nth(0).click()
+    await expect(quotes).toHaveCount(3)
     const found = chat.locator('[data-answer-found]')
+    await quotes.nth(2).click()
     await expect(found).toContainText('답 11 입니다.', { timeout: 15_000 })
+    await expect(found, 'not a later answer with the same words').not.toContainText('라고 했습니다')
     await expect(found).toBeInViewport()
+    await quotes.nth(0).click()
+    await expect(found.filter({ hasText: '답 13 입니다.' })).toHaveCount(1, { timeout: 15_000 })
     await quotes.nth(1).click()
     await expect(page.getByText('That answer is not in the part of this conversation')).toBeVisible()
+})
+
+test('T1121 Mac: a message refused after the person left the Chat and wrote on takes nothing of theirs', async () => {
+    test.skip(BEFORE)
+    test.setTimeout(120_000)
+    const { app, page } = await open({ chat: { showQuickReplies: true, quickReplies: ['좋아요'] } })
+    const chat = await openChat(page)
+    const box = chat.getByTestId('chat-composer')
+    const card = chat.getByTestId('chat-reply-card')
+    await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('chat-send')
+        ipcMain.handle('chat-send', () => new Promise((resolve) => setTimeout(() => resolve({ status: 'rejected', reason: 'not_running', message: 'Not now.' }), 4_000)))
+    })
+    const leaveAndWrite = async (words: string): Promise<void> => {
+        await page.getByTestId('view-toggle-terminal').first().click()
+        await page.waitForTimeout(300)
+        await page.getByTestId('view-toggle-chat').first().click()
+        await box.fill(words)
+        await expect(card).toHaveCount(0)
+    }
+    await turnAt(chat, 3).hover()
+    await turnAt(chat, 3).getByTestId('chat-reply').click()
+    await box.fill('먼저 보낸 말')
+    await box.press('Enter')
+    await leaveAndWrite('나중에 쓴 말')
+    await expect(box).toHaveValue('먼저 보낸 말\n나중에 쓴 말', { timeout: 10_000 })
+    await expect(card).toContainText('취소 규칙은')
+
+    await box.fill('')
+    await chat.getByRole('button', { name: '좋아요' }).click()
+    await leaveAndWrite('또 쓴 말')
+    await expect(card).toContainText('취소 규칙은', { timeout: 10_000 })
+    await expect(box).toHaveValue('또 쓴 말')
 })
 
 async function openPhone(app: ElectronApplication, port: number, theme: 'light' | 'dark'): Promise<{ phone: Page; cdp: CDPSession }> {

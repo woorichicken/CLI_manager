@@ -9,6 +9,7 @@ import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withReply, withSki
 import { answerRepliedTo, replyMessage, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
 import { answerOpening } from '../../src/renderer/src/components/ChatView/threadTurns'
 import { appendDraft, readDraft, replaceDraft, returnToDraft } from '../../src/renderer/src/components/ChatView/draftStore'
+import { claudeCommandEcho } from '../../src/main/transcript/skillActivity'
 import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 import { draftToTerminal } from '../../src/renderer/src/components/ChatView/draftHandoff'
 
@@ -76,6 +77,13 @@ test('T1120 the mock Claude runs a skill with its quote, and takes one more line
     }
 })
 
+test('T1120 a bare skill as Claude Code records it still shows its quote apart', () => {
+    const [words, block] = withSkillReply(reply, '/eli5')!.split('\n')
+    const echo = claudeCommandEcho(`<command-message>eli5</command-message>\n<command-name>${words}</command-name>\n<command-args>${block}</command-args>`)
+    expect(splitReply(echo!.text)).toEqual({ reply, words: '/eli5' })
+    expect(splitReply('/eli5 see [Reply] To your answer: > x').reply).toBeNull()
+})
+
 test('T1120 any other message is left as it is', () => {
     for (const text of ['', 'plain', '[Reply] To your answer', '[Reply] To your answer:\nno quote', 'see [Reply] To your answer:\n> x\n\ny', '> quoted\n\nwords', 'words\r\nkept']) {
         expect(splitReply(text)).toEqual({ reply: null, words: text })
@@ -134,6 +142,9 @@ test('T1120 what goes to each agent, and why it does not', () => {
     expect(from('/model opus', reading)).toEqual({ refused: expect.stringMatching(/^\/model runs without a quote/) })
     expect(from('/pitch-deck 쉽게', { ...reading, commands })).toEqual({ text: withSkillReply(reply, '/pitch-deck 쉽게') })
     for (const words of ['좋아', '/Users/me/a.md 읽어 줘', 'then /pitch-deck']) expect(from(words, reading)).toEqual({ text: withReply(reply, words) })
+    const opencode = { commands: [], shortSkills: false, agentName: 'OpenCode' }
+    expect(from('/compact', opencode)).toEqual({ refused: "/compact may be a command of OpenCode's — take the quote off (✕) to send it." })
+    expect(from('/Users/me/a.md 읽어 줘', opencode)).toEqual({ text: withReply(reply, '/Users/me/a.md 읽어 줘') })
     expect(from('/pitch-deck', { commands: null })).toEqual({ refused: "Reading Claude's commands… send it again." })
     expect(from('좋아', { commands: null })).toEqual({ text: withReply(reply, '좋아') })
 })
@@ -143,12 +154,13 @@ const said = (text: string): ConversationTurn => ({ role: 'user', ts: '2026-12-2
 
 test('T1120 the way back finds that answer, or says it cannot', () => {
     const turns = [said('q'), answer('첫 답: **절반**만', '2026-12-24T03:00:01.000Z', AT.replace('.000', '.420')), said('절반만'), answer('같은 말', '2026-12-24T03:06:00.000Z'), answer('같은 말', '2026-12-24T03:07:00.000Z')]
-    expect(answerRepliedTo(turns, { at: AT, quote: 'whatever' })).toBe(1)
-    expect(answerRepliedTo(turns, { at: '2026-12-24T03:07:00.000Z', quote: '같은 말' })).toBe(4)
-    expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }), 'its time moved: by its words').toBe(1)
-    expect(answerRepliedTo(turns, { at: null, quote: '같은 말' }), 'two have them').toBe(-1)
-    expect(answerRepliedTo(turns, { at: null, quote: '없는 말' })).toBe(-1)
-    expect(answerRepliedTo(turns, { at: null, quote: '…' })).toBe(-1)
+    expect(answerRepliedTo(turns, { at: AT, quote: 'whatever' }, false)).toBe(1)
+    expect(answerRepliedTo(turns, { at: '2026-12-24T03:07:00.000Z', quote: '같은 말' }, false)).toBe(4)
+    expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, true), 'its time moved: by its words').toBe(1)
+    expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, false), 'the answer of that time may be further back').toBe(-1)
+    expect(answerRepliedTo(turns, { at: null, quote: '같은 말' }, true), 'two have them').toBe(-1)
+    expect(answerRepliedTo(turns, { at: null, quote: '없는 말' }, true)).toBe(-1)
+    expect(answerRepliedTo(turns, { at: null, quote: '…' }, true)).toBe(-1)
 })
 
 test('T1120 a draft keeps its quote, and does not leave for the terminal', async () => {
