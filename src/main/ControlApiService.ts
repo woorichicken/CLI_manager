@@ -63,7 +63,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
+import { holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -482,7 +482,7 @@ export interface OpenSessionInput {
     /** Internal (BotService): a new conversation opened with nothing typed — TerminalSession.botPreamble. */
     botPreamble?: boolean
     /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
-    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted' | 'requireForeground'>
+    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted' | 'requireForeground' | 'personWords'>
 }
 
 export interface OpenSessionResult {
@@ -515,8 +515,10 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
-    /** Internal (answers): no text and no Enter into a question that came up after the first look. */
+    /** Internal (answers): no text and no Enter into a question that came up after the first look, and no text into a shell left alone on another Mac. */
     refuseNewQuestion?: true
+    /** Internal (bots): the person's own words, so the Chat does not show them as sent through the API. */
+    personWords?: true
     checkCronTarget?: () => void
     /** Internal (first message or input with a wait): the control generation on receipt. */
     generation?: number
@@ -708,6 +710,8 @@ export interface ControlApiDeps {
     noticesLookedAt?: () => void
     /** Where a checklist that is not on this Mac is (decision 0034 slice 4). */
     checklistElsewhere?: (ref: string) => ChecklistElsewhere
+    /** The id of the Mac a session runs on: this one's without `remote`, none for a Mac that never said its id here. */
+    macRunning?: (remote?: RemoteTarget) => string | undefined
     readOwner?: (macId: string, path: string) => Promise<OwnerCallResult>
     /** Asks the Mac that owns something to change it, once. */
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
@@ -725,6 +729,8 @@ export interface ControlApiDeps {
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
+    /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
+    remoteShellInFront?: (sessionId: string) => Promise<boolean | null>
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -1478,7 +1484,7 @@ export class ControlApiService {
 
         const given = hasPrompt ? await this.firstPromptGiven(session.id, terminalStarted) : null
         if (given) {
-            const { sent, pending, note } = this.settleFirstPrompt(session.id, given, input.prompt!, { caller: input.caller, client: input.client })
+            const { sent, pending, note } = this.settleFirstPrompt(session.id, given, input.prompt!, input.promptGuard?.personWords ? null : { caller: input.caller, client: input.client })
             result.promptSent = sent
             if (pending) result.promptPending = true
             if (note) addNote(note)
@@ -1525,7 +1531,7 @@ export class ControlApiService {
                     if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
-                if (submitted && !input.byPerson) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
+                if (submitted && !input.byPerson && !input.promptGuard?.personWords) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
                     result.promptTyped = true
@@ -1604,7 +1610,8 @@ export class ControlApiService {
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
-            result.note = `The first message was not sent: ${error instanceof Error ? error.message : String(error)}`
+            const written = error instanceof ControlApiError && error.details?.written === true
+            result.note = `${written ? 'The first message did not go in whole' : 'The first message was not sent'}: ${error instanceof Error ? error.message : String(error)}`
         }
         return result
     }
@@ -1693,7 +1700,7 @@ export class ControlApiService {
         }
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS })
-        if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
+        if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
@@ -1919,6 +1926,7 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
+                    if (input.refuseNewQuestion) await this.refuseRemoteShell(sessionId)
                     await refreshBeforeWrite()
                     await refuseNewQuestion(text)
                     stillAllowed()
@@ -2034,7 +2042,7 @@ export class ControlApiService {
             return this.promptBox(sessionId, kind)
         }
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
-            box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
+            box !== null && (holdsWords(box, head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
         if (kind === 'opencode') {
             return this.confirmOpencodeSubmitted(sessionId, input, holds, pressEnter)
         }
@@ -2134,6 +2142,17 @@ export class ControlApiService {
     private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
         if (this.workspaces().some((workspace) => workspace.sessions.some((session) => session.id === sessionId && session.remote))) return null
         return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
+    }
+
+    /** Refuses only a shell its Mac is sure of: an agent whose conversation is not found there looks the same from here. */
+    private async refuseRemoteShell(sessionId: string): Promise<void> {
+        const remote = this.requireSession(sessionId).session.remote
+        if (!remote) return
+        await this.deps.mirror.flush(sessionId)
+        if (remote.conversation && this.promptBox(sessionId, remote.conversation.agent) !== null) return
+        if ((await this.deps.remoteShellInFront?.(sessionId).catch(() => null)) === true) {
+            throw inputStopped('no_foreground', 'Only a shell is in front in that session on its Mac.', false)
+        }
     }
 
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
@@ -2578,8 +2597,9 @@ export class ControlApiService {
         return { bot: this.botService().create({ name: body.name, soul: body.soul, command: body.command }) }
     }
 
-    wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
-        return this.botService().wake(name, prompt, 'api', origin)
+    /** `personWords`: the person wrote the line in the app, here or on another Mac. */
+    wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }, personWords = false): Promise<BotWakeResult> {
+        return this.botService().wake(name, prompt, 'api', origin, personWords ? { personWords: true } : {})
     }
 
     sendExpectedCron(expected: CronRunExpectation, prompt: string, checkJob: () => void): Promise<boolean> {
@@ -3575,6 +3595,20 @@ export class ControlApiService {
         return checklistItemRev(target.items.find((item) => item.id === itemId)!)
     }
 
+    /** Who asks, for the Mac a question is passed on to: the session, and the Mac it runs on. */
+    askerHere(sessionId: string | undefined): { askedBy?: string; askedOn?: string } {
+        return sessionId ? { askedBy: sessionId, askedOn: this.deps.macRunning?.(this.findSession(sessionId)?.session.remote) } : {}
+    }
+
+    /**
+     * The session a passed-on question came from, when this Mac shows that Mac's session. One under the same id on
+     * another Mac, or here (one Mac's data copied to another), is a different one: the answer must not be typed there.
+     */
+    askerElsewhere(sessionId: unknown, macId: unknown): string | undefined {
+        const remote = typeof sessionId === 'string' ? this.findSession(sessionId)?.session.remote : undefined
+        return remote && typeof macId === 'string' && this.deps.macRunning?.(remote) === macId ? (sessionId as string) : undefined
+    }
+
     /**
      * Text, done, and the work fields of one item: assignee ("bot:<name>" / "session:<id>" / null),
      * status, doneMeans, wait and ask (needs_you). `caller` is recorded as who asked.
@@ -3685,7 +3719,12 @@ export class ControlApiService {
         if (forwarded || this.deps.checklists.resolve(ref)) return null
         const there = this.deps.checklistElsewhere?.(ref) ?? null
         if (!there || !this.deps.askOwner || !this.deps.readOwner) return null
-        if ('ambiguous' in there) throw new ControlApiError(409, 'ambiguous_checklist', `More than one Mac has a checklist titled "${ref}": ${there.ambiguous.join(', ')}. Use its id.`)
+        if ('ambiguous' in there) {
+            const macs = there.ambiguous.join(', ')
+            throw new ControlApiError(409, 'ambiguous_checklist', there.sameId
+                ? `More than one Mac has the checklist ${ref}: ${macs}. Ask the one you mean, by that name: /v1/hosts/<name>/api/v1/checklists/…`
+                : `More than one Mac has a checklist titled "${ref}": ${macs}. Use its id.`)
+        }
         // by the title it was named by, when it was: its own Mac knows which checklist has that title now
         const request = call(encodeURIComponent(there.ref))
         // «delete Release» said twice removes the one here, then would go on to another Mac's of that title

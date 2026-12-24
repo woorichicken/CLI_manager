@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Put june's script jobs under their bots** (branch `feat/cron-owner-bot-1224`)
+  - **Waits for**: the release that carries it on june — `GET /v1/health` lists `cron-owner-bot` in `features`.
+  - **Do**: land `--owner-bot` of `clim cron new|edit` (the `climanager-session` skill, branch `feat/cron-owner-bot-1224`), then
+    `clim cron edit <job> --owner-bot <bot>`: «contest 수신함» → contest · «event 수신함» → event · «content 수신함» → content ·
+    «inbox 낮» and «inbox 밤» → inbox. Schedules and commands stay as they are; look at each bot's screen after.
+  - **Not before**: an older app drops the field and answers 200; `clim` refuses there and sends nothing.
 - **`clim send` says why input waits after a restart** (branch `fix/restore-input-1224`)
   - **Waits for**: the release that carries it. No API field marks it; compare the `version` of `GET /v1/health`.
   - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` `send`, the `agent_starting` line says a remote agent is

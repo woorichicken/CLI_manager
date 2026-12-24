@@ -3,6 +3,7 @@ import { spawn } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import type { ChatCommand } from '../shared/conversation'
+import { cutText } from '../shared/cutText'
 import { isValidRemoteHost, remoteHostLabel, shQuote } from '../shared/remoteSession'
 import { descriptionOf, frontmatterFields, isUserInvocable } from './chatCommands'
 import { maskSecretLines } from './maskSecrets'
@@ -130,7 +131,7 @@ function cleanDescription(text: string, homes: string[]): string {
         if (home.length > 1) line = maskSecretLines([line], { homeDir: home, joinLines: false }).lines[0] ?? ''
     }
     line = maskSecretLines([line], { joinLines: false }).lines[0] ?? ''
-    return line.length > MAX_DESCRIPTION ? `${line.slice(0, MAX_DESCRIPTION - 1)}…` : line
+    return line.length > MAX_DESCRIPTION ? `${cutText(line, MAX_DESCRIPTION - 1)}…` : line
 }
 
 /**

@@ -167,7 +167,9 @@ export function handParentsInTheWay(relations: SessionRelation[], parentId: stri
     const own = shown.find(r => r.from === parentId && r.to === childId)
     if (!own) return []
     // Any hand-added parent beats an opener; among hand-added ones the newest wins.
-    return shown.filter(r => r !== own && r.kind === 'manual' && r.to === childId && (own.kind !== 'manual' || r.at > own.at))
+    // Of two with one time (both moved up when the session between closed) the first in the list wins, as in splitTreeRelations.
+    const isAhead = (r: SessionRelation): boolean => r.at > own.at || (r.at === own.at && shown.indexOf(r) < shown.indexOf(own))
+    return shown.filter(r => r !== own && r.kind === 'manual' && r.to === childId && (own.kind !== 'manual' || isAhead(r)))
 }
 
 /**

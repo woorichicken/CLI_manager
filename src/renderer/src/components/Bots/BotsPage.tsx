@@ -19,7 +19,7 @@ import { useSharedCrons } from '../../hooks/useSharedCrons'
 import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
 import { BotDetail, type BotScreenActions } from './BotDetail'
 import type { BotCronAction } from './BotCronSection'
-import { cronsWaking, reloadLocalCrons, useBotScreen, useLocalCrons } from './useBotScreen'
+import { cronsOfBot, reloadLocalCrons, useBotScreen, useLocalCrons, useLoopProjects } from './useBotScreen'
 
 interface BotsPageProps {
     /** In front of the sessions; behind, the page reads nothing. */
@@ -65,7 +65,7 @@ function BotListRow({ bot, sub, mark, awake, needsYou, selected, onPick, testKey
 
 /**
  * The bot screen (app tab `app:bots`, decision 0027 2026-12-22): every bot — this Mac's and other Macs' — down the left;
- * the picked one on the right with what a wake starts, its notes, its items, the Autocron jobs that wake it and its
+ * the picked one on the right with what a wake starts, its notes, its items, its Autocron jobs and its
  * webhooks. The sidebar's Bots section stays where a bot is talked to; this is where one is looked after.
  */
 export function BotsPage({ active, workspaces, onShowSession, onBack }: BotsPageProps): React.ReactElement {
@@ -91,13 +91,14 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     const hosts = useRemoteBots(active)
     const allCrons = useLocalCrons(active)
     const { macs: otherMacs } = useSharedCrons(active)
+    const loops = useLoopProjects(active)
     // a row's request that opened the tab is taken as the page is first drawn — before «the first bot» is picked
     const [first] = useState(() => takeBotsPageRequest())
     const [target, setTarget] = useState<BotsPageTarget | null>(first?.target ?? null)
     const [section, setSection] = useState<{ name: BotsPageSection; at: number } | null>(first ? { name: first.section, at: Date.now() } : null)
     const [editing, setEditing] = useState<{ cronId?: string; defaults?: CronFormDefaults; there?: { mac: OwnerMac; cron?: CronView; rev?: string } } | null>(null)
     const [pendingSession, setPendingSession] = useState<string | null>(null)
-    // only the last Edit pressed on the bot in view opens a form
+    // only the last Edit or New pressed on the bot in view opens a form
     const editAsked = useRef(0)
     const [notRun, setNotRun] = useState<{ cronId: string; message: string } | null>(null)
     useEffect(() => {
@@ -200,7 +201,10 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                     setEditing({ cronId: cron.id, there: { mac, cron: answer.value.cron, rev: answer.value.rev } })
                     return null
                 },
-                onNewCron: (task: 'prompt' | 'tidy') => setEditing({ defaults: newCronFor(task), there: { mac } })
+                onNewCron: (task: 'prompt' | 'tidy') => {
+                    editAsked.current++
+                    setEditing({ defaults: newCronFor(task), there: { mac } })
+                }
             } : {}),
             onSaveText: (file, text, revision) => remote
                 ? window.api.saveRemoteBotText(remote, target.name, file, text, revision)
@@ -223,6 +227,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
 
     const editingCron = editing?.cronId ? (allCrons ?? []).find((cron) => cron.id === editing.cronId) : undefined
     const selectedKey = target ? botsPageKey(target) : null
+    const isFormOpen = editing !== null && target !== null && (!target.hostId || Boolean(editing.there))
     const remoteHosts = hosts.filter((host: RemoteBotHost) => host.bots.length > 0 || host.problem)
 
     return (
@@ -242,7 +247,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                 needsYou={entry.needsYou}
                                 selected={selectedKey === entry.name}
                                 sub={(() => {
-                                    const count = cronsWaking(allCrons, entry.name)?.length ?? 0
+                                    const count = cronsOfBot(allCrons, entry.name)?.length ?? 0
                                     return count > 0 ? `${count} job${count === 1 ? '' : 's'}` : undefined
                                 })()}
                                 onPick={() => { setTarget({ name: entry.name }); setEditing(null); setSection(null) }}
@@ -270,13 +275,19 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 </div>
             </div>
             <div className="flex-1 min-w-0 flex flex-col">
-                {editing && target && (!target.hostId || editing.there) ? (
+                {/* kept under the form: what was being written there is still there after it */}
+                {bot && actions && (
+                    <div className={isFormOpen ? 'hidden' : 'contents'}>
+                        <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
+                    </div>
+                )}
+                {editing && isFormOpen ? (
                     <CronForm
                         key={editing.cronId ?? 'new'}
                         initial={editing.there ? editing.there.cron : editingCron}
                         owner={editing.there}
                         defaults={editing.defaults}
-                        loopProjects={[]}
+                        loopProjects={loops}
                         onCancel={() => setEditing(null)}
                         onSaved={(cron, runNow, there) => {
                             setEditing(null)
@@ -290,9 +301,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                             setSection({ name: 'crons', at: Date.now() })
                         }}
                     />
-                ) : bot && actions ? (
-                    <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
-                ) : (
+                ) : !(bot && actions) && (
                     <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
                         <Bot size={32} className="text-gray-600" />
                         <p className="text-sm text-gray-400">No bot picked</p>

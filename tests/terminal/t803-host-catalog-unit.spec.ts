@@ -207,6 +207,18 @@ test.describe('T803 HostCatalog', () => {
         expect(host).toMatchObject({ unreachable: false, asOf: null })
     })
 
+    test('the ids a host lists are known only from a look it answered', async () => {
+        const t = make()
+        expect(t.catalog.listedIds('h-mini')).toBeNull()
+        await t.catalog.tick()
+        expect([...t.catalog.listedIds('h-mini')!]).toEqual(['a1', 'a2'])
+        t.setNow(2_000_000)
+        expect(t.catalog.listedIds('h-mini'), 'an answer from long ago').toBeNull()
+        t.answer(async () => ({ status: 409, body: Buffer.from('{}') }))
+        await t.catalog.tick()
+        expect(t.catalog.listedIds('h-mini')).toBeNull()
+    })
+
     test('no window showing: the host is told once that this Mac rests, then asked only every five minutes — Retry asks anyway', async () => {
         const t = make({ visible: false })
         await t.catalog.tick()
@@ -463,4 +475,18 @@ test.describe('T803 HostSessions tells how its look went', () => {
         await sessions.tick()
         expect(looks).toEqual(['ok', 'down', 'unsupported'])
     })
+})
+
+test('T803 the Mac a session runs on is known by the id that Mac gave itself', async () => {
+    const mini = hostMac(() => [], () => 1_000_000)
+    const catalog = new HostCatalog({
+        dir: path.join(tempDir(), 'host-catalog'), hosts: () => [HOST, { hostId: 'h-air', name: 'Air', target: 'air' }],
+        call: async (host, request) => host.target === 'mini' ? mini.answer(request) : { status: 409, body: Buffer.from('{}') },
+        visible: () => true, sessionsHere: () => [], ownRows: () => [], macName: () => 'book', dismissed: () => [], onChange: () => {}
+    })
+    await catalog.tick()
+    expect(catalog.macRunning()).toBe(catalog.macId)
+    expect(catalog.macRunning({ host: 'mini', via: 'daemon' })).toBe('mac-mini-0001')
+    expect(catalog.macRunning({ host: 'air', via: 'daemon' }), 'it never said its id').toBeUndefined()
+    expect(catalog.macRunning({ host: 'elsewhere' })).toBeUndefined()
 })

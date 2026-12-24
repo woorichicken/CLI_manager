@@ -12,6 +12,7 @@ import type { RemoteConnectionState } from './remoteSession'
 
 import type { ItemState } from './bots'
 import type { ChatAgent } from './conversation'
+import type { PhoneSentAnswer } from './phoneInbox'
 import type { SessionWorkRole } from './sessionLabels'
 
 /** What a request may do: `drive` types and answers, `watch` only reads. */
@@ -182,6 +183,8 @@ export interface PhoneBotQuestionsResponse {
     questions: PhoneBotQuestion[]
     /** what it has to do, as the Mac's list orders it */
     upNext: PhoneBotTodo[]
+    /** Answers given to it that it is not known to have. Absent: none. */
+    sent?: PhoneSentAnswer[]
 }
 
 /** POST /api/phone/bots/<name>/open — the bot's session, opened in its home when it had none */
@@ -314,6 +317,8 @@ export interface PhoneSessionsResponse {
     bots?: PhoneBot[]
     /** `PhoneMe.chatSettingsRev` as it is now: another value here means the page's copy of Settings › Chat is old. Absent: an older Mac. */
     chatSettingsRev?: string
+    /** Unread requests in the Mac's bell and answers that never reached their bot. Absent: this Mac has no inbox route. */
+    needs?: number
 }
 
 export interface PhoneOtherMac {
@@ -597,6 +602,8 @@ export const PHONE_API = {
     folder: '/api/phone/folder',
     /** GET `/api/phone/bots/<name>/questions` · POST `/api/phone/bots/<name>/open` (drive devices) */
     bots: '/api/phone/bots',
+    inbox: '/api/phone/inbox',
+    jobs: '/api/phone/jobs',
     /** POST `{ checklistId, itemId, askId?, text }`: answer a bot's question (drive devices) */
     botAnswer: '/api/phone/checklist-items/answer'
 } as const

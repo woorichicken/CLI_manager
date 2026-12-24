@@ -101,6 +101,16 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
     if (!loopProjectId.ok) return loopProjectId
     const bot = optional('bot', 40)
     if (!bot.ok) return bot
+    const ownerBot = input.ownerBot === undefined
+        ? ({ ok: true, value: base?.mode === 'bot' ? undefined : base?.ownerBot } as const)
+        : text(input.ownerBot, 'ownerBot', 40, false)
+    if (!ownerBot.ok) return ownerBot
+    if (input.ownerBot !== undefined && ownerBot.value && !isBotName(ownerBot.value)) {
+        return { ok: false, message: 'ownerBot must be a bot\'s name (lowercase letters, digits and dashes), or null for none' }
+    }
+    if (mode === 'bot' && input.ownerBot !== undefined && ownerBot.value) {
+        return { ok: false, message: 'a "bot" job belongs to the bot it wakes: ownerBot is for "new" and "attach" jobs' }
+    }
 
     let missed = base?.missed ?? { ...DEFAULT_MISSED }
     if (input.missed !== undefined) {
@@ -139,6 +149,7 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
             ...(mode === 'new'
                 ? { ...(agent.value ? { agent: agent.value } : {}), ...(template.value ? { template: template.value } : {}), cwd: cwd.value }
                 : mode === 'attach' ? { loopProjectId: loopProjectId.value } : { bot: bot.value, ...(tidy ? { task: 'tidy' as const } : {}) }),
+            ...(mode !== 'bot' && ownerBot.value ? { ownerBot: ownerBot.value } : {}),
             prompt: tidy ? '' : (prompt.value ?? base!.prompt),
             missed
         }
@@ -206,6 +217,7 @@ export class CronStore {
         if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
         const job: CronJob = { ...before, ...checked.job, updatedAt: Math.max(now, before.updatedAt + 1) }
         if (!checked.job.task) delete job.task
+        if (!checked.job.ownerBot) delete job.ownerBot
         if (job.enabled) delete job.stoppedReason
         if (!before.enabled && job.enabled) job.failuresCountFrom = now
         // checkCronInput returns only the fields the job keeps, so anything else from `before` goes:

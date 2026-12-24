@@ -3,6 +3,7 @@
 // (piMessage, omoTaskResults, createOmpTranscriptParser …) are not ported: CLI Manager runs Claude Code
 // and Codex only.
 import type { ConversationPart, ConversationTurn, TaskResult } from '../../shared/conversation'
+import { cutText } from '../../shared/cutText'
 import type { SubagentDetail, TaskNotification } from './subagents'
 
 type Row = Record<string, unknown>
@@ -65,7 +66,7 @@ export function agentTaskResult(notice: TaskNotification, detail: SubagentDetail
         turns: null,
         tool_calls: null,
         tokens: null,
-        result: result.slice(0, OMO_TASK_RESULT_MAX),
+        result: cutText(result, OMO_TASK_RESULT_MAX),
         ...(result.length > OMO_TASK_RESULT_MAX ? { result_cut: true } : {})
     }
 }
@@ -75,15 +76,15 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     if (name === 'task') {
         const items = Array.isArray(input['tasks']) ? input['tasks'].map(record) : [input]
         const titles = items.map((item) => label(item['task_summary']) ?? label(item['description'])).filter((title) => title !== null)
-        if (titles.length > 0) return titles.join(' · ').slice(0, 120)
+        if (titles.length > 0) return cutText(titles.join(' · '), 120)
     }
     // what the agent itself said the call is for: the `description` Claude gives a Bash command or
     // a subagent's prompt. Another tool's `description` is its own data.
     const said = typeof input['code'] === 'string' ? label(input['summary'])
         : typeof input['command'] === 'string' || typeof input['prompt'] === 'string' ? label(input['description']) : null
-    if (said !== null) return said.slice(0, 120)
+    if (said !== null) return cutText(said, 120)
     const first = input['command'] ?? input['file_path'] ?? input['notebook_path'] ?? input['path'] ?? input['pattern'] ?? input['description'] ?? input['url']
-    return typeof first === 'string' ? first.slice(0, 120) : name
+    return typeof first === 'string' ? cutText(first, 120) : name
 }
 
 /** Complete-record folds with detached, non-committing previews of a final JSONL tail. */

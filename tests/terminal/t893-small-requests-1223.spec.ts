@@ -196,7 +196,7 @@ test('T893 copy a star, tell a bot in the @ list, open bot settings, read the da
     const { appVersion: _noted, ...unnoted } = identity
     write(unnoted)
     await openSettings()
-    const day = await page.evaluate((at) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), Number(identity.startedAtMs))
+    const day = await page.evaluate((at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), Number(identity.startedAtMs))
     await expect(version).toHaveText(`daemon since ${day}`)
     write(identity)
 })

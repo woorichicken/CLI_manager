@@ -6,7 +6,7 @@ import { CLAUDE_IMAGE_REF } from './transcript/claudeTranscript'
 import { inlineImageType } from './transcript/images'
 import { foldMetadata } from './transcript/metadata'
 import { createClaudeTranscriptParser } from './transcript/claudeTranscript'
-import { createCodexTranscriptParser } from './transcript/codexTranscript'
+import { codexOutputText, createCodexTranscriptParser } from './transcript/codexTranscript'
 import { AGY_OUTPUT_REF, createAgyTranscriptParser, agyResultText } from './transcript/agyTranscript'
 import type { TranscriptParser } from './transcript/records'
 import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_TOOL_REF, opencodeImages, opencodeMeta, opencodeToolText, opencodeTurns, type OpencodeMessage } from './transcript/opencodeTranscript'
@@ -343,8 +343,9 @@ export class TranscriptReader {
                 const payload = asRecord(value.payload)
                 return payload.call_id === ref && typeof payload.type === 'string' && payload.type.endsWith('_output')
             })
-            const output = asRecord(entry?.payload).output
-            text = typeof output === 'string' ? output : resultText(asRecord(output).content ?? output)
+            const recorded = asRecord(entry?.payload).output
+            const output = asRecord(recorded).content ?? recorded
+            text = typeof output === 'string' || Array.isArray(output) ? codexOutputText(output) : null
         }
         if (text === null) return null
         return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (${text.length.toLocaleString()} characters in all)` : text

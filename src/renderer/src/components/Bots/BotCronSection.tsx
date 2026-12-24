@@ -1,7 +1,8 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { CalendarClock, Pause, Pencil, Play, Plus, Sparkles } from 'lucide-react'
 import type { BotCronView } from '../../../../shared/remoteBots'
 import { describeSchedule } from '../../../../shared/cron'
+import { cronRuns } from '../../../../shared/autocron'
 import { formatWhen } from '../LoopDashboard/AutocronPanel'
 
 export type BotCronAction = 'run' | 'pause' | 'resume'
@@ -47,38 +48,49 @@ function LastRun({ cron }: { cron: BotCronView }): React.ReactElement {
 }
 
 /**
- * The Autocron jobs that wake one bot (decision 0027, 2026-12-22), on the bot screen: the schedule in words, the next
+ * The Autocron jobs of one bot (decision 0027, 2026-12-22) — those that wake it, and those put under it — on the bot screen: the schedule in words, the next
  * run, the last result and why it failed — with Run now, Pause / Resume and Edit, and a new job made for this bot.
  */
 export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, editWhy, message }: BotCronSectionProps): React.ReactElement {
     const [busy, setBusy] = useState<string | null>(null)
-    const [messages, setMessages] = useState<Record<string, string>>(message ? { [message.cronId]: message.message } : {})
+    const [messages, setMessages] = useState<Record<string, string>>({})
+    useEffect(() => {
+        if (message) setMessages((current) => ({ ...current, [message.cronId]: message.message }))
+    }, [message])
+    const say = (cron: BotCronView, failed: string | null | void): void => setMessages((current) => {
+        const next = { ...current }
+        if (failed) next[cron.id] = failed
+        else delete next[cron.id]
+        return next
+    })
     const act = async (cron: BotCronView, action: BotCronAction): Promise<void> => {
         setBusy(`${cron.id}:${action}`)
         const failed = await onAction(cron, action)
         setBusy(null)
-        setMessages((current) => {
-            const next = { ...current }
-            if (failed) next[cron.id] = failed
-            else delete next[cron.id]
-            return next
-        })
+        say(cron, failed)
     }
     const edit = async (cron: BotCronView): Promise<void> => {
-        setBusy(`${cron.id}:edit`)
+        const reading = `${cron.id}:edit`
+        setBusy(reading)
+        say(cron, null)
         const failed = await onEdit?.(cron)
-        setBusy(null)
-        if (failed) setMessages((current) => ({ ...current, [cron.id]: failed }))
+        setBusy((current) => (current === reading ? null : current))
+        if (failed) say(cron, failed)
+    }
+    /** A new job instead: an Edit still being read is not waited for any more. */
+    const startNew = (task: 'prompt' | 'tidy'): void => {
+        setBusy((current) => (current?.endsWith(':edit') ? null : current))
+        onNew?.(task)
     }
     return (
         <section data-bot-section="crons" className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[11px] uppercase tracking-wide text-gray-500">Autocron</h3>
                 <div className="flex flex-wrap gap-1.5" title={onNew ? undefined : editWhy}>
-                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => onNew?.('prompt')} data-bot-cron-new="prompt">
+                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => startNew('prompt')} data-bot-cron-new="prompt">
                         <Plus size={11} /> New job that wakes {bot}
                     </button>
-                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => onNew?.('tidy')} data-bot-cron-new="tidy">
+                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => startNew('tidy')} data-bot-cron-new="tidy">
                         <Sparkles size={11} /> New tidy-up job
                     </button>
                 </div>
@@ -86,18 +98,22 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
             {problem && <p className="text-xs text-amber-300" data-bot-cron-problem>{problem}</p>}
             {crons === null && !problem && <p className="text-xs text-gray-600">Reading…</p>}
             {crons !== null && crons.length === 0 && (
-                <p className="text-xs text-gray-500" data-bot-cron-empty>No Autocron job wakes {bot}. A job wakes it on a schedule with a line of work, or asks it to tidy its memory.</p>
+                <p className="text-xs text-gray-500" data-bot-cron-empty>No Autocron job for {bot}. A job wakes it on a schedule with a line of work, or asks it to tidy its memory. A job that runs something else shows here too once «Belongs to» names {bot}.</p>
             )}
             {crons !== null && crons.length > 0 && (
                 <div className="divide-y divide-white/5 border-y border-white/5" data-bot-crons>
                     {crons.map((cron) => {
                         const why = cron.stoppedReason ?? cron.problem
+                        const runs = cronRuns(cron)
                         return (
                             <div key={cron.id} className="py-2 space-y-1 text-xs" data-bot-cron={cron.id} data-enabled={cron.enabled ? 'true' : 'false'}>
                                 <div className="flex items-center gap-1.5 min-w-0">
                                     <CalendarClock size={12} className={cron.enabled ? 'text-purple-400 shrink-0' : 'text-gray-600 shrink-0'} />
                                     <span className={`truncate ${cron.enabled ? 'text-gray-200' : 'text-gray-500'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
                                     {cron.task === 'tidy' && <span className="shrink-0 text-[10px] text-gray-500 border border-white/10 rounded px-1">tidy-up</span>}
+                                    {runs.kind !== 'bot' && (
+                                        <span className="shrink-0 text-[10px] text-sky-300 border border-sky-400/30 rounded px-1" title={`Does not wake ${bot} by itself`} data-bot-cron-kind={runs.kind}>{runs.kind}</span>
+                                    )}
                                 </div>
                                 <div className="pl-[18px] text-gray-300" title={cron.schedule} data-bot-cron-words>
                                     {describeSchedule(cron.schedule)} <span className="text-gray-600 font-mono whitespace-nowrap">({cron.schedule})</span>
@@ -106,6 +122,11 @@ export function BotCronSection({ bot, crons, problem, onAction, onEdit, onNew, e
                                     <span className={cron.enabled && cron.apiOff ? 'text-amber-400' : 'text-gray-500'} data-bot-cron-next>{nextWords(cron)}</span>
                                     <LastRun cron={cron} />
                                 </div>
+                                {runs.kind !== 'bot' && (
+                                    <p className="pl-[18px] text-gray-400 truncate" title={cron.agent ?? cron.template} data-bot-cron-runs>
+                                        {runs.kind === 'loop' ? 'Types into a loop' : <>Runs <span className="font-mono">{runs.words}</span></>}
+                                    </p>
+                                )}
                                 {cron.task !== 'tidy' && cron.prompt && (
                                     <p className="pl-[18px] text-gray-500 font-mono truncate" title={cron.prompt}>{cron.prompt}</p>
                                 )}

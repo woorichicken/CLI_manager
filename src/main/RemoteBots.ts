@@ -130,7 +130,7 @@ function parseRun(value: unknown): BotCronRunView | null {
     }
 }
 
-/** Another Mac's `GET /v1/crons`, down to the jobs that wake bot `name` — each field checked again here. */
+/** Another Mac's `GET /v1/crons`, down to the jobs of bot `name` (it wakes the bot, or was put under it) — each field checked again here. */
 export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] {
     const raw = body && typeof body === 'object' ? (body as { crons?: unknown }).crons : undefined
     if (!Array.isArray(raw)) return []
@@ -139,15 +139,21 @@ export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] 
         if (out.length >= REMOTE_BOT_CRONS_MAX) break
         if (!entry || typeof entry !== 'object') continue
         const job = entry as Record<string, unknown>
-        if (job.mode !== 'bot' || job.bot !== name) continue
+        if (job.mode !== 'new' && job.mode !== 'attach' && job.mode !== 'bot') continue
+        if ((job.mode === 'bot' ? job.bot : job.ownerBot) !== name) continue
         if (typeof job.id !== 'string' || !CRON_ID.test(job.id) || typeof job.schedule !== 'string') continue
         const problem = shortText(job.problem)
         const stoppedReason = shortText(job.stoppedReason)
+        const agent = job.mode === 'new' ? shortText(job.agent, 200) : undefined
+        const template = job.mode === 'new' ? shortText(job.template, 200) : undefined
         out.push({
             id: job.id,
             name: shortText(job.name, 200) || job.id,
             enabled: job.enabled === true,
             schedule: job.schedule.slice(0, 200),
+            mode: job.mode,
+            ...(agent ? { agent } : {}),
+            ...(template ? { template } : {}),
             ...(job.task === 'tidy' ? { task: 'tidy' as const } : {}),
             prompt: shortText(job.prompt) ?? '',
             nextRunAt: time(job.nextRunAt),
@@ -504,7 +510,7 @@ export class RemoteBots {
         if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
         if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, message: 'Write a line of work first.' }
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
-        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim() })
+        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim(), byPerson: true })
         if (!result.ok) return { ok: false, message: result.message }
         let woke: { promptSent?: unknown; note?: unknown } | null
         try {
@@ -610,7 +616,7 @@ export class RemoteBots {
         const unknown = (): RemoteApiError => new RemoteApiError(502, OUTCOME_UNKNOWN_CODE, `No answer came back from ${owed.host.name} — the message may or may not have gone. Look at the conversation before sending it again.`)
         let answer: { status: number; body: Buffer }
         try {
-            answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text } })
+            answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text, byPerson: true } })
         } catch (error) {
             // a call that timed out or whose answer was lost may have typed it there
             if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) throw unknown()
