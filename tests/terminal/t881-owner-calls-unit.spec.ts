@@ -164,7 +164,12 @@ test.describe('T881 an edit is asked of the owner, once', () => {
             'ssh: Could not resolve hostname mini: nodename nor servname provided, or not known',
             'someone@mini: Permission denied (publickey).',
             'Load key "/x/id_old": Permission denied\nsomeone@mini: Permission denied (publickey).',
+            // the host took the connection but not the greeting (ssh 10.5)
+            'Connection timed out during banner exchange\nConnection to 192.0.2.1 port 22 timed out',
+            'kex_exchange_identification: read: Connection reset by peer\nConnection reset by 192.0.2.1 port 22',
             'Connection to mini closed by remote host.',
+            // one that was up can end with the same last line
+            'Connection reset by 192.0.2.1 port 22',
             // said on the way in, before another key was taken
             'Load key "/x/id_old": Permission denied',
             'Load key "/x/id_old": Permission denied\nConnection to mini closed by remote host.',
@@ -175,6 +180,6 @@ test.describe('T881 an edit is asked of the owner, once', () => {
             const error = await call().then(() => null, (e: RemoteApiError) => e)
             reached[said] = error!.mayHaveReached
         }
-        expect(Object.values(reached)).toEqual([false, false, false, false, true, true, true, true])
+        expect(Object.values(reached)).toEqual([false, false, false, false, false, false, true, true, true, true, true])
     })
 })

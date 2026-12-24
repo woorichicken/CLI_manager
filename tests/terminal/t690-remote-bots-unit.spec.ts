@@ -217,6 +217,7 @@ test.describe('T690 bots on another Mac (unit)', () => {
         for (const lost of [
             async () => { throw new RemoteApiError(504, 'remote_timeout', 'No answer from Mac mini june in time.') },
             async () => { throw new RemoteApiError(502, 'remote_too_large', 'too large') },
+            async () => { throw new RemoteApiError(502, 'ssh_failed', 'Connection closed', undefined, true) },
             async () => json(500, { error: { code: 'internal', message: 'boom' } }),
             async () => ({ status: 200, body: Buffer.from('not json') })
         ]) {
@@ -224,6 +225,11 @@ test.describe('T690 bots on another Mac (unit)', () => {
             await remote.list()
             await expect(remote.sendOwed(remote.owedPreamble('macmini-june', 's-1')!, 's-1', 'hello')).rejects.toMatchObject({ code: OUTCOME_UNKNOWN_CODE })
         }
+        const cut = owingHost(async () => { throw new RemoteApiError(502, 'ssh_failed', 'Connection closed', undefined, true) })
+        expect(await cut.wake('h-june', 'event', 'say hello')).toMatchObject({ ok: false, message: expect.stringContaining('may or may not') })
+        const never = owingHost(async () => { throw new RemoteApiError(502, 'ssh_failed', 'Operation timed out') })
+        await never.list()
+        await expect(never.sendOwed(never.owedPreamble('macmini-june', 's-1')!, 's-1', 'hello')).rejects.toMatchObject({ code: 'ssh_failed' })
         // a refusal before anything was typed stays a refusal
         const refused = owingHost(async () => { throw new RemoteApiError(409, 'remote_api_off', 'not answering') })
         await refused.list()

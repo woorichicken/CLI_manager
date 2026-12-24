@@ -27,9 +27,21 @@ const FORWARD_REFUSED = /open failed|stdio forwarding failed/i
 /**
  * The last thing ssh says when it never got a session on the host (OpenSSH 9/10): nothing was sent. Earlier lines do not
  * tell — «Load key …: Permission denied» comes before a connection made with another key — and any other end may have
- * come after the request went out.
+ * come after the request went out. The one exception is below.
  */
 const NEVER_CONNECTED = /^(ssh: (connect to host .* port|Could not resolve hostname) .*|\S+@\S+: Permission denied \(.*\)\.?|Host key verification failed\.|kex_exchange_identification: .*|Connection timed out during banner exchange.*)$/
+/**
+ * A host that took the connection but not the greeting: ssh (10.5) says which of the two it was one line before its last,
+ * and the last line alone is also how a connection that was up can end.
+ */
+const NO_GREETING = /^(kex_exchange_identification: .*|Connection timed out during banner exchange)$/
+const CONNECTION_ENDED = /^Connection ((closed|reset) by \S+ port \d+|to \S+ port \d+ timed out)$/
+
+function neverConnected(stderr: string): boolean {
+    const [before = '', last] = ['', ...stderr.trim().split(/\r?\n/)].slice(-2).map((line) => line.trim())
+    return NEVER_CONNECTED.test(last) || (CONNECTION_ENDED.test(last) && NO_GREETING.test(before))
+}
+
 const CLIENT_NAME_MAX = 40
 const CLIENT_MAC_MAX = 24
 /** How long ssh's process group has after SIGTERM before SIGKILL. */
@@ -355,7 +367,7 @@ export class RemoteControlApi {
     private sshFailure(label: string, stderr: string, code: number | null, sending = false): RemoteApiError {
         const last = lastStderrLine(stderr)
         const why = last ? maskSshLine(last) : code === 255 ? 'ssh could not connect.' : `ssh ended (exit ${code ?? 'signal'}).`
-        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && !NEVER_CONNECTED.test(stderr.trim().split(/\r?\n/).at(-1)?.trim() ?? ''))
+        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && !neverConnected(stderr))
     }
 
     private send(destination: string, label: string, credentials: Credentials, request: RemoteApiRequest, deadline: number): Promise<SendOutcome> {
