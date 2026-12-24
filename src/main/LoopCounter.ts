@@ -94,13 +94,14 @@ export class LoopCounter {
     /**
      * Begin tracking a terminal session.
      * Safe to call multiple times — subsequent calls are no-ops (idempotent).
+     * `saved`: where an earlier run of the app left off; the count goes on from there.
      */
-    registerSession(terminalId: string): void {
+    registerSession(terminalId: string, saved: { count: number; lastCountedAt: number | null } = { count: 0, lastCountedAt: null }): void {
         if (!this.states.has(terminalId)) {
             this.states.set(terminalId, {
                 previousStatus: 'ready',
-                count: 0,
-                lastCountedAt: null,
+                count: saved.count,
+                lastCountedAt: saved.lastCountedAt,
                 lineBuffer: '',
                 primed: false,
             })
