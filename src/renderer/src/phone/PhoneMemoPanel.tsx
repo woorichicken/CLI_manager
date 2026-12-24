@@ -13,6 +13,8 @@ const DELETE_CONFIRM_MS = 3000
  * goes away mid-request (browsers cap keepalive bodies at 64KB; a bigger pad is sent without it).
  */
 const KEEPALIVE_MAX_BYTES = 60_000
+/** Counted in bytes, as the browser does: a Korean letter is three of them. */
+export const memoSaveFitsKeepalive = (body: string): boolean => new TextEncoder().encode(body).length < KEEPALIVE_MAX_BYTES
 /** While the pad is open and the page in front, the Mac's pad is read this often — an edit there shows here. */
 const PULL_MS = 2000
 /**
@@ -319,7 +321,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         setSaveError(null)
         let reply: PhoneMemoWriteResult
         const body = { pages: snapshot, revision: revisionRef.current }
-        const keepalive = JSON.stringify(body).length < KEEPALIVE_MAX_BYTES
+        const keepalive = memoSaveFitsKeepalive(JSON.stringify(body))
         try {
             reply = await postJson<PhoneMemoWriteResult>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`, body, { keepalive })
         } catch (failure) {
