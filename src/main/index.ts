@@ -1155,7 +1155,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         holds: (hostId) => macGroup.view().macs?.some((mac) => mac.hostIds.includes(hostId)) ?? false,
         takesFrom: (macId) => hostCatalog.inRange(macId),
         view: () => macGroup.view(),
-        confirm: (macIds, mayMakeLogins) => macGroup.confirm(macIds, undefined, mayMakeLogins),
+        join: (macIds) => macGroup.join(macIds, undefined, false),
         removePlan: (macId) => macGroup.removePlan(macId),
         remove: (macId) => macGroup.remove(macId)
     },
@@ -3499,7 +3499,7 @@ app.whenReady().then(async () => {
         const destination = remoteHostDestination(entry.target)
         return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
     })
-    // Settings › Remote hosts › My Macs (decision 0035): only the person, in the app's own window
+    // Settings › Remote hosts › My Macs (decision 0035): logins are agreed to here only, in the app's own window
     const fromMainWindow = (event: Electron.IpcMainInvokeEvent): void => {
         if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('Open Settings in the main window to change your Macs.')
     }

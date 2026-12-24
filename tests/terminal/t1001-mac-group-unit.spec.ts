@@ -362,6 +362,18 @@ test.describe('T1001 one group of the Macs already registered', () => {
         expect(share.macs().map((mac) => mac.outside)).toEqual([true])
     })
 
+    test(`at most ${GROUP_MACS_MAX} Macs also when several are added at the same moment`, async () => {
+        const names = Array.from({ length: GROUP_MACS_MAX + 2 }, (_, i) => `M${i}`)
+        for (const name of names) net.add(name)
+        net.linkAll(...names)
+        await net.round(2)
+        expect(await net.confirm('M0', ...names.slice(1, GROUP_MACS_MAX - 1))).toEqual({ ok: true })
+        const { group } = net.macs.get('M0')!
+        const answers = await Promise.all(names.slice(GROUP_MACS_MAX - 1).map((name) => group.confirm([net.catalog(name).me.id])))
+        expect(answers.filter((answer) => answer.ok)).toHaveLength(1)
+        expect(group.members()).toHaveLength(GROUP_MACS_MAX)
+    })
+
     test(`at most ${GROUP_MACS_MAX} Macs, and a group that rests costs no request`, async () => {
         const names = Array.from({ length: GROUP_MACS_MAX + 1 }, (_, i) => `M${i}`)
         for (const name of names) net.add(name, { items: sharedItems(name, { crons: 2, items: 3 }) })

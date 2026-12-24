@@ -178,13 +178,15 @@ function readKept(value: unknown): Kept {
     }
 }
 
-/** `needs`: refused only because these logins would have to be made, by name. */
-export type GroupAnswer = { ok: true } | { ok: false; message: string; needs?: Array<{ from: string; to: string }> }
+export type GroupAnswer = { ok: true } | { ok: false; message: string }
+/** By id; `leftOut`: listed Macs a first group stops sharing with, by name. `needs`: refused only because these ssh logins would have to be made. */
+export type JoinAnswer = { ok: true; joined: string[]; already: string[]; leftOut: string[] } | { ok: false; message: string; needs?: Array<{ from: string; to: string }> }
 
 /**
  * The person's Macs as one group (decision 0035). The person confirms it on one Mac; that Mac tells the others, each
- * over its own ssh — never through the exchange and never by a Control API call, so holding a token adds nobody. Every
- * step can be done twice without harm: what is left goes on when a Mac answers, also after this app was closed.
+ * over its own ssh, never through the exchange. The Control API may ask this Mac for it (`join` with no login to be
+ * written, `remove`), and only a caller on this Mac; what another Mac says of itself there changes nothing. Every step
+ * can be done twice without harm: what is left goes on when a Mac answers, also after this app was closed.
  */
 export class MacGroup {
     private kept: Kept
@@ -193,6 +195,7 @@ export class MacGroup {
     private problems: GroupProblem[] = []
     private appliedAt = 0
     private applying: Promise<void> = Promise.resolve()
+    private joining: Promise<unknown> = Promise.resolve()
     /** By the taking out, not by the Mac: one that was in again meanwhile is told at once. */
     private readonly leavingTried = new WeakMap<Leaving, { at: number; times: number }>()
     private said = ''
@@ -322,38 +325,71 @@ export class MacGroup {
      * asked again now, so one that is in another group by now is refused.
      */
     async confirm(macIds: readonly string[], added?: NewMac, mayMakeLogins = true): Promise<GroupAnswer> {
+        const answer = await this.join(macIds, added, mayMakeLogins)
+        return answer.ok ? { ok: true } : { ok: false, message: answer.message }
+    }
+
+    /** `confirm`, with who joined. One at a time: each sees the group as the one before left it. */
+    join(macIds: readonly string[], added?: NewMac, mayMakeLogins = true): Promise<JoinAnswer> {
+        const run = (): Promise<JoinAnswer> => this.joinNow(macIds, added, mayMakeLogins)
+        const next = this.joining.then(run, run)
+        this.joining = next.catch(() => undefined)
+        return next
+    }
+
+    /** Who would join as things stand, or why nobody can. */
+    private joiners(macIds: readonly string[], added?: NewMac): { adding: string[]; already: string[]; direct: Map<string, GroupDirectMac> } | string {
+        const me = this.deps.me()
+        const direct = new Map(this.deps.macs().flatMap((mac): Array<[string, GroupDirectMac]> => (mac.id ? [[mac.id, mac]] : [])))
+        const members = new Set(this.members())
+        const asked = [...new Set(macIds)]
+        const adding = asked.filter((id) => id !== me.id && !members.has(id))
+        if (!asked.length && !added) return 'Pick at least one other Mac.'
+        if (added && (members.has(added.id) || added.id === me.id)) return `${added.name} is one of your Macs already.`
+        if (adding.some((id) => !direct.has(id))) return 'One of these Macs is not in Remote hosts here any more. Nothing was changed.'
+        if (members.size + adding.length + (added ? 1 : 0) + (members.size ? 0 : 1) > GROUP_MACS_MAX) return `A group holds at most ${GROUP_MACS_MAX} Macs. Nothing was changed.`
+        return { adding, already: asked.filter((id) => !adding.includes(id)), direct }
+    }
+
+    private async joinNow(macIds: readonly string[], added: NewMac | undefined, mayMakeLogins: boolean): Promise<JoinAnswer> {
+        this.followOwnId()
+        const no = (message: string): JoinAnswer => ({ ok: false, message })
+        const before = this.joiners(macIds, added)
+        if (typeof before === 'string') return no(before)
+        await Promise.all(before.adding.map((id) => this.hear(before.direct.get(id)!, true)))
+        // all of it read again: Macs come and go, here and by the word of another member, while these were asked
         this.followOwnId()
         const me = this.deps.me()
-        const no = (message: string): GroupAnswer => ({ ok: false, message })
-        const direct = new Map(this.deps.macs().flatMap((mac): Array<[string, GroupDirectMac]> => (mac.id ? [[mac.id, mac]] : [])))
-        const members = new Set(liveRows(this.kept.group).map((row) => row.id))
-        const adding = [...new Set(macIds)].filter((id) => id !== me.id && !members.has(id))
-        if (!adding.length && !added) return no('Pick at least one other Mac.')
-        if (added && (members.has(added.id) || added.id === me.id)) return no(`${added.name} is one of your Macs already.`)
-        if (adding.some((id) => !direct.has(id))) return no('One of these Macs is not in Remote hosts here any more. Nothing was changed.')
-        if (members.size + adding.length + (added ? 1 : 0) + (members.size ? 0 : 1) > GROUP_MACS_MAX) return no(`A group holds at most ${GROUP_MACS_MAX} Macs. Nothing was changed.`)
-        await Promise.all(adding.map((id) => this.hear(direct.get(id)!, true)))
+        const now = this.joiners(macIds, added)
+        if (typeof now === 'string') return no(now)
+        const { adding, already, direct } = now
+        if (adding.some((id) => !before.adding.includes(id))) return no('Your Macs changed while they were asked. Try again — nothing was changed.')
+        if (!adding.length && !added) return { ok: true, joined: [], already, leftOut: [] }
         for (const id of adding) {
             const mac = direct.get(id)!
             // an app that is up and will not say who it is, is not taken for the one it was
             if (mac.reachable && mac.mark && this.kept.seen[id]?.mark !== mac.mark) return no(`${mac.name} did not answer when it was asked. Try again — nothing was changed.`)
             const others = this.elsewhere(id)
-            if (others) return no(`${direct.get(id)!.name} is in a group with ${macNames(others) || 'other Macs'}. Take it out there first — nothing was changed.`)
+            if (others) return no(`${mac.name} is in a group with ${macNames(others) || 'other Macs'}. Take it out there first — nothing was changed.`)
         }
         const needs = mayMakeLogins ? [] : this.needs(adding)
         if (needs.length) {
             const nameOf = (id: string): string => (id === me.id ? me.name : direct.get(id)?.name ?? liveRows(this.kept.group).find((row) => row.id === id)?.name ?? id)
             const named = needs.map(({ from, to }) => ({ from: nameOf(from), to: nameOf(to) }))
-            return { ok: false, needs: named, message: `${named.map(({ from, to }) => `${from} cannot open ${to}`).join(', ')}. CLI Manager would have to make these ssh logins (a marked line in ~/.ssh/authorized_keys). Nothing was changed.` }
+            return { ok: false, needs: named, message: `${named.map(({ from, to }) => `${from} cannot open ${to}`).join(', ')}. Nothing was changed.` }
         }
-        const now = this.now()
-        // read again: a Mac may have told this one of a group while the others were asked
+        const at = this.now()
+        const isFirst = !this.kept.group
         const group: GroupData = this.kept.group ?? { id: this.deps.newGroupId?.() ?? randomUUID(), rows: [] }
+        const over = liveRows(group).filter((row) => row.noLogins).map((row) => row.id)
         const put = (id: string, name: string, hasLogin?: GroupRow['hasLogin']): GroupRow => {
             const had = group.rows.find((row) => row.id === id)?.version ?? 0
-            return { id, name: groupMacName(name) || id.slice(0, 8), version: Math.min(had + 1, GROUP_VERSION_MAX), at: now, by: me.id, ...(hasLogin ? { hasLogin } : {}) }
+            return {
+                id, name: groupMacName(name) || id.slice(0, 8), version: Math.min(had + 1, GROUP_VERSION_MAX), at, by: me.id,
+                ...(hasLogin ? { hasLogin: { ...hasLogin, ...(mayMakeLogins && over.length ? { over } : {}) } } : {}), ...(mayMakeLogins ? {} : { noLogins: true as const })
+            }
         }
-        const all = [me.id, ...members, ...adding]
+        const all = [me.id, ...this.members().filter((id) => id !== me.id), ...adding]
         const rows = adding.map((id) => put(id, this.kept.seen[id]?.info.mac.name ?? direct.get(id)!.name, this.ownLogins(id, all)))
         if (added) rows.push(put(added.id, added.name, { to: [], from: [], ...(added.ownLogin ? { own: [me.id] } : {}) }))
         if (!liveRows(group).some((row) => row.id === me.id)) rows.push(put(me.id, me.name))
@@ -362,12 +398,13 @@ export class MacGroup {
         if (refused) return no(refused)
         for (const id of [...adding, ...(added ? [added.id] : [])]) delete this.kept.leaving[id]
         if (added) {
-            this.kept.doors = { ...this.kept.doors, [added.id]: { ...added.door, own: added.ownLogin, at: now } }
+            this.kept.doors = { ...this.kept.doors, [added.id]: { ...added.door, own: added.ownLogin, at } }
         }
         this.kept.notNow = []
         this.setGroup(next, me.id)
+        const leftOut = isFirst ? this.candidates().map((mac) => mac.name) : []
         void this.look()
-        return { ok: true }
+        return { ok: true, joined: adding, already, leftOut }
     }
 
     /**
@@ -431,7 +468,8 @@ export class MacGroup {
         if (!group || !row || !missing.length) return { ok: false, message: 'Nothing is missing any more.' }
         const rest = (made: (other: string) => { from: string; to: string }): string[] => liveRows(group).map((entry) => entry.id)
             .filter((other) => other !== macId && !appLogin(group, made(other).from, made(other).to) && !missing.some((login) => login.from === made(other).from && login.to === made(other).to))
-        const hasLogin = { to: rest((to) => ({ from: macId, to })), from: rest((from) => ({ from, to: macId })), ...(row.hasLogin?.own ? { own: row.hasLogin.own } : {}) }
+        const over = liveRows(group).filter((entry) => entry.noLogins && entry.id !== macId).map((entry) => entry.id)
+        const hasLogin = { to: rest((to) => ({ from: macId, to })), from: rest((from) => ({ from, to: macId })), ...(row.hasLogin?.own ? { own: row.hasLogin.own } : {}), ...(over.length ? { over } : {}) }
         const changed = (entry: GroupRow, login: GroupRow['hasLogin']): GroupRow => ({ ...entry, version: Math.min(entry.version + 1, GROUP_VERSION_MAX), at: this.now(), by: this.deps.me().id, hasLogin: login })
         // the other one's row may still name the direction as one of its own
         const others = liveRows(group).flatMap((entry) => {
@@ -440,7 +478,7 @@ export class MacGroup {
             const [to, from] = [login.to.filter((id) => !missing.some((gap) => gap.from === entry.id && gap.to === id)), login.from.filter((id) => !missing.some((gap) => gap.to === entry.id && gap.from === id))]
             return to.length + from.length < login.to.length + login.from.length ? [changed(entry, { ...login, to, from })] : []
         })
-        const next = groupOf(group.id, mergeRows(group.rows, [changed(row, hasLogin), ...others]), group.cards)
+        const next = groupOf(group.id, mergeRows(group.rows, [changed({ ...row, noLogins: undefined }, hasLogin), ...others]), group.cards)
         const refused = this.userRefused(next)
         if (refused) return { ok: false, message: refused }
         this.setGroup(next, this.deps.me().id)
@@ -754,7 +792,7 @@ export class MacGroup {
         const card = group.cards?.[was]
         this.setGroup(groupOf(group.id, mergeRows(group.rows, [
             { ...old, version, removed: true, now: me.id, at: this.now(), by: me.id },
-            { id: me.id, name: groupMacName(me.name) || old.name, version, at: this.now(), by: me.id, ...(old.hasLogin ? { hasLogin: old.hasLogin } : {}) }
+            { id: me.id, name: groupMacName(me.name) || old.name, version, at: this.now(), by: me.id, ...(old.hasLogin ? { hasLogin: old.hasLogin } : {}), ...(old.noLogins ? { noLogins: true as const } : {}) }
         ]), group.cards, card ? { [me.id]: card } : undefined), me.id)
     }
 

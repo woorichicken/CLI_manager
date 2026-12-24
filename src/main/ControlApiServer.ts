@@ -711,9 +711,13 @@ export class ControlApiServer {
             route('DELETE', '/v1/hosts/:host', ({ params }) => service.removeRemoteHost(params.host)),
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/group', () => service.macGroup()),
-            route('POST', '/v1/group/macs', async ({ body }) => created(await service.addToMacGroup(body))),
+            route('POST', '/v1/group/macs', async ({ body, forwarded }) => created(await service.addToMacGroup(body, forwarded))),
             route('GET', '/v1/group/macs/:mac/removal', ({ params }) => service.macRemoval(params.mac)),
-            route('DELETE', '/v1/group/macs/:mac', ({ params }) => service.removeFromMacGroup(params.mac)),
+            route('DELETE', '/v1/group/macs/:mac', ({ params, query, body, forwarded }) => {
+                // a caller that means «only look» must not take the Mac out
+                if ([...query.keys()].length || Object.keys(body).length) throw new ControlApiError(400, 'bad_request', 'This call takes nothing else. GET /v1/group/macs/:mac/removal says what it would do.')
+                return service.removeFromMacGroup(params.mac, forwarded)
+            }),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
             route('GET', '/v1/settings', () => service.getSettings()),

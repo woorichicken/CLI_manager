@@ -26,7 +26,9 @@ export interface GroupRow {
      * Set when it joined with logins made by the app: the members it could already open (`to`) and that could already open
      * it (`from`), with a login of the person's own. Every other direction between it and a member is the app's to set up.
      */
-    hasLogin?: { to: string[]; from: string[]; /** Members that can also sign in there with a key of the person's: it stays when the app's go. */ own?: string[] }
+    hasLogin?: { to: string[]; from: string[]; /** Members that can also sign in there with a key of the person's: it stays when the app's go. */ own?: string[]; /** Members with `noLogins` that whoever confirmed this knew of: with them too, the app makes the rest. */ over?: string[] }
+    /** It joined by a call that may have no ssh login written: none is made with it, until the person asks or adds a Mac knowing of it. */
+    noLogins?: true
     /** The same Mac under the id it has now (removed rows only). */
     now?: string
 }
@@ -109,7 +111,8 @@ function readRow(value: unknown): GroupRow | null {
     const login = (raw.hasLogin && typeof raw.hasLogin === 'object' ? raw.hasLogin : null) as Record<string, unknown> | null
     return {
         id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by,
-        ...(login ? { hasLogin: { to: readIds(login.to), from: readIds(login.from), ...(readIds(login.own).length ? { own: readIds(login.own) } : {}) } } : {}),
+        ...(login ? { hasLogin: { to: readIds(login.to), from: readIds(login.from), ...(readIds(login.own).length ? { own: readIds(login.own) } : {}), ...(readIds(login.over).length ? { over: readIds(login.over) } : {}) } } : {}),
+        ...(raw.noLogins === true ? { noLogins: true as const } : {}),
         ...(raw.removed === true && typeof raw.now === 'string' && GROUP_MAC_ID.test(raw.now) ? { now: raw.now } : {})
     }
 }
@@ -197,6 +200,7 @@ export function appLogin(group: GroupData, from: string, to: string): boolean {
     const [a, b] = [row(from), row(to)]
     if (from === to || !a || !b || (!a.hasLogin && !b.hasLogin)) return false
     const names = (ids: string[] | undefined, mac: string): boolean => !!ids?.some((id) => idNow(group.rows, id) === mac)
+    if ((a.noLogins && !names(b.hasLogin?.over, from)) || (b.noLogins && !names(a.hasLogin?.over, to))) return false
     return !names(a.hasLogin?.to, to) && !names(b.hasLogin?.from, from)
 }
 

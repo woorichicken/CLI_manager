@@ -40,10 +40,13 @@ taken back alone, and a list of who holds one.
    the exchange (backlog «다른 맥 목록 교환 — 토큰을 가진 누구나 …»), so membership is not a row. The confirming Mac tells
    each Mac over its own ssh. A Mac that is off is told when it answers; until then its row says so.
 5. **The group is changed on purpose, never in passing.** Amended 2026-12-25 (the person: «of course it is needed, it has to
-   be manageable»); until then only the window could. The Control API and MCP make a group of registered Macs, add one and
-   take one out (`/v1/group/macs`), through the same functions as the window. Where the app would have to write ssh logins,
-   the call is refused until it says so too (`makeLogins`). `DELETE /v1/hosts/:host` on a member still answers
-   `409 in_group`. A Mac that is not registered is added in the window only: ssh may ask for a password there.
+   be manageable»); until then only the window could. The Control API and MCP make a group of Macs that already open each
+   other, add such a Mac and take one out (`/v1/group/macs`), through the same functions as the window. Three things stay
+   out of it. **No ssh login is written for a caller**: where one is missing the call is refused and the person agrees in
+   My Macs, so registering a Mac by the API and then grouping it is no way around the window. **Only a caller on the Mac
+   itself**: a call passed on from another Mac is refused. **`DELETE /v1/hosts/:host` on a member** still answers
+   `409 in_group`. A row that joined this way says so (`noLogins`): when another member adds a Mac at the same moment, no
+   login is made between the two until the person asks for it in My Macs. 1.62.0 does not know that mark.
 6. **«Remote Login» is not turned on by the app.** When it is off, the row says where the switch is (System Settings ›
    General › Sharing), and what is left goes on once it is on.
 

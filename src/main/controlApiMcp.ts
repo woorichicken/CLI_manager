@@ -469,27 +469,26 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'group_add_macs',
         description:
-            'Make the Macs that are already registered here one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other\'s terminals. Refused with needs_logins when CLI Manager would have to write ssh logins for it — tell the user which, and pass make_logins true once they agree. A Mac that is not registered yet is added by the person, in Settings › Remote hosts › My Macs.',
+            "Make Macs that are registered here and already open each other one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other's terminals, and with a first group the registered Macs that are not in it (leftOut) stop sharing notices, jobs, checklists, loops and the inbox. A Mac that is a member already comes back in already. Refused with needs_logins when ssh logins would have to be made, and a Mac that is not registered is not known: the person does both in Settings › Remote hosts › My Macs.",
         inputSchema: {
             type: 'object',
-            properties: {
-                macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates.' },
-                make_logins: { type: 'boolean', description: 'CLI Manager may write the missing logins (a marked line in ~/.ssh/authorized_keys on those Macs).' }
-            },
-            required: ['macs']
+            properties: { macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates.' } },
+            required: ['macs'],
+            additionalProperties: false
         }
     },
     {
         name: 'group_remove_mac',
         description:
-            'Take a Mac out of the group, on every Mac of it: its entries go and the logins CLI Manager made are taken back; logins the person set up stay, and sessions there keep running. Only when the user asked for it. With dry_run true nothing changes and plan says what would. A Mac that is off is cleaned when it is on.',
+            "Take a Mac out of the group, on every Mac of it. Only when the user asked for it. It cannot simply be undone: all Remote hosts entries for that Mac go on every member, and the members' on it, also ones the person added, with their folder and Claude account; the logins CLI Manager made go and connections open over them close; its sessions leave the lists of the others and go on there. Logins the person set up stay. Call it with dry_run true first: nothing changes and plan says what would go.",
         inputSchema: {
             type: 'object',
             properties: {
                 mac: { type: 'string', description: 'Its id or name, from get_group members. Not this Mac.' },
                 dry_run: { type: 'boolean' }
             },
-            required: ['mac']
+            required: ['mac'],
+            additionalProperties: false
         }
     },
     {
@@ -1496,11 +1495,12 @@ async function callTool(
         case 'get_group':
             return JSON.stringify(service.macGroup(), null, 1)
         case 'group_add_macs':
-            return JSON.stringify(await service.addToMacGroup({ macs: args.macs, makeLogins: args.make_logins }), null, 1)
+            return JSON.stringify(await service.addToMacGroup(args, forwarded), null, 1)
         case 'group_remove_mac': {
-            const mac = str(args, 'mac', true) ?? ''
-            if (args.dry_run !== undefined && typeof args.dry_run !== 'boolean') throw new InvalidParams('dry_run must be a boolean')
-            return JSON.stringify(args.dry_run ? service.macRemoval(mac) : service.removeFromMacGroup(mac), null, 1)
+            const unknown = Object.keys(args).filter((key) => key !== 'mac' && key !== 'dry_run')
+            if (unknown.length) throw new InvalidParams(`"${unknown.join('", "')}" is not known: give mac and dry_run`)
+            const mac = str(args, 'mac', true)!
+            return JSON.stringify(bool(args, 'dry_run') ? service.macRemoval(mac) : service.removeFromMacGroup(mac, forwarded), null, 1)
         }
         case 'list_hosts':
             return JSON.stringify(service.listRemoteHosts(), null, 1)

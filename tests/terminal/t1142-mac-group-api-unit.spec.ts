@@ -12,14 +12,20 @@ test.beforeEach(() => { net = new GroupSshNet() })
 test.afterEach(() => net.close())
 
 function api(name: string): ControlApiService {
-    const { group } = net.macs.get(name)!
+    const { group, hosts } = net.macs.get(name)!
     const quiet = new Proxy({}, { get: () => () => false })
     return new ControlApiService({
         store: { get: () => [], set: () => undefined }, terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }), mirror: quiet, broadcast: () => undefined,
-        hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet,
-        macGroup: { info: () => group.info(), holds: () => false, takesFrom: () => true, view: () => group.view(), confirm: (ids: string[], may: boolean) => group.confirm(ids, undefined, may), removePlan: (id: string) => group.removePlan(id), remove: (id: string) => group.remove(id) }
+        hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet, remoteHosts: () => hosts.list(),
+        macGroup: { info: () => group.info(), holds: () => false, takesFrom: () => true, view: () => group.view(), join: (ids: string[]) => group.join(ids, undefined, false), removePlan: (id: string) => group.removePlan(id), remove: (id: string) => group.remove(id) }
     } as unknown as ControlApiDeps)
 }
+const mcp = async (name: string, tool: string, args: unknown, forwarded = false): Promise<{ failed: boolean; text: string }> => {
+    const answer = (await handleMcpBody(api(name), JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }), '0.0.0', 'test', new AbortController().signal, undefined, forwarded)) as { error?: { message: string }; result?: { isError?: boolean; content: Array<{ text: string }> } }
+    return { failed: !!answer.error || !!answer.result?.isError, text: answer.error?.message ?? answer.result!.content[0].text }
+}
+const lines = (name: string): number => (keys(name) ?? '').split('climanager-group:').length - 1
+const twoWays = (...names: string[]): void => { for (const from of names) for (const to of names) if (from !== to) net.own(from, to) }
 const refused = async (run: () => unknown): Promise<unknown[]> => {
     try {
         await run()
@@ -35,70 +41,110 @@ const keys = (name: string): string | null => {
 }
 const all = ['Book', 'Office', 'Studio']
 
-test('registered Macs become a group by name or id, once; one is taken out everywhere, and can come back', async () => {
+test('registered Macs become a group by name or id; sent again it says so; one is taken out everywhere, and comes back once it is registered again', async () => {
     test.setTimeout(90_000)
     for (const name of all) await net.add(name)
-    for (const from of all) for (const to of all) if (from !== to) net.own(from, to)
+    twoWays('Book', 'Office')
+    twoWays('Office', 'Studio')
+    net.own('Book', 'Studio', { defaultCwd: '~/proj', claudeAccount: { mode: 'fixed', name: 'work' } })
+    net.own('Studio', 'Book')
     await net.round(3)
     const before = all.map(keys)
     const book = api('Book')
     expect(book.macGroup()).toMatchObject({ group: null, members: null, leaving: [] })
     expect(book.macGroup().candidates.map((mac) => mac.name).sort()).toEqual(['Office', 'Studio'])
-    for (const macs of [undefined, [], 'Office', [''], [5]]) expect(await refused(() => book.addToMacGroup({ macs })), JSON.stringify(macs)).toEqual([400, 'bad_request'])
+    for (const body of [{}, { macs: [] }, { macs: 'Office' }, { macs: [''] }, { macs: [5] }, { macs: ['Office'], makeLogins: true }]) expect(await refused(() => book.addToMacGroup(body)), JSON.stringify(body)).toEqual([400, 'bad_request'])
     expect(await refused(() => book.addToMacGroup({ macs: ['Office', 'Nobody'] }))).toEqual([404, 'unknown_mac'])
-    expect(net.macs.get('Book')!.group.group, 'one unknown name: none of them joins').toBeNull()
+    expect(await refused(() => book.addToMacGroup({ macs: ['Office'] }, true))).toEqual([403, 'forwarded_call'])
+    expect((await mcp('Book', 'group_add_macs', { macs: ['Office'] }, true)).failed).toBe(true)
+    expect(net.macs.get('Book')!.group.group, 'none of these changed anything').toBeNull()
 
-    expect(await book.addToMacGroup({ macs: ['office', net.id('Office')] })).toMatchObject({ added: ['Office'], leftOut: ['Studio'] })
-    expect((await book.addToMacGroup({ macs: ['Studio'] })).leftOut).toEqual([])
+    expect(await book.addToMacGroup({ macs: ['office', net.id('Office')] })).toMatchObject({ added: ['Office'], already: [], leftOut: ['Studio'] })
+    expect(await book.addToMacGroup({ macs: ['Office', 'Studio', 'Book'] })).toMatchObject({ added: ['Studio'], already: ['Office', 'Book'], leftOut: [] })
+    expect(await book.addToMacGroup({ macs: ['Studio'] })).toMatchObject({ added: [], already: ['Studio'], leftOut: [] })
     await net.round(3)
     for (const name of all) expect(net.macs.get(name)!.group.members(), name).toHaveLength(3)
-    expect(book.macGroup().members!.map((mac) => mac.name).sort()).toEqual(['Office', 'Studio'])
 
     expect(await refused(() => book.removeFromMacGroup('Book'))).toEqual([409, 'this_mac'])
     expect(await refused(() => book.removeFromMacGroup(net.id('Book')))).toEqual([409, 'this_mac'])
     expect(await refused(() => book.removeFromMacGroup('Nobody'))).toEqual([404, 'unknown_mac'])
+    expect(await refused(() => book.removeFromMacGroup('Studio', true))).toEqual([403, 'forwarded_call'])
     const { plan } = book.macRemoval('Studio')
-    expect(plan).toMatchObject({ name: 'Studio', from: ['Book', 'Office'], madeLogins: false })
-    expect(net.macs.get('Book')!.group.members(), 'the plan changes nothing').toHaveLength(3)
+    expect(plan).toMatchObject({ name: 'Studio', from: ['Book', 'Office'], madeLogins: false, entries: [{ name: 'Studio', defaultCwd: '~/proj', claudeAccount: { mode: 'fixed', name: 'work' } }] })
+    expect(plan.effects.join(' ')).toContain('with their folder and Claude account')
+    const slip = await mcp('Book', 'group_remove_mac', { mac: 'Studio', dryRun: true })
+    expect([slip.failed, slip.text.includes('dryRun')], 'a misspelt dry run takes nobody out').toEqual([true, true])
+    expect(JSON.parse((await mcp('Book', 'group_remove_mac', { mac: 'Studio', dry_run: true })).text)).toEqual({ plan })
+    expect(net.macs.get('Book')!.group.members()).toHaveLength(3)
+
     expect(book.removeFromMacGroup('Studio')).toEqual({ removed: true, plan })
     await net.round(8)
-    for (const name of ['Book', 'Office']) expect(net.macs.get(name)!.group.members(), name).toHaveLength(2)
+    for (const name of ['Book', 'Office']) {
+        expect(net.macs.get(name)!.group.members(), name).toHaveLength(2)
+        expect(net.macs.get(name)!.hosts.list().map((host) => host.name), name).not.toContain('Studio')
+    }
     expect(net.macs.get('Studio')!.group.group).toBeNull()
+    expect(net.macs.get('Studio')!.hosts.list()).toEqual([])
     expect(all.map(keys), 'logins of the person\'s own').toEqual(before)
+    expect(await refused(() => book.addToMacGroup({ macs: ['Studio'] }))).toEqual([404, 'unknown_mac'])
+    for (const name of ['Book', 'Office']) {
+        net.own(name, 'Studio')
+        net.own('Studio', name)
+    }
+    await net.round(8)
+    expect((await book.addToMacGroup({ macs: ['Studio'] })).added).toEqual(['Studio'])
+    await net.round(3)
+    for (const name of all) expect(net.macs.get(name)!.group.members(), name).toHaveLength(3)
+    expect(all.map(lines)).toEqual([0, 0, 0])
 })
 
-test('only the Macs that are asked for count: another one that would need logins does not stop them', async () => {
+test('only the Macs that are asked for count, and a login that is missing is the person\'s to agree to', async () => {
     test.setTimeout(90_000)
     for (const name of all) await net.add(name)
-    net.own('Book', 'Office')
-    net.own('Office', 'Book')
+    twoWays('Book', 'Office')
     net.own('Book', 'Studio')
     await net.round(3)
+    const before = all.map(keys)
     const book = api('Book')
-    expect(await refused(() => book.addToMacGroup({ macs: ['Office', 'Studio'] }))).toEqual([409, 'needs_logins'])
+    const no = await mcp('Book', 'group_add_macs', { macs: ['Office', 'Studio'] })
+    expect(no.failed).toBe(true)
+    expect(no.text).toContain('Studio cannot open Book')
+    expect(net.macs.get('Book')!.group.group).toBeNull()
     expect(await book.addToMacGroup({ macs: ['Office'] })).toMatchObject({ added: ['Office'], leftOut: ['Studio'] })
-    expect(await refused(() => book.addToMacGroup({ macs: ['Studio'], makeLogins: false }))).toEqual([409, 'needs_logins'])
-    expect(net.macs.get('Book')!.group.members()).toHaveLength(2)
+    expect(await refused(() => book.addToMacGroup({ macs: ['Studio'] }))).toEqual([409, 'needs_logins'])
+    await net.round(3)
+    expect(all.map(keys)).toEqual(before)
+    // agreed to in the window: it gets them with the Mac that came in by a call too, and the API takes them back
+    expect(await net.macs.get('Book')!.group.confirm([net.id('Studio')])).toEqual({ ok: true })
+    await net.round(12)
+    expect(lines('Book')).toBe(1)
+    expect(lines('Office'), 'neither Studio nor Office could open the other').toBe(1)
+    expect(lines('Studio')).toBe(1)
+    const { plan } = book.removeFromMacGroup('Studio')
+    expect(plan.madeLogins).toBe(true)
+    expect(plan.effects.join(' ')).toContain('connections open over them are closed')
+    await net.round(12)
+    expect(all.map(lines)).toEqual([0, 0, 0])
 })
 
-test('where ssh logins have to be written, nothing happens until the caller says so', async () => {
-    test.setTimeout(90_000)
-    for (const name of ['Book', 'Office']) await net.add(name)
-    net.own('Book', 'Office')
-    await net.round(3)
-    const before = ['Book', 'Office'].map(keys)
-    const call = async (args: unknown): Promise<{ isError?: boolean; text: string }> => {
-        const { result } = (await handleMcpBody(api('Book'), JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'group_add_macs', arguments: args } }), '0.0.0', 'test', new AbortController().signal)) as { result: { isError?: boolean; content: Array<{ text: string }> } }
-        return { isError: result.isError, text: result.content[0].text }
-    }
-    const no = await call({ macs: ['Office'] })
-    expect(no.isError).toBe(true)
-    expect(no.text).toContain('Office cannot open Book')
-    await net.round(3)
-    expect(net.macs.get('Book')!.group.group).toBeNull()
-    expect(['Book', 'Office'].map(keys)).toEqual(before)
-    expect((await call({ macs: ['Office'], make_logins: true })).isError).toBeFalsy()
-    await net.round(8)
-    expect(keys('Book')).toContain('climanager-group:')
-    expect(net.macs.get('Office')!.group.members()).toHaveLength(2)
-})
+for (const where of ['on one Mac', 'on two members']) {
+    test(`added at the same moment ${where}, one with logins and one without: none is made between Macs that had their own`, async () => {
+        test.setTimeout(120_000)
+        const four = ['Book', 'Air', 'Office', 'Studio']
+        for (const name of four) await net.add(name)
+        twoWays('Book', 'Air', 'Studio')
+        twoWays('Office', 'Studio')
+        twoWays('Air', 'Office')
+        net.own('Book', 'Office')
+        await net.round(3)
+        expect((await api('Book').addToMacGroup({ macs: ['Air'] })).added).toEqual(['Air'])
+        await net.round(3)
+        const [book, air] = [net.macs.get('Book')!.group, net.macs.get('Air')!.group]
+        const both = await Promise.all([book.confirm([net.id('Office')]), (where === 'on one Mac' ? book : air).join([net.id('Studio')], undefined, false)])
+        expect(both.map((answer) => answer.ok)).toEqual([true, true])
+        await net.round(12)
+        for (const name of four) expect(net.macs.get(name)!.group.members(), name).toHaveLength(4)
+        // the one login that was missing and agreed to: Office into Book
+        expect(Object.fromEntries(four.map((name) => [name, lines(name)]))).toEqual({ Book: 1, Air: 0, Office: 0, Studio: 0 })
+    })
+}
