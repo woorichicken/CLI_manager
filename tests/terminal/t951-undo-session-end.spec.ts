@@ -200,6 +200,61 @@ test('T951 ⌘W then Undo: the same shell, in its row, tab, pair and pane', asyn
     expect(c.pageErrors).toEqual([])
 })
 
+/** What main says when an Undo that failed works once the time is up. */
+async function putBackLater(c: LaunchResult, session: unknown): Promise<void> {
+    await c.app.evaluate(({ BrowserWindow }, said) => {
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('session-restored', said)
+    }, { workspaceId: 'w-t951', session, order: ALL, later: true })
+    await expect(c.page.locator(`[data-session-item="${B}"]`)).toHaveCount(1)
+    await expect.poll(() => tabs(c.page)).toEqual(ALL)
+    await c.page.waitForTimeout(500)
+}
+const storedSession = (c: LaunchResult, id: string): unknown => config(c).workspaces.flatMap((w) => w.sessions).find((s) => s.id === id)
+const keyboardIn = (page: Page): Promise<string | null | undefined> => page.evaluate(() => document.activeElement?.closest('[data-session-id]')?.getAttribute('data-session-id'))
+
+test('T951 put back later by itself: its row and tab, and the screen and the keyboard stay where the person is', async () => {
+    test.setTimeout(120_000)
+    const { c } = await start({ wait: LONG_WAIT })
+    const { page } = c
+    for (const id of ALL) await show(page, id)
+    const session = storedSession(c, B)
+    await endWithKeyboard(page, B)
+    await expect(bandRow(page, B)).toBeVisible()
+    await show(page, A)
+    await page.locator(`[data-session-id="${A}"] .xterm-helper-textarea`).focus()
+    await putBackLater(c, session)
+    await expect(shownTerminal(page, A)).toBeVisible()
+    await expect(shownTerminal(page, B)).not.toBeVisible()
+    expect(await keyboardIn(page)).toBe(A)
+})
+
+test('T951 put back later by itself, ended in a split pane: the panes that stayed and the keyboard are left as they are', async () => {
+    test.setTimeout(120_000)
+    const { c } = await start({ wait: LONG_WAIT })
+    const { page } = c
+    for (const id of ALL) await show(page, id)
+    const session = storedSession(c, B)
+    await show(page, A)
+    for (const id of [B, C]) {
+        await page.locator(`[data-session-tab="${id}"]`).click({ button: 'right' })
+        await page.locator('[data-tab-menu-item="side-by-side"]').click()
+        await expect(shownTerminal(page, id)).toBeVisible()
+    }
+    const left = () => shownTerminal(page, A).boundingBox()
+    await endFromSidebar(page, B)
+    await expect(bandRow(page, B)).toBeVisible()
+    for (const id of [A, C]) await expect(shownTerminal(page, id)).toBeVisible()
+    await page.locator(`[data-session-id="${C}"] .xterm-helper-textarea`).focus()
+    await page.waitForTimeout(500)
+    const before = await left()
+    await putBackLater(c, session)
+    for (const id of [A, C]) await expect(shownTerminal(page, id)).toBeVisible()
+    await expect(shownTerminal(page, B)).not.toBeVisible()
+    expect(await left()).toEqual(before)
+    expect(await keyboardIn(page)).toBe(C)
+    expect(c.pageErrors).toEqual([])
+})
+
 test('T951 no Undo ends the shell after the wait; the API, a quit and the switch off end at once', async () => {
     test.setTimeout(150_000)
     const { c, home } = await start({ wait: '4000' })

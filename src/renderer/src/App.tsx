@@ -723,7 +723,9 @@ function App() {
         })
     }, [])
 
-    useEffect(() => window.api.onSessionRestored(({ workspaceId, session, order }) => {
+    useEffect(() => window.api.onSessionRestored(({ workspaceId, session, order, later }) => {
+        const ended = endedPlaces.current.get(session.id)
+        if (later && ended) endedPlaces.current.set(session.id, { ...ended, split: null, onScreen: false })
         setWorkspaces(prev => prev.map(w => {
             if (w.id !== workspaceId || w.sessions.some(s => s.id === session.id)) return w
             const place = new Map(order.map((id, i) => [id, i]))
