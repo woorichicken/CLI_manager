@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1447 — What is typed on the phone's Terminal is not lost: back after a while away the terminal opens a fresh socket, as
- * the chat does (the old one can look open and be dead) and shows the same lines as before.
+ * the chat does (the old one can look open and be dead) and shows the same lines as before, and a line the server would refuse
+ * stays in the box with no Enter sent in its place.
  */
 
 const LIMIT = 16_000
@@ -96,4 +97,12 @@ test('lines read further up are still there after the phone was away', async () 
     await expect(view.page.getByTestId('phone-terminal')).toHaveAttribute('data-status', 'live')
     await view.page.waitForTimeout(500)
     await expect(top).toHaveText(read)
+})
+
+test('a line over the limit stays in the box and sends no Enter', async () => {
+    const long = 'x'.repeat(LIMIT + 1)
+    await type(long)
+    await view.page.waitForTimeout(300)
+    expect(await delivered()).not.toContain('\r')
+    await expect(view.page.getByTestId('phone-terminal-line')).toHaveValue(long)
 })
