@@ -224,7 +224,7 @@ export interface ConversationMirror {
     showsAwaitingInput(id: string): boolean
     /** TerminalMirror.asksQuestion — the Chat's own, stricter test; showsAwaitingInput without it */
     asksQuestion?(id: string): boolean
-    inputBox(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; hiddenAbove?: boolean; typedRows?: number } | null
+    inputBox(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; hiddenAbove?: boolean; typedRows?: number; boxRows?: number } | null
     /** TerminalMirror.codexInput — Codex's `›` line; Codex has no box for inputBox to read. */
     codexInput(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
     /** TerminalMirror.opencodeInput — OpenCode's `┃` composer; without it an OpenCode session reads no draft. */
@@ -1789,7 +1789,9 @@ export class ConversationService {
         const returnedWith = returned?.trim() ? [returned, withThreadBrief(returned), ...(bot ? [withBotPreamble(bot, returned)] : [])] : []
         if (returnedWith.some((words) => holdsReturnedPrompt(box, words))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
-            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
+            // counted before the first key: a round clears one row, and stopping short of the last one would lose words
+            const rounds = Math.max(RETURNED_CLEAR_ROUNDS, box.boxRows ?? 0)
+            if (!(await this.emptyBox(sessionId, rounds, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
             return { status: 'moved', text: (returned ?? '').replace(/\s+$/, '') }
         }
         const draft = clearableDraft(box)
@@ -2077,7 +2079,7 @@ const TYPED_LINE_MAX = 200
 /** Ctrl+K, Ctrl+U: what empties a one-row Claude input box. */
 const CLEAR_INPUT_KEYS = ['\x0b', '\x15']
 const BACKSPACE = '\x7f'
-/** Clearing rounds for Stop's returned prompt: enough for a box of a dozen lines; each stops once the box is empty */
+/** Fewest clearing rounds for Stop's returned prompt; a taller box takes one per row. They stop once the box is empty. */
 const RETURNED_CLEAR_ROUNDS = 12
 const CLEAR_WAIT_MS = 1500
 const CLEAR_POLL_MS = 50

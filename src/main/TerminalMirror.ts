@@ -142,6 +142,8 @@ export interface InputBox {
     hiddenAbove?: boolean // Claude shows the bottom of the draft under an “↑ N more” rule.
     /** Rows of the box that hold typed text: Ctrl+K and Ctrl+U clear one. */
     typedRows?: number
+    /** Rows between the box's rules, blank ones too: clearing the whole draft goes through each. */
+    boxRows?: number
     /** `typed` with a line break in place of the space where the box may have cut a word to wrap it; only when there is such a row. */
     typedWithCuts?: string
 }
@@ -758,6 +760,7 @@ export class TerminalMirror {
             ...(!tip && joined.includes('\n') ? { typedWithCuts: joined } : {}),
             hiddenAbove: /^─+\s+↑ \d+ more\s+─+$/.test(buffer.getLine(buffer.viewportY + top)?.translateToString(true).trim() ?? ''),
             typedRows: tip ? 0 : typedRows.length,
+            boxRows: typed.length,
             suggestion: suggestion.map((text) => text.replace(CURSOR_MARK, grey ? cursor : '')).filter(Boolean).join(' ')
         }
     }

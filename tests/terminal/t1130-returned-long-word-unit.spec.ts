@@ -75,6 +75,15 @@ function claudeScreen(rows: string[], cols: number): string {
     return `\x1b[2J\x1b[H${rule}\r\n${body}\r\n${rule}\r\n`
 }
 
+/** Claude's box with the cursor at its end: Ctrl+U clears that row alone, Backspace on a cleared row goes up to the one above. */
+function pressAtEnd(rows: string[], key: string): string[] {
+    const above = rows.slice(0, -1)
+    const last = rows.at(-1) ?? ''
+    if (key === '\x15') return [...above, '']
+    if (key !== '\x7f') return rows
+    return last === '' && above.length > 0 ? above : [...above, last.slice(0, -1)]
+}
+
 function mirrorHarness(cols: number, rows = 24) {
     const events = new EventEmitter()
     const terminals = { events, getSize: () => ({ cols, rows }), hasTerminal: () => true }
@@ -104,7 +113,7 @@ async function draftCase(
         hasTerminal: () => true,
         writeInput: (_, data) => {
             keys.push(data)
-            if (data === '\x0b' || data === '\x15' || data === '\x7f') rows = rows.slice(0, -1)
+            rows = pressAtEnd(rows, data)
             draw()
         },
         type: async () => true,
@@ -155,6 +164,30 @@ test.describe('T1130 the prompt Stop sent back comes back to the Chat', () => {
 
     test('f. a cut path prompt with a second line after a newline', async () => {
         await expectMoved(`${PATH_PROMPT}\nsecond line here`)
+    })
+})
+
+test.describe('T1130 a returned prompt taller than a dozen rows comes back whole', () => {
+    const sentence = '첨부한 화면에서 버튼이 두 번 눌리는 까닭을 찾아 고치고 같은 문제가 있는 다른 화면도 함께 봐줘. '
+
+    for (const { name, prompt, cols, rows } of [
+        { name: 's. 14 rows with a cut path', prompt: `${sentence.repeat(5)}${PATH_PROMPT}`, cols: 50, rows: 14 },
+        { name: 't. 13 rows of short words', prompt: Array.from({ length: 13 }, (_, i) => `line ${i + 1}`).join('\n'), cols: 80, rows: 13 },
+        { name: 'u. 20 rows', prompt: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n'), cols: 80, rows: 20 },
+        { name: 'v. 12 written rows with blank ones between', prompt: Array.from({ length: 12 }, (_, i) => `line ${i + 1}${i % 3 === 2 ? '\n' : ''}`).join('\n').trimEnd(), cols: 80, rows: 15 }
+    ]) {
+        test(name, async () => {
+            expect(boxRows(prompt, cols - 2)).toHaveLength(rows)
+            await expectMoved(prompt, undefined, { cols })
+        })
+    }
+
+    test('w. a box taller than the screen is not touched', async () => {
+        const prompt = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')
+        const run = await draftCase(prompt, prompt)
+        expect(run.result).toEqual({ status: 'left', reason: 'several_lines' })
+        expect(run.keys).toEqual([])
+        expect(run.rows).toEqual(run.initialRows)
     })
 })
 
