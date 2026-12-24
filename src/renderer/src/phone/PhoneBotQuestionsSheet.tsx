@@ -5,10 +5,14 @@ import { PHONE_API, type PhoneBotAnswerResponse, type PhoneBotQuestion, type Pho
 import { ITEM_WORK_LIMITS, type ItemState } from '../../../shared/bots'
 import { BOT_ITEMS_QUESTIONS_SHOWN, type BotItemsPart } from '../../../shared/botItems'
 import { useFoldedBotItems } from '../hooks/useFoldedBotItems'
+import type { PhoneSentAnswer } from '../../../shared/phoneInbox'
 import { getJson, PhoneApiError, postJson } from './api'
+import { PhoneAnswerDelivery } from './PhoneAnswerDelivery'
 import { useSheetDrag } from './useSheetDrag'
 
 export const BOT_QUESTIONS_ENTRY = 'phone-bot-questions'
+/** Waking a bot can take a minute; its answer's row says when it is known. */
+const SENDING_POLL_MS = 1_500
 
 const questionKey = (question: PhoneBotQuestion): string => `${question.checklistId}:${question.itemId}:${question.askId ?? ''}`
 
@@ -47,6 +51,7 @@ export function PhoneBotQuestionsSheet({
 }) {
     const [questions, setQuestions] = useState<PhoneBotQuestion[] | null>(null)
     const [upNext, setUpNext] = useState<PhoneBotTodo[]>([])
+    const [sent, setSent] = useState<PhoneSentAnswer[]>([])
     const [allQuestions, setAllQuestions] = useState(false)
     const { isFolded, toggle } = useFoldedBotItems(openedAt)
     const body = useRef<HTMLDivElement>(null)
@@ -75,6 +80,7 @@ export function PhoneBotQuestionsSheet({
             const answer = await getJson<PhoneBotQuestionsResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot)}/questions`)
             setQuestions(answer.questions)
             setUpNext(answer.upNext)
+            setSent(answer.sent ?? [])
             setLoadFailed(false)
         } catch {
             setLoadFailed(true)
@@ -84,6 +90,15 @@ export function PhoneBotQuestionsSheet({
     useEffect(() => {
         void load()
     }, [load])
+
+    const onItsWay = sent.some((row) => row.state === 'sending')
+    useEffect(() => {
+        if (!onItsWay) return
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === 'visible') void load()
+        }, SENDING_POLL_MS)
+        return () => window.clearInterval(timer)
+    }, [onItsWay, load])
 
     const loaded = questions !== null
     useEffect(() => {
@@ -145,6 +160,9 @@ export function PhoneBotQuestionsSheet({
                 <div ref={body} className="phone-bot-sheet-body">
                     {!questions && !loadFailed && <p className="phone-end-note">Loading…</p>}
                     {loadFailed && <p className="phone-end-error" role="alert">Couldn't read the questions — the Mac did not answer.</p>}
+                    {sent.map((row) => (
+                        <PhoneAnswerDelivery key={`${row.itemId}/${row.answerId ?? ''}`} row={row} canSend={canAnswer} onSent={() => void load()} />
+                    ))}
                     {questions && (
                         <Part name="needs-you" label="Needs you" count={questions.length} folded={isFolded('needs-you')} onToggle={toggle}>
                             {questions.length === 0 && (

@@ -25,7 +25,8 @@ import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHAN
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
-import { SharedWorkRows } from './sharedWorkRows'
+import { cronRev, SharedWorkRows } from './sharedWorkRows'
+import { HostSessionKeeper } from './HostSessionKeeper'
 import { maskSecretLines } from './maskSecrets'
 import { createPullRequest, ripgrepJson } from './textCommands'
 import { TailscaleStatus } from './phone/tailscaleStatus'
@@ -44,7 +45,7 @@ import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
 import { SharedInbox } from './SharedInbox'
-import type { InboxRow } from '../shared/sharedInbox'
+import type { InboxRow, ReadRequest } from '../shared/sharedInbox'
 import type { OwnerAnswer } from '../shared/sharedCrons'
 import type { InboxRequest } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
@@ -743,7 +744,9 @@ const feedbackTerminalContext = (sessionId: unknown) => buildFeedbackTerminalCon
 })
 
 /** Unread inbox requests on the Dock icon, so a request is seen from the browser the user is signing in with. */
+let inboxUnread = 0
 function updateInboxBadge(unread: number): void {
+    inboxUnread = unread
     if (process.platform !== 'darwin' || !app.dock) return
     app.dock.setBadge(unread > 0 ? String(unread) : '')
 }
@@ -751,15 +754,39 @@ function updateInboxBadge(unread: number): void {
 const inbox = new InboxStore(store, (requests) => {
     sharedWorkChanged('inbox')
     showInbox(requests)
+}, (request) => {
+    // Autocron's is the question on its session's screen, which the phone is told of from there
+    if (request.client !== 'autocron') phone?.server.inboxAsks(request)
 })
 /** Every Mac's requests, newest first (decision 0034 slice 6): this Mac's and the others' as copied here. */
-function everyInbox(own = inbox.list(), theirs = sharedInbox?.rows() ?? []): InboxRow[] {
+function everyInbox(own = inbox.list(), theirs = !sharedInbox || sharedInbox.idle ? [] : sharedInbox.rows()): InboxRow[] {
     return [...own, ...theirs].sort((a, b) => b.at - a.at)
 }
 function showInbox(own?: InboxRequest[], theirs?: InboxRow[]): void {
     const requests = everyInbox(own, theirs)
     broadcast(INBOX_CHANNEL, requests)
     updateInboxBadge(requests.filter((r) => !r.readAt).length)
+}
+function markInboxRead(id: string): boolean {
+    if (inbox.markRead(id)) return true
+    if (!sharedInbox?.markRead((row) => row.id === id)) return false
+    showInbox()
+    return true
+}
+/** Read, or dropped, on a phone: only as it showed them. */
+function markInboxSeen(requests: ReadRequest[]): void {
+    const theirs = sharedInbox?.markSeen(requests) ?? false
+    if (!inbox.markSeen(requests) && theirs) showInbox()
+}
+function markInboxAllRead(): void {
+    inbox.markAllRead()
+    if (sharedInbox?.markRead(() => true)) showInbox()
+}
+function clearInboxRead(): number {
+    const theirs = sharedInbox?.clearRead() ?? 0
+    const own = inbox.clearRead()
+    if (theirs && !own) showInbox()
+    return own + theirs
 }
 
 const checklists = new ChecklistStore(store, (all) => {
@@ -1650,6 +1677,25 @@ const sharedCrons = new SharedCrons({
     read: (macId, path) => ownerCalls.read(macId, path),
     nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac',
     show: (macId, sessionId) => showOwnerSession(macId, sessionId)
+})
+const hostSessionKeeper = new HostSessionKeeper({
+    hostOf: (sessionId) => {
+        const session = sessionById(sessionId)
+        const target = session?.remote?.hostOwned ? session.remote.host : null
+        if (!target) return null
+        const macId = hostCatalog.reached().find((id) => hostCatalog.hostsOf(id).some((host) => host.target === target)) ?? null
+        return { macId, name: (macId && hostCatalog.nameOf(macId)) || remoteHostLabel(target), hidden: session?.hostHidden === true }
+    },
+    read: (macId, path) => ownerCalls.read(macId, path),
+    ask: (macId, request) => ownerCalls.ask(macId, request),
+    kept: (sessionId) => {
+        const target = sessionById(sessionId)?.remote?.host
+        if (target) void controlApiService.refreshHostMetadata(target)
+    },
+    notKept: (sessionId, why, sure) => {
+        console.warn(`[phone] ${sure ? 'a background session on another Mac may still be closed there' : 'another Mac could not be asked whether Autocron opened a session'} (${sessionId.slice(0, 8)}): ${why}`)
+        terminalEventLog.record(sessionId, 'phone-input', sure ? 'its Mac was not told to keep this session open' : 'its Mac could not be asked whether Autocron opened this session')
+    }
 })
 noticeShare = new NoticeShare({
     store: notices,
@@ -5866,18 +5912,10 @@ app.whenReady().then(async () => {
             : { ok: false, message: `That session runs on ${name} and cannot be shown here now. Open it there.` }
     })
     ipcMain.handle('mark-inbox-read', (_e, id: string): void => {
-        if (typeof id === 'string' && !inbox.markRead(id) && sharedInbox?.markRead((row) => row.id === id)) showInbox()
+        if (typeof id === 'string') markInboxRead(id)
     })
-    ipcMain.handle('mark-inbox-all-read', (): void => {
-        inbox.markAllRead()
-        if (sharedInbox?.markRead(() => true)) showInbox()
-    })
-    ipcMain.handle('clear-inbox-read', (): number => {
-        const theirs = sharedInbox?.clearRead() ?? 0
-        const own = inbox.clearRead()
-        if (theirs && !own) showInbox()
-        return own + theirs
-    })
+    ipcMain.handle('mark-inbox-all-read', () => markInboxAllRead())
+    ipcMain.handle('clear-inbox-read', () => clearInboxRead())
     // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
     ipcMain.handle('get-notices', (): NoticeView[] => {
         noticeShare?.lookedAt()
@@ -6557,6 +6595,37 @@ app.whenReady().then(async () => {
                     console.warn('[bots] wake after a phone answer:', error)
                 }
                 return { status: 'answered' }
+            }
+        },
+        personWrites: (id) => {
+            controlApiService.revealSession(id)
+            void hostSessionKeeper.written(id)
+        },
+        inbox: {
+            rows: () => everyInbox(),
+            unread: () => inboxUnread,
+            markSeen: (requests) => markInboxSeen(requests)
+        },
+        jobs: {
+            own: () => cronService.views(),
+            others: () => ({ macs: hostCatalog.otherMacs(), items: hostCatalog.items('cron').filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) }),
+            detail: async (macId, jobId) => {
+                if (macId !== null) return sharedCrons.detail(macId, jobId)
+                const own = cronService.withRuns(jobId)
+                return own ? { ok: true, value: { ...own, rev: cronRev(own.cron) } } : { ok: false, message: 'That job is gone.' }
+            },
+            act: async (macId, jobId, action, rev) => {
+                if (macId !== null) return sharedCrons.act(macId, jobId, action, rev)
+                const cron = cronService.get(jobId)
+                if (!cron) return { ok: false, message: 'That job is gone.' }
+                if (rev !== null && rev !== cronRev(cron)) return { ok: false, changed: true, message: 'The job changed since this phone read it. Look again.' }
+                if (action === 'run') {
+                    // how it went is its run row: an agent can take a minute to come up
+                    void cronService.runNow(cron.id).catch((error) => console.warn('[phone] run now:', error))
+                    return { ok: true, value: null }
+                }
+                const updated = cronService.update(cron.id, { enabled: action === 'resume' })
+                return updated.ok ? { ok: true, value: null } : { ok: false, message: updated.message }
             }
         },
         hookStatus: shownHookStatus,

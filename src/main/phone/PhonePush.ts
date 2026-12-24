@@ -1,17 +1,17 @@
 import { appendFileSync, existsSync } from 'fs'
 import webpush from 'web-push'
 import type { PhonePushPayload, PhonePushSubscription, PhoneTestPushResult } from '../../shared/phone'
-import type { SessionScreenStatus } from '../../shared/types'
+import type { InboxRequest, SessionScreenStatus } from '../../shared/types'
 import { readPrivateJson, writePrivateJson } from './privateFile'
 
 /**
- * Web Push to phones that turned alerts on: a session asks a question, or an agent's
+ * Web Push to phones that turned alerts on: a session asks a question or puts a request in the inbox, or an agent's
  * turn ends. Tapping the alert opens that session's Chat (`url`).
  *
  * - Nothing goes out while someone is at the Mac using the app (`macInUse`): they
  *   already see it (ovis `server/push.ts:40-41`). The test alert always goes.
  * - One alert per session per minute, so twenty agents finishing at once is not twenty
- *   buzzes from one of them.
+ *   buzzes from one of them. Inbox requests count apart: the first at once, the rest of its minute as one.
  * - Keys (VAPID) and subscriptions sit in 0600 files in the app data folder. Their values
  *   are never logged. A push service answering 404/410 dropped the subscription: it is removed.
  * - A key file that is there but unreadable is an error, never a rotation: a new key pair
@@ -25,6 +25,10 @@ const SESSION_GAP_MS = 60_000
 /** A turn shorter than this is not worth a buzz (a quick answer you were waiting for at the Mac). */
 const FINISH_MIN_WORK_MS = 5_000
 const TTL_SECONDS = 60 * 60
+/** The request is read whole in the phone's inbox. */
+const INBOX_BODY_MAX = 120
+/** An address in a sentence, with its scheme or as people write one: `app.example.com/login`, `www.…`, `localhost:3000`. */
+export const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/\S+|(?<![\p{L}\p{N}@])(?:www\.\S+|(?:[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}|localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d+|[/?#])\S*)/giu
 /** VAPID contact: the push services want a URL or mailto they can reach the sender at. */
 const VAPID_SUBJECT = 'https://climanager.solhun.com'
 const MAX_SUBSCRIPTIONS = 50
@@ -58,6 +62,8 @@ export interface PhonePushDeps {
     /** the question on screen blocks itself when its countdown ends, and ApprovalAlerts tells it (approvalWaits), not onStatus */
     hasCountdown?(id: string): boolean
     now?: () => number
+    /** tests: runs `run` after `ms`; returns the cancel */
+    later?(run: () => void, ms: number): () => void
     /** tests: a shorter wait than PUSH_TIMEOUT_MS */
     pushTimeoutMs?: number
 }
@@ -66,6 +72,8 @@ export class PhonePush {
     private keys: VapidKeys | null = null
     private subscriptions: StoredSubscription[]
     private readonly lastSent = new Map<string, number>()
+    /** per session: when an inbox request was last told, and the ones since, told together a minute after it */
+    private readonly asks = new Map<string, { at: number; more: number; cancel?: () => void }>()
     /** per session: what the screen last said, and since when it was working */
     private readonly seen = new Map<string, { state: SessionScreenStatus['state']; since: number }>()
 
@@ -143,7 +151,7 @@ export class PhonePush {
                     title: `${session.name} needs you`,
                     body: change.question ? clip(change.question) : 'Waiting for your answer'
                 })
-            } else if ((change.state === 'idle' || change.state === 'error') && before?.state === 'working' && now - before.since >= finishMinWorkMs()) {
+            } else if ((change.state === 'idle' || change.state === 'error') && before?.state === 'working' && now - before.since >= finishMinWorkMs() && !this.askedJustNow(change.sessionId)) {
                 // (a turn that ended on an API error ended too: the push says so as before the red dot existed)
                 void this.alert(change.sessionId, { title: `${session.name} finished`, body: 'The turn ended. Tap to read it.' })
             }
@@ -160,9 +168,61 @@ export class PhonePush {
         void this.alert(sessionId, text)
     }
 
+    /**
+     * A new request in the inbox, its text masked. The first goes out whatever this session's last alert was (a turn that
+     * just ended would swallow it); others within the minute are told as one line at its end. The turn ending in that minute
+     * is not told on top, a question on screen is. Tags of their own: a later alert of the session does not replace them.
+     */
+    inboxAsks({ id, sessionId, text }: Pick<InboxRequest, 'id' | 'sessionId' | 'text'>): void {
+        const session = this.deps.session(sessionId)
+        if (!session) return
+        const told = this.asks.get(sessionId)
+        if (told && this.askedJustNow(sessionId)) {
+            told.more++
+            told.cancel ??= this.later(() => this.moreAsks(sessionId), told.at + SESSION_GAP_MS - this.now())
+            return
+        }
+        told?.cancel?.()
+        this.asks.delete(sessionId)
+        if (!this.wanted()) return
+        this.asks.set(sessionId, { at: this.now(), more: 0 })
+        this.lastSent.delete(sessionId)
+        void this.sendAll(alertOf(sessionId, { title: `${session.name} asks you`, body: clip(text.replace(ADDRESS, '(link)'), INBOX_BODY_MAX) }, `inbox-${id}`))
+    }
+
+    private moreAsks(sessionId: string): void {
+        const more = this.asks.get(sessionId)?.more ?? 0
+        this.asks.delete(sessionId)
+        const session = this.deps.session(sessionId)
+        if (!more || !session || !this.wanted()) return
+        this.asks.set(sessionId, { at: this.now(), more: 0 })
+        void this.sendAll(alertOf(sessionId, { title: `${session.name} asks you`, body: more === 1 ? '1 more request' : `${more} more requests` }, `inbox-more-${sessionId}`))
+    }
+
+    private askedJustNow(sessionId: string): boolean {
+        const told = this.asks.get(sessionId)
+        return told !== undefined && this.now() - told.at < SESSION_GAP_MS
+    }
+
+    /** The phone was switched off, or the session is gone: what waited to be told is not. */
+    dropWaitingAsks(sessionId?: string): void {
+        for (const id of sessionId === undefined ? [...this.asks.keys()] : [sessionId]) {
+            this.asks.get(id)?.cancel?.()
+            this.asks.delete(id)
+        }
+    }
+
+    private later(run: () => void, ms: number): () => void {
+        if (this.deps.later) return this.deps.later(run, ms)
+        const timer = setTimeout(run, ms)
+        timer.unref?.()
+        return () => clearTimeout(timer)
+    }
+
     forgetSession(sessionId: string): void {
         this.seen.delete(sessionId)
         this.lastSent.delete(sessionId)
+        this.dropWaitingAsks(sessionId)
     }
 
     async test(): Promise<PhoneTestPushResult> {
@@ -175,18 +235,17 @@ export class PhonePush {
         return sent > 0 ? { status: 'sent', devices: sent } : { status: 'failed', message: 'Every push service refused the alert.' }
     }
 
+    private wanted(): boolean {
+        return this.subscriptions.length > 0 && !this.deps.macInUse()
+    }
+
     private async alert(sessionId: string, text: { title: string; body: string }): Promise<void> {
-        if (this.subscriptions.length === 0) return
-        if (this.deps.macInUse()) return
+        if (!this.wanted()) return
         const now = this.now()
         const last = this.lastSent.get(sessionId)
         if (last !== undefined && now - last < SESSION_GAP_MS) return
         this.lastSent.set(sessionId, now)
-        await this.sendAll({
-            ...text,
-            url: `/?session=${encodeURIComponent(sessionId)}&view=chat`,
-            tag: `session-${sessionId}`
-        })
+        await this.sendAll(alertOf(sessionId, text, `session-${sessionId}`))
     }
 
     /** How many subscriptions took it. */
@@ -278,9 +337,13 @@ function finishMinWorkMs(): number {
     return Number.isFinite(override) ? override : FINISH_MIN_WORK_MS
 }
 
-function clip(text: string): string {
+function alertOf(sessionId: string, text: { title: string; body: string }, tag: string): PhonePushPayload {
+    return { ...text, url: `/?session=${encodeURIComponent(sessionId)}&view=chat`, tag }
+}
+
+function clip(text: string, max = 140): string {
     const line = text.replace(/\s+/g, ' ').trim()
-    return line.length > 140 ? `${line.slice(0, 139)}…` : line
+    return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
 /** Bytes a base64url key decodes to; -1 when it is not base64url at all. */

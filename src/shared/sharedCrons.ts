@@ -21,7 +21,7 @@ export interface SharedWorkState<K extends SharedKind> {
     items: Array<{ owner: string; item: Extract<SharedItem, { kind: K }> }>
 }
 
-export type OwnerAnswer<T> = { ok: true; value: T } | { ok: false; message: string; /** The item is not the one that was looked at. */ changed?: true }
+export type OwnerAnswer<T> = { ok: true; value: T } | { ok: false; message: string; /** The item is not the one that was looked at. */ changed?: true; /** Sent, and no answer came back: it may have been done. */ unknown?: true }
 
 export type OwnerCronAction = 'run' | 'pause' | 'resume' | 'remove'
 
