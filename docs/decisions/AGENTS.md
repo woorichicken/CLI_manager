@@ -63,6 +63,7 @@ know X".
 | [0035](0035-macs-in-one-group.md) | The person's Macs are one group: confirmed once on one Mac, told to each directly, a key of its own per Mac; what 0034 shares stays within it | proposed |
 | [0036](0036-ending-a-session-can-wait.md) | Ending a session can wait 15 seconds: gone from every list at once, its terminal alive until then, Undo puts it back as it was | proposed |
 | [0037](0037-finished-sessions-tell-the-one-above.md) | A finished session tells the one that gave it the work, once — up the Tree, typed like a notice, not when it already knows | proposed |
+| [0038](0038-a-history-of-who-used-this-mac.md) | The app records a week of who used this Mac (footprint, not rss; names and numbers only), kept on this Mac and answered over the API | proposed |
 
 ## Template
 

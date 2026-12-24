@@ -41,6 +41,10 @@ export class ResourceLog {
         this.file = join(dir, 'history.sqlite')
     }
 
+    get exists(): boolean {
+        return existsSync(this.file)
+    }
+
     open(): void {
         if (this.db) return
         mkdirSync(this.dir, { recursive: true, mode: 0o700 })
@@ -51,7 +55,9 @@ export class ResourceLog {
             // a file SQLite cannot read is kept aside, not written over
             if (!existsSync(this.file)) throw error
             console.warn('[resources] the history could not be read; a new one is started:', error)
-            renameSync(this.file, join(this.dir, `history.damaged-${Date.now()}.sqlite`))
+            const aside = join(this.dir, `history.damaged-${Date.now()}.sqlite`)
+            // its -wal must not be read into the new file
+            for (const suffix of ['', '-wal', '-shm']) if (existsSync(this.file + suffix)) renameSync(this.file + suffix, aside + suffix)
             this.db = this.connect()
         }
     }

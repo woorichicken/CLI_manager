@@ -23,6 +23,7 @@ import { RemoteHostsSettings } from './RemoteHosts/RemoteHostsSettings'
 import { CHANGELOG_URL } from '../constants/links'
 import { FeedbackModeSetting } from './Feedback/FeedbackModeSetting'
 import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
+import { ResourceHistorySetting } from './ResourceHistorySetting'
 import { StatusCommandSetting } from './StatusCommandSetting'
 import { SessionStatusOptions } from './SessionStatusOptions'
 import { HeaderButtonsSetting } from './HeaderButtonsSetting'
@@ -693,6 +694,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             </button>
                                         </div>
                                     </div>
+
+                                    <ResourceHistorySetting on={settings.resourceHistory !== false} onChange={next => setSettings(prev => ({ ...prev, resourceHistory: next }))} />
 
                                     <StatusCommandSetting
                                         command={settings.statusCommand}

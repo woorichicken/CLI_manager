@@ -2932,6 +2932,11 @@ function App() {
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
                                 onBack={pluginTabs.hide}
+                                openSessions={liveSessionIds}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
                             />
                         ) : tab.pluginId === NOTICES_TAB_ID ? (
                             <NoticesPage

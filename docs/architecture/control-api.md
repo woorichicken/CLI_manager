@@ -637,6 +637,26 @@ Tests: `t158-queue-actions-unit.spec.ts` (no Electron), `t158-queue-actions.spec
 Reading never acts, and nothing in the request body is used. Not in this version: MCP tools for queues (use REST),
 actions from the panel itself.
 
+## Resources
+
+What this Mac's CPU, memory and disk are and were, and who used them — the System Monitor's own numbers
+([0038](../decisions/0038-a-history-of-who-used-this-mac.md)). Recorded while CLI Manager runs, seven days, this Mac's only.
+MCP: `get_resources` · `get_resource_history` · `get_resources_at`. Reading puts no AI mark on a session.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/v1/resources` | `{ mac, status, now, sessions, recording }` — `status` is `ok`, `memory-short` (macOS's own pressure level, not a full memory) or `disk-low` (under 10 GB). `now.memory.inUseBytes` counts what is compressed or moved to disk, so it can be more than `totalBytes`. `recording.state`: `on` · `off` · `starting` · `disk-full` · `failed` · `unavailable` (no helper in this build). `now` is null before the first reading and while recording is off |
+| GET | `/v1/resources/history?range=24h` | `{ from, to, stepMs, points, events, gaps }`. `range` is `1h`, `6h`, `24h` (default) or `7d`; or `from` and `to`. `points=` (240, at most 1000) is never finer than a minute. A point holds averages, `cpuPeakPercent` and `movedToDiskPeakBytes` the highest, `diskFreeBytes` the lowest; every value is null where nothing was recorded, and `gaps` says why (`app-closed` · `asleep-or-paused` · `before-first-record`). `events`, newest first: `sessions-opened` · `sessions-ended` (several within 5 minutes are one) · `app-started` · `memory-pressure` · `disk-drop` · `macos-memory-report` |
+| GET | `/v1/resources/at?time=…&limit=30` | `{ asked, at, grewSince, totals, users }` — who used it at that moment, largest growth first. `grewBytes` is the change since `grewSince`: an hour before, or the first record when that is later. `cpuPercent` is of one core. `memoryKnown: "at-least"` marks a macOS program whose full memory is not known. `at` null: nothing was recorded then |
+
+A time is milliseconds since 1970 or an ISO time **with its zone** (`2026-12-24T06:18:00+09:00`); one without is refused, since it
+would be another moment on another Mac. Anything else wrong is `400 bad_request`.
+
+```bash
+# who filled the MacBook's memory at 06:18?
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/hosts/MacBook/api/v1/resources/at?time=2026-12-24T06:18:00%2B09:00&limit=5"
+```
+
 ## Agent conversations
 
 The desktop session menu and Control API share `AgentConversations` (`agentConversations.ts`).

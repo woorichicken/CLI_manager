@@ -350,6 +350,15 @@ test.describe('T1100 the recording', () => {
         expect(history.at(T0 + 158 * TICK).users[0].name, 'still answered with the recording off').toBe('Video render')
     })
 
+    test('switched off from the start: asked, it answers nothing and makes no file', () => {
+        const history = new ResourceHistory({ dir: path.join(dir, 'off'), helperPath: null, enabled: () => false, macName: () => 'Test Mac', sessions: () => new Map(), knownAtStart: () => [] })
+        history.apply()
+        expect(history.current()).toMatchObject({ now: null, status: 'ok', recording: { state: 'off', since: null } })
+        expect(history.history({ from: T0, to: T0 + 3_600_000 }).points.every((p) => p.cpuPercent === null)).toBe(true)
+        expect(history.at(T0).at).toBeNull()
+        expect(fs.existsSync(path.join(dir, 'off'))).toBe(false)
+    })
+
     test('asleep in between: a hole, and no CPU made up for it', () => {
         const history = recorder(() => new Map([[20, TALK]]))
         for (const n of [0, 1, 2, 3, 4, 100, 101, 102, 103, 104]) history.take(tick(n, { own: [own(20, 5, 10, n * 1_000)], others: n % 4 === 0 ? [other(1, 0, 1)] : null }))

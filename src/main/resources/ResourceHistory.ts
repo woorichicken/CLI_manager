@@ -207,6 +207,7 @@ export class ResourceHistory {
 
     /** The log for reading, also while recording is off or paused; null when there is none. */
     private reading<T>(read: (log: ResourceLog) => T, none: T): T {
+        if (!this.log.exists) return none
         try {
             this.log.open()
             return read(this.log)

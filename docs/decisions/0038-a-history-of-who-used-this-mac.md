@@ -1,0 +1,78 @@
+---
+description: When changing what the System Monitor records of this Mac (programs, memory, disk, events), how often, where and for how long it is kept, how memory is counted, or when tempted to use another monitor, `os.freemem()` or rss instead
+authority: Rationale for recording inside the app, for counting footprint and not rss, and for what a macOS memory report may be said to mean
+status: proposed
+owner: maintainer
+last-reviewed: 2026-12-24
+---
+
+# 0038. A week of who used this Mac, recorded by the app, kept on this Mac
+
+## Context
+
+Two reports (daddd097 · 88df2b7c) asked for the same thing in the person's words: to know **at what time something went wrong,
+and how** — on any Mac of the group, and from the API. The System Monitor read the Mac once, when it was opened. It kept
+nothing, knew no sessions, and drew `os.freemem()`: a healthy Mac was red.
+
+Measured on 2026-12-24 (read only): on a 32 GB MacBook programs held 47.5 GB by footprint and 26.0 GB by rss. What is compressed
+or moved to disk is not in rss, so counting rss loses half of a Mac in trouble — the half that matters.
+
+## Decision
+
+- **The app records, all the time it runs**, on by default, with a switch (Settings › General «Keep a Resource History»).
+- **A small helper reads** (`native/resources/main.swift`, built like the dictation helper): this user's processes with
+  `proc_pid_rusage`, the Mac's totals from the kernel. macOS gives another user's numbers to setuid tools only, so `ps` tells their
+  CPU and rss, and `top` their footprint. A program `top` has not told of yet is shown as «at least» (`1.8 GB+`), never as exact.
+
+  | On june (12 cores, 1,000 processes) | CPU each time | How often | Of one core |
+  |---|---|---|---|
+  | Own processes and totals (helper) | 3–4 ms | 15 s | 0.02% |
+  | Others' CPU and rss (`ps`) | about 20 ms | 1 min | 0.03% |
+  | Others' footprint (`top`) | about 340 ms | 10 min | 0.06% |
+
+  `top` for everything, once a minute, would be 0.6% here and 3.3% on the MacBook (2.0 s a run there).
+- **A process counts once.** It belongs to the session whose terminal it descends from, else to its program. It stays with that
+  session when its parent ends or the session does. Programs that come and go between two looks are counted through the time
+  their parent reaped, less what was already counted of them.
+- **Kept: names and numbers.** A session's name and workspace as they were then, a program's name, CPU, memory. No path, no
+  arguments: keys travel in arguments. `userData/resource-history/history.sqlite`, 0600 in a 0700 folder.
+- **Seven days**: a row a minute for the last day, then one per five minutes with the highest values beside the averages. At most
+  60 MB, the oldest go first. Under 2 GB of free disk nothing is written.
+- **Nothing is made up.** Asleep or closed is an empty stretch, not a line drawn across.
+- **Memory is short when macOS says so** (`kern.memorystatus_vm_pressure_level`), not when it is full.
+- **A macOS memory report (JetsamEvent) says what its reason says.** `per-process-limit` is one program over the limit set for that
+  program, not the Mac running out. Both reports seen on 2026-12-23 and 24 were that. Only a shortage reason is worded as one.
+- **Another Mac is asked, not copied**: `GET /v1/resources…` over the road of 0005. A page in front asks each listed Mac once a
+  minute, and the chosen one twice more; behind, nothing is asked. For 2, 5 and 10 Macs that is 1, 4 and 9 calls of about 1 KB
+  a minute from the one page that is open.
+
+SQLite over a file of lines: finding one moment in a week took 0.02 ms against 4.3 ms, and dropping old rows does not rewrite
+the file.
+
+## Why not one of the open-source monitors
+
+READMEs and licences were read on 2026-12-24; none was installed.
+
+| | Taken from it | Why not itself |
+|---|---|---|
+| Zesty0wl/mac-performance-monitor (MIT) | Pick a time, see that time's processes; growth over size; ended ones stay | A Swift app that knows neither sessions nor other Macs |
+| zxu756/ChronoMac (MIT) | Thinning that keeps the peaks, a size limit | New, hardly used; the same two gaps |
+| Gerrux/claude-load (MIT) | Sums per session | Six minutes of history |
+| mbackschat/agent-monitor (MIT) | Session → programs | macOS 27 and later, no history |
+| henrygd/beszel (MIT) | Several machines on one page | Counts servers and containers, not processes or sessions |
+
+What the person asked for — which session, by its name — is known only here.
+
+## Consequences
+
+- One more binary to sign and notarize. Without it (Windows, Linux, a dev run before `pnpm build:resources`) the page shows the
+  moment only and says so.
+- While CLI Manager is closed nothing is recorded.
+- Free disk is what `df` says; space macOS would free by itself is not in it.
+- Session names are readable by whoever reads this person's files, as they are in `config.json`.
+- Phones do not show it.
+
+## Reversal
+
+If the helper's cost goes past 1% of a core on a Mac in use, read less often before reading less. If macOS stops telling
+footprints through `top`, those rows go back to «at least». If nobody looks at a moment older than a day, keep one day.

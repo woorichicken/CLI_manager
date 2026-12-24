@@ -436,7 +436,7 @@ const resourceSessions = new SessionsByPid({
 // Decision 0038. A test app records only when its spec asks for it (CLIMANAGER_TEST_RESOURCES_MS).
 const resourceHistory = new ResourceHistory({
     dir: path.join(app.getPath('userData'), 'resource-history'),
-    helperPath: app.isPackaged ? path.join(process.resourcesPath, 'resources', 'climanager-resources') : path.join(app.getAppPath(), 'native', 'resources', 'bin', 'climanager-resources'),
+    helperPath: app.isPackaged ? path.join(process.resourcesPath, 'resources', 'climanager-resources') : path.join(__dirname, '../../native/resources/bin/climanager-resources'),
     enabled: () => (store.get('settings') as UserSettings | undefined)?.resourceHistory !== false && (!process.env.CLIMANGER_TEST_USERDATA || testNumber('CLIMANAGER_TEST_RESOURCES_MS') !== undefined),
     macName: thisMacName,
     sessions: () => resourceSessions.read(),
