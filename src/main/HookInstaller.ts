@@ -302,15 +302,24 @@ export class HookInstaller {
         return { lines: next, previous }
     }
 
-    /** Where the root keys end, and the line of the root-level `notify` (-1: none). */
-    private findCodexNotify(lines: string[]): { boundary: number; existingIndex: number } {
+    /** Where the root keys end, and the lines a root-level `notify` starts on: the first (-1: none), and all (a file can hold two by mistake). */
+    private findCodexNotify(lines: string[]): { boundary: number; existingIndex: number; all: number[] } {
         // Root keys must precede the first table header in TOML.
-        const inText = this.linesInsideText(lines)
-        let boundary = lines.findIndex((line, i) => !inText[i] && /^\s*\[/.test(line))
+        const inside = this.linesInsideValue(lines)
+        let boundary = lines.findIndex((line, i) => !inside[i] && /^\s*\[/.test(line))
         if (boundary === -1) boundary = lines.length
 
-        const existingIndex = lines.findIndex((line, i) => i < boundary && !inText[i] && /^\s*notify\s*=/.test(line))
-        return { boundary, existingIndex }
+        const all = lines.flatMap((line, i) => (i < boundary && !inside[i] && /^\s*(?:notify|"notify"|'notify')\s*=/.test(line) ? [i] : []))
+        return { boundary, existingIndex: all[0] ?? -1, all }
+    }
+
+    /** The lines without the `notify` of ours that is one too many: beside the person's own, or beside another of ours. */
+    private withoutSecondNotify(lines: string[]): string[] {
+        const { all } = this.findCodexNotify(lines)
+        const ours = all.filter((at) => this.isOurNotify(lines, at))
+        const extra = ours.length === all.length ? ours.slice(0, -1) : ours
+        const wholeOnItsLine = extra.every((at) => lines[at].split('[').length === lines[at].split(']').length)
+        return wholeOnItsLine ? lines.filter((_, i) => !extra.includes(i)) : lines
     }
 
     /** Whether the value of the `notify` that starts at this line runs our script. In a comment our script is only words. */
@@ -323,13 +332,16 @@ export class HookInstaller {
         return value.includes(this.codexNotifyScriptPath) || value.includes(HOOK_MARKER)
     }
 
-    /** Which lines begin inside a multi-line string, where `[` and `notify =` are only words. */
-    private linesInsideText(lines: string[]): boolean[] {
+    /** Which lines begin inside a multi-line string or a list, where `[` is no table and `notify =` only words. */
+    private linesInsideValue(lines: string[]): boolean[] {
         let open: string | null = null
-        const inside = lines.map((line) => {
+        let lists = 0
+        const inList: boolean[] = []
+        const inText = lines.map((line) => {
             const startsInside = open !== null
-            // a comment, the start of a multi-line string, or a whole string on this line (which may hold """ itself)
-            const token = /#|"""|'''|"(?:\\.|[^"\\])*"|'[^']*'/g
+            inList.push(lists > 0)
+            // a comment, the start of a multi-line string, a whole string on this line (which may hold """ itself), or a bracket
+            const token = /#|"""|'''|"(?:\\.|[^"\\])*"|'[^']*'|[[\]]/g
             const unescaped = line.replace(/\\./g, '__')
             for (let at = 0; at < line.length; ) {
                 if (open !== null) {
@@ -343,12 +355,15 @@ export class HookInstaller {
                 const found = token.exec(line)?.[0]
                 if (!found || found === '#') break
                 if (found === '"""' || found === "'''") open = found
+                if (found === '[') lists++
+                if (found === ']') lists--
                 at = token.lastIndex
             }
             return startsInside
         })
-        // one that never ends was misread: go by the lines alone
-        return open === null ? inside : lines.map(() => false)
+        // one that never ends was misread, or the file is broken: go on without it
+        if (open !== null) return lines.map(() => false)
+        return lists !== 0 ? inText : inText.map((text, i) => text || inList[i])
     }
 
     private installCodexNotify(): HookTargetState {
@@ -476,7 +491,8 @@ export class HookInstaller {
         try {
             if (existsSync(this.codexConfigPath)) {
                 const raw = readFileSync(this.codexConfigPath, 'utf-8')
-                const lines = raw.split('\n')
+                const written = raw.split('\n')
+                const lines = this.withoutSecondNotify(written)
                 const { existingIndex } = this.findCodexNotify(lines)
                 const namesOurs = raw.includes(this.codexNotifyScriptPath) || raw.includes(HOOK_MARKER)
 
@@ -489,6 +505,8 @@ export class HookInstaller {
                     const restore = state.codexNotifyOriginal ?? null
                     const { lines: nextLines } = this.setCodexNotify(lines, restore)
                     writeFileSync(this.codexConfigPath, nextLines.join('\n'), 'utf-8')
+                } else if (lines.length < written.length) {
+                    writeFileSync(this.codexConfigPath, lines.join('\n'), 'utf-8')
                 }
             }
         } catch (error) {

@@ -128,6 +128,47 @@ test('T1440 a notifier between two one-line strings that hold three quotes is re
     expect(fs.readFileSync(codexFile(), 'utf8').match(/^\s*notify\s*=/gm)).toHaveLength(1)
 })
 
+const LISTS = 'grid = [\n  [1, 2], # ]\n  ["]"],\n]\n'
+const notifies = (): string[] => fs.readFileSync(codexFile(), 'utf8').split('\n').filter((line) => /^\s*["']?notify["']?\s*=/.test(line))
+
+for (const [what, before] of [
+    ['below a list of lists over several lines', `${LISTS}${PERSONS}\n[tui]\ntheme = "dark"\n`],
+    ['with its key in quotes', `model = "m"\n${PERSONS.replace('notify', '"notify"')}\n`]
+] as const) test(`T1440 a notifier ${what} is found, not written a second time`, () => {
+    fs.writeFileSync(codexFile(), before)
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    installer.install(ALL)
+    expect.soft(notifies()).toEqual([OURS(installer)])
+    expect.soft(installer.verify().codexNotify.installed).toBe(true)
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before.replace('"notify"', 'notify'))
+})
+
+for (const [what, before, after] of [
+    ["ours and the person's", (ours: string) => `${ours}\n${LISTS}${PERSONS}\n`, `${LISTS}${PERSONS}\n`],
+    ['two of ours', (ours: string) => `${ours}\n${LISTS}${ours}\n`, LISTS]
+] as const) test(`T1440 turning off mends a file that was left with ${what}`, () => {
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), before(OURS(installer)))
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(after)
+})
+
+for (const [what, broken] of [
+    ['is never closed', 'grid = [\n  1,\n'],
+    ['is closed twice', 'grid = [\n  1 ]\n]\n']
+] as const) test(`T1440 control: a notifier above and one below a list that ${what} are read as before`, () => {
+    const installer = new HookInstaller()
+    for (const before of [`${PERSONS}\n${broken}[tui]\n`, `${broken}${PERSONS}\n[tui]\n${OURS(installer)}\n`]) {
+        fs.writeFileSync(codexFile(), before)
+        installer.install(ALL)
+        expect.soft(notifies().filter((line) => line === PERSONS)).toEqual([])
+        installer.uninstall()
+        expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
+    }
+})
+
 test('T1440 turning off while the settings file cannot be read does not forget the status line', () => {
     fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: '/usr/local/bin/my-hud' } }))
     const installer = new HookInstaller()
