@@ -107,7 +107,7 @@ import { zoomFocusedMap } from './utils/mapZoom'
 import { zoomFocusedChat } from './components/ChatView/chatZoom'
 import { zoomFocusedBrowser } from './components/Browser/browserZoom'
 import { useDocPanes } from './hooks/useDocPanes'
-import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
+import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitAfterSwap, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { builtinTemplateOf } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
@@ -1402,20 +1402,11 @@ function App() {
     const handleSplitReorder = (fromSessionId: string, toSessionId: string) => {
         if (!splitLayout) return
 
-        const sessionIds = [...splitLayout.sessionIds]
-        const fromIndex = sessionIds.indexOf(fromSessionId)
-        const toIndex = sessionIds.indexOf(toSessionId)
+        const swapped = splitAfterSwap(splitLayout.sessionIds, activeSplitIndex, fromSessionId, toSessionId)
+        if (!swapped) return
 
-        if (fromIndex === -1 || toIndex === -1) return
-
-        // Swap positions
-        sessionIds[fromIndex] = toSessionId
-        sessionIds[toIndex] = fromSessionId
-
-        setSplitLayout({
-            ...splitLayout,
-            sessionIds
-        })
+        setSplitLayout({ ...splitLayout, sessionIds: swapped.sessionIds })
+        setActiveSplitIndex(swapped.activeIndex)
     }
 
     // Sync split layout to Grid Window (one-way: main → grid)

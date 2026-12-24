@@ -80,6 +80,14 @@ export function splitAfterRemoveAll(currentIds: readonly string[], activeIndex: 
     return result
 }
 
+/** The split after two panes trade places. The pane in use stays the same one, at its new place; null: one is not in the split. */
+export function splitAfterSwap(currentIds: readonly string[], activeIndex: number, fromId: string, toId: string): { sessionIds: string[]; activeIndex: number } | null {
+    if (!currentIds.includes(fromId) || !currentIds.includes(toId)) return null
+    const sessionIds = currentIds.map((id) => (id === fromId ? toId : id === toId ? fromId : id))
+    const active = currentIds[activeIndex]
+    return { sessionIds, activeIndex: active === undefined ? activeIndex : sessionIds.indexOf(active) }
+}
+
 /**
  * The split's session panes whose session has just gone from the list — closed some other way than the app's own
  * Delete (the Control API's close, a phone's End session: 58428d34). Only sessions that were there before and are not
