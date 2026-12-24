@@ -223,7 +223,7 @@ test.describe('T790 bot screen (unit)', () => {
         const failed = await remote.cronAction('h-mini', 'c1', 'resume')
         expect(!failed.ok && failed.message).toContain('HTTP 500')
         expect(calls).toEqual([
-            'macmini-june POST /v1/bots/event/wake {"prompt":"look at the queue"}',
+            'macmini-june POST /v1/bots/event/wake {"prompt":"look at the queue","byPerson":true}',
             'macmini-june POST /v1/bots/event/memory/undo',
             'macmini-june POST /v1/crons/c1/pause',
             'macmini-june POST /v1/crons/c1/run',

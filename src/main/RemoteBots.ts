@@ -504,7 +504,7 @@ export class RemoteBots {
         if (!isBotName(name)) return { ok: false, message: 'Not a bot name.' }
         if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, message: 'Write a line of work first.' }
         if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
-        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim() })
+        const result = await this.post(host, `/v1/bots/${encodeURIComponent(name)}/wake`, { prompt: prompt.trim(), byPerson: true })
         if (!result.ok) return { ok: false, message: result.message }
         let woke: { promptSent?: unknown; note?: unknown } | null
         try {
@@ -610,7 +610,7 @@ export class RemoteBots {
         const unknown = (): RemoteApiError => new RemoteApiError(502, OUTCOME_UNKNOWN_CODE, `No answer came back from ${owed.host.name} — the message may or may not have gone. Look at the conversation before sending it again.`)
         let answer: { status: number; body: Buffer }
         try {
-            answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text } })
+            answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text, byPerson: true } })
         } catch (error) {
             // a call that timed out or whose answer was lost may have typed it there
             if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) throw unknown()

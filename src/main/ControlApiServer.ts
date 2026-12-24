@@ -628,7 +628,8 @@ export class ControlApiServer {
             route('GET', '/v1/bots/:name/webhooks', ({ params }) => service.listBotWebhooks(params.name)),
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
-            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
+            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller, forwarded }) =>
+                service.wakeBot(params.name, body.prompt, { client, caller }, forwarded && body.byPerson === true)),
             route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
             route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
             route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),

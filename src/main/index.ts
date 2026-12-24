@@ -5961,7 +5961,7 @@ app.whenReady().then(async () => {
     )
     ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
         try {
-            const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' })
+            const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' }, true)
             if (!woke.promptSent) return { ok: false, message: wakeUnconfirmed(name, woke.note) }
             return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
         } catch (error) {

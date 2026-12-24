@@ -479,7 +479,7 @@ export interface OpenSessionInput {
     /** Internal (BotService): a new conversation opened with nothing typed — TerminalSession.botPreamble. */
     botPreamble?: boolean
     /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
-    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted' | 'requireForeground'>
+    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted' | 'requireForeground' | 'personWords'>
 }
 
 export interface OpenSessionResult {
@@ -514,6 +514,8 @@ export interface SendInputInput {
     stillWanted?: () => boolean
     /** Internal (answers): no text and no Enter into a question that came up after the first look. */
     refuseNewQuestion?: true
+    /** Internal (bots): the person's own words, so the Chat does not show them as sent through the API. */
+    personWords?: true
     checkCronTarget?: () => void
     /** Internal (first message or input with a wait): the control generation on receipt. */
     generation?: number
@@ -1473,7 +1475,7 @@ export class ControlApiService {
 
         const given = hasPrompt ? await this.firstPromptGiven(session.id, terminalStarted) : null
         if (given) {
-            const { sent, pending, note } = this.settleFirstPrompt(session.id, given, input.prompt!, { caller: input.caller, client: input.client })
+            const { sent, pending, note } = this.settleFirstPrompt(session.id, given, input.prompt!, input.promptGuard?.personWords ? null : { caller: input.caller, client: input.client })
             result.promptSent = sent
             if (pending) result.promptPending = true
             if (note) addNote(note)
@@ -1520,7 +1522,7 @@ export class ControlApiService {
                     if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
-                if (submitted && !input.byPerson) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
+                if (submitted && !input.byPerson && !input.promptGuard?.personWords) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
                     result.promptTyped = true
@@ -1688,7 +1690,7 @@ export class ControlApiService {
         }
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS })
-        if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
+        if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
@@ -2573,8 +2575,9 @@ export class ControlApiService {
         return { bot: this.botService().create({ name: body.name, soul: body.soul, command: body.command }) }
     }
 
-    wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
-        return this.botService().wake(name, prompt, 'api', origin)
+    /** `personWords`: the person wrote the line in the app, here or on another Mac. */
+    wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }, personWords = false): Promise<BotWakeResult> {
+        return this.botService().wake(name, prompt, 'api', origin, personWords ? { personWords: true } : {})
     }
 
     sendExpectedCron(expected: CronRunExpectation, prompt: string, checkJob: () => void): Promise<boolean> {
