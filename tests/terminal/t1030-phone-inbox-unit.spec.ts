@@ -104,6 +104,8 @@ test.describe('T1030 phone inbox', () => {
     let base = ''
     let data = ''
     const recorded: string[] = []
+    let questions: unknown[]
+    let upNext: unknown[]
     const pairAs = (role: 'drive' | 'watch'): { cookie: string; id: string } => {
         const paired = devices.pair(devices.startPairing(role).code, role)
         if ('error' in paired) throw new Error(paired.error)
@@ -117,6 +119,8 @@ test.describe('T1030 phone inbox', () => {
     test.beforeEach(async () => {
         it = setup()
         recorded.length = 0
+        questions = []
+        upNext = []
         data = fs.mkdtempSync(path.join(os.tmpdir(), 't1030-'))
         devices = new PhoneDevices(path.join(data, 'devices.json'))
         server = new PhoneServer({
@@ -125,7 +129,7 @@ test.describe('T1030 phone inbox', () => {
             statusPoller: { start: () => undefined, stop: () => undefined }, listSessions: () => ({ sessions: [], sessionFolders: [] }), sessionExists: () => false,
             conversation: {}, saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }), maskLine: (text: string) => maskSecretLines([text], {}).lines[0],
             recordPhoneInput: (id: string, detail: string) => recorded.push(`${id} ${detail}`), terminals: {}, subscribeConversation: () => () => undefined, inbox: it.inbox,
-            botQuestions: (name: string) => (name === 'scout' ? [] : null), botSentAnswers: (name: string) => sentAnswers(it.checklists(), () => ['scout']).filter((row) => row.bot === name)
+            botQuestions: (name: string) => (name === 'scout' ? questions : null), botUpNext: () => upNext, botSentAnswers: (name: string) => sentAnswers(it.checklists(), () => ['scout']).filter((row) => row.bot === name)
         } as never)
         base = `http://127.0.0.1:${(await server.apply({ enabled: true, port: 0 } as never)).port}`
     })
@@ -230,7 +234,12 @@ test.describe('T1030 phone inbox', () => {
             ask(`Open ${url} now`, undefined, 100 + i)
             if (/^https/.test(url)) ask(`button ${i}`, url, 200 + i)
         }
+        // an address the inbox takes with a space in it, or without its slashes
+        for (const [i, url] of [`https://app.example.com/open?name=my doc&code=${secret}`, `https://app.example.com/a b#/reset?code=${secret}`, `https:sam:${secret}@app.example.com/x`].entries())
+            ask(`button odd ${i}`, url, 250 + i)
         ask('See https://github.com/a/b/pull/12 and climanager://session/1a2b3c4d', 'https://github.com/a/b/pull/12', 300)
+        questions = [{ text: 'Page', checklistTitle: 'Trip', question: `which?\n${hidden[0]}`, replies: [] }]
+        upNext = [{ text: 'Page', checklistTitle: 'Trip', wait: `for ${hidden[1]}` }]
         it.store.data.checklists = [{
             id: 'c1', title: 'Trip', client: 'x', createdAt: 1, updatedAt: 1,
             items: [{ id: 'i1', text: 'Which page?', createdAt: 1, assignee: { kind: 'bot', name: 'scout' }, status: 'working', answer: { id: 'n', text: `this one\n${hidden[0]}`, at: 1, client: 'app', wake: { status: 'failed', resend: true, at: 1 } } }]
@@ -240,9 +249,15 @@ test.describe('T1030 phone inbox', () => {
         expect(JSON.stringify(seen)).not.toContain(secret)
         expect(seen.requests.filter((row) => row.text.startsWith('Open ')).map((row) => row.text)).toEqual(hidden.map(() => 'Open (link) now'))
         const buttons = seen.requests.filter((row) => row.text.startsWith('button '))
+        expect(buttons).toHaveLength(8)
         expect(buttons.map((row) => [row.url, row.linkHidden])).toEqual(buttons.map(() => [undefined, true]))
         expect(seen.requests.find((row) => row.text.startsWith('See '))).toMatchObject({ text: 'See https://github.com/a/b/pull/12 and climanager://session/1a2b3c4d', url: 'https://github.com/a/b/pull/12' })
         expect(seen.undelivered.map((row) => row.answer)).toEqual(['this one\n(link)'])
+
+        const sheet = async (cookie: string) => (await fetch(`${base}/api/phone/bots/scout/questions`, { headers: { cookie } })).json() as Promise<{ questions: Array<{ question: string }>; upNext: Array<{ wait: string | null }>; sent: Array<{ answer: string }> }>
+        const watched = await sheet(watch.cookie)
+        expect([watched.questions[0].question, watched.upNext[0].wait, watched.sent[0].answer]).toEqual(['which?\n(link)', 'for (link)', 'this one\n(link)'])
+        expect((await sheet(drive.cookie)).questions[0].question).toBe(`which?\n${hidden[0]}`)
 
         const typed = await read(drive.cookie)
         expect(typed.requests.find((row) => row.text === 'button 0')?.url, 'a phone that can type gets it whole').toBe(hidden[0])

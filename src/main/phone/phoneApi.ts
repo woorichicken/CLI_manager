@@ -40,7 +40,7 @@ import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
 import { handlePhoneFile, isPhoneFilePath, phoneAttachmentImage, type PhoneFilesDeps } from './phoneFiles'
-import { handlePhoneInbox, maskSentAnswer } from './phoneInbox'
+import { handlePhoneInbox, maskFor, maskSentAnswer } from './phoneInbox'
 import type { PhoneInboxDeps } from './phoneInboxRows'
 import type { PhoneSentAnswer } from '../../shared/phoneInbox'
 import { handlePhoneJobs, type PhoneJobsDeps } from './phoneJobs'
@@ -484,9 +484,10 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             return
         }
         const sent = deps.botSentAnswers?.(name!) ?? []
+        const mask = maskFor(deps)
         const reply: PhoneBotQuestionsResponse = {
-            questions: questions.map((question) => maskQuestion(question, deps)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, deps)),
-            ...(sent.length > 0 ? { sent: sent.map((row) => maskSentAnswer(row, deps)) } : {})
+            questions: questions.map((question) => maskQuestion(question, mask)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, mask)),
+            ...(sent.length > 0 ? { sent: sent.map((row) => maskSentAnswer(row, mask)) } : {})
         }
         send(res, 200, reply)
         return
@@ -785,24 +786,24 @@ function maskPrompt(snapshot: ConversationSnapshot, maskLine: (text: string) => 
     return { ...snapshot, prompt }
 }
 
-function maskQuestion(question: PhoneBotQuestion, deps: PhoneApiDeps): PhoneBotQuestion {
+function maskQuestion(question: PhoneBotQuestion, mask: ReturnType<typeof maskFor>): PhoneBotQuestion {
     const lines = question.question.split('\n')
-    const masked = deps.maskLines ? deps.maskLines(lines) : lines.map(deps.maskLine)
+    const masked = mask.maskLines ? mask.maskLines(lines) : lines.map(mask.maskLine)
     return {
         ...question,
-        text: deps.maskLine(question.text),
-        checklistTitle: deps.maskLine(question.checklistTitle),
+        text: mask.maskLine(question.text),
+        checklistTitle: mask.maskLine(question.checklistTitle),
         question: masked.join('\n'),
-        replies: question.replies.map(deps.maskLine)
+        replies: question.replies.map(mask.maskLine)
     }
 }
 
-function maskTodo(item: PhoneBotTodo, deps: PhoneApiDeps): PhoneBotTodo {
+function maskTodo(item: PhoneBotTodo, mask: ReturnType<typeof maskFor>): PhoneBotTodo {
     return {
         ...item,
-        text: deps.maskLine(item.text),
-        checklistTitle: deps.maskLine(item.checklistTitle),
-        wait: item.wait === null ? null : deps.maskLine(item.wait)
+        text: mask.maskLine(item.text),
+        checklistTitle: mask.maskLine(item.checklistTitle),
+        wait: item.wait === null ? null : mask.maskLine(item.wait)
     }
 }
 

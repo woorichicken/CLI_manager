@@ -150,6 +150,16 @@ test.describe('T1044 a background session of another Mac is kept there', () => {
         await keeper.written('far')
         expect([kept, notKept], 'not found with a list unread: that is the reason').toEqual([[], ['Mini stopped answering.']])
 
+        // away: the jobs left are not asked, each would wait as long; one job refused is no reason to stop
+        ownRuns = { 'job-2': { ok: false, why: 'unreachable', message: 'Mini did not answer.' }, 'job-1': answer({ runs: [run()] }) }
+        calls.length = 0
+        await keeper.written('far')
+        expect(calls).toEqual(['GET mini /v1/crons', 'GET mini /v1/crons/job-2/runs'])
+        ownRuns['job-2'] = { ok: false, why: 'refused', message: 'Mini: gone' }
+        await keeper.written('far')
+        expect(kept).toEqual(['far'])
+        keeper = make()
+
         calls.length = 0
         host = { macId: 'mini', name: 'Mini', hidden: false }
         await keeper.written('far')

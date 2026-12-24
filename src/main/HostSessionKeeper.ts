@@ -78,8 +78,13 @@ export class HostSessionKeeper {
             let unread: string | null = null
             for (const cronId of background) {
                 const its = await this.deps.read(macId, `/v1/crons/${encodeURIComponent(String(cronId))}/runs`)
-                if (!its.ok) unread = its.message
-                run = its.ok ? list(record(its.body).runs).find(isIts) : undefined
+                if (!its.ok) {
+                    unread = its.message
+                    if (its.why === 'refused') continue
+                    // it stopped answering: the other jobs would each wait as long
+                    break
+                }
+                run = list(record(its.body).runs).find(isIts)
                 if (run) break
             }
             if (!run) return failed(unread ?? `${name} lists no run for it.`)

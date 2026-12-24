@@ -1,5 +1,5 @@
 import type http from 'http'
-import { PHONE_API, type PhoneBotAnswerResponse, type PhoneRole } from '../../shared/phone'
+import { PHONE_API, type PhoneBotAnswerResponse } from '../../shared/phone'
 import type { PhoneInboxRequest, PhoneInboxResponse, PhoneUndeliveredAnswer } from '../../shared/phoneInbox'
 import type { ReadRequest } from '../../shared/sharedInbox'
 import { visitUrl } from '../browser/BrowserVisits'
@@ -18,30 +18,33 @@ export function maskSentAnswer<T extends PhoneUndeliveredAnswer>(row: T, mask: M
 
 const MAC_ITSELF = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]|.+\.local)\.?$/
 
-/** Sign-in links out of the words. `visitUrl` judges an address without its login and what follows `#`, so one that has either goes too. */
-const withoutSignIns = (text: string): string => text.replace(ADDRESS, (found) => {
-    const address = `https://${found.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}`
-    if (!URL.canParse(address)) return '(link)'
+/** `visitUrl` judges an address without its login and what follows `#`: one that has either may sign someone in too. */
+function maySignIn(address: string): boolean {
+    if (!URL.canParse(address)) return true
     const { username, password, hash } = new URL(address)
-    return username || password || hash || visitUrl(address) === null ? '(link)' : found
-})
+    return !!(username || password || hash) || visitUrl(address) === null
+}
 
-/** What a device may read: a view-only one gets no address that may sign it in. */
-function maskFor(role: PhoneRole, mask: Mask): Mask {
-    if (role === 'drive') return mask
-    const line = (text: string): string => withoutSignIns(mask.maskLine(text))
-    return { maskLine: line, maskLines: (lines) => mask.maskLines?.(lines).map(withoutSignIns) ?? lines.map(line) }
+const withoutSignIns = (text: string): string =>
+    text.replace(ADDRESS, (found) => (maySignIn(`https://${found.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}`) ? '(link)' : found))
+
+/** The words of a request, a question or an answer as this device may read them: a view-only one gets no address that may sign it in. */
+export function maskFor(deps: Mask & Pick<PhoneApiDeps, 'access'>): Mask {
+    if (deps.access.role === 'drive') return deps
+    const line = (text: string): string => withoutSignIns(deps.maskLine(text))
+    return { maskLine: line, maskLines: (lines) => deps.maskLines?.(lines).map(withoutSignIns) ?? lines.map(line) }
 }
 
 /** The link as this phone gets it, or null: `localhost` on a phone is the phone. */
-function linkFor(url: string, mask: Mask): string | null {
+function linkFor(url: string, { access, maskLine }: PhoneApiDeps): string | null {
     if (!URL.canParse(url)) return null
     const { protocol, hostname } = new URL(url)
-    return /^https?:$/.test(protocol) && !MAC_ITSELF.test(hostname) && mask.maskLine(url) === url ? url : null
+    if (!/^https?:$/.test(protocol) || MAC_ITSELF.test(hostname) || maskLine(url) !== url) return null
+    return access.role === 'drive' || !maySignIn(url) ? url : null
 }
 
-function maskRequest({ url, linkHidden, ...request }: PhoneInboxRequest, mask: Mask): PhoneInboxRequest {
-    const link = url === undefined ? null : linkFor(url, mask)
+function maskRequest({ url, linkHidden, ...request }: PhoneInboxRequest, mask: Mask, deps: PhoneApiDeps): PhoneInboxRequest {
+    const link = url === undefined ? null : linkFor(url, deps)
     return {
         ...request, sessionName: request.sessionName === null ? null : mask.maskLine(request.sessionName), text: mask.maskLine(request.text),
         ...(link !== null ? { url: link } : url !== undefined || linkHidden ? { linkHidden: true as const } : {})
@@ -66,9 +69,9 @@ export async function handlePhoneInbox(req: http.IncomingMessage, res: http.Serv
         else if (!deps.stillAllowed()) refuseRevoked(res)
         else {
             const { requests, undelivered, pending } = inbox.read()
-            const mask = maskFor(deps.access.role, deps)
+            const mask = maskFor(deps)
             const reply: PhoneInboxResponse = {
-                requests: requests.map((request) => maskRequest(request, mask)),
+                requests: requests.map((request) => maskRequest(request, mask, deps)),
                 undelivered: undelivered.map((row) => maskSentAnswer(row, mask)),
                 ...(pending ? { pending: pending.map((row) => maskSentAnswer(row, mask)) } : {})
             }
