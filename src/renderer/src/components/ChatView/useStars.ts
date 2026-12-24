@@ -45,6 +45,9 @@ export function useStars({ stars, sessionId, source, shown, onError }: {
     const latest = useRef({ marks, source, shown, onError, notingId })
     latest.current = { marks, source, shown, onError, notingId }
     const press = useCallback((shownIndex: number): void => {
+        // a star takes no focus, so the line being written on another one was not left: leaving it is what saves it
+        const line = document.activeElement
+        if (line instanceof HTMLInputElement && line.classList.contains('chat-star-note')) line.blur()
         const { marks: starred, source: read, shown: drawn } = latest.current
         const turn = drawn?.turns[shownIndex]
         if (!stars || !read?.conversationId || !turn) return
