@@ -81,13 +81,16 @@ export class LoopLauncher {
         if (!project) throw new LoopLaunchError('unknown_loop', 'No such loop.')
         if (this.starting.has(projectId)) throw new LoopLaunchError('loop_starting', `"${project.name}" is already being started.`)
         this.starting.add(projectId)
+        const removed = (): LoopLaunchError => new LoopLaunchError('unknown_loop', `"${project.name}" was removed meanwhile.`)
         try {
             const session = this.deps.loops.openTerminal(projectId)!
             await this.deps.alone(session.terminalId, async () => {
+                // removed while it waited its turn: a shell started now would be nobody's
+                if (!this.sessionOf(projectId)) throw removed()
                 await this.freeShell(project, session, options.restart === true)
                 // from here on a job that asked while the agent was leaving is refused: relaunch ends its turn to type
                 const command = this.deps.loops.relaunch(session.id)
-                if (!command) throw new LoopLaunchError('unknown_loop', `"${project.name}" was removed meanwhile.`)
+                if (!command) throw removed()
                 this.deps.write(session.terminalId, `${command}\r`)
             })
             if (options.prompt?.trim()) void this.firstPrompt(projectId, session.terminalId, options.prompt.trim())

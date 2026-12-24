@@ -19,7 +19,7 @@ import { memory, owner } from './fixtures/owner-mac'
 
 interface Shell { alive: boolean; agent: string | null; printed: number; typed: string[]; ignores: number }
 
-function bench(options: { kept?: { agent: string | null }; spoken?: () => boolean; startMs?: number; ignores?: number; neverReady?: boolean; prompt?: () => Promise<string | null> } = {}) {
+function bench(options: { kept?: { agent: string | null }; spoken?: () => boolean; startMs?: number; ignores?: number; neverReady?: boolean; prompt?: () => Promise<string | null>; turn?: () => Promise<void> } = {}) {
     let now = 1_000_000
     const shells = new Map<string, Shell>()
     const store = memory({ workspaces: [{ id: 'w', name: 'Company', path: '/w', sessions: [] }] })
@@ -32,7 +32,10 @@ function bench(options: { kept?: { agent: string | null }; spoken?: () => boolea
     const deps: LoopLauncherDeps = {
         loops,
         alive: (id) => shells.get(id)?.alive === true,
-        alone: (_id, work) => work(),
+        alone: async (_id, work) => {
+            await options.turn?.()
+            return work()
+        },
         startTerminal: async (id) => {
             now += options.startMs ?? 1
             if (options.kept && !shells.has(id)) {
@@ -73,6 +76,19 @@ function bench(options: { kept?: { agent: string | null }; spoken?: () => boolea
 }
 
 test.describe('T890 a loop with no page', () => {
+    test('removed while its restart waits its turn: no shell is started for it', async () => {
+        let turn = Promise.resolve()
+        const b = bench({ turn: () => turn })
+        const project = await b.launcher.create('w')
+        let next: () => void = () => undefined
+        turn = new Promise((resolve) => { next = resolve })
+        const restarted = b.launcher.launch(project.id, { restart: true })
+        b.launcher.remove(project.id)
+        next()
+        await expect(restarted).rejects.toMatchObject({ code: 'unknown_loop' })
+        expect(b.only().alive).toBe(false)
+    })
+
     test('made: its shell is started, Claude in it, then the prompt; made again while it runs, nothing is typed', async () => {
         const b = bench()
         const project = await b.launcher.create('w', '/loop 10m look')
