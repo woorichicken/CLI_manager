@@ -94,3 +94,21 @@ test('T1449 long lines in small files do not take lines of other files away', as
     for (let n = 0; n < 40; n++) write(`log-${n}.jsonl`, `{"needle":"${'x'.repeat(100_000)}"}\n`)
     for (let again = 0; again < 4; again++) expect(new Set(await rowsOf(dir, 'needle')).size, `search ${again + 1}`).toBe(190)
 })
+
+test('T1449 a word that is only in a linked folder', async () => {
+    const dir = otherFolder()
+    writeIn(dir)('elsewhere/far.ts', 'needle\n')
+    fs.mkdirSync(path.join(dir, 'work'))
+    fs.symlinkSync('../elsewhere', path.join(dir, 'work', 'linked'))
+    expect(await rowsOf(path.join(dir, 'work'), 'needle')).toEqual(['far.ts:1'])
+})
+
+for (const [what, target] of [['leads nowhere', 'gone'], ['leads back to its own folder', '.']]) {
+    test(`T1449 a word in other capitals, beside a link that ${what}`, async () => {
+        const dir = otherFolder()
+        writeIn(dir)('code.ts', 'see the readme\n')
+        fs.symlinkSync(target, path.join(dir, 'link'))
+        // a link back to its own folder shows the same file more than once, as before
+        expect([...new Set(await rowsOf(dir, 'Readme'))]).toEqual(['code.ts:1'])
+    })
+}

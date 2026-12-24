@@ -108,6 +108,24 @@ test('T1443 a word that is only in a file git ignores is found, one in a folder 
     expect(found(await ripgrepJson(rgPath, folder, 'needle', ['node_modules']))).toEqual(['needle here\n'])
 })
 
+test('T1443 a word that is only in a linked folder is found, one in a linked folder that is left out is not', async () => {
+    for (const name of ['work', 'elsewhere']) fs.mkdirSync(path.join(folder, name))
+    write('elsewhere/far.ts', 'needle far away\n')
+    write('work/near.ts', 'nothing here\n')
+    fs.symlinkSync('../elsewhere', path.join(folder, 'work', 'linked'))
+    expect(found(await ripgrepJson(rgPath, path.join(folder, 'work'), 'needle', []))).toEqual(['needle far away\n'])
+    expect(found(await ripgrepJson(rgPath, path.join(folder, 'work'), 'needle', ['linked']))).toEqual([])
+})
+
+for (const [what, target] of [['leads nowhere', 'gone'], ['leads back to its own folder', '.']]) {
+    test(`T1443 a link that ${what}: a word that is nowhere else is a failure, not «nothing found»`, async () => {
+        write('code.ts', 'needle here\n')
+        fs.symlinkSync(target, path.join(folder, 'link'))
+        await expect(ripgrepJson(rgPath, folder, 'nowhere', [])).rejects.toMatchObject({ code: 2 })
+        expect(found(await ripgrepJson(rgPath, folder, 'needle', [])), 'links are not followed for a word that is found').toEqual(['needle here\n'])
+    })
+}
+
 test('T1443 letters that are on every page too: each line holds them, and the answer says that there is more', async () => {
     for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `const name = names[i] // ${'x'.repeat(300)}\nit is in this line too ${'y'.repeat(300)}\n`.repeat(5))
     const json = await ripgrepJson(rgPath, folder, '[i]', [])

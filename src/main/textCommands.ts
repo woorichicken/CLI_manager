@@ -68,8 +68,11 @@ const SMALL_FILES = '--max-filesize=1M'
 const AS_PATTERN = ['--smart-case']
 const AS_LETTERS = ['--fixed-strings', '--ignore-case']
 
-/** The letters as they are, small or capital, also in the files git ignores. Not in dot folders, nor in files over 1 MB. */
-const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore', '--glob=!.*/', SMALL_FILES]
+/**
+ * The letters as they are, small or capital, also in the files git ignores and behind links. Not in dot folders, nor in files
+ * over 1 MB. A link that leads nowhere, or back to a folder it is in, makes this a failure.
+ */
+const AS_LETTERS_EVERYWHERE = ['--fixed-strings', '--ignore-case', '--no-ignore', '--follow', '--glob=!.*/', SMALL_FILES]
 
 /**
  * ripgrep's JSON lines for what was found: empty when nothing was, ended by CUT_LINE when there was more than is read.
