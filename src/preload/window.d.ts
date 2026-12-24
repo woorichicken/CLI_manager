@@ -1,4 +1,5 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
+import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
@@ -226,6 +227,10 @@ declare global {
             rewriteCliCommand: (command: string) => Promise<{ command: string; cliSessionId: string; cliToolName: string; baseCommand: string } | null>
 
             // System Monitor
+            getResourceMacs: () => Promise<{ here: string; others: import('../shared/sharedCrons').OwnerMac[] }>
+            getResourcesNow: (macId: string | null) => Promise<ResourceAnswer<ResourcesNow>>
+            getResourceHistory: (macId: string | null, asked: { range?: ResourceRange; from?: number; to?: number; points?: number }) => Promise<ResourceAnswer<ResourceHistoryView>>
+            getResourcesAt: (macId: string | null, asked: { time?: number; limit?: number }) => Promise<ResourceAnswer<ResourcesAtView>>
             getSystemInfo: () => Promise<SystemInfo>
             getStatusReport: () => Promise<StatusCommandResult>
 

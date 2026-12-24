@@ -1378,6 +1378,12 @@ export class TerminalManager {
         return listed === null ? null : listed.filter((t) => !t.exited && !t.meta?.from).length
     }
 
+    /** Shells the terminal host runs now, also the ones no view here took over; [] when it is not connected (it is not started for this). */
+    async hostedShells(): Promise<Array<{ id: string; pid: number; name?: string; from?: string }>> {
+        if (!this.daemon?.connected) return []
+        return ((await this.daemon.list()) ?? []).filter((t) => !t.exited).map((t) => ({ id: t.id, pid: t.pid, name: t.meta?.name, from: t.meta?.from }))
+    }
+
     /**
      * End every terminal the host runs and the host with them (Settings, with the switch off — QA-05: otherwise going
      * back to a release without the daemon leaves them running where no app reaches them; Orca stops every generation on

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BotDetails, BotView } from '../../../../shared/bots'
-import type { CronState, CronView } from '../../../../shared/autocron'
+import { botOfCron, type CronState, type CronView } from '../../../../shared/autocron'
 import type { BotCronView, RemoteBotDetails, RemoteBotHost } from '../../../../shared/remoteBots'
+import type { LoopProject } from '../../../../shared/types'
 import type { BotWebhookState } from '../../../../shared/botWebhooks'
 import { botItemsOf } from '../../../../shared/botItems'
 import { useChecklists } from '../../hooks/useChecklists'
@@ -49,6 +50,22 @@ export function useLocalCrons(active: boolean): CronView[] | null {
     return crons
 }
 
+/** This Mac's loops, for the form of a job that types into one: read each time the screen comes to the front. */
+export function useLoopProjects(active: boolean): LoopProject[] {
+    const [projects, setProjects] = useState<LoopProject[]>([])
+    useEffect(() => {
+        if (!active) return undefined
+        let alive = true
+        window.api.listLoops().then((result) => {
+            if (alive && result.success && result.data) setProjects(result.data.projects)
+        }).catch(() => {})
+        return () => {
+            alive = false
+        }
+    }, [active])
+    return projects
+}
+
 const webhookListeners = new Set<() => void>()
 
 /** Read this Mac's webhooks again now — a replaced bot folder sends no change. */
@@ -80,9 +97,9 @@ function useLocalWebhooks(active: boolean): { state: BotWebhookState | null; pro
     return read
 }
 
-/** The jobs that wake `name`: bot jobs for it, prompt or tidy-up. */
-export function cronsWaking(crons: readonly CronView[] | null, name: string): BotCronView[] | null {
-    return crons ? crons.filter((cron) => cron.mode === 'bot' && cron.bot === name) : null
+/** The jobs of `name`: those that wake it, and those put under it. */
+export function cronsOfBot(crons: readonly CronView[] | null, name: string): BotCronView[] | null {
+    return crons ? crons.filter((cron) => botOfCron(cron) === name) : null
 }
 
 interface BotScreenData {
@@ -177,7 +194,7 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             memoryProblem: row && !row.memory ? 'MEMORY.md could not be read (a link in the home?)' : null,
             details: read?.details ?? null,
             detailsProblem: read?.problem ?? null,
-            crons: cronsWaking(crons, target.name),
+            crons: cronsOfBot(crons, target.name),
             cronsProblem: null,
             items: botItemsOf(checklists, target.name),
             itemsProblem: null,

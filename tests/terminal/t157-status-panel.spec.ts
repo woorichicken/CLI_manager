@@ -84,15 +84,13 @@ test.describe('T157 status panel', () => {
         await page.waitForTimeout(3000)
         expect(fs.readFileSync(runLog, 'utf8').trim().split('\n')).toHaveLength(2)
 
-        // A tab now (fb-1203 #261 review): the queues in a column beside the meters, at most 960px, inside the window.
+        // the queues in a card of their own under the resources (daddd097), as wide as the page and inside the window
         const box = await popover(page).boundingBox()
         const width = await page.evaluate(() => window.innerWidth)
-        expect(box!.width).toBeLessThanOrEqual(960)
         expect(box && box.x + box.width).toBeLessThanOrEqual(width)
-        await expect(popover(page)).toHaveAttribute('data-columns', '2')
         const meters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
         const queues = (await panel.boundingBox())!
-        expect(queues.x, 'the queues sit beside the meters').toBeGreaterThanOrEqual(meters.x + meters.width)
+        expect(queues.y, 'the queues sit under the meters').toBeGreaterThanOrEqual(meters.y + meters.height)
     })
 
     test('a failing command says so; no setting means no section', async () => {
@@ -110,10 +108,6 @@ test.describe('T157 status panel', () => {
         await openMonitor(ctx.page)
         await ctx.page.waitForTimeout(1500)
         await expect(ctx.page.locator('[data-status-panel]')).toHaveCount(0)
-        const box = await popover(ctx.page).boundingBox()
-        // no command: one column, at most 560px
-        await expect(popover(ctx.page)).toHaveAttribute('data-columns', '1')
-        expect(box!.width).toBeLessThanOrEqual(560)
         if (shots()) await popover(ctx.page).screenshot({ path: path.join(shots()!, 'status-panel-unset-1280.png') })
     })
 })

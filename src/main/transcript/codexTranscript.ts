@@ -2,6 +2,7 @@
 // Source: server/codex.ts lines 1-363 — the rollout parser only, near verbatim in ovis formatting. The rest of
 // that file finds the rollout (bun:sqlite, herdr panes): CLI Manager already knows the thread id from its own
 // CodexSessionLocator, so it is not ported. Pictures are not read (codexImageParts / codexOutputPictures return none).
+import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn } from "../../shared/conversation";
 import { patchFiles, patchText } from "./patch";
 import { codexReadCall, codexReadSkills, selectedSkill } from "./skillActivity";
@@ -362,7 +363,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           ? questionTitles(args).join(" · ")
           : [args.cmd, args.command, args.file_path, args.path, args.pattern, args.description, args.url].find((v) => typeof v === "string");
         const part: Extract<ConversationPart, { kind: "tool" }> = {
-          kind: "tool", name, summary: (string(summary) || name).slice(0, 120),
+          kind: "tool", name, summary: cutText(string(summary) || name, 120),
           input: Object.keys(args).length ? JSON.stringify(args, null, 2) : string(raw), output: "",
         };
         const skill = codexReadCall(name, args);

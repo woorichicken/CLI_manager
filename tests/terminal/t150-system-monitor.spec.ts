@@ -93,8 +93,8 @@ test.describe('T150 system monitor', () => {
         // Disk — the real one.
         const disk = expectedDisk()
         const diskRow = page.locator('[data-system-monitor="disk"]')
-        await expect(diskRow.locator('[data-system-monitor-value]')).toHaveText(`${disk.used} / ${disk.total}`)
-        await expect(diskRow.locator('[data-system-monitor-detail]')).toHaveText(`${disk.free} free`)
+        await expect(diskRow.locator('[data-system-monitor-value]')).toHaveText(`${disk.free} of ${disk.total}`)
+        await expect(diskRow.locator('[data-system-monitor-detail]')).toHaveText(`${disk.used} used`)
         await expect(diskRow.locator('[data-system-monitor-value]')).not.toContainText('Gi')
 
         const sessions = page.locator('[data-system-monitor="sessions"]')

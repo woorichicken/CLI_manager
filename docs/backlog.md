@@ -23,7 +23,8 @@ Any session may append to `## Open` without running a curation skill.
 - **`force: true` 가 「화면이 다시 깔리면 남은 키를 거절」을 건너뛴다는 말이 문서에 없다** (2026-12-25 PR #520 재검토) — `docs/architecture/control-api.md` 의 `host_reconnecting` 문단과 `docs/decisions/0023-terminals-live-in-a-pty-daemon.md`. 트리거: 두 문서의 그 문단을 다시 만질 때. 방향: 예외 한 문장씩.
 - **화면이 아직 안 온 동안 키만 보내면 「Send it again in a moment」라고 한다** (2026-12-25 PR #520 재검토) — 키는 화면을 보고 고른 것이라 「화면을 읽고 다시」가 맞다. 문구는 `src/main/ptyDaemon/hostChanging.ts` `HOST_BEHIND` 하나를 글과 키가 같이 쓴다. 트리거: 이 문구를 다시 만지거나, 에이전트가 같은 키를 그대로 다시 보내 엉뚱한 답을 골랐다는 제보. 방향: 키만 보낼 때의 문구를 따로 둔다.
 - **교체가 점검을 통과하고도 진짜 시작에서 죽으면 셸을 모두 잃는다** (2026-12-24, 결정 0023 2단계의 남은 위험) — 리허설(진짜 상태 사본 + 진짜 exec)로 줄였지만 0 은 아니다. 트리거: 실제 업데이트에서 교체 뒤 「Terminal host stopped」가 한 번이라도 나옴. 방향: exec 동안 이미 떠 있는 새 코드 프로세스 하나가 pty fd 사본을 쥐고 있다가, 데몬이 죽으면 이어받는다(이때만 종료 코드를 `kqueue` 로 읽음).
-
+- **자원 기록 — 헬퍼가 멈추거나 파일 가운데가 깨진 때** (2026-12-24 #543 리뷰, 코드와 유닛으로 확인 — 실제로 겪은 사람은 없음) — ① 헬퍼가 죽지 않고 멈추면 `ResourceHistory` 가 모르고 마지막 숫자를 「지금」으로 준다 ② `history.sqlite` 의 가운데가 깨지면 `open()` 은 성공하고 `tidy()` 가 계속 던져 60MB 상한과 7일 삭제가 안 돈다(`ResourceLog.open` 은 여는 순간의 손상만 치운다) ③ 시계가 7일 넘게 앞으로 튀었다 돌아오면 기록이 다 지워진다 ④ 디스크가 거의 차서 쓰기를 멈춘 동안에는 7일 지난 것도 안 지운다 ⑤ 창을 최소화해도 모니터 탭이 앞이면 다른 맥을 1분마다 묻는다. 트리거: 자원 기록이 멈춰 있거나 60MB 를 넘었다는 제보, 또는 이 파일을 다시 고칠 때. 방향: ①은 마지막 읽기가 세 번 넘게 늦으면 `now` 를 비우고 헬퍼를 다시 띄움, ②는 `tidy` 의 손상 오류도 파일을 옆으로 치움, ⑤는 창이 보일 때만.
+- **시험들이 이 맥의 시스템 클립보드를 같이 써서 서로의 글을 읽음** (2026-12-24 resource-history-1224 작업 중 재현) — T1101 이 Copy 뒤 `clipboard.readText()` 로 다른 세션 시험의 글(「It is a single pixel…」)을 받았다. `heavy-run` 이 둘을 동시에 돌리면 T28·T72·T292·T349·T352 처럼 클립보드를 읽는 시험이 가끔 실패할 수 있다. T1101 은 페이지 안에서 `navigator.clipboard.writeText` 를 받아 피했다. 트리거: 클립보드를 읽는 시험이 단독으로는 통과하는데 가끔 실패할 때. 방향: 같은 방법을 `helpers.ts` 에 두고 옮긴다.
 - **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
 - **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. T400 도 같은 까닭으로 떨어진다(june). 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
 - **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
@@ -451,12 +452,12 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
 - Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
 
-### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
-- Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
-- Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
-- Why deferred: QA 범위(제보만)라 손대지 않았다. 사람 화면에는 영향이 없다.
-- Trigger: 에이전트가 인박스 링크를 잘못된 이름으로 보내 링크 없는 요청이 쌓인 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
-- Fix direction: 경로마다 받는 필드 목록을 두고 모르는 필드는 400 `unknown_field`(이름 포함) — settingsApi 의 `SETTING_RULES` 처럼 한 표로.
+### Control API — 인박스 밖의 경로와 도구는 모르는 필드를 조용히 버린다
+- Discovered: 2026-12-17 qa-1217 갈래 A(인박스에서), 2026-12-24 PR #532 리뷰에서 나머지를 확인.
+- Evidence: `POST /v1/inbox` 와 MCP `inbox_notify` 는 이제 모르는 이름을 거절한다. `POST /v1/sessions` · `POST /v1/checklists` 와 다른 MCP 도구는 아무 말 없이 버린다.
+- Why deferred: 경로마다 받는 필드 목록을 세야 하고, 옛 clim·다른 맥이 보내는 칸을 하나라도 빠뜨리면 되던 요청이 막힌다.
+- Trigger: 잘못된 이름으로 보낸 값이 사라진 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
+- Fix direction: 경로마다 받는 필드 목록을 두고 `rejectUnknownFields`(ControlApiServer) · `refuseUnknown`(controlApiMcp)을 쓴다. 옛 판이 보내는 칸은 받는 것으로 적는다.
 - Owner: 없음
 
 ### `record-claude.cjs` 로 메뉴를 한 키씩 밟을 수 없다

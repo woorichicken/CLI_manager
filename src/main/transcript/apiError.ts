@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync, statSync } from 'fs'
+import { cutText } from '../../shared/cutText'
 
 /**
  * Whether a Claude conversation's last turn ended on an API error (fb-1123 3239a243: the Wi-Fi dropped and the
@@ -40,7 +41,7 @@ export function lastTurnApiError(tail: string): string | null {
               ? content
               : ''
         const words = text.replace(/\s+/g, ' ').trim() || 'API Error'
-        return words.length > MESSAGE_MAX ? `${words.slice(0, MESSAGE_MAX - 1)}…` : words
+        return words.length > MESSAGE_MAX ? `${cutText(words, MESSAGE_MAX - 1)}…` : words
     }
     return null
 }
