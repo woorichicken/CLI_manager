@@ -93,3 +93,15 @@ test('T1440 a notifier between two one-line strings that hold three quotes is re
     new HookInstaller().install(ALL)
     expect(fs.readFileSync(codexFile(), 'utf8').match(/^\s*notify\s*=/gm)).toHaveLength(1)
 })
+
+test('T1440 turning off while the settings file cannot be read does not forget the status line', () => {
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: '/usr/local/bin/my-hud' } }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const readable = fs.readFileSync(claudeFile(), 'utf8')
+    fs.writeFileSync(claudeFile(), `${readable},`)
+    expect(installer.uninstall().claudeStatusLine.error).toBeTruthy()
+    fs.writeFileSync(claudeFile(), readable)
+    installer.uninstall()
+    expect(readClaude().statusLine?.command).toBe('/usr/local/bin/my-hud')
+})

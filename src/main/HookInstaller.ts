@@ -407,6 +407,8 @@ export class HookInstaller {
             codexNotify: { installed: false }
         }
         const state = this.readState()
+        // What could not be put back this time is still owed.
+        const owed: PersistedState = {}
 
         // Claude hooks + statusLine
         try {
@@ -443,6 +445,7 @@ export class HookInstaller {
             const message = error instanceof Error ? error.message : String(error)
             result.claudeHooks = { installed: false, error: message }
             result.claudeStatusLine = { installed: false, error: message }
+            owed.claudeStatusLineOriginal = state.claudeStatusLineOriginal
         }
 
         // Codex notify
@@ -462,10 +465,11 @@ export class HookInstaller {
             }
         } catch (error) {
             result.codexNotify = { installed: false, error: error instanceof Error ? error.message : String(error) }
+            owed.codexNotifyOriginal = state.codexNotifyOriginal
         }
 
-        // Forget captured delegates so a future install re-captures the truth.
-        this.writeState({})
+        // Forget restored delegates so a future install re-captures the truth.
+        this.writeState(owed)
         return result
     }
 
