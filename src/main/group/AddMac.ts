@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { aliasMac, isGroupHost, isPort, readGroupInfo, GROUP_PROBLEM_TEXT, liveRows, type GroupAddPlan, type GroupAddStep, type GroupCard, type GroupInfo } from '../../shared/macGroup'
+import { aliasMac, isGroupHost, isPort, readGroupInfo, GROUP_PROBLEM_TEXT, liveRows, userRefusedText, type GroupAddPlan, type GroupAddStep, type GroupCard, type GroupInfo } from '../../shared/macGroup'
 import { remoteHostDestination } from '../../shared/remoteHosts'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
 import type { Door, GroupAnswer, NewMac } from './MacGroup'
@@ -39,6 +39,8 @@ export interface AddMacDeps {
     /** A member that still waits for a sign-in, and taking this one for it. */
     waitsForSignIn(macId: string): boolean
     signedInAgain(macId: string, hostKey: string, door: Door, own: boolean): GroupAnswer
+    /** Why no Mac can be added here now, whichever it is. */
+    cannotAdd(): string | null
     /** Macs listed here that a first group would leave out. */
     leftOut(): string[]
     me(): { id: string; name: string }
@@ -95,6 +97,8 @@ export class AddMac {
         this.changed = null
         const destination = remoteHostDestination(address)
         if (!destination || aliasMac(address.trim())) return { step: 'error', message: 'Use an address like you@studio.local, or a name from your ssh config.' }
+        const cannot = this.deps.cannotAdd()
+        if (cannot) return { step: 'error', message: cannot }
         try {
             privateFolder(this.deps.controlDir)
         } catch (error) {
@@ -227,6 +231,7 @@ export class AddMac {
             return { step: 'error', message: `Could not look at ${label}: ${error instanceof Error ? error.message : 'no answer'}`, again: true }
         }
         if (run !== this.run) return { step: 'error', message: 'Cancelled.' }
+        if (info?.mac.userRefused) return { step: 'error', message: userRefusedText(info.mac.name) }
         const reach = info?.mac.reach
         if (!info || !reach) return { step: 'error', message: `CLI Manager on ${label} did not say how it is reached. Update it there, then press Continue.`, again: true }
         const { id, name } = info.mac

@@ -52,12 +52,13 @@ export interface GroupData {
 }
 
 /** What keeps a Mac from being signed in to, as it says itself. */
-export type GroupProblem = 'remote_login_off' | 'user_not_allowed' | 'keys_file' | 'no_host_key' | 'no_key'
-export const GROUP_PROBLEMS: readonly GroupProblem[] = ['remote_login_off', 'user_not_allowed', 'keys_file', 'no_host_key', 'no_key']
+export type GroupProblem = 'remote_login_off' | 'user_not_allowed' | 'user_name' | 'keys_file' | 'no_host_key' | 'no_key'
+export const GROUP_PROBLEMS: readonly GroupProblem[] = ['remote_login_off', 'user_not_allowed', 'user_name', 'keys_file', 'no_host_key', 'no_key']
 
 export const GROUP_PROBLEM_TEXT: Record<GroupProblem, string> = {
     remote_login_off: 'Remote Login is off there: System Settings › General › Sharing. The rest goes on once it is on.',
     user_not_allowed: 'Remote Login is on there, but not for this user: System Settings › General › Sharing › Remote Login (i).',
+    user_name: 'Its macOS account name has characters that CLI Manager cannot use in the logins it makes.',
     keys_file: 'Its ~/.ssh/authorized_keys could not be read whole or written, so it was left as it is.',
     no_host_key: 'Its ssh host key could not be read.',
     no_key: 'No ssh key could be made there.'
@@ -74,8 +75,8 @@ export interface GroupReach {
 
 /** What one Mac says of itself and the group when it is asked directly (`GET /v1/group`). */
 export interface GroupInfo {
-    /** `was`: the id the group knows it by, when its own has changed since. */
-    mac: { id: string; name: string; version?: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach }
+    /** `was`: the id the group knows it by, when its own has changed since. `userRefused`: its account name can be in no card. */
+    mac: { id: string; name: string; version?: string; was?: string; problems?: GroupProblem[]; reach?: GroupReach; userRefused?: true }
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
@@ -124,6 +125,8 @@ const ED25519 = /^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$/
 export const isEd25519Key = (value: unknown): value is string => typeof value === 'string' && ED25519.test(value)
 export const isGroupHost = (value: unknown): value is string => typeof value === 'string' && HOST_NAME.test(value)
 export const isGroupUser = (value: unknown): value is string => typeof value === 'string' && USER.test(value)
+/** Why nothing is made or added: `whose` is «this Mac» or a Mac's name. */
+export const userRefusedText = (whose: string): string => `The macOS account name on ${whose} has characters that CLI Manager cannot use in the logins it makes: it takes letters without accents, digits, «.», «_» and «-». Nothing was changed.`
 export const isPort = (value: unknown): value is number => isCount(value, 65_535) && value > 0
 
 export function readGroupCard(value: unknown): GroupCard | null {
@@ -234,11 +237,13 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     const reaches = Array.isArray(raw.reaches) ? raw.reaches.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64) : []
     const left = Object.fromEntries(Object.entries((raw.left && typeof raw.left === 'object' ? raw.left : {}) as Record<string, unknown>).filter((entry): entry is [string, number] => GROUP_ID.test(entry[0]) && isCount(entry[1], GROUP_VERSION_MAX)).slice(0, GROUP_ROWS_MAX))
     const reach = readReach(mac.reach)
+    const user = (mac.reach && typeof mac.reach === 'object' ? mac.reach : {}) as Record<string, unknown>
+    const userRefused = mac.userRefused === true || (typeof user.user === 'string' && !isGroupUser(user.user))
     const problems = Array.isArray(mac.problems) ? GROUP_PROBLEMS.filter((problem) => (mac.problems as unknown[]).includes(problem)) : []
     return {
         mac: {
             id: mac.id, name: groupMacName(mac.name) || mac.id.slice(0, 8), ...(typeof mac.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(mac.version) ? { version: mac.version } : {}), ...(typeof mac.was === 'string' && GROUP_MAC_ID.test(mac.was) ? { was: mac.was } : {}),
-            ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {})
+            ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {}), ...(userRefused ? { userRefused: true as const } : {})
         },
         group, reaches, ...(Object.keys(left).length ? { left } : {})
     }

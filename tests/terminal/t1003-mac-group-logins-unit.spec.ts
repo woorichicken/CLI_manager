@@ -3,10 +3,12 @@ import { execFileSync, spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { aliasMac, appLogin, groupAlias, GROUP_VERSION_MAX, groupMacWords, heardCards, readGroupCard, readGroupData, readGroupTold, type GroupCard, type GroupData, type GroupMacView } from '../../src/shared/macGroup'
+import { aliasMac, appLogin, groupAlias, GROUP_VERSION_MAX, groupMacWords, heardCards, readGroupCard, readGroupData, readGroupInfo, readGroupTold, type GroupCard, type GroupData, type GroupMacView } from '../../src/shared/macGroup'
 import { KeysFileError, setOurLines, withOurs, withoutOurs } from '../../src/main/group/authorizedKeys'
 import { ensureGroupKey, gateLine, groupSshArgs, signInHostKeys, sshControlPath, writeSshConfig } from '../../src/main/group/groupFiles'
 import { AddMac, type AddMacDeps } from '../../src/main/group/AddMac'
+import { GroupLogins, type GroupLoginsDeps } from '../../src/main/group/GroupLogins'
+import { RemoteHostStore } from '../../src/main/RemoteHostStore'
 import { DOOR_MS, TELL_AGAIN_MS } from '../../src/main/group/MacGroup'
 import { remoteHostLabel, setRemoteHostNames } from '../../src/shared/remoteSession'
 import { GroupSshNet } from './fixtures/group-ssh-net'
@@ -319,6 +321,64 @@ test.describe('T1003 a new Mac, over real ssh', () => {
     })
 })
 
+test.describe('T1003 an account name no login can be made for', () => {
+    let net: GroupSshNet
+    test.beforeEach(() => { net = new GroupSshNet() })
+    test.afterEach(() => net.close())
+    const kept = (name: string): unknown => {
+        const mac = net.macs.get(name)!
+        const { seen: _asked, ...group } = (mac.config.get('macGroup') ?? {}) as Record<string, unknown>
+        return structuredClone({ group, hosts: mac.hosts.list(), keys: fs.readFileSync(mac.box.keysFile, 'latin1'), made: fs.existsSync(path.join(mac.box.groupDir, 'id_ed25519')), letIn: mac.letIn })
+    }
+    const pair = async (): Promise<void> => {
+        await net.add('Book', PERSON)
+        await net.add('Office', PERSON)
+        await net.add('Studio', PERSON)
+        net.own('Book', 'Office')
+    }
+
+    for (const odd of ['Book', 'Office', 'Studio']) {
+        test(`${odd}: a new Mac is refused with the reason, and nothing is changed on any of them`, async () => {
+            test.setTimeout(60_000)
+            await pair()
+            net.own('Office', 'Book')
+            net.macs.get(odd)!.user = 'corp+kim'
+            await net.round(2)
+            // among Macs with logins of their own the name is not used
+            const book = net.macs.get('Book')!
+            expect(await book.group.confirm([net.id('Office')])).toEqual({ ok: true })
+            await net.round(3)
+            const before = ['Book', 'Office', 'Studio'].map(kept)
+            const card = net.newMac('Studio').card
+            const answer = await book.group.confirm([], net.newMac('Studio', { card: { ...card, user: net.macs.get('Studio')!.user ?? card.user } }))
+            expect(answer).toMatchObject({ ok: false, message: expect.stringContaining(`account name on ${odd === 'Book' ? 'this Mac' : odd} has`) })
+            expect((answer as { message: string }).message).toContain('Nothing was changed.')
+            expect(book.group.cannotAdd() !== null).toBe(odd !== 'Studio')
+            await net.round(past)
+            expect(['Book', 'Office', 'Studio'].map(kept)).toEqual(before)
+            for (const name of ['Book', 'Office']) expect(readGroupData((net.macs.get(name)!.config.get('macGroup') as { group: unknown }).group)?.rows, `${name} reads its group when it starts again`).toHaveLength(2)
+        })
+    }
+
+    test('registered Macs with a direction missing: refused before the group is there; without one the group is made', async () => {
+        test.setTimeout(60_000)
+        await pair()
+        net.macs.get('Office')!.user = 'corp+kim'
+        await net.round(2)
+        const before = ['Book', 'Office'].map(kept)
+        const book = net.macs.get('Book')!
+        expect(await book.group.confirm([net.id('Office')])).toMatchObject({ ok: false, message: expect.stringContaining('account name on Office has') })
+        await net.round(2)
+        expect(['Book', 'Office'].map(kept)).toEqual(before)
+        expect(book.group.group).toBeNull()
+        net.own('Office', 'Book')
+        await net.round(2)
+        expect(await book.group.confirm([net.id('Office')])).toEqual({ ok: true })
+        await net.round(2)
+        expect(net.macs.get('Office')!.group.members()).toHaveLength(2)
+    })
+})
+
 test.describe('T1003 signing in to a new Mac', () => {
     let boxes: SshBox[] = []
     test.afterEach(() => closeBoxes(boxes.splice(0)))
@@ -333,11 +393,13 @@ test.describe('T1003 signing in to a new Mac', () => {
         let macs = [{ id: 'mac-Book', name: 'Book', off: false }]
         let signedIn: (ok: boolean) => void = () => undefined
         let waits = false
+        let user = 'june'
+        let cannot: string | null = null
         const again: unknown[] = []
         const deps: AddMacDeps = {
             sshBinary: book.ssh, controlDir: book.controlDir, dir: book.groupDir, knownHosts: path.join(book.home, '.ssh', 'known_hosts'), me: () => macs[0], macs: () => macs,
-            ask: async () => ({ mac: { id: 'mac-Studio', name: 'Studio', version: '1.2.3', reach: { user: 'june', port: studio.port, hosts: ['studio.local'], hostKey, problem: null } }, group: null, reaches: [] }),
-            isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, leftOut: () => ['Air'], confirm: async () => ({ ok: true }), onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
+            ask: async () => ({ mac: { id: 'mac-Studio', name: 'Studio', version: '1.2.3', reach: { user, port: studio.port, hosts: ['studio.local'], hostKey, problem: null } }, group: null, reaches: [] }),
+            isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, cannotAdd: () => cannot, leftOut: () => ['Air'], confirm: async () => ({ ok: true }), onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
             // the person's «yes», then ssh as it is
             spawnPty: (file, args) => {
                 // what the person types at the prompt: the way in is there for this one sign-in
@@ -353,8 +415,16 @@ test.describe('T1003 signing in to a new Mac', () => {
             expect(mac.signIn({ cols: 80, rows: 10 })).toBe(true)
             return done
         }
+        // said before anything is typed
+        cannot = 'Not from here.'
+        expect(await adding.start('studio')).toEqual({ step: 'error', message: 'Not from here.' })
+        expect(adding.signIn({ cols: 80, rows: 10 })).toBe(false)
+        cannot = null
         expect(await adding.start('studio')).toEqual({ step: 'signin' })
         expect(await signIn(adding)).toBe(true)
+        user = 'corp+kim'
+        expect(await adding.look()).toMatchObject({ step: 'error', message: expect.stringContaining('account name on Studio has') })
+        user = 'june'
         expect(await adding.look()).toEqual({ step: 'error', message: 'Studio names another ssh host key than the machine you signed in to at studio has. It is not added, and nothing was changed.' })
         hostKey = studio.hostKey()
         expect(await adding.look()).toMatchObject({ step: 'confirm', plan: { name: 'Studio', version: '1.2.3', macs: ['Book', 'Studio'], leftOut: ['Air'] } })
@@ -437,7 +507,7 @@ test.describe('T1003 the files', () => {
             expect(withOurs(two, []).equals(text)).toBe(true)
             const lines = two.toString('latin1').split('\n')
             const open = text.length > 0 && text[text.length - 1] !== 10
-            expect(lines.filter((entry) => entry === (open ? `${line('mac-1')}+` : line('mac-1')))).toHaveLength(1)
+            expect(lines.filter((entry) => (open ? new RegExp(`^${line('mac-1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\+[0-9a-f]{12}$`).test(entry) : entry === line('mac-1')))).toHaveLength(1)
             expect(two[two.length - 1]).toBe(10)
             // an editor that ends every line with CR LF: ours go all the same
             expect(withoutOurs(Buffer.from(two.toString('latin1').replace(/\r?\n/g, '\r\n'), 'latin1')).toString('latin1')).not.toMatch(/^restrict,pty,command="[^"\n]*" ssh-ed25519 \S+ climanager-group:\S+\r?$/m)
@@ -445,6 +515,68 @@ test.describe('T1003 the files', () => {
             const appended = Buffer.concat([two, Buffer.from('later\n')])
             expect(withoutOurs(appended).toString('latin1')).toBe(`${text.toString('latin1')}${text.length && text[text.length - 1] !== 10 ? '\n' : ''}later\n`)
         }
+    })
+
+    test('the last line, which had no newline, was taken out since: the one before it keeps its own', () => {
+        const after = (start: string, edit: (text: string) => string): string => {
+            const once = Buffer.from(edit(withOurs(Buffer.from(start), [line('mac-1'), line('mac-2')]).toString()))
+            // what the app does every minute, then the Mac is taken out
+            expect(withoutOurs(withOurs(once, [line('mac-1')])).equals(withoutOurs(once))).toBe(true)
+            return withoutOurs(once).toString()
+        }
+        expect(after('X\nA', (text) => text)).toBe('X\nA')
+        expect(after('X\nA\r', (text) => text)).toBe('X\nA\r')
+        expect(after('X\nA\n', (text) => text.replace('A\n', ''))).toBe('X\n')
+        expect(after('X\nA', (text) => text.replace('A\n', ''))).toBe('X\n')
+        expect(after('X\nA', (text) => text.replace('A\n', 'A\nB\n'))).toBe('X\nA\nB\n')
+        expect(after('A', (text) => text.replace('A\n', ''))).toBe('')
+    })
+
+    test('a key that could not be put in its place is an error, and the next try makes one', async () => {
+        const answer = (): Promise<string> => Promise.race([ensureGroupKey(dir).then((key) => key.slice(0, 11), (error) => `refused ${error.code}`), new Promise<string>((resolve) => setTimeout(() => resolve('no answer'), 5_000))])
+        fs.mkdirSync(path.join(dir, 'id_ed25519.pub'))
+        expect(await answer()).toBe('refused EISDIR')
+        fs.rmdirSync(path.join(dir, 'id_ed25519.pub'))
+        expect(await answer()).toBe('ssh-ed25519')
+        expect(fs.readdirSync(dir).sort()).toEqual(['id_ed25519', 'id_ed25519.pub'])
+    })
+
+    test('what was heard while the group changed is written by the next run, not of a Mac that was out since or of another group', async () => {
+        const ME = 'mac-me-1'
+        const group = (id: string, version = 1): GroupData => ({
+            id, rows: [ME, 'mac-two-2'].map((mac) => ({ id: mac, name: mac, version: mac === ME ? 1 : version, at: 1, by: ME, hasLogin: { to: [], from: [] } })),
+            cards: { 'mac-two-2': { rev: 1, user: 'u', port: 22, hosts: ['two.local'], hostKey: KEY, key: KEY } }
+        })
+        const run = async (steps: Array<{ of: GroupData | null; heard?: Parameters<GroupLogins['apply']>[1]; changes?: boolean }>, over: Partial<GroupLoginsDeps> = {}): Promise<{ entry: unknown; card: GroupCard | null }> => {
+            const at = fs.mkdtempSync(path.join(dir, 'run-'))
+            const store = new Map<string, unknown>()
+            const hosts = new RemoteHostStore({ get: (key) => store.get(key), set: (key, value) => void store.set(key, value) })
+            const logins = new GroupLogins({ me: () => ME, hosts, letSessionsIn: () => undefined, dir: at, keysFile: path.join(at, 'keys'), reach: async () => ({ user: 'u', port: 22, hosts: ['me.local'], hostKey: KEY, problem: null }), ...over })
+            let card: GroupCard | null = null
+            for (const step of steps) ({ card } = await logins.apply(step.of, step.heard, {}, () => !step.changes))
+            const [made] = hosts.list()
+            return { entry: made && [made.target, made.defaultCwd, made.claudeAccount], card }
+        }
+        const heard = { entries: { 'mac-two-2': { defaultCwd: '~/proj', account: 'work' } }, seen: { host: 'seen.example', port: 2222 } }
+        const full = ['climanager-mac-two-2', '~/proj', { mode: 'fixed', name: 'work' }]
+        const bare = ['climanager-mac-two-2', undefined, undefined]
+        const g = group('group-11')
+        expect((await run([{ of: g, heard }])).entry).toEqual(full)
+        const later = await run([{ of: g, heard, changes: true }, { of: g }])
+        expect(later.entry).toEqual(full)
+        expect(later.card).toMatchObject({ hosts: ['me.local', 'seen.example'], port: 2222 })
+        expect((await run([{ of: g, heard, changes: true }, { of: g, changes: true }, { of: g }])).entry).toEqual(full)
+        // the newer word counts
+        expect((await run([{ of: g, heard, changes: true }, { of: g, heard: { entries: { 'mac-two-2': { defaultCwd: '~/new' } } } }])).entry).toEqual(['climanager-mac-two-2', '~/new', undefined])
+        expect((await run([{ of: g, heard, changes: true }, { of: group('group-11', 3) }])).entry).toEqual(bare)
+        expect((await run([{ of: g, heard, changes: true }, { of: group('group-22') }])).entry).toEqual(bare)
+        expect((await run([{ of: g, heard, changes: true }, { of: null }, { of: g }])).entry).toEqual(bare)
+        // a name no card can hold: none is made, and the reason is there
+        const odd = new GroupLogins({ me: () => ME, hosts: new RemoteHostStore({ get: () => undefined, set: () => undefined }), letSessionsIn: () => undefined, dir: path.join(dir, 'odd'), keysFile: path.join(dir, 'odd-keys'), reach: async () => ({ user: 'corp+kim', port: 22, hosts: ['me.local'], hostKey: KEY, problem: null }) })
+        expect(await odd.apply(g)).toEqual({ card: null, problems: ['user_name'] })
+        const said = readGroupInfo({ mac: { id: ME, name: 'Me', reach: { user: 'corp+kim', port: 22, hosts: ['me.local'], hostKey: KEY, problem: null } }, group: null, reaches: [] })
+        expect(said!.mac).toEqual({ id: ME, name: 'Me', userRefused: true })
+        expect(readGroupInfo(JSON.parse(JSON.stringify(said)))).toEqual(said)
     })
 
     test('the file: made 0600, a link stays a link, a mode stays; unreadable, a folder, a broken link or binary is refused', () => {
