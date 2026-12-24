@@ -424,14 +424,6 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 폰에서 답했는데 봇이 모른다는 제보 한 건, 또는 폰 봇 질문 시트를 고칠 때.
 - Fix direction: 시트에 `canSendAnswerAgain` 인 항목을 까닭과 함께 남기고, 같은 글을 같은 길로 다시 보낸다.
 
-### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
-- Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
-- Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
-- Why deferred: QA 범위(제보만)라 손대지 않았다. 사람 화면에는 영향이 없다.
-- Trigger: 에이전트가 인박스 링크를 잘못된 이름으로 보내 링크 없는 요청이 쌓인 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
-- Fix direction: 경로마다 받는 필드 목록을 두고 모르는 필드는 400 `unknown_field`(이름 포함) — settingsApi 의 `SETTING_RULES` 처럼 한 표로.
-- Owner: 없음
-
 ### `record-claude.cjs` 로 메뉴를 한 키씩 밟을 수 없다
 - Discovered: 2026-12-16 fb-1216 — 2.1.348 질문 화면을 녹화하려다 단계마다 Enter 가 두 번 가서(프롬프트 칸이 붙여넣기로 먹는 경우 대비) 질문이 바로 넘어갔다. 세션 스크래치패드에 따로 짠 node-pty 드라이버로 찍었다.
 - Why deferred: 이번엔 한 번 쓰고 버리는 드라이버로 충분했다. 다음 판 화면 녹화가 또 필요하면 같은 걸 다시 짠다.

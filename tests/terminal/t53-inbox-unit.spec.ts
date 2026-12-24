@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import {
     checkInboxInput,
     InboxStore,
@@ -7,11 +10,14 @@ import {
     INBOX_READ_RETENTION_MS,
     INBOX_TEXT_MAX
 } from '../../src/main/InboxStore'
-import type { InboxRequest } from '../../src/shared/types'
+import { ControlApiServer } from '../../src/main/ControlApiServer'
+import type { ControlApiService } from '../../src/main/ControlApiService'
+import { DEFAULT_CONTROL_API, type InboxRequest } from '../../src/shared/types'
 
 /**
  * T53 — InboxStore rules, without Electron: input checks, the repeat rule,
  * the 200 cap, read retention, and what goes when a session goes.
+ * The last test is POST /v1/inbox's unknown-field refusal, over real HTTP (backlog qa-1217).
  */
 
 function fakeStore(initial: Record<string, unknown> = {}) {
@@ -100,5 +106,54 @@ test.describe('T53 inbox store', () => {
         inbox.forget('s1')
         expect(inbox.list().map((r) => r.id)).toEqual(['s2-req'])
         expect((store.data[INBOX_KEY] as InboxRequest[]).map((r) => r.id)).toEqual(['s2-req'])
+    })
+
+    test('POST /v1/inbox refuses a field it does not know, naming it and what it takes; a known body goes through', async () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t53-'))
+        const calls: Array<Record<string, unknown>> = []
+        const service = {
+            clearOrchestrators: () => {},
+            noteCaller: () => {},
+            notifyInbox: (input: Record<string, unknown>) => {
+                calls.push(input)
+                return { request: { id: 'r1' }, created: true }
+            }
+        } as unknown as ControlApiService
+        const server = new ControlApiServer({ service, store: fakeStore(), appVersion: 't53', homeDir: home })
+        try {
+            const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+            expect(state.running, state.error).toBe(true)
+            const post = async (body: Record<string, unknown>) => {
+                const res = await fetch(state.url + '/v1/inbox', {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't53' },
+                    body: JSON.stringify(body)
+                })
+                return { status: res.status, json: await res.json() }
+            }
+
+            // backlog qa-1217: a link sent as `link` used to come back 201 with the link silently gone
+            const bad = await post({ kind: 'login', text: 'Sign in', link: 'https://example.com/login' })
+            expect(bad.status).toBe(400)
+            expect(bad.json.error.code).toBe('unknown_field')
+            expect(bad.json.error.message).toContain('"link"')
+            for (const field of ['kind', 'text', 'url', 'sessionId']) expect(bad.json.error.message).toContain(field)
+            expect(bad.json.error.fields).toEqual(['link'])
+            expect(calls).toHaveLength(0)
+
+            const two = await post({ text: 'x', link: 'https://a', href: 'https://b' })
+            expect(two.status).toBe(400)
+            expect(two.json.error.fields).toEqual(['link', 'href'])
+            expect(two.json.error.message).toContain('Unknown fields')
+
+            // what senders send today — kind, text, url, sessionId — still goes through
+            const good = await post({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', sessionId: 's1' })
+            expect(good.status).toBe(200)
+            expect(calls).toHaveLength(1)
+            expect(calls[0]).toMatchObject({ kind: 'review', text: 'Look at the draft', url: 'https://example.com/draft', sessionId: 's1' })
+        } finally {
+            await server.apply({ ...DEFAULT_CONTROL_API, enabled: false })
+            fs.rmSync(home, { recursive: true, force: true })
+        }
     })
 })
