@@ -6,6 +6,8 @@ export interface PhoneOwnerMac {
     name: string
     reachable: boolean
     url: string | null
+    /** Why a tap goes nowhere, while `url` is null. */
+    why?: string
 }
 
 /** A session's request in the Mac's bell. `mac` null: a session of the Mac this phone is on. */
@@ -17,12 +19,16 @@ export interface PhoneInboxRequest {
     kind: InboxKind
     text: string
     url?: string
+    /** It has a link this phone is not given: not a web address, or one that holds a key. */
+    linkHidden?: true
     at: number
     readAt?: number
 }
 
 /** An answer to a bot's question that never reached the bot: it can be sent again as it is. */
 export interface PhoneUndeliveredAnswer {
+    /** The answer, not the item: one written since is another one. Absent: saved before answers had ids. */
+    answerId?: string
     checklistId: string
     checklistTitle: string
     itemId: string
@@ -33,11 +39,21 @@ export interface PhoneUndeliveredAnswer {
     note: string | null
 }
 
+/** An answer its bot is not known to have. `unconfirmed`: it may have arrived, so it is not sent again from here. */
+export interface PhoneSentAnswer extends PhoneUndeliveredAnswer {
+    state: 'sending' | 'undelivered' | 'unconfirmed'
+}
+
 /** GET /api/phone/inbox */
 export interface PhoneInboxResponse {
     requests: PhoneInboxRequest[]
     undelivered: PhoneUndeliveredAnswer[]
+    /** What became of the others that are not known to have arrived, for the one this phone just sent again. */
+    pending?: PhoneSentAnswer[]
 }
 
 /** POST /api/phone/inbox/read: one request, or every one; `clear` drops the read ones. */
 export type PhoneInboxReadRequest = { id: string } | { all: true } | { clear: true }
+
+/** POST /api/phone/inbox/send-again: the words stay on the Mac, which has them whole. */
+export type PhoneSendAgainRequest = Pick<PhoneUndeliveredAnswer, 'checklistId' | 'itemId' | 'answerId'>

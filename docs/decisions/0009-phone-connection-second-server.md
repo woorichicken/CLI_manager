@@ -1,9 +1,9 @@
 ---
-description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots
+description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots and the inbox
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-24
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -179,6 +179,28 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
 - **Still on the Mac.** Making a bot, Wake… with words, End session, the memory and its tidy-up, Remove from Sidebar,
   and any checklist that is not a bot's.
 
+## Amendment 2026-12-24 — the phone reads the inbox and marks it read, and sends an undelivered answer again
+
+The person, 2026-12-24, asked for the phone to be of use while away from the Mac («연결적으로 쓸수 있도록»): what sessions ask for
+has to be seen there, and an answer given there must not be lost without a word.
+
+- **Seeing.** `GET /api/phone/inbox` is the Mac's bell — this Mac's requests and the other Macs' copies
+  ([0034](0034-shared-work-has-one-owner-mac.md) slice 6) — and the answers to bots' questions that never reached the bot
+  (`canSendAnswerAgain`; only the bots the phone shows). Watch and drive read it, from the phone page only (another site 403). Every
+  text is masked. A link goes along only when it is a web address the mask leaves alone; else the row says that there is one. The
+  list's poll carries `needs`, the count on the bell in the list's head; the same button holds the alerts switch now.
+- **Marking.** `POST /api/phone/inbox/read` `{ id }`, `{ all: true }` or `{ clear: true }`, `drive` only, asked again after the
+  body. A request of another Mac is told to that Mac by `SharedInbox`. Opening a session reads nothing, as on the Mac (b165acc4).
+- **Opening.** A row opens its session's Chat. One of another Mac that is no session here opens on that Mac's own phone page, by the
+  rule of its list rows: only an address the person's Mac order has switched on, else a line says why not.
+- **Sending again.** `POST /api/phone/inbox/send-again` `{ checklistId, itemId, answerId? }`, `drive` only. The phone names the
+  answer, the Mac has its words, and it goes the way of the checklist panel's Send again: an answer on its way, one that arrived, or
+  one that may have arrived is refused (409). A bot's question sheet shows what became of an answer the same way.
+- **Alerts.** A session's new request (never a repeat of an unread one) is a push: «<session> asks you», the masked text cut at 120
+  characters without links. It goes out whatever that session's last alert was, and not while someone uses the Mac. The other Macs'
+  requests are told by those Macs. «A session finished» to its lead (0037) stays off the phone.
+- **Still on the Mac.** Replying in the row, links of other apps, and Send anyway for an answer that may have arrived.
+
 ## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
 
 `sw.js` previously kept no cache. To let a phone reach another Mac when this Mac is already off (or its app is closed behind `tailscale serve`), `sw.js` now pre-caches a small offline fallback page (`/phone/offline.html`, `/phone/offline.js`, `/phone/icon-192.png`) and serves it on failed main-page navigations (network error or 502–504, never `/doc/` frames or `/api/`). The offline page reads the Mac order saved in same-origin `localStorage` from `/api/phone/me` and probes each other Mac via `/phone/icon-192.png` (`img-src` allows `https://*.ts.net`, while `connect-src 'self'` and every `/api/phone/` access rule stay unchanged). Pairing cookies and Web Push subscriptions remain per origin. See [0024](0024-host-keeps-serving-what-runs-on-it.md) «Slice 4».
@@ -189,9 +211,9 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   «Phone on · n connected» with a one-click off, so it is not forgotten. Quitting turns it off.
 - Screen words the phone shows (a question line, a card's text) go through `maskSecrets`; the raw
   terminal stream does not — the phone sees the terminal as the Mac does.
-- Alerts (Web Push, `web-push`, MPL-2.0) carry the session name and the question line to Apple's or
+- Alerts (Web Push, `web-push`, MPL-2.0) carry the session name and the question or request line to Apple's or
   Google's push service, encrypted for the device. Never while someone uses the app at the Mac; once a
-  minute per session.
+  minute per session, besides a session's own inbox requests.
 - Text the phone types goes in like typed keys; the session's event log records `phone-input` with
   what happened (never the text). Two people typing at once is not arbitrated — no more than today.
 - An iPhone needs the Home Screen app and iOS 16.4+ for alerts.

@@ -1,16 +1,16 @@
 import { appendFileSync, existsSync } from 'fs'
 import webpush from 'web-push'
 import type { PhonePushPayload, PhonePushSubscription, PhoneTestPushResult } from '../../shared/phone'
-import type { SessionScreenStatus } from '../../shared/types'
+import type { InboxRequest, SessionScreenStatus } from '../../shared/types'
 import { readPrivateJson, writePrivateJson } from './privateFile'
 
 /**
- * Web Push to phones that turned alerts on: a session asks a question, or an agent's
+ * Web Push to phones that turned alerts on: a session asks a question or puts a request in the inbox, or an agent's
  * turn ends. Tapping the alert opens that session's Chat (`url`).
  *
  * - Nothing goes out while someone is at the Mac using the app (`macInUse`): they
  *   already see it (ovis `server/push.ts:40-41`). The test alert always goes.
- * - One alert per session per minute, so twenty agents finishing at once is not twenty
+ * - One alert per session per minute (an inbox request always goes), so twenty agents finishing at once is not twenty
  *   buzzes from one of them.
  * - Keys (VAPID) and subscriptions sit in 0600 files in the app data folder. Their values
  *   are never logged. A push service answering 404/410 dropped the subscription: it is removed.
@@ -25,6 +25,8 @@ const SESSION_GAP_MS = 60_000
 /** A turn shorter than this is not worth a buzz (a quick answer you were waiting for at the Mac). */
 const FINISH_MIN_WORK_MS = 5_000
 const TTL_SECONDS = 60 * 60
+/** The request is read whole in the phone's inbox. */
+const INBOX_BODY_MAX = 120
 /** VAPID contact: the push services want a URL or mailto they can reach the sender at. */
 const VAPID_SUBJECT = 'https://climanager.solhun.com'
 const MAX_SUBSCRIPTIONS = 50
@@ -160,6 +162,18 @@ export class PhonePush {
         void this.alert(sessionId, text)
     }
 
+    /**
+     * A new request in the inbox, its text masked. It goes out whatever this session's last alert was (a turn that just
+     * ended would swallow it), and the turn ending right after it is not told on top. A tag of its own: a later alert of
+     * the session does not take its place on the phone.
+     */
+    inboxAsks({ id, sessionId, text }: Pick<InboxRequest, 'id' | 'sessionId' | 'text'>): void {
+        const session = this.deps.session(sessionId)
+        if (!session) return
+        this.lastSent.delete(sessionId)
+        void this.alert(sessionId, { title: `${session.name} asks you`, body: clip(text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '(link)'), INBOX_BODY_MAX) }, `inbox-${id}`)
+    }
+
     forgetSession(sessionId: string): void {
         this.seen.delete(sessionId)
         this.lastSent.delete(sessionId)
@@ -175,7 +189,7 @@ export class PhonePush {
         return sent > 0 ? { status: 'sent', devices: sent } : { status: 'failed', message: 'Every push service refused the alert.' }
     }
 
-    private async alert(sessionId: string, text: { title: string; body: string }): Promise<void> {
+    private async alert(sessionId: string, text: { title: string; body: string }, tag = `session-${sessionId}`): Promise<void> {
         if (this.subscriptions.length === 0) return
         if (this.deps.macInUse()) return
         const now = this.now()
@@ -185,7 +199,7 @@ export class PhonePush {
         await this.sendAll({
             ...text,
             url: `/?session=${encodeURIComponent(sessionId)}&view=chat`,
-            tag: `session-${sessionId}`
+            tag
         })
     }
 
@@ -278,9 +292,9 @@ function finishMinWorkMs(): number {
     return Number.isFinite(override) ? override : FINISH_MIN_WORK_MS
 }
 
-function clip(text: string): string {
+function clip(text: string, max = 140): string {
     const line = text.replace(/\s+/g, ' ').trim()
-    return line.length > 140 ? `${line.slice(0, 139)}…` : line
+    return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
 /** Bytes a base64url key decodes to; -1 when it is not base64url at all. */

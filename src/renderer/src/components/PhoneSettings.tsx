@@ -271,8 +271,8 @@ export function PhoneSettings({ onEnabledChange }: { onEnabledChange: (enabled: 
                         <div>
                             <p className="text-sm text-gray-300 flex items-center gap-1.5"><Bell size={12} /> Alerts</p>
                             <p className="text-xs text-gray-500 mt-0.5">
-                                {state.pushDevices} device{state.pushDevices === 1 ? '' : 's'} turned alerts on (bell on the phone page). A
-                                question or a finished turn; never while you use the app here; once a minute per session.
+                                {state.pushDevices} device{state.pushDevices === 1 ? '' : 's'} turned alerts on (the bell on the phone page, then Alerts). A
+                                question, a request in the inbox or a finished turn; never while you use the app here.
                             </p>
                             {state.pushError && <p className="text-xs text-amber-400 mt-1" data-testid="phone-push-error">{state.pushError}</p>}
                             {pushResult && <p className="text-xs text-blue-300 mt-1" data-testid="phone-push-result">{pushResult}</p>}

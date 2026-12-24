@@ -720,6 +720,9 @@ function updateInboxBadge(unread: number): void {
 const inbox = new InboxStore(store, (requests) => {
     sharedWorkChanged('inbox')
     showInbox(requests)
+}, (request) => {
+    // Autocron's is the question on its session's screen, which the phone is told of from there
+    if (request.client !== 'autocron') phone?.server.inboxAsks(request)
 })
 /** Every Mac's requests, newest first (decision 0034 slice 6): this Mac's and the others' as copied here. */
 function everyInbox(own = inbox.list(), theirs = sharedInbox?.rows() ?? []): InboxRow[] {

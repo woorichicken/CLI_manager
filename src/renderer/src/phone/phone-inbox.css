@@ -1,0 +1,299 @@
+/* The inbox (the Dock panel's frame, phone-dock.css) and an answer that did not reach its bot, there and on the bot's sheet. */
+
+.phone-inbox-panel .phone-dock-head {
+    padding: 4px 4px 4px 12px;
+}
+.phone-inbox-panel .phone-dock-head > .phone-icon-button {
+    width: 44px;
+    height: 44px;
+}
+.phone-alerts-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+.phone-alerts-toggle:active {
+    background: var(--button-hover-bg);
+}
+.phone-inbox-panel .phone-menu {
+    top: 46px;
+    width: 264px;
+}
+.phone-inbox-panel .phone-menu button {
+    min-height: 44px;
+}
+
+.phone-inbox-section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 4px 0 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.phone-inbox-section h2 {
+    margin: 0;
+    font: inherit;
+}
+
+.phone-dock-list > section + section {
+    border-top: 1px solid var(--border-color);
+}
+.phone-inbox-fold {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding-right: 12px;
+    font: inherit;
+    color: inherit;
+}
+.phone-inbox-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ph-fg-93c5fd);
+}
+.phone-inbox-action:active {
+    background: var(--button-hover-bg);
+}
+.phone-inbox-action:disabled {
+    opacity: 0.5;
+}
+
+.phone-inbox-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+.phone-inbox-row + .phone-inbox-row {
+    border-top: 1px solid var(--ph-ln-255-255-255-004);
+}
+.phone-inbox-open {
+    grid-column: 1;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 4px 10px 12px;
+    text-align: left;
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+}
+.phone-inbox-row > .phone-inbox-open:last-child {
+    grid-column: 1 / -1;
+    padding-right: 12px;
+}
+.phone-inbox-open:active,
+.phone-inbox-bot:active {
+    background: var(--button-hover-bg);
+}
+.phone-inbox-kind-icon {
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: var(--text-secondary);
+}
+.phone-inbox-row[data-kind='login'] :is(.phone-inbox-kind-icon, .phone-inbox-kind) {
+    color: var(--ph-fg-fbbf24);
+}
+.phone-inbox-row[data-kind='review'] :is(.phone-inbox-kind-icon, .phone-inbox-kind) {
+    color: var(--ph-fg-93c5fd);
+}
+.phone-inbox-row[data-kind='question'] :is(.phone-inbox-kind-icon, .phone-inbox-kind) {
+    color: var(--ph-fg-196-181-253);
+}
+.phone-inbox-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.phone-inbox-who {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.phone-inbox-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 600;
+}
+.phone-inbox-meta {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.phone-inbox-words {
+    margin-top: 2px;
+    font-size: 14px;
+    line-height: 20px;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+.phone-inbox-row[data-read] :is(.phone-inbox-name, .phone-inbox-words) {
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+.phone-inbox-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    min-height: 44px;
+    height: 48px;
+    border-radius: 10px;
+    color: var(--text-secondary);
+}
+.phone-inbox-check:active {
+    background: var(--button-hover-bg);
+}
+.phone-inbox-check:disabled {
+    opacity: 0.5;
+}
+.phone-inbox-under {
+    grid-column: 1 / -1;
+    margin-top: -8px;
+    padding: 0 12px 8px 38px;
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--text-secondary);
+}
+.phone-inbox-under p {
+    margin: 4px 0 2px;
+}
+.phone-inbox-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 13px;
+    color: var(--ph-fg-93c5fd);
+}
+.phone-inbox-link span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-inbox-bot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 12px;
+    text-align: left;
+    color: var(--text-primary);
+}
+.phone-inbox-bot > svg {
+    flex-shrink: 0;
+    color: var(--text-tertiary);
+}
+.phone-inbox-bot-count {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 13px;
+    color: var(--ph-fg-fbbf24);
+}
+.phone-inbox-note {
+    margin: 0;
+    padding: 24px 16px;
+    font-size: 13px;
+    line-height: 19px;
+    color: var(--text-secondary);
+}
+
+.phone-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0 12px 10px;
+    padding: 10px 12px 2px;
+    border: 1px solid var(--ph-ln-248-113-113-04);
+    border-radius: 10px;
+}
+.phone-bot-sheet-body > .phone-answer {
+    flex-shrink: 0;
+    margin: 0;
+}
+.phone-answer[data-state='sending'] {
+    border-color: var(--border-color);
+}
+.phone-answer p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.phone-answer-item {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--text-secondary);
+}
+.phone-answer-words {
+    max-height: 30dvh;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    font-size: 14px;
+    line-height: 20px;
+}
+.phone-answer-label {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.phone-answer-why {
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--ph-fg-fca5a5);
+}
+.phone-answer[data-state='sending'] .phone-answer-why {
+    color: var(--text-secondary);
+}
+.phone-answer-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-left: -8px;
+}
+.phone-answer-foot:empty {
+    height: 8px;
+}
+
+.phone-sidebar-head .phone-inbox-button {
+    width: 44px;
+    height: 44px;
+}
+.phone-inbox-button .phone-menu-badge {
+    top: 5px;
+    right: 5px;
+}
+/* unread requests on the drawer's button: its number stays the sessions waiting on their screens */
+.phone-menu-inbox {
+    position: absolute;
+    right: 7px;
+    bottom: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--ph-bg-f59e0b);
+    color: var(--ph-fg-111);
+}

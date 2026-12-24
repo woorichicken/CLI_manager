@@ -33,7 +33,7 @@ import type { BotPictureBytes } from '../botProfile'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
-import type { PhoneInboxDeps } from './phoneInbox'
+import { phoneInbox, sentAnswers, type PhoneBell } from './phoneInboxRows'
 import type { PhoneJobsDeps } from './phoneJobs'
 import { PhonePush } from './PhonePush'
 import { PhoneServer } from './PhoneServer'
@@ -111,7 +111,8 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
-    inbox?: PhoneInboxDeps
+    /** the Mac's bell. Absent: no inbox on the phone */
+    inbox?: PhoneBell
     jobs?: PhoneJobsDeps
     /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
     otherMacs?(): HostReachView[]
@@ -206,6 +207,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const botOfSession = (homes: ReturnType<PhoneBotsDeps['homes']>) => (session: TerminalSession) =>
         (session.bot ? homes.find((bot) => bot.name === session.bot) : undefined) ?? deps.remoteBotOf?.(session)
     const shownBotNames = (): string[] => shownBots().map((bot) => bot.name)
+    const phoneMacs = (saved = deps.store.get('settings') as UserSettings | undefined) =>
+        resolvePhoneMacOrder((saved?.phone ?? DEFAULT_PHONE).macOrder, { self: tailscale.peek()?.selfMac ?? null, peers: tailscale.peek()?.peers ?? [] })
 
     const listSessions = (): PhoneSessionsResponse => {
         const dots = new Map(poller.snapshot().changes.map((c) => [c.sessionId, c]))
@@ -278,7 +281,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const showsTree = settings?.showSessionTree !== false
         const hosts = deps.otherMacs?.() ?? []
         const forest = mergedForest(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []), hosts)
-        const otherMacs = phoneOtherMacs({ hosts, forest, macs: resolvePhoneMacOrder((settings?.phone ?? DEFAULT_PHONE).macOrder, { self: tailscale.peek()?.selfMac ?? null, peers: tailscale.peek()?.peers ?? [] }), maskLine })
+        const otherMacs = phoneOtherMacs({ hosts, forest, macs: phoneMacs(settings), maskLine })
         let bots: PhoneBot[] | undefined
         if (deps.bots && botsShown(settings)) {
             const items = botItems(deps.bots.checklists())
@@ -309,7 +312,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                       }
                   }
                 : {}),
-            ...(otherMacs.length > 0 ? { otherMacs } : {})
+            ...(otherMacs.length > 0 ? { otherMacs } : {}),
+            ...(inbox ? { needs: inbox.needs() } : {})
         }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
@@ -327,6 +331,19 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const session = own ? botOwnSession(own, workspaces()) : null
         return { ...answered, bot: assignee.name, n: index + 1, sessionId: session?.session.id ?? null }
     }
+    const inbox = deps.inbox && phoneInbox({
+        bell: deps.inbox,
+        sessionNames: () => {
+            const botOf = botOfSession(deps.bots?.homes() ?? [])
+            return new Map(workspaces().flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, botSessionTitle(session.name, botOf(session))] as const)))
+        },
+        hosts: () => deps.otherMacs?.() ?? [],
+        macs: phoneMacs,
+        checklists: () => deps.bots?.checklists() ?? [],
+        botNames: shownBotNames,
+        answer: answerBotItem
+    })
+    const botSentAnswers = (name: string) => sentAnswers(deps.bots?.checklists() ?? [], shownBotNames).filter((row) => row.bot === name)
     const botPicture = (name: string): BotPictureBytes | null => (shownBotNames().includes(name) ? deps.bots?.picture?.(name) ?? null : null)
 
     const botQuestions = (name: string): PhoneBotQuestion[] | null => {
@@ -441,8 +458,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
-        ...(deps.bots ? { botQuestions, botUpNext, openBot, answerBotItem, botPicture } : {}),
-        ...(deps.inbox ? { inbox: deps.inbox } : {}),
+        ...(deps.bots ? { botQuestions, botUpNext, botSentAnswers, openBot, answerBotItem, botPicture } : {}),
+        ...(inbox ? { inbox } : {}),
         ...(deps.jobs ? { jobs: deps.jobs } : {}),
         dock,
         conversation: deps.conversation,
