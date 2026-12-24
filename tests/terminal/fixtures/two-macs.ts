@@ -54,8 +54,8 @@ export interface Pair {
     daemonPid: number
 }
 
-/** `seeds`: more of each Mac's config.json. */
-export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown> } = {}): Promise<void> {
+/** `seeds`: more of each Mac's config.json, of the MacBook's settings, of each one's environment, and files put in the Mini's userData before it starts. */
+export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown>; macSettings?: Record<string, unknown>; miniEnv?: Record<string, string>; macEnv?: Record<string, string>; miniBeforeLaunch?: (userDataDir: string) => Promise<void> } = {}): Promise<void> {
     const apps: LaunchResult[] = []
     const temps: string[] = []
     let daemonPid = 0
@@ -70,8 +70,9 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
         const ticks = { CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500', CLIMANAGER_TEST_NOTICE_TICK_MS: '400' }
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('mini'), name: 'Mini work', sessions: [] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { ...ticks, HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_MAC_NAME: 'Mini' },
+            env: { ...ticks, ...seeds.miniEnv, HOME: box.home, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_MAC_NAME: 'Mini' },
             config: { sessionsFromOtherMacs: { enabled: true }, ...seeds.mini },
+            ...(seeds.miniBeforeLaunch ? { beforeLaunch: seeds.miniBeforeLaunch } : {}),
             ...(miniAppRoot ? { appRoot: miniAppRoot } : {})
         })
         apps.push(mini)
@@ -86,9 +87,9 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
         const macApi = temp('mac-api')
         const entry = { target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }
         const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('mac'), name: 'MacBook work', sessions: [] }], {
-            settings: { controlApi: { enabled: true, port: 0 } },
+            settings: { controlApi: { enabled: true, port: 0 }, ...seeds.macSettings },
             env: {
-                ...ticks, HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_MAC_NAME: 'MacBook', CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'),
+                ...ticks, ...seeds.macEnv, HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_MAC_NAME: 'MacBook', CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'),
                 CLIMANAGER_TEST_REMOTE_BRIDGE: `HOME=${q(box.home)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
             },
             // one Mac under two names, as an alias and an address would be

@@ -40,6 +40,10 @@ import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
 import { handlePhoneFile, isPhoneFilePath, phoneAttachmentImage, type PhoneFilesDeps } from './phoneFiles'
+import { handlePhoneInbox, maskFor, maskSentAnswer } from './phoneInbox'
+import type { PhoneInboxDeps } from './phoneInboxRows'
+import type { PhoneSentAnswer } from '../../shared/phoneInbox'
+import { handlePhoneJobs, type PhoneJobsDeps } from './phoneJobs'
 import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
@@ -149,6 +153,8 @@ export interface PhoneApiDeps {
     botPicture?(name: string): BotPictureBytes | null
     /** What the same bot has to do (its Mac list's «Up next»), unmasked as well. Null for no such bot. */
     botUpNext?(name: string): PhoneBotTodo[] | null
+    /** Answers the same bot is not known to have, unmasked as well. */
+    botSentAnswers?(name: string): PhoneSentAnswer[]
     /**
      * The bot's own session, opened in its home when it has none — the Mac row's press (BotService.open, nothing
      * typed). Never another session. Absent: no open route.
@@ -156,6 +162,12 @@ export interface PhoneApiDeps {
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
     /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
+    /** A person writes into this session from the phone: one Autocron opened in the background is theirs from here on. */
+    personWrites?(sessionId: string): void
+    /** absent: no inbox routes (phoneInbox.ts) */
+    inbox?: PhoneInboxDeps
+    /** absent: no Autocron routes (phoneJobs.ts) */
+    jobs?: PhoneJobsDeps
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
     /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
@@ -180,7 +192,7 @@ export interface PhoneBotAnswered extends PhoneBotAnswerResponse {
     sessionId: string | null
 }
 
-function refuseRevoked(res: http.ServerResponse): void {
+export function refuseRevoked(res: http.ServerResponse): void {
     send(res, 401, { status: 'rejected', reason: 'revoked', error: 'revoked', message: 'This device was disconnected from the Mac.' })
 }
 
@@ -198,7 +210,7 @@ function headerValue(req: http.IncomingMessage, name: string): string | null {
  * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
  * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
  */
-function askedByThePage(req: http.IncomingMessage): boolean {
+export function askedByThePage(req: http.IncomingMessage): boolean {
     const header = (name: string): string | undefined => {
         const value = req.headers[name]
         return Array.isArray(value) ? value[0] : value
@@ -210,6 +222,8 @@ function askedByThePage(req: http.IncomingMessage): boolean {
 }
 
 const DRIVE_ONLY = new Set(['send', 'draft-to-terminal', 'draft-from-terminal', 'cancel-queued', 'discard-queued', 'send-queued-now', 'interrupt', 'answer', 'attach', 'fork'])
+
+const WRITES = new Set(['send', 'send-queued-now', 'draft-to-terminal', 'answer'])
 
 export async function handlePhoneApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: PhoneApiDeps): Promise<void> {
     const path = url.pathname
@@ -469,7 +483,12 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, 404, { error: 'unknown_bot' })
             return
         }
-        const reply: PhoneBotQuestionsResponse = { questions: questions.map((question) => maskQuestion(question, deps)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, deps)) }
+        const sent = deps.botSentAnswers?.(name!) ?? []
+        const mask = maskFor(deps)
+        const reply: PhoneBotQuestionsResponse = {
+            questions: questions.map((question) => maskQuestion(question, mask)), upNext: (deps.botUpNext?.(name!) ?? []).map((item) => maskTodo(item, mask)),
+            ...(sent.length > 0 ? { sent: sent.map((row) => maskSentAnswer(row, mask)) } : {})
+        }
         send(res, 200, reply)
         return
     }
@@ -538,6 +557,9 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         send(res, 200, reply)
         return
     }
+
+    if (await handlePhoneInbox(req, res, path, method, deps)) return
+    if (await handlePhoneJobs(req, res, path, method, deps)) return
 
     const chat = /^\/api\/phone\/chat\/([^/]+)\/([a-z-]+)$/.exec(path)
     if (chat) {
@@ -658,6 +680,7 @@ async function handleChat(
     }
     const body = (await readJson(req)) ?? {}
     if (!deps.stillAllowed()) return refuseRevoked(res)
+    if (WRITES.has(action)) deps.personWrites?.(sessionId)
     // the service waits (flushes, its lane, the queue): it asks again before typing
     const sender: ChatSender = { origin: deps.owner, allowed: () => deps.stillAllowed() }
     switch (action) {
@@ -763,24 +786,24 @@ function maskPrompt(snapshot: ConversationSnapshot, maskLine: (text: string) => 
     return { ...snapshot, prompt }
 }
 
-function maskQuestion(question: PhoneBotQuestion, deps: PhoneApiDeps): PhoneBotQuestion {
+function maskQuestion(question: PhoneBotQuestion, mask: ReturnType<typeof maskFor>): PhoneBotQuestion {
     const lines = question.question.split('\n')
-    const masked = deps.maskLines ? deps.maskLines(lines) : lines.map(deps.maskLine)
+    const masked = mask.maskLines ? mask.maskLines(lines) : lines.map(mask.maskLine)
     return {
         ...question,
-        text: deps.maskLine(question.text),
-        checklistTitle: deps.maskLine(question.checklistTitle),
+        text: mask.maskLine(question.text),
+        checklistTitle: mask.maskLine(question.checklistTitle),
         question: masked.join('\n'),
-        replies: question.replies.map(deps.maskLine)
+        replies: question.replies.map(mask.maskLine)
     }
 }
 
-function maskTodo(item: PhoneBotTodo, deps: PhoneApiDeps): PhoneBotTodo {
+function maskTodo(item: PhoneBotTodo, mask: ReturnType<typeof maskFor>): PhoneBotTodo {
     return {
         ...item,
-        text: deps.maskLine(item.text),
-        checklistTitle: deps.maskLine(item.checklistTitle),
-        wait: item.wait === null ? null : deps.maskLine(item.wait)
+        text: mask.maskLine(item.text),
+        checklistTitle: mask.maskLine(item.checklistTitle),
+        wait: item.wait === null ? null : mask.maskLine(item.wait)
     }
 }
 
@@ -808,7 +831,7 @@ function memoWriteOf(raw: Buffer): { pages: string[]; revision: string } | 'too_
 }
 
 /** A session id from the path: a broken `%` sequence names no session (404), it does not throw. */
-function decodedSegment(segment: string): string | null {
+export function decodedSegment(segment: string): string | null {
     try {
         return decodeURIComponent(segment)
     } catch {

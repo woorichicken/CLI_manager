@@ -10,7 +10,7 @@ import { ControlApiError, ControlApiService, ControlApiStore } from './ControlAp
 import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
-import type { CronInput } from '../shared/autocron'
+import { CRON_OWNER_BOT_FEATURE, type CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
 import { ITEM_CHANGED_CODE } from './OwnerCalls'
@@ -122,6 +122,21 @@ function optionalNumber(value: unknown, key: string): number | undefined {
     const n = typeof value === 'string' ? Number(value) : value
     if (typeof n !== 'number' || !Number.isFinite(n)) throw new ControlApiError(400, 'bad_request', `${key} must be a number`)
     return n
+}
+
+/** What POST /v1/inbox reads of a body. The MCP tool inbox_notify does not come this way and refuses on its own (controlApiMcp). */
+const INBOX_BODY_FIELDS = ['kind', 'text', 'url', 'sessionId'] as const
+
+/** A body key the route does not read is a caller's mistake (a link sent as `link` is silently lost) — refused, like PATCH /v1/settings refuses an unknown setting. */
+function rejectUnknownFields(body: Record<string, unknown>, known: readonly string[], path: string): void {
+    const unknown = Object.keys(body).filter((key) => !known.includes(key))
+    if (unknown.length === 0) return
+    throw new ControlApiError(
+        400,
+        'unknown_field',
+        `Unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((key) => `"${key}"`).join(', ')}. ${path} takes: ${known.join(', ')}.`,
+        { fields: unknown, known }
+    )
 }
 
 function controlledOnly(query: URLSearchParams): boolean {
@@ -460,14 +475,14 @@ export class ControlApiServer {
             const rest = (ctx.path ?? '').split('/').slice(4).join('/')
             const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
                 method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
-                ...(method === 'POST' ? { body: ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, ...service.askerHere(ctx.caller) } : ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
             }), ctx.forwarded)
             return there ? there.body : handler(ctx)
         }
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', 'input-require-agent', ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CRON_OWNER_BOT_FEATURE, 'input-require-agent', ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -628,7 +643,8 @@ export class ControlApiServer {
             route('GET', '/v1/bots/:name/webhooks', ({ params }) => service.listBotWebhooks(params.name)),
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
-            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
+            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller, forwarded }) =>
+                service.wakeBot(params.name, body.prompt, { client, caller }, forwarded && body.byPerson === true)),
             route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
             route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
             route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),
@@ -695,8 +711,9 @@ export class ControlApiServer {
                 return service.renameSessionFolder(params.folder, name)
             }),
             route('DELETE', '/v1/session-folders/:folder', ({ params }) => service.deleteSessionFolder(params.folder)),
-            route('POST', '/v1/inbox', ({ body, client, caller }) =>
-                service.notifyInbox({
+            route('POST', '/v1/inbox', ({ body, client, caller }) => {
+                rejectUnknownFields(body, INBOX_BODY_FIELDS, 'POST /v1/inbox')
+                return service.notifyInbox({
                     kind: body.kind,
                     text: body.text,
                     url: body.url,
@@ -704,7 +721,7 @@ export class ControlApiServer {
                     client,
                     caller
                 })
-            ),
+            }),
             route('GET', '/v1/hosts', () => service.listRemoteHosts()),
             route('POST', '/v1/hosts', ({ body }) => created(service.addRemoteHost(body))),
             route('POST', '/v1/hosts/:host', ({ params, body }) => service.updateRemoteHost(params.host, body)),
@@ -787,12 +804,12 @@ export class ControlApiServer {
                         body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
                     )
                 ),
-                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller }) => ({
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => ({
                     checklist: service.updateChecklistItem(
                         params.checklist,
                         params.item,
                         { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
-                        caller
+                        forwarded ? service.askerElsewhere(body.askedBy, body.askedOn) : caller
                     )
                 }))),
                 route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
@@ -816,7 +833,8 @@ export class ControlApiServer {
                 })
             }),
             ...this.cronRoutes(),
-            ...this.queueRoutes()
+            ...this.queueRoutes(),
+            ...this.resourceRoutes()
         ]
     }
 
@@ -838,7 +856,7 @@ export class ControlApiServer {
         const jobNow = ({ cron }: Record<string, string>): string => cronRev(job(cron))
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
-            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
+            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, ownerBot: body.ownerBot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),
@@ -889,6 +907,16 @@ export class ControlApiServer {
             }),
             route('POST', '/v1/crons/:cron/pause', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: false })).cron }))),
             route('POST', '/v1/crons/:cron/resume', onRev(jobNow, ({ params }) => ({ cron: checked(crons().update(job(params.cron).id, { enabled: true })).cron })))
+        ]
+    }
+
+    private resourceRoutes(): Route[] {
+        const { service } = this.options
+        const asked = (query: URLSearchParams): Record<string, string> => Object.fromEntries(query)
+        return [
+            route('GET', '/v1/resources', () => service.resources()),
+            route('GET', '/v1/resources/history', ({ query }) => service.resourceHistory(asked(query))),
+            route('GET', '/v1/resources/at', ({ query }) => service.resourcesAt(asked(query)))
         ]
     }
 

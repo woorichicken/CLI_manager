@@ -58,9 +58,14 @@ const LEGEND_STATES: ReadonlyArray<{ state: SessionScreenState; label: string }>
     { state: 'idle', label: 'idle' }
 ]
 
-const SEGMENT = 'flex items-center h-7 rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
+const SEGMENT_BOX = 'items-center h-7 rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
+const SEGMENT = `flex ${SEGMENT_BOX}`
 const segmentItem = (on: boolean): string =>
     `h-full flex items-center px-2.5 rounded transition-colors ${on ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200'}`
+
+/** Two halves of one width (744e25cc): the wider label's, up to 170px. */
+const SCOPE_SWITCH = `grid grid-cols-2 ${SEGMENT_BOX} max-w-full`
+const scopeHalf = (on: boolean): string => `${segmentItem(on)} w-full min-w-0 justify-center`
 
 /**
  * The Map tab's top row (mock mapBar): «Map» · All sessions | Around <session> ▾ · (Around) List | Map and the
@@ -107,17 +112,17 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
             >
                 <ChevronLeft size={15} />
             </button>
-            <div className={SEGMENT} role="group" aria-label="Which sessions" data-map-scope={aroundId ? 'around' : 'all'}>
-                <button type="button" className={segmentItem(!aroundId)} onClick={onAll} aria-pressed={!aroundId} data-map-scope-all>
+            <div className={SCOPE_SWITCH} role="group" aria-label="Which sessions" data-map-scope={aroundId ? 'around' : 'all'}>
+                <button type="button" className={scopeHalf(!aroundId)} onClick={onAll} aria-pressed={!aroundId} data-map-scope-all>
                     All sessions
                 </button>
-                <div className="relative h-full" ref={pickerRef}>
+                <div className="relative h-full min-w-0 max-w-[170px]" ref={pickerRef}>
                     <button
                         type="button"
-                        className={`${segmentItem(Boolean(aroundId))} gap-1 max-w-[260px]`}
+                        className={`${scopeHalf(Boolean(aroundId))} gap-1`}
                         aria-pressed={Boolean(aroundId)}
                         aria-expanded={picking}
-                        title={aroundId ? 'Pick another session for the middle' : 'One session in the middle'}
+                        title={aroundId ? `Around ${aroundName} — pick another session for the middle` : 'One session in the middle'}
                         onClick={() => {
                             if (aroundId) setPicking(open => !open)
                             else if (fallbackAroundId) onAround(fallbackAroundId)

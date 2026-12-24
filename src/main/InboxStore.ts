@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import { INBOX_KINDS, InboxKind, InboxRequest } from '../shared/types'
+import { cutText } from '../shared/cutText'
 import type { ReadRequest } from '../shared/sharedInbox'
 import type { RelationStore } from './SessionRelations'
 
@@ -46,7 +47,7 @@ export function checkInboxInput(input: InboxInput): InboxCheck {
     }
 
     if (typeof input.text !== 'string') return { ok: false, message: 'text is required' }
-    const text = input.text.replace(/\s+/g, ' ').trim().slice(0, INBOX_TEXT_MAX).trim()
+    const text = cutText(input.text.replace(/\s+/g, ' ').trim(), INBOX_TEXT_MAX).trim()
     if (!text) return { ok: false, message: 'text is required' }
 
     if (input.url === undefined || input.url === null || input.url === '') return { ok: true, kind, text }
@@ -74,7 +75,9 @@ export function checkInboxInput(input: InboxInput): InboxCheck {
 export class InboxStore {
     constructor(
         private readonly store: RelationStore,
-        private readonly onChange: (requests: InboxRequest[]) => void = () => {}
+        private readonly onChange: (requests: InboxRequest[]) => void = () => {},
+        /** A request nobody has seen yet, never a repeat of an unread one. */
+        private readonly onNew: (request: InboxRequest) => void = () => {}
     ) {}
 
     list(options: { unreadOnly?: boolean } = {}): InboxRequest[] {
@@ -116,6 +119,7 @@ export class InboxStore {
             client: input.client
         }
         this.save(trimToCap([request, ...all]))
+        this.onNew(request)
         return { request, created: true }
     }
 

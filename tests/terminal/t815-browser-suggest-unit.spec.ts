@@ -176,7 +176,10 @@ test('the history has one reader: the window of this Mac', () => {
     const root = path.join(__dirname, '../../src')
     const holding = (word: RegExp): string[] => fs.readdirSync(root, { recursive: true, encoding: 'utf8' })
         .filter((file) => /\.tsx?$/.test(file) && word.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
-    expect(holding(/BrowserVisits\b|browser-visits\.json/)).toEqual(['main/browser/BrowserVisits.ts', 'main/browser/browserSetup.ts'])
+    expect(holding(/BrowserVisits\b|browser-visits\.json/)).toEqual(['main/browser/BrowserVisits.ts', 'main/browser/browserSetup.ts', 'main/phone/phoneInbox.ts'])
+    // the phone's inbox takes the check of an address from there, not the history
+    const inbox = fs.readFileSync(path.join(root, 'main/phone/phoneInbox.ts'), 'utf8')
+    expect(inbox.match(/.*(?:BrowserVisits\b|browser-visits).*/g)).toEqual(["import { visitUrl } from '../browser/BrowserVisits'"])
     expect(holding(/browser-suggest'|browser-clear-visits'/)).toEqual(['main/browser/browserSetup.ts', 'preload/index.ts'])
     expect(holding(/browser\.(?:suggest|clearVisits)\(/)).toEqual(['renderer/src/components/Browser/AddressSuggestions.tsx'])
 })

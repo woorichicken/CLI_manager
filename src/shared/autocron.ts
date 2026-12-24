@@ -1,4 +1,5 @@
 import type { MissedPolicy } from './cron'
+import { AGENT_CLIS } from './gettingStarted'
 
 /**
  * Autocron — jobs CLI Manager starts on a schedule, shown in the Loop tab's «Autocron»
@@ -36,6 +37,11 @@ export interface CronJob {
     /** mode bot: the bot to wake (its home folder's name). */
     bot?: string
     /**
+     * modes new and attach: the bot this job belongs to — its bot screen lists the job. A label only: the bot is not
+     * woken, and the job runs the same without it. A `bot` job belongs to the bot it wakes (`botOfCron`).
+     */
+    ownerBot?: string
+    /**
      * mode bot: `tidy` wakes the bot with BOT_TIDY_PROMPT (src/shared/botMemoryTidy.ts) instead of `prompt` — it writes
      * a tidy-up draft of its MEMORY.md and the app checks and writes it. Absent: the prompt.
      */
@@ -54,6 +60,9 @@ export interface CronJob {
 }
 
 export type CronBotTask = 'tidy'
+
+/** `GET /v1/health` lists it when this app keeps a job's `ownerBot`: an app without it drops the field and says nothing. */
+export const CRON_OWNER_BOT_FEATURE = 'cron-owner-bot'
 
 /**
  * - started: the session was opened / the loop received the prompt
@@ -103,12 +112,36 @@ export interface CronView extends CronJob {
     problem?: string
     /** Made over the Control API while the API is off: it waits until the API is on again. */
     apiOff?: boolean
+    /** `ownerBot` names no bot on this Mac (removed or renamed). Said, not a problem: the job runs all the same. */
+    ownerBotMissing?: boolean
 }
 
 export interface CronState {
     crons: CronView[]
     /** Newest first, all jobs. */
     runs: CronRun[]
+}
+
+/** The bot whose screen lists the job: the one it wakes, else the one it was put under. */
+export function botOfCron(job: Pick<CronJob, 'mode' | 'bot' | 'ownerBot'>): string | undefined {
+    return job.mode === 'bot' ? job.bot : job.ownerBot
+}
+
+const SCRIPT_RUNNERS = new Set(['node', 'bun', 'deno', 'npx', 'pnpm', 'npm', 'yarn', 'sh', 'bash', 'zsh', 'python', 'python3', 'uv', 'ruby', 'perl', 'osascript', 'make'])
+
+export type CronRunsKind = 'bot' | 'loop' | 'script' | 'session'
+
+/** What a job starts, for a row that has no room for the whole command: folders are left off its paths. */
+export function cronRuns(job: Pick<CronJob, 'mode' | 'agent' | 'template'>): { kind: CronRunsKind; words: string } {
+    if (job.mode === 'bot') return { kind: 'bot', words: '' }
+    if (job.mode === 'attach') return { kind: 'loop', words: 'types into a loop' }
+    if (job.template) return { kind: 'session', words: `template "${job.template}"` }
+    const command = job.agent?.trim() ?? ''
+    const words = command.replace(/(^|\s)[~.\w@-]*\/(?:[^\s/]+\/)*(?=[^\s/])/g, '$1')
+    const first = command.split(/\s/)[0]
+    const program = first.slice(first.lastIndexOf('/') + 1)
+    const agent = (AGENT_CLIS as readonly string[]).includes(program)
+    return { kind: !agent && (first.includes('/') || SCRIPT_RUNNERS.has(program)) ? 'script' : 'session', words }
 }
 
 /** Fields a person or a client sends to make or edit a job. Absent = unchanged (edit) / default (create). */
@@ -121,6 +154,8 @@ export interface CronInput {
     cwd?: unknown
     loopProjectId?: unknown
     bot?: unknown
+    /** A bot's name, or null / '' for none. */
+    ownerBot?: unknown
     /** `"tidy"`, or null / `"prompt"` for the prompt. */
     task?: unknown
     prompt?: unknown

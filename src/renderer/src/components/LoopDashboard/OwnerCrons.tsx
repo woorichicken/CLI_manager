@@ -5,6 +5,7 @@ import { asOfWords } from '../../../../shared/hostCatalog'
 import type { OwnerCronAction, OwnerCronDetail, OwnerMac } from '../../../../shared/sharedCrons'
 import { useOwnerCron, type OwnerCron } from '../../hooks/useSharedCrons'
 import { screenChoiceCount } from '../../utils/screenChoice'
+import { ownerBotWords } from './AutocronOwnerBotField'
 import { formatWhen, MISSED_LABELS, runDetail, RunStatus } from './AutocronPanel'
 
 /** The Mac a job is on; grey, with the time it last answered, while it does not. */
@@ -115,11 +116,13 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
     const what = copy.mode === 'new' ? `New ${copy.runs} session in ${whole?.cwd ?? copy.folder ?? 'a folder'}` : copy.mode === 'bot' ? (copy.tidy ? `Tidies the memory of the bot "${copy.runs}"` : `Wakes the bot "${copy.runs}"`) : 'Types into a loop'
     const off = readOnly !== null || busy !== null
     const enabled = whole?.enabled ?? copy.enabled
+    const ownerBot = copy.mode === 'bot' ? undefined : whole ? whole.ownerBot : copy.ownerBot
     const rows: Array<[string, React.ReactNode]> = [
         ['Runs on', mac.name],
         ['Schedule', <span key="s" className="font-mono">{whole?.schedule ?? copy.schedule}</span>],
         ['Next run', !mac.reachable ? `not while ${mac.name} is off` : !enabled ? 'paused' : whole?.apiOff ? `waits for the Control API on ${mac.name}` : formatWhen(whole?.nextRunAt ?? copy.nextRunAt)],
         ...(whole ? [['If missed', `${MISSED_LABELS[whole.missed.policy]}${whole.missed.policy === 'once' ? ` (within ${whole.missed.withinMinutes / 60} h)` : ''}`] as [string, React.ReactNode]] : []),
+        ...(ownerBot ? [['Belongs to', <span key="b" className={whole?.ownerBotMissing ? 'text-amber-300' : undefined} data-testid="autocron-owner-bot-line">{ownerBotWords(ownerBot, whole?.ownerBotMissing, mac.name)}</span>] as [string, React.ReactNode]] : []),
         ['Prompt', <span key="p" className="font-mono whitespace-pre-wrap">{copy.tidy ? 'Tidy memory — the tidy-up request' : whole?.prompt ?? `${copy.prompt}${copy.cut ? ' …' : ''}`}</span>]
     ]
 

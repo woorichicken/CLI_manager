@@ -82,6 +82,6 @@ export function useOwnerCron(cron: OwnerCron, saved: OwnerCronDetail | null = nu
         return () => {
             newest.current++
         }
-    }, [reload, copy.rev, copy.lastRun?.at, copy.lastRun?.status, copy.lastRun?.note, copy.lastRun?.sessionId])
+    }, [reload, copy.rev, copy.ownerBot, copy.lastRun?.at, copy.lastRun?.status, copy.lastRun?.note, copy.lastRun?.sessionId])
     return { ...read, settle }
 }

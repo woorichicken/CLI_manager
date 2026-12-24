@@ -32,7 +32,7 @@ export const postJson = <T>(path: string, body: unknown, init?: RequestInit): Pr
     request<T>(path, { ...init, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
 /** A device disconnected while the Mac was reading gets a 401 with a `status`: an error here, not what was asked for. */
-export const getJson = <T>(path: string): Promise<T> => request<T>(path, undefined, true)
+export const getJson = <T>(path: string, init?: RequestInit): Promise<T> => request<T>(path, init, true)
 
 export const getMe = (): Promise<PhoneMe> => getJson<PhoneMe>(PHONE_API.me)
 

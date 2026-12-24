@@ -1,9 +1,9 @@
 ---
-description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots
+description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots, the inbox or Autocron jobs
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-24
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -179,6 +179,67 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
 - **Still on the Mac.** Making a bot, Wake… with words, End session, the memory and its tidy-up, Remove from Sidebar,
   and any checklist that is not a bot's.
 
+## Amendment 2026-12-24 — the phone sees Autocron jobs, pauses them and runs one now
+
+The person, 2026-12-24, asked for the Mac's work to be reachable from the phone, and set how far for Autocron: see the
+jobs, pause or resume one, run one now. Making, editing and deleting a job stay on the Mac.
+
+- **What «Run now» is.** It starts a job the Mac already has, with the prompt, folder and command kept there: the phone
+  sends which job and nothing else. The run may open a session, as the schedule would have at its time. The phone still
+  makes no job and no session of its own, and nothing it sends becomes a prompt, a folder or a command.
+- **Seeing.** `GET /api/phone/jobs` lists this Mac's jobs and the other Macs' copies
+  ([0034](0034-shared-work-has-one-owner-mac.md)); `GET /api/phone/jobs/<mac|here>/<job>` is one job with its prompt and
+  its last 50 runs, read from the Mac that has it. Watch and drive devices read both, only from the phone page itself.
+  Names, commands, notes and prompts are masked; a job's folder is not sent. While its Mac does not give the job, the
+  answer is the copy kept here and why (`copyOnly`), and the page offers no action. Looking makes no session list, and
+  another Mac's job is read again every 30 seconds while nothing goes on (each read is two ssh connections), every 3
+  while a run is followed.
+- **Acting.** `POST /api/phone/jobs/<mac|here>/<job>/<run|pause|resume>` `{ rev, press }`: `drive` only (403
+  `view_only`), the Host/Origin checks as every POST, the device asked again after the body (401). A job is found by its
+  id, never by a name (404). `rev` is the job as the phone read it: changed since, 409 `changed` and nothing is done.
+  Pause and resume are what the Control API's do; another Mac's job is asked of that Mac, once.
+- **Never twice, never called done when it is not known.** `press` names one press: the same one arriving again (a
+  browser resends a POST when a kept connection dies) gets the first answer. A lost answer is 504 `unknown`, or none at
+  all: the page says it may or may not have started, sends nothing again, and keeps the button off while it watches the
+  runs, which say what happened. «Run now» takes two taps.
+- **The log.** On this Mac, the job's last session gets a `phone-input` line («ran its Autocron job now», «paused …»)
+  when it still exists.
+- **A run's background session.** Autocron closes one after ten quiet minutes. Words sent into it from the phone, in the Chat or the
+  terminal, bring it into the lists as opening it on the Mac does, and it is no longer closed (T1044). Reading it changes nothing.
+  One that runs on another Mac is hidden there, not here: that Mac is asked to open the run (`POST /v1/crons/:id/open`, what
+  opening a run from the Loop tab asks), once a session, not once a key (`HostSessionKeeper`, T1043). The words go in either
+  way; when that Mac is older or does not answer, the log and the session's events say it was not told (once, when it is not known to be a run's session), and the next message asks again.
+
+## Amendment 2026-12-24 — the phone reads the inbox and marks it read, and sends an undelivered answer again
+
+The person, 2026-12-24, asked for the phone to be of use while away from the Mac («연결적으로 쓸수 있도록»): what sessions ask for
+has to be seen there, and an answer given there must not be lost without a word.
+
+- **Seeing.** `GET /api/phone/inbox` is the Mac's bell — this Mac's requests and the other Macs' copies
+  ([0034](0034-shared-work-has-one-owner-mac.md) slice 6) — and the answers to bots' questions that never reached the bot
+  (`canSendAnswerAgain`; only the bots the phone shows). Watch and drive read it, from the phone page only (another site 403). Every
+  text is masked. A link goes along only when it is a web address the mask leaves alone and is not the Mac itself (`localhost`,
+  `127.*`, `[::1]`, `0.0.0.0`, `*.local`); a view-only device gets none that may sign it in (`visitUrl`: codes,
+  invites, resets; and any address with a login in it or something after `#`, which that check does not see), nor one written in the
+  words of a request, of an answer or of a bot's question sheet (`maskFor`). Else the row says that there is one. The list's
+  poll carries `needs`, the count on the bell in the list's head: the number the Mac's bell last counted and the checklists that
+  poll has read, no read of its own. The same button holds the alerts switch now.
+- **Marking.** `POST /api/phone/inbox/read` `{ requests: [{ id, seenAt, clear? }] }`, `drive` only, asked again after the
+  body. The phone names what it showed: «Mark all read» and «Clear read» leave a request that came, or was asked again, since.
+  A request of another Mac is told to that Mac by `SharedInbox`. Opening a session reads nothing, as on the Mac (b165acc4).
+- **Opening.** A row opens its session's Chat. One of another Mac that is no session here opens on that Mac's own phone page, by the
+  rule of its list rows: only an address the person's Mac order has switched on, else a line says why not. So does one of this Mac's
+  that its lists leave out (Show Worktrees or Show Playground off).
+- **Sending again.** `POST /api/phone/inbox/send-again` `{ checklistId, itemId, answerId? }`, `drive` only. The phone names the
+  answer, the Mac has its words, and it goes the way of the checklist panel's Send again: an answer on its way, one that arrived, or
+  one that may have arrived is refused (409). A bot's question sheet shows what became of an answer the same way.
+- **Alerts.** A session's new request (never a repeat of an unread one) is a push: «<session> asks you», the masked text cut at 120
+  characters without addresses. The first goes out at once, whatever that session's last alert was, and not while someone uses the
+  Mac; its others within the minute are one «N more requests» at the end of it, dropped with the session or the phone switched off.
+  In that minute the end of the session's turn is not told on top; a question on its screen is. The other Macs'
+  requests are told by those Macs. «A session finished» to its lead (0037) stays off the phone.
+- **Still on the Mac.** Replying in the row, links of other apps, and Send anyway for an answer that may have arrived.
+
 ## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
 
 `sw.js` previously kept no cache. To let a phone reach another Mac when this Mac is already off (or its app is closed behind `tailscale serve`), `sw.js` now pre-caches a small offline fallback page (`/phone/offline.html`, `/phone/offline.js`, `/phone/icon-192.png`) and serves it on failed main-page navigations (network error or 502–504, never `/doc/` frames or `/api/`). The offline page reads the Mac order saved in same-origin `localStorage` from `/api/phone/me` and probes each other Mac via `/phone/icon-192.png` (`img-src` allows `https://*.ts.net`, while `connect-src 'self'` and every `/api/phone/` access rule stay unchanged). Pairing cookies and Web Push subscriptions remain per origin. See [0024](0024-host-keeps-serving-what-runs-on-it.md) «Slice 4».
@@ -189,9 +250,9 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   «Phone on · n connected» with a one-click off, so it is not forgotten. Quitting turns it off.
 - Screen words the phone shows (a question line, a card's text) go through `maskSecrets`; the raw
   terminal stream does not — the phone sees the terminal as the Mac does.
-- Alerts (Web Push, `web-push`, MPL-2.0) carry the session name and the question line to Apple's or
+- Alerts (Web Push, `web-push`, MPL-2.0) carry the session name and the question or request line to Apple's or
   Google's push service, encrypted for the device. Never while someone uses the app at the Mac; once a
-  minute per session.
+  minute per session, and a session's inbox requests apart from that: the first, then one line for the rest of the minute.
 - Text the phone types goes in like typed keys; the session's event log records `phone-input` with
   what happened (never the text). Two people typing at once is not arbitrated — no more than today.
 - An iPhone needs the Home Screen app and iOS 16.4+ for alerts.
