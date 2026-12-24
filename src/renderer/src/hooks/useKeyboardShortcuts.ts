@@ -18,7 +18,7 @@ import {
 import { isMac } from '../utils/platform'
 import { CHORD_TIMEOUT_MS, keyFromCode, shortcutMatches } from '../../../shared/shortcutKeys'
 import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
-import { inputOf } from '../utils/sessionInputFocus'
+import { dialogInFront, inputOf, onScreen, PAGE_AREA } from '../utils/sessionInputFocus'
 
 interface UseKeyboardShortcutsConfig {
     settings: UserSettings
@@ -123,9 +123,30 @@ function findInChatBlocked(): boolean {
     return dialogInFront()
 }
 
-/** A dialog covers the app: a file preview or anything aria-modal (New session, a confirm). */
-function dialogInFront(): boolean {
-    return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
+/** Windows over the app: a file preview, anything aria-modal, or a layer over the whole window (Role and tags, the diff). */
+const WINDOWS_OVER_THE_APP = '[data-file-preview], [aria-modal="true"], .fixed.inset-0'
+/** The narrow Loop tab's list, marked aria-modal for Esc: a part of its page, not a window over it. */
+const PAGE_DRAWERS = '[data-loop-list-drawer], [data-autocron-list-drawer]'
+
+/**
+ * A window drawn inside one Chat (Reply in thread) covers that session alone; any other covers them all. With a page tab
+ * in front (`sessionId` null) the sessions, and such a window with them, are under the page: only one in the page counts.
+ * A window that holds the keyboard counts whatever pane is marked active — a click into a Chat does not mark its pane.
+ */
+function covers(element: HTMLElement, sessionId: string | null): boolean {
+    const sessions: Array<string | undefined> = []
+    for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+        if (getComputedStyle(at).position === 'fixed') return true
+        if (at.dataset.sessionId) sessions.push(at.dataset.sessionId)
+    }
+    if (sessions.length === 0) return true
+    if (sessionId === null) return element.closest(PAGE_AREA) !== null
+    return element.contains(document.activeElement) || sessions.includes(sessionId)
+}
+
+/** The session a shortcut acts on (null: a page tab is in front) is out of sight behind a window that is on screen. */
+function sessionCovered(sessionId: string | null): boolean {
+    return Array.from(document.querySelectorAll(WINDOWS_OVER_THE_APP)).filter((element) => !element.matches(PAGE_DRAWERS)).filter(onScreen).some((element) => covers(element, sessionId))
 }
 
 /** A real text field has the caret — not xterm's hidden textarea, nor the chat's message box for a key it does not edit with. */
@@ -337,6 +358,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             }
             return activeSession?.id ?? null
         }
+        /** Asked by the keys that end a session or a tab, or clear a terminal; the others work behind a window. */
+        const behindWindow = (): boolean => sessionCovered(pageTabInFront ? null : activeSessionId())
 
         const handleKeyDown = (e: KeyboardEvent) => {
             // Handle chord mode: waiting for number key after Cmd+T
@@ -464,7 +487,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 e.preventDefault()
                 e.stopPropagation()
                 // A modal is in front: the tab behind it is not what the user is looking at.
-                if (settingsOpen || fileSearchOpen) return
+                if (settingsOpen || fileSearchOpen || behindWindow()) return
                 // A held ⌘W does one press, never its repeats (fb-1204b 63e93f3f · PR #291 review 2): the first ends a
                 // page panel's session or closes the page tab, and the repeats — read with this render's state — would go
                 // on to close the tab and end the session under it, or end session after session in a row.
@@ -481,7 +504,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 if (!matchShortcut(e, shortcuts[action])) continue
                 e.preventDefault()
                 e.stopPropagation()
-                if (e.repeat || settingsOpen || fileSearchOpen) return
+                if (e.repeat || settingsOpen || fileSearchOpen || (action !== 'toggleTabPin' && behindWindow())) return
                 // Close Tab works from a text field as ⌘W does; the others are left to the field
                 if (action !== 'closeTab' && typingInField(e)) return
                 console.log(`[Shortcuts] matched: ${action}`)
@@ -551,6 +574,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     }
                 },
                 clearSession: () => {
+                    if (behindWindow()) return
                     // Clear the currently active session
                     if (splitLayout && splitLayout.sessionIds.length > 0) {
                         // In split view, clear the active pane's session
