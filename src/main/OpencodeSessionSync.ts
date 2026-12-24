@@ -286,7 +286,7 @@ function firstPlainWord(words: readonly string[]): string | undefined {
 
 /** The session `--session <id>` / `-s <id>` / `--session=<id>` names, or null. */
 export function namedSession(args: string): string | null {
-    const rest = opencodeArguments(args) ?? []
+    const rest = beforePrompt(opencodeArguments(args) ?? [])
     for (let i = 0; i < rest.length; i++) {
         const word = rest[i]
         const value = word === '-s' || word === '--session' ? rest[i + 1] : /^--session=(.+)$/.exec(word)?.[1]
@@ -298,14 +298,15 @@ export function namedSession(args: string): string | null {
 /**
  * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
  * can be added. It ends where the prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told
- * from an option after it. A command line `ps` cannot hand back word for word (quotes, braces) is reduced to `opencode`;
+ * from an option after it. Options `ps` cannot hand back word for word (quotes, braces) reduce it to `opencode`;
  * a project folder argument is dropped (the restart runs in the session's folder) unless `keepFolder`.
  */
 export function resumableCommand(args: string, keepFolder = false): string {
     const rest = opencodeArguments(args)
-    if (rest === null || /["'{}\\$`]/.test(args)) return 'opencode'
+    if (rest === null) return 'opencode'
     const kept: string[] = ['opencode']
-    for (let i = 0; i < rest.length; i++) {
+    let i = 0
+    for (; i < rest.length; i++) {
         const word = rest[i]
         if (SESSION_SWITCHES.has(word)) continue
         if (SESSION_FLAGS.has(word)) {
@@ -318,7 +319,9 @@ export function resumableCommand(args: string, keepFolder = false): string {
         kept.push(word)
         if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
     }
-    return kept.join(' ')
+    const all = words(args)
+    const beforeThePrompt = all.slice(0, all.length - rest.length + i)
+    return beforeThePrompt.some((word) => /["'{}\\$`]/.test(word)) ? 'opencode' : kept.join(' ')
 }
 
 /**
