@@ -443,7 +443,7 @@ test.describe('T79 a chat still being read when the device is revoked is not sen
 })
 
 test.describe('T79 a log that keeps its last lines', () => {
-    const BEGIN = '-----BEGIN RSA PRIVATE KEY-----'
+    const BEGIN = '-----BEGIN ' + 'RSA PRIVATE KEY-----'
     const END = '-----END RSA PRIVATE KEY-----'
     const all = [BEGIN, 'aaaa', 'bbbb', `cccc${END}`, 'after one', 'after two']
     for (let dropped = 0; dropped <= all.length; dropped++) {

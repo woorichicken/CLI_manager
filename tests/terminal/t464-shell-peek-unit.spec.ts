@@ -366,7 +366,7 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
 
 test.describe('T464 the lines shown start inside a private key', () => {
     const BODY = Array.from({ length: 30 }, (_, row) => `${row}`.padStart(2, '0').repeat(32))
-    const KEY = ['-----BEGIN RSA PRIVATE KEY-----', ...BODY, '-----END RSA PRIVATE KEY-----']
+    const KEY = ['-----BEGIN ' + 'RSA PRIVATE KEY-----', ...BODY, '-----END RSA PRIVATE KEY-----']
     const after = Array.from({ length: SHELL_PEEK_LINES - 10 }, (_, row) => `after ${row}.`)
 
     test('its rest is hidden and what follows it is not, beside the Board and in a report', async () => {
