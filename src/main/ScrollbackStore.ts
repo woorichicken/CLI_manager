@@ -29,6 +29,8 @@ export class ScrollbackStore {
     private readonly dirty = new Set<string>()
     private timer: NodeJS.Timeout | null = null
     private saving: Promise<void> | null = null
+    /** The round that starts when the one under way ends. */
+    private next: Promise<void> | null = null
 
     /**
      * @param keptIds ids whose history is worth keeping — the sessions in the
@@ -60,13 +62,18 @@ export class ScrollbackStore {
         this.dirty.add(id)
     }
 
-    /** Saves every terminal that printed since the last save. Concurrent calls share one run. */
+    /** Saves every terminal that printed until now. Calls while a round runs share the one after it: that one has read some already. */
     saveDirty(): Promise<void> {
-        if (!this.saving) {
-            this.saving = this.run().finally(() => {
-                this.saving = null
+        if (this.saving) {
+            this.next ??= this.saving.catch(() => undefined).then(() => {
+                this.next = null
+                return this.saveDirty()
             })
+            return this.next
         }
+        this.saving = this.run().finally(() => {
+            this.saving = null
+        })
         return this.saving
     }
 
