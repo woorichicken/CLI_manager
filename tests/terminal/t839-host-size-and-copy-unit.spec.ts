@@ -258,7 +258,7 @@ for (const python of [true, false]) {
             await h.remote.tick()
             expect(h.copy(), 'the agent is there, its file not seen yet').toBe(whole)
             const restarted = h.start()
-            restarted.remember('s1', ID)
+            restarted.remember('s1', { agent: 'claude', id: ID })
             await restarted.tick()
             expect(h.copy(), 'the same just after this app started').toBe(whole)
             fs.renameSync(path.join(h.box.root, 'away.jsonl'), path.join(h.box.home, '.claude/projects/p', `${ID}.jsonl`))

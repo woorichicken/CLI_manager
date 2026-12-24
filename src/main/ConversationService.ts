@@ -443,6 +443,11 @@ export class ConversationService {
         if (entry) this.bump(sessionId, entry)
     }
 
+    /** A Chat of it is open, on this Mac or a phone. */
+    isWatched(sessionId: string): boolean {
+        return (this.watched.get(sessionId)?.subscribers ?? 0) > 0
+    }
+
     unsubscribe(sessionId: string): void {
         const entry = this.watched.get(sessionId)
         if (!entry) return
