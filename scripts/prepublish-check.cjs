@@ -157,8 +157,12 @@ function checkIgnoredButTracked(files) {
             encoding: 'utf-8'
         })
     } catch (error) {
-        // Exit code 1 simply means nothing matched.
-        ignored = error.status === 1 ? '' : ''
+        // Exit code 1 simply means nothing matched. Any other end is git failing, which says nothing about the files.
+        if (error.status !== 1) {
+            const why = String(error.stderr ?? '').trim().split('\n')[0]
+            fail('ignored-but-tracked', 'git check-ignore failed, so this was not checked', why || error.code || `exit ${error.status}`)
+            return
+        }
     }
 
     const conflicted = ignored.split('\n').filter(Boolean)
