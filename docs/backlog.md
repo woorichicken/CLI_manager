@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
 - **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
 - **눈이 오는 화면의 「마지막 줄」·재시도 이유가 눈송이로 읽힐 수 있음** (2026-12-23 같은 고침, 코드로만 확인) — `src/main/screenLines.ts` `lastMeaningfulLine`(`NOTHING_TO_READ` 에 점자·`*`·`✻` 없음)·`screenRetry`(상자 바로 위 줄만 봄). 표시만 틀리고 입력·닫기 판정에는 안 쓴다. 트리거: 목록에 점자 한 줄이 보인다는 제보.
@@ -97,6 +98,7 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 — `POST /v1/host-catalog`(조각 5, `feat/host-catalog-upsert-1222`)는 Control API 토큰만 보고, 밀어 넣은 줄의 `owner` 가 보낸 맥인지 묻지 않는다(전달이 남의 줄을 넘기는 일이라 묶을 수 없다). 그 토큰을 가진 에이전트 세션이 가짜 맥·가짜 줄·큰 `pulse`·`purgedUpTo` 를 넣으면 모든 맥으로 퍼진다. 조각 5 에서 막은 것: 하루 넘게 앞선 시각은 거절 · 자기 id 를 앞질러 알려지면 그 맥이 새 id 로 갈아탐(`yourPulse`·`formerIds`) · 살아 있는 줄 상한 1000. 안 막은 것: 남의 `owner` 로 줄을 꾸미기, 남의 `purgedUpTo` 를 키워 그 맥 줄을 지우기. 16MB 본문 10만 줄의 가리기 시간은 안 쟀다.
 - 근거 — 독립 리뷰 6번(12-22). `src/main/hostCatalogStore.ts` `merge` · `src/main/ControlApiServer.ts` `HOST_CATALOG_ROUTE`.
 - 트리거 — 다른 사람의 맥이 이 교환에 들어올 때, 또는 에이전트 세션에 토큰을 넘기는 범위가 넓어질 때. 방향: 주인 맥이 자기 줄에 서명(맥마다 키 한 쌍, 공개키는 Remote hosts 항목·첫 교환에)하고 받는 쪽은 서명이 맞는 줄만 넘긴다. 가리기 시간은 T802 에 10만 줄 경우를 더해 먼저 잰다.
+- 2026-12-23 결정 0035 조각 1 — 그룹이 있으면 그룹 밖 주인의 예약·체크리스트·Loop·인박스·공지는 안 받는다. 세션 줄은 그대로이고, 멤버의 토큰으로 다른 멤버의 줄을 꾸미는 것은 여전히 된다.
 
 ### 다른 맥 세션 줄 — 서로 다 등록한 맥이 늘면 같은 줄이 여러 번 간다 (2026-12-23 결정 0034 조각 1 작업 중 발견)
 
@@ -135,11 +137,6 @@ Any session may append to `## Open` without running a curation skill.
   - 한 맥에서 숨긴 세션은 다른 맥의 목록 줄에서도 빠지는데, 거기에는 숨겼다는 말이 없다(`unlistedSessionIds`).
   - Browser 탭의 세션 고르개는 숨긴(`putAway`) 세션을 그대로 보인다(`App.tsx`).
 - 트리거 — 첫 줄은 공지가 뜻하지 않은 맥에 갔다는 말이 나오거나 폼을 다시 만질 때, 나머지는 제보가 올 때.
-
-### 폰에 다른 맥 세션 — 만들어 두고 켜지 않음 (2026-12-24, 결정 0030 조각 6 의 5)
-
-- 관찰 — 폰 List·Tree 에 다른 맥 줄을 어둡게 그리고 누르면 그 맥 폰 페이지로 가는 것까지 있다(`phone/phoneOtherMacs.ts`, T960 · T961 ③ fixme). 이 맥하고만 짝지은 폰이 다른 맥의 세션 이름과 마지막 줄을 읽게 되는 일이라 사람이 그 화면을 승인한 뒤에 켠다.
-- 트리거 — 사람이 승인하면 `src/main/index.ts` `setupPhone` 에 `otherMacs: () => { hostCatalog.looked(); return hostCatalog.state().hosts }` 를 넣고 T961 ③ 의 fixme 를 푼다.
 
 ### 봇 사진 · 봇 이름 — 머지 전 검토에서 남긴 것 둘 (2026-12-24 decided2 검토, 코드로만 읽음)
 
@@ -1904,6 +1901,14 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 1.61.0 직전이라 기본값만 끔으로 냈다(`TELL_PARENT_WHEN_DONE_DEFAULT`).
 - Trigger: 이 알림을 기본 켬으로 돌리기 전에 반드시.
 - Fix direction: 마지막 턴이 끊긴 아래 세션은 「멈췄다」고 알리거나 버리고, 끊긴 위 세션에는 다시 말을 걸 때까지 들고 있는다. 진짜 Claude 의 `[Request interrupted by user]` 기록과 답을 쓰다 끊긴 턴으로 시험한다. 같이: 밖에서 `X-Client-Name: finished` 를 쓰면 앱 줄로 보인다(`sanitizeClient`).
+- Owner: 없음
+
+### Chat 입력칸 — 칸 폭이 바뀌면 높이를 다시 안 재고, 칩 줄 스크롤 막대가 흰색이다 (2026-12-24 302a5ede 작업 중 발견)
+- Discovered: 2026-12-24 Chat 확대 작업의 전후 캡처(v1.61.1 빌드에도 같음).
+- Evidence: 창 1280 → 900 분할 두 칸에서 안내 글 「Message Claude (Enter to send)」 둘째 줄이 잘린다 — `Composer.tsx` 높이 계산이 글·배율이 바뀔 때만 돈다. 같은 화면에서 `.chat-composer-status` 가 넘치면 어두운 화면에 흰 가로 스크롤 막대가 뜬다(`scrollbar-width: thin` 이 `::-webkit-scrollbar` 규칙을 끈다 · 스크롤 막대를 늘 보이는 Mac). 확대하면 더 넓은 칸에서도 보인다.
+- Why deferred: 확대와 별개인 기존 결함이고, 칩 줄 CSS 는 폰과 같이 쓴다.
+- Trigger: 입력칸이나 칩 줄을 다시 만질 때, 또는 같은 제보.
+- Fix direction: 입력칸 폭을 `ResizeObserver` 로 보고 높이를 다시 잰다 · 줄에 `scrollbar-color` 를 준다(폰 캡처와 함께).
 - Owner: 없음
 
 ## Blocked

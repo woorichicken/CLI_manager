@@ -262,7 +262,9 @@ function restartScript({ app, dir, mainPid }) {
 
 function sshRun(destination, script, timeoutMs, env = process.env) {
     const ssh = env.UPDATE_HOSTS_SSH || 'ssh'
-    const args = ['-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '--', destination, '/bin/sh -s']
+    // a Mac of the group that has no entry of the person's own is known only to the app's ssh config (decision 0035)
+    const group = destination.startsWith('climanager-') ? ['-F', join(env.CLIMANAGER_HOME || join(homedir(), '.climanager'), 'group', 'config')] : []
+    const args = [...group, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '--', destination, '/bin/sh -s']
     const result = spawnSync(ssh, args, { input: script, encoding: 'utf-8', env, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 })
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error }
 }

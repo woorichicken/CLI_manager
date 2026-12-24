@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { readHostCatalogRows, type HostCatalogRow, type HostCatalogState } from '../../../src/shared/hostCatalog'
-import { HostCatalog, type HostCatalogRequest } from '../../../src/main/HostCatalog'
+import { HostCatalog, type HostCatalogDeps, type HostCatalogRequest } from '../../../src/main/HostCatalog'
 import { readSharedItem, type SharedItem } from '../../../src/shared/sharedWork'
 import type { HostSessionsHost } from '../../../src/main/HostSessions'
 
@@ -104,6 +104,9 @@ export class CatalogNet {
     stats: NetStats = { requests: 0, bytesUp: 0, bytesDown: 0 }
     readonly root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-catalog-net-'))
 
+    /** More of what a Mac's app gives its `HostCatalog` (the group of decision 0035). */
+    extras: (mac: SimMac) => Partial<HostCatalogDeps> = () => ({})
+
     constructor(private readonly kind: 'new' | 'old' = 'new', private readonly oldModule?: { HostCatalog: new (deps: unknown) => OldOrNew }) {}
 
     add(name: string, options: { rows?: HostCatalogRow[]; items?: SharedItem[]; before34?: boolean; source?: typeof HostCatalog; clockOffset?: number; visible?: boolean } = {}): SimMac {
@@ -142,7 +145,8 @@ export class CatalogNet {
                 ownItems: () => (mac.before34 ? [] : mac.items),
                 onItemsChange: () => void (mac.itemsTold += 1),
                 macName: () => name,
-                newMacId: () => `mac-${name}${mac.generation++ ? `-g${mac.generation}` : ''}`
+                newMacId: () => `mac-${name.padEnd(4, 'x')}${mac.generation++ ? `-g${mac.generation}` : ''}`,
+                ...this.extras(mac)
             })
             mac.catalog.load()
         }
@@ -212,12 +216,17 @@ export class CatalogNet {
         return { status: 200, body }
     }
 
+    /** The Mac an entry leads to; a net with other names than the Macs' own puts its own in its place. */
+    macOf(target: string): SimMac | undefined {
+        return this.macs.get(target)
+    }
+
     /** One 10 s round: every Mac that is up looks once (and the daemon look of each host it lists reports as it stands). */
     async round(stepMs = 10_000): Promise<void> {
         this.now += stepMs
         for (const mac of this.macs.values()) {
             if (mac.down || mac.appClosed) continue
-            for (const host of mac.hosts) mac.catalog.noteDaemon(host.hostId, this.macs.get(host.target)!.down ? 'down' : 'ok')
+            for (const host of mac.hosts) mac.catalog.noteDaemon(host.hostId, this.macOf(host.target)?.down !== false ? 'down' : 'ok')
             await mac.catalog.tick()
         }
     }

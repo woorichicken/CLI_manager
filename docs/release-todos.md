@@ -29,6 +29,13 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Try the Mac group on the person's three Macs** (decision 0035 — #518, #522, #523)
+  - **Waits for**: all three Macs on the release that carries it — `GET /v1/group` answers there (an older app: 404 `no_route`).
+  - **Do**: the person presses «Make a group of 3 Macs» once, on the MacBook (Settings › Remote hosts › My Macs). Then look: each row
+    says «Registered both ways»; the Mac mini under two names is one row; the Spark stays under «Other servers»; a notice from one Mac
+    comes once to each session; `~/.ssh/authorized_keys` is unchanged on all three, as they had logins of their own already.
+  - **Not before**: a Mac with an older app knows no group and shares with every Mac it lists.
+
 - **`clim open` gives the first prompt to the app** (branch `feat/native-first-prompt-1223`, decision 0033 — orch-lab has the skill side)
   - **Waits for**: `GET /v1/health` `features` holds `first-prompt-in-command:<agent>` for the command's agent. Ask per agent.
   - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` `open`, keep `prompt` in the body for that agent (today it is taken

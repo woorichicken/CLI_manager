@@ -121,6 +121,8 @@ export interface NoticeMac {
     takes: TakesNotices
     /** Nothing goes there while this holds: this Mac's Control API is off, or that Mac's is. */
     apiOff?: 'here' | 'there'
+    /** Not in the person's group (decision 0035): it gets nothing new, only the end of what it was given before. */
+    outside?: true
 }
 
 export function noticeMacWanted(notice: Pick<Notice, 'macs'>, mac: Pick<NoticeMac, 'id'>): boolean {
@@ -137,7 +139,7 @@ export function typedFromHere(notice: Pick<Notice, 'macs' | 'origin' | 'delivere
     if ((notice.macs === undefined && !notice.origin) || !session.runsOn) return true
     if (notice.origin) return false
     const mac = runsOnMac(session, macs)
-    return !!mac && mac.takes === 'older' && noticeMacWanted(notice, mac) && !(mac.id !== null && notice.delivered?.[mac.id])
+    return !!mac && !mac.outside && mac.takes === 'older' && noticeMacWanted(notice, mac) && !(mac.id !== null && notice.delivered?.[mac.id])
 }
 
 /** …and its release line: also into a session of an updated Mac that never got the notice — it ended before it was sent there. */
@@ -336,7 +338,7 @@ export function viewNotice(
         for (const session of sessions) {
             if (!session.runsOn || !targetMatches(notice.target, session) || rows.some((row) => row.sessionId === session.id)) continue
             const mac = runsOnMac(session, macs)
-            if (!mac || !noticeMacWanted(notice, mac)) continue
+            if (!mac || mac.outside || !noticeMacWanted(notice, mac)) continue
             const has = mac.id !== null && notice.delivered?.[mac.id]?.version === notice.updatedAt
             rows.push({ sessionId: session.id, name: session.name, workspaceName: session.workspaceName, state: 'pending', reason: has ? 'not_shown_there' : 'other_mac', mac: mac.name })
         }
@@ -383,11 +385,12 @@ function macViews(notice: Notice, macs: readonly NoticeMac[], active: boolean): 
     for (const [id, mac] of Object.entries(notice.delivered ?? {})) {
         if (!noticeMacWanted(notice, { id })) continue
         const now = macs.find((entry) => entry.id === id)
+        if (now?.outside && active) continue
         views.push({ name: mac.name, state: mac.version === notice.updatedAt ? 'sent' : now?.apiOff ? `api_off_${now.apiOff}` : 'waiting' })
     }
     if (!active) return views
     for (const mac of macs) {
-        if (!noticeMacWanted(notice, mac) || (mac.id !== null && notice.delivered?.[mac.id])) continue
+        if (mac.outside || !noticeMacWanted(notice, mac) || (mac.id !== null && notice.delivered?.[mac.id])) continue
         views.push({ name: mac.name, state: mac.apiOff ? `api_off_${mac.apiOff}` : mac.takes === 'older' ? 'older' : 'waiting' })
     }
     return views
@@ -557,6 +560,20 @@ export class NoticeStore {
         for (const notice of going) notice.droppedAt = now
         if (going.length) this.save(this.all())
         return copies.filter((notice) => keep.has(notice.id))
+    }
+
+    /** A copy of that Mac's notice is or was here. */
+    hadCopy(id: string, origin: NoticeOrigin): boolean {
+        return this.all().some((notice) => notice.id === id && madeBy(notice, origin))
+    }
+
+    /** Copies of the Macs this one shares nothing with any more go (decision 0035); one that comes back sends its own again. */
+    dropCopiesFrom(gone: (macId: string) => boolean, now = Date.now()): void {
+        // a released one stays: its last line may still be on its way into a session here
+        const going = this.list().filter((notice) => notice.origin && notice.releasedAt === undefined && gone(notice.origin.id))
+        if (!going.length) return
+        for (const notice of going) notice.droppedAt = now
+        this.save(this.all())
     }
 
     /**

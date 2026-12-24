@@ -11,6 +11,7 @@ import { parseCodexTranscript } from './transcript/codexTranscript'
 import { maskSecretLines } from './maskSecrets'
 import { parseCodexRolloutHead } from './CodexSessionLocator'
 import { agentResumeInput, decideAgentCommand, type AgentCommandDecision, type AliasResolver } from '../shared/agentCommand'
+import { remoteHostLabel } from '../shared/remoteSession'
 export { commandAgent, decideAgentCommand, normalizeAgentCommand } from '../shared/agentCommand'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -128,7 +129,7 @@ export class AgentConversations {
     private async connectNow(sessionId: string, input: AgentConversationConnectInput, hooks: { beforeWrite?: () => void; baseCommand?: string }): Promise<AgentConversationConnectResult> {
         const session = this.session(sessionId)
         // a remote session's agent runs on its host (decision 0018): a conversation file here is not its own
-        if (session.remote) throw new AgentConversationError(409, 'remote_session', `This session runs on ${session.remote.host}; its conversation is found there.`)
+        if (session.remote) throw new AgentConversationError(409, 'remote_session', `This session runs on ${remoteHostLabel(session.remote.host)}; its conversation is found there.`)
         if (!input || (input.agent !== 'claude' && input.agent !== 'codex') || typeof input.id !== 'string' || !UUID.test(input.id)) {
             throw new AgentConversationError(400, 'invalid_id', 'Choose an agent conversation with a valid UUID.')
         }

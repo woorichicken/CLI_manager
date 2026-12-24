@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { chatZoom } from './chatZoom'
 
 /** The Custom Highlight API names (chat.css paints them): every match, and the one being read. */
 const ALL_HIGHLIGHT = 'chat-find'
@@ -191,7 +192,7 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
         const box = range.getBoundingClientRect()
         if (box.width === 0 && box.height === 0) return
         const view = root.getBoundingClientRect()
-        if (box.top < view.top + 40 || box.bottom > view.bottom - 40) root.scrollTop += box.top - view.top - root.clientHeight / 3
+        if (box.top < view.top + 40 || box.bottom > view.bottom - 40) root.scrollTop += (box.top - view.top) / chatZoom() - root.clientHeight / 3
     }, [matches, current, scroller, bar])
     useEffect(() => () => paintFindMatches(bar, null), [bar])
 

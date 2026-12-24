@@ -65,6 +65,10 @@ interface HostEntry {
     daemonOkAt: number | null
     catalog: 'ok' | 'down' | 'unknown'
     catalogAt: number
+    /** What it knows of the group changes this (decision 0035); null: its app is from before it; undefined: no answer since this app started. */
+    groupMark: string | null | undefined
+    /** The Mac that answered here before `macId` did. */
+    was: string | null
 }
 
 /** A session here, as far as this class needs it. */
@@ -93,6 +97,12 @@ export interface HostCatalogDeps {
     /** This Mac's name, as the others show it. */
     macName(): string
     dismissed(target: string): string[]
+    /** The person's group (decision 0035): whom decision 0034's things are shared with, and the mark this Mac gives with every answer. */
+    group?: { shares(macId: string): boolean; members(): string[]; mark(): string }
+    /** Another Mac said this one is outside its group, or no longer is. */
+    onOutside?(): void
+    /** The hosts were asked: how each stands is as fresh as it gets. */
+    onLooked?(): void
     /** Where this Mac's phone page answers, '' while Phone is off (decision 0024's Mac order). */
     phoneUrl?(): string
     onChange(state: HostCatalogState): void
@@ -123,11 +133,19 @@ interface SharedPart extends SharedBatch {
     kinds: readonly SharedKind[]
     /** What the sender holds, for the owners it asks about: it wants what is newer. */
     holds: HeldUpTo
+    /**
+     * Macs whose things do not reach the reader any more (decision 0035): the sender and its group, when the reader is not
+     * in it; else those that said so to the sender. What came of them goes, also what was passed on.
+     */
+    away: string[]
 }
+
+const AWAY_MAX = 64
+const GROUP_MARK = /^[A-Za-z0-9_-]{1,32}$/
 
 function readSharedPart(value: unknown): SharedPart {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-    return { kinds: readSharedKinds(raw.kinds), holds: readHeldUpTo(raw.holds), ...readSharedBatch(raw, maskLine) }
+    return { kinds: readSharedKinds(raw.kinds), holds: readHeldUpTo(raw.holds), ...readSharedBatch(raw, maskLine), away: Array.isArray(raw.away) ? raw.away.filter((id): id is string => typeof id === 'string' && MAC_ID.test(id)).slice(0, AWAY_MAX) : [] }
 }
 
 interface ExchangeAnswer {
@@ -142,6 +160,8 @@ interface ExchangeAnswer {
     rows: CatalogRecord[]
     whole: string[]
     shared: SharedPart
+    /** Absent from an app from before decision 0035. */
+    group?: { mark: string }
 }
 
 /**
@@ -173,6 +193,8 @@ export class HostCatalog {
     private lookingSince: number | null = null
     /** This Mac's clock when a Mac's pulse last went up here — the others' clocks never decide reachability. */
     private readonly riseAt = new Map<string, number>()
+    /** By the Mac that said it: the Macs that share nothing with this one. */
+    private readonly away = new Map<string, Set<string>>()
     /** Macs the last state sent showed as unreachable (by Mac id, when known). */
     private shownUnreachable = new Set<string>()
 
@@ -237,6 +259,7 @@ export class HostCatalog {
                 entry.macId = typeof peer.macId === 'string' && MAC_ID.test(peer.macId) ? peer.macId : null
                 entry.since = isCount(peer.since) ? peer.since : 0
                 entry.pushed = isCount(peer.pushed) && peer.pushed <= this.store.seq ? peer.pushed : 0
+                entry.was = typeof peer.was === 'string' && MAC_ID.test(peer.was) ? peer.was : null
             }
         } catch {
             // no store yet, or one that does not read: a new one starts
@@ -308,6 +331,7 @@ export class HostCatalog {
         this.dropUnknownOwners()
         this.saveIfDue()
         this.emit()
+        this.deps.onLooked?.()
     }
 
     /** A job, checklist, loop or request of this Mac changed: the next answer lists them again, however soon it comes. */
@@ -337,9 +361,54 @@ export class HostCatalog {
         return read
     }
 
+    /** Decision 0034's things go between this Mac and that one: neither has a group the other is not in. */
+    inRange(macId: string): boolean {
+        return macId === this.store.me.id || (this.ownGroupHas(macId) && !this.isAway(macId))
+    }
+
+    /**
+     * A Mac speaks for itself. What another says of it counts only for a Mac this one has no entry for, and only while
+     * this one is in no group: who its own members are is not for others to say.
+     */
+    private isAway(macId: string): boolean {
+        if (this.away.get(macId)?.has(macId)) return true
+        if (this.deps.group?.members().length || [...this.entries.values()].some((entry) => entry.macId === macId)) return false
+        return [...this.away.values()].some((ids) => ids.has(macId))
+    }
+
+    private nothingShared(): SharedPart {
+        return { kinds: [], holds: {}, owners: {}, items: [], away: [this.store.me.id, ...(this.deps.group?.members() ?? [])] }
+    }
+
+    /** Passed on: what a Mac said of itself and its group. What was itself passed on is not, or it would go round for good. */
+    private awayHere(): string[] {
+        return [...new Set([...this.away].flatMap(([from, ids]) => (ids.has(from) ? [...ids] : [])))].filter((id) => id !== this.store.me.id).slice(0, AWAY_MAX)
+    }
+
+    private ownGroupHas(macId: string): boolean {
+        return this.deps.group?.shares(macId) ?? true
+    }
+
+    /** Who is in the group changed here: what is no longer shared goes at once. */
+    rangeChanged(): void {
+        this.dropUnknownOwners()
+        this.deps.onItemsChange?.()
+        this.saveIfDue()
+    }
+
+    private noteAway(from: string, ids: string[]): void {
+        const before = this.away.get(from)
+        if (ids.length === (before?.size ?? 0) && ids.every((id) => before?.has(id))) return
+        if (ids.length && (before || this.away.size < AWAY_MAX)) this.away.set(from, new Set(ids))
+        else this.away.delete(from)
+        this.dropUnknownOwners()
+        this.deps.onOutside?.()
+        this.deps.onItemsChange?.()
+    }
+
     /** Every Mac's items of one kind: this Mac's, then the others' as last received. */
     items<K extends SharedKind>(kind: K): Array<{ owner: string; ownerName: string; own: boolean; item: Extract<SharedItem, { kind: K }> }> {
-        const macs = [this.store.me.id, ...this.store.macIds().filter((id) => id !== this.store.me.id)]
+        const macs = [this.store.me.id, ...this.store.macIds().filter((id) => id !== this.store.me.id && this.inRange(id))]
         return macs.flatMap((owner) => this.shared.live(owner)
             .filter((item): item is Extract<SharedItem, { kind: K }> => item.kind === kind)
             .map((item) => ({ owner, ownerName: this.store.mac(owner)?.name ?? '', own: owner === this.store.me.id, item })))
@@ -353,6 +422,12 @@ export class HostCatalog {
     /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
     hostsOf(macId: string): HostSessionsHost[] {
         return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
+    }
+
+    /** The Macs an entry here leads to, by the id each gave itself. */
+    reached(): string[] {
+        const on = new Set(this.deps.hosts().map((host) => host.hostId))
+        return [...new Set([...this.entries].flatMap(([hostId, entry]) => (entry.macId && on.has(hostId) ? [entry.macId] : [])))].sort()
     }
 
     nameOf(macId: string): string | undefined {
@@ -375,7 +450,11 @@ export class HostCatalog {
      * The other Macs listed here, each once however many entries lead to it. `current`: its app takes shared work
      * (decision 0034); null before its first answer since this app started.
      */
-    listedMacs(): Array<{ id: string | null; name: string; targets: string[]; host: HostSessionsHost; reachable: boolean; current: boolean | null; apiOff: boolean }> {
+    listedMacs(): Array<{
+        id: string | null; name: string; targets: string[]; host: HostSessionsHost; reachable: boolean; current: boolean | null; apiOff: boolean
+        /** For the group (decision 0035). */
+        groupMark: string | null | undefined; was: string | null; asOf: number | null
+    }> {
         const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
         const macs = new Map<string, ReturnType<HostCatalog['listedMacs']>[number]>()
         for (const host of this.deps.hosts()) {
@@ -384,17 +463,22 @@ export class HostCatalog {
             const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
             const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
             const key = id ?? `host:${host.target}`
+            const apiAnswers = entry?.catalog === 'ok'
             const kept = macs.get(key)
             const current = answered ? entry.kinds.length > 0 : null
             const apiOff = entry?.catalog === 'down' && entry.daemon === 'ok'
             if (kept) {
                 kept.targets.push(host.target)
                 // what the entry that answers now says holds, over what another last said
-                if (!kept.reachable && reachable) Object.assign(kept, { host, reachable, current, apiOff: false })
+                if (!kept.reachable && reachable) Object.assign(kept, { host, reachable, current, apiOff: false, groupMark: entry.groupMark })
                 kept.current ??= current
+                kept.was ??= entry?.was ?? null
+                kept.apiOff &&= !apiAnswers
                 continue
             }
-            macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff })
+            macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff,
+                groupMark: entry?.groupMark, was: entry?.was ?? null, asOf: views.get(host.hostId)?.asOf ?? entry?.readAt ?? null
+            })
         }
         return [...macs.values()]
     }
@@ -414,7 +498,7 @@ export class HostCatalog {
         const passesOn = SHARED_KINDS.every((kind) => peerKinds.includes(kind))
         const holds: HeldUpTo = {}
         for (const id of this.store.macIds()) {
-            if (id === this.store.me.id) continue
+            if (id === this.store.me.id || !this.inRange(id)) continue
             if (id === peer ? asking || !readHere.has(id) : passesOn && !readHere.has(id)) holds[id] = this.shared.upTo(id)
         }
         return holds
@@ -432,7 +516,7 @@ export class HostCatalog {
     otherMacs(): OwnerMac[] {
         const views = this.views()
         const hosts = this.deps.hosts()
-        return this.store.macIds().filter((id) => id !== this.store.me.id).map((id) => {
+        return this.store.macIds().filter((id) => id !== this.store.me.id && this.inRange(id)).map((id) => {
             const entries = hosts.filter((host) => this.entries.get(host.hostId)?.macId === id)
             const direct = this.bestHost(entries, views)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
@@ -464,12 +548,17 @@ export class HostCatalog {
     }
 
     private takeItems(part: SharedPart, from: string, readItself: boolean): void {
+        this.noteAway(from, part.away)
         if (readItself && !part.kinds.length && this.shared.forget(from)) this.noteItems()
-        if (this.shared.take(part, new Set(this.store.macIds()))) this.noteItems()
+        if (this.shared.take(part, this.sharedOwners())) this.noteItems()
+    }
+
+    private sharedOwners(): Set<string> {
+        return new Set(this.store.macIds().filter((id) => this.inRange(id)))
     }
 
     private dropUnknownOwners(): void {
-        if (this.shared.retain(new Set(this.store.macIds()))) this.noteItems()
+        if (this.shared.retain(new Set([this.store.me.id, ...this.sharedOwners()]))) this.noteItems()
     }
 
     private refreshOwn(now: number, force = false): void {
@@ -521,7 +610,7 @@ export class HostCatalog {
         const yourPulse = entry.macId ? this.store.mac(entry.macId)?.pulse ?? 0 : 0
         // a Mac whose entry is refused here (its clock is a day ahead) is asked for no items: they could not be kept
         const refused = entry.macId !== null && !this.store.mac(entry.macId)
-        const shared: SharedPart = { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(entry.macId, entry.kinds, true), ...this.shared.newerThan(entry.holds, entry.kinds) }
+        const shared: SharedPart = entry.macId !== null && !this.ownGroupHas(entry.macId) ? this.nothingShared() : { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(entry.macId, entry.kinds, true), ...this.shared.newerThan(entry.holds, entry.kinds), away: this.awayHere() }
         const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }))
         let answer: { status: number; body: Buffer }
         try {
@@ -559,6 +648,7 @@ export class HostCatalog {
         if (entry.macId !== null && entry.macId !== parsed.mac.id) {
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
             if (this.store.forgetMac(entry.macId)) this.markDirty(true)
+            entry.was = entry.macId
             changedMac = true
         }
         const firstAnswer = entry.macId === null
@@ -567,6 +657,7 @@ export class HostCatalog {
         this.noteMerge(result, now)
         entry.kinds = parsed.shared.kinds
         entry.holds = parsed.shared.holds
+        entry.groupMark = parsed.group?.mark ?? null
         this.takeItems(parsed.shared, parsed.mac.id, true)
         // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
         entry.needFull = changedMac || parsed.seq < since || result.unknown.length > 0
@@ -600,6 +691,7 @@ export class HostCatalog {
         }
         if (this.entries.get(host.hostId) !== entry) return
         const now = this.now()
+        entry.groupMark = null
         entry.legacy = { readAt: now, sessions: rows }
         entry.readAt = now
         entry.catalog = 'ok'
@@ -629,7 +721,9 @@ export class HostCatalog {
         const full = since === 0 || since > this.store.seq
         const out = this.store.delta(full ? 0 : since, peer)
         // an asker that does not know this Mac's id yet holds nothing of it
-        const items = this.shared.newerThan({ [this.store.me.id]: 0, ...theirs.holds }, theirs.kinds)
+        // a caller that gives no id of its own is in no group
+        const member = this.ownGroupHas(peer ?? '')
+        const items = this.shared.newerThan(member ? { [this.store.me.id]: 0, ...theirs.holds } : {}, theirs.kinds)
         let shows = false
         // a new id here: what the asker pushed under the old one is taken again, whole
         let resend = renewed
@@ -644,8 +738,9 @@ export class HostCatalog {
         this.saveIfDue()
         if (shows) this.emit()
         const yourPulse = peer ? this.store.mac(peer)?.pulse ?? 0 : 0
-        const shared: SharedPart = { kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false), ...items }
-        return { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared }
+        const shared: SharedPart = member ? { kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false), ...items, away: this.awayHere() } : this.nothingShared()
+        const group = this.deps.group ? { group: { mark: this.deps.group.mark() } } : {}
+        return { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group }
     }
 
     private saveIfDue(): void {
@@ -656,8 +751,8 @@ export class HostCatalog {
     }
 
     private save(): void {
-        const peers: Record<string, { macId: string | null; since: number; pushed: number }> = {}
-        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.since, pushed: entry.pushed }
+        const peers: Record<string, { macId: string | null; since: number; pushed: number; was?: string }> = {}
+        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}) }
         try {
             this.saveItems()
             this.writeFile(STORE_FILE, { store: this.store.toJSON(), peers })
@@ -690,6 +785,7 @@ export class HostCatalog {
             if (hostIds.has(hostId)) continue
             const macId = this.entries.get(hostId)!.macId
             this.entries.delete(hostId)
+            if (macId) this.away.delete(macId)
             if (macId && this.store.forgetMac(macId)) this.markDirty(true)
             this.dirty = true
         }
@@ -700,7 +796,8 @@ export class HostCatalog {
         if (!entry) {
             entry = {
                 macId: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
-                daemon: 'unknown', refusal: null, daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0
+                daemon: 'unknown', refusal: null, daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0,
+                groupMark: undefined, was: null
             }
             this.entries.set(hostId, entry)
         }
@@ -800,6 +897,7 @@ function readExchangeAnswer(value: unknown): ExchangeAnswer | null {
     const mac = raw.mac && typeof raw.mac === 'object' ? (raw.mac as Record<string, unknown>) : null
     if (!mac || typeof mac.id !== 'string' || !MAC_ID.test(mac.id) || !isCount(raw.seq)) return null
     const batch = readCatalogBatch(raw, maskLine)
+    const group = raw.group && typeof raw.group === 'object' ? (raw.group as Record<string, unknown>) : null
     const name = typeof mac.name === 'string' ? mac.name.slice(0, 64) : mac.id.slice(0, 8)
     return {
         mac: { id: mac.id, name },
@@ -810,6 +908,7 @@ function readExchangeAnswer(value: unknown): ExchangeAnswer | null {
         macs: batch.macs,
         rows: batch.rows,
         whole: batch.whole ?? [],
-        shared: readSharedPart(raw.shared)
+        shared: readSharedPart(raw.shared),
+        ...(typeof group?.mark === 'string' && GROUP_MARK.test(group.mark) ? { group: { mark: group.mark } } : {})
     }
 }
