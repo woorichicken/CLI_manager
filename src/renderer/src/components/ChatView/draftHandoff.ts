@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ChatTransport } from '../../../../shared/conversation'
-import { joinMessages, splitReply } from '../../../../shared/replyTo'
-import { readDraft, replaceDraft } from './draftStore'
+import { splitReply } from '../../../../shared/replyTo'
+import { addToDraft, readDraft, replaceDraft } from './draftStore'
 
 /**
  * The view switch carries what was being written (4b9cb0c2, people's decision 11-05).
@@ -50,11 +50,6 @@ export const HANDOFF_TEXT = {
     severalLines: 'There is text you were writing in the terminal (more than one line) — it stays there.',
     kept: 'There is text you were writing in the terminal — it stays there.'
 } as const
-
-/** Words already in the chat box stay first, these go under them. */
-function addToDraft(sessionId: string, text: string): void {
-    replaceDraft(sessionId, joinMessages(readDraft(sessionId), text))
-}
 
 /** Leaving Chat for the terminal. */
 export async function draftToTerminal(transport: ChatTransport, sessionId: string): Promise<void> {
