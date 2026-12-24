@@ -1,4 +1,4 @@
-import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IBuffer, IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
 // electron-vite resolves "module" first. The file path is its real CommonJS
@@ -14,6 +14,7 @@ import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWith
 import { readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
+import { wrappedRowCells } from '../shared/terminalWrap'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
 
@@ -517,7 +518,7 @@ export class TerminalMirror {
         const buffer = mirror.term.buffer.active
         const last = buffer.baseY + buffer.cursorY
         let text = buffer.getLine(last)?.translateToString(false, 0, buffer.cursorX) ?? ''
-        for (let row = last; row > 0 && buffer.getLine(row)?.isWrapped; row--) text = (buffer.getLine(row - 1)?.translateToString(false) ?? '') + text
+        for (let row = last; row > 0 && buffer.getLine(row)?.isWrapped; row--) text = wrappedRowText(buffer, row - 1) + text
         return text
     }
 
@@ -529,8 +530,8 @@ export class TerminalMirror {
         const rows: string[] = []
         for (let row = 0; row < mirror.term.rows; row++) {
             const line = buffer.getLine(buffer.viewportY + row)
-            // Untrimmed, so a space at the wrap survives the join below.
-            const text = line?.translateToString(false) ?? ''
+            // Untrimmed, so a space printed at the wrap survives the join below.
+            const text = wrappedRowText(buffer, buffer.viewportY + row)
             // A row the terminal wrapped continues the one above: a long prompt
             // would otherwise read as its last fragment.
             if (line?.isWrapped && rows.length > 0) rows[rows.length - 1] += text
@@ -564,8 +565,10 @@ export class TerminalMirror {
         const lines: string[] = []
         for (let i = 0; i < buffer.length; i++) {
             const line = buffer.getLine(i)
-            // Untrimmed: a row that wraps is full, and trimming it would drop a space at the wrap.
-            const text = line?.translateToString(false) ?? ''
+            // Untrimmed: trimming would drop a space printed at the wrap. A row that wraps is not
+            // always full — a wide character that does not fit leaves its last cell empty, and
+            // wrappedRowText does not read it.
+            const text = wrappedRowText(buffer, i)
             if (line?.isWrapped && lines.length > 0) lines[lines.length - 1] += text
             else lines.push(text)
         }
@@ -594,9 +597,12 @@ export class TerminalMirror {
             while (start > 0 && buffer.getLine(start)?.isWrapped) start--
             const first = Math.max(start, row - rowsPerLine + 1)
             let head = ''
-            for (let r = start; r < first; r++) head += buffer.getLine(r)?.translateToString(false) ?? ''
+            for (let r = start; r < first; r++) head += wrappedRowText(buffer, r)
             const styled: StyledLine = []
-            for (let r = first; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, styled)
+            for (let r = first; r <= row; r++) {
+                const line = buffer.getLine(r)
+                appendStyledRow(line, cell, styled, line ? wrappedRowCells(line, buffer.getLine(r + 1), line.length) : 0)
+            }
             cells += (row - first + 1) * mirror.term.cols
             row = start - 1
             const runs = trimLineEnd(styled)
@@ -1159,9 +1165,16 @@ function questionLine(region: string[]): string {
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
 }
 
-function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine): void {
+/** The row's text as it was printed: untrimmed, without the empty cell a wrapped wide character leaves at the edge. */
+function wrappedRowText(buffer: IBuffer, row: number): string {
+    const line = buffer.getLine(row)
+    if (!line) return ''
+    return line.translateToString(false, 0, wrappedRowCells(line, buffer.getLine(row + 1), line.length))
+}
+
+function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine, cells: number): void {
     if (!line) return
-    for (let x = 0; x < line.length; x++) {
+    for (let x = 0; x < cells; x++) {
         if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
         const style = runStyle(cellStyleOf(cell))
         const text = cell.getChars() || ' '
