@@ -27,6 +27,36 @@ const modes = {
     async notOurs() {
         native.watch(process.ppid, (exitCode, signal) => say({ exitCode, signal }))
     },
+    // A debugger on one shell while another ends: the first is still ours and still runs.
+    async debugged() {
+        const { spawn } = require('child_process')
+        const reads = `process.stdin.on('data', (d) => { if (/bye/.test(d)) process.exit(7); console.log('got:' + String(d).trim()) })`
+        native.keepExitStatus()
+        const p = pty.spawn(process.env.DEBUGGEE, ['-e', reads], { cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin', DYLD_LIBRARY_PATH: process.env.DEBUGGEE_LIBS } })
+        let out = ''
+        let exit = null
+        p.onData((d) => { out += d })
+        p.onExit((e) => { exit = e })
+        p.write('ready\r')
+        if (!(await until(() => out.includes('got:ready')))) throw new Error(`the program to debug did not start: ${out}`)
+        const tracer = spawn(process.env.PYTHON, ['-I', path.join(__dirname, 'attach-debugger.py'), String(p.pid)], { stdio: ['pipe', 'pipe', 'pipe'] })
+        let said = ''
+        for (const s of [tracer.stdout, tracer.stderr]) s.on('data', (d) => { said += d })
+        await until(() => said.includes('\n'))
+        if (!said.startsWith('attached')) { say({ refused: said.trim() }); p.kill('SIGKILL'); return process.exit(0) }
+        await ended(shell('exit 0'))
+        await sleep(600)
+        const heardWhileDebugged = exit
+        p.write('still\r')
+        const answered = await until(() => out.includes('got:still'), 3000)
+        tracer.stdin.write('\n')
+        await new Promise((r) => tracer.once('exit', r))
+        p.write('bye\r')
+        await until(() => exit !== null)
+        say({ heardWhileDebugged, answered, exit })
+        p.kill('SIGKILL')
+        process.exit(0)
+    },
     async handover() {
         if (!process.env.HOP) {
             native.keepExitStatus()

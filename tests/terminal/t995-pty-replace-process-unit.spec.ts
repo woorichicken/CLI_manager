@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
-import { spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
+import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { APP_ROOT } from './helpers'
 import { OwnProcesses } from './fixtures/own-processes'
@@ -39,6 +41,34 @@ test('exit codes and signals are the same with and without keepExitStatus', asyn
 
 test('watching a process that is not a child answers -1', async () => {
     expect(await run('notOurs')).toEqual([{ exitCode: -1, signal: 0 }])
+})
+
+/** macOS lets a debugger attach only to a program signed to allow it: a copy of this Node, signed so. */
+function debuggee(dir: string): { file: string; libs: string } {
+    const node = fs.realpathSync(execFileSync('/usr/bin/which', ['node'], { encoding: 'utf8' }).trim())
+    const file = path.join(dir, 'debuggee')
+    const entitlements = path.join(dir, 'entitlements.plist')
+    fs.copyFileSync(node, file)
+    fs.chmodSync(file, 0o755)
+    fs.writeFileSync(
+        entitlements,
+        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>'
+    )
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--entitlements', entitlements, file], { stdio: 'ignore' })
+    return { file, libs: path.join(path.dirname(node), '../lib') }
+}
+
+test('a shell with a debugger on it does not read as ended when another shell ends', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't995-'))
+    try {
+        const python = execFileSync('/usr/bin/which', ['python3'], { encoding: 'utf8' }).trim()
+        const { file, libs } = debuggee(dir)
+        const [answer] = await run('debugged', { PYTHON: python, DEBUGGEE: file, DEBUGGEE_LIBS: libs })
+        test.skip('refused' in answer, `this machine lets no debugger attach: ${answer.refused}`)
+        expect(answer).toEqual({ heardWhileDebugged: null, answered: true, exit: { exitCode: 7, signal: 0 } })
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
 })
 
 test('a shell goes on across the exec: same pid, input, output, size and exit code', async () => {
