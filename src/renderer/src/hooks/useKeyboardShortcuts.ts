@@ -286,6 +286,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         chordModeRef.current = { active: false, workspaceId: null, timer: null }
     }, [])
 
+    const addSession = useRef(onAddSession)
+    addSession.current = onAddSession
+    useEffect(() => cancelChordMode, [cancelChordMode])
+
     // Helper to create session with template by index
     const createSessionWithTemplateIndex = useCallback((workspaceId: string, index: number) => {
         if (index === 0) {
@@ -344,6 +348,11 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
 
                 // Pressing Cmd again on its way to the digit is not a choice yet.
                 if (MODIFIER_KEYS.has(e.key)) return
+                if (e.repeat && matchShortcut(e, shortcuts.newSession)) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    return
+                }
 
                 // Check if it's a number key (0-9)
                 const numMatch = e.key.match(/^[0-9]$/)
@@ -492,6 +501,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 if (activeWorkspace) {
                     e.preventDefault()
                     e.stopPropagation()
+                    if (e.repeat) return
                     console.log('[Shortcuts] Cmd+T pressed, entering chord mode')
 
                     // Enter chord mode
@@ -504,7 +514,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                             const wsId = chordModeRef.current.workspaceId
                             cancelChordMode()
                             if (wsId) {
-                                onAddSession(wsId, undefined)
+                                addSession.current(wsId, undefined)
                             }
                         }, CHORD_TIMEOUT_MS)
                     }
@@ -605,10 +615,6 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         return () => {
             window.removeEventListener('keydown', handleKeyDown, true)
             stopFrameShortcuts()
-            // Cleanup chord mode timer on unmount
-            if (chordModeRef.current.timer) {
-                clearTimeout(chordModeRef.current.timer)
-            }
         }
     }, [
         settings,
