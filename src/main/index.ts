@@ -1355,6 +1355,7 @@ const hostSessions = new HostSessions({
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     list: (target) => terminalManager.listRemoteDaemon(target),
     listed: (host) => hostCatalog.listedIds(host.hostId),
+    namesOf: (target) => hostCatalog.namesOf(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
     noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look, look === 'unsupported' ? terminalManager.remoteDaemonRefusal(host.target) : null),
@@ -1428,7 +1429,7 @@ const hostCatalog: HostCatalog = new HostCatalog({
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
-    dismissed: () => [...hostSessions.closedHere(), ...endedSessions.ids()],
+    dismissed: (target) => [...hostSessions.closedHere(target), ...endedSessions.ids()],
     phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
@@ -1715,10 +1716,10 @@ terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(
 /** A session that runs on another Mac's daemon, shown here (0024 slice 3b): true once it is in the list. */
 async function showHostSession(host: HostSessionsHost, sessionId: string, waitMs: number): Promise<boolean> {
     // under whichever of that Mac's names looked first
-    const shown = (): boolean => sessionById(sessionId)?.remote?.hostOwned === true
+    const shown = (): boolean => (hostCatalog.namesOf(host.target) ?? [host.target]).includes(sessionById(sessionId)?.remote?.host ?? '')
     const deadline = Date.now() + waitMs
     endedSessions.undo(sessionId)
-    hostSessions.reveal(sessionId)
+    hostSessions.reveal(host.target, sessionId)
     let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
     while (!shown() && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 250))

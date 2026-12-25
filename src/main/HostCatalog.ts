@@ -423,6 +423,24 @@ export class HostCatalog {
         return this.bestHost(this.hostsOf(macId), this.views())
     }
 
+    /**
+     * The destinations of the listed entries that lead to the Mac at `target`, itself among them; `target` alone when that
+     * Mac gives no id (an older app, its Control API off). Null before it was asked at that address.
+     */
+    namesOf(target: string): string[] | null {
+        const hosts = this.deps.hosts()
+        const host = hosts.find((entry) => entry.target === target)
+        if (!host) return [target]
+        const macAt = (at: HostSessionsHost): string | null => {
+            const entry = this.entries.get(at.hostId)
+            return entry && (entry.macTarget === null || entry.macTarget === at.target) ? entry.macId : null
+        }
+        const macId = macAt(host)
+        if (macId) return hosts.filter((entry) => macAt(entry) === macId).map((entry) => entry.target)
+        const entry = this.entries.get(host.hostId)
+        return !entry || entry.catalog === 'unknown' || (entry.catalog === 'ok' && !entry.legacy) ? null : [target]
+    }
+
     /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
     hostsOf(macId: string): HostSessionsHost[] {
         return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)

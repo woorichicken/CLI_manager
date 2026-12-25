@@ -27,7 +27,7 @@ function world() {
         close: (id) => setSessions(sessions().filter((session) => session.id !== id))
     } as ConstructorParameters<typeof HostSessions>[0])
     let looker = make()
-    const closedHere = (): string[] => (looker as Partial<HostSessions>).closedHere?.() ?? looker.settings().dismissed.mini ?? []
+    const closedHere = (): string[] => (looker as Partial<HostSessions>).closedHere?.('mini') ?? looker.settings().dismissed.mini ?? []
     return {
         /** What runs in that Mac's daemon, and what its app lists; null: its list was not read. */
         look: async (running: string[], lists: string[] | null) => {
@@ -95,7 +95,7 @@ test.describe('T1401 a session of another Mac closed here', () => {
     })
 })
 
-/** That Mac listed here under two names; each is asked on its own, and either can be without an answer. */
+/** A Mac listed here under two names; each is asked on its own, and either can be without an answer. */
 function twoNames() {
     const data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: '/', sessions: [] }] }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = JSON.parse(JSON.stringify(value))) }
@@ -103,6 +103,8 @@ function twoNames() {
     const setSessions = (next: TerminalSession[]): void => void (data.workspaces = [{ ...(data.workspaces as Workspace[])[0], sessions: next }])
     const w = {
         names: ['alias', 'address'],
+        /** Which Mac each name leads to; null: no app there has said. Undefined: not asked yet. */
+        macs: {} as Record<string, string | null | undefined>,
         down: new Set<string>(),
         running: ['a', 'b'],
         lists: ['a', 'b'] as string[] | null,
@@ -117,7 +119,13 @@ function twoNames() {
         },
         here: () => sessions().map((session) => session.id).sort(),
         shownUnder: (id: string) => sessions().find((session) => session.id === id)?.remote?.host,
-        rows: (ids: string[]) => catalogOnlyRows({ readAt: 1, sessions: readHostCatalogRows(ids.map((id) => ({ id, name: id }))) }, new Set(w.here()), w.looker.closedHere()).map((row) => row.id)
+        namesOf: (target: string): string[] | null => {
+            if (!w.names.includes(target)) return [target]
+            const mac = (name: string): string | null | undefined => (name in w.macs ? w.macs[name] : 'mini')
+            if (mac(target) === undefined) return null
+            return mac(target) === null ? [target] : w.names.filter((name) => mac(name) === mac(target))
+        },
+        rows: (ids: string[]) => catalogOnlyRows({ readAt: 1, sessions: readHostCatalogRows(ids.map((id) => ({ id, name: id }))) }, new Set(w.here()), w.names.flatMap((name) => w.looker.closedHere(name))).map((row) => row.id)
     }
     const make = (): HostSessions => new HostSessions({
         store,
@@ -127,6 +135,7 @@ function twoNames() {
             return w.running.map(pty)
         },
         listed: () => (w.lists ? new Set(w.lists) : null),
+        namesOf: (target) => w.namesOf(target),
         open: async (info, host) => {
             setSessions([...sessions(), { id: info.id, name: info.id, remote: { host: host.target, via: 'daemon', hostOwned: true } } as TerminalSession])
             w.whileOpening()
@@ -181,13 +190,13 @@ test.describe('T1401 a Mac listed under two names: a session of it closed here',
     })
 
     test('asked for again, it shows, whichever name answers', async () => {
-        for (const down of [[], ['alias'], ['address']]) {
+        for (const [pressed, down] of [['alias', []], ['address', []], ['address', ['alias']], ['alias', ['address']]] as Array<[string, string[]]>) {
             const w = twoNames()
             await w.look()
             w.closeHere('a')
             await w.look(2)
             for (const name of down) w.down.add(name)
-            w.looker.reveal('a')
+            w.looker.reveal(pressed, 'a')
             await expect.poll(() => w.here()).toEqual(['a', 'b'])
             w.down.clear()
             await w.look(2)
@@ -197,14 +206,12 @@ test.describe('T1401 a Mac listed under two names: a session of it closed here',
 
     test('closed while another session is being opened under the other name', async () => {
         const w = twoNames()
-        w.down.add('address')
+        w.running = ['c']
         await w.look()
-        w.down = new Set(['alias'])
-        w.running = ['c', 'a', 'b']
-        w.closeHere('b')
-        w.whileOpening = () => { if (w.here().includes('a')) w.closeHere('a') }
-        await w.look(2)
-        expect(w.here()).toEqual(['c'])
+        w.running = ['c', 'd', 'a']
+        w.whileOpening = () => { if (w.here().includes('d')) w.closeHere('d') }
+        await w.look(3)
+        expect(w.here()).toEqual(['a', 'c'])
     })
 
     test('its shell ends there: no row under either name, until that Mac lists it no more', async () => {
@@ -217,7 +224,7 @@ test.describe('T1401 a Mac listed under two names: a session of it closed here',
         expect(w.rows(['a', 'b'])).toEqual([])
         w.lists = ['b']
         await w.look()
-        expect(w.looker.closedHere()).toEqual([])
+        expect(w.names.flatMap((name) => w.looker.closedHere(name))).toEqual([])
     })
 
     test('a new shell under the same id there shows again, also while one name does not answer', async () => {
@@ -232,12 +239,166 @@ test.describe('T1401 a Mac listed under two names: a session of it closed here',
             w.running = ['a', 'b']
             await w.look()
             expect(w.here(), `${down || 'neither'} without an answer`).toEqual(['a', 'b'])
-            // and closed once more, it stays closed when that name answers again
-            w.closeHere('a')
+            // and closed once more, it stays closed
             w.down.clear()
+            await w.look()
+            w.closeHere('a')
             await w.look(3)
             expect(w.here()).toEqual(['b'])
         }
+    })
+
+    test('the name it hangs on does not answer and the other does: closing it brings it over to that one', async () => {
+        const w = twoNames()
+        await w.look()
+        w.down.add('alias')
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        expect(w.shownUnder('a')).toBe('address')
+        w.down.clear()
+        await w.look(2)
+        expect(w.shownUnder('a')).toBe('address')
+        w.closeHere('a')
+        await w.look(3)
+        expect(w.here()).toEqual(['b'])
+    })
+
+    test('the whole Mac is off: closed then, it is not back when that Mac is', async () => {
+        const w = twoNames()
+        await w.look()
+        w.down = new Set(w.names)
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        w.down.clear()
+        await w.look(3)
+        expect(w.here()).toEqual(['b'])
+    })
+
+    test('its only name is given a new address: one left at the old address and closed is shown at the new one', async () => {
+        const w = twoNames()
+        w.names = ['old address']
+        await w.look()
+        w.names = ['new address']
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        expect([w.shownUnder('a'), w.shownUnder('b')]).toEqual(['new address', 'old address'])
+    })
+
+    test('closed under a name that is deleted, then that Mac is taken out and added again: all of it shows', async () => {
+        const w = twoNames()
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        w.names = ['address']
+        await w.look()
+        w.names = []
+        w.looker.forgetHost('address')
+        w.names = ['address']
+        await w.look()
+        expect(w.here()).toEqual(['a', 'b'])
+    })
+
+    test('two Macs with the same ids (one is a copy of the other): closing one leaves the other', async () => {
+        const w = twoNames()
+        w.macs = { alias: 'one', address: 'two' }
+        await w.look()
+        w.closeHere('a')
+        await w.look(2)
+        expect(w.shownUnder('a')).toBe('address')
+        w.closeHere('a')
+        await w.look(2)
+        expect(w.here()).toEqual(['b'])
+        w.looker.reveal('address', 'a')
+        await expect.poll(() => w.shownUnder('a')).toBe('address')
+    })
+
+    test('a name is added: what was closed waits until that Mac has said who it is, and stays closed', async () => {
+        const w = twoNames()
+        w.names = ['alias']
+        await w.look()
+        w.closeHere('a')
+        w.names = ['alias', 'address']
+        w.macs = { address: undefined }
+        await w.look(2)
+        expect(w.here(), 'not asked yet').toEqual(['b'])
+        w.macs = {}
+        await w.look(3)
+        expect(w.here()).toEqual(['b'])
+    })
+
+    test('a Mac that does not say who it is: each name by itself, and what shows does not go when it says so later', async () => {
+        const w = twoNames()
+        w.macs = { alias: null, address: null }
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        expect(w.shownUnder('a')).toBe('address')
+        w.macs = {}
+        await w.look(3)
+        expect(w.here()).toEqual(['a', 'b'])
+        w.closeHere('a')
+        await w.look(3)
+        expect(w.here()).toEqual(['b'])
+    })
+})
+
+test.describe('T1401 the names that lead to one Mac', () => {
+    /** A lists M as «alias»; `address` leads to it too, and `other` to another Mac. */
+    function net() {
+        const net = new CatalogNet()
+        const a = net.add('A', { rows: sessionRows('A', 1) })
+        const m = net.add('M', { rows: sessionRows('M', 1) })
+        net.add('N', { rows: sessionRows('N', 1) })
+        const exchange = net.exchange.bind(net)
+        net.exchange = (from, host, request) => exchange(from, { ...host, target: { alias: 'M', address: 'M', other: 'N' }[host.target] ?? host.target }, request)
+        const list = (...targets: string[]): void => void (a.hosts = targets.map((target) => ({ target, hostId: target, name: target })))
+        list('alias')
+        return { net, a, m, list, names: (target: string) => (a.catalog as unknown as HostCatalog).namesOf(target), look: () => a.catalog.tick(true) }
+    }
+
+    test('each name once it was asked; a name just added is not known until it is', async () => {
+        const { net: n, look, list, names } = net()
+        expect(names('alias')).toBeNull()
+        await look()
+        expect(names('alias')).toEqual(['alias'])
+        list('alias', 'address', 'other')
+        expect(names('address')).toBeNull()
+        expect(names('alias')).toEqual(['alias'])
+        await look()
+        expect([names('alias'), names('address'), names('other'), names('never listed')]).toEqual([['alias', 'address'], ['alias', 'address'], ['other'], ['never listed']])
+        n.close()
+    })
+
+    test('known at once when the app is started again, before that Mac is asked', async () => {
+        const { net: n, look, list, names } = net()
+        list('alias', 'address')
+        await look()
+        n.restart('A')
+        expect(names('address')).toEqual(['alias', 'address'])
+        n.close()
+    })
+
+    test('a Mac whose app does not answer: that name alone', async () => {
+        const { net: n, m, look, list, names } = net()
+        list('alias', 'address')
+        m.down = true
+        await look()
+        expect([names('alias'), names('address')]).toEqual([['alias'], ['address']])
+        n.close()
+    })
+
+    test('an entry given another address: not known until it answers there', async () => {
+        const { net: n, a, look, list, names } = net()
+        list('alias', 'address')
+        await look()
+        a.hosts = [a.hosts[0], { ...a.hosts[1], target: 'other' }]
+        expect([names('alias'), names('other')]).toEqual([['alias'], null])
+        await look()
+        expect([names('alias'), names('other')]).toEqual([['alias'], ['other']])
+        n.close()
     })
 })
 
