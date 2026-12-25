@@ -70,6 +70,13 @@ export function claudePermissionMode(words: string | null | undefined): string |
 
 const SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 const PERMISSION_MODE = '--permission-mode'
+const BYPASS_MODE = 'bypassPermissions'
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+/** Quoted, a name is the program itself: zsh and bash look only a bare word up as an alias. */
+const CLAUDE_ITSELF = "'claude'"
+
+const programAt = (words: { text: string }[]): number => words.findIndex((word) => !ASSIGNMENT.test(word.text))
+const asWritten = (words: { raw: string }[]): string => words.map((word) => word.raw).join(' ')
 
 /** The command's words without the flags that pick a start mode; null when there were none to take out. */
 function withoutModeFlags(words: { text: string; raw: string }[]): { text: string; raw: string }[] | null {
@@ -92,27 +99,67 @@ function withoutModeFlags(words: { text: string; raw: string }[]): { text: strin
 }
 
 /**
+ * `command` with the alias it runs written out where the shell would put it: a `NAME=value` before it and what the
+ * alias runs first stay in front. A name in its own alias is the program, and is quoted: typed bare, the shell would put
+ * the alias there again. `namedMode`: the alias picked a start mode, taken out here; from an alias named `claude` on, only
+ * the flag that skips the questions counts, as a mode typed after the alias wins over the alias's own. Null: no alias is left.
+ */
+function writeOutAlias(command: string, seen: Set<string>, resolveAlias?: AliasResolver): { command: string; namedMode: boolean } | null {
+    const last = lastCommandWords(command)
+    const at = last ? programAt(last.words) : -1
+    if (!last || at < 0) return null
+    const { text: name, raw } = last.words[at]
+    if (seen.has(name) || (name === 'claude' && raw !== name)) return null
+    seen.add(name)
+    const expansion = resolveAlias?.(name)
+    if (!expansion) return null
+    const inner = lastCommandWords(expansion)
+    const inClaudeAlias = seen.has('claude')
+    // the flag where it cannot be taken out: in words that do not read, or before the last command
+    if (inClaudeAlias && expansion.includes(SKIP_PERMISSIONS) && !inner?.words.some((word) => word.text === SKIP_PERMISSIONS)) return { command: CLAUDE_ITSELF, namedMode: true }
+    if (inClaudeAlias && expansion.slice(0, inner?.start).includes(SKIP_PERMISSIONS)) return { command: CLAUDE_ITSELF, namedMode: true }
+    if (!inner) return null
+    const kept = withoutModeFlags(inner.words)
+    const words = kept ?? inner.words
+    const program = programAt(words)
+    const written = words.map((word, i) => (i === program && seen.has(word.text) ? { raw: `'${word.text}'` } : word))
+    const before = command.slice(0, last.start) + last.words.slice(0, at).map((word) => `${word.raw} `).join('')
+    return {
+        command: before + expansion.slice(0, inner.start) + asWritten([...written, ...last.words.slice(at + 1)]),
+        namedMode: inClaudeAlias ? inner.words.some((word) => word.text === SKIP_PERMISSIONS) : kept !== null
+    }
+}
+
+/**
  * `command` started in permission mode `mode` (a `--permission-mode` value) instead of the one it names
  * (fb-1117 d2b9bf31): a fork kept the parent's start command, so a parent opened with
  * `--permission-mode default` and switched to auto with Shift+Tab forked a child that asked for every tool.
  * Measured on 2.1.326: the last `--permission-mode` wins, but `--dangerously-skip-permissions` beats any of
- * them — so both are taken out of the agent's own words (and out of an alias that hides them, which is
- * then typed expanded) before `--permission-mode <mode>` is added. A command it cannot read gets the flag
- * added as it is. `mode` null: the command as it was.
+ * them — so both are taken out of the agent's own words, and out of an alias that hides them (or runs one
+ * that does), which is then typed expanded as far as the last that names a mode, before `--permission-mode
+ * <mode>` is added. A command it cannot read gets the flag added as it is. `mode` null: the command as it was.
+ * An alias named `claude` that skips the questions counts too. When what it leaves could not be read again at a restart,
+ * which would then type `claude` and get the alias back, the program alone is typed.
+ * A thread that skips the questions has no flag to lose: every alias stays as the person wrote it.
  */
 export function withPermissionMode(command: string, mode: string | null, resolveAlias?: AliasResolver): string {
     if (!mode) return command
     const last = lastCommandWords(command)
     if (!last) return `${command} ${PERMISSION_MODE} ${mode}`
-    const prefix = command.slice(0, last.start)
-    let words = withoutModeFlags(last.words) ?? last.words
-    // an alias carrying a mode flag (`cldy` = claude --dangerously-skip-permissions): its expansion is typed instead
-    const executable = words[0]
-    const expansion = executable && executable.text !== 'claude' ? resolveAlias?.(executable.text) : undefined
-    const expanded = expansion ? lastCommandWords(expansion) : null
-    const expandedWords = expanded && expanded.start === 0 ? withoutModeFlags(expanded.words) : null
-    if (expandedWords && expandedWords.length > 0) words = [...expandedWords, ...words.slice(1)]
-    return `${prefix}${words.map((word) => word.raw).join(' ')} ${PERMISSION_MODE} ${mode}`
+    let typed = command.slice(0, last.start) + asWritten(withoutModeFlags(last.words) ?? last.words)
+    const aliasOf: AliasResolver = (name) => (mode === BYPASS_MODE ? undefined : resolveAlias?.(name))
+    const seen = new Set<string>()
+    let withoutClaudeAlias = false
+    for (let next = writeOutAlias(typed, seen, aliasOf); next; next = writeOutAlias(next.command, seen, aliasOf)) {
+        if (!next.namedMode && !withoutClaudeAlias) continue
+        typed = next.command
+        withoutClaudeAlias = seen.has('claude')
+    }
+    if (withoutClaudeAlias) {
+        const { confident, stripped } = decideAgentCommand(typed, 'claude', resolveAlias)
+        if (!confident || stripped) typed = CLAUDE_ITSELF
+    }
+    return `${typed} ${PERMISSION_MODE} ${mode}`
 }
 
 /**

@@ -1195,7 +1195,7 @@ Any session may append to `## Open` without running a curation skill.
 - Evidence: `codex … fork <id>` 는 사람의 시작 옵션(`-a`·`-s`·`--yolo`)은 유지한다. 세션 중 바꾼 승인 모드는 확인하지 않았다(토큰·시간).
 - Why deferred: 제보는 Claude 세션이었다.
 - Trigger: Codex 스레드에서 권한이 풀린다는 제보가 오면 — 실제 codex 로 fork 해 자식 화면의 승인 모드를 잰다.
-- 같이 볼 것(#158 diff 리뷰 minor): Claude `don't ask` 모드의 화면 문구가 미실측이라 그 모드는 fork 에 안 붙고 예전 동작으로 떨어진다 · 구분자가 있는 별칭(`prepare && claude --dangerously-skip-permissions`) 안의 skip 플래그는 빼지 못해 그 플래그가 이긴다.
+- 같이 볼 것(#158 diff 리뷰 minor): Claude `don't ask` 모드의 화면 문구가 미실측이라 그 모드는 fork 에 안 붙고 예전 동작으로 떨어진다.
 - Owner: 없음
 
 ### 시험 하네스 `launchAppWithWorkspaces` 기본 경로가 저장소 루트 — 이 머신의 워크트리를 세션으로 붙인다
