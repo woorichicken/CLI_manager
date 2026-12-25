@@ -178,10 +178,8 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
         if (tag === 'INPUT') return !/^(button|submit|reset|checkbox|radio|range|file|image|color|hidden)$/i.test(String(el.type || 'text'))
         return !!el.isContentEditable
     }
-    var holdsText = function (el) {
-        var text = typeof el.value === 'string' ? el.value : el.textContent
-        return !!text && String(text).trim().length > 0
-    }
+    var textOf = function (el) { return String((typeof el.value === 'string' ? el.value : el.innerText || el.textContent) || '') }
+    var holdsText = function (el) { return textOf(el).trim().length > 0 }
     var setDirty = function (next) {
         if (next === dirty) return
         dirty = next
@@ -192,13 +190,29 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
         if (touched.indexOf(event.target) < 0) touched.push(event.target)
         setDirty(touched.some(holdsText))
     }, true)
-    var copied = function () { touched = []; setDirty(false) }
-    document.addEventListener('copy', copied, true)
+    // A copy takes the fields whose words are in it, line by line: review kits indent the lines or write them as JSON.
+    // A field the page has drawn anew is gone from the page: any copy takes it.
+    var copied = function (text) {
+        text = String(text)
+        var isIn = function (line) {
+            line = line.trim()
+            return text.indexOf(line) >= 0 || text.indexOf(JSON.stringify(line).slice(1, -1)) >= 0
+        }
+        touched = touched.filter(function (el) { return el.isConnected !== false && !textOf(el).split('\n').every(isIn) })
+        setDirty(touched.some(holdsText))
+    }
+    // on the window and last, after the page's own copy handler has put its words in
+    window.addEventListener('copy', function (event) {
+        if (event.defaultPrevented) return copied(event.clipboardData ? event.clipboardData.getData('text/plain') : '')
+        var el = document.activeElement
+        var inField = el && typeof el.value === 'string' && typeof el.selectionStart === 'number'
+        copied(inField ? el.value.slice(el.selectionStart, el.selectionEnd) : window.getSelection())
+    })
     // a copy button that writes to the clipboard itself fires no copy event
     try {
         var clip = navigator.clipboard
         var write = clip && clip.writeText
-        if (write) clip.writeText = function () { copied(); return write.apply(clip, arguments) }
+        if (write) clip.writeText = function (text) { copied(text); return write.apply(clip, arguments) }
     } catch (e) {}
     // a press inside the page: the window cannot see it, and it makes this pane the active one
     window.addEventListener('pointerdown', function () { post({ pressed: true }) }, true)
