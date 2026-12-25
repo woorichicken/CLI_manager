@@ -208,7 +208,7 @@ export class EndedSessions {
                 if (undoFailed) this.undo(session.id)
                 else this.finish(session.id)
             } catch (error) {
-                console.error('[ended-sessions] could not end', session.id, 'now, the next start does:', error)
+                console.error('[ended-sessions] could not end', session.id, 'now:', error)
             }
         }
     }
