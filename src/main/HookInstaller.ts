@@ -29,11 +29,18 @@ const CLAUDE_HOOK_EVENTS = [
 /** Hook scripts finish in microseconds; a short timeout bounds any pathology. */
 const HOOK_TIMEOUT_SECONDS = 5
 
+interface StatusLine {
+    command: string
+    [option: string]: unknown
+}
+
 const CODEX_BACKUP = 'codex-config.toml'
 
 interface PersistedState {
     /** statusLine command that existed before we wrapped it. */
     claudeStatusLineOriginal?: string
+    /** The whole statusLine that command was in. 1.62.0 knows only the command: this counts while the two agree. */
+    claudeStatusLineWhole?: StatusLine
     /** notify command that existed before we wrapped it. */
     codexNotifyOriginal?: string[]
 }
@@ -221,6 +228,11 @@ export class HookInstaller {
         return { type: 'command', command, ...(current?.padding !== undefined ? { padding: current.padding } : {}) }
     }
 
+    /** The person's status line again: its options as they were, or as changed on our line since. */
+    private theirStatusLine(ours: StatusLine, command: string, whole: StatusLine | undefined): Record<string, unknown> {
+        return { ...(whole?.command === command ? whole : { type: 'command' }), ...ours, command }
+    }
+
     private installClaudeStatusLine(): HookTargetState {
         try {
             this.backupOnce(this.claudeSettingsPath, 'claude-settings.json')
@@ -237,6 +249,7 @@ export class HookInstaller {
             // on a second install would make the script invoke itself forever.
             if (currentCommand && !this.isOurScriptPath(currentCommand) && !this.isOurCommand(currentCommand)) {
                 state.claudeStatusLineOriginal = currentCommand
+                state.claudeStatusLineWhole = current
                 this.writeState(state)
             }
 
@@ -516,7 +529,7 @@ export class HookInstaller {
 
                 if (settings.statusLine && this.isOurScriptPath(settings.statusLine.command)) {
                     if (state.claudeStatusLineOriginal) {
-                        settings.statusLine = this.statusLineWith(settings.statusLine, state.claudeStatusLineOriginal)
+                        settings.statusLine = this.theirStatusLine(settings.statusLine, state.claudeStatusLineOriginal, state.claudeStatusLineWhole)
                     } else {
                         delete settings.statusLine
                     }
@@ -529,6 +542,7 @@ export class HookInstaller {
             if (this.mayStillName(this.claudeSettingsPath, this.claudeHookScriptPath)) result.claudeHooks = { installed: false, error: message }
             if (this.mayStillName(this.claudeSettingsPath, this.claudeStatusLineScriptPath)) result.claudeStatusLine = { installed: false, error: message }
             owed.claudeStatusLineOriginal = state.claudeStatusLineOriginal
+            owed.claudeStatusLineWhole = state.claudeStatusLineWhole
         }
 
         // Codex notify

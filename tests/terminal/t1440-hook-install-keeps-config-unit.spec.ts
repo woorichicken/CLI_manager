@@ -18,6 +18,7 @@ let kept: { HOME?: string; CLIMANAGER_HOME?: string }
 const claudeFile = (): string => path.join(home, '.claude', 'settings.json')
 const codexFile = (): string => path.join(home, '.codex', 'config.toml')
 const readClaude = (): Record<string, any> => JSON.parse(fs.readFileSync(claudeFile(), 'utf8'))
+const remembered = (): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(home, '.climanager', 'hook-state.json'), 'utf8'))
 
 test.beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 't1440-'))
@@ -45,6 +46,70 @@ test('T1440 the status line keeps its other options while wrapped, and has them 
     expect.soft(readClaude().statusLine).toMatchObject({ padding: 2 })
     installer.uninstall()
     expect(readClaude().statusLine).toEqual(statusLine)
+})
+
+const FULL = { type: 'command', command: '/usr/local/bin/my-hud', padding: 2, refreshInterval: 5, hideVimModeIndicator: true, somethingNewer: { a: [1] } }
+
+test('T1440 a status line has every option back after turning off, those the app does not know too', () => {
+    fs.writeFileSync(claudeFile(), JSON.stringify({ model: 'opus', statusLine: FULL }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    installer.install(ALL)
+    // every refresh would write a file that nobody reads while the app is closed
+    expect.soft(readClaude().statusLine).not.toHaveProperty('refreshInterval')
+    installer.change({ ...ALL, codexNotify: false })
+    installer.uninstall()
+    expect(readClaude()).toEqual({ model: 'opus', statusLine: FULL })
+    expect(remembered()).toEqual({})
+})
+
+test('T1440 an option written while the hooks are on is kept as well', () => {
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: FULL }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const settings = readClaude()
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { ...settings.statusLine, padding: 0, refreshInterval: 9 } }))
+    installer.uninstall()
+    expect(readClaude().statusLine).toEqual({ ...FULL, padding: 0, refreshInterval: 9 })
+})
+
+test('T1440 the options are still remembered after turning off failed', () => {
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: FULL }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const readable = fs.readFileSync(claudeFile(), 'utf8')
+    fs.writeFileSync(claudeFile(), `${readable},`)
+    installer.uninstall()
+    fs.writeFileSync(claudeFile(), readable)
+    installer.uninstall()
+    expect(readClaude().statusLine).toEqual(FULL)
+})
+
+test('T1440 what 1.62.0 remembered is only the command, and it is put back', () => {
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ claudeStatusLineOriginal: FULL.command }))
+    installer.install(ALL)
+    installer.uninstall()
+    expect(readClaude().statusLine).toEqual({ type: 'command', command: FULL.command })
+})
+
+test('T1440 1.62.0 finds the command where it looks for it, and its newer note is the one that counts', () => {
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: FULL }))
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const notes = remembered()
+    expect(notes.claudeStatusLineOriginal).toBe(FULL.command)
+    // 1.62.0 was run again: it takes the options off our line, and one that the person changed meanwhile it notes in its own way
+    const ours = readClaude().statusLine.command
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: ours } }))
+    installer.uninstall()
+    expect.soft(readClaude().statusLine).toEqual(FULL)
+
+    fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: ours } }))
+    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ ...notes, claudeStatusLineOriginal: '/usr/local/bin/other-hud' }))
+    installer.uninstall()
+    expect(readClaude().statusLine).toEqual({ type: 'command', command: '/usr/local/bin/other-hud' })
 })
 
 const NAME = `sed -n 's/.*"display_name":"\\([^"]*\\)".*/\\1/p'`
@@ -177,7 +242,6 @@ function leftBy1620(installer: HookInstaller, before: string, taken: string | nu
     fs.writeFileSync(path.join(notes, 'hook-state.json'), JSON.stringify(taken === null ? {} : { codexNotifyOriginal: JSON.parse(taken.slice(taken.indexOf('['))) }, null, 2))
     fs.writeFileSync(codexFile(), taken === null ? `${OURS(installer)}\n${before}` : before.replace(taken, OURS(installer)))
 }
-const remembered = (): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(home, '.climanager', 'hook-state.json'), 'utf8'))
 const IN_A_TEXT = 'notify = ["afplay", "/x/Glass.aiff"]'
 const TEXT = `developer_instructions = """\nTo be told of a turn, put this in config.toml:\n${IN_A_TEXT}\n"""\n`
 
