@@ -17,6 +17,12 @@ const STATE_WORDS: Partial<Record<NonNullable<PhoneBot['state']>, string>> = {
     stopped: 'Not running'
 }
 
+/**
+ * What the person looks at: the session, as PhoneApp writes it in the address, and the view or sheet over it, which each
+ * keep a history entry of their own. Known here also after the list has closed.
+ */
+const whatIsOnScreen = (): string => JSON.stringify([new URLSearchParams(window.location.search).get('session'), window.history.state])
+
 export function PhoneBotsGroup({
     bots,
     activeId,
@@ -48,9 +54,11 @@ export function PhoneBotsGroup({
             return
         }
         setOpening(bot.name)
+        const before = whatIsOnScreen()
         try {
             const opened = await postJson<PhoneBotOpenResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot.name)}/open`, {})
-            onOpened(opened.sessionId)
+            // another session, a view or a bot's questions opened while the bot woke up stay on screen, as on the Mac
+            if (whatIsOnScreen() === before) onOpened(opened.sessionId)
         } catch (failure) {
             setProblem({ bot: bot.name, text: failure instanceof PhoneApiError ? failure.message : "Couldn't wake it — the Mac did not answer." })
         } finally {
