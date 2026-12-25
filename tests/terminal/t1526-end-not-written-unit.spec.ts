@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { ENDED_SESSIONS_KEY, EndedSessions } from '../../src/main/EndedSessions'
 import type { EndedSessionRow, RestoredSession } from '../../src/shared/endedSessions'
-import type { Workspace } from '../../src/shared/types'
+import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
  * T1526 — the time of an ended session is up while the settings cannot be read or written (decision 0036): it goes on, the
@@ -20,6 +20,8 @@ interface World {
     ended: EndedSessions
     trouble?: Trouble
     closed: string[]
+    /** The record each of them had as it was closed. */
+    closedAs: TerminalSession[]
     restored: RestoredSession[]
     rows: EndedSessionRow[]
     /** The window hears that a session is back; its band still shows the row. */
@@ -45,7 +47,7 @@ function world(data = seed()): World {
         }
     }
     const w: World = {
-        data, closed: [], restored: [], rows: [],
+        data, closed: [], closedAs: [], restored: [], rows: [],
         ids: () => workspaces().flatMap((x) => x.sessions.map((s) => s.id)),
         ended: new EndedSessions({
             store,
@@ -53,6 +55,7 @@ function world(data = seed()): World {
             close: (id) => {
                 if (!w.ids().includes(id)) throw new Error(`close: ${id} is not stored`)
                 w.closed.push(id)
+                w.closedAs.push(workspaces().flatMap((x) => x.sessions).find((s) => s.id === id)!)
                 store.set('workspaces', workspaces().map((x) => ({ ...x, sessions: x.sessions.filter((s) => s.id !== id) })))
             },
             setRelationsAside: () => {},
@@ -159,6 +162,66 @@ for (const pressed of ['before', 'while', 'after'] as const) {
         expect([w.closed, w.ids(), w.rows, w.data[ENDED_SESSIONS_KEY]]).toEqual([[], ['a', 'b', 'c', 'd'], [], []])
     })
 }
+
+/** Everything of `b`'s record that can be written while it is listed and still waits. */
+const WRITTEN = {
+    name: 'renamed', memo: 'typed meanwhile', memoPages: ['page 2'], isPinned: true, role: 'lead', tags: ['batch'], sessionFolderId: 'f', putAway: 'b',
+    cliSessionId: 'conversation-2', cliToolName: 'claude', cliCommand: 'claude --model opus', initialCommand: 'claude'
+}
+const listed = (w: World): Workspace => (w.data.workspaces as Workspace[]).find((x) => x.sessions.some((s) => s.id === 'b'))!
+
+/** Its end was half written: `b` is listed again, and waits. */
+const HALF_ENDED: Array<[string, () => Promise<World>]> = [
+    ['as its time was up', async () => (await timeIsUp('second write')).w],
+    ['at the next start', async () => {
+        const before = world()
+        before.ended.end('w', 'b')
+        const after = world(JSON.parse(JSON.stringify(before.data)))
+        before.ended.finishAll()
+        after.trouble = 'second write'
+        after.ended.recover()
+        return after
+    }]
+]
+for (const [when, halfEnded] of HALF_ENDED) {
+    for (const undone of [false, true]) {
+        test(`T1526 half ended ${when}, then ${undone ? 'Undo' : 'ended'}: what was written into the session meanwhile stays`, async () => {
+            const w = await halfEnded()
+            expect([w.ids(), w.ended.ids()]).toEqual([['a', 'b', 'c', 'd'], ['b']])
+            const workspace = listed(w)
+            // moved in the list too
+            workspace.sessions = [workspace.sessions[1], workspace.sessions[0], workspace.sessions[2]]
+            Object.assign(workspace.sessions[0], WRITTEN)
+            w.trouble = undefined
+            if (undone) {
+                expect(w.ended.undo('b')).toBe(true)
+                expect(w.restored).toMatchObject([{ workspaceId: 'w', order: ['b', 'a', 'c'], session: { id: 'b', ...WRITTEN } }])
+                expect(listed(w).sessions[0]).toMatchObject({ id: 'b', ...WRITTEN })
+            }
+            await rounds(2)
+            if (!undone) expect(w.closedAs).toMatchObject([{ id: 'b', ...WRITTEN }])
+            expect([w.closed, w.ids(), w.rows, w.data[ENDED_SESSIONS_KEY]]).toEqual([undone ? [] : ['b'], undone ? ['b', 'a', 'c', 'd'] : ['a', 'c', 'd'], [], []])
+        })
+
+        test(`T1526 half ended ${when} and ended elsewhere since, then ${undone ? 'Undo' : 'the time is up'}: it does not come back and is not ended twice`, async () => {
+            const w = await halfEnded()
+            const workspace = listed(w)
+            workspace.sessions = workspace.sessions.filter((s) => s.id !== 'b')
+            w.trouble = undefined
+            if (undone) expect(w.ended.undo('b')).toBe(false)
+            await rounds(2)
+            expect([w.closed, w.restored, w.ids(), w.rows, w.data[ENDED_SESSIONS_KEY]]).toEqual([[], [], ['a', 'c', 'd'], [], []])
+        })
+    }
+}
+
+test('T1526 half ended, and its workspace went since: Undo still puts it into another one', async () => {
+    const { w } = await timeIsUp('second write')
+    w.trouble = undefined
+    w.data.workspaces = (w.data.workspaces as Workspace[]).filter((x) => x.id !== 'w')
+    expect(w.ended.undo('b')).toBe(true)
+    expect([w.closed, w.ids()]).toEqual([[], ['b', 'd']])
+})
 
 const ENDED_HERE: Array<[string, (w: World) => void]> = [
     ['a new session of its conversation opened', (w) => w.ended.finishWhere((session) => session.id === 'b')],

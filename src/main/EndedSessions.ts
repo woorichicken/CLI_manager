@@ -10,6 +10,8 @@ interface WaitingEnd extends PlaceInList {
     /** That workspace's parent, when it is a worktree's. */
     parentWorkspaceId?: string
     session: TerminalSession
+    /** The workspace it was listed in again, by an end or an Undo that was then not written in full. */
+    listedIn?: string
     endsAt: number
     undoFailed?: true
     endFailed?: true
@@ -117,7 +119,7 @@ export class EndedSessions {
     undo(sessionId: string, later = false): boolean {
         const entry = this.waiting.get(sessionId)
         if (!entry) return false
-        let place: Pick<RestoredSession, 'workspaceId' | 'order'>
+        let place: Pick<RestoredSession, 'workspaceId' | 'order'> | null
         try {
             const workspaces = this.readWorkspaces()
             // the workspace went while it waited: the wait ends the session, unless the person was told that it goes on
@@ -132,6 +134,10 @@ export class EndedSessions {
             entry.undoFailed = true
             delete entry.endFailed
             this.deps.changed(this.rows())
+            return false
+        }
+        if (!place) {
+            this.drop(sessionId)
             return false
         }
         this.stopTimer(sessionId)
@@ -180,7 +186,10 @@ export class EndedSessions {
     finish(sessionId: string): void {
         const entry = this.waiting.get(sessionId)
         if (!entry) return
-        this.putBack(entry)
+        if (!this.putBack(entry)) {
+            this.drop(sessionId)
+            return
+        }
         this.save(entry)
         this.stopTimer(sessionId)
         this.waiting.delete(sessionId)
@@ -193,6 +202,18 @@ export class EndedSessions {
             this.deps.close(sessionId)
         } catch (error) {
             console.error('[ended-sessions] could not end', sessionId, error)
+        }
+        this.deps.changed(this.rows())
+    }
+
+    /** It was ended elsewhere while it was listed again: nothing is left to end or to put back. */
+    private drop(sessionId: string): void {
+        this.stopTimer(sessionId)
+        this.waiting.delete(sessionId)
+        try {
+            this.save()
+        } catch (error) {
+            console.error('[ended-sessions] could not write down that', sessionId, 'does not wait any more:', error)
         }
         this.deps.changed(this.rows())
     }
@@ -231,18 +252,29 @@ export class EndedSessions {
         }
     }
 
-    /** Into its workspace, or when that went: its parent, else the first one the sidebar always shows, else the first. */
-    private putBack(entry: WaitingEnd): Pick<RestoredSession, 'workspaceId' | 'order'> {
+    /**
+     * Into its workspace, or when that went: its parent, else the first one the sidebar always shows, else the first. One
+     * that is listed already stays as it is, with what was written into it since. Null: it was listed again, and is gone.
+     */
+    private putBack(entry: WaitingEnd): Pick<RestoredSession, 'workspaceId' | 'order'> | null {
         const workspaces = this.readWorkspaces()
+        for (const { id, sessions = [] } of workspaces) {
+            const listed = sessions.find((s) => s.id === entry.session.id)
+            if (!listed) continue
+            entry.session = listed
+            return { workspaceId: id, order: sessions.map((s) => s.id) }
+        }
+        if (workspaces.some((w) => w.id === entry.listedIn)) return null
         const workspace = workspaces.find((w) => w.id === entry.workspaceId)
             ?? workspaces.find((w) => w.id === entry.parentWorkspaceId)
             ?? workspaces.find((w) => w.isHome || isProjectFolder(w))
             ?? workspaces[0]
         if (!workspace) return { workspaceId: entry.workspaceId, order: [] }
-        const sessions = (workspace.sessions ?? []).filter((s) => s.id !== entry.session.id)
+        const sessions = workspace.sessions ?? []
         sessions.splice(indexAfter(sessions.map((s) => s.id), entry.before), 0, entry.session)
         workspace.sessions = sessions
         this.deps.store.set('workspaces', workspaces)
+        entry.listedIn = workspace.id
         return { workspaceId: workspace.id, order: sessions.map((s) => s.id) }
     }
 
