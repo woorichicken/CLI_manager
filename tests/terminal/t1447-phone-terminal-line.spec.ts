@@ -8,12 +8,13 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
  */
 
 const LIMIT = 16_000
+const HISTORY_LINES = 200
 
 const ENTRY = `
 import { createRoot } from 'react-dom/client'
 import { PhoneTerminal } from '@r/phone/PhoneTerminal'
 
-const HISTORY = Array.from({ length: 200 }, (_, n) => 'line ' + n).join('\\r\\n')
+const HISTORY = Array.from({ length: ${HISTORY_LINES} }, (_, n) => 'line ' + n).join('\\r\\n')
 const state = { sockets: [] as FakeSocket[], delivered: [] as string[] }
 class FakeSocket {
     static OPEN = 1
@@ -89,14 +90,17 @@ test('a short look elsewhere keeps the connection', async () => {
 test('lines read further up are still there after the phone was away', async () => {
     const top = view.page.locator('.xterm-rows > div').first()
     await expect(top).toHaveText('line 176')
-    await view.page.getByLabel('Page up').click()
-    await view.page.getByLabel('Page up').click()
-    await expect(top).not.toHaveText('line 176')
-    const read = await top.innerText()
+    const rows = await view.page.locator('.xterm-rows > div').count()
+    // a page is a row less than the screen; each is drawn a moment after its press
+    const topAfter = (pagesUp: number): string => `line ${HISTORY_LINES - rows - pagesUp * (rows - 1)}`
+    for (const pagesUp of [1, 2]) {
+        await view.page.getByLabel('Page up').click()
+        await expect(top).toHaveText(topAfter(pagesUp))
+    }
     await view.page.evaluate(() => (window as any).away(60_000))
     await expect(view.page.getByTestId('phone-terminal')).toHaveAttribute('data-status', 'live')
     await view.page.waitForTimeout(500)
-    await expect(top).toHaveText(read)
+    await expect(top).toHaveText(topAfter(2))
 })
 
 test('the wrapped view stays where it was read after the phone was away', async () => {
