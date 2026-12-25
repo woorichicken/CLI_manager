@@ -32,6 +32,7 @@ function setup(home: string) {
     const terminals = {
         personTypedSince: (id: string, since: number) => (typedAt.get(id) ?? -Infinity) >= since,
         events,
+        awaitsNewShell: () => false,
         killTerminal: (id: string) => killed.push(id),
         forgetSession: () => undefined,
         getSize: (id: string) => id === 'claude' ? { cols: 112, rows: 40 } : { cols: 110, rows: 36 },

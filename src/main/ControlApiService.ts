@@ -24,7 +24,7 @@ import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHos
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { parentsInForest, sessionForestFor, unlistedSessionIds, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
-import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
+import { commandAgent, commandWords, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand, type AgentCli } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -225,6 +225,10 @@ function inputStopped(code: string, message: string, written: boolean): ControlA
     return new ControlApiError(409, code, written ? `${message} Part of it was already typed; read the screen before sending again.` : message, { written })
 }
 
+const LOST_AGENT_NOTE = 'A new shell runs here. The agent that was in this session was not opened again: start it in this shell. Until it is in front, text is refused (no_foreground) unless it starts an agent or force is true.'
+const RUNS_MORE_THAN_ITS_LAST_COMMAND = /[\r\n`|<>()]|(?<!&)&(?!&)/
+const SAME_SHELL_NOTE = 'The shell of this session was still running and is connected again. Nothing was typed.'
+
 function stoppedByRelease(written: boolean): ControlApiError {
     return inputStopped('disconnected', 'The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.', written)
 }
@@ -264,6 +268,8 @@ export interface ApiSession {
     command: string | null
     state: SessionState
     agentGone?: true // On a busy row: its agent was killed and only the shell is left. A hint for the reader; no close, wait or event looks at it.
+    /** `state` is `exited` because the terminal host stopped, not the program: Enter alone starts a new shell. */
+    hostLost: boolean
     awaitingInput: boolean
     aiControlled: boolean
     controlledBy: string
@@ -536,6 +542,8 @@ export interface SendInputInput {
     appLine?: boolean
     /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
     reopenWaitMs?: number
+    /** Internal (`/input`, `send_input`): someone asked for these very keys, so Enter alone may start a new shell where the terminal host took the old one down. */
+    mayStartShell?: true
 }
 
 export interface WaitInput {
@@ -883,6 +891,7 @@ export class ControlApiService {
         deps.terminals.events.on('replaced', (id: string) => {
             this.endControlGeneration(id)
             this.openedBy.delete(id)
+            this.withoutTheirAgent.delete(id)
         })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
         const opening = (typed: boolean) => (id: string): void => {
@@ -893,7 +902,10 @@ export class ControlApiService {
         deps.terminals.events.on('restoreInputFinished', (id: string) => {
             if (this.reopening.get(id)?.typed === false) this.reopening.delete(id)
         })
-        deps.terminals.events.on('exited', (id: string) => this.reopening.delete(id))
+        deps.terminals.events.on('exited', (id: string) => {
+            this.reopening.delete(id)
+            if (!deps.terminals.awaitsNewShell(id)) this.withoutTheirAgent.delete(id)
+        })
     }
 
     private noteWorkInput(sessionId: string, caller?: string): void {
@@ -1695,9 +1707,9 @@ export class ControlApiService {
         return true
     }
 
-    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; note?: string }> {
-        if (input.controlledOnly) this.controlled(sessionId, { written: false })
-        else this.markAiControlled(sessionId, input.client)
+    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; restarted?: true; note?: string }> {
+        const { session: target } = input.controlledOnly ? this.controlled(sessionId, { written: false }) : this.markAiControlled(sessionId, input.client)
+        if (input.mayStartShell && this.lostItsShell(target)) return this.startLostShell(target, input)
         if (this.swallowsPendingPrompt(sessionId, input)) {
             const { workspace, session } = this.requireSession(sessionId)
             return { ...this.describe(workspace, session), submitted: true, note: PROMPT_ALREADY_GIVEN }
@@ -1709,15 +1721,71 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
+    /** The terminal host went down with the shell; its program did not end. A session of another Mac is that Mac's to start. */
+    private lostItsShell(session: TerminalSession): boolean {
+        return !session.remote && !session.fromOtherMac && this.deps.mirror.hasExited(session.id) && this.deps.terminals.awaitsNewShell(session.id)
+    }
+
+    /** Sessions with a new shell where their agent was, until an agent is seen in front: words are for the agent, not for the shell. */
+    private readonly withoutTheirAgent = new Set<string>()
+
+    /** Refuses words while the shell alone is in front. What cannot be told passes, as with `requireAgent`, and lifts nothing. */
+    private async asWordsForItsAgent(sessionId: string, input: SendInputInput): Promise<SendInputInput> {
+        const text = input.text?.trim()
+        if (!text || input.force) return input
+        await this.deps.aliasesReady?.().catch(() => undefined)
+        if (!RUNS_MORE_THAN_ITS_LAST_COMMAND.test(text) && (commandAgent(text, this.deps.resolveAlias) ?? agentOfCommand(commandWords(text)[0])) !== null) return input
+        const front = await this.inFront(sessionId, undefined)
+        if (front !== null && typeof front === 'object') {
+            throw inputStopped('no_foreground', 'The agent of this session went down with the terminal host: only a new shell is in front. Nothing was typed. Start the agent in it first, or pass force: true to type a command into the shell. Lines that hold backticks, parentheses, a pipe, a redirection, a single & or a line break always need force: true.', false)
+        }
+        if (front !== null) this.withoutTheirAgent.delete(sessionId)
+        return { ...input, requireForeground: input.requireForeground ?? 'not-shell' }
+    }
+
+    /** What Enter in its terminal does: a new shell under the history, and nothing is typed into it. */
+    private async startLostShell({ id: sessionId, bot }: TerminalSession, input: SendInputInput): Promise<ApiSession & { restarted?: true; note?: string }> {
+        const text = input.text ?? ''
+        const keys = (input.keys ?? []).map((key) => resolveKey(key))
+        if (input.text === undefined && keys.length === 0) throw new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.')
+        if (bot) {
+            throw inputStopped('host_lost', `The terminal host stopped and took this bot's shell down. Nothing was typed. Open or wake the bot instead (POST /v1/bots/${bot}/open or /wake, MCP bot_open or bot_wake): it goes on with its conversation in a new session.`, false)
+        }
+        const enter = (input.text !== undefined && input.submit !== false) || /[\r\n]/.test(text) || keys.length > 0
+        if (!enter || /[^\r\n]/.test(text) || keys.some((key) => key !== '\r') || input.requireForeground) {
+            throw inputStopped('host_lost', 'The terminal host stopped and took this shell down. Nothing was typed. Send keys ["enter"] alone to start a new shell here.', false)
+        }
+        const { terminals } = this.deps
+        const generation = input.generation ?? this.controlGeneration(sessionId)
+        const { hadAgent, sameShell } = await this.inTypingLane(sessionId, async () => {
+            this.requireSession(sessionId)
+            const hadAgent = this.agentOf(sessionId) !== undefined || await this.startsAgent(sessionId)
+            const { workspace, session } = this.requireSession(sessionId)
+            if (this.controlGeneration(sessionId) !== generation) throw stoppedByRelease(false)
+            const before = terminals.attachedPty(sessionId)
+            await terminals.startUnseen(sessionId, session.cwd ?? workspace.path)
+            const sameShell = terminals.attachedPty(sessionId) === before
+            // still in the typing lane: nothing received meanwhile is typed before the mark is there
+            if (hadAgent && !sameShell && terminals.isAlive(sessionId)) this.withoutTheirAgent.add(sessionId)
+            return { hadAgent, sameShell }
+        })
+        const { workspace, session } = this.requireSession(sessionId)
+        if (!terminals.isAlive(sessionId)) throw inputStopped('restart_failed', 'No new shell started in this session. Send Enter again, or close it and open a new one.', false)
+        if (sameShell) return { ...this.describe(workspace, session), note: SAME_SHELL_NOTE }
+        return { ...this.describe(workspace, session), restarted: true, ...(hadAgent ? { note: LOST_AGENT_NOTE } : {}) }
+    }
+
     async sendInputAndWait(
         sessionId: string, input: SendInputInput, timeoutMs: number, signal: AbortSignal
-    ): Promise<{ output: ApiWaitResult; submitted?: boolean }> {
-        const generation = this.controlGeneration(sessionId)
-        const { submitted } = await this.sendInput(sessionId, { ...input, generation })
+    ): Promise<{ output: ApiWaitResult; submitted?: boolean; restarted?: true; note?: string }> {
+        const received = this.controlGeneration(sessionId)
+        const { submitted, restarted, note } = await this.sendInput(sessionId, { ...input, generation: received })
+        // the new shell is a new terminal: what was received for the old one ended with it
+        const generation = restarted ? this.controlGeneration(sessionId) : received
         const output = await this.waitForIdle(sessionId, {
             timeoutMs, signal, client: input.client, caller: input.caller
         }, { generation })
-        return { output, submitted }
+        return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
@@ -1788,7 +1856,10 @@ export class ControlApiService {
         const generation = input.generation ?? this.controlGeneration(sessionId)
         const released = (): boolean =>
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
-        return this.logInput(sessionId, this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent)))
+        return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
+            const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
+            return this.typeAndSubmitNow(sessionId, checked, released, allowed, asks, agent)
+        }))
     }
 
     /** One line for input that did not go to the agent: refused, left unsent, or taken by a shell in front (decision 0039). */
@@ -4207,6 +4278,7 @@ export class ControlApiService {
             cwd: session.cwd,
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session, DEFAULT_QUIET_MS),
+            hostLost: this.lostItsShell(session),
             awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',

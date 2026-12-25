@@ -762,6 +762,27 @@ A hint to read the screen by, up to 1.5s old: `state`, `/wait`, closes and event
 It can be on a session whose agent still lives: when only the script that wrapped the agent was killed, the agent runs on
 outside the terminal and `ps` no longer shows it under the shell. Read the screen before giving the same work out again.
 
+`hostLost: true` — the session is `exited` because the terminal host (decision 0023) went down with its shell, not because
+its program ended. Enter alone over `/input` or MCP `send_input` (`keys: ["enter"]`, or text that is only a newline) does what
+Enter in its terminal does: a new shell under the history, in the new host. The answer carries `restarted: true`. Anything but
+Enter, and Enter with `requireAgent: true`, is `409 host_lost`; `409 restart_failed` when no shell started. Input received before
+the new shell is `409 disconnected` and goes into no shell. `false` for a shell that ended with `exit` (still `409 exited`) and
+for a session of another Mac — ask that Mac's API. Nothing else starts a shell this way: not the Chat, a phone's Chat, a bot
+being woken, Autocron or a notice (T1552).
+
+- **An agent was there**: it is not opened again, and `note` says so. Until an agent is seen in front of the new shell, text is
+  `409 no_foreground` with nothing typed, from every sender; an answer to a checklist item stays `failed` and can be sent again.
+  A line whose last command starts an agent goes in, and so does `force: true`. A line that holds a backtick, a parenthesis, a
+  pipe, a redirection, a single `&` or a line break needs `force: true` even when it starts an agent, quoted or not
+  (`claude "$(cat x.md)"`): words that only begin with an agent's name can hold them too, and the shell would run them. What
+  the app cannot tell passes, as with `requireAgent`. A connection that is lost and comes back to the same shell changes none of
+  this. The app forgets it when it quits, and after its next start the kept shell is taken over as it is: the
+  conversation is not resumed by itself, as it would be without the Enter (T1555).
+- **A bot's session** gets no shell: `409 host_lost` names the bot to open or wake. That closes the session and goes on with the
+  bot's conversation in a new one, which a shell left in it would stop.
+- **The shell was only out of reach** (the host lived, the connection did not): the same shell and agent are connected again.
+  `restarted` is absent, `note` says so, and words are taken at once — unless that shell was still waiting for its agent.
+
 Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
 Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`
 like a shell repeating one line, even though the screen looks the same. So does a repaint that scrolls 100ms or more
@@ -1004,7 +1025,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `requireAgent` (default false, see above), `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `requireAgent` (default false, see above), `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below); `restarted: true` when Enter started a new shell (`hostLost`, see [Session state](#session-state)). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
