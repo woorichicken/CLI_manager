@@ -1208,7 +1208,7 @@ function App() {
 
     // One history for the window: in split view it follows the active pane, whose header shows ‹ › when wide.
     const sessionHistory = useSessionHistory(
-        viewedSessionId ?? undefined,
+        pluginTabs.activeId ? undefined : viewedSessionId ?? undefined,
         id => workspaces.some(w => w.sessions?.some(s => s.id === id))
     )
     const activeParents = useMemo(
