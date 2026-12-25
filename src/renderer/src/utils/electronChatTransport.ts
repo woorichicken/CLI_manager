@@ -181,7 +181,7 @@ export const electronChatTransport: ChatTransport = {
         return result.success
     },
     dictation: {
-        status: (locale) => window.api.dictationStatus(locale),
+        status: () => window.api.dictationStatus(),
         start: (context) => window.api.startDictation(context),
         stop: (id) => window.api.stopDictation(id),
         cancel: (id, reason) => window.api.cancelDictation(id, reason),

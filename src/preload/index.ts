@@ -757,7 +757,7 @@ const api = {
     // An HTML report drawn in the app's sandboxed frame (decision 0013): src/main/docPreview.ts
     openDocPreview: (target: string): Promise<DocPreviewOpenResult> => ipcRenderer.invoke('doc-preview-open', target),
     // Chat dictation (macOS): src/main/Dictation.ts
-    dictationStatus: (locale?: string): Promise<DictationStatus> => ipcRenderer.invoke('dictation-status', locale),
+    dictationStatus: (): Promise<DictationStatus> => ipcRenderer.invoke('dictation-status'),
     dictationLocales: (): Promise<DictationLocalesResult> => ipcRenderer.invoke('dictation-locales'),
     startDictation: (context?: DictationStartContext): Promise<DictationStartResult> => ipcRenderer.invoke('dictation-start', context ?? {}),
     stopDictation: (id: number): Promise<void> => ipcRenderer.invoke('dictation-stop', id),

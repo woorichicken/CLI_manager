@@ -6099,7 +6099,7 @@ app.whenReady().then(async () => {
     })
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()
-    ipcMain.handle('dictation-status', (_event, locale?: unknown) => dictation.status(typeof locale === 'string' ? locale : undefined))
+    ipcMain.handle('dictation-status', () => dictation.status())
     ipcMain.handle('dictation-locales', () => dictation.locales())
     ipcMain.handle('dictation-start', (event, context: unknown) => {
         const sender = event.sender
@@ -6112,10 +6112,8 @@ app.whenReady().then(async () => {
             })
             sender.on('did-start-loading', () => dictation.ownerGone(owner))
         }
-        const raw = context as { agent?: unknown; locale?: unknown } | null
-        const agent = raw?.agent
-        const locale = typeof raw?.locale === 'string' ? raw.locale : undefined
-        return dictation.start(sender.id, { agent: agent === 'claude' || agent === 'codex' ? agent : undefined, locale })
+        const agent = (context as { agent?: unknown } | null)?.agent
+        return dictation.start(sender.id, { agent: agent === 'claude' || agent === 'codex' ? agent : undefined })
     })
     ipcMain.handle('dictation-stop', (event, id: unknown): void => {
         if (typeof id === 'number') dictation.stop(event.sender.id, id)

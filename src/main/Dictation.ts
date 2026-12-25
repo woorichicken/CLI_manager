@@ -112,11 +112,11 @@ export class DictationService {
         })
     }
 
-    async status(localeOverride?: string): Promise<DictationStatus> {
+    async status(): Promise<DictationStatus> {
         if ((this.options.platform ?? process.platform) !== 'darwin') return unavailable('not_mac')
         const helper = this.helper()
         if (!helper) return unavailable('no_helper')
-        const locale = localeOverride !== undefined ? normalizeDictationLocale(localeOverride) : this.configuredLocale()
+        const locale = this.configuredLocale()
         const cacheKey = locale ?? ''
         if (this.statusCache && this.statusCache.locale === cacheKey && Date.now() - this.statusCache.at < STATUS_CACHE_MS) {
             return this.statusCache.value
@@ -146,7 +146,7 @@ export class DictationService {
         // The answers can change at the first use (macOS asks): read them again next time.
         this.statusCache = null
         const recorder = this.options.recorder
-        const locale = context.locale !== undefined ? normalizeDictationLocale(context.locale) : this.configuredLocale()
+        const locale = this.configuredLocale()
         let child: ChildProcessWithoutNullStreams
         try {
             // CLIMANAGER_DICTATION_DEBUG=1: the helper logs its microphone and audio levels (no sound vs. no words)

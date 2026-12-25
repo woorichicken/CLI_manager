@@ -64,8 +64,6 @@ export type DictationAgent = 'claude' | 'codex'
 
 export interface DictationStartContext {
     agent?: DictationAgent
-    /** explicit locale override; absent/empty follows the saved setting (or Mac language) */
-    locale?: string
 }
 
 /**
@@ -83,7 +81,7 @@ export type DictationOutcome = { type: 'sent'; text: string } | { type: 'edited-
 
 /** What a Chat view needs; absent on a transport that has no dictation (the phone uses its keyboard's mic). */
 export interface ChatDictation {
-    status(locale?: string): Promise<DictationStatus>
+    status(): Promise<DictationStatus>
     start(context?: DictationStartContext): Promise<DictationStartResult>
     /** ends listening; the last words still arrive as `final` */
     stop(id: number): Promise<void>

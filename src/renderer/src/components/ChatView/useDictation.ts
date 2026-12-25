@@ -41,7 +41,7 @@ interface Options {
     sessionId: string
     /** which agent the words are for — the dictation log keeps it */
     agent?: DictationAgent
-    /** language locale from Settings › Chat › Dictation language; absent/empty follows Mac language */
+    /** Settings › Chat › Dictation language as this view knows it: a change asks for the status again. Main listens in the saved one. */
     locale?: string
     /** the box's text and selection when listening starts */
     readBox(): { text: string; start: number; end: number }
@@ -71,7 +71,7 @@ export function useDictation({ dictation, sessionId, agent, locale, readBox, wri
         if (!dictation) return
         let alive = true
         dictation
-            .status(locale)
+            .status()
             .then((status) => {
                 if (alive) setAvailable(status.available)
             })
@@ -121,7 +121,7 @@ export function useDictation({ dictation, sessionId, agent, locale, readBox, wri
         setState('starting')
         let result
         try {
-            result = await dictation.start({ agent, locale })
+            result = await dictation.start({ agent })
         } catch (error) {
             result = { status: 'rejected' as const, code: 'helper_failed' as const, message: error instanceof Error ? error.message : String(error) }
         }
@@ -137,7 +137,7 @@ export function useDictation({ dictation, sessionId, agent, locale, readBox, wri
             return
         }
         current.id = result.id
-    }, [dictation, readBox, agent, locale])
+    }, [dictation, readBox, agent])
 
     const stop = useCallback((): void => {
         const current = run.current

@@ -496,7 +496,7 @@ declare global {
             saveChatAttachment: (name: string, bytes: Uint8Array) => Promise<AttachResult>
             openChatPath: (target: string, sessionId?: string) => Promise<{ success: boolean; error?: string }>
             openDocPreview: (target: string) => Promise<DocPreviewOpenResult>
-            dictationStatus: (locale?: string) => Promise<DictationStatus>
+            dictationStatus: () => Promise<DictationStatus>
             dictationLocales: () => Promise<DictationLocalesResult>
             startDictation: (context?: DictationStartContext) => Promise<DictationStartResult>
             stopDictation: (id: number) => Promise<void>

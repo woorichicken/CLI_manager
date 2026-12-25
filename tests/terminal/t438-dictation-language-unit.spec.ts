@@ -5,7 +5,8 @@ import os from 'os'
 import path from 'path'
 import { DictationService, normalizeDictationLocale, parseLocales } from '../../src/main/Dictation'
 import { searchSettings } from '../../src/renderer/src/components/settingsIndex'
-import type { DictationEvent } from '../../src/shared/dictation'
+import type { ChatDictation, DictationEvent } from '../../src/shared/dictation'
+import { bundled, mounted } from './fixtures/hook-stand-in'
 
 /**
  * T438 (unit) — Chat dictation language setting:
@@ -13,6 +14,7 @@ import type { DictationEvent } from '../../src/shared/dictation'
  *   - parseLocales parses the helper's `locales` JSON output
  *   - DictationService passes `--locale <id>` to both `status` and `listen` (and omits it for Mac default),
  *     caches status per locale, and queries `locales()` from the helper
+ *   - a Chat that still holds the language from before a Save (the Loop tab's) listens in the saved one
  *   - settingsIndex exposes "Dictation language" under Chat
  *   - the real built Swift helper answers `locales` (when built on macOS)
  */
@@ -68,7 +70,7 @@ test.describe('T438 Dictation language setting (unit)', () => {
         expect(parseLocales('not json')).toEqual({ systemLocale: '', locales: [] })
     })
 
-    test('DictationService forwards configured and explicit locale to status and listen, and queries locales()', async () => {
+    test('DictationService passes the configured locale to status and listen, and queries locales()', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t438-'))
         const log = path.join(dir, 'calls.log')
         const prevMode = process.env.FAKE_DICTATION_MODE
@@ -134,6 +136,40 @@ test.describe('T438 Dictation language setting (unit)', () => {
             else process.env.FAKE_DICTATION_LOG = prevLog
             if (prevUnsupported === undefined) delete process.env.FAKE_DICTATION_UNSUPPORTED_LOCALES
             else process.env.FAKE_DICTATION_UNSUPPORTED_LOCALES = prevUnsupported
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    test('a Chat that did not hear of the Save listens in the saved language', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t438-'))
+        const log = path.join(dir, 'calls.log')
+        const prevLog = process.env.FAKE_DICTATION_LOG
+        process.env.FAKE_DICTATION_LOG = log
+        const events: DictationEvent[] = []
+        let saved: string | undefined = 'ko_KR'
+        const service = new DictationService({ helperPath: () => FAKE, platform: 'darwin', send: (_owner, event) => events.push(event), locale: () => saved })
+        const dictation: ChatDictation = {
+            status: (...asked) => service.status(...asked),
+            start: async (...asked) => service.start(1, ...asked),
+            stop: async (id) => service.stop(1, id),
+            cancel: async (id) => service.cancel(1, id),
+            onEvent: () => () => undefined
+        }
+        const { useDictation } = bundled<{ useDictation: (options: object) => { available: boolean; toggle: () => void } }>('src/renderer/src/components/ChatView/useDictation.ts')
+        const chat = mounted((props: { locale?: string }) => {
+            const controls = useDictation({ dictation, sessionId: 's', readBox: () => ({ text: '', start: 0, end: 0 }), write: () => undefined, onError: () => undefined, ...props })
+            return { type: 'button', props: { 'data-testid': 'mic', available: controls.available, onClick: controls.toggle } }
+        }, { locale: 'ko_KR' })
+        try {
+            await until(() => chat.byId('mic').available === true)
+            saved = 'en_US'
+            ;(chat.byId('mic').onClick as () => void)()
+            await until(() => events.some((event) => event.type === 'listening'))
+            expect(calls(log).filter((call) => call.startsWith('listen'))).toEqual(['listen --locale en_US'])
+        } finally {
+            service.dispose()
+            if (prevLog === undefined) delete process.env.FAKE_DICTATION_LOG
+            else process.env.FAKE_DICTATION_LOG = prevLog
             fs.rmSync(dir, { recursive: true, force: true })
         }
     })
