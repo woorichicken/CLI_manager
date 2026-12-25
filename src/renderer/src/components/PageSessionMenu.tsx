@@ -136,7 +136,8 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
                     y={renaming.y}
                     name={renameOwner.session.name}
                     onSave={name => onRename(renaming.sessionId, name)}
-                    onClose={() => setRenaming(null)}
+                    // a save that ends late closes its own box, not one opened since
+                    onClose={() => setRenaming(open => (open === renaming ? null : open))}
                 />
             )}
             {notice && createPortal(

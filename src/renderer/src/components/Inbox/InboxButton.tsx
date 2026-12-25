@@ -6,6 +6,7 @@ import type { InboxRow } from '../../../../shared/sharedInbox'
 import { useInbox } from '../../hooks/useInbox'
 import { screenChoiceCount } from '../../utils/screenChoice'
 import { InboxPopover } from './InboxPopover'
+import { replyDrafts, replyNeedsLook } from './InboxReply'
 import { badgeText } from './inboxFormat'
 import { RAIL_ICON_SIZE, RAIL_ITEM } from '../Sidebar/SidebarRail'
 
@@ -31,6 +32,8 @@ interface InboxButtonProps {
 export function InboxButton({ placement, workspaces, linkSchemes, onShowSession, compact }: InboxButtonProps) {
     const requests = useInbox()
     const unread = requests.filter((r) => !r.readAt).length
+    const replies = replyDrafts.useAll()
+    const notSent = requests.some((r) => replyNeedsLook(replies.get(r.id)))
     const buttonRef = useRef<HTMLButtonElement>(null)
     const [anchor, setAnchor] = useState<DOMRect | null>(null)
 
@@ -99,10 +102,11 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
                     rail ? '' : compact ? 'p-0.5' : placement === 'header' ? 'p-1.5' : 'p-1',
                     anchor && 'bg-white/10'
                 )}
-                title={unread > 0 ? `Inbox — ${unread} unread request${unread === 1 ? '' : 's'}` : 'Inbox — no unread requests'}
+                title={`${unread > 0 ? `Inbox — ${unread} unread request${unread === 1 ? '' : 's'}` : 'Inbox — no unread requests'}${notSent ? '\nA reply did not go, or may not have — its request says which' : ''}`}
             >
                 <Bell size={iconSize} className={unread > 0 ? 'text-gray-200' : rail ? undefined : 'text-gray-500'} />
                 {rail && <span>Inbox</span>}
+                {notSent && <span data-testid="inbox-reply-not-sent" className={clsx('absolute w-1.5 h-1.5 rounded-full bg-amber-400', rail ? 'top-[14px] left-1/2 ml-[8px]' : '-bottom-0.5 -right-0.5')} />}
                 {unread > 0 && (
                     <span
                         data-testid="inbox-count"

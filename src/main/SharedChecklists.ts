@@ -87,7 +87,7 @@ export class SharedChecklists {
         if (!request) return NOT_ONE
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
         const headRev = result.ok ? record(result.body).headRev : undefined
-        return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}) }
+        return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}), ...(result.why === 'unknown' ? { unknown: true as const } : {}) }
     }
 
     /**
