@@ -345,6 +345,30 @@ test.describe('T97 the eight steps', () => {
         }
     })
 
+    test('a listed folder in home that is a symlink is protected where it really is; one that leads up to home protects no more', async () => {
+        const real = path.join(h.home, 'dotfiles/aws')
+        fs.mkdirSync(real, { recursive: true })
+        fs.writeFileSync(path.join(real, 'config'), 'x')
+        fs.writeFileSync(path.join(h.home, 'dotfiles/readme.md'), 'x')
+        const listed = path.join(h.home, '.aws')
+        const upward = path.join(h.home, '.azure')
+        fs.symlinkSync(real, listed)
+        fs.symlinkSync(h.home, upward)
+        const other = path.join(h.project, 'aws-link')
+        fs.symlinkSync(real, other)
+        try {
+            const access: PhoneFileAccess = { role: 'drive', fetchSite: null, home: h.home }
+            for (const target of [listed, real, other].map((folder) => path.join(folder, 'config'))) {
+                expect(await openGrantedFile({ path: target, grants: () => true }, access), target).toEqual({ ok: false, reason: 'protected' })
+            }
+            const free = await openGrantedFile({ path: path.join(h.home, 'dotfiles/readme.md'), grants: () => true }, access)
+            expect(free.ok).toBe(true)
+            if (free.ok) await free.file.handle.close()
+        } finally {
+            for (const link of [listed, upward]) fs.unlinkSync(link)
+        }
+    })
+
     test('the session’s folder counts as an allowed place, even outside home', async () => {
         const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't97-elsewhere-')))
         // os.tmpdir() is itself allowed: only a source's own `cwd` is under test, so ask for a folder outside it

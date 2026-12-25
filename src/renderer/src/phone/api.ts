@@ -12,7 +12,7 @@ export class PhoneApiError extends Error {
     }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, reads = false): Promise<T> {
     const response = await fetch(path, { credentials: 'same-origin', ...init })
     let body: unknown = null
     try {
@@ -20,7 +20,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
         body = null
     }
-    if (!response.ok && !(body && typeof body === 'object' && 'status' in body)) {
+    if (!response.ok && !(body && typeof body === 'object' && 'status' in body && !(reads && response.status === 401))) {
         const code = (body as { error?: string } | null)?.error ?? 'error'
         const message = (body as { message?: string } | null)?.message ?? `${response.status} ${code}`
         throw new PhoneApiError(response.status, code, message)
@@ -31,7 +31,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const postJson = <T>(path: string, body: unknown, init?: RequestInit): Promise<T> =>
     request<T>(path, { ...init, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
-export const getJson = <T>(path: string, init?: RequestInit): Promise<T> => request<T>(path, init)
+/** A device disconnected while the Mac was reading gets a 401 with a `status`: an error here, not what was asked for. */
+export const getJson = <T>(path: string, init?: RequestInit): Promise<T> => request<T>(path, init, true)
 
 export const getMe = (): Promise<PhoneMe> => getJson<PhoneMe>(PHONE_API.me)
 
@@ -39,7 +40,6 @@ export const pair = (code: string, label: string): Promise<PhonePairResult> => p
 
 export const getSessions = (): Promise<PhoneSessionsResponse> => getJson<PhoneSessionsResponse>(PHONE_API.sessions)
 
-/** `request` passes a refusal with a `status` through as a body (the pairing screen reads those): a list it is not. */
 export async function getDock(): Promise<PhoneDockResponse> {
     const list = await getJson<PhoneDockResponse>(PHONE_API.dock)
     if (!Array.isArray(list?.open) || !Array.isArray(list?.closed)) throw new PhoneApiError(401, 'not_a_list', 'The Mac did not send a Dock list.')

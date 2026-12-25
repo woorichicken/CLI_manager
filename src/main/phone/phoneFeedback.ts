@@ -70,7 +70,12 @@ export async function handlePhoneFeedback(
     if (path === PHONE_API.feedbackTerminal && method === 'GET') {
         const session = url.searchParams.get('session')
         const sessionId = session && ctx.sessionExists(session) ? session : null
-        send(res, 200, await feedback.terminalContext(sessionId))
+        const context = await feedback.terminalContext(sessionId)
+        if (!ctx.stillAllowed()) {
+            send(res, 401, { error: 'revoked', message: 'This device was disconnected from the Mac.' })
+            return
+        }
+        send(res, 200, context)
         return
     }
 
