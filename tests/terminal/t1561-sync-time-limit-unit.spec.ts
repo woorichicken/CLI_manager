@@ -108,21 +108,34 @@ test('agy: an lsof that never ends says nothing with what it had printed, and ho
     expect(told).toEqual([`t2 ${TWO}`, `t1 ${ONE}`])
 })
 
-test('OpenCode: a ps that never ends', async () => {
+/** Two stores hold a session of the same folder and title: the usual one, and the one this OpenCode has open. */
+function opencode(told: string[]) {
     const { OpencodeSessionSync } = require('../../src/main/OpencodeSessionSync') as typeof import('../../src/main/OpencodeSessionSync')
     const { storeV1 } = require('./ovis-port/opencodeStoreV1') as typeof import('./ovis-port/opencodeStoreV1')
-    const s = storeV1()
-    s.db.prepare("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_t1561', 'p', NULL, 's', ?, 'Time limit', '1.18.15', 1, 2)").run(root)
-    tool('ps', `echo '21 ${SHELL} 01:00 opencode'; echo '${SHELL} 1 02:00 -zsh'`)
-    const told: string[] = []
-    const sync = new OpencodeSessionSync({
-        defaultStore: () => s.path, ptyPids: () => new Map([[SHELL, 't1']]), title: () => 'OC | Time limit',
-        onSession: (terminal, id) => told.push(`${terminal} ${id}`), openFiles: async () => ({ cwd: root, files: [s.path] })
+    const [usual, own] = ['ses_usual', 'ses_own'].map((id) => {
+        const store = storeV1()
+        store.db.prepare("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?, 'p', NULL, 's', ?, 'Time limit', '1.18.15', 1, 2)").run(id, root)
+        return store.path
     })
-    hang('ps', true)
-    await passThatHangs(() => sync.tick())
-    expect(told).toEqual([])
-    hang('ps', false)
-    await sync.tick()
-    expect(told).toEqual(['t1 ses_t1561'])
-})
+    tool('ps', `echo '21 ${SHELL} 01:00 opencode'; echo '${SHELL} 1 02:00 -zsh'`)
+    const folder = `echo fcwd; echo 'n${root}'`
+    tool('lsof', `${folder}; echo f12; echo 'n${own}'`, folder)
+    return new OpencodeSessionSync({
+        defaultStore: () => usual, ptyPids: () => new Map([[SHELL, 't1']]), title: () => 'OC | Time limit',
+        onSession: (terminal, id) => told.push(`${terminal} ${id}`)
+    })
+}
+
+for (const name of ['ps', 'lsof']) {
+    test(`OpenCode: ${name === 'ps' ? 'a ps that never ends' : 'an lsof that never ends says nothing with what it had printed'}`, async () => {
+        const told: string[] = []
+        const sync = opencode(told)
+        hang(name, true)
+        const now = Date.now()
+        await passThatHangs(() => sync.tick(now))
+        expect(told).toEqual([])
+        hang(name, false)
+        await sync.tick(now + 31_000)
+        expect(told).toEqual(['t1 ses_own'])
+    })
+}

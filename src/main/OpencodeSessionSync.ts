@@ -388,7 +388,9 @@ function readProcesses(): Promise<OpencodeProcess[]> {
 /** The process's folder (`cwd`) and its open files, from one `lsof`. */
 function readOpenFiles(pid: number): Promise<{ cwd: string | null; files: string[] }> {
     return new Promise((resolve) => {
-        execFile('lsof', ['-a', '-p', String(pid), '-Ffn'], { maxBuffer: 8 * 1024 * 1024, timeout: LSOF_TIMEOUT_MS }, (_error, stdout) => {
+        execFile('lsof', ['-a', '-p', String(pid), '-Ffn'], { maxBuffer: 8 * 1024 * 1024, timeout: LSOF_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
+            // the folder alone, without the store it holds open, would be looked for in the usual store
+            if (error?.killed) return resolve({ cwd: null, files: [] })
             // lsof exits 1 when some descriptors could not be read: what it printed still counts
             resolve(parseOpenFiles(stdout ?? ''))
         })
