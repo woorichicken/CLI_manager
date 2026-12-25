@@ -81,7 +81,8 @@ export interface DictatedPlace {
  */
 export function followBox(place: DictatedPlace, saved: string): DictatedPlace {
     if (saved === place.box) return place
-    const now = splitReply(saved).words
+    // as the box shows it: a textarea has no \r
+    const now = splitReply(saved).words.replace(/\r\n?/g, '\n')
     if (now === place.box) return place
     for (let at = place.box ? now.indexOf(place.box) : -1; at !== -1; at = now.indexOf(place.box, at + 1)) {
         const above = now.slice(0, at)
