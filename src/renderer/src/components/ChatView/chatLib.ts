@@ -481,20 +481,24 @@ function onlyInterruptMarker(turn: ConversationTurn): boolean {
  * 안쓰는 말은»), read from the record so they stay hidden after the words are sent again, on the phone, after a remount:
  * a person's prompt whose next turn — past «stopped» markers — is another person's prompt, with nothing of the agent's
  * between. Its markers go with it. A `/command` (answered in the terminal, no model turn) and a message the Control
- * API typed are not the person's prompts. The last prompt is not here — still unanswered may mean still working; Stop's
- * latch (`returnedPromptTurns`) covers it while its words sit in the message box.
+ * API typed are not the person's prompts. A message Claude took in while it worked was read, not stopped, and so was
+ * the prompt it came directly after: that one's turn was running (T1499). A prompt directly before one that came out of
+ * Claude's queue is shown too (T1515), also when Stop ended it with that one waiting: the record cannot tell. The last
+ * prompt is not here — still unanswered may mean still working; Stop's latch (`returnedPromptTurns`) covers it while its
+ * words sit in the message box.
  */
 export function stoppedPromptTurns(turns: ConversationTurn[]): Set<number> {
     const hidden = new Set<number>()
     for (let at = 0; at < turns.length; at++) {
         const turn = turns[at]
-        if (turn.role !== 'user' || turn.via) continue
+        if (turn.role !== 'user' || turn.via || turn.queued) continue
         const words = userTurnWords(turn).trim()
         if (!words || isCommandText(words)) continue
         let next = at + 1
         while (next < turns.length && onlyInterruptMarker(turns[next])) next++
         const after = turns[next]
         if (!after || after.role !== 'user' || !userTurnWords(after).trim()) continue
+        if ((after.queued || after.dequeued) && next === at + 1) continue
         for (let marker = at; marker < next; marker++) hidden.add(marker)
     }
     return hidden
@@ -514,7 +518,7 @@ export function shownThreadTurnCount(turns: ConversationTurn[], claude: boolean)
     let at = turns.length - 1
     while (at >= 0 && onlyInterruptMarker(turns[at])) at--
     const last = turns[at]
-    if (at < turns.length - 1 && last && last.role === 'user' && !last.via) {
+    if (at < turns.length - 1 && last && last.role === 'user' && !last.via && !last.queued) {
         const words = userTurnWords(last).trim()
         if (words && !isCommandText(words)) for (let index = at; index < turns.length; index++) hidden.add(index)
     }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { Component, useState, useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { GitBranch, GitCommit, GitPullRequest, Upload, RefreshCw, Check, X, FileText, Github, ExternalLink, Play, CheckCircle2, XCircle, Clock, AlertTriangle, GitMerge, Trash2, FilePlus, ArrowRightLeft, FileEdit, Copy } from 'lucide-react'
 
@@ -28,16 +28,66 @@ interface GitCommit {
     date: string
 }
 
+const COMMIT_HASH = /^[0-9a-f]{40,64}$/
+
 interface GitPanelProps {
     workspacePath?: string
     isOpen: boolean
     onClose: () => void
 }
 
+type PanelRef = RefObject<HTMLDivElement | null>
+
+interface KeyboardStaysProps {
+    folder: string
+    isOpen: boolean
+    panel: PanelRef
+    children: ReactNode
+}
+
+/**
+ * The keyboard stays with an open panel when its folder changes, if the panel had it. The panel itself holds it, not the
+ * next folder's commit box: what is typed next was not meant for that folder. A class, because only
+ * `getSnapshotBeforeUpdate` sees where the keyboard is before the last folder's boxes leave the page.
+ */
+class KeyboardStays extends Component<KeyboardStaysProps> {
+    getSnapshotBeforeUpdate(before: KeyboardStaysProps): boolean {
+        const { folder, isOpen, panel } = this.props
+        return before.isOpen && isOpen && before.folder !== folder && panel.current !== null && panel.current.contains(document.activeElement)
+    }
+
+    componentDidUpdate(_before: KeyboardStaysProps, _state: unknown, hadKeyboard: boolean): void {
+        if (hadKeyboard) this.props.panel.current?.focus()
+    }
+
+    render(): ReactNode {
+        return this.props.children
+    }
+}
+
+/**
+ * One panel per folder: what it shows, what was written in it and the end of work begun in it stay with that folder. A
+ * folder's panel is kept, drawing nothing, while another folder is on screen.
+ */
 export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
+    const folder = workspacePath ?? ''
+    const [opened, setOpened] = useState<string[]>([])
+    if (isOpen && !opened.includes(folder)) setOpened([...opened, folder])
+    const panel = useRef<HTMLDivElement>(null)
+    return (
+        <KeyboardStays folder={folder} isOpen={isOpen} panel={panel}>
+            {opened.map((path) => (
+                <FolderGitPanel key={path} workspacePath={path || undefined} isOpen={isOpen && path === folder} onClose={onClose} panel={panel} />
+            ))}
+        </KeyboardStays>
+    )
+}
+
+function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps & { panel: PanelRef }) {
     const [status, setStatus] = useState<GitStatus | null>(null)
     const [loading, setLoading] = useState(false)
     const [commitMessage, setCommitMessage] = useState('')
+    const [committing, setCommitting] = useState(false)
     const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set())
     const [error, setError] = useState<string | null>(null)
     const [commits, setCommits] = useState<GitCommit[]>([])
@@ -100,6 +150,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (result.response !== 1) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitReset(workspacePath, commitHash, hard)
             await loadStatus()
@@ -141,6 +192,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
     const refreshWorkflows = async () => {
         if (!workspacePath || !ghAuth) return
         setLoading(true)
+        setError(null)
         try {
             const workflows = await window.api.ghWorkflowStatus(workspacePath)
             if (workflows.success && workflows.data) {
@@ -156,6 +208,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
     // GitHub login
     const handleGitHubLogin = async () => {
         setLoading(true)
+        setError(null)
         try {
             const result = await window.api.ghAuthLogin()
             if (result.success) {
@@ -175,11 +228,12 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath || !prTitle.trim()) return
 
         setLoading(true)
+        setError(null)
         try {
             const result = await window.api.ghCreatePR(workspacePath, prTitle, prBody)
             if (result.success) {
-                setPrTitle('')
-                setPrBody('')
+                setPrTitle((now) => (now === prTitle ? '' : now))
+                setPrBody((now) => (now === prBody ? '' : now))
                 await checkGitHubAuth() // Refresh PR list
             }
         } catch (err: any) {
@@ -189,9 +243,19 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         }
     }
 
+    // work that failed while the panel was not on screen: said when it is opened again
+    const failedAwayRef = useRef<string | null>(null)
+    useEffect(() => {
+        if (error && !isOpen) failedAwayRef.current = error
+    }, [error])
+
     useEffect(() => {
         if (isOpen && workspacePath) {
-            loadStatus()
+            const failedAway = failedAwayRef.current
+            failedAwayRef.current = null
+            void loadStatus().then(() => {
+                if (failedAway) setError(failedAway)
+            })
             loadHistory()
             checkGitHubAuth()
         }
@@ -207,6 +271,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitStage(workspacePath, file)
             await loadStatus()
@@ -221,6 +286,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitUnstage(workspacePath, file)
             await loadStatus()
@@ -235,6 +301,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath || files.length === 0) return
 
         setLoading(true)
+        setError(null)
         try {
             // Use gitStageFiles to stage multiple files at once (single git add command)
             await window.api.gitStageFiles(workspacePath, files)
@@ -250,6 +317,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitUnstageAll(workspacePath)
             await loadStatus()
@@ -264,6 +332,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath || !status) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitStageAll(workspacePath)
             await loadStatus()
@@ -274,13 +343,40 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         }
     }
 
+    // A merge whose conflicts were all settled for this side has nothing staged, and still has to be committed.
+    const somethingToCommit = status !== null && (status.staged.length > 0 || (status.isMerging && status.conflicted.length === 0))
+    // `loading` alone is not enough: the status read of a panel opened again ends it while the commit still runs
+    const canCommit = !loading && !committing && commitMessage.trim() !== '' && somethingToCommit
+
+    /**
+     * The last commit's hash; empty when there is none (git log fails in a new repository), null when it cannot be told.
+     * With `log.showSignature` git writes what it says of a signature first, the same words for every commit.
+     */
+    const headNow = (path: string): Promise<string | null> => window.api.gitLog(path, 1).then((log) => log.find(({ hash }) => COMMIT_HASH.test(hash))?.hash ?? null, () => '')
+
+    /**
+     * Git reports «nothing to commit» as a success — an agent may have committed what is still listed here — and so does a
+     * hook that stops the commit without a word. The last commit is compared; one that cannot be read says nothing.
+     */
+    const commitStaged = async (path: string): Promise<void> => {
+        const before = await headNow(path)
+        await window.api.gitCommit(path, commitMessage)
+        const after = await headNow(path)
+        if (before === null || after !== before) return
+        await loadStatus()
+        const now = await window.api.getGitStatus(path).catch(() => null)
+        throw new Error(now?.staged.length === 0 ? 'Git made no commit: nothing is staged.' : 'Git made no commit. A hook may have stopped it.')
+    }
+
     const handleCommit = async () => {
-        if (!workspacePath || !commitMessage.trim()) return
+        if (!workspacePath || !commitMessage.trim() || committing) return
 
         setLoading(true)
+        setError(null)
         try {
-            await window.api.gitCommit(workspacePath, commitMessage)
-            setCommitMessage('')
+            setCommitting(true)
+            await commitStaged(workspacePath).finally(() => setCommitting(false))
+            setCommitMessage((now) => (now === commitMessage ? '' : now))
             await loadStatus()
         } catch (err: any) {
             setError(err.message || 'Failed to commit')
@@ -293,11 +389,14 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath || !commitMessage.trim()) return
 
         setLoading(true)
+        setError(null)
         try {
-            await window.api.gitCommit(workspacePath, commitMessage)
-            await window.api.gitPush(workspacePath)
-            setCommitMessage('')
+            setCommitting(true)
+            await commitStaged(workspacePath).finally(() => setCommitting(false))
+            setCommitMessage((now) => (now === commitMessage ? '' : now))
+            const pushError = await window.api.gitPush(workspacePath).then(() => null, (err: any) => err)
             await loadStatus()
+            if (pushError) setError(`Committed, but the push failed: ${pushError.message || 'unknown error'}`)
         } catch (err: any) {
             setError(err.message || 'Failed to commit and push')
         } finally {
@@ -309,6 +408,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitPush(workspacePath)
             await loadStatus()
@@ -323,6 +423,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         if (!workspacePath) return
 
         setLoading(true)
+        setError(null)
         try {
             await window.api.gitPull(workspacePath)
             await loadStatus()
@@ -375,7 +476,9 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
         <div className="fixed inset-0 z-[500] bg-black/20" onClick={onClose}>
             {/* Panel */}
             <div
-                className="absolute right-0 top-0 bottom-0 w-96 bg-[#1e1e20] border-l border-white/10 shadow-2xl flex flex-col"
+                ref={panel}
+                tabIndex={-1}
+                className="absolute right-0 top-0 bottom-0 w-96 bg-[#1e1e20] border-l border-white/10 shadow-2xl flex flex-col outline-none"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}
@@ -652,7 +755,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
                     <div className="flex gap-2 mt-2">
                         <button
                             onClick={handleCommit}
-                            disabled={loading || !commitMessage.trim() || !status || status.staged.length === 0}
+                            disabled={!canCommit}
                             className="flex-1 px-3 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                         >
                             <GitCommit size={16} />
@@ -660,7 +763,7 @@ export function GitPanel({ workspacePath, isOpen, onClose }: GitPanelProps) {
                         </button>
                         <button
                             onClick={handleCommitAndPush}
-                            disabled={loading || !commitMessage.trim() || !status || status.staged.length === 0}
+                            disabled={!canCommit}
                             className="flex-1 px-3 py-2 text-sm bg-purple-600 hover:bg-purple-500 text-white rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                         >
                             <Upload size={16} />

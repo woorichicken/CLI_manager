@@ -5,7 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -446,10 +446,17 @@ registerStatusCommandIpc(statusService)
 
 const testNumber = (name: string): number | undefined => (process.env.CLIMANGER_TEST_USERDATA && Number(process.env[name])) || undefined
 const thisMacName = (): string => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, '')
+function loopTerminalName(id: string): string | undefined {
+    const { projects, sessions } = loopManager.getState()
+    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
+    const name = projects.find((project) => project.id === projectId)?.name
+    return name ? `Loop · ${name}` : undefined
+}
 const resourceSessions = new SessionsByPid({
     shells: () => terminalManager.listPtyPids(),
     hosted: () => terminalManager.hostedShells(),
-    workspaces: () => storedWorkspaces()
+    workspaces: () => storedWorkspaces(),
+    nameOf: loopTerminalName
 })
 // Decision 0038. A test app records only when its spec asks for it (CLIMANAGER_TEST_RESOURCES_MS).
 const resourceHistory = new ResourceHistory({
@@ -459,7 +466,7 @@ const resourceHistory = new ResourceHistory({
     macName: thisMacName,
     sessions: () => resourceSessions.read(),
     activity: (ids) => sessionActivityHere(terminalMirror, shownHookStatus, ids),
-    knownAtStart: () => storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)),
+    knownAtStart: () => [...storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)), ...loopManager.getState().sessions.map((loop) => loop.terminalId)],
     tickMs: testNumber('CLIMANAGER_TEST_RESOURCES_MS'),
     reportsDir: (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_REPORTS_DIR) || undefined
 })
@@ -684,13 +691,13 @@ function currentUsername(): string | undefined {
     }
 }
 
-/** Bounded: quitting must not wait on a mirror that never answers. */
+/** Bounded: quitting must not wait on a mirror that never answers, nor stop at a save that fails. */
 const HISTORY_SAVE_ON_QUIT_TIMEOUT_MS = 2000
 
 async function saveHistoryBeforeQuit(): Promise<void> {
     endedSessions.finishAll()
     await Promise.race([
-        scrollbackStore.saveDirty(),
+        scrollbackStore.saveDirty().catch((error) => console.error('[scrollback] could not save before quitting', error)),
         new Promise((resolve) => setTimeout(resolve, HISTORY_SAVE_ON_QUIT_TIMEOUT_MS))
     ])
 }
@@ -933,10 +940,8 @@ terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     if (session) return !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
     // a loop's terminal is no session here, but shows as one on the other Macs
-    const { projects, sessions } = loopManager.getState()
-    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
-    const name = projects.find((project) => project.id === projectId)?.name
-    return name ? { name: `Loop · ${name}` } : undefined
+    const name = loopTerminalName(id)
+    return name ? { name } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => {
     if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
@@ -4380,11 +4385,7 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('save-settings', (_, settings: UserSettings) => {
-        // The phone switch is applied the moment it is flipped (phone-set-enabled, the sidebar
-        // badge); a Settings window opened before that must not save its old value back.
-        const savedPhone = (store.get('settings') as UserSettings | undefined)?.phone
-        if (savedPhone) settings = { ...settings, phone: savedPhone }
-        commitSettings(settings)
+        commitSettings(withLiveSettingsKept(settings, store.get('settings') as UserSettings | undefined))
         return true
     })
 

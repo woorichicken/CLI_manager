@@ -19,6 +19,8 @@ export interface TallyRow {
     /** Percent of one core over the stretch, and in its busiest tick; null before there is a tick to compare with. */
     cpu: number | null
     cpuPeak: number | null
+    /** `cpu` is null because the look at other users' programs failed: the next one that works brings this time too. */
+    cpuLater?: true
     memKB: number
     memPeakKB: number
     /** As well as the least known of its processes is. */
@@ -27,10 +29,12 @@ export interface TallyRow {
 
 interface Seen {
     pid: number
+    /** Its parent; of another user's program whose parent ended, the nearest one above that still runs. */
     ppid: number
     start: number
     own: boolean
     cpuMs: number
+    /** Another user's: macOS does not tell it, so this is what was counted here of those that ended under it. */
     reapedMs: number
     memKB: number
     known: MemoryKnown
@@ -46,6 +50,8 @@ const PROGRAMS_SHOWN = 3
 /** A child that ended is added to its parent's reaped time when the parent waits for it, at most this much later. */
 const REAP_WAIT_MS = 60_000
 
+/** The same process at two looks; another user's has no start, only a time that never goes back. */
+const isStill = (before: Seen, now: Seen): boolean => before.own === now.own && before.start === now.start && (now.own || now.cpuMs >= before.cpuMs)
 const identity = (process: { pid: number; start: number }): string => `${process.pid}:${process.start}`
 
 /**
@@ -57,6 +63,8 @@ export class ResourceTally {
     private processes = new Map<number, Seen>()
     private member = new Map<string, TallySession>()
     private owed = new Map<string, { ms: number; at: number }>()
+    /** By process: reaped time that may be of another user's program under it, until the next look tells whether that ended. */
+    private held = new Map<string, number>()
     private lastAt: number | null = null
     private othersAt: number | null = null
     private stretchFrom: number | null = null
@@ -76,22 +84,19 @@ export class ResourceTally {
         const before = this.processes
         const now = this.merge(tick, before)
         const member = this.assign(now, sessions)
-        const spent = this.spent(before, now, tick.others !== null, at)
+        const spent = this.spent(before, now, tick.others !== null, at, Math.max(1, tick.system.cores))
 
         const ticked = new Map<string, Running>()
-        for (const [id, ms] of spent) {
-            const process = now.get(id)
+        for (const [pid, { ms, percent }] of spent) {
+            const process = now.get(pid)
             if (!process) continue
             const key = this.rowKey(process, member)
-            // another user's time was last read at `othersAt`, not a tick ago
-            const since = process.own ? this.lastAt : this.othersAt
-            const percent = since !== null && at > since ? (ms / (at - since)) * 100 : 0
             const sum = ticked.get(key) ?? { ms: 0, peak: 0 }
             ticked.set(key, { ms: sum.ms + ms, peak: sum.peak + percent })
         }
         for (const [key, { ms, peak }] of ticked) {
             const kept = this.use.get(key) ?? { ms: 0, peak: 0 }
-            this.use.set(key, { ms: kept.ms + ms, peak: Math.max(kept.peak, peak) })
+            this.use.set(key, { ms: kept.ms + ms, peak: Math.max(kept.peak, Math.min(peak, tick.system.cores * 100)) })
         }
 
         this.processes = now
@@ -103,23 +108,31 @@ export class ResourceTally {
         if (!tick.minute) return null
         const from = this.stretchFrom
         const running = new Set([...now.values()].map((process) => this.rowKey(process, member)))
-        const measured = new Set([...now.values()].filter((process) => process.own || tick.others !== null).map((process) => this.rowKey(process, member)))
+        const comparable = this.othersAt !== null
+        const measured = new Set([...now.values()].filter((process) => process.own || (tick.others !== null && comparable)).map((process) => this.rowKey(process, member)))
         const rows = [...this.seen.values()].map((row) => {
             const used = this.withUse(row, from, at)
             if (!running.has(row.key)) return { ...used, processes: 0, memKB: 0 }
-            return measured.has(row.key) ? used : { ...used, cpu: null, cpuPeak: null }
+            if (measured.has(row.key)) return used
+            return { ...used, cpu: null, cpuPeak: null, ...(comparable && { cpuLater: true as const }) }
         })
         if (tick.others) this.othersAt = at
         this.stretchFrom = at
         this.use.clear()
         this.seen.clear()
-        this.forgetGone(now)
+        this.forgetGone(now, tick.others !== null)
         return { from, to: at, rows }
     }
 
     /** Whether this process ran at the last tick. */
     runs(pid: number): boolean {
         return this.processes.has(pid)
+    }
+
+    /** When this process began, null when it does not run or is another user's. */
+    startOf(pid: number): number | null {
+        const process = this.processes.get(pid)
+        return process?.own ? process.start : null
     }
 
     /** After a pause (sleep, the helper restarted): nothing before it is compared with what comes. Memberships stay. */
@@ -130,6 +143,7 @@ export class ResourceTally {
         this.use.clear()
         this.seen.clear()
         this.owed.clear()
+        this.held.clear()
         this.processes = new Map()
     }
 
@@ -145,10 +159,11 @@ export class ResourceTally {
             if (now.has(other.pid)) continue
             const known = before.get(other.pid)
             // top's number holds until it looks again, unless more than that is in RAM by now
-            const told = known && !known.own && other.cpuMs >= known.cpuMs && known.known !== 'at-least' && known.memKB >= other.residentKB
+            const same = known && !known.own && other.cpuMs >= known.cpuMs ? known : null
+            const told = same && same.known !== 'at-least' && same.memKB >= other.residentKB
             now.set(other.pid, {
-                pid: other.pid, ppid: other.ppid, start: 0, own: false, cpuMs: other.cpuMs, reapedMs: 0,
-                ...(told ? { memKB: known.memKB, known: 'recent' as const } : { memKB: other.residentKB, known: 'at-least' as const })
+                pid: other.pid, ppid: other.ppid, start: 0, own: false, cpuMs: other.cpuMs, reapedMs: same?.reapedMs ?? 0,
+                ...(told ? { memKB: same.memKB, known: 'recent' as const } : { memKB: other.residentKB, known: 'at-least' as const })
             })
         }
         for (const { pid, memKB } of tick.footprints ?? []) {
@@ -189,39 +204,91 @@ export class ResourceTally {
     /**
      * CPU time spent since the last reading, by pid. Programs that began and ended in between are in their parent's
      * reaped time; what was already counted of one that ended is taken off there, so nothing counts twice.
+     *
+     * macOS adds a child's time to its parent whoever it ran as (measured with the setuid `top`, not with sudo itself), but
+     * another user's program is looked at once a minute only: until the next look, that much of what its parent reaped is held.
      */
-    private spent(before: Map<number, Seen>, now: Map<number, Seen>, withOthers: boolean, at: number): Map<number, number> {
-        const spent = new Map<number, number>()
-        if (this.lastAt === null) return spent
-        const alive = (process: Seen | undefined): boolean => !!process && now.get(process.pid)?.start === process.start
-        for (const gone of before.values()) {
-            if (!gone.own || alive(gone)) continue
-            let parent = before.get(gone.ppid)
-            for (let hops = 0; parent && !alive(parent) && hops < before.size; hops++) parent = before.get(parent.ppid)
-            if (!parent?.own) continue
-            const key = identity(parent)
-            this.owed.set(key, { ms: (this.owed.get(key)?.ms ?? 0) + gone.cpuMs + gone.reapedMs, at })
-        }
+    private spent(before: Map<number, Seen>, now: Map<number, Seen>, withOthers: boolean, at: number, cores: number): Map<number, { ms: number; percent: number }> {
+        const spent = new Map<number, { ms: number; percent: number }>()
+        const { lastAt } = this
+        if (lastAt === null) return spent
+        this.settleGone(before, now, at)
         for (const [key, debt] of this.owed) if (at - debt.at > REAP_WAIT_MS) this.owed.delete(key)
+        const underOthers = withOthers ? new Map<string, number>() : this.countedUnder(now)
+        // no Mac spends more than all its cores: a child reaped long after it ended comes with its whole life at once
+        const over = (ms: number, since: number | null): { ms: number; percent: number } => {
+            if (since === null || at <= since) return { ms, percent: 0 }
+            const most = Math.min(ms, (at - since) * cores)
+            return { ms: most, percent: (most / (at - since)) * 100 }
+        }
         for (const process of now.values()) {
             if (!process.own && !withOthers) continue
             const known = before.get(process.pid)
-            const same = known && known.start === process.start && known.own === process.own ? known : null
-            // a program first seen now that began before the last tick was not looked at then: its past is not this tick's
-            if (!same && (!process.own || process.start < this.lastAt - 1000)) continue
-            const own = Math.max(0, process.cpuMs - (same?.cpuMs ?? 0))
-            let reaped = Math.max(0, process.reapedMs - (same?.reapedMs ?? 0))
-            const key = identity(process)
-            const debt = this.owed.get(key)
-            if (debt && reaped > 0) {
-                const paid = Math.min(debt.ms, reaped)
-                reaped -= paid
-                if (paid === debt.ms) this.owed.delete(key)
-                else this.owed.set(key, { ...debt, ms: debt.ms - paid })
+            const same = known && isStill(known, process) ? known : null
+            if (!process.own) {
+                // its time was last read at `othersAt`, not a tick ago; one that was not there then has spent all of it since
+                if (this.othersAt !== null) spent.set(process.pid, over(process.cpuMs - (same?.cpuMs ?? 0), this.othersAt))
+                continue
             }
-            spent.set(process.pid, own + reaped)
+            // a program first seen now that began before the last tick was not looked at then: its past is not this tick's
+            if (!same && process.start < lastAt - 1000) continue
+            const key = identity(process)
+            const own = Math.max(0, process.cpuMs - (same?.cpuMs ?? 0))
+            const reaped = this.afterDebt(key, Math.max(0, process.reapedMs - (same?.reapedMs ?? 0)))
+            const heldBefore = this.held.get(key) ?? 0
+            const hold = Math.min(reaped, Math.max(0, (underOthers.get(key) ?? 0) - heldBefore))
+            const released = withOthers ? this.afterDebt(key, heldBefore) : 0
+            if (withOthers) this.held.delete(key)
+            else if (hold > 0) this.held.set(key, heldBefore + hold)
+            const recent = over(own + reaped - hold, lastAt)
+            const late = over(released, this.othersAt ?? lastAt)
+            spent.set(process.pid, { ms: recent.ms + late.ms, percent: recent.percent + late.percent })
         }
         return spent
+    }
+
+    /** What was counted of each that ended is owed by the nearest one above that runs: it reaps that time, now or later. */
+    private settleGone(before: Map<number, Seen>, now: Map<number, Seen>, at: number): void {
+        const runs = (process: Seen): boolean => {
+            const later = now.get(process.pid)
+            return !!later && isStill(process, later)
+        }
+        for (const gone of before.values()) {
+            if (runs(gone)) continue
+            let parent = before.get(gone.ppid)
+            for (let hops = 0; parent && !runs(parent) && hops < before.size; hops++) parent = before.get(parent.ppid)
+            const key = identity(gone)
+            const counted = gone.cpuMs + gone.reapedMs - (this.held.get(key) ?? 0)
+            if (gone.own) this.held.delete(key)
+            if (!parent) continue
+            if (gone.own) for (const child of now.values()) if (!child.own && child.ppid === gone.pid) now.set(child.pid, { ...child, ppid: parent.pid })
+            if (parent.own) this.owed.set(identity(parent), { ms: (this.owed.get(identity(parent))?.ms ?? 0) + counted, at })
+            else {
+                const above = now.get(parent.pid)!
+                now.set(parent.pid, { ...above, reapedMs: above.reapedMs + counted })
+            }
+        }
+    }
+
+    /** By process of this user: what was counted of other users' programs under it, as of the last look at them. */
+    private countedUnder(now: Map<number, Seen>): Map<string, number> {
+        const under = new Map<string, number>()
+        for (const other of now.values()) {
+            if (other.own) continue
+            let above = now.get(other.ppid)
+            for (let hops = 0; above && !above.own && hops < now.size; hops++) above = now.get(above.ppid)
+            if (above?.own) under.set(identity(above), (under.get(identity(above)) ?? 0) + other.cpuMs + other.reapedMs)
+        }
+        return under
+    }
+
+    private afterDebt(key: string, reaped: number): number {
+        const debt = this.owed.get(key)
+        if (!debt || reaped <= 0) return reaped
+        const paid = Math.min(debt.ms, reaped)
+        if (paid === debt.ms) this.owed.delete(key)
+        else this.owed.set(key, { ...debt, ms: debt.ms - paid })
+        return reaped - paid
     }
 
     private rowKey(process: Seen, member: Map<string, TallySession>): string {
@@ -271,10 +338,11 @@ export class ResourceTally {
         }
     }
 
-    private forgetGone(now: Map<number, Seen>): void {
+    /** With no look at other users' programs their names stay: the helper tells each only once. */
+    private forgetGone(now: Map<number, Seen>, withOthers: boolean): void {
         for (const key of this.paths.keys()) {
             const [pid, start] = key.split(':').map(Number)
-            if (now.get(pid)?.start !== start) this.paths.delete(key)
+            if (now.get(pid)?.start !== start && (start > 0 || withOthers)) this.paths.delete(key)
         }
     }
 }

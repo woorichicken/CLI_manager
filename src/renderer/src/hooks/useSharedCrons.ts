@@ -55,8 +55,11 @@ export interface OwnerCronRead {
     settle: () => Promise<void>
 }
 
-/** The whole job and its runs, read from its own Mac when it is opened and again when its row here changes. */
-export function useOwnerCron(cron: OwnerCron, saved: OwnerCronDetail | null = null): OwnerCronRead {
+/**
+ * The whole job and its runs, read from its own Mac when it is opened and again when its row here changes. One that
+ * could not be read is read once more each time it comes back `inFront`.
+ */
+export function useOwnerCron(cron: OwnerCron, inFront: boolean, saved: OwnerCronDetail | null = null): OwnerCronRead {
     const { mac, copy } = cron
     const [read, setRead] = useState<{ detail: OwnerCronDetail | null; problem: string | null }>({ detail: saved, problem: null })
     const newest = useRef(0)
@@ -83,5 +86,13 @@ export function useOwnerCron(cron: OwnerCron, saved: OwnerCronDetail | null = nu
             newest.current++
         }
     }, [reload, copy.rev, copy.ownerBot, copy.lastRun?.at, copy.lastRun?.status, copy.lastRun?.note, copy.lastRun?.sessionId])
+    const isUnread = useRef(false)
+    isUnread.current = read.problem !== null || read.detail?.runs === null
+    const wasInFront = useRef(inFront)
+    useEffect(() => {
+        const cameBack = inFront && !wasInFront.current
+        wasInFront.current = inFront
+        if (cameBack && isUnread.current) reload()
+    }, [inFront, reload])
     return { ...read, settle }
 }

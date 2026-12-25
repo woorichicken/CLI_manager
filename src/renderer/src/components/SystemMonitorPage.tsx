@@ -17,6 +17,8 @@ import { nowOf, useHistory, useMacs, useUsersAt } from './SystemMonitor/useResou
 
 const RANGES = Object.keys(RESOURCE_RANGES) as ResourceRange[]
 const DEFAULT_RANGE: ResourceRange = '24h'
+/** All that is kept. */
+const WHOLE_RANGE: ResourceRange = '7d'
 /** Widths of the page itself. */
 const TILES_IN_A_ROW = 700
 const SIDE_BY_SIDE = 860
@@ -85,6 +87,7 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
     const recorded = useMemo(() => history.value?.points.some((point) => point.cpuPercent !== null) ?? false, [history.value])
     const recording = history.value?.recording ?? current.value?.recording ?? null
     const stale = !here && (history.problem ?? current.problem)
+    const shownOf = history.value ? history.readAt : current.value && current.readAt
 
     return (
         <>
@@ -102,7 +105,7 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
                 <div ref={panel} className="space-y-3" data-system-monitor-panel>
                     {stale && (
                         <p className="px-3 py-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded" data-resource-stale>
-                            {stale}{history.value && history.readAt ? ` What it answered at ${momentWords(history.readAt)} is shown.` : ''}
+                            {stale}{shownOf ? ` What it answered at ${momentWords(shownOf)} is shown.` : ''}
                         </p>
                     )}
                     {!(stale && !current.value) && <ResourceTiles now={current.value} info={here ? info : null} history={history.value} wide={width >= TILES_IN_A_ROW} />}
@@ -111,7 +114,7 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
                             <div className="bg-[#1e1e20] border border-white/10 rounded-lg p-4">
                                 {recorded && history.value
                                     ? <ResourceChart history={history.value} moment={moment} onChoose={setMoment} />
-                                    : <NoHistory reading={!history.value} recording={recording} here={here} />}
+                                    : <NoHistory reading={!history.value} recording={recording} here={here} range={range} onWhole={() => chooseRange(WHOLE_RANGE)} />}
                                 {recorded && recording && <RecordingNote recording={recording} here={here} />}
                             </div>
                             {recorded && (
@@ -182,13 +185,25 @@ function TurnOn() {
     return <button onClick={() => requestSettingsTab('general')} className="ml-2 text-blue-300 hover:underline">Settings › General</button>
 }
 
-function NoHistory({ reading, recording, here }: { reading: boolean; recording: RecordingInfo | null; here: boolean }) {
+interface NoHistoryProps { reading: boolean; recording: RecordingInfo | null; here: boolean; range: ResourceRange; onWhole: () => void }
+
+const FIRST_MINUTE = 'The first minute shows here when it is over.'
+const WHY_NOTHING: Partial<Record<RecordingInfo['state'], string>> = { ...PROBLEMS, off: 'Recording is off.', starting: FIRST_MINUTE, on: FIRST_MINUTE }
+
+function NoHistory({ reading, recording, here, range, onWhole }: NoHistoryProps) {
     const state = recording?.state
+    if (!reading && recording?.since && range !== WHOLE_RANGE) return (
+        <div className="h-[180px] flex flex-col items-center justify-center text-center gap-1" data-resource-empty={state} data-resource-earlier>
+            <p className="text-sm text-gray-300">Nothing was recorded in the last {range}</p>
+            <p className="text-xs text-gray-500 max-w-md">{WHY_NOTHING[recording.state]}{state === 'off' && here && <TurnOn />}</p>
+            <button onClick={onWhole} data-resource-show-whole className="mt-1 text-xs text-gray-200 border border-white/10 rounded px-2.5 py-1 hover:bg-white/5">Show {WHOLE_RANGE} — kept from {momentWords(recording.since)} on</button>
+        </div>
+    )
     const [title, detail] = reading ? ['Reading…', '']
         : state === 'off' ? ['The resource history is off', 'Turn on «Keep a Resource History» to see later what happened when.']
         : state === 'unavailable' ? ['No history here', 'This build of CLI Manager can\'t record one (macOS only).']
         : state && PROBLEMS[state] ? ['No history yet', PROBLEMS[state]!]
-        : ['Recording has just started', 'The first minute shows here when it is over. From then on, pick any moment of the last 7 days to see who was using the Mac.']
+        : ['Recording has just started', `${FIRST_MINUTE} From then on, pick any moment of the last 7 days to see who was using the Mac.`]
     return (
         <div className="h-[180px] flex flex-col items-center justify-center text-center gap-1" data-resource-empty={reading ? 'reading' : state ?? 'none'}>
             <p className="text-sm text-gray-300">{title}</p>

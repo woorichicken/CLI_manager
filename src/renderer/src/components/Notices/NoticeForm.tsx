@@ -60,14 +60,18 @@ const sameSet = (a: ReadonlySet<string>, b: readonly string[]): boolean => a.siz
 /** A new notice, or a change of one: the words, who gets them, and how long they last. Main types them; nothing is typed here. */
 export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onPost, onCancel, editing, onSave }: NoticeFormProps): React.ReactElement {
     // as the notice was when the form opened: what is different from this is what gets saved
-    const [before] = useState(() => ({ ...(editing ? chosenOf(editing.target) : { who: 'all' as const, picked: [] }), text: editing?.text ?? '', until: editing?.until }))
+    const [before] = useState(() => ({ ...(editing ? chosenOf(editing.target) : { who: 'all' as const, picked: [] }), text: editing?.text ?? '' }))
     const [text, setText] = useState(before.text)
     const [who, setWho] = useState<WhoOrNow>(before.who)
     const [picked, setPicked] = useState<Set<string>>(new Set(before.picked))
     const [query, setQuery] = useState('')
     const [onMacs, setOnMacs] = useState<NoticeMacs>('all')
-    const [length, setLength] = useState<Length>(before.until === null ? 'released' : before.until === undefined || before.until === todayKey() ? 'today' : 'days')
-    const [daysText, setDaysText] = useState(String(before.until && before.until > todayKey() ? daysLeft(before.until) : DEFAULT_DAYS))
+    // null until chosen here: until then a notice keeps its last day, also when the form stays open past midnight
+    const [chosenLength, setLength] = useState<Length | null>(null)
+    const [chosenDays, setChosenDays] = useState<string | null>(null)
+    const lastDay = editing?.until
+    const length = chosenLength ?? (lastDay === null ? 'released' : lastDay === undefined || lastDay <= todayKey() ? 'today' : 'days')
+    const daysText = chosenDays ?? String(lastDay && lastDay > todayKey() ? daysLeft(lastDay) : DEFAULT_DAYS)
     const [error, setError] = useState<string | null>(null)
     const [posting, setPosting] = useState(false)
 
@@ -100,10 +104,11 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
 
     const days = /^\d+$/.test(daysText.trim()) ? Number(daysText) : NaN
     const daysValid = days >= 1 && days <= MAX_DAYS
-    const until = length === 'released' ? null : length === 'today' ? todayKey() : daysValid ? untilForDays(days) : null
+    const until = lastDay !== undefined && chosenLength === null ? lastDay : length === 'released' ? null : length === 'today' ? todayKey() : daysValid ? untilForDays(days) : null
 
-    // chosen sessions already say which Macs; session folders exist on this one only
-    const asksMacs = !editing && macs.length > 0 && who !== 'folders' && who !== 'sessions'
+    // chosen sessions already say which Macs; session folders exist on this one only. A choice made here stays, on screen
+    // and in what is posted, when no other Mac is listed any more: without one the notice is for every Mac
+    const asksMacs = !editing && (macs.length > 0 || onMacs !== 'all') && who !== 'folders' && who !== 'sessions'
     const chosenMacs = Array.isArray(onMacs) ? onMacs : []
     const toggleMac = (id: string): void => {
         const next = chosenMacs.includes(id) ? chosenMacs.filter((mac) => mac !== id) : [...chosenMacs, id]
@@ -146,7 +151,7 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
         const changes: Partial<NoticeDraft> = {
             ...(text.trim() !== before.text ? { text } : {}),
             ...(kept ? {} : { target: to }),
-            ...(until !== before.until ? { until } : {})
+            ...(until !== lastDay ? { until } : {})
         }
         if (editing && Object.keys(changes).length === 0) return onCancel()
         setPosting(true)
@@ -246,7 +251,10 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
                         min={1}
                         max={MAX_DAYS}
                         value={daysText}
-                        onChange={(event) => setDaysText(event.target.value)}
+                        onChange={(event) => {
+                            setLength('days')
+                            setChosenDays(event.target.value)
+                        }}
                         aria-invalid={!daysValid}
                         aria-label="Days, today included"
                         className="h-7 w-16 rounded bg-black/30 border border-white/10 px-2 text-xs text-gray-100 outline-none focus:border-blue-400/60"

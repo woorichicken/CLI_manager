@@ -11,7 +11,9 @@ export function scrollback(dir = path.join(mkdtempSync(path.join(tmpdir(), 'scro
     const held = new Map<string, Promise<void>>()
     const kept = new Set<string>()
     const reads: string[] = []
+    let unreadable: Error | null = null
     const mirror = {
+        has: (id: string) => screens.has(id),
         snapshot: async (id: string) => {
             reads.push(id)
             const data = screens.get(id)
@@ -19,7 +21,10 @@ export function scrollback(dir = path.join(mkdtempSync(path.join(tmpdir(), 'scro
             return data === undefined ? null : { data, cols: 80, rows: 24 }
         }
     }
-    const store = new ScrollbackStore(dir, { events } as never, mirror as never, () => new Set(kept))
+    const store = new ScrollbackStore(dir, { events } as never, mirror as never, () => {
+        if (unreadable) throw unreadable
+        return new Set(kept)
+    })
     const hold = (id: string): (() => void) => {
         let release = (): void => {}
         held.set(id, new Promise((resolve) => { release = () => { held.delete(id); resolve() } }))
@@ -28,7 +33,9 @@ export function scrollback(dir = path.join(mkdtempSync(path.join(tmpdir(), 'scro
     return {
         dir, store, hold, reads,
         print: (id: string, text: string) => { kept.add(id); screens.set(id, (screens.get(id) ?? '') + text); events.emit('output', id) },
-        close: (id: string) => { kept.delete(id); store.forget(id) },
+        /** The settings file cannot be read (`null`: it can again). */
+        settingsFail: (error: Error | null) => { unreadable = error },
+        close: (id: string) => { kept.delete(id); screens.delete(id); store.forget(id) },
         file: (id: string) => { const file = path.join(dir, `${id}.ans`); return existsSync(file) ? readFileSync(file, 'utf8') : null }
     }
 }

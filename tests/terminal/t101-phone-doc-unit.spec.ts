@@ -656,6 +656,8 @@ test.describe('T101 what a comment becomes', () => {
         expect(sendOutcome(rejected('awaiting_input'), target)).toMatchObject({ kind: 'refused', retry: true, openChat: true, pick: false })
         expect(sendOutcome(rejected('input_busy', { draft: 'left' }), target)).toEqual({ kind: 'busy', draft: 'left' })
         expect(sendOutcome(rejected('input_busy'), target)).toMatchObject({ kind: 'refused', retry: true, message: 'server says input_busy' })
+        expect(sendOutcome(rejected('agent_starting'), target)).toEqual({ kind: 'refused', message: 'server says agent_starting', retry: true, pick: false, openChat: false })
+        expect(sendOutcome(rejected('no_input_line'), target)).toEqual({ kind: 'refused', message: 'server says no_input_line', retry: true, pick: false, openChat: true })
         // already in the box, and a second send would type it twice
         expect(sendOutcome(rejected('not_submitted'), target)).toMatchObject({ kind: 'refused', retry: false, openChat: true })
         for (const reason of ['no_agent', 'exited', 'not_running', 'unknown_session', 'conversation_changed']) {

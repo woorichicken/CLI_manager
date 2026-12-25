@@ -17,12 +17,13 @@ import { condenseSystem, leastKnown } from './condense'
 import type { HelperTick, SystemReading } from './helperLines'
 import { cpuUsageBetween, type CpuTimes } from '../systemMonitorInfo'
 import { eventsOf, gapsOf, pointsOf, pressureOf, type RecordingMark, type StopReason } from './history'
-import { MEMORY_REPORT_FILE, readMemoryReport } from './memoryReport'
+import { memoryReportTime, readMemoryReport } from './memoryReport'
 import { OTHERS_EVERY, ResourceHelper, TICK_MS } from './ResourceHelper'
 import { KEEP_DAYS, MIN_FREE_DISK_BYTES, ResourceLog, type UsersAt } from './ResourceLog'
 import { ResourceTally, type TallyRow, type TallySession } from './ResourceTally'
 
 const MINUTE_MS = 60_000
+const SESSION_KEY = 'session:'
 const HOUR_MS = 60 * MINUTE_MS
 const TIDY_EVERY_MS = HOUR_MS
 const OPEN_RETRY_MS = MINUTE_MS
@@ -75,6 +76,8 @@ export class ResourceHistory {
     private state: RecordingState = 'off'
     private latest: SystemReading | null = null
     private latestRows: TallyRow[] = []
+    /** The sessions whose shell runs, as of the last tick. */
+    private open = new Set<string>()
     private activity = NO_ACTIVITY
     private corePercents: number[] | null = null
     private coresBefore: CpuTimes[] | null = null
@@ -180,6 +183,7 @@ export class ResourceHistory {
         this.pause()
         this.latest = null
         this.latestRows = []
+        this.open.clear()
         this.activity = NO_ACTIVITY
         this.corePercents = null
         this.live.clear()
@@ -190,14 +194,16 @@ export class ResourceHistory {
         const { system } = tick
         // asleep, or the clock was set: what was before cannot be compared with now
         if (this.lastTickAt !== null && (system.at - this.lastTickAt > this.tickMs * 3 || system.at <= this.lastTickAt)) this.pause()
-        const sessions = this.options.sessions()
-        const stretch = this.tally.take(tick, sessions)
+        const listed = this.options.sessions()
+        const stretch = this.tally.take(tick, listed)
+        // the list can be a minute old: only those whose shell runs
+        const sessions = new Map([...listed].filter(([pid]) => this.tally.runs(pid)))
+        this.open = new Set([...sessions.values()].map((session) => session.id))
         if (this.lastTickAt !== null) this.minute.push(systemRow(system, system.at - this.lastTickAt))
         this.lastTickAt = system.at
         this.latest = system
         this.latestRows = this.tally.running
-        // `sessions` can be a minute old: only those whose shell runs
-        this.activity = this.options.activity?.(new Set([...sessions].filter(([pid]) => this.tally.runs(pid)).map(([, session]) => session.id))) ?? NO_ACTIVITY
+        this.activity = this.options.activity?.(this.open) ?? NO_ACTIVITY
         this.readCores()
         // switched on is noted then; a helper that ended runs again once it has read something
         if (this.lastMark?.kind === 'stopped' && this.lastMark.why === 'failed') this.note({ at: system.at, kind: 'resumed', after: 'failed' })
@@ -304,8 +310,11 @@ export class ResourceHistory {
 
     private noteSessions(sessions: Map<number, TallySession>, at: number): void {
         const live = new Map([...sessions.values()].map((session) => [session.id, session]))
+        // the terminal host tells of its shells late, and of all of them when CLI Manager starts: when the shell began says it
+        const began = this.lastMark?.at ?? at
+        const old = new Set([...sessions].filter(([pid]) => (this.tally.startOf(pid) ?? at) < began).map(([, session]) => session.id))
         for (const [id, session] of live) {
-            if (!this.live.has(id) && !this.known.has(id)) this.log.addEvent(`opened-${id}-${at}`, { at, kind: 'opened', name: session.name })
+            if (!this.live.has(id) && !this.known.has(id) && !old.has(id)) this.log.addEvent(`opened-${id}-${at}`, { at, kind: 'opened', name: session.name })
             this.known.add(id)
         }
         for (const [id, session] of this.live) if (!live.has(id)) {
@@ -322,10 +331,12 @@ export class ResourceHistory {
             const changed = statSync(dir).mtimeMs
             if (changed === this.reportsSeenAt) return
             this.reportsSeenAt = changed
+            const oldest = this.now() - KEEP_DAYS * 24 * HOUR_MS
             for (const file of readdirSync(dir)) {
-                if (!MEMORY_REPORT_FILE.test(file) || this.log.hasEvent(file)) continue
+                const written = memoryReportTime(file)
+                if (written === null || written < oldest || this.log.hasEvent(file)) continue
                 const report = readMemoryReport(file, readSmall(join(dir, file)))
-                if (report && report.at > this.now() - KEEP_DAYS * 24 * HOUR_MS) this.log.addEvent(file, { kind: 'report', ...report })
+                if (report && report.at > oldest) this.log.addEvent(file, { kind: 'report', ...report })
             }
         } catch {
             this.reportsSeenAt = -1
@@ -353,7 +364,8 @@ export class ResourceHistory {
 
     current(): ResourcesNow {
         const now = this.latest && totalsOf(this.latest)
-        const sessions = this.latestRows.filter((row) => row.kind === 'session')
+        // a program that a session left behind is still its own, but that session does not run
+        const sessions = this.latestRows.filter((row) => row.kind === 'session' && this.open.has(row.key.slice(SESSION_KEY.length)))
         return {
             mac: this.options.macName(), recording: this.recording(), status: resourceStatus(now), now,
             corePercents: this.corePercents,
@@ -383,15 +395,17 @@ export class ResourceHistory {
     }
 
     at(asked: number, limit = 100): ResourcesAtView {
-        const { found, before, system } = this.reading((log) => {
+        const { found, before, first, system } = this.reading((log) => {
             const found = log.usersAt(asked, NEAR_MS)
             const hourBefore = found ? found.at - HOUR_MS : 0
             const before = found && (log.usersAt(hourBefore, NEAR_MS) ?? log.firstUsersFrom(hourBefore, found.at - found.ms))
-            return { found, before, system: found ? log.system(found.at - found.ms, found.at).at(-1) ?? null : null }
-        }, { found: null, before: null, system: null })
+            const started = found && before && log.marks().filter((mark) => mark.kind === 'started' && mark.at > before.at && mark.at <= found.at).at(-1)
+            const first = started ? log.firstUsersFrom(started.at + 1, found.at) : null
+            return { found, before, first, system: found ? log.system(found.at - found.ms, found.at).at(-1) ?? null : null }
+        }, { found: null, before: null, first: null, system: null })
         const mac = this.options.macName()
         if (!found) return { mac, asked, at: null, grewSince: null, totals: null, users: [], usersTotal: 0 }
-        const users = usersOf(found, before)
+        const users = usersOf(found, before, first)
         return { mac, asked, at: found.at, grewSince: before?.at ?? null, totals: system && totalsAt(system), users: users.slice(0, limit), usersTotal: users.length }
     }
 }
@@ -436,29 +450,37 @@ export function kept(rows: TallyRow[]): KeptUser[] {
     for (const row of rows) {
         if (row.kind !== 'session' && row.memPeakKB < NAMED_MEMORY_KB && (row.cpuPeak ?? 0) < NAMED_CPU_PERCENT) rest.push(row)
         else named.push({
-            kind: row.kind, key: row.kind === 'session' ? row.key.slice('session:'.length) : row.name, name: row.name, workspace: row.workspace, words: row.programs, processes: row.processes,
-            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), known: row.known
+            kind: row.kind, key: row.kind === 'session' ? row.key.slice(SESSION_KEY.length) : row.name, name: row.name, workspace: row.workspace, words: row.programs, processes: row.processes,
+            cpu: tenths(row.cpu), cpuPeak: tenths(row.cpuPeak), ...(row.cpuLater && { cpuLater: row.cpuLater }), memMB: Math.round(row.memKB / 1024), memPeakMB: Math.round(row.memPeakKB / 1024), known: row.known
         })
     }
     if (!rest.length) return named
     const sum = (of: (row: TallyRow) => number): number => rest.reduce((total, row) => total + of(row), 0)
     const cpu = rest.some((row) => row.cpu !== null) ? tenths(sum((row) => row.cpu ?? 0)) : null
     return [...named, {
-        kind: 'rest', key: REST_NAME, name: REST_NAME, workspace: '', words: '', processes: sum((row) => row.processes), cpu, cpuPeak: cpu,
+        kind: 'rest', key: REST_NAME, name: REST_NAME, workspace: '', words: '', processes: sum((row) => row.processes), cpu, cpuPeak: cpu, ...(cpu === null && rest.some((row) => row.cpuLater) && { cpuLater: true as const }),
         memMB: Math.round(sum((row) => row.memKB) / 1024), memPeakMB: Math.round(sum((row) => row.memPeakKB) / 1024), known: rest.map((row) => row.known).reduce(leastKnown)
     }]
 }
 
 const MB = 1024 ** 2
 
-function usersOf(found: UsersAt, before: UsersAt | null): ResourceUser[] {
+/**
+ * `first`: the first record after CLI Manager was started, when that was since `before`. Which session a program belongs to
+ * is not kept over a start: one its session left behind has a row of its own from then on, and that is no growth. What a
+ * row there from the first grew since is sure; more is not known.
+ */
+function usersOf(found: UsersAt, before: UsersAt | null, first: UsersAt | null): ResourceUser[] {
     const id = (user: { kind: string; key: string }): string => `${user.kind}:${user.key}`
-    const then = new Map((before?.users ?? []).map((user) => [id(user), user]))
+    const byId = (users: UsersAt | null): Map<string, UsersAt['users'][number]> => new Map((users?.users ?? []).map((user) => [id(user), user]))
+    const then = byId(before)
+    const atStart = byId(first)
     const users = found.users.map((user): ResourceUser => {
-        const earlier = then.get(id(user))
+        const earlier = then.get(id(user)) ?? atStart.get(id(user))
+        const onlySinceStart = !then.has(id(user)) && earlier !== undefined && user.memMB <= earlier.memMB
         // a small program was only part of «Everything else» then: whether it grew is not known
         const folded = !earlier && user.kind !== 'session' && user.memMB * 1024 < NAMED_MEMORY_KB * 2
-        const known = before !== null && !folded && user.known !== 'at-least' && earlier?.known !== 'at-least'
+        const known = before !== null && !folded && !onlySinceStart && user.known !== 'at-least' && earlier?.known !== 'at-least'
         return {
             kind: user.kind as ResourceUserKind, key: user.key, name: user.name, ...(user.kind === 'session' ? { workspace: user.workspace, programs: user.words } : {}),
             processes: user.processes, cpuPercent: user.cpu === null ? null : user.cpu / 10, cpuPeakPercent: user.cpuPeak === null ? null : user.cpuPeak / 10,

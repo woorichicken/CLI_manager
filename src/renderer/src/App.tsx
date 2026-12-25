@@ -15,7 +15,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, LIVE_SETTINGS, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { SidebarRail } from './components/Sidebar/SidebarRail'
@@ -107,6 +107,7 @@ import { zoomFocusedMap } from './utils/mapZoom'
 import { zoomFocusedChat } from './components/ChatView/chatZoom'
 import { zoomFocusedBrowser } from './components/Browser/browserZoom'
 import { useDocPanes } from './hooks/useDocPanes'
+import { useSplitPanePress } from './hooks/useSplitPanePress'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitAfterSwap, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { builtinTemplateOf } from '../../shared/gettingStarted'
@@ -926,6 +927,7 @@ function App() {
         noteScreenChoice()
         setActiveSplitIndex(index)
     }, [])
+    useSplitPanePress(splitLayout?.sessionIds, activeSplitIndex, chooseSplitPane)
 
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
         noteScreenChoice()
@@ -1550,7 +1552,7 @@ function App() {
         ])
         if (apiState?.running) setControlApiError(null)
         if (!saved) return
-        setSettings(prev => ({ ...prev, controlApi: saved.controlApi ?? prev.controlApi, phone: saved.phone ?? prev.phone }))
+        setSettings(prev => withChangedSettings(prev, saved, LIVE_SETTINGS))
     }
 
     const handleAddWorkspace = async () => {
@@ -2295,9 +2297,11 @@ function App() {
             details
         }
         
+        // main's copy, not this window's: the whole of it is saved back
+        const saved = (await window.api.getSettings()) as UserSettings
         const newSettings = {
-            ...settings,
-            portActionLogs: [...(settings.portActionLogs || []), newLog]
+            ...saved,
+            portActionLogs: [...(saved.portActionLogs || []), newLog]
         }
         
         // We need to update settings state immediately to reflect changes in UI if needed,
@@ -3230,7 +3234,7 @@ function App() {
                                     key={session.id}
                                     style={getSplitStyle()}
                                 >
-                                    <div className="h-full w-full relative" data-session-id={session.id}>
+                                    <div className="h-full w-full relative" data-session-id={session.id} data-session-pane={session.id}>
                                         {/* Show overlay when session is in grid view */}
                                         {isInGridView && isVisible && (
                                             <div className="absolute inset-0 z-50 bg-black flex flex-col items-center justify-center gap-4">

@@ -131,7 +131,7 @@ const PAGE_DRAWERS = '[data-loop-list-drawer], [data-autocron-list-drawer]'
 /**
  * A window drawn inside one Chat (Reply in thread) covers that session alone; any other covers them all. With a page tab
  * in front (`sessionId` null) the sessions, and such a window with them, are under the page: only one in the page counts.
- * A window that holds the keyboard counts whatever pane is marked active — a click into a Chat does not mark its pane.
+ * A window that holds the keyboard counts whatever pane is marked active — a Chat that takes the keyboard by itself does not mark its pane.
  */
 function covers(element: HTMLElement, sessionId: string | null): boolean {
     const sessions: Array<string | undefined> = []
