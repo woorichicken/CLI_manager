@@ -77,12 +77,13 @@ export function keyboardIsLost(): boolean {
  */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) {
+        const last = sessionOf(lastInput)
         // split view: the pane the person made active since (its header, a tab) — not the one typed in before; a pane
         // the Control API made active gets nothing (as in single view)
         if (activeSplitSession && activeSplitSession !== apiShownSession && (sessionPaneOf(lastInput) ?? sessionOf(lastInput)) !== activeSplitSession) {
-            return inputOf(activeSplitSession) ?? lastInput
+            return inputOf(activeSplitSession)
         }
-        return lastInput
+        return last && underChat(lastInput) ? inputOf(last) : lastInput
     }
     if (!sessionId) return null
     return inputOf(sessionId)
@@ -97,10 +98,15 @@ function sessionOf(input: HTMLElement): string | null {
     return input.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null
 }
 
-/** A session's input on screen, its Chat box first — never one on a page tab, nor in the card its thread has in another session's Chat. */
+/** A terminal with its session's Chat over it: drawn, but out of sight — what is typed there would not be seen. */
+function underChat(input: HTMLElement): boolean {
+    return input.classList.contains('xterm-helper-textarea') && onScreen(input.closest('[data-session-id]')?.querySelector('.chat-view') ?? null)
+}
+
+/** A session's input on screen, its Chat box first; none while its Chat has no box (its shell ended) — never one on a page tab, nor in the card its thread has in another session's Chat. */
 export function inputOf(sessionId: string): HTMLElement | null {
     const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
-        .filter((input) => !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
+        .filter((input) => !underChat(input) && !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
     return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
 }
 

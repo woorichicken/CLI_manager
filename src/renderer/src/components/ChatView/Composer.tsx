@@ -253,15 +253,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         // Take focus only from it (or from nothing), never from another input.
         // A touch screen: focus raises the soft keyboard over the chat the user came to read — leave it.
         if (touch || !autoFocus) return
+        const field = box.current
+        let hadKeyboard = false
+        const onFocus = (): void => {
+            hadKeyboard = true
+        }
+        field?.addEventListener('focus', onFocus, { once: true })
         const timer = window.setTimeout(() => {
             const active = document.activeElement
             const selection = document.getSelection()
             if (selection && !selection.isCollapsed && box.current?.closest('.chat-view')?.contains(selection.anchorNode)) return
             const terminal = active?.closest?.(`[data-session-id="${CSS.escape(sessionId)}"]`)
             const lost = !active || active === document.body
-            if ((lost && autoFocus === true) || (terminal && active?.closest('.xterm'))) box.current?.focus()
+            // given it already and gone from here since: moved on, not left over
+            if ((lost && autoFocus === true && !hadKeyboard) || (terminal && active?.closest('.xterm'))) box.current?.focus()
         }, FOCUS_DELAY_MS)
-        return () => window.clearTimeout(timer)
+        return () => {
+            window.clearTimeout(timer)
+            field?.removeEventListener('focus', onFocus)
+        }
     }, [sessionId])
 
     // The view switch moved text in or out while this box was there (4b9cb0c2), or the same session's other box (the

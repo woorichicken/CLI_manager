@@ -220,7 +220,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         const textarea = inputOf(target)
             // a document pane (`doc:`): its page, or the pane itself while the page loads
             ?? document.querySelector<HTMLElement>(`[data-doc-pane="${target}"] iframe, [data-doc-pane="${target}"]`)
-        textarea?.focus()
+        if (textarea) textarea.focus()
+        // nothing to type into there (a Chat whose shell ended): not into the pane just left either
+        else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     }, [splitLayout, activeSplitIndex, onSetActiveSplitIndex])
 
     const navigateSession = useCallback((direction: 1 | -1) => {

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { chooseSidebarView, closeApp, fakeAgentShell, launchAppWithWorkspaces, LaunchResult, openLoopTab, REPO_ROOT, resizeMainWindow, setMainWindowSeen } from './helpers'
+import { chooseSidebarView, closeApp, fakeAgentShell, launchAppWithWorkspaces, LaunchResult, openLoopTab, REPO_ROOT, resizeMainWindow, setMainWindowSeen, termText, writeToTerminal } from './helpers'
 
 /**
  * T1516 — a session on Chat that the Control API shows does not get the keyboard, as a terminal does not (T16, T335):
@@ -84,12 +84,16 @@ const keyboardAt = (page: Page): Promise<string> => page.evaluate(() => {
 })
 const wordsIn = (page: Page, id: string): Promise<string> => page.locator(`[data-session-id="${id}"]`).getByTestId('chat-composer').inputValue()
 
+const press = (keyCode: string, ...modifiers: Array<'meta' | 'shift'>): Promise<void> => ctx!.app.evaluate(({ BrowserWindow }, [key, held]) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents
+    for (const type of ['keyDown', 'keyUp'] as const) contents.sendInputEvent({ type, keyCode: key, modifiers: held })
+}, [keyCode, modifiers] as const)
+
+const tab = (page: Page, id: string) => page.locator(`[data-session-tab="${id}"]`)
+
 /** The Memos tab, with that session's card being written on. */
 async function openMemo(page: Page, id: string): Promise<void> {
-    await ctx!.app.evaluate(({ BrowserWindow }) => {
-        const contents = BrowserWindow.getAllWindows()[0].webContents
-        for (const type of ['keyDown', 'keyUp'] as const) contents.sendInputEvent({ type, keyCode: '6', modifiers: ['meta'] })
-    })
+    await press('6', 'meta')
     const card = page.locator(`[data-memo-card="${id}"]`)
     await card.hover()
     await card.getByRole('button', { name: 'Edit memo' }).click()
@@ -210,36 +214,39 @@ test('T1516 an alert the person pressed brings the keyboard to its session: a Ch
     expect(ctx!.pageErrors).toEqual([])
 })
 
+const run = (id: string, minutesAgo: number, sessionId: string) => {
+    const at = Date.now() - minutesAgo * 60_000
+    return { id, cronId: 'job', plannedAt: at, at, trigger: 'manual', status: 'started', missedCount: 0, sessionId }
+}
+const autocron = (runs: unknown[]) => (project: string): Record<string, unknown> => {
+    const made = Date.now() - 3600_000
+    return {
+        autocrons: [{ id: 'job', name: 'T1516 job', enabled: true, schedule: '0 8 * * 0', mode: 'new', template: 'chat', cwd: project, prompt: 'p', missed: { policy: 'once', withinMinutes: 360 }, createdAt: made, updatedAt: made, createdBy: 'app' }],
+        autocronRuns: runs.map((entry) => ({ ...(entry as object), ...('conversation' in (entry as object) ? { conversation: { agent: 'claude', id: '00000000-0000-4000-8000-000000015169', cwd: project, name: 'resumed run' } } : {}) })),
+        autocronCheckedAt: { job: Date.now() }
+    }
+}
+/** «Open session» or «Resume» on that run of the job, in the Loop tab. */
+async function pressRun(page: Page, index: number): Promise<void> {
+    await openLoopTab(page)
+    await page.getByTestId('loop-tab-autocron').click()
+    await page.getByTestId('autocron-open-session').nth(index).click()
+    await expect(page.locator('[data-page-tab][data-active="true"]')).toHaveCount(0, { timeout: 15_000 })
+}
+
 test('T1516 Open session and Resume in the Loop tab bring the keyboard to that session', async () => {
     test.setTimeout(150_000)
-    const now = Date.now()
-    const run = (id: string, minutesAgo: number, sessionId: string) => ({ id, cronId: 'job', plannedAt: now - minutesAgo * 60_000, at: now - minutesAgo * 60_000, trigger: 'manual', status: 'started', missedCount: 0, sessionId })
-    const { page } = await launch({
-        config: (project) => ({
-            autocrons: [{ id: 'job', name: 'T1516 job', enabled: true, schedule: '0 8 * * 0', mode: 'new', template: 'chat', cwd: project, prompt: 'p', missed: { policy: 'once', withinMinutes: 360 }, createdAt: now - 3600_000, updatedAt: now - 3600_000, createdBy: 'app' }],
-            autocronRuns: [
-                run('run-chat', 2, A), run('run-shell', 5, SHELL),
-                { ...run('run-closed', 9, 's-t1516-gone'), closedAt: now - 60_000, conversation: { agent: 'claude', id: '00000000-0000-4000-8000-000000015169', cwd: project, name: 'resumed run' } }
-            ],
-            autocronCheckedAt: { job: now }
-        })
-    })
-    const pressRun = async (index: number): Promise<void> => {
-        await openLoopTab(page)
-        await page.getByTestId('loop-tab-autocron').click()
-        await page.getByTestId('autocron-open-session').nth(index).click()
-        await expect(page.locator('[data-page-tab][data-active="true"]')).toHaveCount(0, { timeout: 15_000 })
-    }
+    const { page } = await launch({ config: autocron([run('run-chat', 2, A), run('run-shell', 5, SHELL), { ...run('run-closed', 9, 's-t1516-gone'), closedAt: Date.now() - 60_000, conversation: true }]) })
     await row(page, B).click()
-    await pressRun(0)
+    await pressRun(page, 0)
     await expect.poll(() => keyboardAt(page), { message: 'a Chat' }).toBe(`chat:${A}`)
-    await pressRun(0)
+    await pressRun(page, 0)
     await expect.poll(() => keyboardAt(page), { message: 'a Chat under the Loop tab already' }).toBe(`chat:${A}`)
-    await pressRun(1)
+    await pressRun(page, 1)
     await expect.poll(() => keyboardAt(page), { message: 'a terminal' }).toBe(`terminal:${SHELL}`)
-    await pressRun(1)
+    await pressRun(page, 1)
     await expect.poll(() => keyboardAt(page), { message: 'a terminal under the Loop tab already' }).toBe(`terminal:${SHELL}`)
-    await pressRun(2)
+    await pressRun(page, 2)
     await expect(page.locator('[data-session-item]', { hasText: 'resumed run' }).first()).toBeVisible({ timeout: 20_000 })
     const resumed = await page.locator('[data-session-item]', { hasText: 'resumed run' }).first().getAttribute('data-session-item')
     await expect.poll(() => keyboardAt(page), { message: 'a run opened again', timeout: 20_000 }).toMatch(new RegExp(`^(chat|terminal):${resumed}$`))
@@ -260,5 +267,77 @@ test('T1516 a Chat that comes over the terminal the person is typing in takes th
     await expect(box.getByTestId('chat-composer')).toBeVisible({ timeout: 30_000 })
     await expect.poll(() => keyboardAt(page), { timeout: 3_000 }).toBe(`chat:${id}`)
     expect((await opening).ok).toBe(true)
+    expect(ctx!.pageErrors).toEqual([])
+})
+
+test('T1516 with its Chat over it, a terminal gets nothing that is typed', async () => {
+    test.setTimeout(150_000)
+    const { page } = await launch({ config: autocron([run('run-chat', 2, A)]) })
+    const chat = page.locator(`[data-session-id="${A}"]`)
+    const toggle = async (view: 'chat' | 'terminal'): Promise<void> => {
+        await page.getByTestId(`view-toggle-${view}`).click()
+        await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', view)
+        // a Chat looks once for a keyboard nobody has, 150 ms after it appears: a person's next click comes later
+        await page.waitForTimeout(400)
+    }
+    const typeInTerminal = async (): Promise<void> => {
+        await toggle('terminal')
+        await chat.locator('.xterm-screen').first().click()
+        await expect.poll(() => keyboardAt(page)).toBe(`terminal:${A}`)
+    }
+    await row(page, A).click()
+
+    // its header's Chat button, then its own tab
+    await typeInTerminal()
+    await toggle('chat')
+    await tab(page, A).click()
+    await expect.poll(() => keyboardAt(page), { message: 'its tab' }).toBe(`chat:${A}`)
+    await page.keyboard.type('hello')
+    expect(await wordsIn(page, A)).toBe('hello')
+    expect(await termText(page, A)).not.toContain('hello')
+    await chat.getByTestId('chat-composer').fill('')
+
+    // …and a rename given up with Esc
+    await typeInTerminal()
+    await toggle('chat')
+    await press('R', 'meta')
+    await expect.poll(() => keyboardAt(page)).toBe('other:input')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => keyboardAt(page), { message: 'a rename given up' }).toBe(`chat:${A}`)
+
+    // the shortcut between the two views: the keyboard goes along, both ways
+    await press('M', 'meta', 'shift')
+    await expect.poll(() => keyboardAt(page), { message: 'Chat to Terminal' }).toBe(`terminal:${A}`)
+    await press('M', 'meta', 'shift')
+    await expect.poll(() => keyboardAt(page), { message: 'Terminal to Chat' }).toBe(`chat:${A}`)
+
+    // its shell has ended: its Chat has no box, and nobody gets the keyboard
+    await typeInTerminal()
+    await page.keyboard.press('Control+c')
+    await expect.poll(async () => {
+        await writeToTerminal(page, A, 'exit\r')
+        return page.evaluate((id) => window.api.peekSessions([id]).then((list) => list[0]?.state), A)
+    }, { timeout: 20_000, intervals: [1_000] }).toBe('exited')
+    await toggle('chat')
+    await expect(chat.getByTestId('chat-exited')).toBeVisible({ timeout: 10_000 })
+    await tab(page, A).click()
+    await page.waitForTimeout(1_300)
+    expect.soft(await keyboardAt(page), 'the tab of an ended session').not.toBe(`terminal:${A}`)
+
+    await row(page, SHELL).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${SHELL}`)
+    await pressRun(page, 0)
+    await expect(chat.getByTestId('chat-exited')).toBeVisible()
+    await page.waitForTimeout(1_300)
+    expect.soft(await keyboardAt(page), 'Open session on an ended session').not.toBe(`terminal:${A}`)
+
+    // the next pane of a split is that one: what is typed does not stay with the pane just left
+    for (const name of ['agent a', 'agent b']) await page.getByLabel(`Select ${name}`).click({ force: true })
+    await page.getByTestId('session-selection-split').click()
+    await page.locator(`[data-session-id="${B}"]`).getByTestId('chat-composer').click()
+    await expect.poll(() => keyboardAt(page)).toBe(`chat:${B}`)
+    await press('`', 'meta')
+    await page.waitForTimeout(300)
+    expect.soft(await keyboardAt(page), 'the other pane, whose session ended').toBe('body')
     expect(ctx!.pageErrors).toEqual([])
 })

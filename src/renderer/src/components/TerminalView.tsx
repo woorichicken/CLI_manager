@@ -28,6 +28,7 @@ import { isMenuPress } from '../utils/platform'
 import type { HostSize } from '../../../shared/types'
 import { useFitHere } from '../hooks/useFitHere'
 import { useSessionViewMode } from '../hooks/useSessionViewMode'
+import { inputOf } from '../utils/sessionInputFocus'
 import { watchStartupPrompts } from '../utils/startupPrompts'
 
 interface TerminalViewProps {
@@ -556,11 +557,14 @@ export function TerminalView({
             lastPtySizeRef.current = null
             pendingViewportRefreshWritesRef.current = 4
             requestAnimationFrame(() => {
+                const takesKeyboard = shouldFocusOnShowRef.current?.() ?? true
                 requestResize({
                     immediate: true,
                     flush: true,
-                    focus: shouldFocusOnShowRef.current?.() ?? true
+                    focus: takesKeyboard && !chatCovers
                 })
+                // under its Chat it stays without the keyboard, also when that Chat has no box to give it to
+                if (takesKeyboard && chatCovers) inputOf(id)?.focus()
                 requestAnimationFrame(() => {
                     forceViewportRefresh()
                     if (wasNearBottomBeforeHideRef.current) {
