@@ -132,6 +132,12 @@ function notUnderCard(input: HTMLElement): HTMLElement {
     return Array.from(card.querySelectorAll<HTMLElement>(SESSION_INPUT)).find(onScreen) ?? card
 }
 
+/** After a message box was given the keyboard: when a thread's card covers it, the card gets it. */
+export function moveFocusOutFromUnderCard(): void {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.matches(SESSION_INPUT)) notUnderCard(active).focus()
+}
+
 /** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. One kept in a page tab that is behind does not count. */
 export function dialogInFront(): boolean {
     return Array.from(document.querySelectorAll('[data-file-preview], [aria-modal="true"]')).some(onScreen)
