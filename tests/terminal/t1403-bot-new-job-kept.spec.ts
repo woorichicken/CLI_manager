@@ -82,10 +82,10 @@ test('T1403 a line being written for the bot while Edit waits is still there aft
 const job = (id: string) => view.page.locator(`[data-bot-cron="${id}"]`)
 const cancel = (): Promise<void> => view.page.getByTestId('autocron-form').getByRole('button', { name: 'Cancel' }).click()
 
-test('T1403 a new job that was saved but not run says so', async () => {
+test('T1403 a new job whose run was not answered says it is saved, and what is known of the run', async () => {
     await view.page.locator('[data-bot-cron-new="prompt"]').click()
     await view.page.getByRole('button', { name: 'Save & run now' }).click()
-    await expect(job('c2').locator('[data-bot-cron-message]')).toHaveText('Saved, but not run. Mini does not answer.')
+    await expect(job('c2').locator('[data-bot-cron-message]')).toHaveText('Saved. Run now: Mini does not answer.')
 })
 
 test('T1403 a refusal is not shown any more once the job was opened', async () => {

@@ -43,13 +43,27 @@ async function clickText(
     modifiers: string[] = []
 ): Promise<void> {
     const findBox = () => page.evaluate((text) => {
-        const nodes = Array.from(document.querySelectorAll('.xterm-rows *'))
+        const rows = Array.from(document.querySelectorAll('.xterm-rows > *'))
             .filter(n => (n.textContent || '').includes(text))
-        const el = nodes[nodes.length - 1]
-        if (!el) return null
-        const rect = el.getBoundingClientRect()
-        if (!rect.width || !rect.height) return null
-        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        const row = rows[rows.length - 1]
+        if (!row) return null
+        // The words themselves: a row is as wide as the terminal, and its middle can be past the end of a short path.
+        const middle = (row.textContent || '').lastIndexOf(text) + Math.floor(text.length / 2)
+        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+        let passed = 0
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const length = (node.textContent || '').length
+            if (middle < passed + length) {
+                const range = document.createRange()
+                range.setStart(node, middle - passed)
+                range.setEnd(node, middle - passed + 1)
+                const rect = range.getBoundingClientRect()
+                if (!rect.width || !rect.height) return null
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+            }
+            passed += length
+        }
+        return null
     }, needle)
 
     let box: { x: number, y: number } | null = null
