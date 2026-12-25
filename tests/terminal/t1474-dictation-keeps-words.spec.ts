@@ -148,6 +148,104 @@ const goAndComeBack = async (): Promise<void> => {
     await expect(box()).toHaveValue('')
     await show(session)
 }
+const OLD = 'old words'
+/** A text comes back, below the box's words (Edit) or above them (a refusal), and the mic is pressed before the box is drawn again. */
+type Way = 'Edit' | 'a refusal'
+const comesBackThenMic = async (way: Way, text = RETURNED): Promise<void> => {
+    await view.page.evaluate(async ([how, back, id]) => {
+        const page = window as unknown as Page
+        if (how === 'Edit') page.edit(back, id)
+        else page.refuse()
+        // the refusal reaches the box in the same step, the drawing waits for the next one
+        for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+        document.querySelector('#main [data-testid="chat-dictation"]')!.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+    }, [way, text, session])
+    await expect(box()).toHaveAttribute('data-dictating', 'true')
+    await view.page.evaluate(() => (window as unknown as Page).tell({ type: 'listening' }))
+}
+/** The box as it is when the text comes back; for a refusal that text was sent from it before. */
+const write = async (way: Way, words: string, start: number, end: number): Promise<void> => {
+    if (way === 'a refusal') {
+        await view.page.evaluate(() => (window as unknown as Page).refuseSends())
+        await box().fill(RETURNED)
+        await box().press('Enter')
+        await expect(box()).toHaveValue('')
+    }
+    if (words) await box().fill(words)
+    await select(start, end)
+}
+const select = (start: number, end = start): Promise<void> => box().evaluate((element, [from, to]) => (element as HTMLTextAreaElement).setSelectionRange(from, to), [start, end])
+const escape = async (): Promise<void> => {
+    await box().press('Escape')
+    await expect(box()).not.toHaveAttribute('data-dictating', 'true')
+}
+const withReturned = (way: Way, words: string): string => (way === 'Edit' ? `${words}\n${RETURNED}` : `${RETURNED}\n\n${words}`)
+
+for (const way of ['Edit', 'a refusal'] as const) {
+    test(`T1474 the mic right after ${way}: an empty box`, async () => {
+        await write(way, '', 0, 0)
+        await comesBackThenMic(way)
+        await hear('also')
+        await expect(box()).toHaveValue(`${RETURNED} also`)
+        await escape()
+        await expect(box()).toHaveValue(RETURNED)
+    })
+
+    test(`T1474 the mic right after ${way}: the cursor among words`, async () => {
+        await write(way, OLD, 3, 3)
+        await comesBackThenMic(way)
+        await hear('also')
+        await expect(box()).toHaveValue(withReturned(way, 'old also words'))
+        await escape()
+        await expect(box()).toHaveValue(withReturned(way, OLD))
+    })
+
+    test(`T1474 the mic right after ${way}: words selected`, async () => {
+        await write(way, OLD, 0, OLD.length)
+        await comesBackThenMic(way)
+        await hear('also')
+        await expect(box()).toHaveValue(withReturned(way, 'also'))
+    })
+
+    for (const [what, words, start, end, left] of [['an empty box', '', 0, 0, RETURNED], ['the cursor among words', OLD, 3, 3, withReturned(way, OLD)], ['words selected', OLD, 0, OLD.length, RETURNED]] as const) {
+        test(`T1474 the mic right after ${way}, and Esc before a word: ${what}`, async () => {
+            await write(way, words, start, end)
+            await comesBackThenMic(way)
+            await escape()
+            await expect.poll(async () => (await box().inputValue()).trim()).toBe(left)
+        })
+    }
+}
+
+test('T1474 the mic right after Edit, with a quote picked', async () => {
+    await replyTo(QUOTE)
+    await write('Edit', OLD, 3, 3)
+    await comesBackThenMic('Edit')
+    await hear('also')
+    await expect(box()).toHaveValue(withReturned('Edit', 'old also words'))
+    await expect(card()).toHaveCount(1)
+})
+
+const CRLF = 'one\r\ntwo words'
+test('T1474 a text with Windows line ends: the words go in at the cursor', async () => {
+    await view.page.evaluate(([text, id]) => (window as unknown as Page).edit(text, id), [CRLF, session])
+    await expect(box()).toHaveValue('one\ntwo words')
+    await select('one\ntwo'.length)
+    await listen()
+    await hear('also')
+    await hear('also the footer')
+    await expect(box()).toHaveValue('one\ntwo also the footer words')
+    await escape()
+    await expect(box()).toHaveValue('one\ntwo words')
+})
+
+test('T1474 the mic right after Edit of a text with Windows line ends', async () => {
+    await write('Edit', OLD, 3, 3)
+    await comesBackThenMic('Edit', CRLF)
+    await hear('also')
+    await expect(box()).toHaveValue('old also words\none\ntwo words')
+})
+
 /** The next thing comes right after a phrase was heard, before the box is drawn again. */
 const hearThen = (next: 'edit' | 'replyTo' | 'refuse'): Promise<void> => view.page.evaluate(([then, text, id]) => {
     const page = window as unknown as Page
