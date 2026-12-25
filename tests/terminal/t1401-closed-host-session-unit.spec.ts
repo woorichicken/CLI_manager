@@ -6,7 +6,7 @@ import { catalogOnlyRows, readHostCatalogRows } from '../../src/shared/hostCatal
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 import { CatalogNet, sessionRows, type SimMac } from './fixtures/host-catalog-net'
 
-/** T1401 — a session of another Mac that was closed here does not come back as a list row when its shell ends there. */
+/** T1401 — a session of another Mac that was closed here does not come back: as a list row when its shell ends there, or as a session when that Mac is listed under two names. */
 
 const MINI = { target: 'mini', hostId: 'h', name: 'Mini' }
 const pty = (id: string): PtyDaemonTerminalInfo => ({ id, pid: 1, cols: 80, rows: 24, exited: null, gen: 'g', hostOwn: true, meta: { name: id } }) as PtyDaemonTerminalInfo
@@ -27,7 +27,7 @@ function world() {
         close: (id) => setSessions(sessions().filter((session) => session.id !== id))
     } as ConstructorParameters<typeof HostSessions>[0])
     let looker = make()
-    const closedHere = (): string[] => (looker as Partial<HostSessions>).closedHere?.('mini') ?? looker.settings().dismissed.mini ?? []
+    const closedHere = (): string[] => (looker as Partial<HostSessions>).closedHere?.() ?? looker.settings().dismissed.mini ?? []
     return {
         /** What runs in that Mac's daemon, and what its app lists; null: its list was not read. */
         look: async (running: string[], lists: string[] | null) => {
@@ -92,6 +92,152 @@ test.describe('T1401 a session of another Mac closed here', () => {
     test('stored values that do not read are left out', () => {
         expect(readHostSessionsSettings({ dismissed: { mini: ['a', 1] }, ended: { mini: ['b', '../x'], other: 'no' } })).toEqual({ dismissed: { mini: ['a'] }, ended: { mini: ['b'] } })
         expect(readHostSessionsSettings({ dismissed: { mini: ['a'] } })).toEqual({ dismissed: { mini: ['a'] }, ended: {} })
+    })
+})
+
+/** That Mac listed here under two names; each is asked on its own, and either can be without an answer. */
+function twoNames() {
+    const data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: '/', sessions: [] }] }
+    const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = JSON.parse(JSON.stringify(value))) }
+    const sessions = (): TerminalSession[] => (data.workspaces as Workspace[])[0].sessions
+    const setSessions = (next: TerminalSession[]): void => void (data.workspaces = [{ ...(data.workspaces as Workspace[])[0], sessions: next }])
+    const w = {
+        names: ['alias', 'address'],
+        down: new Set<string>(),
+        running: ['a', 'b'],
+        lists: ['a', 'b'] as string[] | null,
+        /** Runs while a session is being opened here. */
+        whileOpening: (): void => {},
+        looker: null as unknown as HostSessions,
+        restartApp: () => void (w.looker = make()),
+        look: async (times = 1) => { for (let i = 0; i < times; i++) await w.looker.tick() },
+        closeHere: (id: string) => {
+            w.looker.noteForgotten(sessions().find((session) => session.id === id))
+            setSessions(sessions().filter((session) => session.id !== id))
+        },
+        here: () => sessions().map((session) => session.id).sort(),
+        shownUnder: (id: string) => sessions().find((session) => session.id === id)?.remote?.host,
+        rows: (ids: string[]) => catalogOnlyRows({ readAt: 1, sessions: readHostCatalogRows(ids.map((id) => ({ id, name: id }))) }, new Set(w.here()), w.looker.closedHere()).map((row) => row.id)
+    }
+    const make = (): HostSessions => new HostSessions({
+        store,
+        hosts: () => w.names.map((target) => ({ target, hostId: target, name: target })),
+        list: async (target) => {
+            if (w.down.has(target)) throw new Error('no answer')
+            return w.running.map(pty)
+        },
+        listed: () => (w.lists ? new Set(w.lists) : null),
+        open: async (info, host) => {
+            setSessions([...sessions(), { id: info.id, name: info.id, remote: { host: host.target, via: 'daemon', hostOwned: true } } as TerminalSession])
+            w.whileOpening()
+        },
+        close: (id) => setSessions(sessions().filter((session) => session.id !== id))
+    } as ConstructorParameters<typeof HostSessions>[0])
+    w.restartApp()
+    return w
+}
+
+test.describe('T1401 a Mac listed under two names: a session of it closed here', () => {
+    for (const [other, removed] of [['address', 'alias'], ['alias', 'address']]) {
+        test(`shown under ${removed}: it stays closed under both, over an app restart, and when ${removed} is taken out of the list`, async () => {
+            const w = twoNames()
+            if (removed === 'address') w.down.add('alias')
+            await w.look()
+            expect(w.shownUnder('a')).toBe(removed)
+            w.down.clear()
+            w.closeHere('a')
+            await w.look(3)
+            expect(w.here()).toEqual(['b'])
+            w.restartApp()
+            await w.look()
+            w.names = [other]
+            await w.look(3)
+            expect(w.here()).toEqual(['b'])
+            expect(w.rows(['a', 'b'])).toEqual([])
+        })
+    }
+
+    test('the name it was closed under goes before the other one was asked again', async () => {
+        const w = twoNames()
+        await w.look()
+        w.closeHere('a')
+        w.names = ['address']
+        await w.look(2)
+        expect(w.here()).toEqual(['b'])
+    })
+
+    test('forgetting one name keeps what the other knows', async () => {
+        const w = twoNames()
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        w.names = ['address']
+        w.looker.forgetHost('alias')
+        await w.look(2)
+        expect(w.here()).toEqual(['b'])
+        w.looker.forgetHost('address')
+        await w.look()
+        expect(w.here(), 'no name left that knows: a later entry shows all').toEqual(['a', 'b'])
+    })
+
+    test('asked for again, it shows, whichever name answers', async () => {
+        for (const down of [[], ['alias'], ['address']]) {
+            const w = twoNames()
+            await w.look()
+            w.closeHere('a')
+            await w.look(2)
+            for (const name of down) w.down.add(name)
+            w.looker.reveal('a')
+            await expect.poll(() => w.here()).toEqual(['a', 'b'])
+            w.down.clear()
+            await w.look(2)
+            expect(w.here()).toEqual(['a', 'b'])
+        }
+    })
+
+    test('closed while another session is being opened under the other name', async () => {
+        const w = twoNames()
+        w.down.add('address')
+        await w.look()
+        w.down = new Set(['alias'])
+        w.running = ['c', 'a', 'b']
+        w.closeHere('b')
+        w.whileOpening = () => { if (w.here().includes('a')) w.closeHere('a') }
+        await w.look(2)
+        expect(w.here()).toEqual(['c'])
+    })
+
+    test('its shell ends there: no row under either name, until that Mac lists it no more', async () => {
+        const w = twoNames()
+        await w.look()
+        w.closeHere('a')
+        await w.look()
+        w.running = ['b']
+        await w.look(2)
+        expect(w.rows(['a', 'b'])).toEqual([])
+        w.lists = ['b']
+        await w.look()
+        expect(w.looker.closedHere()).toEqual([])
+    })
+
+    test('a new shell under the same id there shows again, also while one name does not answer', async () => {
+        for (const down of ['', 'alias', 'address']) {
+            const w = twoNames()
+            await w.look()
+            w.closeHere('a')
+            await w.look()
+            if (down) w.down.add(down)
+            w.running = ['b']
+            await w.look()
+            w.running = ['a', 'b']
+            await w.look()
+            expect(w.here(), `${down || 'neither'} without an answer`).toEqual(['a', 'b'])
+            // and closed once more, it stays closed when that name answers again
+            w.closeHere('a')
+            w.down.clear()
+            await w.look(3)
+            expect(w.here()).toEqual(['b'])
+        }
     })
 })
 

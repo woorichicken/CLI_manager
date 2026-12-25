@@ -1428,7 +1428,7 @@ const hostCatalog: HostCatalog = new HostCatalog({
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
     sessionsHere: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
-    dismissed: (target) => [...hostSessions.closedHere(target), ...endedSessions.ids()],
+    dismissed: () => [...hostSessions.closedHere(), ...endedSessions.ids()],
     phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
@@ -1714,10 +1714,11 @@ noticeShare = new NoticeShare({
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 /** A session that runs on another Mac's daemon, shown here (0024 slice 3b): true once it is in the list. */
 async function showHostSession(host: HostSessionsHost, sessionId: string, waitMs: number): Promise<boolean> {
-    const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
+    // under whichever of that Mac's names looked first
+    const shown = (): boolean => sessionById(sessionId)?.remote?.hostOwned === true
     const deadline = Date.now() + waitMs
     endedSessions.undo(sessionId)
-    hostSessions.reveal(host.target, sessionId)
+    hostSessions.reveal(sessionId)
     let nextLook = Date.now() + REMOTE_BOT_LOOK_AGAIN_MS
     while (!shown() && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 250))

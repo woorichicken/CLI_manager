@@ -20,7 +20,11 @@ export interface HostSessionsHost {
     name: string
 }
 
-/** Ids the person closed here, per host destination: not shown again while their pty runs there. */
+/**
+ * Ids the person closed here, per host destination: not shown again while their pty runs there. One Mac can be listed
+ * under two names (an alias and an address): an id closed under one is closed under all, and each name that sees it
+ * running keeps it too — so it stays closed when the other name is taken out of the list or does not answer.
+ */
 export interface HostSessionsSettings {
     dismissed: Record<string, string[]>
     /** Closed here, and their pty ended there since: that Mac may still list them. */
@@ -49,6 +53,14 @@ function withIds(byHost: Record<string, string[]>, host: string, ids: string[]):
     return ids.length ? { ...others, [host]: ids.slice(-MAX_DISMISSED) } : others
 }
 
+function withoutId(byHost: Record<string, string[]>, id: string): Record<string, string[]> {
+    return Object.fromEntries(Object.entries(byHost).map(([host, ids]) => [host, ids.filter((other) => other !== id)] as const).filter(([, ids]) => ids.length))
+}
+
+const isInAny = (byHost: Record<string, string[]>, id: string): boolean => Object.values(byHost).some((ids) => ids.includes(id))
+
+const isHostsOwn = (t: PtyDaemonTerminalInfo): boolean => Boolean(t.hostOwn) && !t.meta?.from && !t.exited && ID.test(t.id)
+
 export function hostSessionsHosts(entries: RemoteHost[]): HostSessionsHost[] {
     const seen = new Set<string>()
     const hosts: HostSessionsHost[] = []
@@ -72,7 +84,7 @@ export function planHostSessions(input: {
     sessions: TerminalSession[]
     dismissed: string[]
 }): { adopt: PtyDaemonTerminalInfo[]; drop: string[]; forget: string[] } {
-    const running = new Map(input.live.filter((t) => t.hostOwn && !t.meta?.from && !t.exited && ID.test(t.id)).map((t) => [t.id, t]))
+    const running = new Map(input.live.filter(isHostsOwn).map((t) => [t.id, t]))
     const here = new Set(input.sessions.map((s) => s.id))
     const dismissed = new Set(input.dismissed)
     return {
@@ -183,31 +195,29 @@ export class HostSessions {
         const current = this.settings()
         const ids = current.dismissed[host] ?? []
         if (ids.includes(session.id)) return
-        this.save({ ...current, dismissed: withIds(current.dismissed, host, [...ids, session.id]) })
+        // «ended» is of the run before this one, under a name that has not looked since
+        this.save({ dismissed: withIds(current.dismissed, host, [...ids, session.id]), ended: withoutId(current.ended, session.id) })
     }
 
-    /** That host is in the list no more: what was closed here of it is forgotten, so a later entry for it shows all. */
+    /** That host is in the list no more: what was closed here of it is forgotten, so a later entry for it shows all. Another name still listed keeps its own. */
     forgetHost(target: string): void {
         const { dismissed, ended } = this.settings()
         if (dismissed[target] || ended[target]) this.save({ dismissed: withIds(dismissed, target, []), ended: withIds(ended, target, []) })
     }
 
-    /** What was closed here of that host's sessions: neither a session nor a list row here. */
-    closedHere(target: string): string[] {
+    /** What was closed here of the hosts' sessions, under whichever name: neither a session nor a list row here. */
+    closedHere(): string[] {
         const { dismissed, ended } = this.settings()
-        return [...(dismissed[target] ?? []), ...(ended[target] ?? [])]
+        return [...new Set([...Object.values(dismissed), ...Object.values(ended)].flat())]
     }
 
     /**
-     * A press on a bot of that host (decision 0027, 2026-12-19): its session shows here again, one the person closed here
-     * included, without waiting for the next look.
+     * A press on a bot of a host (decision 0027, 2026-12-19): its session shows here again, one the person closed here
+     * included, without waiting for the next look. Its Mac may be listed under two names: either may show it.
      */
-    reveal(target: string, sessionId: string): void {
-        const current = this.settings()
-        if (this.closedHere(target).includes(sessionId)) {
-            const without = (byHost: Record<string, string[]>): Record<string, string[]> => withIds(byHost, target, (byHost[target] ?? []).filter((id) => id !== sessionId))
-            this.save({ dismissed: without(current.dismissed), ended: without(current.ended) })
-        }
+    reveal(sessionId: string): void {
+        const { dismissed, ended } = this.settings()
+        if (this.closedHere().includes(sessionId)) this.save({ dismissed: withoutId(dismissed, sessionId), ended: withoutId(ended, sessionId) })
         void this.tick()
     }
 
@@ -230,7 +240,7 @@ export class HostSessions {
                 if (!isListed()) continue
                 this.deps.noteLook?.(host, down ? 'down' : live === null ? 'unsupported' : 'ok')
                 if (live === null) continue
-                const settings = this.settings()
+                const settings = this.closedUnderOtherNames(host.target, live)
                 const dismissed = settings.dismissed[host.target] ?? []
                 const plan = planHostSessions({ target: host.target, live, sessions: this.sessions(), dismissed })
                 const endedBefore = settings.ended[host.target] ?? []
@@ -247,7 +257,7 @@ export class HostSessions {
                 for (const info of plan.adopt) {
                     if (!isListed()) break
                     // closed while the one before it opened
-                    if (this.settings().dismissed[host.target]?.includes(info.id)) continue
+                    if (isInAny(this.settings().dismissed, info.id)) continue
                     const isShown = await this.deps.open(info, host).then(() => true, (error) => {
                         console.warn('[host-sessions] could not show', info.id, error)
                         return false
@@ -268,6 +278,22 @@ export class HostSessions {
                 void this.tick()
             }
         }
+    }
+
+    /**
+     * What this name knows, with what the Mac's other names know of the sessions it runs: closed there, closed here. One
+     * this name saw end runs anew: open again under every name.
+     */
+    private closedUnderOtherNames(target: string, live: PtyDaemonTerminalInfo[]): HostSessionsSettings {
+        const { dismissed, ended } = this.settings()
+        const own = dismissed[target] ?? []
+        const elsewhere = live.filter((t) => isHostsOwn(t) && !own.includes(t.id) && isInAny(dismissed, t.id)).map((t) => t.id)
+        if (elsewhere.length === 0) return { dismissed, ended }
+        const anew = elsewhere.filter((id) => ended[target]?.includes(id))
+        const closed = elsewhere.filter((id) => !anew.includes(id))
+        const next = { dismissed: withIds(anew.reduce(withoutId, dismissed), target, [...own, ...closed]), ended }
+        this.save(next)
+        return next
     }
 
     private letGo(id: string): void {
