@@ -60,6 +60,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
     const problemRef = useRef<HTMLParagraphElement>(null)
+    const itemsRef = useRef<HTMLUListElement>(null)
     const [creating, setCreating] = useState(() => leftTitle !== '')
     const [newTitle, setNewTitle] = useState(() => leftTitle)
     const itemDraft = useItemDraft(shownKey ?? '', current?.items ?? [])
@@ -121,6 +122,15 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         setEditingTitle(false)
     }, [shownKey])
 
+    // The checklist can change under someone typing an item (it was deleted, the panel follows a session): the rest of
+    // the line is not the next one's. The keyboard stays in the panel, in nothing that takes words.
+    const shownBefore = useRef(shownKey)
+    useLayoutEffect(() => {
+        if (shownBefore.current === shownKey) return
+        shownBefore.current = shownKey
+        if (document.activeElement === document.body) (itemsRef.current ?? ref.current)?.focus({ preventScroll: true })
+    }, [shownKey])
+
     useEffect(() => {
         if (!confirmDelete) return
         const timer = setTimeout(() => setConfirmDelete(false), DELETE_CONFIRM_MS)
@@ -137,7 +147,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         }
     }
 
-    // Arrows meant for the date that was being typed do not turn to another checklist.
+    // Arrows meant for the date or the item that was being typed do not turn to another checklist.
     const keepArrows = (e: React.KeyboardEvent): void => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
     }
@@ -331,7 +341,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                     <div className="h-[3px] mx-3 mb-1 rounded bg-white/10" title={`${done} of ${total} checked`}>
                         <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
                     </div>
-                    <ul data-testid="checklist-items" className="flex-1 min-h-0 overflow-y-auto py-1">
+                    <ul ref={itemsRef} tabIndex={-1} onKeyDown={(e) => e.target === e.currentTarget && keepArrows(e)} data-testid="checklist-items" className="flex-1 min-h-0 overflow-y-auto py-1 outline-none">
                         {current.items.length === 0 && (
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
@@ -341,6 +351,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                     </ul>
                     {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">
                         <input
+                            key={shownKey}
                             ref={addRef}
                             data-testid="checklist-add-input"
                             value={itemDraft.text}

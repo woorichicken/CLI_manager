@@ -19,6 +19,7 @@ let result: unknown = { ok: true }
 let draw = () => {}
 const ask = () => ({ id: 'q1', text: 'Ship it?', replies: [], at: 1 })
 const itemNow = () => ({ id: 'one', text: 'Build', createdAt: 1, status: state, assignee: { kind: 'bot', name: 'scout' }, ask: ask() })
+let gone = false
 let added: string[] = []
 const adds: Array<{ text: string; end: (answer: unknown) => void }> = []
 const listNow = () => ({ id: 'a', title: 'Release', client: 'app', createdAt: 1, updatedAt: 1, items: [itemNow(), ...added.map((text, n) => ({ id: 'added' + n, text, createdAt: 1 }))] })
@@ -34,7 +35,8 @@ const api = {
 }
 Object.assign(window, {
     give: (given: unknown) => { result = given },
-    adds, has: (text: string) => { added = [...added, text]; draw() },
+    adds, take: () => { gone = true; draw() },
+    outside: [], has: (text: string) => { added = [...added, text]; draw() },
     api: new Proxy(api, { get: (all: any, name: string) => all[name] ?? (name.startsWith('on') ? () => () => {} : async () => null) })
 })
 const mac = { id: 'mini', name: 'Mini', hostIds: [], direct: true, reachable: true, older: false, asOf: null }
@@ -44,7 +46,8 @@ function Panel({ there }: { there: boolean }) {
     const [open, setOpen] = useState(false)
     const [index, setIndex] = useState(0)
     const onMini = (list: object) => ({ ...list, other: { mac, rev: 'r' + state + added.length, itemRevs: { one: 'i' }, project: null, assigneeNames: {}, sessionNames: {} } })
-    const lists = there ? [onMini(listNow()), onMini(second)] : [listNow()]
+    const lists = there ? [onMini(listNow()), onMini(second)].slice(gone ? 1 : 0) : [listNow()]
+    Object.assign(window, { follow: () => setIndex(1) })
     const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: nothing, index, page: () => setIndex((now) => 1 - now), select: nothing }
     return <><button onClick={() => setOpen(true)}>open</button>{open && <ChecklistPanel nav={nav as never} workspaces={[]} todayKey="2026-12-24" onClose={() => setOpen(false)} style={{ position: 'fixed', top: 60, left: 10, width: 320 }} />}</>
 }
@@ -54,6 +57,7 @@ function Page() {
     if (location.hash !== '#bots') return <Panel there={location.hash === '#other'} />
     return <SidebarBots {...({ bots: [], root: '/b', remoteHosts: hosts, workspaces: [], allWorkspaces: [], hiddenBots: [], onHideBots: async () => null, openRequest: null, onOpenRequestDone: nothing, showWorktrees: true, onReload: nothing, onSelect: nothing, onRemoveSession: nothing, onScreenSessionIds: [], fontSize: 13 } as any)} />
 }
+window.addEventListener('keydown', (e) => (window as any).outside.push(e.key))
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
@@ -186,6 +190,53 @@ test.describe('an item being added on another Mac', () => {
         await view.page.getByTestId('checklist-next').click()
         await expect(add()).toHaveValue('for Release')
         expect(await adds()).toEqual(['buy milk'])
+    })
+
+    const call = (what: 'take' | 'follow'): Promise<void> => view.page.evaluate((name) => (window as unknown as Record<string, () => void>)[name](), what)
+    const title = (): Locator => view.page.getByTestId('checklist-title')
+
+    for (const [how, change] of [['it was deleted', 'take'], ['the panel follows a session', 'follow']] as const) {
+        test(`the checklist changes while an item is typed, ${how}: the rest of the line goes nowhere`, async () => {
+            await show('other')
+            await add().click()
+            await view.page.keyboard.type('draft the ')
+            await call(change)
+            await expect(title()).toHaveText('Second')
+            await view.page.evaluate(() => { (window as unknown as { outside: string[] }).outside.length = 0 })
+            await view.page.keyboard.type('caption')
+            await view.page.keyboard.press('ArrowLeft')
+            await view.page.keyboard.press('Enter')
+            await expect(add()).toHaveValue('')
+            await expect(title()).toHaveText('Second')
+            expect(await adds()).toEqual([])
+            expect(await view.page.evaluate(() => (window as unknown as { outside: string[] }).outside)).toEqual([])
+            if (change === 'follow') {
+                await view.page.getByTestId('checklist-next').click()
+                await expect(add()).toHaveValue('draft the ')
+            }
+            await add().click()
+            await view.page.keyboard.type('again')
+            await expect(add()).toHaveValue(change === 'follow' ? 'draft the again' : 'again')
+        })
+    }
+
+    test('it changes in the middle of a Korean syllable: none of it is in the next checklist', async () => {
+        await show('other')
+        await add().click()
+        const keys = await view.page.context().newCDPSession(view.page)
+        await keys.send('Input.insertText', { text: '사진 ' })
+        await keys.send('Input.imeSetComposition', { text: '고르', selectionStart: 2, selectionEnd: 2 })
+        await expect(add()).toHaveValue('사진 고르')
+        await call('follow')
+        await expect(title()).toHaveText('Second')
+        await keys.send('Input.imeSetComposition', { text: '고르기', selectionStart: 3, selectionEnd: 3 })
+        await keys.send('Input.insertText', { text: '고르기' })
+        await view.page.keyboard.press('Enter')
+        await expect(add()).toHaveValue('')
+        expect(await adds()).toEqual([])
+        await view.page.getByTestId('checklist-next').click()
+        await expect(add()).toHaveValue('사진 고르')
+        await keys.detach()
     })
 
     test('nobody knows whether it was added: it stays, until the checklist has one more that says the same', async () => {
