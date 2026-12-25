@@ -73,7 +73,7 @@ import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
 import { parentSessionsOf, sessionsBelow, threadOriginsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
-import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
+import { countHiddenBelow, endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint, useShortcutKeys } from './utils/shortcutHints'
@@ -2121,9 +2121,10 @@ function App() {
         // The sidebar's own list and order (its folders, hidden worktrees and Playground, threads out): the dialog
         // counts what the Tree shows under it (PR #291 review 1).
         const below = listedBelow(sessionId)
+        const hiddenBelow = countHiddenBelow(sessionRelations, sessionId, sortedWorkspaces, folders)
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
-        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running)
+        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running, hiddenBelow)
         let ids = [sessionId]
         if (prompt) {
             const { response } = await window.api.showMessageBox(prompt)
