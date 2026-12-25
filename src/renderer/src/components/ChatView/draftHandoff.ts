@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ChatTransport } from '../../../../shared/conversation'
-import { readDraft, replaceDraft } from './draftStore'
+import { splitReply } from '../../../../shared/replyTo'
+import { addToDraft, readDraft, replaceDraft } from './draftStore'
 
 /**
  * The view switch carries what was being written (4b9cb0c2, people's decision 11-05).
@@ -44,21 +45,21 @@ export function useHandoffNotice(): HandoffNotice | null {
 export const HANDOFF_TEXT = {
     busy: 'The terminal input line already has text — your Chat message stays in Chat.',
     question: 'A question is on screen in the terminal — your Chat message stays in Chat.',
+    reply: 'Your reply stays in Chat, with the answer it quotes.',
     codex: 'Codex: your unsent Chat message stays in Chat — it is not moved to the terminal.',
     severalLines: 'There is text you were writing in the terminal (more than one line) — it stays there.',
     kept: 'There is text you were writing in the terminal — it stays there.'
 } as const
 
-/** Words already in the chat box stay first, these go under them. */
-function addToDraft(sessionId: string, text: string): void {
-    const before = readDraft(sessionId)
-    replaceDraft(sessionId, before.trim() ? `${before}\n${text}` : text)
-}
-
 /** Leaving Chat for the terminal. */
 export async function draftToTerminal(transport: ChatTransport, sessionId: string): Promise<void> {
     const text = readDraft(sessionId)
     if (!text.trim() || !transport.placeDraftInTerminal) return
+    const { reply, words } = splitReply(text)
+    if (reply) {
+        if (words.trim()) showHandoffNotice(sessionId, HANDOFF_TEXT.reply)
+        return
+    }
     const result = await transport.placeDraftInTerminal(sessionId, text).catch(() => null)
     if (!result) return
     if (result.status === 'placed') {

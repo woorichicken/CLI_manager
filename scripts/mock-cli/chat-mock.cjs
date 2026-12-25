@@ -48,6 +48,9 @@
  *                         Code 2.1.353 registers a `--fork-session` child's new id at once and writes no file until the
  *                         first message (fb-1220 2025aa5c, measured 25 s with none)
  *
+ * A paste of more than 3 lines or 800 characters is recorded inside `<pasted_content>` (Claude), and one that opens with
+ * `/name` is then plain words: Claude Code 2.1.353 ran a skill from 3 lines, not from 5 or 15.
+ *
  * Prompts:
  *   ASK       a permission question. The layout is copied from a real Claude Code 2.1.312 screen
  *             (fb-1029b evidence/permission-prompt-claude-2.1.312.txt): one rule on top, the command
@@ -170,6 +173,9 @@ const GIVE_BACK_MS = 300
 /** placeholder → the pasted words it stands for */
 const pastes = new Map()
 const PASTE_FOLD_CHARS = 800
+const PASTE_PLAIN_LINES = 3
+/** pastes Claude Code records as quoted text */
+const quotedPastes = new Set()
 const PASTE_TOKEN = /\[Pasted text #\d+ \+\d+ lines\]/g
 const PASTE_START = '\x1b[200~'
 const PASTE_END = '\x1b[201~'
@@ -741,6 +747,12 @@ function choose() {
     draw()
 }
 
+/** A prompt as Claude Code records it. */
+function asRecorded(typed) {
+    const paste = [...quotedPastes].find((words) => typed.includes(words))
+    return paste === undefined ? typed : typed.replace(paste, () => `\n\n<pasted_content id="d93e">\n${paste}\n</pasted_content id="d93e">\n`)
+}
+
 function submit(typed) {
     // a reply thread's first message comes with the app's work-session brief in front (fb-1204 a71d6af7,
     // src/main/threadBrief.ts): recorded and given back on Esc as typed, said once as `BRIEF[n]`, and the rest is
@@ -754,6 +766,12 @@ function submit(typed) {
     if (brief) say(`BRIEF[${submitted}]: received`)
     say(`> ${text}`)
     say(`ANSWER[${submitted}]: ${text.includes('\n') ? `lines=${text.split('\n').length}` : text}`)
+    const recorded = asRecorded(typed)
+    if (recorded !== typed && text.trim().startsWith('/')) {
+        recordUser(recorded)
+        answerTurn(text, 'Read as pasted text: no command ran.')
+        return
+    }
     const model = /^\/model(?:\s+(\S+))?\s*$/.exec(text)
     if (model || text.trim() === '/config') {
         if (model && model[1] && AGENT !== 'codex') {
@@ -784,7 +802,7 @@ function submit(typed) {
         answerTurn(text, `Skill ${skill[1]} ran.`)
         return
     }
-    recordUser(typed)
+    recordUser(recorded)
     if (text === 'ASK') openMenu(AGENT === 'codex' ? 'codex-trust' : 'permission')
     else if (text === 'QUESTION') openMenu('question')
     else if (text === 'FORM' && AGENT !== 'codex') openMenu('form')
@@ -958,6 +976,7 @@ function feed(chunk) {
             pasteBuffer += data.slice(0, end)
             data = data.slice(end + PASTE_END.length)
             inPaste = false
+            if (AGENT !== 'codex' && (pasteBuffer.split(/\r\n|\r|\n/).length > PASTE_PLAIN_LINES || pasteBuffer.length > PASTE_FOLD_CHARS)) quotedPastes.add(pasteBuffer)
             if (PASTE_PLACEHOLDER && (pasteBuffer.includes('\n') || pasteBuffer.includes('\r') || pasteBuffer.length > PASTE_FOLD_CHARS)) {
                 const token = `[Pasted text #${pastes.size + 1} +${pasteBuffer.split(/\r\n|\r|\n/).length - 1} lines]`
                 pastes.set(token, pasteBuffer)

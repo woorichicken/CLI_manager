@@ -1589,6 +1589,7 @@ const addMac = new AddMac({
     signedInAgain: (id, hostKey, door, own) => macGroup.signedInAgain(id, hostKey, door, own),
     cannotAdd: () => macGroup.cannotAdd(),
     leftOut: () => macGroup.leftOut(),
+    isInAnotherGroup: (id, group) => macGroup.isInAnotherGroup(id, group),
     me: () => hostCatalog.me,
     macs: () => {
         const members = macGroup.members()

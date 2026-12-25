@@ -236,7 +236,7 @@ export class CatalogStore {
     /** This Mac answers: its pulse goes up (at most every few seconds unless its rows changed) with its own clock. */
     pulse(now: number, force = false, resting = false): void {
         const own = this.ensureOwn()
-        if (!force && own.pulse > 0 && now - own.answeredAt < HOST_CATALOG_PULSE_MS && !!own.resting === resting) return
+        if (!force && own.pulse > 0 && now >= own.answeredAt && now - own.answeredAt < HOST_CATALOG_PULSE_MS && !!own.resting === resting) return
         own.pulse = this.bump()
         own.seq = own.pulse
         own.answeredAt = now
@@ -321,9 +321,7 @@ export class CatalogStore {
             result.changed = true
             if (kept) continue
             for (const former of mac.formerIds ?? []) {
-                if (former === this.me.id) continue
-                this.retired.set(former, Math.max(this.retired.get(former) ?? 0, mac.answeredAt))
-                if ((this.macs.get(former)?.answeredAt ?? 0) <= mac.answeredAt && this.forgetMac(former)) result.rowsChanged = true
+                if (this.retire(former, mac.answeredAt)) result.rowsChanged = true
             }
         }
         const live = new Map<string, number>()
@@ -356,6 +354,13 @@ export class CatalogStore {
             changed = true
         }
         return changed
+    }
+
+    /** A Mac left this id by `at` (its own clock): copies from until then are not taken again. True when rows went with it. */
+    retire(id: string, at: number): boolean {
+        if (id === this.me.id) return false
+        this.retired.set(id, Math.max(this.retired.get(id) ?? 0, at))
+        return (this.macs.get(id)?.answeredAt ?? 0) <= at && this.forgetMac(id)
     }
 
     /** Drops one Mac and its rows; it comes back (read whole) only if another Mac still passes it on. */

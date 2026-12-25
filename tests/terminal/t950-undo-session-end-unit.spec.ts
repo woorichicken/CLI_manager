@@ -21,6 +21,8 @@ interface World {
     closed: TerminalSession[]
     restored: RestoredSession[]
     rows: EndedSessionRow[][]
+    /** Writes of this key fail, as on a full disk. */
+    failing: string | null
     ids(workspace?: string): string[]
     shown(): string[]
 }
@@ -34,13 +36,16 @@ function world(sessions: Record<string, TerminalSession[]>, relations: SessionRe
     }
     const store = {
         get: (key: string) => (data[key] === undefined ? undefined : JSON.parse(JSON.stringify(data[key]))),
-        set: (key: string, value: unknown) => { data[key] = JSON.parse(JSON.stringify(value)) }
+        set: (key: string, value: unknown) => {
+            if (w?.failing === key) throw new Error('ENOSPC: no space left on device')
+            data[key] = JSON.parse(JSON.stringify(value))
+        }
     }
     const pairs = new SessionRelations(store)
     const workspaces = (): Workspace[] => data.workspaces as Workspace[]
     const present = (): Set<string> => new Set(workspaces().flatMap((w) => w.sessions).map((s) => s.id))
     const w: World = {
-        data, pairs, closed: [], restored: [], rows: [],
+        data, pairs, closed: [], restored: [], rows: [], failing: null,
         ids: (workspace) => workspaces().filter((x) => !workspace || x.id === workspace).flatMap((x) => x.sessions.map((s) => s.id)),
         shown: () => pairs.list().map((r) => `${r.from}>${r.to}@${r.at}`).sort(),
         ended: new EndedSessions({
@@ -70,6 +75,37 @@ const opened = (from: string, to: string, at: number, extra: Partial<SessionRela
 const past = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, WAIT_MS * 3))
 
 test.describe('T950 an ended session waits, and Undo puts it back', () => {
+    for (const key of [ENDED_SESSIONS_KEY, 'workspaces']) {
+        test(`the end could not be written (${key}): the session goes on, and quitting later does not end it`, async () => {
+            const w = world({ w: [session('a'), session('b'), session('c')] }, [opened('a', 'b', 1), opened('b', 'c', 2)])
+            w.failing = key
+            expect(() => w.ended.end('w', 'b')).toThrow('ENOSPC')
+            w.failing = null
+            expect(w.ids()).toEqual(['a', 'b', 'c'])
+            expect([w.ended.holds('b'), w.ended.rows()]).toEqual([false, []])
+            await past()
+            w.ended.finishAll()
+            expect(w.closed).toEqual([])
+            expect(w.shown()).toEqual(['a>b@1', 'b>c@2'])
+            // the next try is an ordinary one
+            expect(w.ended.end('w', 'b')).toBe(true)
+            expect(w.ids()).toEqual(['a', 'c'])
+            w.ended.finishAll()
+        })
+    }
+
+    test('its relations could not be written: closed for good after that, what hung under it goes to what it hung under', () => {
+        const w = world({ w: [session('a'), session('b'), session('c')] }, [opened('a', 'b', 1), opened('b', 'c', 2)])
+        w.failing = SESSION_RELATIONS_KEY
+        expect(() => w.ended.end('w', 'b')).toThrow('ENOSPC')
+        w.failing = null
+        expect(w.ids()).toEqual(['a', 'b', 'c'])
+        expect([w.ended.holds('b'), w.ended.rows()]).toEqual([false, []])
+        expect(w.shown()).toEqual(['a>b@1', 'b>c@2'])
+        w.pairs.forget('b', { present: new Set(['a', 'c']) })
+        expect(w.shown()).toEqual(['a>c@2'])
+    })
+
     test('switched off, or a session that is not there: nothing waits and nothing changes', () => {
         const off = world({ w: [session('a')] }, [], { on: false })
         expect(off.ended.end('w', 'a')).toBe(false)

@@ -118,7 +118,18 @@ Entries that already reach each other become the group after one confirmation, *
 ### Removing a Mac
 
 Every Mac drops it: the entry and, where we wrote one, our line, known host and its connections. The removed Mac's own
-side is cleaned last, by the Mac that removed it, and when it is off, once it answers.
+side is cleaned last, by the Mac that removed it, and when it is off, once it answers. One that nothing reached (its
+address changed) still says it is in the group: «Add a Mac» takes it in again when that group is this one, or holds nobody
+that is not in this one. Its old group may have another id than this one and counted its versions by itself; the two are
+merged under the lower id. So the row of **every** member is written above what any old word says of it, not only the new
+one's: a member left at its version would be thrown out by the older word. Each Mac keeps every id its
+group went by (`aliases`): a member that was off through the merge still has the other one. A Mac that is taken out is told
+again under the id it says. One that says it left under any of them is out, unless the group it says it is in now holds
+this Mac too, by a row from after this Mac last left one: it was added again since, under an id not heard here yet. An
+older row is of a group this Mac is out of, and does not bring the two together. «Done» is said only when it is out, also when it is
+in a group of its own with others that were taken out.
+An entry whose address the person changed leads to nobody known until somebody answers there: it stays when the old Mac is
+taken out, whoever answers there is first asked as a Mac never seen, and what waits for it (requests read here) is kept.
 
 - **Taking the line out does not end a connection that is open** (measured below). Each member also takes the Mac off the
   gate's list, so the next command on such a connection is refused, and ends the connections the gate wrote down for it: only

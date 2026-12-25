@@ -1,3 +1,4 @@
+import { appLogin } from '../../src/shared/macGroup'
 import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'events'
 import fs from 'fs'
@@ -240,6 +241,44 @@ test('an app that makes no logins shows none, and takes the yes for what it show
         plain.close()
     }
 })
+
+for (const order of [['group-aaaa', 'group-bbbb'], ['group-bbbb', 'group-aaaa']]) {
+    test(`a Mac that did not hear that it was taken out is added again by a call: every Mac has all, and no login is made (${order[0] < order[1] ? 'the old id stays' : 'the new id stays'})`, async () => {
+        const plain = new GroupNet()
+        const names = ['Book', 'Office', 'Studio']
+        try {
+            for (const name of names) plain.add(name)
+            let made = 0
+            for (const { group } of plain.macs.values()) (group as unknown as { deps: { newGroupId: () => string } }).deps.newGroupId = () => order[made++]
+            plain.linkAll(...names)
+            await plain.round(3)
+            const book = plain.macs.get('Book')!.group
+            expect(await plain.confirm('Book', 'Studio')).toMatchObject({ ok: true })
+            await plain.round(3)
+            const studio = plain.macs.get('Studio')!
+            studio.sim.down = true
+            await plain.round(1)
+            expect(book.remove(plain.id('Studio'))).toEqual({ ok: true })
+            await plain.round(3)
+            expect(await book.joinByCall([plain.id('Office')])).toMatchObject({ ok: true })
+            await plain.round(3)
+            plain.link('Book', 'Studio')
+            studio.sim.down = false
+            // it asks nobody and is told nothing before the call
+            await plain.net.round()
+            expect(plain.members('Studio'), 'it has not heard').toEqual(['Book', 'Studio'])
+            expect(await book.joinByCall([plain.id('Studio')])).toMatchObject({ ok: true, joined: [plain.id('Studio')] })
+            await plain.round(12)
+            for (const name of names) {
+                expect(plain.members(name), name).toEqual(names)
+                const { group } = plain.macs.get(name)!
+                for (const from of names) for (const to of names) expect(appLogin(group.group!, plain.id(from), plain.id(to)), `${from} into ${to}`).toBe(false)
+            }
+        } finally {
+            plain.close()
+        }
+    })
+}
 
 test('a Mac that has another name here than its own is the same Mac: what was shown is what is made', async () => {
     test.setTimeout(90_000)

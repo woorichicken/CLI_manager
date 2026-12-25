@@ -4,6 +4,13 @@ import { PortInfo } from '../shared/types'
 import { promisify } from 'util'
 
 const execAsync = promisify(exec)
+const LIST_LISTENERS = 'lsof -i -P -n -sTCP:LISTEN'
+
+/** The program's own port: a connected UDP socket is listed as `127.0.0.1:51348->127.0.0.1:9`. */
+function ownPort(address: string | undefined): number | undefined {
+    const port = address?.match(/:(\d+)/)
+    return port ? parseInt(port[1]) : undefined
+}
 
 function samePorts(previous: PortInfo[], ports: PortInfo[]): boolean {
     return previous.length === ports.length && ports.every(({ port, pid, command, cwd }, i) => {
@@ -37,6 +44,8 @@ export class PortManager {
         const poll = () => {
             const enabled = this.isEnabled()
             if (polling !== enabled) {
+                // no scan will correct the list any more: an old one would offer to kill what is gone
+                if (!enabled && this.lastPorts?.length) this.broadcast([])
                 this.lastPorts = undefined
                 polling = enabled
             }
@@ -52,7 +61,7 @@ export class PortManager {
         this.activeScan = scan
         let ports: PortInfo[]
         try {
-            const { stdout } = await execAsync('lsof -i -P -n -sTCP:LISTEN')
+            const { stdout } = await execAsync(LIST_LISTENERS)
             if (this.activeScan !== scan) return
             ports = await this.parseLsof(stdout, this.lastPorts ?? [])
         } catch (error: any) {
@@ -92,9 +101,8 @@ export class PortManager {
                 continue
             }
 
-            const portMatch = address.match(/:(\d+)/)
-            if (portMatch) {
-                const port = parseInt(portMatch[1])
+            const port = ownPort(address)
+            if (port !== undefined) {
                 const key = `${port}-${pid}`
 
                 if (!seen.has(key)) {
@@ -132,14 +140,25 @@ export class PortManager {
         }
     }
 
+    /**
+     * Ends `pid` while it is still the program the status bar shows, on a port shown for it. The list can be old and the
+     * number another program's since; when what listens now cannot be read, nothing is ended.
+     */
     public async killProcess(pid: number): Promise<boolean> {
+        const shown = (this.lastPorts ?? []).filter(info => info.pid === pid)
         try {
-            process.kill(pid)
-            void this.checkPorts(true)
-            return true
+            const { stdout } = await execAsync(LIST_LISTENERS)
+            const stillThere = stdout.split('\n').some(line => {
+                const [command, owner, , , , , , , address] = line.trim().split(/\s+/)
+                return Number(owner) === pid && shown.some(info => info.command === command && info.port === ownPort(address))
+            })
+            if (stillThere) process.kill(pid)
+            return stillThere
         } catch (e) {
             console.error(`Failed to kill process ${pid}:`, e)
             return false
+        } finally {
+            void this.checkPorts(true)
         }
     }
 

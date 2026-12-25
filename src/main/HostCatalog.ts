@@ -46,6 +46,8 @@ export type DaemonLook = 'ok' | 'down' | 'unsupported'
 interface HostEntry {
     /** The Mac at that address, once it answered an exchange. */
     macId: string | null
+    /** The address `macId` answered at: the entry can lead elsewhere since (`leadsTo`). Null: it never answered. */
+    macTarget: string | null
     /** The host's counter in its last answer: what it is asked after next time. */
     since: number
     /** This Mac's counter when it last pushed to that host. */
@@ -69,6 +71,8 @@ interface HostEntry {
     groupMark: string | null | undefined
     /** The Mac that answered here before `macId` did. */
     was: string | null
+    /** That Mac, when it answered at the same address and nothing tells yet whether `macId` is the same one under a new id. */
+    former: { id: string; name: string; sessions: ReadonlySet<string> } | null
 }
 
 /** A session here, as far as this class needs it. */
@@ -232,7 +236,7 @@ export class HostCatalog {
 
     /** What the store on disk says, before any host is asked. Slice 1's per-host copies are removed. */
     load(): void {
-        const hosts = new Set(this.deps.hosts().map((host) => host.hostId))
+        const hosts = new Map(this.deps.hosts().map((host) => [host.hostId, host.target]))
         let names: string[] = []
         try {
             names = fs.readdirSync(this.deps.dir)
@@ -257,6 +261,8 @@ export class HostCatalog {
                 if (!HOST_ID.test(hostId) || !hosts.has(hostId) || !peer || typeof peer !== 'object') continue
                 const entry = this.entry(hostId)
                 entry.macId = typeof peer.macId === 'string' && MAC_ID.test(peer.macId) ? peer.macId : null
+                // an older app kept no address: the one it has now is where that Mac was last asked
+                entry.macTarget = entry.macId === null ? null : typeof peer.target === 'string' ? peer.target : hosts.get(hostId)!
                 entry.since = isCount(peer.since) ? peer.since : 0
                 entry.pushed = isCount(peer.pushed) && peer.pushed <= this.store.seq ? peer.pushed : 0
                 entry.was = typeof peer.was === 'string' && MAC_ID.test(peer.was) ? peer.was : null
@@ -322,7 +328,7 @@ export class HostCatalog {
             this.lookingSince = null
         }
         // nobody looks: say so once, then check in now and then, so the others do not take this Mac for gone
-        if (looking || !this.restingSent || now - this.exchangedAt >= HOST_CATALOG_RESTING_ASK_MS) {
+        if (looking || !this.restingSent || now < this.exchangedAt || now - this.exchangedAt >= HOST_CATALOG_RESTING_ASK_MS) {
             this.exchangedAt = now
             this.restingSent = !looking
             this.refreshOwn(now)
@@ -416,25 +422,34 @@ export class HostCatalog {
 
     /** The Remote hosts entry that reaches a Mac — one that answers before one that does not — or null: known only through another. */
     hostOf(macId: string): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
-        return this.bestHost(this.hostsOf(macId), this.views())
+        const known = this.bestHost(this.hostsOf(macId), this.views())
+        if (known) return known
+        // its address was changed and nobody answered there yet: what is meant for that Mac is not sent to whoever is there
+        const moved = this.deps.hosts().find((host) => this.entries.get(host.hostId)?.macId === macId)
+        return moved ? { host: moved, reachable: false, older: false } : null
     }
 
     /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
     hostsOf(macId: string): HostSessionsHost[] {
-        return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
+        return this.deps.hosts().filter((host) => this.leadsTo(host) === macId)
+    }
+
+    /** The Mac an entry leads to; null: nobody answered yet, or not since the person changed its address. */
+    private leadsTo(host: HostSessionsHost): string | null {
+        const entry = this.entries.get(host.hostId)
+        return entry && entry.macTarget === host.target ? entry.macId : null
     }
 
     /** The Mac a session runs on, by the id it gave itself: this one without `remote`. */
     macRunning(remote?: RemoteTarget): string | undefined {
         if (!remote) return this.store.me.id
         const host = this.deps.hosts().find((entry) => entry.target === remote.host)
-        return (host && this.entries.get(host.hostId)?.macId) ?? undefined
+        return (host && this.leadsTo(host)) ?? undefined
     }
 
     /** The Macs an entry here leads to, by the id each gave itself. */
     reached(): string[] {
-        const on = new Set(this.deps.hosts().map((host) => host.hostId))
-        return [...new Set([...this.entries].flatMap(([hostId, entry]) => (entry.macId && on.has(hostId) ? [entry.macId] : [])))].sort()
+        return [...new Set(this.deps.hosts().flatMap((host) => this.leadsTo(host) ?? []))].sort()
     }
 
     nameOf(macId: string): string | undefined {
@@ -465,8 +480,10 @@ export class HostCatalog {
         const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
         const macs = new Map<string, ReturnType<HostCatalog['listedMacs']>[number]>()
         for (const host of this.deps.hosts()) {
-            const entry = this.entries.get(host.hostId)
-            const id = entry?.macId ?? null
+            const known = this.entries.get(host.hostId)
+            const id = this.leadsTo(host)
+            // what it said was said by the Mac at the address before
+            const entry = known?.macId && id === null ? undefined : known
             const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
             const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
             const key = id ?? `host:${host.target}`
@@ -484,7 +501,7 @@ export class HostCatalog {
                 continue
             }
             macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff,
-                groupMark: entry?.groupMark, was: entry?.was ?? null, asOf: views.get(host.hostId)?.asOf ?? entry?.readAt ?? null
+                groupMark: entry?.groupMark, was: entry?.was ?? null, asOf: entry ? views.get(host.hostId)?.asOf ?? entry.readAt : null
             })
         }
         return [...macs.values()]
@@ -525,23 +542,26 @@ export class HostCatalog {
         const hosts = this.deps.hosts()
         return this.store.macIds().filter((id) => id !== this.store.me.id && this.inRange(id)).map((id) => {
             const entries = hosts.filter((host) => this.entries.get(host.hostId)?.macId === id)
-            const direct = this.bestHost(entries, views)
+            // kept while its address leads to nobody known: what waits for that Mac is told once it answers there
+            const direct = this.bestHost(entries.filter((host) => this.leadsTo(host) === id), views) ?? this.bestHost(entries, views)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
             const appClosed = !!direct && this.apiDown(direct.host.hostId)
             return {
                 id, name: this.store.mac(id)?.name ?? '', direct: !!direct, hostIds: entries.map((host) => host.hostId), older: direct?.older ?? false,
-                reachable: !!view && !view.unreachable && !appClosed,
+                reachable: !!view && !view.unreachable && !appClosed && (!direct || this.leadsTo(direct.host) === id),
                 asOf: view?.asOf ?? (appClosed ? this.entries.get(direct!.host.hostId)!.readAt : null)
             }
         })
     }
 
-    /** The ids a listed host's app has in its list, as it last said; null when it did not answer the last look. */
+    /** The ids a listed host's app has in its list, as it last said; null when it did not answer the last look, or not with all of them. */
     listedIds(hostId: string): ReadonlySet<string> | null {
         const entry = this.entries.get(hostId)
         if (entry?.catalog !== 'ok' || this.now() - entry.catalogAt > HOST_CATALOG_STALE_MS) return null
-        const rows = entry.legacy?.sessions ?? (entry.macId ? this.store.liveRows(entry.macId) : null)
-        return rows && new Set(rows.map((row) => row.id))
+        if (entry.legacy) return new Set(entry.legacy.sessions.map((row) => row.id))
+        // its rows were dropped here (another entry for that Mac was removed, or a month without it) and are asked for again
+        if (!entry.macId || entry.needFull || !this.store.mac(entry.macId)) return null
+        return new Set(this.store.liveRows(entry.macId).map((row) => row.id))
     }
 
     /** CLI Manager there did not answer the last look. Its terminals may still run in its daemon; its jobs and lists need the app. */
@@ -577,7 +597,7 @@ export class HostCatalog {
     }
 
     private refreshOwn(now: number, force = false): void {
-        if (!force && !this.ownStale && now - this.ownAt < OWN_ROWS_MS) return
+        if (!force && !this.ownStale && now >= this.ownAt && now - this.ownAt < OWN_ROWS_MS) return
         this.ownAt = now
         this.ownStale = false
         if (this.deps.phoneUrl && this.store.setPhoneUrl(this.deps.phoneUrl(), now)) this.markDirty(false)
@@ -595,6 +615,11 @@ export class HostCatalog {
     private markDirty(rows: boolean): void {
         this.dirty = true
         if (rows) this.rowsDirty = true
+    }
+
+    /** Of these Macs, whose rows were not here, only what changed came, from them or through another: each is asked for all of it. */
+    private askWhole(macIds: string[]): void {
+        for (const entry of this.entries.values()) if (entry.macId !== null && macIds.includes(entry.macId)) entry.needFull = true
     }
 
     private noteMerge(result: MergeResult, now: number): void {
@@ -620,12 +645,16 @@ export class HostCatalog {
         }
         this.store.pulse(this.now(), false, resting)
         const pushedSeq = this.store.seq
-        const since = entry.needFull ? 0 : entry.since
-        const push = this.store.delta(entry.pushed, entry.macId)
-        const yourPulse = entry.macId ? this.store.mac(entry.macId)?.pulse ?? 0 : 0
+        // whoever is at a changed address is asked as a Mac never seen: what was kept for the one before is not for it, nor that one's own rows, which it would pass back
+        const macId = this.leadsTo(host)
+        const isNew = macId === null
+        const since = isNew || entry.needFull ? 0 : entry.since
+        const push = this.store.delta(isNew ? 0 : entry.pushed, entry.macId)
+        const yourPulse = macId ? this.store.mac(macId)?.pulse ?? 0 : 0
         // a Mac whose entry is refused here (its clock is a day ahead) is asked for no items: they could not be kept
-        const refused = entry.macId !== null && !this.store.mac(entry.macId)
-        const shared: SharedPart = entry.macId !== null && !this.ownGroupHas(entry.macId) ? this.nothingShared() : { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(entry.macId, entry.kinds, true), ...this.shared.newerThan(entry.holds, entry.kinds), away: this.awayHere() }
+        const refused = macId !== null && !this.store.mac(macId)
+        const [kinds, held] = isNew ? [[], {}] : [entry.kinds, entry.holds]
+        const shared: SharedPart = macId !== null && !this.ownGroupHas(macId) ? this.nothingShared() : { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(macId, kinds, true), ...this.shared.newerThan(held, kinds), away: this.awayHere() }
         const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }))
         let answer: { status: number; body: Buffer }
         try {
@@ -660,22 +689,41 @@ export class HostCatalog {
         }
         this.checkKnownPulse(Math.max(parsed.yourPulse, parsed.shared.holds[this.store.me.id] ?? 0), now)
         let changedMac = false
+        const sameAddress = entry.macTarget === host.target
+        if (!sameAddress) entry.former = null
         if (entry.macId !== null && entry.macId !== parsed.mac.id) {
+            const before = this.store.mac(entry.macId)
+            entry.former = sameAddress && before ? { id: before.id, name: before.name, sessions: new Set(this.store.liveRows(before.id).map((row) => row.id)) } : null
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
-            if (this.store.forgetMac(entry.macId)) this.markDirty(true)
+            // one that another entry still leads to is not gone
+            const isListed = this.deps.hosts().some((other) => other.hostId !== host.hostId && this.leadsTo(other) === entry.macId)
+            if (!isListed && this.store.forgetMac(entry.macId)) this.markDirty(true)
             entry.was = entry.macId
             changedMac = true
         }
         const firstAnswer = entry.macId === null
         entry.macId = parsed.mac.id
+        entry.macTarget = host.target
         const result = this.store.merge({ macs: parsed.macs, rows: parsed.rows, whole: parsed.whole }, parsed.mac.id, now)
         this.noteMerge(result, now)
+        const mac = this.store.mac(parsed.mac.id)
+        // the same Mac under a new id: it says nothing of the old one, which the other Macs would pass on for a month. Its
+        // name and address do not tell: the address can lead to another Mac of that name by now, while this one sleeps. A
+        // session of the old one does, and that may come only with a later answer
+        const former = entry.former
+        if (former && mac?.name === former.name && this.store.liveRows(mac.id).some((row) => former.sessions.has(row.id))) {
+            entry.former = null
+            if (this.store.retire(former.id, mac.answeredAt)) this.markDirty(true)
+        }
         entry.kinds = parsed.shared.kinds
         entry.holds = parsed.shared.holds
         entry.groupMark = parsed.group?.mark ?? null
         this.takeItems(parsed.shared, parsed.mac.id, true)
         // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
-        entry.needFull = changedMac || parsed.seq < since || result.unknown.length > 0
+        this.askWhole(result.unknown)
+        // turned on while this one was away: what came back starts at `since`, not at the beginning
+        const askedLess = entry.needFull && since > 0
+        entry.needFull = askedLess || changedMac || parsed.seq < since || result.unknown.length > 0
         entry.since = parsed.seq
         entry.pushed = changedMac || parsed.resend ? 0 : firstAnswer ? pushedSeq : Math.max(entry.pushed, pushedSeq)
         entry.legacy = null
@@ -746,7 +794,8 @@ export class HostCatalog {
             const result = this.store.merge(readCatalogBatch(raw, maskLine), peer, now)
             this.noteMerge(result, now)
             this.takeItems(theirs, peer, false)
-            resend ||= result.unknown.some((id) => id !== peer)
+            resend ||= result.unknown.length > 0
+            this.askWhole(result.unknown)
             // only pulses moved: the windows see nothing new unless a Mac shown unreachable answered again
             shows = result.rowsChanged || result.rose.some((id) => this.shownUnreachable.has(id))
         }
@@ -761,13 +810,13 @@ export class HostCatalog {
     private saveIfDue(): void {
         if (!this.dirty) return
         const now = this.now()
-        if (!this.rowsDirty && !this.itemsDirty && now - this.savedAt < HOST_CATALOG_SAVE_MS) return
+        if (!this.rowsDirty && !this.itemsDirty && now >= this.savedAt && now - this.savedAt < HOST_CATALOG_SAVE_MS) return
         this.save()
     }
 
     private save(): void {
-        const peers: Record<string, { macId: string | null; since: number; pushed: number; was?: string }> = {}
-        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}) }
+        const peers: Record<string, { macId: string | null; since: number; pushed: number; was?: string; target?: string }> = {}
+        for (const [hostId, entry] of this.entries) peers[hostId] = { macId: entry.macId, since: entry.needFull ? 0 : entry.since, pushed: entry.pushed, ...(entry.was ? { was: entry.was } : {}), ...(entry.macTarget !== null ? { target: entry.macTarget } : {}) }
         try {
             this.saveItems()
             this.writeFile(STORE_FILE, { store: this.store.toJSON(), peers })
@@ -810,9 +859,9 @@ export class HostCatalog {
         let entry = this.entries.get(hostId)
         if (!entry) {
             entry = {
-                macId: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
+                macId: null, macTarget: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, legacy: null, readAt: null, savedAt: 0,
                 daemon: 'unknown', refusal: null, daemonAt: 0, daemonOkAt: null, catalog: 'unknown', catalogAt: 0,
-                groupMark: undefined, was: null
+                groupMark: undefined, was: null, former: null
             }
             this.entries.set(hostId, entry)
         }

@@ -143,8 +143,8 @@ test('T292 62653864: inline code in a list is picked by a drag and has the right
     await expect.soft(menu).toBeVisible({ timeout: 3_000 })
     await shot(page, '62653864')
     await expect(menu).toBeVisible()
-    // words picked in an answer also get «Comment in chat» (fb-1205b 20c1c93b)
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy', 'Comment in chat', 'Open in Editor', 'Reveal in Finder'])
+    // words picked in an answer can be replied to (b7e9d057)
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy', 'Reply', 'Open in Editor', 'Reveal in Finder'])
     const before = await app.evaluate(({ clipboard }) => clipboard.readText())
     try {
         await menu.getByTestId('chat-menu-copy').click()

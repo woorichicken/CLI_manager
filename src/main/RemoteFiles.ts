@@ -83,6 +83,8 @@ export class RemoteFiles {
         const bytes = copy && afterSentinel(copy, sentinel)
         if (!bytes) return refuse('unreachable', `The copy from ${session.host} did not finish.`)
         if (bytes.length > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
+        // closed while the host was answering: `forget` has been and gone, and nothing would take this copy away again
+        if (!this.deps.session(sessionId)) return refuse('not_remote', 'The session was closed.')
 
         const folder = join(this.deps.dir, sessionId, createHash('sha256').update(real).digest('hex').slice(0, 12))
         mkdirSync(folder, { recursive: true, mode: 0o700 })

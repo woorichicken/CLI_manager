@@ -1,5 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { AlertTriangle, ArrowUp, Clock, Copy, Pencil, RotateCw, X } from 'lucide-react'
+import { splitReply } from '../../../../shared/replyTo'
+import { MessageWords } from './ReplyCard'
 import type { ChatTransport, ConversationSnapshot, QueuedMessage, UnsentMessage } from '../../../../shared/conversation'
 
 const HELD_WORDS: Record<string, string> = {
@@ -147,7 +149,7 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
             <ol className="chat-queued-list" aria-label="Queued messages">
                 {shown.map((message) => (
                     <li key={message.id} className="chat-queued-item" data-testid="chat-queued-item" data-id={message.id} data-state={pressed.get(message.id) ?? 'queued'}>
-                        <div className="chat-user-bubble is-queued">{message.text}</div>
+                        <div className="chat-user-bubble is-queued"><MessageWords text={message.text} /></div>
                         {pressed.get(message.id) === 'sending' ? (
                             <div className="chat-queued-actions" data-testid="chat-queued-sending">
                                 <span className="chat-queued-sending">
@@ -169,7 +171,7 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                             >
                                 <Pencil size={12} />
                             </button>
-                            <button type="button" title="Copy message" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(message.text).catch(() => undefined)}>
+                            <button type="button" title="Copy message" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(splitReply(message.text).words).catch(() => undefined)}>
                                 <Copy size={12} />
                             </button>
                             <button type="button" data-testid="chat-queued-discard" title="Discard" aria-label="Discard queued message" disabled={busy !== null} onClick={() => void discard(message)}>
@@ -184,7 +186,7 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                 <ol className="chat-queued-list" aria-label="Messages not sent">
                     {failed.map((message) => (
                         <li key={message.id} className="chat-queued-item is-unsent" data-testid="chat-unsent-item" data-id={message.id} data-reason={message.reason} data-state={pressed.get(message.id) ?? 'unsent'}>
-                            <div className="chat-user-bubble is-unsent">{message.text}</div>
+                            <div className="chat-user-bubble is-unsent"><MessageWords text={message.text} /></div>
                             <p className="chat-unsent-reason" data-testid="chat-unsent-reason">
                                 <AlertTriangle size={12} aria-hidden="true" /> {message.message}
                             </p>
@@ -204,7 +206,7 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                                     <button type="button" data-testid="chat-unsent-edit" title="Edit — back into the box" aria-label="Edit message not sent" disabled={busy !== null} onClick={() => void edit(message)}>
                                         <Pencil size={12} />
                                     </button>
-                                    <button type="button" title="Copy message" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(message.text).catch(() => undefined)}>
+                                    <button type="button" title="Copy message" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(splitReply(message.text).words).catch(() => undefined)}>
                                         <Copy size={12} />
                                     </button>
                                     <button type="button" data-testid="chat-unsent-discard" title="Discard" aria-label="Discard message not sent" disabled={busy !== null} onClick={() => void discard(message)}>

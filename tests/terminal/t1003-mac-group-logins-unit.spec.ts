@@ -400,7 +400,7 @@ test.describe('T1003 signing in to a new Mac', () => {
         const deps: AddMacDeps = {
             sshBinary: book.ssh, controlDir: book.controlDir, dir: book.groupDir, knownHosts: path.join(book.home, '.ssh', 'known_hosts'), me: () => macs[0], macs: () => macs,
             ask: async () => ({ mac: { id: 'mac-Studio', name: 'Studio', version: '1.2.3', reach: { user, port: studio.port, hosts: ['studio.local'], hostKey, problem: null } }, group: null, reaches: [] }),
-            isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, cannotAdd: () => cannot, leftOut: () => ['Air'], confirm: async (_added, how) => { agreed = how; return { ok: true } }, onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
+            isOpen: async () => true, waitsForSignIn: () => waits, signedInAgain: (...given) => { again.push(given.slice(0, 2)); return { ok: true } }, cannotAdd: () => cannot, isInAnotherGroup: () => false, leftOut: () => ['Air'], confirm: async (_added, how) => { agreed = how; return { ok: true } }, onData: () => undefined, onSignedIn: (ok) => signedIn(ok),
             // the person's «yes», then ssh as it is
             spawnPty: (file, args) => {
                 // what the person types at the prompt: the way in is there for this one sign-in

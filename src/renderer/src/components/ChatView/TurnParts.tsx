@@ -1,9 +1,11 @@
-import { memo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, FileText, Image as ImageIcon, Layers, OctagonX, Terminal as TerminalIcon } from 'lucide-react'
 import { ATTACHMENT_IMAGE_REF, type ConversationPart, type TaskResult } from '../../../../shared/conversation'
+import { splitReply } from '../../../../shared/replyTo'
 import { LinkedText, Markdown } from './markdown/Markdown'
 import { AttachmentThumb, ChatImageStrip } from './ChatImages'
 import { chatOpenMode, foldUserMessage, INTERRUPTED_TEXT, splitAppAttachments, type AppAttachmentMention } from './chatLib'
+import { ReplyQuote } from './ReplyCard'
 import { useChatActions, type GalleryImage } from './chatContext'
 import { isMac } from '../../utils/platform'
 
@@ -79,7 +81,8 @@ export const UserParts = memo(function UserParts({ parts, last = false }: { part
 })
 
 /** The person's words; a long message folds to its first lines and «… +N lines», as Claude Code's (bcbbbec5). */
-function UserText({ text }: { text: string }) {
+function UserText({ text: message }: { text: string }) {
+    const { reply, words: text } = useMemo(() => splitReply(message), [message])
     const fold = foldUserMessage(text)
     const [open, setOpen] = useState(false)
     const shown = fold && !open ? fold.head : text
@@ -88,6 +91,7 @@ function UserText({ text }: { text: string }) {
     const gallery = parts.flatMap((part) => (typeof part !== 'string' && part.image && DRAWN_TYPES[part.extension] ? [{ ref: `${ATTACHMENT_IMAGE_REF}${part.path}`, media_type: DRAWN_TYPES[part.extension] }] : []))
     return (
         <div className="chat-user-bubble" data-testid="chat-user-text">
+            {reply && <ReplyQuote reply={reply} />}
             {parts.map((part, index) =>
                 typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
             )}

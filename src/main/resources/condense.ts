@@ -61,14 +61,18 @@ export function condenseSystem(rows: SystemRow[]): SystemRow {
     }
 }
 
-/** The same for the users: who was there in any of the stretches is there in the whole, with its last memory and its highest. */
-export function condenseUsers(stretches: Array<{ ms: number; users: UserRow[] }>): UserRow[] {
-    const all = new Map<number, { last: UserRow; used: number; measuredMs: number; cpuPeak: number | null; memPeakMB: number }>()
+/**
+ * The same for the users: who was there in any of the stretches is there in the whole, with its last memory and its highest.
+ * `sameUser`: the names in the log that are one user — a session renamed in between is not two.
+ */
+export function condenseUsers(stretches: Array<{ ms: number; users: UserRow[] }>, sameUser: (who: number) => string = String): UserRow[] {
+    const all = new Map<string, { last: UserRow; used: number; measuredMs: number; cpuPeak: number | null; memPeakMB: number }>()
     const total = stretches.reduce((sum, s) => sum + s.ms, 0)
     for (const { ms, users } of stretches) {
         for (const user of users) {
-            const kept = all.get(user.who)
-            all.set(user.who, {
+            const key = sameUser(user.who)
+            const kept = all.get(key)
+            all.set(key, {
                 last: user,
                 used: (kept?.used ?? 0) + (user.cpu ?? 0) * ms,
                 measuredMs: (kept?.measuredMs ?? 0) + (user.cpu === null ? 0 : ms),
