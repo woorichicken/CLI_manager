@@ -122,7 +122,7 @@ const PLAIN_TEXT = new Set(["plaintext", "text", "txt"]);
 /** The registered language a lowercase word names (a fence word, an extension), or `null`. */
 function languageForWord(word: string): string | null {
   if (!word || PLAIN_TEXT.has(word)) return null;
-  const language = highlighter.normalizeLanguage(LANGUAGE_ALIASES[word] ?? word);
+  const language = highlighter.normalizeLanguage((Object.hasOwn(LANGUAGE_ALIASES, word) ? LANGUAGE_ALIASES[word] : undefined) ?? word);
   return REGISTERED.has(language) ? language : null;
 }
 
