@@ -322,8 +322,8 @@ export class CLISessionTracker {
                 return false
             }
 
-            // The line is typed anew below, so it has to be the one the shell holds. After something unseen, the agent
-            // alone still is one: the commands before it are not.
+            // The line is typed anew below, so it has to be the one the shell holds. After something unseen, only an
+            // agent on its own is typed anew: most often that was a key which put nothing on the line.
             if (gap === 'inside' || (gap === 'before' && lastCommandText(buffer) !== buffer)) return false
 
             const sessionId = uuidv4()
