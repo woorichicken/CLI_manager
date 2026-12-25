@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Plus, Trash2, X } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
 import type { CurrentChecklist, HeaderChecklist } from '../../hooks/useChecklists'
@@ -22,6 +22,10 @@ interface ChecklistPanelProps {
 
 // Delay before focusing a field the panel just rendered (ms) — the beat the memo uses.
 const FOCUS_DELAY_MS = 50
+
+const NO_WORDS = { item: '', title: '' }
+/** Half written at the bottom of the panel when it was closed from elsewhere in it: there when it opens next. */
+let leftWords = NO_WORDS
 // The second click on Delete must come within this time, or the first one is forgotten.
 const DELETE_CONFIRM_MS = 3000
 // How long "Copied" stays on the button.
@@ -57,8 +61,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const newRef = useRef<HTMLInputElement>(null)
     const problemRef = useRef<HTMLParagraphElement>(null)
     const [creating, setCreating] = useState(false)
-    const [newTitle, setNewTitle] = useState('')
-    const [itemDraft, setItemDraft] = useState('')
+    const [newTitle, setNewTitle] = useState(() => leftWords.title)
+    const [itemDraft, setItemDraft] = useState(() => leftWords.item)
     const [editingTitle, setEditingTitle] = useState(false)
     const [titleDraft, setTitleDraft] = useState('')
     const [confirmDelete, setConfirmDelete] = useState(false)
@@ -94,14 +98,23 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         return () => document.removeEventListener('pointerdown', onPointerDown, true)
     }, [onClose])
 
+    useEffect(() => {
+        leftWords = NO_WORDS
+    }, [])
+    // Esc that was not in the fields at the bottom: what is half written there is not what it drops
+    const closeKeepingWords = useCallback((): void => {
+        leftWords = { item: itemDraft, title: newTitle }
+        onClose()
+    }, [itemDraft, newTitle, onClose])
+
     // What had the keys can go with an answer or a delete: nothing in the panel hears Esc then.
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent): void => {
-            if (e.key === 'Escape' && !e.defaultPrevented && e.target === document.body) onClose()
+            if (e.key === 'Escape' && !e.defaultPrevented && e.target === document.body) closeKeepingWords()
         }
         document.addEventListener('keydown', onKeyDown)
         return () => document.removeEventListener('keydown', onKeyDown)
-    }, [onClose])
+    }, [closeKeepingWords])
 
     useEffect(() => {
         setConfirmDelete(false)
@@ -323,7 +336,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
                         {current.items.map((item) => (
-                            <ChecklistItemRow key={`${shownKey}/${item.id}`} here={!other} onEscape={onClose} owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
+                            <ChecklistItemRow key={`${shownKey}/${item.id}`} here={!other} onEscape={closeKeepingWords} owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
                     {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">

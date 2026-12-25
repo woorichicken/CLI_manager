@@ -96,6 +96,28 @@ for (const where of ['here', 'bots'] as const) {
     })
 }
 
+test('what is half written at the bottom of the panel is there after an Esc in the answer box or on nothing; its own Esc drops it', async () => {
+    const add = view.page.getByTestId('checklist-add-input')
+    const open = view.page.getByRole('button', { name: 'open', exact: true })
+    await show('here')
+    await add.fill('write the caption')
+    await box().press('Escape')
+    await expect(panel()).toHaveCount(0)
+    await open.click()
+    await expect(add).toHaveValue('write the caption')
+    await expect(add).toBeFocused()
+    await view.page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await view.page.keyboard.press('Escape')
+    await expect(panel()).toHaveCount(0)
+    await open.click()
+    await expect(add).toHaveValue('write the caption')
+    await expect(add).toBeFocused()
+    await add.press('Escape')
+    await expect(panel()).toHaveCount(0)
+    await open.click()
+    await expect(add).toHaveValue('')
+})
+
 test('Esc closes the checklist panel after a refused deadline took its field away, and the words in the box stay', async () => {
     await show('other')
     await give({ ok: false, took: false, changed: true, message: 'It was changed on Mini meanwhile.' })

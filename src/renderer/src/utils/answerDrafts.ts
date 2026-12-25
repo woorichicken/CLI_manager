@@ -11,10 +11,11 @@ export interface AnswerStatus {
     error: string | null
     /** the question the words were begun for: another one can take its place while they are typed */
     typedFor: QuestionId | null
-    /** An answer that may have gone. Not words to send: put in the box, it would become the answer to the next question. */
-    maybe: { text: string; question: QuestionId; why: string } | null
+    /** Answers that may have gone, each by itself. Not words to send: put in the box, one would answer the next question. */
+    maybe: readonly MaybeGone[]
 }
-export const NO_ANSWER: AnswerStatus = { sending: false, error: null, typedFor: null, maybe: null }
+export interface MaybeGone { text: string; question: QuestionId; why: string }
+export const NO_ANSWER: AnswerStatus = { sending: false, error: null, typedFor: null, maybe: [] }
 
 /** An answer being written, by the item it is for (`answerKey`): it outlives its box, its list and its question. */
 export const answerDrafts = keptDrafts<AnswerStatus>(NO_ANSWER)
@@ -30,11 +31,17 @@ export function setAnswer(key: string, change: Partial<AnswerStatus>, text?: str
 /** A copy from another Mac is on one line. */
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-/** The item says what its answer is: one that may have gone, went. */
+export const withoutMaybe = (all: readonly MaybeGone[], text: string): MaybeGone[] => all.filter((one) => oneLine(one.text) !== oneLine(text))
+export const withMaybe = (all: readonly MaybeGone[], one: MaybeGone): MaybeGone[] => [...withoutMaybe(all, one.text), one]
+
+/** The item says what its answer is: the same words went, whether they are among those that may have or back in the box. */
 export function useAnswerSeen(key: string, saved: string | undefined): void {
-    const sent = answerDrafts.use(key).status.maybe?.text
-    const went = sent !== undefined && saved !== undefined && oneLine(saved) === oneLine(sent)
+    const { text, status: { maybe, sending } } = answerDrafts.use(key)
+    const inBox = !sending && saved !== undefined && text !== '' && oneLine(text) === oneLine(saved)
+    const went = inBox || (saved !== undefined && withoutMaybe(maybe, saved).length < maybe.length)
     useEffect(() => {
-        if (went) setAnswer(key, { maybe: null })
-    }, [went, key])
+        if (!went || saved === undefined) return
+        const now = answerDrafts.get(key).status
+        setAnswer(key, { maybe: withoutMaybe(now.maybe, saved), ...(inBox ? { error: null, typedFor: null } : {}) }, inBox ? '' : undefined)
+    }, [went, inBox, key, saved])
 }

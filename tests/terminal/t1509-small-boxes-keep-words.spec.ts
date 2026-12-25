@@ -383,6 +383,47 @@ test.describe('in a bot’s items list', () => {
         expect((await sent()).map(([, , words]) => words)).toEqual(['ship it', 'ship it'])
     })
 
+    const lose = async (words: string): Promise<void> => {
+        await boxUnder('a1').fill(words)
+        await boxUnder('a1').press('Enter')
+        await answer('item', lost)
+    }
+
+    test('one after another that may have gone: each on its own line, the same words once, each put back by itself', async () => {
+        await lose('ship it, but not before the tag is there')
+        await id('checklist-item-ask').filter({ hasText: 'Question a1' }).getByTestId('checklist-item-reply').click()
+        await answer('item', lost)
+        await lose('ship it, but not before the tag is there')
+        await expect(maybe()).toHaveCount(2)
+        await maybe().filter({ hasText: 'tag is there' }).getByTestId('checklist-item-answer-put-back').click()
+        await expect(boxUnder('a1')).toHaveValue('ship it, but not before the tag is there')
+        await expect(maybe()).toHaveText([/went: Yes/])
+        await tell('answered', 'Yes')
+        await expect(maybe()).toHaveCount(0)
+        await expect(id('checklist-item-answer-kept')).toContainText('tag is there')
+    })
+
+    test('one that may have gone stays when another answer goes, until it is dropped', async () => {
+        await lose('ship it, but not before the tag is there')
+        await id('checklist-item-ask').filter({ hasText: 'Question a1' }).getByTestId('checklist-item-reply').click()
+        await answer('item', { ok: true })
+        await tell('answered', 'Yes')
+        await expect(maybe()).toContainText('tag is there')
+        await id('checklist-item-answer-maybe-discard').click()
+        await expect(maybe()).toHaveCount(0)
+    })
+
+    test('put back in the box, then seen to have gone: it is not called unsent', async () => {
+        await lose('ship it')
+        await id('checklist-item-answer-put-back').click()
+        await tell('answered', 'ship it')
+        await expect(boxUnder('b1')).toHaveCount(0)
+        await expect(boxUnder('a1')).toHaveCount(0)
+        await expect(id('checklist-item-answer-kept')).toHaveCount(0)
+        await tell('askAgain')
+        await expect(boxUnder('b1')).toHaveValue('')
+    })
+
     test('a quick reply that may have gone is told the same way, and the words in the box stay', async () => {
         await boxUnder('a1').fill('only if it is dry')
         await id('checklist-item-ask').filter({ hasText: 'Question a1' }).getByTestId('checklist-item-reply').click()

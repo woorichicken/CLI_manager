@@ -2,7 +2,7 @@ import React from 'react'
 import { Send } from 'lucide-react'
 import type { ChecklistItemAsk } from '../../../../shared/types'
 import { ITEM_WORK_LIMITS } from '../../../../shared/bots'
-import { NO_ANSWER, answerDrafts, answerKey, setAnswer, useAnswerSeen, type Answered, type AnswerStatus, type QuestionId } from '../../utils/answerDrafts'
+import { NO_ANSWER, answerDrafts, answerKey, setAnswer, useAnswerSeen, withMaybe, withoutMaybe, type Answered, type AnswerStatus, type QuestionId } from '../../utils/answerDrafts'
 
 const LINE_BUTTON = 'shrink-0 px-1 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10'
 
@@ -46,8 +46,8 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
         await answerDrafts.send(key, { ...NO_ANSWER, sending: true, maybe: status.maybe }, deliver, (result) => {
             // words typed meanwhile were begun for the question shown then; those that come back, for this one
             const { text: since, status: now } = answerDrafts.get(key)
-            if (result.ok) return { status: since ? { ...now, sending: false, maybe: null } : NO_ANSWER, back: false }
-            if (result.unknown) return { status: { ...now, sending: false, maybe: { text: sent, question, why: result.message } }, back: false }
+            if (result.ok) return { status: { ...(since ? now : NO_ANSWER), sending: false, maybe: withoutMaybe(now.maybe, sent) }, back: false }
+            if (result.unknown) return { status: { ...now, sending: false, maybe: withMaybe(now.maybe, { text: sent, question, why: result.message }) }, back: false }
             return { status: { ...now, sending: false, error: result.message, typedFor: question }, back: true }
         })
     }
@@ -55,14 +55,15 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
         if (busy()) return
         set({ sending: true, error: null })
         const result = await deliver(reply)
+        const left = answerDrafts.get(key)
+        const { maybe } = left.status
         if (!result.ok) {
-            set({ sending: false, ...(result.unknown ? { maybe: { text: reply, question, why: result.message } } : { error: result.message }) })
+            set({ sending: false, ...(result.unknown ? { maybe: withMaybe(maybe, { text: reply, question, why: result.message }) } : { error: result.message }) })
             return
         }
         // the quick reply was the answer, not the words left in the box for that question; any others are for what comes next
-        const left = answerDrafts.get(key)
-        if (left.text === text && left.status.typedFor === question) answerDrafts.set(key, { text: '', status: NO_ANSWER })
-        else set({ sending: false, maybe: null })
+        const answered = left.text === text && left.status.typedFor === question
+        set({ sending: false, maybe: withoutMaybe(maybe, reply), ...(answered ? { typedFor: null } : {}) }, answered ? '' : undefined)
     }
 
     const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -131,23 +132,22 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
     )
 }
 
-/** An answer that may have gone: to look for, not to send again unread. It can go back only to the question it was for. */
+/** Answers that may have gone: to look for, not to send again unread. One can go back only to the question it was for. */
 function MaybeSent({ keyOf, question }: { keyOf: string; question?: QuestionId }) {
     const { text, status: { maybe, sending } } = answerDrafts.use(keyOf)
-    if (!maybe) return null
-    return (
-        <div data-testid="checklist-item-answer-maybe" title={maybe.why} className="mt-1 flex items-start gap-1 text-[11px] leading-4 text-amber-300">
-            <p className="flex-1 min-w-0 whitespace-pre-wrap break-words select-text">Check whether this answer went: {maybe.text}</p>
-            {maybe.question === question && !text && !sending && (
-                <button data-testid="checklist-item-answer-put-back" onClick={() => setAnswer(keyOf, { maybe: null, typedFor: maybe.question }, maybe.text)} className={LINE_BUTTON}>
+    return maybe.map((one) => (
+        <div key={one.text} data-testid="checklist-item-answer-maybe" title={one.why} className="mt-1 flex items-start gap-1 text-[11px] leading-4 text-amber-300">
+            <p className="flex-1 min-w-0 whitespace-pre-wrap break-words select-text">Check whether this answer went: {one.text}</p>
+            {one.question === question && !text && !sending && (
+                <button data-testid="checklist-item-answer-put-back" onClick={() => setAnswer(keyOf, { maybe: withoutMaybe(maybe, one.text), typedFor: one.question }, one.text)} className={LINE_BUTTON}>
                     Put back
                 </button>
             )}
-            <button data-testid="checklist-item-answer-maybe-discard" onClick={() => setAnswer(keyOf, { maybe: null })} className={LINE_BUTTON}>
+            <button data-testid="checklist-item-answer-maybe-discard" onClick={() => setAnswer(keyOf, { maybe: withoutMaybe(maybe, one.text) })} className={LINE_BUTTON}>
                 Discard
             </button>
         </div>
-    )
+    ))
 }
 
 interface ItemKeptAnswerProps extends Pick<ItemAskBoxProps, 'owner' | 'checklistId' | 'itemId'> {

@@ -119,7 +119,7 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
     const questions = sections.needsYou.filter((item, at) => {
         const key = answerKey(host?.hostId, item.checklistId, item.itemId)
         const kept = answers.get(key)
-        if (kept?.text.trim() || kept?.status.maybe) answering.current.add(key)
+        if (kept?.text.trim() || kept?.status.maybe.length) answering.current.add(key)
         return allQuestions || at < BOT_ITEMS_QUESTIONS_SHOWN || answering.current.has(key)
     })
     const itemLine = (item: BotItemView): React.ReactElement => (
