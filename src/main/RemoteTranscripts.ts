@@ -1,4 +1,5 @@
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
 import { chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
@@ -353,6 +354,14 @@ export class RemoteTranscripts {
         return answer === 'shell' ? true : answer === 'busy' ? false : null
     }
 
+    /** What reads the keys typed into that terminal on `host`; null when it did not say in time. */
+    async foregroundReader(host: string, terminal: AskedTerminal, withinMs: number): Promise<ForegroundReader | null> {
+        const mark = `__CLIM_READS_${Math.random().toString(36).slice(2)}__`
+        const script = isValidRemoteHost(host) ? readerScript(terminal, mark) : null
+        const output = script && (await this.run(host, script, undefined, withinMs))
+        return output ? readForeground(output.toString('utf8'), mark) : null
+    }
+
     /** Frames of the sessions still attached to the terminal they were asked about. */
     private async request(host: string, rows: (RemoteSyncRow & { pty: unknown })[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
         if (!rows.length || pending.has(host)) return []
@@ -504,8 +513,9 @@ export class RemoteTranscripts {
     /**
      * One ssh, multiplexed over a kept connection: what the host answered, also when the line was cut or went silent
      * (parseRemoteSync leaves out the frame that was cut). `ended`: whether it came whole, and how fast when that shows.
+     * `withinMs`: the whole answer is due by then, however much a login profile prints first.
      */
-    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs: number | undefined, how: { why: string; bytes: number }) => void): Promise<Buffer | null> {
+    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs: number | undefined, how: { why: string; bytes: number }) => void, withinMs?: number): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
@@ -529,11 +539,11 @@ export class RemoteTranscripts {
             const timer = setTimeout(() => {
                 silent = true
                 child.kill('SIGKILL')
-            }, REMOTE_SYNC_TIMEOUT_MS)
+            }, withinMs ?? REMOTE_SYNC_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
                 last = Date.now()
-                timer.refresh()
+                if (withinMs === undefined) timer.refresh()
                 if (!first && size >= RESUME_OVERLAP_BYTES) first = { at: last, size }
                 // more than every session's chunk plus headers is not an answer to this script
                 if (size > REMOTE_SYNC_CHUNK_BYTES * 64) {

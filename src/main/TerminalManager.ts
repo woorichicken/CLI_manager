@@ -4,7 +4,7 @@ import os from 'os'
 import { execFile, execSync } from 'child_process'
 import { existsSync } from 'fs'
 import { AGENT_STARTS_WITHIN_MS, CLISessionTracker, type EnteredStart } from './CLISessionTracker'
-import { SHELL_NAMES, multiplexerInFront, terminalReader, type TerminalReader } from './shellPrompt'
+import { type ForegroundReader, foregroundReaderOf, hasCompany, isShellInput, multiplexerInFront, runWithin, SHELL_NAMES, terminalReader, type TerminalReader } from './shellPrompt'
 import { type AgentProcess, readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
 import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
 import { readFile } from 'fs/promises'
@@ -45,6 +45,8 @@ const LINE_TAKEN_MS = 250
 const ASK_FRONT_MS = 1_500
 /** Looks for a Codex typed ahead: soon at first, then as rarely as its conversation is looked for, and as long. */
 const CODEX_LOOK_MS = { first: 250, longest: 10_000, until: 15 * 60_000 }
+/** Words that must not reach a shell wait this long for the answer: without one they are refused or typed unseen. */
+const REFUSAL_WAITS_MS = 2_000
 /** `ps` gives a start time in whole seconds. */
 const PS_SECOND_MS = 1_000
 
@@ -232,16 +234,6 @@ const ENDS_THE_LINE = /[\r\n\x03\x04\x15]$/
 const TERMINAL_ANSWER = /^\x1b(?:\[[IO]|\[[?>=]?[\d;]*(?:[cnRt]|\$y)|[\]P])/
 /** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
 const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
-
-/** A shell reading commands: the terminal's own, or another one with no script or -c to run. */
-export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentProcess[]): boolean {
-    const reads = (row: AgentProcess): boolean => SHELL_NAMES.test(basename(row.command).replace(/^-/, '')) && (row.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(row.argv))
-    // `( agent; more )`: zsh and bash run it in a copy of themselves, which ps shows under its parent's argv, and which waits for the agent
-    // The kernel hands what an ended agent left running to launchd: still in this group, no longer under this terminal's shell
-    const ours = (row: AgentProcess): boolean => row.ppid === shellPid || rows.some((parent) => parent.pid === row.ppid && ours(parent))
-    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row) && ours(row))
-    return reads(front) && !waits
-}
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
@@ -1844,6 +1836,14 @@ export class TerminalManager {
         })
     }
 
+    /** What reads the keys typed into a terminal of this Mac, told as another Mac tells it; null when it cannot be told now. */
+    async foregroundReader(id: string): Promise<ForegroundReader | null> {
+        const pty = this.terminals.get(id)
+        if (!pty || this.remotePtys.has(id)) return null
+        const reader = await foregroundReaderOf(pty.pid, runWithin(REFUSAL_WAITS_MS))
+        return this.terminals.get(id) === pty ? reader : null
+    }
+
     /** A webhook may only type into the bot program. A shell or another interactive job
      * can take over a live session. Bind Enter (including retries) to the same process.
      * `shellSince`: the bot's program ended and a shell reads what is typed. Null: not the bot, or cannot tell. */
@@ -1856,7 +1856,12 @@ export class TerminalManager {
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
-        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid, rows) && (front.pid === pty.pid || !SHELL_NAMES.test(expected)) ? { shellSince: front.startedAt } : null
+        if (SHELL_NAMES.test(name)) {
+            if (!isShellInput(front, pty.pid, rows) || (front.pid !== pty.pid && SHELL_NAMES.test(expected))) return null
+            // an agent in the shell's own group reads there, though the shell leads it
+            if (hasCompany(front, pty.pid, rows) && await this.foregroundReader(id) === 'program') return null
+            return { shellSince: front.startedAt }
+        }
         const agent = classifyAgentProcess(front)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null

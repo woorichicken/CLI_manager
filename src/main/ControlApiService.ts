@@ -1,3 +1,4 @@
+import { FOREGROUND_READ_MS, type ForegroundReader } from './shellPrompt'
 import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
 import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
@@ -224,6 +225,15 @@ function isMemoRoute(path: string): boolean {
 function disconnected(details?: { written: boolean }): ControlApiError {
     return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)
 }
+
+/** The program in front, or the shell that is, or «cannot tell». */
+type InFront = string | { shellSince: number } | null
+
+const AGENT_UNASKABLE = 'Typed without knowing that an agent is in front: that session\'s Mac has no tmux to ask, or did not say.'
+/** A login profile can take seconds; a caller that is refused without an answer waits longer than a person's message does. */
+const KNOWN_WITHIN_MS = 10_000
+/** A caller gives a request up after 30 seconds (clim, another Mac's app): asked by then, there is time left to type and to see it taken. */
+const ASKED_BY_MS = 20_000
 
 function inputStopped(code: string, message: string, written: boolean): ControlApiError {
     return new ControlApiError(409, code, written ? `${message} Part of it was already typed; read the screen before sending again.` : message, { written })
@@ -534,8 +544,14 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
-    /** Internal (answers): no text and no Enter into a question that came up after the first look, and no text into a shell left alone on another Mac. */
+    /** Internal (answers): no text and no Enter into a question that came up after the first look. */
     refuseNewQuestion?: true
+    /** Nothing goes into a shell the agent left. `known`: nor where the session's Mac does not say, this time, what is in front. */
+    holdFromShell?: 'sure' | 'known'
+    /** Internal: with `known`, when the answer is due, however long the input waited before it was asked. */
+    askedBy?: number
+    /** Internal: with `known`, it was typed without an answer. */
+    onUnaskable?: () => void
     /** Internal (bots): the person's own words, so the Chat does not show them as sent through the API. */
     personWords?: true
     checkCronTarget?: () => void
@@ -751,7 +767,7 @@ export interface ControlApiDeps {
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
-    remoteShellInFront?: (sessionId: string) => Promise<boolean | null>
+    remoteForegroundReader?: (sessionId: string, withinMs: number) => Promise<ForegroundReader | null>
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -1720,7 +1736,7 @@ export class ControlApiService {
         return true
     }
 
-    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; restarted?: true; note?: string }> {
+    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; agentConfirmed?: false; restarted?: true; note?: string }> {
         const { session: target } = input.controlledOnly ? this.controlled(sessionId, { written: false }) : this.markAiControlled(sessionId, input.client)
         if (input.mayStartShell && this.lostItsShell(target)) return this.startLostShell(target, input)
         if (this.swallowsPendingPrompt(sessionId, input)) {
@@ -1728,10 +1744,11 @@ export class ControlApiService {
             return { ...this.describe(workspace, session), submitted: true, note: PROMPT_ALREADY_GIVEN }
         }
         const typedAt = Date.now()
-        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS })
+        let unconfirmed = false
+        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
         if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
-        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
+        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const, note: AGENT_UNASKABLE } : {}) }
     }
 
     /** The terminal host went down with the shell; its program did not end. A session of another Mac is that Mac's to start. */
@@ -1804,7 +1821,7 @@ export class ControlApiService {
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            { text, submit: true, pty: options.pty, holdFromShell: 'sure', ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1966,7 +1983,12 @@ export class ControlApiService {
                 refuseQuestion()
                 this.refuseUnwanted(sessionId, input, agent)
             }
+        } else if (input.holdFromShell) {
+            await this.deps.mirror.flush(sessionId)
+            stillAllowed()
         }
+        const hadQuestion = asks(sessionId)
+        const hadDraft = this.holdsDraft(sessionId, agent)
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         const write = (data: string): void => {
@@ -1984,26 +2006,35 @@ export class ControlApiService {
         const agentEnded = (): ControlApiError =>
             inputStopped('no_foreground', `The ${own.bot ? "bot's " : ''}agent has ended: only a shell is in front in its session.${written ? '' : ' Nothing was typed.'} End that session, or start the agent in it, then send it again.`, written)
         let target: string | null = null
+        /** A shell this young may still be starting its agent: waited for, until it is up or 20 seconds are over. */
+        const outOfYoungShell = async (look: () => Promise<InFront>): Promise<InFront> => {
+            let current = await look()
+            while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
+                await sleep(SUBMIT_CONFIRM_POLL_MS)
+                current = await look()
+                if (current && typeof current === 'object') continue
+                await this.waitForStartup(sessionId, true)
+                refuseQuestion()
+                current = await look()
+            }
+            return current
+        }
         const checkBot = async (): Promise<void> => {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
             const look = () => this.inFront(sessionId, command, expectedAgent)
-            let current = await look()
             if (input.requireForeground === 'not-shell') {
-                while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
-                    await sleep(SUBMIT_CONFIRM_POLL_MS)
-                    current = await look()
-                    if (current && typeof current === 'object') continue
-                    await this.waitForStartup(sessionId, true)
-                    refuseQuestion()
-                    current = await look()
-                }
+                const current = await outOfYoungShell(look)
                 if (current && typeof current === 'object') throw agentEnded()
-            } else if (!current || typeof current === 'object' || (target && target !== current)) {
-                if (input.checkCronTarget) throw new CronChangedError()
-                throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
-            } else target = current
+            } else {
+                const current = await look()
+                if (!current || typeof current === 'object' || (target && target !== current)) {
+                    if (input.checkCronTarget) throw new CronChangedError()
+                    throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
+                }
+                target = current
+            }
             stillAllowed()
             this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
         }
@@ -2016,6 +2047,21 @@ export class ControlApiService {
                 return true
             })
             if (looked === 'behind') throw screenBehind(written)
+        }
+        /** The session's Mac is asked before the first key, and first: that can take seconds. The screen has the last word. */
+        const beforeWrite = async (text = '', program?: boolean): Promise<void> => {
+            const asked = !!input.holdFromShell && !written
+            if (asked) {
+                const reader = await this.refuseShell(sessionId, input, () => outOfYoungShell(() => this.inFront(sessionId, command)))
+                if (reader === 'unaskable' || (reader === null && input.holdFromShell === 'known')) input.onUnaskable?.()
+            }
+            await refreshBeforeWrite(program)
+            if (!asked) return
+            if (input.force) await this.deps.mirror.flush(sessionId)
+            stillAllowed()
+            // keys and `force` are for the question that was up when they were sent, not for one that came up since
+            if (!hadQuestion) refuseQuestion()
+            if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
         const refuseNewQuestion = async (text: string): Promise<void> => {
             if (!input.refuseNewQuestion) return
@@ -2038,8 +2084,7 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    if (input.refuseNewQuestion) await this.refuseRemoteShell(sessionId)
-                    await refreshBeforeWrite()
+                    await beforeWrite(text)
                     await refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
@@ -2047,7 +2092,7 @@ export class ControlApiService {
                     typed = true
                 }
                 const pressEnter = async (): Promise<void> => {
-                    await refreshBeforeWrite()
+                    await beforeWrite()
                     await refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
@@ -2077,7 +2122,7 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
-            await refreshBeforeWrite(input.requireForeground === 'not-shell')
+            await beforeWrite('', input.requireForeground === 'not-shell')
             write(key)
         }
 
@@ -2089,6 +2134,10 @@ export class ControlApiService {
         return session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
             ?? session?.remote?.conversation?.agent
             ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
+    }
+
+    private holdsDraft(sessionId: string, agent: string | undefined): boolean {
+        return !!this.promptBox(sessionId, agent ?? this.agentOf(sessionId))?.typed.trim()
     }
 
     /** Text in the input box on the current mirror. Callers near a write must flush it first. */
@@ -2272,20 +2321,30 @@ export class ControlApiService {
     }
 
     /** On another machine's session this Mac's processes are only the connection (a /bin/sh that keeps ssh up): «cannot tell». */
-    private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
+    private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<InFront> {
         if (this.workspaces().some((workspace) => workspace.sessions.some((session) => session.id === sessionId && session.remote))) return null
         return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
     }
 
-    /** Refuses only a shell its Mac is sure of: an agent whose conversation is not found there looks the same from here. */
-    private async refuseRemoteShell(sessionId: string): Promise<void> {
+    /**
+     * Asked of the Mac the session runs on: an agent that ended can leave its input box on screen. Before the first key
+     * only; what was begun is then finished. `known`: no answer this time is a refusal too, which `force` lifts.
+     */
+    private async refuseShell(sessionId: string, { holdFromShell, force, askedBy = Infinity }: SendInputInput, letAgentStart: () => Promise<unknown>): Promise<ForegroundReader | null> {
         const remote = this.requireSession(sessionId).session.remote
-        if (!remote) return
-        await this.requireCaughtUp(sessionId, false)
-        if (remote.conversation && this.promptBox(sessionId, remote.conversation.agent) !== null) return
-        if ((await this.deps.remoteShellInFront?.(sessionId).catch(() => null)) === true) {
-            throw inputStopped('no_foreground', 'Only a shell is in front in that session on its Mac.', false)
+        const withinMs = holdFromShell === 'known' ? Math.max(FOREGROUND_READ_MS, Math.min(KNOWN_WITHIN_MS, askedBy - Date.now())) : FOREGROUND_READ_MS
+        const ask = async (): Promise<ForegroundReader | null> =>
+            await (remote ? this.deps.remoteForegroundReader?.(sessionId, withinMs) : this.deps.terminals.foregroundReader?.(sessionId))?.catch(() => null) ?? null
+        let reader = await ask()
+        if (reader === 'shell' && !remote) {
+            await letAgentStart()
+            reader = await ask()
         }
+        if (reader === 'shell') throw inputStopped('no_foreground', `The agent has ended: only a shell is in front in that session${remote ? ' on its Mac' : ''}.`, false)
+        if (reader === null && holdFromShell === 'known' && !force) {
+            throw inputStopped('foreground_unknown', `Could not tell what is in front in that session${remote ? ': its Mac did not say' : ''}. Nothing was typed. Read the screen; if the agent is there, pass force: true.`, false)
+        }
+        return reader
     }
 
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
@@ -2878,7 +2937,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, refuseNewQuestion: true })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, refuseNewQuestion: true, holdFromShell: 'sure' })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
