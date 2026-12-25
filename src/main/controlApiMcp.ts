@@ -1252,8 +1252,8 @@ function formatScreen(output: ApiOutput | ApiWaitResult): string {
     const s = output.session
     const header = [
         `session ${s.id} (${s.name}) · state: ${s.state} · awaitingInput: ${s.awaitingInput}`,
-        'timedOut' in output ? `waited ${Math.round(output.waitedMs / 100) / 10}s${output.timedOut ? ' · TIMED OUT (still busy)' : ''}${output.sleptMs > 0 ? ` · the machine slept ${Math.round(output.sleptMs / 1000)}s of that` : ''}` : null,
-        s.screenPartial ? 'screen copy started mid-session: output printed before that is missing' : null,
+        'timedOut' in output ? `waited ${Math.round(output.waitedMs / 100) / 10}s${output.timedOut ? s.screenPartial ? ' · TIMED OUT' : ' · TIMED OUT (still busy)' : ''}${output.sleptMs > 0 ? ` · the machine slept ${Math.round(output.sleptMs / 1000)}s of that` : ''}` : null,
+        s.screenPartial ? "this app's copy of the screen is behind the terminal: what is below is older than what the terminal shows, so do not answer by it — the user has to look at the terminal" : null,
         `--- ${output.mode} (${output.lines.length} lines${output.cols ? `, ${output.cols}x${output.rows}` : ''}) ---`
     ].filter(Boolean)
     const footer = output.suggestion

@@ -1564,6 +1564,8 @@ export type NoticeWaitReason =
     | 'not_running'
     | 'exited'
     | 'remote_disconnected'
+    /** the app's copy of its screen has not caught up with the terminal */
+    | 'screen_behind'
     | 'failed'
 
 /** One push of a notice (or of its release line) into one session. */

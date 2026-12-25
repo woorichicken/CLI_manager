@@ -45,10 +45,12 @@ export function useHandoffNotice(): HandoffNotice | null {
 export const HANDOFF_TEXT = {
     busy: 'The terminal input line already has text — your Chat message stays in Chat.',
     question: 'A question is on screen in the terminal — your Chat message stays in Chat.',
+    behind: "This session's screen cannot be read right now — your Chat message stays in Chat.",
     reply: 'Your reply stays in Chat, with the answer it quotes.',
     codex: 'Codex: your unsent Chat message stays in Chat — it is not moved to the terminal.',
     severalLines: 'There is text you were writing in the terminal (more than one line) — it stays there.',
-    kept: 'There is text you were writing in the terminal — it stays there.'
+    kept: 'There is text you were writing in the terminal — it stays there.',
+    unread: "This session's screen cannot be read right now — if you were writing in the terminal, that text is still there."
 } as const
 
 /** Leaving Chat for the terminal. */
@@ -68,6 +70,7 @@ export async function draftToTerminal(transport: ChatTransport, sessionId: strin
     } else if (result.status === 'busy') showHandoffNotice(sessionId, HANDOFF_TEXT.busy)
     else if (result.status === 'unsupported') showHandoffNotice(sessionId, HANDOFF_TEXT.codex)
     else if (result.reason === 'awaiting_input') showHandoffNotice(sessionId, HANDOFF_TEXT.question)
+    else if (result.reason === 'screen_behind') showHandoffNotice(sessionId, HANDOFF_TEXT.behind)
 }
 
 /** Leaving the terminal for Chat. */
@@ -76,7 +79,10 @@ export async function draftFromTerminal(transport: ChatTransport, sessionId: str
     const result = await transport.takeTerminalDraft(sessionId).catch(() => null)
     if (!result) return
     if (result.status === 'moved') addToDraft(sessionId, result.text)
-    else if (result.status === 'left') showHandoffNotice(sessionId, result.reason === 'several_lines' ? HANDOFF_TEXT.severalLines : HANDOFF_TEXT.kept)
+    else if (result.status === 'left') {
+        const texts: Partial<Record<typeof result.reason, string>> = { several_lines: HANDOFF_TEXT.severalLines, screen_behind: HANDOFF_TEXT.unread }
+        showHandoffNotice(sessionId, texts[result.reason] ?? HANDOFF_TEXT.kept)
+    }
 }
 
 /**

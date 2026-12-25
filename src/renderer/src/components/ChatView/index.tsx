@@ -249,6 +249,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [sent, setSent] = useState<SentWaiting[]>([])
     const [now, setNow] = useState(() => Date.now())
     const [picked, setPicked] = useState<number | null>(null)
+    const [pickProblem, setPickProblem] = useState<{ signature: string; text: string } | null>(null)
     const [gallery, setGallery] = useState<{ images: GalleryImage[]; index: number } | null>(null)
     const [chatNotice, setChatNotice] = useState<string | null>(null)
     useEffect(() => {
@@ -732,8 +733,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const prompt = snapshot?.prompt
         const option = prompt?.options.find((item) => item.number === picked)
         setPicked(null)
+        setPickProblem(null)
         if (!prompt || !option) return
-        await transport.answerPrompt(sessionId, { signature: prompt.signature, optionIndex: option.index }).catch(() => undefined)
+        const result = await transport.answerPrompt(sessionId, { signature: prompt.signature, optionIndex: option.index }).catch(() => undefined)
+        if (result?.status === 'rejected') setPickProblem({ signature: prompt.signature, text: result.message })
         refresh()
     }, [picked, refresh, sessionId, snapshot?.prompt, transport])
 
@@ -1189,6 +1192,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 onOpenTerminal={() => onOpenTerminal()}
                                 onAnswered={refresh}
                                 picked={picked}
+                                pickProblem={pickProblem?.signature === prompt.signature ? pickProblem.text : null}
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
                                 readOnly={readOnly}

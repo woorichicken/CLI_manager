@@ -52,7 +52,10 @@ Every terminal is mirrored from the moment its pty starts — whether or not the
 mirror is also the terminal's history ([0008](../decisions/0008-terminal-history-lives-in-main.md)) —
 so reconnecting to a session returns its real screen. After an app restart the mirror starts with
 the history saved before the restart, followed by a "Restored from previous session" line.
-`screenPartial` stays in the response for compatibility and is false in practice.
+`screenPartial` is true when output is missing from the mirror: it was received and is not on the mirror (it stopped
+following the terminal), or the terminal host has not sent the screen again yet. What is read then is older than the
+terminal, and nothing is typed by it ([below](#a-screen-that-is-behind)). A `wait` does not take it for a rest: it goes on until the
+screen is followed again or the time is up.
 
 ## Caller sessions (`X-Caller-Session`)
 
@@ -953,6 +956,8 @@ be typed:
 
 - `/input`, the Chat and a conditional Autocron run wait up to 22 seconds, then get `409 agent_starting` with
   `written: false`: send it again. The others wait up to 90 seconds.
+- A session whose screen the app cannot follow is refused for that, `409 screen_behind`: the first three after about
+  5 seconds, the others when their time is up. `force` types then.
 - An agent that does not come back within 90 seconds and leaves only its shell: `409 no_foreground`, `written: false`.
   An Autocron run is recorded `failed` with that reason; its prompt stays in the job, and Run now sends it.
 - A startup question that stays for 5 seconds is a question like any other (`409 awaiting_input`); the app answers the
@@ -1074,7 +1079,8 @@ A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when 
 
 Status codes that carry meaning: `409 disconnected` (the session was released during a wait, or it was released or its terminal
 replaced after the input was received and before it was sent — see [Input and release](#input-and-release)),
-`404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,
+`404 not_found`, `409 awaiting_input` (a question is on screen), `409 screen_behind`
+(the app cannot read the screen now — [below](#a-screen-that-is-behind)), `409 not_started`,
 `403 not_ai_registered` / `409 has_sessions` (unregistering a workspace).
 
 ### Input semantics
@@ -1092,6 +1098,21 @@ replaced after the input was received and before it was sent — see [Input and 
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.
+
+### A screen that is behind
+
+What the app types is decided by its copy of the screen (the mirror). When the copy has not caught up with the terminal,
+nothing is typed: `409 screen_behind` with `written` — `false` when nothing was typed, `true` when the text was typed and
+its Enter was not pressed. That holds for text, `keys`, a new session's prompt, a bot's wake, an Autocron run, a Loop's prompt and
+connecting a conversation; `refuseDraft` on a close answers it too, and `close-owned-work` answers `unsafe_close`. When
+the copy stops following after Enter was pressed, the answer is `409 outcome_unknown` with `written: true`: it may have
+gone in, so do not send it again before looking.
+
+**What to do: a person looks at the terminal itself and goes on there.** Do not repeat the call with `force: true`: it types
+without looking, into whatever the terminal shows now — Enter may approve something nobody read — and a text sent with
+its Enter that way is answered `outcome_unknown`. A busy terminal is not
+refused: the app waits as long as the copy moves, and gives up after a second in which it did not. The Chat keeps a
+refused message in its box or queue and says the same, with a way to the Terminal.
 
 ### Input and release
 

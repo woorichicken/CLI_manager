@@ -1332,6 +1332,12 @@ export class TerminalManager {
         return (ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).attached
     }
 
+    /** Its host takes keys again, but the screen from there has not come yet (output was dropped, or the connection was): main shows an older one. */
+    awaitsScreen(id: string): boolean {
+        const ptyProcess = this.terminals.get(id) as DaemonPty | undefined
+        return ptyProcess?.owner === 'daemon' && this.isAlive(id) && !this.hostLost.has(id) && ptyProcess.writable && !ptyProcess.attached
+    }
+
     /** The terminal host took this session's shell down: Enter in it starts a new shell under its history. */
     awaitsNewShell(id: string): boolean {
         return this.hostLost.has(id) || (this.remoteFailed.has(id) && !this.terminals.has(id))

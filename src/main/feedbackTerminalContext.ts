@@ -1,6 +1,6 @@
 import type { FeedbackTerminalContext, SessionStatus } from '../shared/types'
 import type { TerminalManager } from './TerminalManager'
-import type { TerminalMirror } from './TerminalMirror'
+import type { Flushes, TerminalMirror } from './TerminalMirror'
 import type { TerminalEventLog } from './TerminalEventLog'
 import { keepLastLines, maskSecretLines, PRIVATE_KEY_LINES, type MaskOptions } from './maskSecrets'
 
@@ -22,7 +22,7 @@ const MAX_SESSION_ID_LENGTH = 128
 export interface FeedbackTerminalSources {
     terminals: Pick<TerminalManager, 'hasTerminal'>
     mirror: Pick<TerminalMirror,
-        'has' | 'flush' | 'logicalTail' | 'lineCount' | 'size' | 'lastOutputAt' | 'hasExited' | 'showsBusy' | 'showsAwaitingInput' | 'eraseStatsSummary'>
+        'has' | 'logicalTail' | 'lineCount' | 'size' | 'lastOutputAt' | 'hasExited' | 'showsBusy' | 'showsAwaitingInput' | 'eraseStatsSummary'> & Flushes
     log: Pick<TerminalEventLog, 'events' | 'appEvents'>
     agentStatus: (id: string) => SessionStatus | null
     mask: MaskOptions

@@ -280,6 +280,9 @@ export interface QueuedMessage {
     text: string
 }
 
+/** The app's copy of the screen is behind the terminal, so nothing is typed by it: the API's code, and why a queued message waits (`queueHeld`). */
+export const SCREEN_BEHIND_CODE = 'screen_behind'
+
 /**
  * A queued message that did not go when its turn came (019248e1): typed but left in the agent's input box,
  * or its agent or conversation gone. Kept with the reason until the person retries (`sendQueuedNow`, the
@@ -289,8 +292,9 @@ export interface UnsentMessage extends QueuedMessage {
     /**
      * `left_input`: it was `not_submitted`, and then left the terminal's input line — sent from the terminal, or
      * cleared there. Retry is refused (it could go twice); Edit or Copy brings it back if it was cleared.
+     * `not_known`: Enter was pressed, and the app could not read the screen after it. Retry is refused too.
      */
-    reason: 'not_submitted' | 'left_input' | 'no_agent' | 'conversation_changed' | 'exited' | 'failed'
+    reason: 'not_submitted' | 'not_known' | 'left_input' | 'no_agent' | 'conversation_changed' | 'exited' | 'failed'
     message: string
 }
 
@@ -415,16 +419,17 @@ export type ChatSendResult =
 export type DraftToTerminalResult =
     | { status: 'placed' }
     | { status: 'busy'; draft?: string }
-    | { status: 'refused'; reason: 'awaiting_input' | 'not_running' | 'no_agent' | 'revoked' | 'empty' | 'too_large' }
+    | { status: 'refused'; reason: 'awaiting_input' | 'screen_behind' | 'not_running' | 'no_agent' | 'revoked' | 'empty' | 'too_large' }
     | { status: 'unsupported' }
 
 /**
  * Terminal → Chat (4b9cb0c2): a one-row draft in Claude's input box, moved out of it. `left`: the box
  * holds more than one row (or a paste, bash mode) — it stays in the terminal, the chat only says so.
+ * `screen_behind`: whether it holds any is not known.
  */
 export type DraftFromTerminalResult =
     | { status: 'moved'; text: string }
-    | { status: 'left'; reason: 'several_lines' | 'kept' | 'not_cleared' }
+    | { status: 'left'; reason: 'several_lines' | 'kept' | 'not_cleared' | 'screen_behind' }
     | { status: 'empty' }
     | { status: 'unsupported' }
 

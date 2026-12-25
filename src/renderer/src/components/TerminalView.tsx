@@ -830,12 +830,16 @@ export function TerminalView({
             })
 
             // Handle output
+            let received = 0
+            let drawn = 0
             dataCleanup = window.api.onTerminalData(id, (data) => {
                 if (redrawing) return
                 debugCountWrite(id, data.length)
                 const shouldRefreshViewport = VIEWPORT_REFRESH_ANSI_REGEX.test(data)
                 try {
+                    received++
                     term.write(data, () => {
+                        drawn++
                         if (!visibleRef.current) return
 
                         if (pendingViewportRefreshWritesRef.current > 0) {
@@ -923,7 +927,7 @@ export function TerminalView({
                             window.api.writeRestoredTerminal(id, command + '\n')
                             // A restored agent can stop on a startup question: Claude's folder
                             // trust (cursor on "No, exit") or Codex's update offer (cursor on "Update now").
-                            watchStartupPrompts(term, (key) => window.api.writeTerminal(id, key))
+                            watchStartupPrompts(term, (key) => window.api.writeTerminal(id, key), () => received === drawn)
                         } catch (error) {
                             console.error(`[Terminal ${id.slice(0, 8)}] resume command unavailable:`, error)
                         }

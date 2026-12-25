@@ -112,7 +112,7 @@ import { hookSaysRunning } from './hookRunning'
 import { FINISHED_CLIENT, FinishedSessions, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
-import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
+import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import type { ShrinkPng } from './botProfile'
 import { botsRoot } from './botHomes'
@@ -132,7 +132,7 @@ import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
 import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
-import { chatAgentOf, MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
+import { chatAgentOf, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
@@ -566,6 +566,7 @@ const broadcast = (channel: string, payload: unknown): void => {
 // until enabled in Settings > Agents; see ControlApiServer for the safety model.
 // ---------------------------------------------------------------------------
 
+const UNREAD_SCREEN_ASK_MS = 10_000
 const terminalMirror = new TerminalMirror(terminalManager)
 function shownHookStatus(terminalId: string): AgentStatusUpdate | null {
     return settleHookAwaiting(agentStatusResolver.getStatus(terminalId), () => ({
@@ -1918,6 +1919,9 @@ const cronService: CronService = new CronService({
         state: (sessionId) => {
             if (!terminalMirror.has(sessionId)) return { kind: 'gone' }
             if (terminalMirror.hasExited(sessionId)) return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }
+            // nobody sees a background session: one whose old screen was read could wait unheard, or be closed while it works
+            const behindSince = terminalMirror.behindSince(sessionId)
+            if (behindSince !== null) return Date.now() - behindSince < UNREAD_SCREEN_ASK_MS ? { kind: 'working' } : { kind: 'question', question: 'its screen cannot be read — look in its Terminal' }
             const screen = terminalMirror.screenStatus(sessionId)
             if (screen.busy) return { kind: 'working' }
             if (screen.question) return { kind: 'question', question: screen.question }
@@ -1975,7 +1979,7 @@ const cronService: CronService = new CronService({
         if ((await terminalManager.foregroundProgram(terminalId)) === null) {
             return 'the agent in the loop has exited — only the shell is left, so the prompt was not typed'
         }
-        await terminalMirror.flush(terminalId)
+        if (!(await terminalMirror.flush(terminalId))) return LOOP_TYPE_NOTES.behind
         if (terminalMirror.showsAwaitingInput(terminalId)) {
             return 'the loop is showing a question or menu, where Enter would pick the highlighted option — answer it in the Loop tab'
         }
@@ -2251,7 +2255,7 @@ const agentConversations = new AgentConversations({
     },
     beforeLink: (conversationId) => endedSessions.finishWhere((session) => session.cliSessionId?.toLowerCase() === conversationId.toLowerCase()),
     beforeResume: async (id) => {
-        await terminalMirror.flush(id)
+        if (!(await terminalMirror.flush(id))) throw new AgentConversationError(409, SCREEN_BEHIND_CODE, "This app's copy of the screen has not caught up with the terminal, so nothing was typed. Look at the Terminal and resume the conversation there.")
         if (terminalMirror.showsAwaitingInput(id)) throw new AgentConversationError(409, 'awaiting_input', 'Answer the question in Terminal before resuming a conversation.')
         const pending = cliSessionTracker.getPendingInput(id)
         const continued = terminalMirror.hasContinuationPrompt(id)

@@ -34,8 +34,10 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * - lost:      the terminal took no more after the prompt was typed (it ended, was replaced or refused a key): whether the prompt went in is not known
  * - released:  the loop was released, removed or restarted on the same terminal
  * - ended:     the agent ended and a shell reads what is typed — nothing was typed
+ * - behind:    the app's copy of the screen does not follow the terminal — nothing was typed
+ * - unknown:   the prompt and Enter were typed, then the copy stopped following: whether it went in is not known
  */
-export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended'
+export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended' | 'behind' | 'unknown'
 
 /** What became of a prompt that was not seen to go in: «lost» and «released» may have, so nobody is told to send it again unlooked. */
 export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
@@ -44,7 +46,9 @@ export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, strin
     gone: 'the loop terminal is gone',
     lost: 'the loop terminal took nothing more after the prompt was typed — it may already have gone in, so check the loop before sending it again',
     released: 'the loop was released, removed or restarted before submission was confirmed — check the terminal before sending again',
-    ended: 'the agent in the loop has exited — only the shell is left, so the prompt was not typed'
+    ended: 'the agent in the loop has exited — only the shell is left, so the prompt was not typed',
+    behind: 'the app\'s copy of the loop\'s screen has not caught up with the terminal, so the prompt was not typed — look at it in the Loop tab',
+    unknown: 'the prompt was typed, but the app\'s copy of the loop\'s screen stopped following the terminal — it may already have gone in, so check the loop before sending it again'
 }
 
 /**
