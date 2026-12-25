@@ -107,6 +107,9 @@ interface FormProps {
     owner?: { mac: Pick<OwnerMac, 'id' | 'name'>; rev?: string }
 }
 
+/** CronStore's own words for a job that is not there. */
+const NO_SUCH_JOB = 'no such job'
+
 /** What another person changed of a job while it was edited here, in words. */
 function changedWords(before: CronView, now: CronView): string {
     const parts: Array<[string, (job: CronView) => unknown]> = [
@@ -117,9 +120,15 @@ function changedWords(before: CronView, now: CronView): string {
     return changed.length ? `its ${changed.join(', ')} ${changed.length === 1 ? 'was' : 'were'} changed` : 'it was changed'
 }
 
-export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, onSaved, macs = [], owner }: FormProps) {
+export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onCancel, onSaved, macs = [], owner }: FormProps) {
+    // the job the form was opened on, also when it leaves the list meanwhile: Save must not make it anew
+    const [initial] = useState(asked)
     const [macId, setMacId] = useState<string | null>(owner?.mac.id ?? null)
     const mac = owner?.mac ?? macs.find((entry) => entry.id === macId) ?? null
+    // the Mac picked as it was last listed: gone from the list, its folders and bots are still the ones to pick from, not this Mac's
+    const lastListed = useRef(mac)
+    if (mac) lastListed.current = mac
+    const picked = macId ? lastListed.current : null
     const [read, setThere] = useState<{ macId: string; choices: OwnerCronChoices } | null>(null)
     // another Mac's choices are never this one's, not even for one render
     const there = read && read.macId === macId ? read.choices : null
@@ -133,7 +142,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
             closed.current = true
         }
     }, [])
-    const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = mac ? there?.loops ?? [] : ownLoops
+    const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = macId ? there?.loops ?? [] : ownLoops
     const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
     const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
     const [agentKind, setAgentKind] = useState<'command' | 'template'>(initial?.template ? 'template' : 'command')
@@ -167,6 +176,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
             alive = false
         }
     }, [macId])
+    const firstLoop = loopProjects[0]?.id
     const chooseMac = (id: string | null) => {
         setMacId(id)
         setCwd('')
@@ -175,8 +185,8 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         setLoopProjectId(id ? '' : ownLoops[0]?.id ?? '')
     }
     useEffect(() => {
-        if (mac && !loopProjectId && there?.loops?.[0]) setLoopProjectId(there.loops[0].id)
-    }, [mac, there, loopProjectId])
+        if (!loopProjectId && firstLoop) setLoopProjectId(firstLoop)
+    }, [firstLoop, loopProjectId])
 
     // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
     useEffect(() => {
@@ -214,6 +224,11 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
             setError(withinProblem)
             return
         }
+        // picked, and gone from the list since: what is in the form is about that Mac, never made on this one
+        if (macId && !mac) {
+            setError('The Mac picked is not listed any more — nothing was saved. Pick where the job runs.')
+            return
+        }
         setSaving(true)
         if (mac) {
             const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, input, rev)
@@ -238,7 +253,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         setSaving(false)
         // nothing runs unless the save went through — a bad form keeps its error and stays open
         if (result.success && result.data) onSaved(result.data, runNow)
-        else setError(result.error ?? 'Could not save')
+        else setError(result.error === NO_SUCH_JOB ? 'This job was deleted meanwhile — nothing was saved.' : result.error ?? 'Could not save')
     }
 
     const label = 'block text-[11px] uppercase tracking-wide text-gray-500 mb-1'
@@ -249,11 +264,12 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
         <div className="flex-1 min-w-0 overflow-y-auto p-5" data-testid="autocron-form">
             <h2 className="text-sm font-semibold text-gray-200 mb-4">{initial ? 'Edit job' : 'New job'}{owner ? ` on ${owner.mac.name}` : ''}</h2>
             <div className="grid gap-4 max-w-xl">
-                {!owner && !initial && macs.length > 0 && (
+                {!owner && !initial && (macs.length > 0 || macId) && (
                     <div>
                         <span className={label}>On which Mac</span>
                         <select className={field} value={macId ?? ''} onChange={(e) => chooseMac(e.target.value || null)} data-testid="autocron-mac">
                             <option value="">This Mac</option>
+                            {macId && !mac && <option value={macId}>A Mac that is not listed any more</option>}
                             {macs.map((entry) => (
                                 <option key={entry.id} value={entry.id} disabled={!entry.reachable || entry.older}>{entry.name}{!entry.reachable ? ' — can\'t be reached' : entry.older ? ' — runs an older CLI Manager' : ''}</option>
                             ))}
@@ -307,19 +323,19 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                             <span className={label}>Folder</span>
                             <div className="flex gap-2">
                                 <input className={field} value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/project" data-testid="autocron-cwd" />
-                                {mac && (
+                                {picked && (
                                     <select
-                                        aria-label={`Folders on ${mac.name}`}
+                                        aria-label={`Folders on ${picked.name}`}
                                         className={`${box} w-40 shrink-0`}
                                         value={there?.folders.some((entry) => entry.path === cwd) ? cwd : ''}
                                         onChange={(e) => e.target.value && setCwd(e.target.value)}
                                         data-testid="autocron-folders"
                                     >
-                                        <option value="">{there ? `Folders on ${mac.name}…` : 'Reading…'}</option>
+                                        <option value="">{there ? `Folders on ${picked.name}…` : 'Reading…'}</option>
                                         {there?.folders.map((entry) => <option key={entry.path} value={entry.path} title={entry.path}>{entry.name}</option>)}
                                     </select>
                                 )}
-                                {!mac && <button
+                                {!picked && <button
                                     type="button"
                                     className="px-2 rounded border border-white/10 text-gray-400 hover:text-gray-200"
                                     title="Choose folder"
@@ -334,16 +350,17 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                         </div>
                     </>
                 ) : mode === 'bot' ? (
-                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} elsewhere={mac ? there?.bots ?? null : undefined} unread={mac && there && !there.bots ? `${mac.name} did not say which bots it has.` : undefined} />
+                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} elsewhere={picked ? there?.bots ?? null : undefined} unread={picked && there && !there.bots ? `${picked.name} did not say which bots it has.` : undefined} />
                 ) : (
                     <div>
                         <span className={label}>Loop</span>
-                        {mac && there && !there.loops ? (
-                            <p className="text-xs text-amber-300">{mac.name} did not say which loops it has.</p>
+                        {picked && there && !there.loops ? (
+                            <p className="text-xs text-amber-300">{picked.name} did not say which loops it has.</p>
                         ) : loopProjects.length === 0 ? (
                             <p className="text-xs text-gray-500">No loop projects yet — promote a workspace to Loop first.</p>
                         ) : (
                             <select className={field} value={loopProjectId} onChange={(e) => setLoopProjectId(e.target.value)} data-testid="autocron-loop">
+                                {loopProjectId && !loopProjects.some((p) => p.id === loopProjectId) && <option value={loopProjectId}>Removed loop — pick another</option>}
                                 {loopProjects.map((p) => (
                                     <option key={p.id} value={p.id}>{p.name}</option>
                                 ))}
@@ -352,7 +369,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                     </div>
                 )}
 
-                {mode !== 'bot' && <AutocronOwnerBotField value={ownerBot} onChange={setOwnerBot} label={label} field={field} elsewhere={mac ? { name: mac.name, bots: there ? there.bots : undefined } : undefined} />}
+                {mode !== 'bot' && <AutocronOwnerBotField value={ownerBot} onChange={setOwnerBot} label={label} field={field} elsewhere={picked ? { name: picked.name, bots: there ? there.bots : undefined } : undefined} />}
 
                 {!(mode === 'bot' && task === 'tidy') && (
                     <div>
@@ -408,7 +425,7 @@ export function CronForm({ initial, defaults, loopProjects: ownLoops, onCancel, 
                     <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded border border-white/10 text-xs text-gray-400 hover:text-gray-200">Cancel</button>
                 </div>
             </div>
-            {!initial && !mac && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
+            {!initial && !macId && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
         </div>
     )
 }
@@ -587,6 +604,8 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 
 export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
     const active = useLoopPageActive()
+    const inFront = useRef(active)
+    inFront.current = active
     const { crons, runs } = useCrons()
     const others = useSharedCrons(active)
     // null: every Mac · 'this': this one
@@ -740,7 +759,10 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                             setSelectedId(id)
                             if (there) setAwaitedId(id)
                             setSavedThere(there ? { key: id, detail: there.detail, problem: there.problem } : null)
-                            if (runNow && !there) setRunOnOpenId(id)
+                            if (!runNow || there) return
+                            if (inFront.current) setRunOnOpenId(id)
+                            // behind the Loops tab no detail opens to run it: now, not whenever its row is looked at
+                            else void window.api.runCron(id)
                         }}
                     />
                 ) : selected ? (
