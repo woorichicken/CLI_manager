@@ -7,7 +7,7 @@ import { DOC_PREVIEW_BRIDGE } from '../../src/main/docPreview'
  * comment's field anew or emptied it. T175 has the question itself in the app.
  */
 
-interface Field { nodeType: 1; tagName: string; value: string; selectionStart: number; selectionEnd: number; isConnected: boolean }
+interface Field { nodeType: 1; tagName: string; type?: string; value: string; selectionStart: number; selectionEnd: number; isConnected: boolean }
 type Handler = (event: Record<string, unknown>) => void
 
 function openDocument() {
@@ -189,5 +189,19 @@ test('T1538 a comment that the person deletes is not asked about', () => {
     const page = openDocument()
     const field = page.type(FIRST)
     page.type('', field)
+    expect(page.asks()).toBe(false)
+})
+
+test('T1538 words typed in a search box are not a comment', async () => {
+    const search = (): Field => ({ nodeType: 1, tagName: 'INPUT', type: 'search', value: '', selectionStart: 0, selectionEnd: 0, isConnected: true })
+    const onlySearched = openDocument()
+    onlySearched.type('autumn', search())
+    expect(onlySearched.asks()).toBe(false)
+
+    const page = openDocument()
+    page.type('autumn', search())
+    page.type(FIRST)
+    expect(page.asks()).toBe(true)
+    await page.copyButton(`- Comment: ${FIRST}`)
     expect(page.asks()).toBe(false)
 })

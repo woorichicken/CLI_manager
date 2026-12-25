@@ -175,7 +175,7 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
         if (!el || el.nodeType !== 1) return false
         var tag = String(el.tagName || '').toUpperCase()
         if (tag === 'TEXTAREA') return true
-        if (tag === 'INPUT') return !/^(button|submit|reset|checkbox|radio|range|file|image|color|hidden)$/i.test(String(el.type || 'text'))
+        if (tag === 'INPUT') return !/^(search|button|submit|reset|checkbox|radio|range|file|image|color|hidden)$/i.test(String(el.type || 'text'))
         return !!el.isContentEditable
     }
     var textOf = function (el) { return String((typeof el.value === 'string' ? el.value : el.innerText || el.textContent) || '') }
