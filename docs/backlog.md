@@ -1043,14 +1043,12 @@ Any session may append to `## Open` without running a curation skill.
 - **근거**: 2026-12-06 harsh-critic 독립 검토(GO, BLOCKER·MAJOR 0) · `pluginPanel.ts` 다리 mousemove · `PluginFeedbackStore.ts` `CAPTURE_MAX_BYTES`·`remove`.
 - **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
 
-### 플러그인 개발 — 에이전트가 Restart 를 부를 길이 없다 (로그·피드백은 닫음)
-- PR 2026-12-12 night-1212: #354 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-06 talk-plugin-dev-feedback-1206 사람 고민 「플러그인을 만들 때 피드백을 어떻게 전달하고, 에이전트와 어떻게 주고받으며 진행해야 하는지 모르겠다」.
-- 닫은 것: ① 로그 API — #318(`8f7154a`, `GET /v1/plugins` · `GET /v1/plugins/:id/log` · 패널 오류 `[panel]`, T371). ② 패널 피드백 — feat/plugin-feedback-1206(탭·분할 칸 머리 버튼 → 지목 → 한 줄 → `userData/plugin-feedback/<id>/` 0600 · `GET /v1/plugins/:id/feedback?open=1` · `POST …/:fid/working` · `POST …/:fid/done` · MCP 셋 · `window.climanager.feedback.open()`, 0016 고침 2026-12-06, T372·T373). 폴더 플러그인은 기본 켬, GitHub 고정은 매니페스트 `"feedback": true` 일 때만(사람 결정 12-06).
-- Evidence(남은 것): 에이전트 혼자 할 수 있는 검증은 `climanager-plugin` 스킬의 `check-plugin.mjs --run` 까지 — 고친 뒤 서버를 다시 띄우는 Restart 와 그려진 패널 보기는 여전히 사람이 탭 머리에서 누른다. 피드백 처리 순서(목록 → 고침 → Restart → done)의 Restart 칸이 사람 손이다.
-- Why deferred: 로그 API(#318)·피드백(위)에서 범위를 나눴다 — Restart 는 「같이 넣을지 따로 정한다」로 남겼다.
-- Trigger: 에이전트가 피드백을 처리하다 Restart 를 사람에게 부탁하는 일이 되풀이될 때.
-- Fix direction: `POST /v1/plugins/:id/restart`(Settings·탭의 Restart 와 같은 `PluginManager.restart`) + MCP `restart_plugin`. 결과는 상태·이유만.
+### 플러그인을 API 로 다시 시작하면 열린 화면은 옛것이고, 꺼진 플러그인도 됐다고 답한다
+- Discovered: 2026-12-25 #354 를 지금 main 과 견주며. 다시 시작하는 길 자체(`POST /v1/plugins/:id/restart` · MCP `plugin_restart`)는 #428 로 들어갔고, #354 의 이 두 가지만 남았다.
+- Evidence(코드로 확인, 앱에서 재현 안 함): ① 페이지를 새로 읽는 것은 화면의 Restart 버튼뿐이다 — `PluginTabPage.tsx`·`PluginSplitPane.tsx` 의 `restartPlugin` 이 답을 받고 제 `reloadKey` 를 올린다. API 는 `ControlApiService.restartPlugin` → `PluginManager.restart` 로 가고 창에 「다시 시작했다」고 알리는 것이 없어, 열린 탭과 분할 칸은 고치기 전 HTML 을 보인다(#354 의 T440 이 옛 코드에서 그렇게 실패했다) ② `PluginManager.restart` 는 플러그인이나 전역 스위치가 꺼져 있으면 아무것도 안 띄우고 `ok` 를 돌려준다.
+- Why deferred: #354 는 일곱 파일이 부딪히고 대부분이 이미 들어온 내용이다.
+- Trigger: 에이전트가 플러그인을 고친 뒤 화면이 그대로라는 제보, 또는 `PluginManager.restart`·`PluginPanelView` 를 다시 만질 때.
+- Fix direction: `restart` 가 성공하면 창에 알리고 탭·분할 칸이 그 알림 하나로 다시 읽는다(버튼도 같은 길). 꺼진 플러그인은 켜지 않고 409 로 거절한다. #354 의 T436·T440 을 가져다 쓴다.
 - Owner: 없음
 
 ### 플러그인 설치할 때 그룹의 어느 기기까지 같이 할지 고르기 (2026-12-23 사람 요청: 백로그)
@@ -1601,6 +1599,8 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 리소스 점검 세션(workspace-sweep) 중 발견. 앱 코드 변경은 범위 밖.
 - Trigger: 다음에 세션 복원 코드를 만지거나, 재시작 직후 부하·MCP 누락 제보가 다시 나올 때.
 - Update 2026-11-06: v1.26.1 업데이트 재시작(09:00:56)에서 다시 잼 — claude 프로세스 65개의 시작 시각이 5초 안(`ps -axo etime,comm`). 31분 뒤 15분 부하 평균이 아직 15.56. 재시작 직후 최고 부하와 MCP 누락은 안 쟀다.
+- Update 2026-12-25: #345(넷씩 되살리기)는 그대로 합치지 않는다 — 열 곳이 부딪히고, 그 뒤 들어온 `waitForReopen`(`src/main/ControlApiService.ts`)과 겹친다. 지금도 `get-session-resume-command`(`src/main/index.ts`)는 물으면 바로 답해 한꺼번에 뜬다. #345 가 잰 값: 모의 에이전트 9개가 옛 빌드에선 1.02초 안에 모두, 넷씩이면 3.9초에 걸쳐 떴다(실제 재시작의 부하는 안 쟀다). 「Keep Sessions Across Restarts」를 켜면 안 겪지만 기본은 꺼짐이다.
+- Fix direction(#345 에서 가져올 것): `restoreQueue.ts` 와 T430·T431 은 그대로 쓰고, 줄에 선 세션의 입력은 409 `restoring` 으로 거절하지 말고 `waitForReopen` 의 기다림에 잇는다. 화면에 있는 세션은 줄에 서지 않는다.
 - Fix direction: 복원을 몇 개씩 나눠 띄운다(예: 4개씩, 앞 묶음의 에이전트가 프롬프트를 띄운 뒤 다음). 오래 쉰 세션은 탭만 복원하고 프로세스는 첫 포커스 때 띄우는 선택지.
 - Owner: 없음
 
