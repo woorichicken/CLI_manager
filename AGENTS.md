@@ -542,7 +542,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T13 워크트리 숨김 — 설정 토글이 저장값이 아니라 **사이드바**를 바꾸는지
   - T14 터미널 링크 — OSC 8 링크가 `shell.openExternal`까지 도달하는지, 파일경로는 수식키 없이
     클릭했을 때 에디터를 띄우지 **않는지**. 둘 다 끝단(main의 shell / 가짜 에디터 스크립트)에서 본다
-    · ⌘-클릭한 그림·문서(`.jpg`·`.pdf`, 한글 이름)는 Mac 의 기본 앱(`shell.openPath`), 글·코드와 줄 번호가 붙은 것(`.pdf:3`)은 에디터. 이름은 `.pdf` 인데 스크립트로 가는 링크도 에디터
+    · ⌘-클릭한 그림·문서(`.jpg`·`.pdf`, 한글 이름)는 Mac 의 기본 앱(`shell.openPath`), 글·코드와 줄 번호가 붙은 것(`.pdf:3`)은 에디터. 그림과 문서는 그 자체일 때만 기본 앱에서 연다(T1553 — 바로가기·별칭 뒤의 실제 종류를 봄, `openPath` 는 시험에서 가로챔)
   - T439·T441·T1551 터미널 파일 링크 유닛(`filePathLinkProvider.ts` · 여는 곳은 `shared/fileKinds.ts` `opensInOwnApp`) — 한글 이름·그림/문서 확장자·전각 좌표·주소 안의 경로는 아님 · 끊긴 줄은 선택(T64)과 같은 `stitchPathRows` 로 잇되, 다 끝난 경로 아래 글이나 같은 첫 폴더로 시작하는 목록은 따로 · `app.log.1` 은 `app.log` 로 안 열림 · 시작 규칙은 T1433 그대로
   - T15 AI Control API — 모의 에이전트(`agent-mock.cjs`)를 API로 열고·입력·대기·읽기·회수·닫기까지,
     사용자가 연 세션 읽기·입력·이름 변경·닫기, `release` 가 `wait`를 끊는지(세션 메뉴엔 Disconnect AI 없음)와 그 뒤 재접속,

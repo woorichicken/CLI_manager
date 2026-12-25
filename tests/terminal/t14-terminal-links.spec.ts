@@ -189,7 +189,7 @@ test.describe('T14 terminal links', () => {
         expect(await openedPaths(app), 'a plain click must not open anything').toEqual([])
 
         await clickText(page, '1-비교표-시안.jpg', ['Meta'])
-        await expect.poll(() => openedPaths(app), { timeout: 10_000 }).toEqual([koreanJpg])
+        await expect.poll(() => openedPaths(app), { timeout: 10_000 }).toEqual([fs.realpathSync(koreanJpg)])
         expect(fs.existsSync(editorLog), 'a picture must not go to the code editor').toBe(false)
     })
 
@@ -207,7 +207,7 @@ test.describe('T14 terminal links', () => {
         await expect.poll(() => termText(page, 'sess-t14d'), { timeout: 20_000 }).toContain('t14-보고서.pdf')
 
         await clickText(page, 't14-보고서.pdf', ['Meta'])
-        await expect.poll(() => openedPaths(app), { timeout: 10_000 }).toEqual([pdf])
+        await expect.poll(() => openedPaths(app), { timeout: 10_000 }).toEqual([fs.realpathSync(pdf)])
         expect(fs.existsSync(editorLog), 'a PDF must not go to the code editor').toBe(false)
 
         await writeToTerminal(page, 'sess-t14d', `clear; printf 'page ${pdf}:3\\n'\n`)
@@ -215,7 +215,7 @@ test.describe('T14 terminal links', () => {
         await clickText(page, 't14-보고서.pdf:3', ['Meta'])
         await expect.poll(() => fs.existsSync(editorLog), { timeout: 10_000 }).toBe(true)
         expect(fs.readFileSync(editorLog, 'utf-8')).toContain(`${pdf}:3`)
-        expect(await openedPaths(app)).toEqual([pdf])
+        expect(await openedPaths(app)).toEqual([fs.realpathSync(pdf)])
     })
 
     test('a link named .pdf that leads to a script goes to the editor: the default app would run it', async () => {

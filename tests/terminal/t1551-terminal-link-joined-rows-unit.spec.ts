@@ -36,6 +36,12 @@ for (const next of ['  and then the build', '  /Users/me/other/b.ts', '  src/b.t
     })
 }
 
+test('a word below a whole path is no part of its extension; the rest of one, with nothing after it, is', async () => {
+    const path = rowEndingWith('config.js', 0)
+    expect(await linksAt([path, '  on the server'], 1)).toEqual([path.trim()])
+    expect(await linksAt([path, '  on'], 1)).toEqual([`${path.trim()}on`])
+})
+
 test('two whole paths, one a row, are two links', async () => {
     const path = rowEndingWith('a.ts', 1)
     expect(await linksAt([path, '  /Users/me/other/b.ts'], 2)).toContain('/Users/me/other/b.ts')

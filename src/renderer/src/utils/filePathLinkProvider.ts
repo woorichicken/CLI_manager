@@ -73,13 +73,15 @@ const LAST_PATH_FIRST_FOLDER = /(?:^|[\s'"`([<=])((?:~?\/)?[^\s/'"`([<=]+\/)[^\s
 
 /**
  * Rows joined at an indent are two paths when the lower one begins in the upper one's first folder again (a list), or
- * when the upper one ends in a whole path that the lower one does not add to.
+ * when the upper one ends in a whole path that the lower one does not add to. `config.js` above «on the server» is one:
+ * `on` is a word of its own there, not the end of `.json`.
  */
 function nextRowIsApart(upper: string, lower: string): boolean {
     const firstFolder = LAST_PATH_FIRST_FOLDER.exec(upper)?.[1]
     if (firstFolder && lower.startsWith(firstFolder)) return true
     const end = WHOLE_PATH_END.exec(upper)
     if (!end || /^(?::\d|\.\w)/.test(lower)) return false
+    if (/^on\s/.test(lower)) return true
     const more = /^\w*/.exec(lower)![0]
     if (end[2]) return !/^\d/.test(more)
     return more === '' || !EXTENSIONS.has((end[1] + more).toLowerCase())

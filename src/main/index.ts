@@ -10,6 +10,7 @@ import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '.
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
+import { open } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
@@ -149,7 +150,7 @@ import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProje
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
-import { BROWSER_PAGE_EXTENSIONS, opensInOwnApp } from '../shared/fileKinds'
+import { BROWSER_PAGE_EXTENSIONS, FINDER_ALIAS_HEAD_BYTES, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { setupBrowser } from './browser/browserSetup'
@@ -5529,8 +5530,6 @@ app.whenReady().then(async () => {
         }
     })
 
-    // Open specific file in editor (with optional line/column)
-    // Used for Cmd+Click on file paths in terminal
     /** A path as a terminal or a tool prints it: `~/…`, absolute, project-root (`/src/x.ts` under the workspace) or relative. */
     function resolveOpenTarget(filePath: string, baseCwd: string): string | null {
         let target = filePath
@@ -5545,6 +5544,21 @@ app.whenReady().then(async () => {
         return existsSync(underProject) ? underProject : null
     }
 
+    /** The file or folder to hand to the Mac's own app, or null when it is not what its name says (a link or an alias leads anywhere). */
+    async function fileItself(target: string): Promise<string | null> {
+        const real = realpathSync(target)
+        if (!isWhatItsNameSays(target, real)) return null
+        if (!statSync(real).isFile()) return real
+        const file = await open(real)
+        try {
+            const { buffer, bytesRead } = await file.read(Buffer.alloc(FINDER_ALIAS_HEAD_BYTES), 0, FINDER_ALIAS_HEAD_BYTES, 0)
+            return isFinderAlias(buffer.subarray(0, bytesRead)) ? null : real
+        } finally {
+            await file.close()
+        }
+    }
+
+    /** ⌘-click on a path in the terminal: pictures and documents in the Mac's own app, everything else in the editor. */
     ipcMain.handle('open-terminal-file-link', async (
         _e,
         filePath: unknown,
@@ -5560,17 +5574,19 @@ app.whenReady().then(async () => {
         }
         const target = resolveOpenTarget(filePath, baseCwd)
         if (!target) return { success: false, error: `File not found: ${filePath}` }
+        let itself: string | null
         try {
             if (!statSync(target).isFile()) return { success: false, error: `Not a file: ${filePath}` }
-            // a link named `.pdf` may lead to a program, and openPath would run it
-            if (!opensInOwnApp(realpathSync(target))) return openFileInEditor(filePath, baseCwd)
+            itself = await fileItself(target)
         } catch (e) {
             return { success: false, error: (e as Error).message }
         }
-        const error = await shell.openPath(target)
+        if (!itself) return openFileInEditor(filePath, baseCwd)
+        const error = await shell.openPath(itself)
         return error ? { success: false, error } : { success: true }
     })
 
+    /** Opens a file in the person's editor, at a line and column when given. */
     async function openFileInEditor(
         filePath: string,
         baseCwd: string,
@@ -6429,7 +6445,18 @@ app.whenReady().then(async () => {
             const { socketPath } = dockLocation(process.env, process.platform, os.homedir())
             if ((await openInDock(socketPath, target, typeof sessionId === 'string' ? sessionId : undefined)) === 'opened') return { success: true }
         }
-        const error = await shell.openPath(target)
+        let itself: string | null
+        try {
+            itself = await fileItself(target)
+        } catch (e) {
+            return { success: false, error: (e as Error).message }
+        }
+        if (!itself) {
+            shell.showItemInFolder(target)
+            return { success: true }
+        }
+        // a page keeps the address it was named by: its pictures are looked for beside it
+        const error = await shell.openPath(BROWSER_PAGE_EXTENSIONS.has(extension) ? target : itself)
         return error ? { success: false, error } : { success: true }
     })
     ipcMain.handle('prompt-answer', (_e, sessionId: string, answer: PromptAnswer) => {
