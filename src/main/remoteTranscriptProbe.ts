@@ -132,6 +132,11 @@ def store(pid):
     data = Path(os.getenv('XDG_DATA_HOME') or home / '.local/share')
     return data / 'opencode' / (os.getenv('OPENCODE_DB') or 'opencode.db')
 
+def terminal_title(name):
+    # OpenCode cuts a long title by UTF-16 units, where an emoji is two; half of one reaches the terminal as U+FFFD
+    units = name.encode('utf-16-le', 'surrogatepass')
+    return 'OC | ' + (name if len(units) <= 80 else units[:74].decode('utf-16-le', 'replace') + '…')
+
 def selected(db, tables, pid, title):
     sources = []
     if 'session_v2' in tables:
@@ -143,7 +148,7 @@ def selected(db, tables, pid, title):
         if title.startswith('OC | ') and folders.get(pid):
             query = 'SELECT id, title, revert FROM ' + table + ' WHERE parent_id IS NULL AND directory = ?' + exclude
             for key, name, revert in db.execute(query, (folders[pid],)):
-                if name and title == 'OC | ' + (name if len(name) <= 40 else name[:37] + '…'):
+                if name and title == terminal_title(name):
                     matches.append((table, key, revert))
         elif not title.startswith('OC | '):
             named = re.search(r'(?:^|\s)(?:-s |--session[ =])(ses_[a-zA-Z0-9]{1,64})(?:\s|$)', ' '.join(commands[pid]))
@@ -195,7 +200,8 @@ def snapshot(row, pid):
             if mid == boundary:
                 break
             result.append([mid, json.loads(data), blocks.get(mid), kind, created])
-        data = json.dumps([key, result], ensure_ascii=False, separators=(',', ':')).encode()
+        # half an emoji, where a text was cut, has no UTF-8 of its own: it goes escaped, as JSON may have it
+        data = json.dumps([key, result], ensure_ascii=False, separators=(',', ':')).encode('utf-8', 'backslashreplace')
         if len(data) <= ${MAX_SESSION_BYTES}:
             return key, version, data
 

@@ -67,6 +67,18 @@ const PROBE_TIMEOUT_MS = 5_000
 /** The words a probe prints: `ok`, or the refusal another Mac's session would get. */
 export type BridgeProbeResult = 'ok' | 'no-daemon' | 'daemon-too-old' | 'refused' | 'no-answer'
 
+/**
+ * How long the last output may take to reach a slow reader once the daemon is gone. As long as the daemon keeps a
+ * terminal waiting for a stalled one (decision 0023); then the bridge ends whether it was taken or not.
+ */
+const LAST_OUTPUT_MS = 60_000
+
+/** Ends once everything written so far was taken — or the reader is gone, which fails the write. */
+function endAfterLastOutput(): void {
+    setTimeout(() => process.exit(0), LAST_OUTPUT_MS)
+    process.stdout.write('', () => process.exit(0))
+}
+
 let probing = false
 let refused = false
 let logPath: string | null = null
@@ -109,8 +121,8 @@ function main(): void {
 
     const daemon = net.connect(paths.socket)
     daemon.on('error', () => {
+        // once greeted, `close` follows and ends the bridge
         if (!greeted) refuse('no-daemon')
-        else if (!probing) process.exit(0)
     })
     daemon.setEncoding('utf8')
     process.stdin.setEncoding('utf8')
@@ -148,7 +160,7 @@ function main(): void {
         process.stdout.write(first + '\n' + rest)
     })
     daemon.on('close', () => {
-        if (!probing) process.exit(0)
+        if (!probing) endAfterLastOutput()
         else if (!greeted) refuse('refused')
     })
     if (probing) {
