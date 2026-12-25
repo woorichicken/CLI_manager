@@ -36,7 +36,8 @@ import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
 import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { startHostCatalog } from './hooks/useHostCatalog'
-import { applyOpenInChat, watchOpenInChatStart, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
+import { applyOpenInChat, watchOpenInChatStart, getSessionViewMode, setSessionViewMode } from './hooks/useSessionViewMode'
+import { focusTerminalInput, showSessionTerminal, TERMINAL_FOCUS_TRIES } from './utils/showSessionTerminal'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { EndedSessionsBand } from './components/EndedSessionsBand'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
@@ -138,9 +139,6 @@ const VIEW_PAGES = {
 
 /** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
 const NO_SESSION_TABS: SessionTabEntry[] = []
-/** How long to keep trying to focus a terminal that is still being shown. */
-const TERMINAL_FOCUS_RETRY_MS = 50
-const TERMINAL_FOCUS_TRIES = 20
 /** Main header, sidebar closed: the panel starts at x 0, the row has px-4 and gap-2 before the next item. */
 const MAIN_HEADER_LIGHTS_SPACER = Math.max(0, TRAFFIC_LIGHTS_CLEAR_X - 16 - 8)
 /** The left group's floor with the sidebar closed in a narrow window: the lights' spot plus the Open Sidebar button (390 wide). */
@@ -151,21 +149,6 @@ interface EndedPlace {
     tab: (PlaceInList & { preview: boolean }) | null
     split: { layout: SplitTerminalLayout; activeIndex: number } | null
     onScreen: boolean
-}
-
-/**
- * Put the keys in a session's terminal input — after a switch to its terminal, the picker's arrows and
- * Enter must reach it without a click (what SessionChatSlot does for the main window's own Chat). The
- * session may still be on its way to the screen, so it retries for about a second.
- */
-function focusTerminalInput(sessionId: string, triesLeft = TERMINAL_FOCUS_TRIES): void {
-    window.setTimeout(() => {
-        const input = document.querySelector<HTMLTextAreaElement>(
-            `[data-session-id="${CSS.escape(sessionId)}"] .xterm-helper-textarea`
-        )
-        input?.focus()
-        if (document.activeElement !== input && triesLeft > 1) focusTerminalInput(sessionId, triesLeft - 1)
-    }, TERMINAL_FOCUS_RETRY_MS)
 }
 
 function App() {
@@ -700,9 +683,7 @@ function App() {
                         // the Loop tab's Autocron Chat sent a command only the terminal shows: show it there,
                         // with «Back to Chat» — what the main window's own Chat does (SessionChatSlot)
                         if (event.terminal) {
-                            setSessionViewMode(event.sessionId, 'terminal')
-                            if (event.terminal.command) setSessionPeek(event.sessionId, event.terminal.command)
-                            focusTerminalInput(event.sessionId)
+                            showSessionTerminal(event.sessionId, event.terminal.command, TERMINAL_FOCUS_TRIES)
                         }
                         if (!event.byPerson) noteApiShownSession(event.sessionId)
                         setPendingFocus({ sessionId: event.sessionId, byPerson: event.byPerson === true })

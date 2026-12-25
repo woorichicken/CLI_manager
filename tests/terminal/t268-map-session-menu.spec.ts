@@ -132,5 +132,25 @@ test.describe('T268 map session menu', () => {
         await expect(page.locator('[data-session-peek]')).toHaveCount(0)
         await page.keyboard.press('Escape')
         await expect(map(page)).toHaveAttribute('data-active', 'true')
+
+        // Go to Folder with the sidebar closed: opens Folders view at the row, Map stays in front (#260 review #10.3)
+        await page.locator('button[title^="Close Sidebar"]').click()
+        await expect(page.locator(`[data-session-item="${KID}"]`)).toHaveCount(0)
+        await pill(page, KID).click({ button: 'right' })
+        await sessionMenu(page).getByRole('button', { name: 'Go to Folder' }).click()
+        await expect(page.getByTestId('sidebar-view-menu')).toHaveAttribute('data-view', 'folders')
+        await expect(page.locator(`[data-session-item="${KID}"]`)).toBeInViewport()
+        await expect(map(page)).toHaveAttribute('data-active', 'true')
+
+        // Delete from the Map pill menu: removes the session and keeps the Map in front (#260 review #10.3)
+        await app.evaluate(({ dialog }) => {
+            dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox
+        })
+        await pill(page, KID2).click({ button: 'right' })
+        await sessionMenu(page).getByRole('button', { name: 'Delete' }).click()
+        await expect.poll(() => savedName(ctx!, KID2)).toBeUndefined()
+        await expect(pill(page, KID2)).toHaveCount(0)
+        await page.waitForTimeout(300)
+        await expect(map(page)).toHaveAttribute('data-active', 'true')
     })
 })

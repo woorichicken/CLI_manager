@@ -759,22 +759,11 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 거르기만이면 `agentOfCommand` 에 muse 를 더하고 Agent ▾ 에 「Muse」 줄 — Chat·상태 점은 따로.
 - Owner: 없음
 
-### Board·Map 세션 칸 — #262 리뷰 nit 셋(N2~N4)
-- PR 2026-12-12 night-1212: #351 (N2·N4 — N3 는 남김: 피드백 팀장과 조율해 이번엔 안 함) — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-03 #262 2회차 독립 리뷰(`~/Downloads/_batches/fb-1203-app/reviews/pr262.md`).
-- Evidence: N2 — 메인 Chat 에서 받아쓴 글이 있을 때 칸이 보내면, 알림으로 비워진 메인 입력칸이 `dictation.boxEmptied()` 를 불러 받아쓰기 기록이 「edited-away」가 될 수 있다(드묾). N3 — Map 칸의 답 스레드는 `forkedAt` 만 넘기고 `threadView` 가 꺼져 「Show earlier」가 원본 `truncated` 기준으로 보이고 인용(`ThreadQuote`)이 없다. N4 — `App.tsx` 의 Autocron·Control API 경로가 같은 「terminal 전환 + peek」 코드를 `utils/showSessionTerminal.ts` 대신 직접 쓴다.
-- Why deferred: nit — 머지 판정을 막지 않음(팀장).
-- Trigger: 받아쓰기 기록에 edited-away 가 잘못 쌓인다는 제보 · Map 에서 스레드 칸 제보 · 터미널 전환 코드를 또 고칠 때.
-- Fix direction: N2 알림으로 비운 경우 `boxEmptied` 건너뛰기 · N3 `threadView={embedded || forkedAt !== undefined}` · N4 두 곳을 `showSessionTerminal` 로.
-- Owner: 없음
-
-### #260 Board·Map 세션 메뉴 — 빠진 시험 셋
-- PR 2026-12-12 night-1212: #351 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-03 #260 1·2회차 독립 리뷰(`reviews/pr260.md` #10).
-- Evidence: 코드는 있으나 시험이 없다 — ① 체크된 채 0개가 된 에이전트를 풀 수 있는 분기(`&& !checked`)와 풀 때 포커스 복구 ② 탭 줄이 켜진 채 Board 메뉴 Delete 뒤 탭 이웃이 활성인지(착지 규칙 `tab`) ③ Map 알약 메뉴의 Delete·Go to Folder(T267 은 Board 카드만).
-- Why deferred: 같은 코드 경로를 Board 쪽 시험이 지나서 이번엔 안 더함.
-- Trigger: `PageSessionMenu`·`handleRemoveSession` 착지·`BoardMenu` 를 다시 고칠 때.
-- Fix direction: T267 에 ①② · T268 에 ③.
+### Map 세션 칸의 답 스레드 — 「Show earlier」 기준이 원본이고 인용이 없다 (#262 리뷰 N3)
+- Discovered: 2026-12-03 #262 2회차 독립 리뷰. 같은 리뷰의 N2·N4 는 2026-12-25 에 닫았다 — N4 는 `showSessionTerminal` 하나로 모았고, N2(칸에서 보내면 받아쓰기 기록이 「edited-away」)는 생기지 않는다: 보낼 때 `takeForSend` 가 칸을 비우기 전에 기록을 가져간다(T115 가 그 순서를 본다).
+- Evidence: Map 칸은 `forkedAt` 만 넘기고 `threadView` 가 꺼져 「Show earlier」가 원본 `truncated` 기준으로 보이고 인용(`ThreadQuote`)이 없다.
+- Trigger: Map 에서 스레드 칸 제보, 또는 `SessionPeekPanel`·`ThreadPanel` 을 다시 만질 때.
+- Fix direction: `threadView={embedded || forkedAt !== undefined}`.
 - Owner: 없음
 
 ### CI — push 판이든 pull_request 판이든 한쪽이 러너를 못 받아 15분 뒤 끝난다(단계 0개)
@@ -907,13 +896,12 @@ Any session may append to `## Open` without running a curation skill.
 - 폰: OpenCode 세션도 폰에서는 Terminal 만이다 — `phoneSetup.ts` 의 에이전트 판정 두 줄이 claude·codex 만 본다. agy 와 같은 결함으로 `found-defects.md` 「폰 — agy(Antigravity) 세션에 Chat 이 없다」에 적혀 있고, 그 고침(「Chat 이 읽는 에이전트」 목록 한 곳)이 OpenCode 도 함께 연다.
 - Owner: 없음
 
-### OpenCode — 코드 리뷰가 남긴 작은 것 5건 (#210)
-- PR 2026-12-12 night-1212: #348 (①②③⑤ — ④ 는 뺌: 앱 env 만 보면 셸 .zshrc 의 OPENCODE_DB·XDG_DATA_HOME 사용자 연결을 지울 수 있다 · 로그인 셸 env 로 판정할지 사람 결정 · 추천 그대로) — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-28 `/code-review feat/opencode-1127`(중요 2건은 같은 PR 에서 고침 — 이름 겹침 소거 · 보낸 글 확인).
-- Evidence: ① Stop 이 둘째 Esc 를 못 보내도(`esc again to interrupt` 가 1초 안에 안 뜸) `stopped` 를 돌려준다(`ConversationService.ts` `secondEsc`) ② `OpencodeSessionSync.sync()` 가 터미널을 보기 전에 mark·titles·scannedAt 을 저장해, 한 터미널의 SQLite busy 예외가 그 틱 전체를 버리고 30초까지 미룬다 ③ 잘린 제목 비교가 JS UTF-16 `slice(0, 37)` ↔ SQLite `substr` 코드포인트라 37자 근처 이모지 제목은 못 찾는다(`opencodeStore.ts`) ④ `validateCliSessionIds` 가 OpenCode 를 건너뛰어 지운 세션의 묶음이 남는다(재시작마다 `--session ses_gone`) ⑤ 렌더러 `resumeCommand.ts` 의 OpenCode 재시작 명령이 저장된 `cliCommand` 옵션을 빼고 보인다(main 이 치는 것과 다름).
-- Why deferred: 리뷰 등급 nit — 정상 사용에선 안 보이거나 드물다.
-- Trigger: OpenCode Stop 이 「멈췄다」는데 계속 돈다는 제보 · OpenCode 세션이 Chat 버튼을 늦게 얻거나 못 얻음 · 지운 세션이 재시작마다 열림 → 그 줄부터.
-- Fix direction: ① `secondEsc` 가 보냈는지 돌려주고 못 보냈으면 `not_stopped` ② 루프 뒤에 저장하고 터미널마다 try/catch ③ `Array.from(title)` 로 자르기 ④ 앱 저장소를 읽을 수 있고 `OPENCODE_DB`·`XDG_DATA_HOME` 이 없을 때만 지움 ⑤ `opencodeStartCommand` 규칙으로 만들기.
+### OpenCode — 지운 세션의 묶음이 남아 재시작마다 `--session <지운 id>` 로 연다 (#210 리뷰 ④)
+- Discovered: 2026-11-28 `/code-review feat/opencode-1127`. 같은 리뷰의 나머지 넷은 2026-12-25 에 고쳤다.
+- Evidence: `validateCliSessionIds`(`src/main/index.ts`)가 OpenCode 를 건너뛴다.
+- Why deferred: 앱의 환경 변수만 보고 지우면, 셸 `.zshrc` 에서 `OPENCODE_DB`·`XDG_DATA_HOME` 을 바꾼 사람의 멀쩡한 연결을 지울 수 있다.
+- Trigger: 지운 OpenCode 세션이 재시작마다 다시 열린다는 제보.
+- Fix direction: 앱 저장소를 읽을 수 있고 로그인 셸에도 두 변수가 없을 때만 지운다. 로그인 셸로 판정할지는 사람이 정한다.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 칩과 검색으로만 닿는다(☰ Threads 목록이 없다)
