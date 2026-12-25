@@ -333,9 +333,11 @@ export class HookInstaller {
      */
     private withTextPutBack(lines: string[], remembered: string[] | undefined): string[] | null {
         const inside = this.linesInsideValue(lines)
-        const at = lines.findIndex((line, i) => inside[i] && line === this.notifyLine(this.ourNotify))
+        const ours = this.notifyLine(this.ourNotify)
+        // An editor may have put a blank, a comment or a CR next to it since
+        const at = lines.findIndex((line, i) => inside[i] && line.trim().replace(/\s+#.*$/, '') === ours)
         if (at === -1 || !remembered) return null
-        return lines.map((line, i) => (i === at ? this.notifyLine(remembered) : line))
+        return lines.map((line, i) => (i === at ? line.replace(ours, () => this.notifyLine(remembered)) : line))
     }
 
     /** Our line is on `notify` and in a text, and one command is remembered: a guess could lose the person's, or run words of the text. */
@@ -427,6 +429,14 @@ export class HookInstaller {
             const state = this.readState()
             const written = readFileSync(this.codexConfigPath, 'utf-8').split('\n')
             const { existingIndex } = this.findCodexNotify(written)
+
+            // The person wrote the words of the text back themselves: they are no command to run, or to put back later
+            const inText = this.linesInsideValue(written)
+            const remembered = state.codexNotifyOriginal
+            if (remembered && existingIndex === -1 && !this.withTextPutBack(written, remembered) && written.some((line, i) => inText[i] && line.trim() === this.notifyLine(remembered))) {
+                delete state.codexNotifyOriginal
+                this.writeState(state)
+            }
 
             // With `notify` ours as well, the words remembered may be its own: they stay remembered.
             const isOurs = existingIndex !== -1 && this.isOurNotify(written, existingIndex)

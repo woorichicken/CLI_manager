@@ -405,6 +405,46 @@ for (const [what, arrive, remembers] of BOTH) test(`T1440 ${what}: turning off s
     expect(fs.readFileSync(codexFile(), 'utf8').replace(/"""[^]*?"""/g, '')).toContain(lineOf(now))
 })
 
+for (const starts of [1, 2]) test(`T1440 the person writes the words of the text back over our line: they do not become a notifier, after ${starts} start(s)`, () => {
+    const before = `${TEXT}model = "m"\n`
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), before)
+    start1620(installer)
+    fs.writeFileSync(codexFile(), before)
+    for (let i = 0; i < starts; i++) installer.install(ALL)
+    expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).not.toContain('afplay')
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
+    expect(remembered()).toEqual({})
+})
+
+for (const [how, touch] of [
+    ['indented', (file: string, line: string) => file.replace(line, `    ${line}`)],
+    ['followed by blanks', (file: string, line: string) => file.replace(line, `${line}  `)],
+    ['followed by a comment', (file: string, line: string) => file.replace(line, `${line} # a sound`)],
+    ['in a file saved with CRLF', (file: string) => file.replace(/\n/g, '\r\n')]
+] as const) for (const starts of [0, 1]) test(`T1440 our line in the text, ${how} by the person, gives the words back and no notifier, after ${starts} start(s)`, () => {
+    const before = `${TEXT}model = "m"\n`
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), before)
+    start1620(installer)
+    edit((file) => touch(file, OURS(installer)))
+    for (let i = 0; i < starts; i++) installer.install(ALL)
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(touch(before, IN_A_TEXT))
+})
+
+for (const starts of [0, 1, 2]) test(`T1440 a text with the same line twice, of which 1.62.0 took the first, is as it was after ${starts} start(s) and turning off`, () => {
+    const before = `developer_instructions = """\nFirst:\n${IN_A_TEXT}\nAnd again:\n${IN_A_TEXT}\n"""\nmodel = "m"\n`
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), before)
+    start1620(installer)
+    for (let i = 0; i < starts; i++) installer.install(ALL)
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
+    expect(remembered()).toEqual({})
+})
+
 test('T1440 when the person takes our line out of the text, there is one place left and the notifier goes back to it', () => {
     const installer = new HookInstaller()
     BOTH[0][1](installer, ['/opt/some-tool/notifier', 'turn-ended'])
