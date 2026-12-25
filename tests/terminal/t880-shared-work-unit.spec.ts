@@ -9,6 +9,7 @@ import type { Checklist, InboxRequest, LoopState } from '../../src/shared/types'
 import type { HostCatalog } from '../../src/main/HostCatalog'
 import { NoticeShare } from '../../src/main/NoticeShare'
 import { typedFromHere, type NoticeStore } from '../../src/main/NoticeStore'
+import { OwnerCalls } from '../../src/main/OwnerCalls'
 import { maskSecretLines } from '../../src/main/maskSecrets'
 import { checklistItemRev, checklistRev, cronRev, SHARED_ROWS_REFRESH_MS, SharedWorkRows, type SharedWorkSources } from '../../src/main/sharedWorkRows'
 import { BASE_TIME, CatalogNet, sessionRows, sharedItems, type SimMac } from './fixtures/host-catalog-net'
@@ -243,6 +244,65 @@ test.describe('T880 copies between Macs', () => {
         expect(jobs(b)).toContain('c:renamed')
         expect(catalog(b).hostOf(catalog(c).macId)).toMatchObject({ host: { hostId: 'h-c' }, reachable: true })
         expect(catalog(b).hostOf('mac-nobody')).toBeNull()
+    })
+
+    test('an entry pointed at another Mac: an edit for the first one is not sent there while nobody has answered yet', async () => {
+        const a = net.add('a')
+        for (const name of ['b', 'c']) net.add(name, { items: sharedItems(name, { crons: 1, items: 0 }) })
+        net.link('a', 'b')
+        await rounds(net, 3)
+        const idOf = (name: string): string => catalog(net.macs.get(name)!).macId
+        const sentTo: string[] = []
+        const calls = new OwnerCalls({
+            hostOf: (macId) => catalog(a).hostOf(macId), nameOf: (macId) => catalog(a).nameOf(macId), apiOn: () => true, readAgain: async () => true,
+            call: async (host) => { sentTo.push(host.target); return { status: 201, body: Buffer.from('{}') } }
+        })
+        const make = (name: string) => calls.ask(idOf(name), { method: 'POST', path: '/v1/crons', body: { name: 'new' } })
+        expect(await make('b')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['b'])
+
+        const [entry] = a.hosts
+        a.hosts = [{ ...entry, target: 'c' }]
+        net.resetStats()
+        expect(await make('b')).toMatchObject({ ok: false, why: 'unreachable', message: expect.stringContaining('nothing was changed') })
+        expect(sentTo).toEqual([])
+        expect(catalog(a).listedMacs(), 'nor a notice').toMatchObject([{ id: null, reachable: false }])
+        expect(catalog(a).otherMacs()).toMatchObject([{ id: idOf('b'), reachable: false }])
+        expect(net.stats.requests, 'and nothing more is asked for it').toBe(0)
+
+        // the same Mac under a second entry is still asked there
+        a.hosts = [{ ...entry, target: 'c' }, { ...entry, hostId: 'h-second' }]
+        await catalog(a).readNow('h-second')
+        expect(await make('b')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['b'])
+
+        await rounds(net, 2)
+        expect(await make('c')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['c'])
+        // put back before it was asked again: it is the Mac that answered there
+        a.hosts = [{ ...entry, target: 'b' }]
+        await rounds(net, 1)
+        a.hosts = [{ ...entry, target: 'c' }]
+        a.hosts = [{ ...entry, target: 'b' }]
+        expect(await make('b')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['b'])
+        // a start does not have to hear from it first
+        net.restart('a')
+        expect(await make('b')).toMatchObject({ ok: true })
+    })
+
+    test('an entry pointed at another Mac: a session at the new address is not said to run on the first one', async () => {
+        const a = net.add('a')
+        for (const name of ['b', 'c']) net.add(name)
+        net.link('a', 'b')
+        await rounds(net, 3)
+        const runningAt = (host: string) => catalog(a).macRunning({ host, via: 'daemon' })
+        expect(runningAt('b')).toBe(catalog(net.macs.get('b')!).macId)
+
+        a.hosts = [{ ...a.hosts[0], target: 'c' }]
+        expect(runningAt('c'), 'nobody has answered there yet').toBeUndefined()
+        await rounds(net, 2)
+        expect(runningAt('c')).toBe(catalog(net.macs.get('c')!).macId)
     })
 
     test('the same Mac at a new address: when it answers there the windows are told it can be asked again, once', async () => {
