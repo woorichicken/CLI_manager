@@ -74,15 +74,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: Wake 표시 고침(T1402)의 리뷰, 리뷰어가 재현.
 - Fix direction: 안내를 뗀 글로 맞춘다. 스레드 첫 말의 안내(`stripThreadBrief`)도 같은 순서라 함께 본다.
 
-### 🐛 포트 목록 — 조회가 끝나기 전에 새로고침을 누르면 처음부터 다시 해서, 자주 누르면 끝내 안 뜬다
-- Date: 2026-12-24, 원인은 2026-12-25 에 고쳐 적음. 1.62.0 에도 있다(두 자리의 코드가 같음).
-- Where: `src/main/PortManager.ts` `checkPorts`(새 조회가 `activeScan` 을 차지해 앞 조회의 답을 버림) · `src/renderer/src/components/StatusBar.tsx` `handleRefresh`(누른 단추를 조회가 안 끝나도 3초 뒤 다시 풀어 줌) · `parseLsof`(처음 보는 프로그램마다 `lsof -a -p <pid> -d cwd` 를 하나씩 차례로).
-- What: 조회 한 번이 3초보다 길면, 단추가 다시 눌리는 때에 하던 조회가 아직 안 끝나 있다. 그때 누르면 그 조회의 답을 버리고 처음부터 다시 한다. 버린 조회가 알아낸 폴더도 남지 않는다. 듣는 프로그램이 103개인 맥에서 한 번에 약 4초라, 잇달아 누르면 끝내 「No active ports」 다. 누르지 않으면 뜬다. 폴더를 하나씩 묻는 것은 조회를 길게 할 뿐이고, 그것만으로는 안 뜨지 않는다.
-- 시험: T456 · T489(둘째) · T1485 는 포트가 보일 때까지 새로고침을 되풀이해 눌러서, 그런 맥에서 30초 안에 못 볼 수 있다. T1485 는 58d081c6 에서 네 번 모두 66줄에서 떨어졌고, T489 는 바쁜 기계에서 번갈아 5번씩 돌려 main afd4b165 는 4번, 앱 로그 브랜치는 1번 떨어졌다. 새로고침을 누르지 않으면 셋 다 5초쯤에 통과한다.
-- Surfaced by: 앱 로그(결정 0039)의 관련 시험, 2026-12-25 T1485.
-- Trigger: 포트가 늦게 뜬다는 제보, T456 · T489 · T1485 를 다시 볼 때.
-- Fix direction: 조회가 도는 동안의 새로고침은 하던 조회를 버리지 않고 기다리거나 이어 쓴다. 다음 판에서 따로 고친다. 폴더를 여러 pid 로 한 번에 묻거나 폴더 없이 먼저 보이는 것은 조회를 짧게 하는 덤이다(안 해 봄).
-
 ### 🐛 업데이트 — 다 받은 뒤 Squirrel 이 거절하면 작은 창은 「Update Ready」 그대로다
 - Date: 2026-12-24
 - Where: `src/main/index.ts` `download-update`(실패를 `downloadFailed` 로 알림) · `App.tsx` 의 `onUpdateStatus`(`ready` 는 안 바꿈) · electron-updater `MacUpdater.js` `updateDownloaded`·`quitAndInstall`.
