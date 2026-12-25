@@ -283,6 +283,22 @@ test('T1440 words that 1.62.0 took from a text written after it was turned on do
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(TEXT)
 })
 
+for (const starts of [0, 1, 2]) test(`T1440 a notifier written above such a text while 1.62.0 was on is there again, turned off after ${starts} start(s) of this version`, () => {
+    const installer = new HookInstaller()
+    leftBy1620(installer, TEXT, IN_A_TEXT)
+    // the notifier is put above the text, and the next start of 1.62.0 takes that line, the first there is now
+    fs.writeFileSync(codexFile(), `${OURS(installer)}\n${fs.readFileSync(codexFile(), 'utf8')}`)
+    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ codexNotifyOriginal: ['/opt/some-tool/notifier', 'turn-ended'] }))
+    for (let i = 0; i < starts; i++) {
+        installer.install(ALL)
+        expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
+    }
+    installer.uninstall()
+    // 1.62.0 forgot the words of the text at that start: our line is all that is left there
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${PERSONS}\n${TEXT.replace(IN_A_TEXT, OURS(installer))}`)
+    expect(remembered()).toEqual({})
+})
+
 test('T1440 a file that 1.62.0 left with two notifiers is mended when the app starts, and is as it was after turning off', () => {
     const before = `developer_instructions = """\n[Style]\nShort answers.\n"""\n${PERSONS}\n`
     const installer = new HookInstaller()

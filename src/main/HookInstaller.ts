@@ -334,10 +334,22 @@ export class HookInstaller {
      * remembered the words of the text. The lines with those words back in the text, or null when there is nothing to put back.
      */
     private withTextPutBack(lines: string[], remembered: string[] | undefined): string[] | null {
-        const inside = this.linesInsideValue(lines)
-        const at = lines.findIndex((line, i) => inside[i] && line === this.notifyLine(this.ourNotify))
+        const at = this.ourLineInText(lines)
         if (at === -1 || !remembered) return null
         return lines.map((line, i) => (i === at ? this.notifyLine(remembered) : line))
+    }
+
+    private ourLineInText(lines: string[]): number {
+        const inside = this.linesInsideValue(lines)
+        return lines.findIndex((line, i) => inside[i] && line === this.notifyLine(this.ourNotify))
+    }
+
+    /**
+     * With our line on `notify` and in a text: whether the words remembered are the notifier's. 1.62.0 looked no further
+     * than the first of the two. With the text first they may still be, when they ran before the hooks were turned on.
+     */
+    private isNotifierRemembered(lines: string[], notifyAt: number, remembered: string[] | undefined): boolean {
+        return notifyAt < this.ourLineInText(lines) || this.wasTheirNotify(remembered)
     }
 
     /** Whether the person's `notify` ran this before the hooks were first turned on. */
@@ -550,9 +562,10 @@ export class HookInstaller {
             if (existsSync(this.codexConfigPath)) {
                 const raw = readFileSync(this.codexConfigPath, 'utf-8')
                 const written = raw.split('\n')
-                const { existingIndex: key } = this.findCodexNotify(written)
-                const isTheirs = key !== -1 && this.isOurNotify(written, key) && this.wasTheirNotify(state.codexNotifyOriginal)
-                const mended = isTheirs ? null : this.withTextPutBack(written, state.codexNotifyOriginal)
+                const { existingIndex: notifyAt } = this.findCodexNotify(written)
+                const isOurs = notifyAt !== -1 && this.isOurNotify(written, notifyAt)
+                const staysOut = isOurs && this.isNotifierRemembered(written, notifyAt, state.codexNotifyOriginal)
+                const mended = staysOut ? null : this.withTextPutBack(written, state.codexNotifyOriginal)
                 const lines = this.withoutSecondNotify(mended ?? written)
                 const { existingIndex } = this.findCodexNotify(lines)
                 const now = lines.join('\n')
