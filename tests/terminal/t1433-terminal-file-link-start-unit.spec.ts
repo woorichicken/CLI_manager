@@ -16,7 +16,7 @@ async function asked(text: string): Promise<string[]> {
     const opened: string[] = []
     const scope = globalThis as unknown as { window?: unknown }
     const before = scope.window
-    scope.window = { api: { openFileInEditor: async (file: string) => (opened.push(file), { success: true }) } }
+    scope.window = { api: { openTerminalFileLink: async (file: string) => (opened.push(file), { success: true }) } }
     try {
         let provider: ILinkProvider | undefined
         registerFilePathLinks(

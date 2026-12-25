@@ -52,11 +52,15 @@ const NEVER_PATH_START = new Set(['•', '●', '⏺', '⎿', '…', '│', '├
 /** Markers that are a bullet only when a space follows (`- item`), not when part of a path (`-ncdigitec`). */
 const BULLET_WITH_SPACE = new Set(['-', '*', '+', '>'])
 
-interface Entry {
+export interface StitchedEntry {
     ch: string
     row: number
     col: number
+    /** cells it takes: 2 for a wide character */
+    width: number
 }
+
+type Entry = StitchedEntry
 
 const WHITESPACE = /^\s*$/
 
@@ -76,7 +80,7 @@ function readRow(buffer: PathBuffer, y: number): { entries: Entry[]; painted: nu
         if (width === 0) continue // right half of a wide character
         const chars = cell.getChars()
         const ch = chars === '' ? ' ' : chars
-        entries.push({ ch, row: y, col: x })
+        entries.push({ ch, row: y, col: x, width })
         if (chars !== '') painted = x + width
     }
     return { entries, painted }
@@ -155,7 +159,7 @@ interface Stitched {
 }
 
 /** Stitches the logical text around rows `[fromRow, toRow]`, dropping the indent of continuation rows. */
-function stitch(buffer: PathBuffer, columns: number, fromRow: number, toRow: number): Stitched {
+export function stitchPathRows(buffer: PathBuffer, columns: number, fromRow: number, toRow: number): Stitched {
     let first = fromRow
     let steps = 0
     while (first > 0 && steps < MAX_STITCHED_ROWS && continuesBelow(buffer, first - 1, columns)) {
@@ -164,7 +168,7 @@ function stitch(buffer: PathBuffer, columns: number, fromRow: number, toRow: num
     }
     const entries: Entry[] = []
     let row = first
-    let budget = MAX_STITCHED_ROWS + (toRow - fromRow)
+    let budget = MAX_STITCHED_ROWS + (toRow - first)
     for (;;) {
         const current = readRow(buffer, row)
         if (!current) break
@@ -182,7 +186,7 @@ function stitch(buffer: PathBuffer, columns: number, fromRow: number, toRow: num
         if (!more && row >= toRow) break
         if (!more) {
             // A hard line break between two rows of the selection: keep it as whitespace.
-            entries.push({ ch: '\n', row, col: current.entries.length })
+            entries.push({ ch: '\n', row, col: current.entries.length, width: 1 })
         }
         row++
         if (--budget <= 0) break
@@ -237,7 +241,7 @@ function locate(
     const { start, end } = selection
     // `end` is exclusive; a selection ending at column 0 stops with the previous row.
     const lastRow = end.x === 0 && end.y > start.y ? end.y - 1 : end.y
-    const { entries } = stitch(buffer, columns, start.y, lastRow)
+    const { entries } = stitchPathRows(buffer, columns, start.y, lastRow)
     if (entries.length === 0) return null
     const from = indexOfPosition(entries, start.x, start.y)
     const to = end.x === 0 && end.y > start.y ? indexOfPosition(entries, columns, end.y - 1) : indexOfPosition(entries, end.x, end.y)

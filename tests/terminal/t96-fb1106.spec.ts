@@ -531,7 +531,7 @@ test('T96 Mac Chat: a named path opens in the preview, or in the Mac\'s app with
     await link.click()
     await shot(page, 't96-file-off-1280')
     await check(async () => {
-        await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)).toEqual([path.join(project, 'notes.md')])
+        await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)).toEqual([path.join(fs.realpathSync(project), 'notes.md')])
         await expect(page.getByTestId('chat-file-preview')).toHaveCount(0)
     })
 })
