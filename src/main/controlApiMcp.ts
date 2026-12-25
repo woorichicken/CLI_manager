@@ -148,7 +148,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'send_input',
         description:
-            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys.',
+            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys. A session with hostLost true lost its shell with the terminal host: keys ["enter"] alone starts a new shell there, and restarted: true comes back; read its note. A bot\'s session is opened or woken instead (bot_open, bot_wake).',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1318,13 +1318,15 @@ async function callTool(
                 submit: bool(args, 'submit'),
                 keys: strList(args, 'keys'),
                 force: bool(args, 'force'),
+                mayStartShell: true as const,
                 client,
                 caller
             }
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
             const note = 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.'
             if (waitMs > 0) {
-                const { output, submitted } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
+                const { output, submitted, restarted, note: about } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
+                if (restarted) return `restarted: true. ${about ?? 'A new shell runs here.'}\n\n${formatScreen(output)}`
                 return submitted === false ? `${note}\n\n${formatScreen(output)}` : formatScreen(output)
             }
             const { submitted, ...shown } = await service.sendInput(sessionId, input)

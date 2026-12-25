@@ -29,6 +29,14 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Teach `clim` to start a session whose shell was lost** (branch `fix/lost-shell-enter-1225`)
+  - **Waits for**: the release that carries it — `GET /v1/sessions/:id` has `hostLost` (an older app has no such field).
+  - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs`, where an `exited` session says «close it and open a new one»:
+    with `hostLost: true` offer `clim send <id> --keys enter` instead (a bot's session: open or wake the bot). Print `restarted` and
+    `note` from the answer, and the message of a 409 `host_lost` and of the 409 `no_foreground` that words get until the agent is
+    back. The same in that SKILL.md. Drop the click on the person's screen that stood in for it. Printing them can go first: an
+    older app has none of these fields.
+  - **Not before**: an older app answers that Enter with 409 `exited`.
 - **Put june's script jobs under their bots** (branch `feat/cron-owner-bot-1224`)
   - **Waits for**: the release that carries it on june — `GET /v1/health` lists `cron-owner-bot` in `features`.
   - **Do**: land `--owner-bot` of `clim cron new|edit` (the `climanager-session` skill, branch `feat/cron-owner-bot-1224`), then
