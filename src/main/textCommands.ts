@@ -88,7 +88,15 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
     const findLetters = async (): Promise<string> => (await find(AS_LETTERS)) || find(AS_LETTERS_EVERYWHERE)
 
     if (PIECE_OF_TEXT.test(query)) return findLetters()
-    const pattern = await find(AS_PATTERN)
+    let pattern: string
+    try {
+        pattern = await find(AS_PATTERN)
+    } catch (ended) {
+        // `||` is found between all letters: a line's answer is so long that too few lines are read, as with one that was cut
+        const letters = saidTooMuch(ended as ExecFileException) && PATTERN_SIGN.test(query) ? await findLetters() : ''
+        if (!letters) throw ended
+        return letters
+    }
     if (!pattern) return find(AS_LETTERS_EVERYWHERE)
     if (!wasCut(pattern) || !PATTERN_SIGN.test(query)) return pattern
     return (await findLetters()) || pattern

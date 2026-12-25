@@ -174,6 +174,11 @@ for (const typed of WIDE) test(`T1443 a word that as a pattern is in every line 
     expect(found(await ripgrepJson(rgPath, folder, typed, []))).toEqual([`here ${typed} is\n`])
 })
 
+test('T1443 a word that as a pattern is between all letters, and is written nowhere: a failure, not «nothing found»', async () => {
+    for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, PAGE)
+    await expect(ripgrepJson(rgPath, folder, '||', [])).rejects.toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
+})
+
 test('T1443 the letters could not be looked for in every folder: a failure, not the lines the pattern found', async () => {
     for (let n = 0; n < MANY_FILES; n++) write(`page-${n}.ts`, `a line in a list ${'x'.repeat(300)}\n`.repeat(5))
     write('code.ts', 'const name = names[i]\n')
