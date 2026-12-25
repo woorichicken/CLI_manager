@@ -14,6 +14,7 @@ const SHELL = 11
 const OTHER_SHELL = 12
 const [ONE, TWO] = ['aaaaaaaa-0000-4000-8000-000000001561', 'bbbbbbbb-0000-4000-8000-000000001561']
 let root = ''
+const PATH = process.env.PATH
 let hung: () => number[]
 let hang: (tool: string, on: boolean) => void
 
@@ -40,6 +41,7 @@ const alive = (pid: number): boolean => {
 }
 
 test.afterEach(() => {
+    process.env.PATH = PATH
     for (const pid of hung()) if (alive(pid)) process.kill(pid, 'SIGKILL')
     fs.rmSync(root, { recursive: true, force: true })
 })
@@ -56,10 +58,12 @@ async function passThatHangs(tick: () => Promise<void>): Promise<void> {
     await expect.poll(() => hung().filter(alive)).toEqual([])
 }
 
-/* The modules are loaded after the PATH is set: Claude's `ps` runs with the environment of that moment. */
 /* eslint-disable @typescript-eslint/no-require-imports */
 
 test('Claude: a ps that never ends', async () => {
+    const { PS_ENV } = require('../../src/main/CodexSessionLocator') as typeof import('../../src/main/CodexSessionLocator')
+    // a copy of the environment as it was when some spec of this worker first loaded that file
+    PS_ENV.PATH = process.env.PATH
     const { ClaudeSessionSync } = require('../../src/main/ClaudeSessionSync') as typeof import('../../src/main/ClaudeSessionSync')
     tool('ps', `echo '${process.pid} ${SHELL} claude'; echo '${SHELL} 1 -zsh'`)
     fs.mkdirSync(path.join(root, 'sessions'))
@@ -71,6 +75,7 @@ test('Claude: a ps that never ends', async () => {
     expect(told).toEqual([])
     hang('ps', false)
     await sync.tick()
+    PS_ENV.PATH = PATH
     expect(told).toEqual([`t1 ${ONE}`])
 })
 
