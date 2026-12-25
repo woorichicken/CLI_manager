@@ -5,6 +5,8 @@ import { promisify } from 'util'
 
 const execAsync = promisify(exec)
 const LIST_LISTENERS = 'lsof -i -P -n -sTCP:LISTEN'
+/** Refresh waits for the read that runs: one that never ends would stop the list for good. */
+const READ_LIMIT = { timeout: 10_000 }
 
 /** The program's own port: a connected UDP socket is listed as `127.0.0.1:51348->127.0.0.1:9`. */
 function ownPort(address: string | undefined): number | undefined {
@@ -76,9 +78,9 @@ export class PortManager {
     private async runScan(scan: PortScan): Promise<void> {
         let ports: PortInfo[]
         try {
-            const { stdout } = await execAsync(LIST_LISTENERS)
+            const { stdout } = await execAsync(LIST_LISTENERS, READ_LIMIT)
             if (this.activeScan !== scan) return
-            ports = await this.parseLsof(stdout, this.lastPorts ?? [])
+            ports = await this.parseLsof(stdout, (this.lastPorts ?? []).filter(info => info.cwd || !scan.force))
         } catch (error: any) {
             if (error.code !== 1) console.error('lsof error:', error)
             ports = []
@@ -137,7 +139,7 @@ export class PortManager {
     private async foldersOf(pids: number[]): Promise<Map<number, string>> {
         const folders = new Map<number, string>()
         if (pids.length === 0) return folders
-        const { stdout } = await execAsync(`lsof -a -p ${[...new Set(pids)].join(',')} -d cwd -F pn`)
+        const { stdout } = await execAsync(`lsof -a -p ${[...new Set(pids)].join(',')} -d cwd -F pn`, READ_LIMIT)
             .catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }))
         let pid = 0
         for (const line of stdout.split('\n')) {
@@ -160,7 +162,7 @@ export class PortManager {
     public async killProcess(pid: number): Promise<boolean> {
         const shown = (this.lastPorts ?? []).filter(info => info.pid === pid)
         try {
-            const { stdout } = await execAsync(LIST_LISTENERS)
+            const { stdout } = await execAsync(LIST_LISTENERS, READ_LIMIT)
             const stillThere = stdout.split('\n').some(line => {
                 const [command, owner, , , , , , , address] = line.trim().split(/\s+/)
                 return Number(owner) === pid && shown.some(info => info.command === command && info.port === ownPort(address))
