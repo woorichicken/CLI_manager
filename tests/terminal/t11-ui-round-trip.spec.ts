@@ -84,7 +84,8 @@ test('enabling and disabling the integration through the UI leaves config as fou
         settings: { theme: 'dark', fontSize: 14, defaultShell: 'zsh', defaultEditor: 'vscode',
             hasCompletedOnboarding: true, portFilter: { enabled: false, minPort: 3000, maxPort: 9000 },
             hooks: { enabled: true, claudeCode: { enabled: true, detectRunning: true, detectReady: true,
-                     detectError: false, showInSidebar: true, autoDismissSeconds: 5 } } }
+                     detectError: false, showInSidebar: true, autoDismissSeconds: 5 } },
+            controlApi: { enabled: false } }
     }))
 
     const app = await electron.launch({
@@ -92,6 +93,7 @@ test('enabling and disabling the integration through the UI leaves config as fou
         env: {
             ...process.env,
             HOME: home,
+            CLIMANAGER_HOME: path.join(home, '.climanager'),
             CLIMANGER_TEST_USERDATA: userData,
             CLIMANAGER_ALLOW_HOOK_INSTALL: '1',
             CLIMANGER_TEST_HEADLESS: '1'
