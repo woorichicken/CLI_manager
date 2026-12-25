@@ -296,6 +296,12 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 (2026-12-20, content 7eb39243) — `tidied: 13 → 16 lines (kept 1 · merged 0 · retired 0 · added 3)`. 빼거나 합친 것 없이 새 교훈 셋만 더했다. 실패가 아니라 실행 기록만 보면 정리가 된 줄 안다.
 - 트리거 — 늘기만 한 정리가 한 봇에서 사흘 넘게 이어지면. 후보: 기록 줄에 「grew」 표시, 날짜 줄이 한도를 넘지 않을 때 add 만 있는 초안은 `nothing_to_tidy` 로 돌려보내기. 매일 아침 보고(june `~/.climanager/bin/bot-tidy-report.mjs`)가 이 경우를 `늘기만` 으로 센다.
 
+### 봇 기억 — 정리할 수 없는 MEMORY.md 여도 밤마다 봇을 깨운다
+
+- 관찰 (2026-12-25, 임시 폴더의 봇 집과 진짜 `CronService` 로 열두 밤을 돌림) — 정리는 봇을 깨워 초안을 받은 **뒤에** `MEMORY.md` 를 검사한다(`src/main/CronService.ts` `runBot` → `tidyOutcome`). 그래서 어떤 초안도 통과할 수 없는 파일이면 열 밤을 깨워 쓸 수 없는 초안을 쓰게 하고, 열 번 이어 실패한 뒤에야 작업이 꺼진다(`BOT_TIDY_FAILURE_LIMIT`). 그런 파일 셋: ① 줄 끝이 섞임(`mixed_eol`) ② 봇의 날짜 줄이 비밀값처럼 보임 — 초안에 넣으면 `secret`, 빼면 `unhandled` ③ 봇의 날짜 줄이 1,000자를 넘음 — 넣으면 `bad_draft`, 빼면 `unhandled`. 파일은 바뀌지 않고, 까닭은 실행 기록 · Bots 화면 · 봇 메뉴에 보인다.
+- 이것과 다른 것 — 주인 줄을 건드린 초안(`person_line`)도 봇이 같은 초안을 되풀이하면 열 밤을 간다. 다만 다음 부탁에 그 까닭이 실려 봇이 고칠 수 있다. 60줄을 넘은 것은 거절이 아니라 알림이다.
+- 트리거 — 같은 까닭의 거절이 이틀 넘게 이어졌다는 제보, 또는 `runBot` 의 깨우기를 다시 만질 때. 방향: 깨우기 전에 파일만 보고 알 수 있는 것을 먼저 검사해, 걸리면 봇을 깨우지 않고 그 까닭으로 실패를 적는다(안 해 봄).
+
 ### T234 「a Map tab in front keeps the Chat keys」가 origin/main 에서도 흔들린다
 
 - 관찰 (2026-12-20, fb-1220 bots r2) — origin/main 빌드에서 `--repeat-each=10` 4/10 실패, fb-1220-bots 브랜치는 0/10(전체 묶음에서 한 번 실패). 제품 결함인지 시험 대기 문제인지는 아직 안 가렸다.
