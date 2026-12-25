@@ -21,6 +21,16 @@ interface ItemAskBoxProps {
     onEscape?: () => void
 }
 
+/** One press answers once: neither the second click of a double-click nor a key held down goes on to a question that came up in between. */
+const oncePerPress = (act: () => void): Pick<React.ComponentProps<'button'>, 'onClick' | 'onKeyDown'> => ({
+    onClick: (e) => {
+        if (e.detail < 2) act()
+    },
+    onKeyDown: (e) => {
+        if (e.key === 'Enter' && e.repeat) e.preventDefault()
+    }
+})
+
 /**
  * A needs_you item's question: the words, a button per quick reply, and a box for an answer in
  * the user's own words. Answering sends it to main, which moves the item back to working.
@@ -90,7 +100,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                             key={reply}
                             data-testid="checklist-item-reply"
                             disabled={sending || reading}
-                            onClick={() => void answerWith(reply)}
+                            {...oncePerPress(() => void answerWith(reply))}
                             className="rounded border border-amber-400/40 px-1.5 h-5 text-[11px] text-amber-100 hover:bg-amber-500/20 disabled:opacity-40"
                         >
                             {reply}
@@ -112,13 +122,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                 <button
                     data-testid="checklist-item-answer-send"
                     disabled={sending || reading || !text.trim()}
-                    onClick={(e) => {
-                        // nor does the second click of a double-click
-                        if (e.detail < 2) void answerTyped()
-                    }}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter' && e.repeat) e.preventDefault()
-                    }}
+                    {...oncePerPress(() => void answerTyped())}
                     className="shrink-0 p-1 rounded text-amber-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
                     title="Send answer (Enter)"
                     aria-label="Send answer"

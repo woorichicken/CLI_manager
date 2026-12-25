@@ -393,7 +393,7 @@ export class RemoteBots {
             return { ok: false, message: errorText(error) }
         }
         if (answer.status >= 500) return unknown()
-        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
+        if (answer.status !== 200) return { ok: false, refused: true, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
         return { ok: true }
     }
 
