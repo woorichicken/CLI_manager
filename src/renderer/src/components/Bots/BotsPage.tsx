@@ -243,6 +243,13 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
     }, [target, refresh, reload, bot?.details?.home, otherMacs])
 
     const selectedKey = target ? botsPageKey(target) : null
+    const pick = (next: BotsPageTarget): void => {
+        const isAnotherBot = botsPageKey(next) !== selectedKey
+        if (isAnotherBot) noteScreenChoice()
+        setTarget(next)
+        setEditing(null)
+        setSection(null)
+    }
     const isFormOpen = editing !== null && target !== null && (!target.hostId || Boolean(editing.there))
     const remoteHosts = hosts.filter((host: RemoteBotHost) => host.bots.length > 0 || host.problem)
 
@@ -266,7 +273,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                     const count = cronsOfBot(allCrons, entry.name)?.length ?? 0
                                     return count > 0 ? `${count} job${count === 1 ? '' : 's'}` : undefined
                                 })()}
-                                onPick={() => { setTarget({ name: entry.name }); setEditing(null); setSection(null) }}
+                                onPick={() => pick({ name: entry.name })}
                             />
                         ))}
                     </div>
@@ -282,7 +289,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                         host={host}
                                         bot={entry}
                                         selected={selectedKey === rowKey}
-                                        onPick={() => { setTarget({ hostId: host.hostId, name: entry.name }); setEditing(null); setSection(null) }}
+                                        onPick={() => pick({ hostId: host.hostId, name: entry.name })}
                                     />
                                 )
                             })}
