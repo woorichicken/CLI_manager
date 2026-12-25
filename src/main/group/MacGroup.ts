@@ -619,12 +619,14 @@ export class MacGroup {
             if (!group || !row) return true
             if (group.id === left.group.id) return false
             const isKnown = [...left.ids, ...(this.kept.group ? this.idsOf(this.kept.group) : [])].includes(group.id)
+            const out = left.group.rows.find((entry) => entry.id === id)
+            // it says itself that it left the one it was taken out of: the group it is in now is one it joined since
+            if (!isKnown && out && [...left.ids, left.group.id].some((known) => (said.left?.[known] ?? -1) >= out.version)) return true
             // a group of others that it joined since is not the one it was taken out of
             const was = new Set(liveRows(left.group).map((entry) => entry.id))
             if (!isKnown && !liveRows(group).some((entry) => was.has(entry.id))) return true
             // it has the group under another id, so the word was about a group it does not know: told again under that one.
             // One that somebody confirmed there since is a newer word, and this Mac hears of it
-            const out = left.group.rows.find((entry) => entry.id === id)
             if (out && row.version < out.version && (isKnown || row.by === me)) {
                 left.group = { ...left.group, id: group.id }
                 left.told = false
@@ -751,8 +753,10 @@ export class MacGroup {
         const row = liveRows(group).find((entry) => entry.id === macId)
         if (!group || !row || info.group?.id === group.id) return false
         const ids = this.idsOf(group)
-        // it may have left it under an id it went by there; one that is in it under such an id left an older one
-        if (info.group && ids.includes(info.group.id) && liveRows(info.group).some((entry) => entry.id === macId)) return false
+        // it may have left it under an id it went by there. One that is in a group with this Mac now, or in this one under
+        // such an id, left before that: leaving a group ends it there
+        const theirs = liveRows(info.group).map((entry) => entry.id)
+        if (info.group && theirs.includes(macId) && (theirs.includes(this.deps.me().id) || ids.includes(info.group.id))) return false
         const version = Math.max(-1, ...ids.map((id) => info.left?.[id] ?? -1))
         if (version < row.version) return false
         return this.mergeWith({ ...group, rows: group.rows.map((entry) => (entry.id === macId ? { ...entry, version, removed: true as const, at: this.now(), by: macId } : entry)) }, macId)

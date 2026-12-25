@@ -389,6 +389,94 @@ for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) 
         })
     }
 
+    for (const under of ['the id it still has', 'one it lost']) {
+        test(`a member that was out and is in again, while the id changed, stays with a Mac that was off: it left under ${under}`, async () => {
+            test.skip(older.includes('Office'), 'the older app takes nobody in that still says it is in a group')
+            const names = ['Book', 'Studio', 'Office', 'Mini', 'Air']
+            for (const name of names) add(name)
+            ids(['group-aaaa', 'group-cccc', 'group-eeee'])
+            const off = (name: string, isOff: boolean): void => { sim.macs.get(name)!.sim.down = isOff }
+            const relink = (): void => { for (const a of names) for (const b of names) if (a < b) both(a, b) }
+            relink()
+            await sim.round(3)
+            // Mini and Air each hold an old group of Office with a lower id, and have not heard that they are out
+            for (const name of ['Mini', 'Air']) {
+                expect(await sim.confirm('Office', name)).toEqual({ ok: true })
+                await sim.round(3)
+                await away(name, true)
+                g('Office').remove(sim.id(name))
+                relink()
+                await sim.round(3)
+            }
+            expect(await sim.confirm('Office', 'Book', 'Studio')).toEqual({ ok: true })
+            await sim.round(4)
+            const inAgain = async (name: string): Promise<void> => {
+                expect(await sim.confirm('Office', name)).toEqual({ ok: true })
+                off(name, false)
+                relink()
+                await sim.round(6)
+            }
+            await away('Studio', true)
+            if (under === 'one it lost') await inAgain('Air')
+            await away('Book', true)
+            g('Office').remove(sim.id('Studio'))
+            relink()
+            off('Studio', false)
+            await sim.round(80)
+            relink()
+            await sim.round(2)
+            expect(sim.members('Studio'), 'it heard').toBeNull()
+            await inAgain('Mini')
+            expect(await sim.confirm('Office', 'Studio')).toEqual({ ok: true })
+            await sim.round(4)
+            const all = under === 'one it lost' ? ['Air', 'Book', 'Mini', 'Office', 'Studio'] : ['Book', 'Mini', 'Office', 'Studio']
+            expect(sim.members('Studio')).toEqual(all)
+            expect(g('Book').group?.id, 'it has not heard of the last id').not.toBe(g('Studio').group?.id)
+
+            for (const name of ['Office', 'Mini', 'Air']) off(name, true)
+            off('Book', false)
+            await sim.round(20)
+            const entries = (): string[] => sim.macs.get('Book')!.names.map((known) => known.name)
+            expect(sim.members('Book')).toEqual(all)
+            expect(entries()).toContain('Studio')
+            for (const name of ['Office', 'Mini', 'Air']) off(name, false)
+            await sim.round(60)
+            for (const name of all) expect(sim.members(name), name).toEqual(all)
+            expect(entries()).toContain('Studio')
+        })
+    }
+
+    for (const gap of ['this one slept before it asked', 'its app was closed for an hour']) {
+        test(`two Macs that were taken out make a group of their own: nobody is waited for any more (${gap})`, async () => {
+            await group('Book', 'Studio', 'Office')
+            const studio = sim.macs.get('Studio')!.sim
+            studio.appClosed = gap.startsWith('its app')
+            await sim.round(1)
+            g('Book').remove(sim.id('Studio'))
+            g('Book').remove(sim.id('Office'))
+            await sim.round(1)
+            if (studio.appClosed) await sim.round(360)
+            else sim.macs.get('Book')!.sim.down = true
+            studio.appClosed = false
+            sim.readTold()
+            await sim.round(2)
+            both('Studio', 'Office')
+            both('Book', 'Studio')
+            both('Book', 'Office')
+            await sim.round(1)
+            expect(sim.members('Studio'), 'it heard').toBeNull()
+            expect(await sim.confirm('Studio', 'Office')).toEqual({ ok: true })
+            expect(sim.view('Book').leaving.map((left) => left.id), 'not asked since').toContain(sim.id('Studio'))
+            await sim.round(3)
+            sim.macs.get('Book')!.sim.down = false
+            // it asks every ten minutes by then
+            await sim.round(130)
+            expect(sim.view('Book').leaving).toEqual([])
+            expect(sim.members('Book')).toBeNull()
+            expect(sim.members('Studio')).toEqual(['Office', 'Studio'])
+        })
+    }
+
     test('a Mac the person took out does not come back by the old news of one that was added and had not heard yet', async () => {
         await group('Book', 'Office', 'Studio')
         g('Book').remove(sim.id('Studio'))
