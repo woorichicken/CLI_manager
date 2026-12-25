@@ -13,6 +13,7 @@ import { owner, type Owner } from './fixtures/owner-mac'
 const ADVICE = 'The request may have reached it — look before sending it again.'
 const JOB = { name: 'Morning', schedule: '0 8 * * *', agent: 'claude', cwd: '/tmp', prompt: 'go' }
 const CUT = 'Connection to mini closed by remote host.'
+const KEPT = 'Stdio forwarding request failed: Session open refused by peer'
 const THEIRS = '{"error":{"code":"theirs","message":"theirs"}}'
 
 interface Answer {
@@ -44,6 +45,7 @@ test.describe('T1528 a passed-on call whose answer was lost', () => {
             'case "$step" in',
             `  "done, then cut") '${works}' "$@" > /dev/null; echo '${CUT}' >&2; exit 255 ;;`,
             '  "says "*) echo "${step#says }" >&2; sleep 0.1; exit 255 ;;',
+            '  "hop says "*) echo "${step#hop says }" >&2; echo "Connection closed by UNKNOWN port 65535" >&2; sleep 0.1; exit 255 ;;',
             '  "gate") echo "climanager: this Mac is not in the group" >&2; sleep 0.1; exit 77 ;;',
             '  "answers "*) printf "HTTP/1.1 %s Said\\r\\nContent-Type: application/json\\r\\nContent-Length: ${#body}\\r\\nConnection: close\\r\\n\\r\\n%s" "${step#answers }" "$body" ;;',
             '  "silent") exec sleep 30 ;;',
@@ -131,14 +133,23 @@ test.describe('T1528 a passed-on call whose answer was lost', () => {
     })
 
     test('nothing was sent: nothing is added', async () => {
-        for (const step of ['says ssh: connect to host mini port 22: Connection refused', 'says someone@mini: Permission denied (publickey).', 'gate']) {
+        for (const step of ['says ssh: connect to host mini port 22: Connection refused', 'says someone@mini: Permission denied (publickey).', 'hop says ssh: connect to host jump port 22: Connection refused', 'gate']) {
             next(step)
             const { status, error } = await call('POST', '/v1/crons', JOB)
             expect([status, Object.keys(error), error.code], step).toEqual([502, ['code', 'message'], 'ssh_failed'])
             expect(error.message).not.toContain(ADVICE)
         }
         expect((await ask('/v1/hosts/Mini/api/v1/crons', 'HEAD')).status).toBe(400)
+        // the app there is closed: over the connection that is kept open ssh says it in other words
+        next(`says ${KEPT}`, 'works', `says ${KEPT}`)
+        const closed = await call('POST', '/v1/crons', JOB)
+        expect([closed.status, Object.keys(closed.error), closed.error.code]).toEqual([409, ['code', 'message'], 'remote_api_off'])
         expect(mini.crons.list()).toEqual([])
+    })
+
+    test('a host on the way that was cut later than that: the caller is told to look first', async () => {
+        next('hop says Connection to jump closed by remote host.')
+        expect((await call('POST', '/v1/crons', JOB)).error).toMatchObject({ code: 'ssh_failed', mayHaveReached: true })
     })
 
     test('what that Mac answered itself comes back as it is', async () => {
