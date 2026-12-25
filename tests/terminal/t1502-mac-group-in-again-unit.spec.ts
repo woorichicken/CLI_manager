@@ -71,6 +71,63 @@ for (const names of [['Book', 'Studio'], ['Book', 'Office', 'Studio']]) {
     })
 }
 
+for (const heard of [false, true]) {
+    test(`a Mac with a login of the app's, taken out while it was off and picked again, ${heard ? 'having heard' : 'before it heard'}: the login is made again`, async () => {
+        test.setTimeout(60_000)
+        for (const name of ['Book', 'Studio']) await net.add(name)
+        net.own('Book', 'Studio')
+        await net.round(3)
+        const [book, studio] = [net.macs.get('Book')!, net.macs.get('Studio')!]
+        const directions = (): string[] => book.group.view().candidates.flatMap((mac) => mac.needs.map(({ from, to }) => `${from} into ${to}`))
+        expect(directions()).toEqual(['Studio into Book'])
+        expect(await book.group.confirm([net.id('Studio')])).toEqual({ ok: true })
+        await net.round(5)
+        expect(opens('Studio', 'Book')).toBe('in')
+        studio.sim.down = true
+        await net.round(1)
+        expect(book.group.remove(net.id('Studio'))).toEqual({ ok: true })
+        await net.round(8)
+        net.own('Book', 'Studio')
+        studio.sim.down = false
+        if (heard) await net.round(20)
+        else await net.net.round()
+        expect(studio.group.members().length > 0, 'it says it is in the group').toBe(!heard)
+        await book.group.look()
+        expect(directions(), 'the window says which login will be made').toEqual(['Studio into Book'])
+
+        expect(await book.group.confirm([net.id('Studio')])).toEqual({ ok: true })
+        await net.round(10)
+        for (const mac of [book, studio]) expect(mac.group.members()).toHaveLength(2)
+        expect(opens('Studio', 'Book')).toBe('in')
+        expect(lines('Book')).toBe(1)
+    })
+}
+
+test('a Mac with logins of the person\'s own, picked again before it heard that it is out: no login is made', async () => {
+    test.setTimeout(60_000)
+    for (const name of ['Book', 'Studio']) await net.add(name)
+    net.own('Book', 'Studio')
+    net.own('Studio', 'Book')
+    await net.round(3)
+    const [book, studio] = [net.macs.get('Book')!, net.macs.get('Studio')!]
+    expect(await book.group.confirm([net.id('Studio')])).toEqual({ ok: true })
+    await net.round(3)
+    studio.sim.down = true
+    await net.round(1)
+    book.group.remove(net.id('Studio'))
+    await net.round(8)
+    net.own('Book', 'Studio')
+    studio.sim.down = false
+    await net.net.round()
+    expect(studio.group.members(), 'it has not heard').toHaveLength(2)
+    await book.group.look()
+    expect(book.group.view().candidates.map((mac) => mac.needs)).toEqual([[]])
+    expect(await book.group.confirm([net.id('Studio')])).toEqual({ ok: true })
+    await net.round(8)
+    for (const mac of [book, studio]) expect(mac.group.members()).toHaveLength(2)
+    expect([lines('Book'), lines('Studio')]).toEqual([0, 0])
+})
+
 test('a Mac in a group with others is refused as before, and nothing is changed', async () => {
     test.setTimeout(60_000)
     for (const name of ['Book', 'Studio', 'Other']) await net.add(name)
