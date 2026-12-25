@@ -610,18 +610,6 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 켠 뒤 첫 재시작에 셸이 끊긴다는 제보.
 - Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다(Stage 2 와 한 번에).
 
-### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
-- PR 2026-12-12 night-1212: #355 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
-- Evidence:
-  1. `src/main/plugins/PluginServer.ts:200-204` — 서버 로그가 `PluginServer.logLines` 와 `PluginManager` 의 `Live.log` 두 곳에 200줄씩 이중 저장된다. `PluginServer.log` getter 는 앱 코드에서 더 이상 읽지 않는다(직접 `PluginServer` 유닛 시험 T218 만 사용 — 플러그인당 최대 ~200KB 중복).
-  2. `src/main/plugins/PluginManager.ts:42` (`PANEL_TOKEN_URL`) · `src/main/plugins/pluginPanel.ts:150-152` (`cleanUrl`) — `climanager-plugin://plugin/[^/\s)]+/` 패턴이 토큰 뒤 `/` 를 요구한다. `climanager-plugin://plugin/<token>` 처럼 `/` 없이 적은 개발자 로그에는 토큰이 남는다(`docs/decisions/0016`·`docs/architecture/plugins.md` 의 "never enters the log" / "never leaks" 표현이 과장).
-  3. `src/renderer/src/components/Plugins/PluginPanelView.tsx:51` — `data.text` 를 길이 자름 없이 `window.api.logPluginPanelError` IPC 로 넘긴다. 브리지(1,000자 상한)를 우회한 raw `postMessage` 가 거대 문자열을 보내면 main `recordPanelLog` 가 `appendLog` 의 500자 절단 전에 정규식 2번을 전체 문자열에 돌린다.
-- Why deferred: 세 건 모두 차단 결함이 아닌 MINOR 라 #318(GO) 머지 뒤 후속 정리로 분리했다.
-- Trigger: 플러그인 개발 ②(패널 피드백) 구현이나 `src/main/plugins/` (`PluginServer`·`PluginManager`·`pluginPanel`·`PluginPanelView`) 를 다시 만질 때 함께 정리한다.
-- Fix direction: (1) `PluginServer` 에 `onLog` 가 주어지면 내부 `logLines` 저장을 생략하거나 로그 버퍼를 한 곳으로 통합(T218 의 `PluginServer` 단독 시험 유지). (2) `PANEL_TOKEN_URL`·`cleanUrl` 의 뒤 `/` 를 선택(`/?`)으로 바꾸고 토큰 없는 꼬리 처리 + 단위 시험 추가. (3) `PluginPanelView.tsx:51` 과 `PluginManager.recordPanelLog` 입구에서 문자열을 먼저 상한(예: 1,000자)으로 자른 뒤 정규식을 적용.
-- Owner: 없음
-
 ### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
 - Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
 - Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림). 12-05 갈래 3: 진짜 claude 2.1.337 수동 `/compact` 가 `ESC[H`+줄마다 `ESC[2K` 로 화면 줄을 지움을 녹화로 확정(T368). 갈래 4(PR #312, 838affe — 제보 셋에 코멘트, 보류 유지): 그 지우기 앞에 `ESC[2J` 를 넣어 화면을 스크롤백으로 올림 — 렌더링 불변식 8, T369·T370. **idle 자동 압축이 같은 지우기인지는 아직 미재현**이라 「Compacted while idle」 제보가 고쳐졌다고는 못 한다. #312 에 남은 한계(독립 리뷰 `~/Downloads/_batches/term-loss-1205/reports/review-a11.md`): F1 T369 녹화 재생이 50ms 보류 내보내기를 흉내 내지 않는다(지우기가 50ms 넘게 끊긴 녹화면 앱과 셈이 다르다) · F3 Enter 뒤 1초 안에 끝난 `/compact` 는 키 창에 걸려 안 올라간다(실측 5.7초) · 실제 Codex 오탐 0 은 사용량 한도로 답이 안 흐른 시작·끝 화면뿐인 녹화에서 잰 것 — 답이 흐르는 Codex 녹화로 다시 잴 것.
@@ -668,15 +656,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 이번 회차는 문구만(UI 를 새로 만들지 않음).
 - Trigger: 포트 겹침 제보가 다시 오거나 폰 설정 칸을 고칠 때.
 - Fix direction: Settings › Phone 에 포트 칸(1024–65535, 바꾸면 서버 재시작) + 문구를 「change it in Settings › Phone」로.
-- Owner: 없음
-
-### T307 분할 칸 단언이 main 에서 실패한다
-- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-05 fb-1205b 갈래 C(겹치는 스펙으로 돌림).
-- Evidence: `t307-chat-find-button.spec.ts` 「split 1280px」 — 찾기 버튼과 메모 토글 y 차이 2.34px(origin/main af23a47 빌드) · 2.84px(이 브랜치) > 허용 2px. 분할 칸 머리 높이(h-7) 뒤 메모 자리가 소수점만큼 다르다.
-- Why deferred: 이번 변경 밖(옛 빌드에서 이미 실패).
-- Trigger: 다음에 T307·분할 칸 머리를 만질 때.
-- Fix direction: 메모 토글과 찾기 버튼의 top 기준을 같은 상자로 맞추거나, 시험 허용을 3px 로(원인부터 확인).
 - Owner: 없음
 
 ### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋
@@ -758,15 +737,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: muse 를 에이전트로 볼지(로고·Chat·상태 점까지 갈지) 사람 결정.
 - Trigger: 96bf17be 처리 때 · muse 를 Agent ▾ 로 거르고 싶다는 제보.
 - Fix direction: 거르기만이면 `agentOfCommand` 에 muse 를 더하고 Agent ▾ 에 「Muse」 줄 — Chat·상태 점은 따로.
-- Owner: 없음
-
-### T150 「sessions show working and waiting」 — 3회 중 1회 working 0
-- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-03 작업 세션 e2b3bf58 보고.
-- Evidence: `t150-system-monitor.spec.ts:60` — 3번 돌려 1번 working 0. WORK 모의 에이전트가 뜨기 전에 시험이 「go」를 보내는 경쟁으로 추정(확인 안 함).
-- Why deferred: 그 회차 범위 밖.
-- Trigger: T150 이 한 번 더 떨어질 때 · System Monitor 세션 수가 틀렸다는 제보.
-- Fix direction: 모의 에이전트의 시작 표식(`waitForBufferText`)을 기다린 뒤 go — 제품 쪽 경쟁이 아닌지 먼저 화면으로 확인.
 - Owner: 없음
 
 ### Board·Map 세션 칸 — #262 리뷰 nit 셋(N2~N4)
@@ -1090,14 +1060,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: `GET /v1/sessions/:id/prompt` → `ConversationService` 의 카드(보기·강조·서명) · `POST /v1/sessions/:id/prompt` `{ signature, choice | text }` → `prompt-answer` 와 같은 서명 확인(바뀌었으면 409 `prompt_changed`). MCP 도구 둘 · `clim prompt` · 폰 아님(0009).
 - Owner: 없음
 
-### `check:publish` 의 「unpushed release commit」이 `docs(release-todos)` 커밋을 릴리즈로 읽는다
-- PR 2026-12-12 night-1212: #342 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-28 fb-1128 팀장 — `git switch -c <브랜치> origin/main` 으로 딴 브랜치(upstream = origin/main)에서 ship-bar `check:publish` 가 exit 1.
-- Evidence: `scripts/prepublish-check.cjs:194-205` — `@{upstream}..HEAD` 커밋 제목을 `/릴리즈|release|chore: v\d/i` 로 보고, `docs(release-todos): …` 한 줄이 걸려 FAIL. upstream 을 제 원격 브랜치로 바꾸자(`git branch -u origin/<브랜치>`) 통과. 같은 회차 sidebar 브랜치는 처음부터 제 원격을 추적해 통과했다.
-- Why deferred: 이번 범위(제보) 밖이고, 우회(upstream 바로잡기)가 한 줄이다.
-- Trigger: 다음에 이 FAIL 을 또 보거나 prepublish-check 를 만질 때 → 정규식을 버전 꼴(`release v\d`·`chore: v\d`·`릴리즈 \d`)로 좁히고, upstream 이 기본 브랜치면 그 검사를 건너뛴다. 시험: `release-todos` 제목 커밋은 통과 · `chore: v1.39.0` 은 FAIL.
-- Owner: 없음
-
 ### Grok CLI(`grok`, xAI Grok Build) 붙이기 — 설치·실제 화면 녹화가 먼저
 - Discovered: 2026-11-27 `/opensource` 조사(사람: 「opencode 까지 하고 나머지는 백로그로」). 브리프 `~/Downloads/_batches/agents-port-1127/port-grok.md`(ovis 175d24c MIT · herdr e8d7d97 Apache-2.0).
 - Evidence: 설치 `curl -fsSL https://x.ai/cli/install.sh | bash` → `~/.grok/bin`, 데이터 `$GROK_HOME` 또는 `~/.grok`(이 Mac 에 없음). 대화 `<home>/sessions/<cwd 그룹>/<id>/updates.jsonl` — ACP `session/update` 줄(`user_message_chunk`·`agent_message_chunk`·`tool_call`/`tool_call_update`(toolCallId 로 합침)·`turn_completed`·`rewind_marker`). 재시작 `grok --resume <id>`, fork 없음. 멈추기는 Esc 가 아니라 Ctrl+C(권한 패널에서 Esc 는 포커스만 옮김), 작업 중 Enter 는 대기열. **세션 묶기가 가장 어렵다** — grok 은 옛 세션의 `events.jsonl` 도 계속 열어 두어 `lsof` 만으로는 못 고르고, ovis 는 herdr 훅(`~/.grok/hooks/herdr.json`, `SessionStart` 만 — 따로 소유한 파일이라 0002 와 충돌 없음)에서 id 를 받는데 TUI 안 `/resume` 은 훅이 안 불린다. 화면 규칙 herdr `grok.toml` 13개(작업 중 `⠋… [stop]`·`esc:cancel`, 질문 `┃ N (○)`). 옮길 원본 시험: `grok.test.ts` 48건 중 순수 파싱 약 15 + 픽스처 4개.
@@ -1228,14 +1190,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 제보는 Claude 세션이었다.
 - Trigger: Codex 스레드에서 권한이 풀린다는 제보가 오면 — 실제 codex 로 fork 해 자식 화면의 승인 모드를 잰다.
 - 같이 볼 것(#158 diff 리뷰 minor): Claude `don't ask` 모드의 화면 문구가 미실측이라 그 모드는 fork 에 안 붙고 예전 동작으로 떨어진다 · 구분자가 있는 별칭(`prepare && claude --dangerously-skip-permissions`) 안의 skip 플래그는 빼지 못해 그 플래그가 이긴다.
-- Owner: 없음
-
-### T58 「a folder made from the All view menu…」 실제 마우스 끌기 — 묶음 실행에서 간헐 실패
-- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-17 fb-1117 작업 세션 C.
-- Evidence: 묶음 첫 실행에서 1회 `data-drop-state` idle 로 실패, 단독 3회 반복 3/3 통과, 옛 코드 실행에서도 통과.
-- Why deferred: 코드 변경과 무관한 부하 간헐로 판단.
-- Trigger: 같은 시험이 다시 떨어질 때 — `--repeat-each=10` 으로 부하 아래 재현해 끌기 사이 대기를 상태 기반으로 바꾼다.
 - Owner: 없음
 
 ### 시험 하네스 `launchAppWithWorkspaces` 기본 경로가 저장소 루트 — 이 머신의 워크트리를 세션으로 붙인다
@@ -1552,18 +1506,6 @@ Any session may append to `## Open` without running a curation skill.
 - 부분 해결 (2026-11-05 resize-anchor-1105): 높이 변경은 이제 `src/shared/terminalResize.ts`(렌더러·미러 공용)가 「화면 아래 기준」으로 한다 — 커서 아래에 입력 상자가 있는 TUI 는
   줄 때 위 줄을 스크롤백으로, 늘 때는 **화면이 찼을 때만** 스크롤백에서 되돌린다(짧은 프로그램 위의 복원 구분선은 안 끌어내린다, T86). 남은 것: ① 커서가 **맨 아래 줄**에 있는 경우는
   xterm 기본(늘 때 끌어내림) 그대로다 — 셸 프롬프트의 정석 동작이라 바꾸지 않았다. ② 크기 변경 없이 사라진 477ecebd 계열(원본 바이트 링버퍼 제안)은 그대로 열려 있다.
-- Owner: 없음
-
-### `electron-vite.config.ts` — 이 설정 파일은 읽히지 않는다
-- PR 2026-12-12 night-1212: #344 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-10-13, StrictMode 확인용 개발 번들을 만들다가.
-- Evidence: electron-vite 는 `electron.vite.config.*` 를 찾는다. 같은 내용으로 `--config` 를 주면 `Cannot find package '@vitejs/plugin-react'` 로
-  죽는다 — 그 플러그인은 설치돼 있지 않다(`ls node_modules/@vitejs` 없음). 지금 빌드는 기본 설정(esbuild JSX)으로 돌고 `@renderer` alias 도 없다.
-- Why deferred: 빌드는 정상이고, 이름을 바꾸면 플러그인 설치·alias 사용처 확인까지 따라오는 별개 변경이다.
-- Trigger: 빌드 설정(alias·React 플러그인·Fast Refresh)을 실제로 바꾸려 할 때 — 그 전에 이 파일이 읽히는지부터 고친다.
-- Trigger hit: 2026-11-03 phone-1103 — 폰 페이지(렌더러 두 번째 입구)와 main `define` 이 필요해 **`electron.vite.config.ts`(점)를 새로 만들었다**:
-  기본값 그대로(main·preload `{}`) + 렌더러 입구 둘 + `manifest: true` + main `define`(ws 스위치). 빌드 결과 main 크기 2,151.93 kB 그대로(전후 같음).
-  하이픈 파일은 손대지 않았다 — 지우거나 합치는 일(React 플러그인·`@renderer` alias 를 실제로 켤지)이 남았다.
 - Owner: 없음
 
 ### `src/renderer/src/App.tsx` — 렌더러가 새로 뜨면 보고 있던 세션이 선택돼 있지 않다
