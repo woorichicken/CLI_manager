@@ -3043,10 +3043,10 @@ export class ControlApiService {
         }
         const { me, candidates, macs: members } = group.view()
         const known = [me, ...this.membersByName(members), ...candidates]
-        const picked = new Map(macs.map((ref: string) => groupMac(ref, known)).map((mac) => [mac.id, mac.name]))
+        const picked = new Map(macs.map((ref: string) => groupMac(ref, known, this.deps.remoteHosts?.())).map((mac) => [mac.id, mac.name]))
         const answer = await group.join([...picked.keys()])
         if (!answer.ok && (answer.update?.length || answer.silent?.length)) throw new ControlApiError(409, 'needs_update', answer.message, { update: answer.update, silent: answer.silent })
-        if (!answer.ok && answer.needs) throw new ControlApiError(409, 'needs_logins', `${answer.message} CLI Manager can make these ssh logins once the person agrees: Settings › Remote hosts › My Macs.`, { needs: answer.needs })
+        if (!answer.ok && answer.needs) throw new ControlApiError(409, 'needs_logins', `${answer.message} A Mac that has an entry for the other one with runsCliManager off counts as one that cannot open it: turn that on there first. CLI Manager can make these ssh logins once the person agrees: Settings › Remote hosts › My Macs.`, { needs: answer.needs })
         if (!answer.ok) throw new ControlApiError(409, 'group_refused', answer.message)
         const names = (ids: string[]): string[] => ids.map((id) => picked.get(id) ?? id)
         return { added: names(answer.joined), already: names(answer.already), leftOut: answer.leftOut, group: group.info().group }
@@ -4612,12 +4612,22 @@ function remoteHostError(error: RemoteHostInputError | 'not_found'): ControlApiE
     return new ControlApiError(status, error, REMOTE_HOST_ERROR_TEXT[error])
 }
 
-/** A Mac by id, by the name My Macs shows, or by another name it has here. */
-function groupMac(ref: string, macs: ReadonlyArray<{ id: string; name: string; otherNames?: readonly string[] }>): { id: string; name: string } {
+/** A Mac by id, by the name My Macs shows, or by another name it has here. `entries`: Remote hosts, to say why one that is registered is not among them. */
+function groupMac(ref: string, macs: ReadonlyArray<{ id: string; name: string; otherNames?: readonly string[]; hostIds?: readonly string[] }>, entries: RemoteHost[] = []): { id: string; name: string } {
     const wanted = ref.trim().toLowerCase()
     const byId = macs.find((mac) => mac.id === ref.trim())
     const found = byId ? [byId] : macs.filter((mac) => [mac.name, ...(mac.otherNames ?? [])].some((name) => name.toLowerCase() === wanted))
     if (found.length > 1) throw new ControlApiError(409, 'ambiguous_mac', `More than one Mac is called "${ref}": use its id.`, { ids: found.map((mac) => mac.id) })
+    const entry = found.length ? undefined : findRemoteHost(entries, ref.trim())
+    if (entry) {
+        const listed = macs.find((mac) => mac.hostIds?.includes(entry.id))
+        if (listed) return listed
+        if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `"${entry.name}" is registered here, and turned off in Settings › Remote hosts. Turn it on, then try again in half a minute.`)
+        if (!entry.runsCliManager) {
+            throw new ControlApiError(409, 'not_cli_manager', `"${entry.name}" is registered here, and its entry does not say that CLI Manager runs there. Turn runsCliManager on (POST /v1/hosts/${encodeURIComponent(entry.id)} { "runsCliManager": true }, MCP update_host runs_cli_manager), then try again in half a minute.`)
+        }
+        throw new ControlApiError(409, 'not_heard_yet', `"${entry.name}" is registered here and has not answered yet. Try again in half a minute; if it stays so, turn it on, with CLI Manager open and its Control API on (Settings › Agents).`)
+    }
     if (!found.length) throw new ControlApiError(404, 'unknown_mac', `No Mac "${ref}" here: GET /v1/group lists members and candidates.`)
     return found[0]
 }

@@ -225,6 +225,49 @@ test('a call adds nobody while a Mac of the group is too old for it or does not 
     expect(all.map(lines)).toEqual([0, 0, 0])
 })
 
+test('a registered Mac that cannot be added yet is not called unknown: the answer says what to do', async () => {
+    test.setTimeout(60_000)
+    for (const name of ['Book', 'Office']) await net.add(name)
+    net.own('Office', 'Book')
+    net.own('Book', 'Office', { runsCliManager: false })
+    const { hosts } = net.macs.get('Book')!
+    const [{ id }] = hosts.list()
+    const book = api('Book')
+    const add = (ref = 'Office') => refused(() => book.addToMacGroup({ macs: [ref] }))
+    await net.round(3)
+    expect([await add(), await add(id), await add('Nobody')]).toEqual([[409, 'not_cli_manager'], [409, 'not_cli_manager'], [404, 'unknown_mac']])
+    expect((await mcp('Book', 'group_add_macs', { macs: ['Office'] })).text).toContain('runs_cli_manager')
+    hosts.update(id, { ...hosts.list()[0], runsCliManager: true, enabled: false } as never)
+    expect(await add()).toEqual([409, 'host_disabled'])
+    hosts.update(id, { ...hosts.list()[0], enabled: true } as never)
+    expect(await add(), 'on, and not asked yet').toEqual([409, 'not_heard_yet'])
+    expect(net.macs.get('Book')!.group.group, 'none of these changed anything').toBeNull()
+    await net.round(3)
+    expect(await book.addToMacGroup({ macs: [id] }), 'by the id of its entry').toMatchObject({ added: ['Office'] })
+})
+
+test('a Mac with a login of the app\'s, added by a call before it heard that it was taken out: refused, no login is made unasked', async () => {
+    test.setTimeout(60_000)
+    for (const name of ['Book', 'Studio']) await net.add(name)
+    net.own('Book', 'Studio')
+    await net.round(3)
+    const { group } = net.macs.get('Book')!
+    const studio = net.macs.get('Studio')!
+    expect(await group.confirm([net.id('Studio')])).toEqual({ ok: true })
+    await net.round(5)
+    studio.sim.down = true
+    await net.round(1)
+    group.remove(net.id('Studio'))
+    await net.round(8)
+    net.own('Book', 'Studio')
+    studio.sim.down = false
+    await net.net.round()
+    expect(studio.group.members(), 'it has not heard').toHaveLength(2)
+    const before = keys('Book')
+    expect(await refused(() => api('Book').addToMacGroup({ macs: ['Studio'] }))).toEqual([409, 'needs_logins'])
+    expect([keys('Book'), group.group]).toEqual([before, null])
+})
+
 test('an app that makes no logins shows none, and takes the yes for what it showed', async () => {
     const plain = new GroupNet()
     try {

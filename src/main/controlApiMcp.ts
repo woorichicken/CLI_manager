@@ -472,7 +472,7 @@ const TOOLS: ToolDefinition[] = [
             "Make Macs that are registered here and already open each other one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other's terminals, and with a first group the registered Macs that are not in it (leftOut) stop sharing notices, jobs, checklists, loops and the inbox. A Mac that is a member already comes back in already. Refused with needs_update when a Mac of the group is off or its CLI Manager is too old for this (the user updates it), with needs_logins when ssh logins would have to be made, and a Mac that is not registered is not known: the person does both in Settings › Remote hosts › My Macs.",
         inputSchema: {
             type: 'object',
-            properties: { macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates.' } },
+            properties: { macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates. A Mac just registered with add_host is one only with runs_cli_manager true, here and in the entry that Mac has for this one, and once it has answered (half a minute).' } },
             required: ['macs'],
             additionalProperties: false
         }
