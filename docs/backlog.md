@@ -152,6 +152,18 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
+### 꺼진 맥에 보낸 글을 맡아 두었다가 켜지면 전하기 (2026-12-25 사람 결정: 보류)
+
+- 지금 — 닿지 않는 맥의 세션에 글을 보내면 그 자리에서 거절하고(`remote_disconnected`) 맡아 두지 않는다. 늦게라도 전하는 것은 공지와 인박스 읽음뿐이다(결정 0034).
+- 근거 — `src/main/HostCatalog.ts` `inputRefusal` · `src/main/ControlApiService.ts` 의 `inputStopped(… 'remote_disconnected' …)`.
+- 트리거 — 꺼진 맥에 글을 보내려다 막히는 일이 실제로 생길 때. 방향: 늘 켜 둔 맥 하나가 맡았다가 그 맥이 켜지면 전한다. 그 전에는 시작하지 않는다.
+
+### 다른 맥에 「Save & run now」 뒤 바로 닫으면 저장만 되고 안 돈다 (2026-12-25 검토, 코드로만 읽음)
+
+- 관찰 — Autocron 폼에서 다른 맥을 골라 「Save & run now」를 누르고, 저장 답이 오기 전에 Cancel 이나 탭 닫기로 폼을 닫으면 작업은 그 맥에 저장되지만 돌지 않고, 안 돌았다는 말도 없다.
+- 근거 — `src/renderer/src/components/LoopDashboard/AutocronPanel.tsx` `save` 의 `saveOwnerCron` 바로 뒤 `if (closed.current) return`.
+- 트리거 — 「저장했는데 안 돌았다」는 제보. 방향: 닫혔어도 사람이 누른 실행은 끝까지 하고, 실패하면 알림으로.
+
 ### 옆 칸 한 줄 입력 · `&Mac` — 머지 전 검토에서 남긴 것 넷 (2026-12-24 decided3 검토, 코드로만 읽음)
 
 - 관찰
