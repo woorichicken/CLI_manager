@@ -227,7 +227,7 @@ test('a call adds nobody while a Mac of the group is too old for it or does not 
 
 test('a registered Mac that cannot be added yet is not called unknown: the answer says what to do', async () => {
     test.setTimeout(60_000)
-    for (const name of ['Book', 'Office']) await net.add(name)
+    for (const name of all) await net.add(name)
     net.own('Office', 'Book')
     net.own('Book', 'Office', { runsCliManager: false })
     const { hosts } = net.macs.get('Book')!
@@ -244,6 +244,14 @@ test('a registered Mac that cannot be added yet is not called unknown: the answe
     expect(net.macs.get('Book')!.group.group, 'none of these changed anything').toBeNull()
     await net.round(3)
     expect(await book.addToMacGroup({ macs: [id] }), 'by the id of its entry').toMatchObject({ added: ['Office'] })
+    // whoever lost the answer sends the same again
+    const { target } = hosts.list().find((host) => host.id === id)!
+    for (const ref of [id, target, net.id('Office')]) expect(await book.addToMacGroup({ macs: [ref] }), ref).toMatchObject({ added: [], already: ['Office'] })
+    twoWays('Office', 'Studio')
+    net.own('Studio', 'Book')
+    net.own('Book', 'Studio')
+    await net.round(3)
+    expect(await book.addToMacGroup({ macs: [id, 'Studio'] }), 'with a new one').toMatchObject({ added: ['Studio'], already: ['Office'] })
 })
 
 test('a Mac with a login of the app\'s, added by a call before it heard that it was taken out: refused, no login is made unasked', async () => {

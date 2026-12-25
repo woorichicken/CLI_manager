@@ -3085,9 +3085,9 @@ export class ControlApiService {
         return { removed: true, plan }
     }
 
-    private membersByName(members: MacGroupView['macs']): Array<{ id: string; name: string; otherNames: string[] }> {
+    private membersByName(members: MacGroupView['macs']): Array<{ id: string; name: string; otherNames: string[]; hostIds: string[] }> {
         const hosts = this.deps.remoteHosts?.() ?? []
-        return (members ?? []).map(({ id, name, hostIds }) => ({ id, name, otherNames: hosts.filter((host) => hostIds.includes(host.id)).map((host) => host.name) }))
+        return (members ?? []).map(({ id, name, hostIds }) => ({ id, name, hostIds, otherNames: hosts.filter((host) => hostIds.includes(host.id)).map((host) => host.name) }))
     }
 
     sessionsFromOtherMacs(): { enabled: boolean } {
@@ -4612,6 +4612,8 @@ function remoteHostError(error: RemoteHostInputError | 'not_found'): ControlApiE
     return new ControlApiError(status, error, REMOTE_HOST_ERROR_TEXT[error])
 }
 
+const HEARD_WITHIN = 'a Mac is heard within half a minute, or up to 5 minutes while no window of this app is on screen'
+
 /** A Mac by id, by the name My Macs shows, or by another name it has here. `entries`: Remote hosts, to say why one that is registered is not among them. */
 function groupMac(ref: string, macs: ReadonlyArray<{ id: string; name: string; otherNames?: readonly string[]; hostIds?: readonly string[] }>, entries: RemoteHost[] = []): { id: string; name: string } {
     const wanted = ref.trim().toLowerCase()
@@ -4622,11 +4624,11 @@ function groupMac(ref: string, macs: ReadonlyArray<{ id: string; name: string; o
     if (entry) {
         const listed = macs.find((mac) => mac.hostIds?.includes(entry.id))
         if (listed) return listed
-        if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `"${entry.name}" is registered here, and turned off in Settings › Remote hosts. Turn it on, then try again in half a minute.`)
+        if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `"${entry.name}" is registered here, and turned off in Settings › Remote hosts. Turn it on, then try again: ${HEARD_WITHIN}.`)
         if (!entry.runsCliManager) {
-            throw new ControlApiError(409, 'not_cli_manager', `"${entry.name}" is registered here, and its entry does not say that CLI Manager runs there. Turn runsCliManager on (POST /v1/hosts/${encodeURIComponent(entry.id)} { "runsCliManager": true }, MCP update_host runs_cli_manager), then try again in half a minute.`)
+            throw new ControlApiError(409, 'not_cli_manager', `"${entry.name}" is registered here, and its entry does not say that CLI Manager runs there. Only if it does (POST /v1/hosts/${encodeURIComponent(entry.id)}/check, MCP check_host, says so), turn runsCliManager on (POST /v1/hosts/${encodeURIComponent(entry.id)} { "runsCliManager": true }, MCP update_host runs_cli_manager) and try again: ${HEARD_WITHIN}. With it on, new sessions there run in that Mac's app instead of tmux, and while there is no group the two share notices, jobs, checklists, loops and the inbox.`)
         }
-        throw new ControlApiError(409, 'not_heard_yet', `"${entry.name}" is registered here and has not answered yet. Try again in half a minute; if it stays so, turn it on, with CLI Manager open and its Control API on (Settings › Agents).`)
+        throw new ControlApiError(409, 'not_heard_yet', `"${entry.name}" is registered here and has not answered yet. Try again: ${HEARD_WITHIN}. If it stays so, turn it on, with CLI Manager open and its Control API on (Settings › Agents), or update the app there: it may be too old to say who it is.`)
     }
     if (!found.length) throw new ControlApiError(404, 'unknown_mac', `No Mac "${ref}" here: GET /v1/group lists members and candidates.`)
     return found[0]
