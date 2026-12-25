@@ -27,7 +27,13 @@ const ARROW_DOWN = '\x1b[B'
 const ARROW_UP = '\x1b[A'
 const ENTER = '\r'
 
-const CLAUDE_TRUST_YES = /Yes, I trust this folder/
+const CLAUDE_TRUST = /Yes, I trust this folder/
+const CLAUDE_TRUST_YES = /^\s*(?:[❯›>]\s*)?Yes, I trust this folder(?: and its repository)?\s*$/
+const CLAUDE_TRUST_NO = /^\s*(?:[❯›>]\s*)?No, exit\s*$/
+/** All that Claude Code 2.1.345–2.1.358 draws under the options, down to 30 columns (where the hint's last word wraps). */
+const CLAUDE_TRUST_FOOTER = /^\s*(?:$|enter to confirm|(?:to\s+)?cancel\s*$|Trusting:)/i
+/** Antigravity asks in the same words; its model row is under this hint (1.5.16). */
+const AGY_TRUST_HINT = /^\s*↑\/↓ Navigate\b/
 // The bordered "│ … Update available!" banner stays after Skip.
 const CODEX_UPDATE = /^\s*(?:✨\s*)?Update available(?:!|\s+·\s+\d)/
 const CODEX_UPDATE_SKIP = /^\s*(?:[❯›>]\s*)?2\.\s*Skip\s*$/
@@ -69,13 +75,17 @@ function moveToAndConfirm(lines: string[], target: number): string[] | null {
  * none of the known startup questions is showing.
  */
 export function startupPromptAnswer(screenLines: string[]): string[] | null {
-    // Only the last dialog can be live. A quoted menu above the composer must never receive keys.
-    const claudeYes = screenLines.findLastIndex((line) => CLAUDE_TRUST_YES.test(line))
-    if (claudeYes >= 0) {
-        const composerBelow = screenLines.slice(claudeYes + 2).some((line) => INPUT_ROW.test(line))
-        const options = screenLines.slice(Math.max(0, claudeYes - 1), claudeYes + 2)
-        const highlighted = options.some((line) => OPTION_CURSOR.test(line))
-        return highlighted && !composerBelow ? moveToAndConfirm(screenLines, claudeYes) : null
+    // Only the last dialog can be live, and only while nothing but its own rows is under it.
+    const trustYes = screenLines.findLastIndex((line) => CLAUDE_TRUST.test(line))
+    if (trustYes >= 0) {
+        const isNo = (row: number): boolean => CLAUDE_TRUST_NO.test(screenLines[row] ?? '')
+        if (!CLAUDE_TRUST_YES.test(screenLines[trustYes]) || !(isNo(trustYes - 1) || isNo(trustYes + 1))) return null
+        const options = screenLines.slice(Math.max(0, trustYes - 1), trustYes + 2)
+        const under = screenLines.slice(trustYes + (isNo(trustYes + 1) ? 2 : 1))
+        const isLive = under.some((line) => AGY_TRUST_HINT.test(line))
+            ? !under.some((line) => INPUT_ROW.test(line))
+            : under.every((line) => CLAUDE_TRUST_FOOTER.test(line))
+        return isLive && options.some((line) => OPTION_CURSOR.test(line)) ? moveToAndConfirm(screenLines, trustYes) : null
     }
 
     const start = screenLines.findLastIndex((line) => CODEX_UPDATE.test(line) || CODEX_TRUST.test(line))

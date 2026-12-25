@@ -30,6 +30,7 @@ import { ChatFind } from './ChatFind'
 import { useStars, useWantedStar } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, answerRepliedTo, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { moveFocusOutFromUnderCard } from '../../utils/sessionInputFocus'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -531,7 +532,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         () => {
             if (panelLike) return
             return onChatCommand(sessionId, (command) => {
-                if (command === 'focus') composer.current?.focus()
+                if (command === 'focus') { composer.current?.focus(); moveFocusOutFromUnderCard() }
                 else if (command === 'dictation') composer.current?.toggleDictation()
                 else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
                 // the status row's chips by keyboard (653d44b2) — Agents only while its chip is there to click
