@@ -35,14 +35,14 @@ const workspaces = [{ id: 'w1', name: 'Work', path: '/tmp', createdAt: 1, sessio
 const botOf = (name: string) => ({ key: name, name, awake: false, openItems: 0, needsYou: 0, memory: { lines: 1, canUndo: true, changedSinceTidy: false }, memoryProblem: null, details: null, detailsProblem: null, crons: [], cronsProblem: null, items: [], itemsProblem: null, webhooks: null, webhooksProblem: null })
 const actions: any = { onTalk: hold('talk'), onWake: hold('wake'), onUndo: hold('undo'), onRefresh: async () => {} }
 
-const itemOf = (n: number, at: number, ask: string, state = 'needs_you') => ({ checklistId: 'c1', checklistTitle: 'Work', itemId: 'q' + n, n, text: 'Item ' + n, state, wait: null, ask: { id: ask, text: 'Question ' + ask, replies: [], at }, answer: null, closedAt: null })
+const itemOf = (n: number, at: number, ask: string, state = 'needs_you', saved: string | null = null) => ({ checklistId: 'c1', checklistTitle: 'Work', itemId: 'q' + n, n, text: 'Item ' + n, state, wait: null, ask: { id: ask, text: 'Question ' + ask, replies: ['Yes'], at }, answer: saved === null ? null : { text: saved, at }, closedAt: null })
 const anchor = { left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 } as DOMRect
 /** The items list of a bot here, or of one on another Mac whose checklists have the same ids. */
 function Items() {
     const [first, setFirst] = useState(itemOf(1, 1, 'a1'))
     const [mac, setMac] = useState<string | null>(null)
     const [shown, setShown] = useState(true)
-    Object.assign(window, { askAgain: () => setFirst(itemOf(1, 9, 'b1')), answered: () => setFirst(itemOf(1, 9, 'b1', 'working')), onMac: setMac, showItems: setShown })
+    Object.assign(window, { askAgain: () => setFirst(itemOf(1, 9, 'b1')), answered: (saved = null) => setFirst(itemOf(1, 9, 'b1', 'working', saved)), onMac: setMac, showItems: setShown })
     const items = [first, itemOf(2, 2, 'a2'), itemOf(3, 3, 'a3'), itemOf(4, 4, 'a4')]
     return shown ? <SidebarBotItems key={mac ?? ''} anchor={anchor} bot="scout" {...(mac ? { host: { hostId: mac, host: mac, hostName: mac } } : {})} items={items as any} problem={null} onAnswer={hold('item') as any} onClose={() => {}} /> : null
 }
@@ -72,7 +72,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(location.hash === '#items' ? <><h1>items</h1><Items /></> : <Page />)
 `
 
-type ItemsProbe = { askAgain: () => void; answered: () => void; onMac: (id: string | null) => void; showItems: (on: boolean) => void }
+type ItemsProbe = { askAgain: () => void; answered: (saved?: string) => void; onMac: (id: string | null) => void; showItems: (on: boolean) => void }
 type Probe = { held: Record<string, ((answer: unknown) => void)[]>; sent: unknown[][]; read: () => void }
 const woke = { ok: true, message: 'Woke it.' }
 const refused = { ok: false, message: 'Text is in its input line.' }
@@ -315,7 +315,7 @@ test.describe('in a bot’s items list', () => {
         await boxUnder('b1').press('Enter')
         await expect.poll(async () => (await sent()).length).toBe(1)
         await answer('item', { ok: true })
-        await expect(boxUnder('b1')).toHaveCount(0)
+        await expect(boxUnder('b1')).toHaveValue('')
     })
 
     test('asked again while an answer is on its way, which is refused: the words and why are there', async () => {
@@ -336,6 +336,74 @@ test.describe('in a bot’s items list', () => {
         await expect(id('checklist-item-answer-kept')).toContainText('Your unsent answer: delete it')
         await id('checklist-item-answer-discard').click()
         await expect(id('checklist-item-answer-kept')).toHaveCount(0)
+    })
+
+    const lost = { ok: false, unknown: true, message: 'No answer came back from Mini.' }
+    const maybe = (): Locator => id('checklist-item-answer-maybe')
+
+    test('an answer that may have gone is not called unsent, nor put in the box of the next question', async () => {
+        await boxUnder('a1').fill('ship it')
+        await boxUnder('a1').press('Enter')
+        await answer('item', lost)
+        await expect(maybe()).toContainText('Check whether this answer went: ship it')
+        await expect(boxUnder('a1')).toHaveValue('')
+        await tell('answered')
+        await expect(maybe()).toContainText('ship it')
+        await expect(id('checklist-item-answer-kept')).toHaveCount(0)
+        await tell('askAgain')
+        await expect(boxUnder('b1')).toHaveValue('')
+        await expect(maybe()).toContainText('ship it')
+        await expect(id('checklist-item-answer-put-back')).toHaveCount(0)
+        await id('checklist-item-answer-maybe-discard').click()
+        await expect(maybe()).toHaveCount(0)
+        expect(await sent()).toHaveLength(1)
+    })
+
+    test('it goes from the item once the item says that is its answer, and stays while it says another', async () => {
+        await boxUnder('a1').fill('ship it,\nboth')
+        await boxUnder('a1').press('Enter')
+        await answer('item', lost)
+        await tell('answered', 'ship')
+        await expect(maybe()).toHaveCount(1)
+        await tell('answered', 'ship it, both')
+        await expect(maybe()).toHaveCount(0)
+    })
+
+    test('it can be put back in the box of the question it was for, not over words typed since', async () => {
+        await boxUnder('a1').fill('ship it')
+        await boxUnder('a1').press('Enter')
+        await boxUnder('a1').fill('and tag it')
+        await answer('item', lost)
+        await expect(boxUnder('a1')).toHaveValue('and tag it')
+        await expect(id('checklist-item-answer-put-back')).toHaveCount(0)
+        await boxUnder('a1').fill('')
+        await id('checklist-item-answer-put-back').click()
+        await expect(maybe()).toHaveCount(0)
+        await boxUnder('a1').press('Enter')
+        expect((await sent()).map(([, , words]) => words)).toEqual(['ship it', 'ship it'])
+    })
+
+    test('a quick reply that may have gone is told the same way, and the words in the box stay', async () => {
+        await boxUnder('a1').fill('only if it is dry')
+        await id('checklist-item-ask').filter({ hasText: 'Question a1' }).getByTestId('checklist-item-reply').click()
+        await answer('item', lost)
+        await expect(maybe()).toContainText('Check whether this answer went: Yes')
+        await expect(boxUnder('a1')).toHaveValue('only if it is dry')
+    })
+
+    test('a quick reply leaves words begun for the question before', async () => {
+        await boxUnder('a1').fill('only if it is dry')
+        await tell('askAgain')
+        await id('checklist-item-ask').filter({ hasText: 'Question b1' }).getByTestId('checklist-item-reply').click()
+        await answer('item', { ok: true })
+        await expect(boxUnder('b1')).toHaveValue('only if it is dry')
+    })
+
+    test('a question kept in sight by its words stays when they are taken out to be written anew', async () => {
+        await boxUnder('a1').fill('delete it')
+        await tell('askAgain')
+        await boxUnder('b1').fill('')
+        await expect(boxUnder('b1')).toBeFocused()
     })
 
     test('another Mac’s item of the same ids has its own', async () => {

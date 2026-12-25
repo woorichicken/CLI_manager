@@ -115,6 +115,13 @@ test.describe('T888 another Mac\'s checklists', () => {
         expect(mini.checklists.list()).toEqual([])
     })
 
+    test('an answer whose reply was lost is told apart from one refused', async () => {
+        const answered = (why: 'unknown' | 'refused'): Promise<unknown> =>
+            new SharedChecklists({ ask: async () => ({ ok: false, why, message: 'm' }) } as never).edit('m', list.id, { kind: 'answer', itemId: list.items[0].id, text: 'yes' }, 'r')
+        expect(await answered('unknown')).toEqual({ ok: false, message: 'm', unknown: true })
+        expect(await answered('refused')).toEqual({ ok: false, message: 'm' })
+    })
+
     test('an agent\'s call for a checklist only another Mac has goes there; one here stays here', async () => {
         for (const ref of ['Release', list.id]) {
             const got = await http('GET', `/v1/checklists/${encodeURIComponent(ref)}`)

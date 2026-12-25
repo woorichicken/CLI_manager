@@ -11,6 +11,8 @@ import { AnswerDelivery } from './AnswerDelivery'
 interface ChecklistItemRowProps {
     /** The Mac the checklist is on, when that is another. */
     owner?: string
+    /** Esc in its answer box. */
+    onEscape?: () => void
     checklistId: string
     item: ChecklistItem
     ops: ChecklistOps
@@ -35,7 +37,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ owner, checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -171,8 +173,8 @@ export function ChecklistItemRow({ owner, checklistId, item, ops, readOnly = fal
                 {here && <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />}
                 {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
                 {state === 'needs_you' && item.ask && !readOnly
-                    ? <ItemAskBox owner={owner} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
-                    : <ItemKeptAnswer owner={owner} checklistId={checklistId} itemId={item.id} />}
+                    ? <ItemAskBox owner={owner} onEscape={onEscape} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
+                    : <ItemKeptAnswer owner={owner} checklistId={checklistId} itemId={item.id} saved={state === 'needs_you' ? undefined : item.answer?.text} />}
                 {assigning && (
                     <ItemAssignForm onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
                 )}

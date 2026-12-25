@@ -51,8 +51,6 @@ test('T1510 an unsent answer stays with its item', async () => {
             await expect(panel).toBeVisible()
         }
         const close = async (): Promise<void> => {
-            // Esc in the answer box is the box's own
-            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
             await page.keyboard.press('Escape')
             await expect(list).toHaveCount(0)
             await expect(panel).toHaveCount(0)

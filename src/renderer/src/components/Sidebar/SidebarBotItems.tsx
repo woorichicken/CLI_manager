@@ -8,7 +8,7 @@ import { MENU_Z_INDEX } from '../../constants/styles'
 import { useFoldedBotItems } from '../../hooks/useFoldedBotItems'
 import { formatAgo } from '../../utils/board'
 import { ItemAskBox, ItemKeptAnswer } from '../Checklists/ItemAskBox'
-import { answerDrafts, answerKey } from '../../utils/answerDrafts'
+import { answerDrafts, answerKey, type Answered } from '../../utils/answerDrafts'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { useCloseOnOutside } from './ContextMenus'
 
@@ -34,7 +34,7 @@ const STATE_PILL: Record<ItemState, string> = {
     canceled: 'bg-white/5 text-gray-500'
 }
 
-export type BotAnswer = (item: BotItemView, text: string) => Promise<{ ok: true } | { ok: false; message: string }>
+export type BotAnswer = (item: BotItemView, text: string) => Promise<Answered>
 
 interface SidebarBotItemsProps {
     anchor: DOMRect
@@ -114,13 +114,18 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
     const { isFolded, toggle } = useFoldedBotItems(openedAt ?? null)
     const [allQuestions, setAllQuestions] = useState(false)
     const answers = answerDrafts.useAll()
-    // a question asked again goes to the end: one being answered stays in sight there
-    const questions = sections.needsYou.filter((item, at) =>
-        allQuestions || at < BOT_ITEMS_QUESTIONS_SHOWN || Boolean(answers.get(answerKey(host?.hostId, item.checklistId, item.itemId))?.text.trim()))
+    // a question asked again goes to the end: one being answered stays in sight there, also once its words are taken out
+    const answering = useRef(new Set<string>())
+    const questions = sections.needsYou.filter((item, at) => {
+        const key = answerKey(host?.hostId, item.checklistId, item.itemId)
+        const kept = answers.get(key)
+        if (kept?.text.trim() || kept?.status.maybe) answering.current.add(key)
+        return allQuestions || at < BOT_ITEMS_QUESTIONS_SHOWN || answering.current.has(key)
+    })
     const itemLine = (item: BotItemView): React.ReactElement => (
         <React.Fragment key={`${item.checklistId}:${item.itemId}`}>
             <ItemLine item={item} onOpenChecklist={onOpenChecklist} now={now} />
-            <ItemKeptAnswer owner={host?.hostId} checklistId={item.checklistId} itemId={item.itemId} />
+            <ItemKeptAnswer owner={host?.hostId} checklistId={item.checklistId} itemId={item.itemId} saved={item.answer?.text} />
         </React.Fragment>
     )
     const [now] = useState(() => Date.now())

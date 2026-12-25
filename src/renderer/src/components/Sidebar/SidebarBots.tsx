@@ -190,7 +190,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
             remoteItems.reload()
             reloadRemoteBots()
         }
-        return result.ok ? result : { ok: false, message: result.message }
+        return result
     }, [itemsFor, remoteItems])
     const rowAnchor = (selector: string): DOMRect | null => sectionRef.current?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-row]`)?.getBoundingClientRect() ?? null
 

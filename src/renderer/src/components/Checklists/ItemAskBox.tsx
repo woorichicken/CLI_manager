@@ -2,9 +2,9 @@ import React from 'react'
 import { Send } from 'lucide-react'
 import type { ChecklistItemAsk } from '../../../../shared/types'
 import { ITEM_WORK_LIMITS } from '../../../../shared/bots'
-import { NO_ANSWER, answerDrafts, answerKey, type AnswerStatus, type QuestionId } from '../../utils/answerDrafts'
+import { NO_ANSWER, answerDrafts, answerKey, setAnswer, useAnswerSeen, type Answered, type AnswerStatus, type QuestionId } from '../../utils/answerDrafts'
 
-type Answered = { ok: true } | { ok: false; message: string }
+const LINE_BUTTON = 'shrink-0 px-1 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10'
 
 interface ItemAskBoxProps {
     /** The Mac the checklist is on, when that is another. */
@@ -17,13 +17,15 @@ interface ItemAskBoxProps {
     onAnswer?: (text: string) => Promise<Answered>
     /** The question is not here whole yet: nobody answers one they have read half of. */
     reading?: boolean
+    /** Esc in the box: it closes what the box is in — the words are kept. */
+    onEscape?: () => void
 }
 
 /**
  * A needs_you item's question: the words, a button per quick reply, and a box for an answer in
  * the user's own words. Answering sends it to main, which moves the item back to working.
  */
-export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer, reading = false }: ItemAskBoxProps) {
+export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer, reading = false, onEscape }: ItemAskBoxProps) {
     const key = answerKey(owner, checklistId, itemId)
     const { text, status } = answerDrafts.use(key)
     const { sending, error } = status
@@ -31,10 +33,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
 
     const deliver = (words: string): Promise<Answered> =>
         (onAnswer ? onAnswer(words.trim()) : window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)).catch((): Answered => ({ ok: false, message: 'Could not send the answer.' }))
-    const set = (change: Partial<AnswerStatus>, words?: string): void => {
-        const kept = answerDrafts.get(key)
-        answerDrafts.set(key, { status: { ...kept.status, ...change }, ...(words === undefined ? {} : { text: words }) })
-    }
+    const set = (change: Partial<AnswerStatus>, words?: string): void => setAnswer(key, change, words)
     const busy = (): boolean => reading || answerDrafts.get(key).status.sending
 
     const answerTyped = async (): Promise<void> => {
@@ -43,25 +42,32 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
             set({ typedFor: question, error: 'The question changed while you were typing — send again to answer this one.' })
             return
         }
-        await answerDrafts.send(key, { ...NO_ANSWER, sending: true }, deliver, (result) => {
+        const sent = text
+        await answerDrafts.send(key, { ...NO_ANSWER, sending: true, maybe: status.maybe }, deliver, (result) => {
             // words typed meanwhile were begun for the question shown then; those that come back, for this one
             const { text: since, status: now } = answerDrafts.get(key)
-            if (!result.ok) return { status: { sending: false, error: result.message, typedFor: question }, back: true }
-            return { status: since ? { ...now, sending: false } : NO_ANSWER, back: false }
+            if (result.ok) return { status: since ? { ...now, sending: false, maybe: null } : NO_ANSWER, back: false }
+            if (result.unknown) return { status: { ...now, sending: false, maybe: { text: sent, question, why: result.message } }, back: false }
+            return { status: { ...now, sending: false, error: result.message, typedFor: question }, back: true }
         })
     }
     const answerWith = async (reply: string): Promise<void> => {
         if (busy()) return
         set({ sending: true, error: null })
         const result = await deliver(reply)
-        if (!result.ok) set({ sending: false, error: result.message })
-        // the quick reply was the answer, not the words left in the box; what was typed since is for what comes next
-        else if (answerDrafts.get(key).text === text) answerDrafts.set(key, { text: '', status: NO_ANSWER })
-        else set({ sending: false })
+        if (!result.ok) {
+            set({ sending: false, ...(result.unknown ? { maybe: { text: reply, question, why: result.message } } : { error: result.message }) })
+            return
+        }
+        // the quick reply was the answer, not the words left in the box for that question; any others are for what comes next
+        const left = answerDrafts.get(key)
+        if (left.text === text && left.status.typedFor === question) answerDrafts.set(key, { text: '', status: NO_ANSWER })
+        else set({ sending: false, maybe: null })
     }
 
     const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
         e.stopPropagation()
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing) onEscape?.()
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             // a key held down is one press: it does not also answer the question it was just told about
@@ -120,25 +126,52 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                 </button>
             </div>
             {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
+            <MaybeSent keyOf={key} question={question} />
         </div>
     )
 }
 
-/** Where an item's box is not drawn (answered elsewhere, its Mac not reached): the answer written for it is still here. */
-export function ItemKeptAnswer({ owner, checklistId, itemId }: Pick<ItemAskBoxProps, 'owner' | 'checklistId' | 'itemId'>) {
-    const key = answerKey(owner, checklistId, itemId)
-    const { text, status } = answerDrafts.use(key)
-    if (!text.trim() || status.sending) return null
+/** An answer that may have gone: to look for, not to send again unread. It can go back only to the question it was for. */
+function MaybeSent({ keyOf, question }: { keyOf: string; question?: QuestionId }) {
+    const { text, status: { maybe, sending } } = answerDrafts.use(keyOf)
+    if (!maybe) return null
     return (
-        <div data-testid="checklist-item-answer-kept" className="mt-1 flex items-start gap-1 text-[11px] leading-4 text-gray-400">
-            <p className="flex-1 min-w-0 whitespace-pre-wrap break-words select-text">Your unsent answer: {text}</p>
-            <button
-                data-testid="checklist-item-answer-discard"
-                onClick={() => answerDrafts.set(key, { text: '', status: NO_ANSWER })}
-                className="shrink-0 px-1 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10"
-            >
+        <div data-testid="checklist-item-answer-maybe" title={maybe.why} className="mt-1 flex items-start gap-1 text-[11px] leading-4 text-amber-300">
+            <p className="flex-1 min-w-0 whitespace-pre-wrap break-words select-text">Check whether this answer went: {maybe.text}</p>
+            {maybe.question === question && !text && !sending && (
+                <button data-testid="checklist-item-answer-put-back" onClick={() => setAnswer(keyOf, { maybe: null, typedFor: maybe.question }, maybe.text)} className={LINE_BUTTON}>
+                    Put back
+                </button>
+            )}
+            <button data-testid="checklist-item-answer-maybe-discard" onClick={() => setAnswer(keyOf, { maybe: null })} className={LINE_BUTTON}>
                 Discard
             </button>
         </div>
+    )
+}
+
+interface ItemKeptAnswerProps extends Pick<ItemAskBoxProps, 'owner' | 'checklistId' | 'itemId'> {
+    /** The item's own answer, as it is kept. */
+    saved?: string
+}
+
+/** Where an item's box is not drawn (answered elsewhere, its Mac not reached): the answer written for it is still here. */
+export function ItemKeptAnswer({ owner, checklistId, itemId, saved }: ItemKeptAnswerProps) {
+    const key = answerKey(owner, checklistId, itemId)
+    const { text, status } = answerDrafts.use(key)
+    useAnswerSeen(key, saved)
+    if (status.sending) return null
+    return (
+        <>
+            {text.trim() && (
+                <div data-testid="checklist-item-answer-kept" className="mt-1 flex items-start gap-1 text-[11px] leading-4 text-gray-400">
+                    <p className="flex-1 min-w-0 whitespace-pre-wrap break-words select-text">Your unsent answer: {text}</p>
+                    <button data-testid="checklist-item-answer-discard" onClick={() => setAnswer(key, { error: null, typedFor: null }, '')} className={LINE_BUTTON}>
+                        Discard
+                    </button>
+                </div>
+            )}
+            <MaybeSent keyOf={key} />
+        </>
     )
 }
