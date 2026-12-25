@@ -66,10 +66,15 @@ test.beforeAll(async () => {
 test.beforeEach(async () => {
     await view.page.reload()
     session = `t1474-${count++}`
-    await view.page.evaluate((id) => (window as unknown as Page).draw(id), session)
+    await show(session)
 })
 test.afterAll(async () => view.close())
 
+/** Drawn and ready: the mic is there once the box has read its draft and asked whether this Mac can listen. */
+const show = async (id: string): Promise<void> => {
+    await view.page.evaluate((next) => (window as unknown as Page).draw(next), id)
+    await expect(view.page.locator('#main [data-testid="chat-dictation"]')).toBeVisible()
+}
 const box = () => view.page.locator('#main [data-testid="chat-composer"]')
 const beside = () => view.page.locator('#beside [data-testid="chat-composer"]')
 const hear = (...texts: string[]): Promise<void> => view.page.evaluate((heard) => {
@@ -136,6 +141,63 @@ test('T1474 with nothing put in between, each phrase replaces the last at the cu
     await expect(box()).toHaveValue('Change this and the footer')
     await box().press('Escape')
     await expect(box()).toHaveValue('Change this')
+})
+
+const goAndComeBack = async (): Promise<void> => {
+    await view.page.evaluate((id) => (window as unknown as Page).draw(id), `${session}-other`)
+    await expect(box()).toHaveValue('')
+    await show(session)
+}
+/** The next thing comes right after a phrase was heard, before the box is drawn again. */
+const hearThen = (next: 'edit' | 'replyTo' | 'refuse'): Promise<void> => view.page.evaluate(([then, text, id]) => {
+    const page = window as unknown as Page
+    page.tell({ type: 'partial', text: 'also' })
+    if (then === 'edit') page.edit(text, id)
+    else if (then === 'replyTo') page.replyTo('The login page is fixed.')
+    else page.refuse()
+}, [next, RETURNED, session])
+
+test('T1474 words heard just before Edit are kept', async () => {
+    await listen()
+    await hearThen('edit')
+    await expect(box()).toHaveValue(`also\n${RETURNED}`)
+    await hear('also the footer')
+    await expect(box()).toHaveValue(`also the footer\n${RETURNED}`)
+    await goAndComeBack()
+    await expect(box()).toHaveValue(`also the footer\n${RETURNED}`)
+})
+
+test('T1474 words heard just before a quote is picked are kept', async () => {
+    await listen()
+    await hearThen('replyTo')
+    await hear('also the footer')
+    await expect(box()).toHaveValue('also the footer')
+    await goAndComeBack()
+    await expect(box()).toHaveValue('also the footer')
+    await expect(card()).toHaveCount(1)
+})
+
+test('T1474 words heard just before a message is refused are kept', async () => {
+    await view.page.evaluate(() => (window as unknown as Page).refuseSends())
+    await box().fill(RETURNED)
+    await box().press('Enter')
+    await expect(box()).toHaveValue('')
+    await listen()
+    await hearThen('refuse')
+    await expect(box()).toHaveValue(`${RETURNED}\n\nalso`)
+    await hear('also the footer')
+    await expect(box()).toHaveValue(`${RETURNED}\n\nalso the footer`)
+    await goAndComeBack()
+    await expect(box()).toHaveValue(`${RETURNED}\n\nalso the footer`)
+})
+
+test('T1474 words heard in the same session\'s other box just before Edit are kept', async () => {
+    await view.page.locator('#beside [data-testid="chat-dictation"]').click()
+    await expect(beside()).toHaveAttribute('data-dictating', 'true')
+    await hearThen('edit')
+    await expect(box()).toHaveValue(`also\n${RETURNED}`)
+    await hear('also the footer')
+    await expect(box()).toHaveValue(`also the footer\n${RETURNED}`)
 })
 
 const QUOTE = 'The login page is fixed.'
