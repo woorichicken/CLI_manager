@@ -82,7 +82,8 @@ export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | n
         if (activeSplitSession && activeSplitSession !== apiShownSession && (sessionPaneOf(lastInput) ?? sessionOf(lastInput)) !== activeSplitSession) {
             return inputOf(activeSplitSession)
         }
-        return inSight(lastInput)
+        const input = inSight(lastInput)
+        return input && notUnderCard(input)
     }
     if (!sessionId) return null
     return inputOf(sessionId)
@@ -112,7 +113,23 @@ export function inSight(input: HTMLElement): HTMLElement | null {
 export function inputOf(sessionId: string): HTMLElement | null {
     const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
         .filter((input) => !underChat(input) && !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
-    return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
+    const input = own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
+    return input && notUnderCard(input)
+}
+
+/**
+ * In a narrow pane a thread's card is drawn over the whole Chat: the person reads and types in the card, so the keyboard
+ * goes there, not to the message box under it. A card that has no message box takes the keyboard itself.
+ */
+function notUnderCard(input: HTMLElement): HTMLElement {
+    const under = input.getBoundingClientRect()
+    const card = Array.from(input.closest('.chat-view')?.querySelectorAll<HTMLElement>(THREAD_CARD) ?? []).find((element) => {
+        const over = element.getBoundingClientRect()
+        return !element.contains(input) && onScreen(element)
+            && over.left <= under.left && over.right >= under.right && over.top <= under.top && over.bottom >= under.bottom
+    })
+    if (!card) return input
+    return Array.from(card.querySelectorAll<HTMLElement>(SESSION_INPUT)).find(onScreen) ?? card
 }
 
 /** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. One kept in a page tab that is behind does not count. */
