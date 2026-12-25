@@ -266,6 +266,20 @@ test('a closed memo that was typed on can be removed, and stays removed', async 
     await expect(card('s1')).toHaveCount(0)
 })
 
+test('nor does it come back with its session, seen again without a memo', async () => {
+    await edit('s1')
+    await closeElsewhere('s1')
+    await box().fill('typed while closed')
+    await box().press('Escape')
+    await card('s1').hover()
+    await card('s1').locator('[data-memo-delete]').click({ force: true })
+    await card('s1').locator('[data-memo-delete]').click({ force: true })
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(15)
+    await view.page.evaluate(() => (window as unknown as Page).back(''))
+    await view.page.waitForTimeout(100)
+    await expect(card('s1')).toHaveCount(0)
+})
+
 test('one press elsewhere does what it is for, and leaves the words in their own memo', async () => {
     await edit('s1')
     await closeElsewhere('s1')

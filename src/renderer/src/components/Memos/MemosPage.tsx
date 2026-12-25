@@ -68,23 +68,24 @@ function useStoredMemos(): { pages: Map<string, string[]>; seq: number } | null 
 /**
  * The closed ones, and for each session closed and seen again the writes made before the close: what this page read or
  * heard until then is over. While the session is among the closed ones that is not so yet: the list comes before App
- * takes the session out, and App's copy of the memo is an old one.
+ * takes the session out, and App's copy of the memo is an old one. A memo removed here takes with it what was typed on
+ * it after the close.
  */
-function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, number>; read: boolean } {
+function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, number>; read: boolean; remove: (sessionId: string) => void } {
     const [memos, setMemos] = useState<ClosedMemo[]>([])
     const [read, setRead] = useState(false)
     const closedAt = useRef(new Map<string, number>())
+    const closing = useRef(new Map<string, number>())
     useEffect(() => {
         let closedNow = new Set<string>()
-        const closing = new Map<string, number>()
         const off = window.api.onClosedMemosChanged((next) => {
             // another Mac's session can be closed, seen again and closed once more
-            for (const { sessionId } of next) if (!closedNow.has(sessionId)) closing.set(sessionId, lastMemoWriteSeq())
+            for (const { sessionId } of next) if (!closedNow.has(sessionId)) closing.current.set(sessionId, lastMemoWriteSeq())
             closedNow = new Set(next.map(({ sessionId }) => sessionId))
-            for (const [sessionId, seq] of closing) {
+            for (const [sessionId, seq] of closing.current) {
                 if (closedNow.has(sessionId)) continue
                 closedAt.current.set(sessionId, seq)
-                closing.delete(sessionId)
+                closing.current.delete(sessionId)
             }
             setMemos(next)
         })
@@ -95,7 +96,11 @@ function useClosedMemos(): { memos: ClosedMemo[]; closedAt: ReadonlyMap<string, 
         }).catch((error) => console.error('[memos] closed ones could not be read', error))
         return off
     }, [])
-    return { memos, closedAt: closedAt.current, read }
+    const remove = useCallback((sessionId: string) => {
+        closing.current.set(sessionId, lastMemoWriteSeq())
+        void window.api.removeClosedMemo(sessionId)
+    }, [])
+    return { memos, closedAt: closedAt.current, read, remove }
 }
 
 interface MemosBodyProps extends Omit<MemosPageProps, 'active' | 'onBack'> {
@@ -110,7 +115,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const keys = useShortcutKeys()
     const stored = useStoredMemos()
     const writeSeq = useMemoWriteSeq()
-    const { memos: closedMemos, closedAt, read: closedRead } = useClosedMemos()
+    const { memos: closedMemos, closedAt, read: closedRead, remove: removeClosed } = useClosedMemos()
     const [editing, setEditing] = useState<{ id: string; columnStarts: ReadonlySet<string> | null } | null>(null)
 
     const live = useMemo(() => {
@@ -253,7 +258,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
             onEdit={startEdit}
             onEditEnd={item.closedAt === undefined ? endEdit : endClosedEdit}
             onLeave={leaveEdit}
-            onRemoveClosed={(id) => void window.api.removeClosedMemo(id)}
+            onRemoveClosed={removeClosed}
         />
     )
 
