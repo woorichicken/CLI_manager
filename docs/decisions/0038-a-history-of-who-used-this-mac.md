@@ -3,7 +3,7 @@ description: When changing what the System Monitor records of this Mac (programs
 authority: Rationale for recording inside the app, for counting footprint and not rss, and for what a macOS memory report may be said to mean
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-24
+last-reviewed: 2026-12-25
 ---
 
 # 0038. A week of who used this Mac, recorded by the app, kept on this Mac
@@ -64,14 +64,19 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble �
   user, directly and with a shell between, about 1,015 ms each. Not measured with `sudo` itself, which asks for a password. Another
   user's program is looked at once a minute, so until the next look as much of its parent's time as was counted of it is held back.
   One that was not there at the last look has spent all its time since, and is told with it. No stretch is told to have used more
-  than all cores.
-  - A look that failed leaves that minute «not known», and the next look brings its time too: that minute says more than
-    was used in it. Five minutes made one say what was used, but when the failed look is the last of the five: then the next five hold its time.
+  than all cores, but for the minute after a look that failed.
+  - A look that failed leaves another user's program «not known» for that minute, and the next look brings its time too: that
+    minute says more than was used in it, also more than all cores. The session it ran in says what the rest of it used, not «not
+    known». Five minutes made one say what was used, but in two cases: the failed look is the last of the five, then the next five
+    hold its time; or the program ended before the next look, then the minute not known counts as nothing used.
   - Left as they are, all rare: a shell that ends between two looks while a program as root runs under it (what it had reaped goes to
     the app or terminal host that reaps the shell, not to the session, and nowhere when that is launchd); a script that ends before
     the program it ran as root, when that ends before the next look too (as much of what is above the script is not counted for up to
     a minute); a program that becomes root's in place (`exec sudo`), whose time until then counts twice when it runs on for more than
-    a minute, and in a session's own shell is told as that session ended and opened.
+    a minute, and in a session's own shell is told as that session ended and opened; a program as root that used more than three
+    cores and ended before the next look (12 cores for 45 seconds are told as 180 seconds of CPU, not 540: what its parent reaped is
+    held to 15 seconds of all cores); a child as root reaped more than a minute after it ended (its first part counts twice); a day
+    recorded before this was counted so, whose five minutes with a failed look can say more than was used.
 - **Which session a program belongs to is not kept over a start of CLI Manager.** One that its session left behind has a row of its
   own from then on. Its growth is «not known» until it grows past its first record there: it is not told as new.
 - **A session counts while its shell runs.** What it left behind stays its own in «who used it», and is no session in the count.
