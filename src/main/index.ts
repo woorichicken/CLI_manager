@@ -5674,8 +5674,7 @@ app.whenReady().then(async () => {
 
             // Uninstall first so a target that was just switched off is removed
             // rather than silently left in place.
-            hookInstaller.uninstall()
-            const state = hookInstaller.install(next)
+            const state = hookInstaller.change(next)
             return { success: true, data: state }
         } catch (e: any) {
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }

@@ -66,13 +66,13 @@ function TargetStatus({ state }: { state?: HookTargetState }) {
     )
 }
 
-/** What turning the integration off could not take out of a file: the same words as a connection that failed. */
-function LeftInPlace({ result }: { result: HookInstallState }) {
+/** What turning the integration or a connection off could not take out of a file: the same words as a connection that failed. */
+function LeftInPlace({ result, hooks }: { result: HookInstallState; hooks: HookIntegrationSettings }) {
     const failed = [
-        { label: 'Claude Code — session events', state: result.claudeHooks },
-        { label: 'Claude Code — usage', state: result.claudeStatusLine },
-        { label: 'Codex — turn completion', state: result.codexNotify }
-    ].filter(({ state }) => state.error)
+        { label: 'Claude Code — session events', on: hooks.claudeHooks, state: result.claudeHooks },
+        { label: 'Claude Code — usage', on: hooks.claudeStatusLine, state: result.claudeStatusLine },
+        { label: 'Codex — turn completion', on: hooks.codexNotify, state: result.codexNotify }
+    ].filter(({ on, state }) => state.error && !(hooks.enabled && on))
     if (failed.length === 0) return null
     return (
         <div className="mt-4 space-y-2" role="alert" data-testid="agent-hooks-left">
@@ -85,6 +85,8 @@ function LeftInPlace({ result }: { result: HookInstallState }) {
         </div>
     )
 }
+
+const SWITCHES = ['enabled', 'claudeHooks', 'claudeStatusLine', 'codexNotify'] as const
 
 function ThresholdRow({
     label,
@@ -170,7 +172,8 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
             const result = await window.api.setHookIntegration(next)
             if (result.success && result.data) setInstallState(result.data)
             else await refresh()
-            setOffResult(!next.enabled && result.success && result.data ? result.data : null)
+            const isSwitchOff = SWITCHES.some((name) => current[name] && !next[name])
+            setOffResult(isSwitchOff && result.success && result.data ? result.data : null)
             onChange({ agentHooks: next, usageAlerts: alerts })
         } finally {
             setBusy(false)
@@ -205,7 +208,7 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
                     </div>
                 </div>
 
-                {!current.enabled && offResult && <LeftInPlace result={offResult} />}
+                {offResult && <LeftInPlace result={offResult} hooks={current} />}
 
                 {current.enabled && (
                     <div className="mt-6 pt-4 border-t border-white/10 space-y-4">

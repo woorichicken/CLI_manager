@@ -567,6 +567,16 @@ export class HookInstaller {
         return result
     }
 
+    /** Takes everything out, then puts in what `settings` has on. What a connection that is off left in its file is told as well. */
+    change(settings: HookIntegrationSettings): HookInstallState {
+        const left = this.uninstall()
+        const state = this.install(settings)
+        for (const target of ['claudeHooks', 'claudeStatusLine', 'codexNotify'] as const) {
+            if (!(settings.enabled && settings[target]) && left[target].error) state[target] = left[target]
+        }
+        return state
+    }
+
     /**
      * Reports what is actually present on disk rather than what we believe we
      * wrote. Another tool (or the user) may have rewritten these files since.

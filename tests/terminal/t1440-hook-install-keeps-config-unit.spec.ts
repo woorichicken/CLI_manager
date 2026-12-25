@@ -256,6 +256,21 @@ test('T1440 turning off while our Codex line cannot be taken out does not forget
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
 })
 
+test('T1440 one connection turned off: what could not be taken out is told, and the others are on', () => {
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const connected = fs.readFileSync(codexFile(), 'utf8')
+    fs.writeFileSync(codexFile(), connected.replace(OURS(installer), OURS(installer).replace('[', '[\n  ').replace(']', '\n]')))
+    const left = installer.change({ ...ALL, codexNotify: false })
+    expect(left.codexNotify).toEqual({ installed: false, error: expect.stringContaining('spans multiple lines') })
+    expect([left.claudeHooks, left.claudeStatusLine].map((target) => [target.installed, target.error])).toEqual([[true, undefined], [true, undefined]])
+
+    fs.writeFileSync(codexFile(), connected)
+    expect(installer.change({ ...ALL, codexNotify: false }).codexNotify).toEqual({ installed: false })
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe('model = "m"\n')
+    expect(installer.change(ALL).codexNotify.installed).toBe(true)
+})
+
 test('T1440 turning off names only what is still in a file that cannot be changed', () => {
     const installer = new HookInstaller()
     const breakClaudeFile = (): void => fs.writeFileSync(claudeFile(), `${fs.readFileSync(claudeFile(), 'utf8')},`)
