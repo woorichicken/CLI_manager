@@ -1,0 +1,106 @@
+import { test, expect } from '@playwright/test'
+import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+
+/**
+ * T1531 — What was asked for on Autocron is answered while the person is on the Loops tab: a run of another Mac's job
+ * that opens takes neither the screen nor the keyboard, and why one did not is there to read on Autocron.
+ */
+
+const ENTRY = `
+import { createRoot } from 'react-dom/client'
+
+const did: string[] = []
+let answer = (_: unknown) => {}
+const late = () => new Promise<any>((resolve) => { answer = resolve })
+const off = () => () => {}
+const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
+const run = { id: 'run-1', cronId: 'job', plannedAt: 1, at: 1, status: 'started', trigger: 'schedule', missedCount: 0, sessionId: 'there', note: null }
+const theirs = { id: 'job', name: 'Night build', enabled: true, mode: 'new', agent: 'claude', cwd: '/mini/work', prompt: 'build', schedule: '0 8 * * *', missed: { policy: 'once', withinMinutes: 360 }, createdBy: 'app', nextRunAt: null, lastRun: run }
+const copy = { kind: 'cron', id: 'job', rev: 'r1', name: 'Night build', enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude', folder: 'work', tidy: false, prompt: 'build', createdBy: 'app', nextRunAt: null, lastRun: run, problem: null }
+Object.assign(window, { did, answer: (value: unknown) => answer(value), api: {
+    listLoops: async () => ({ success: true, data: { projects: [], sessions: [] } }), onLoopUpdate: off,
+    listCrons: async () => ({ success: true, data: { crons: [], runs: [] } }), onCronState: off,
+    getSharedWork: async (kind: string) => ({ macs: [mini], items: kind === 'cron' ? [{ owner: 'mini', item: copy }] : [] }), onSharedWork: off, onHostCatalog: off,
+    getOwnerCron: async () => ({ ok: true, value: { cron: theirs, runs: [run], rev: 'r1' } }),
+    getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: [], loops: [] } }),
+    openOwnerCronRun: late,
+    // the app puts the session in front, with the keyboard in it
+    openCronSession: async (id: string) => { did.push('shown ' + id); document.getElementById('session')!.focus(); return { success: true, data: true } },
+    getSettings: async () => ({}), onSettingsChanged: off, getWorkspaces: async () => [], listBots: async () => ({ bots: [], root: '' })
+} })
+const root = createRoot(document.getElementById('root')!)
+root.render(<i />)
+// the loops' hook takes window.api as it is loaded
+void import('@r/components/LoopDashboard').then(({ LoopDashboard }) => {
+    root.render(<div style={{ width: 1000, height: 700 }}><textarea id="session" data-testid="session" /><LoopDashboard active terminalFontSize={14} /></div>)
+})
+`
+
+let view: ComponentPage
+
+test.beforeAll(async () => {
+    view = await openComponentPage(ENTRY)
+    view.page.setDefaultTimeout(5_000)
+})
+test.beforeEach(async () => {
+    await view.page.reload()
+    await view.page.getByTestId('loop-tab-autocron').click()
+    await expect(view.page.getByTestId('autocron-owner-open')).toBeVisible()
+})
+test.afterAll(async () => view.close())
+
+interface Asked { did: string[]; answer: (value: unknown) => void }
+const did = (): Promise<string[]> => view.page.evaluate(() => [...(window as unknown as Asked).did])
+const answer = (value: unknown): Promise<void> => view.page.evaluate((v) => (window as unknown as Asked).answer(v), value)
+const keyboardIn = (): Promise<string | undefined> => view.page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid)
+/** Long enough for an answer to have done what it does. */
+const settled = (): Promise<void> => view.page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+
+const writeOnLoops = async (words: string): Promise<void> => {
+    await view.page.getByTestId('loop-tab-loops').click()
+    await view.page.getByTestId('loop-new').click()
+    await view.page.getByTestId('loop-form-prompt').fill(words)
+}
+
+test('a run opened after the person went to the loops takes neither the screen nor the keyboard', async () => {
+    const { page } = view
+    await page.getByTestId('autocron-owner-open').click()
+    await writeOnLoops('look at the queue')
+    await answer({ ok: true, value: 'there' })
+    await settled()
+    expect(await did()).toEqual([])
+    expect(await keyboardIn()).toBe('loop-form-prompt')
+    await expect(page.getByTestId('loop-form-prompt')).toHaveValue('look at the queue')
+    // back on Autocron it is not shown either until it is asked for again
+    await page.getByTestId('loop-tab-autocron').click()
+    await settled()
+    expect(await did()).toEqual([])
+    await expect(page.getByTestId('autocron-owner-open')).toHaveText('Open session')
+})
+
+test('a run opened while its job is looked at is shown', async () => {
+    await view.page.getByTestId('autocron-owner-open').click()
+    await answer({ ok: true, value: 'there' })
+    await expect.poll(async () => (await did()).join()).toBe('shown there')
+    expect(await keyboardIn()).toBe('session')
+})
+
+test('a run opened after the person came back to its «Opening…» is shown', async () => {
+    await view.page.getByTestId('autocron-owner-open').click()
+    await view.page.getByTestId('loop-tab-loops').click()
+    await view.page.getByTestId('loop-tab-autocron').click()
+    await expect(view.page.getByTestId('autocron-owner-open')).toHaveText('Opening…')
+    await answer({ ok: true, value: 'there' })
+    await expect.poll(async () => (await did()).join()).toBe('shown there')
+})
+
+test('why a run did not open is there to read back on Autocron', async () => {
+    await view.page.getByTestId('autocron-owner-open').click()
+    await writeOnLoops('look at the queue')
+    await answer({ ok: false, message: 'That session is closed on Mini.' })
+    await settled()
+    expect(await keyboardIn()).toBe('loop-form-prompt')
+    await view.page.getByTestId('loop-tab-autocron').click()
+    await expect(view.page.getByTestId('autocron-owner-message')).toHaveText('That session is closed on Mini.')
+    expect(await did()).toEqual([])
+})

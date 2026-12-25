@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarClock, ExternalLink, Pause, Pencil, Play, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import { asOfWords } from '../../../../shared/hostCatalog'
@@ -7,6 +7,7 @@ import { useOwnerCron, type OwnerCron } from '../../hooks/useSharedCrons'
 import { screenChoiceCount } from '../../utils/screenChoice'
 import { ownerBotWords } from './AutocronOwnerBotField'
 import { formatWhen, MISSED_LABELS, runDetail, RunStatus } from './AutocronPanel'
+import { useLoopPageActive } from './loopPageActive'
 
 /** The Mac a job is on; grey, with the time it last answered, while it does not. */
 export function OwnerMacMark({ mac }: { mac: OwnerMac }): React.ReactElement {
@@ -91,13 +92,15 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
         setBusy(null)
     }, [mac.id, copy.id, rev, settle])
 
-    const shown = useRef(true)
-    useEffect(() => {
-        shown.current = true
+    // this view stays drawn behind the Loops tab: there it is not what the person looks at
+    const inFront = useLoopPageActive()
+    const shown = useRef(false)
+    useLayoutEffect(() => {
+        shown.current = inFront
         return () => {
             shown.current = false
         }
-    }, [])
+    }, [inFront])
 
     const remove = (): void => {
         if (window.confirm(`Delete "${copy.name}" and its run history on ${mac.name}?`)) void act('remove')
