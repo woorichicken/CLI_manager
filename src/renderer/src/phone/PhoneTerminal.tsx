@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDownToLine, ChevronsDown, ChevronsUp, Eye, Keyboard, Maximize2, Minus, Plus, Send, WrapText } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import type { PhoneRole } from '../../../shared/phone'
@@ -193,9 +193,17 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     }, [line, term, setLine])
 
     const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })
-    const readLineSelection = ({ currentTarget: field }: SyntheticEvent<HTMLInputElement>): void => {
-        lineSelection.current = { from: field.selectionStart ?? 0, to: field.selectionEnd ?? 0 }
-    }
+    const lineField = useRef<HTMLInputElement>(null)
+    const readLineSelection = useCallback((): void => {
+        const field = lineField.current
+        if (field) lineSelection.current = { from: field.selectionStart ?? 0, to: field.selectionEnd ?? 0 }
+    }, [])
+    // not onSelect: Chrome tells of it at the field, and React 19.2 hears it at the document only
+    useEffect(() => {
+        document.addEventListener('selectionchange', readLineSelection)
+        return () => document.removeEventListener('selectionchange', readLineSelection)
+    }, [readLineSelection])
+    useLayoutEffect(readLineSelection, [readLineSelection, line, typing, secret])
     const onLineChange = ({ target: field, nativeEvent }: ChangeEvent<HTMLInputElement>): void => {
         const next = field.value
         // Ctrl held + one typed character = that control key (Ctrl+R, Ctrl+D …), sent at once
@@ -204,6 +212,8 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
         if (control) {
             term.send(control)
             setCtrl(false)
+            // the field gets its line back, which puts the caret at its end
+            lineSelection.current = { from: line.length, to: line.length }
             return
         }
         setLine(next)
@@ -336,7 +346,7 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         <input
                             data-testid="phone-terminal-line"
                             value={line}
-                            onSelect={readLineSelection}
+                            ref={lineField}
                             onKeyDown={readLineSelection}
                             onChange={onLineChange}
                             placeholder={ctrl ? 'Ctrl + a letter…' : 'Type, then send (adds Enter)'}
