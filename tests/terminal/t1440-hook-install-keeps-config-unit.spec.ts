@@ -242,6 +242,20 @@ test('T1440 turning off while the settings file cannot be read does not forget t
     expect(readClaude().statusLine?.command).toBe('/usr/local/bin/my-hud')
 })
 
+test('T1440 turning off while our Codex line cannot be taken out does not forget the notifier', () => {
+    const before = `${PERSONS}\nmodel = "m"\n`
+    fs.writeFileSync(codexFile(), before)
+    const installer = new HookInstaller()
+    installer.install(ALL)
+    const connected = fs.readFileSync(codexFile(), 'utf8')
+    // an editor put the list on lines of its own
+    fs.writeFileSync(codexFile(), connected.replace(OURS(installer), OURS(installer).replace('[', '[\n  ').replace(', ', ',\n  ').replace(']', '\n]')))
+    expect(installer.uninstall().codexNotify.error).toContain('spans multiple lines')
+    fs.writeFileSync(codexFile(), connected)
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
+})
+
 test('T1440 turning off names only what is still in a file that cannot be changed', () => {
     const installer = new HookInstaller()
     const breakClaudeFile = (): void => fs.writeFileSync(claudeFile(), `${fs.readFileSync(claudeFile(), 'utf8')},`)
