@@ -4,7 +4,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1354 — A notice being written, or changed, is still there after the person looked at a session and came back to the
  * Notices tab. A tab behind with nothing written reads nothing. How long a changed notice lasts is sent only when it was
- * chosen in the form, however late it is saved.
+ * chosen in the form, however late it is saved. The Macs chosen for a new one stay chosen when none is listed any more.
  */
 
 const ENTRY = `
@@ -20,6 +20,7 @@ globalThis.Date = class extends RealDate {
     static now(): number { return noon }
 } as DateConstructor
 let notice = { id: 'n1', text: 'Use the work account', status: 'active', target: { all: true }, targetLabel: 'All sessions', until: null as string | null, createdAt: 1, client: 'app', sessions: [], macs: [] }
+let macs: unknown[] = []
 let reads = 0
 const posted: unknown[] = []
 const saved: unknown[] = []
@@ -27,9 +28,9 @@ let changed = () => {}
 Object.assign(window, {
     reads: () => reads, posted, saved,
     day: (day: number) => { noon = new RealDate(2026, 11, day, 12).getTime() },
-    lasts: (until: string | null) => { notice = { ...notice, until }; changed() },
+    lasts: (until: string | null) => { notice = { ...notice, until }; changed() }, listMacs: (now: unknown[]) => { macs = now },
     api: {
-        getNotices: async () => { reads++; return [notice] }, onNoticesChanged: (listener: () => void) => { changed = listener; return () => { changed = () => {} } }, getNoticeMacs: async () => [], getMacGroup: async () => ({ macs: null }),
+        getNotices: async () => { reads++; return [notice] }, onNoticesChanged: (listener: () => void) => { changed = listener; return () => { changed = () => {} } }, getNoticeMacs: async () => macs, getMacGroup: async () => ({ macs: null }),
         getSessionFolders: async () => [], onSessionFolders: () => () => {}, createNotice: async (draft: unknown) => { posted.push(draft); return { ok: true } },
         updateNotice: async (_id: string, changes: unknown) => { saved.push(changes); return { ok: true } }
     }
@@ -43,7 +44,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
-type Probe = { front: (on: boolean) => void; change: () => void; reads: () => number; posted: Array<{ text: string; until: string | null }>; saved: unknown[]; day: (day: number) => void; lasts: (until: string | null) => void }
+type Probe = { front: (on: boolean) => void; change: () => void; reads: () => number; posted: Array<{ text: string; until: string | null }>; saved: unknown[]; day: (day: number) => void; lasts: (until: string | null) => void; listMacs: (now: { id: string; name: string }[]) => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -187,4 +188,32 @@ test('a new notice always says how long it lasts', async () => {
     await view.page.locator('[data-notice-text]').fill('Lunch')
     await view.page.locator('[data-notice-post]').click()
     await expect.poll(() => view.page.evaluate(() => (window as unknown as Probe).posted.map((draft) => draft.until).join())).toBe('2026-12-25')
+})
+
+test('the Macs chosen for a new notice are what is posted when no other Mac is listed any more; a change of one never names them', async () => {
+    const listMacs = (now: { id: string; name: string }[]): Promise<void> => view.page.evaluate((given) => (window as unknown as Probe).listMacs(given), now)
+    const mac = (id: string) => view.page.locator(`[data-notice-mac="${id}"]`)
+    const new_ = { text: 'Lunch', target: { all: true }, until: '2026-12-25' }
+    for (const { chosen, posted } of [{ chosen: ['this'], posted: { ...new_, macs: 'this' } }, { chosen: ['mini', 'studio'], posted: { ...new_, macs: ['mini', 'studio'] } }, { chosen: [], posted: new_ }]) {
+        await view.page.reload()
+        await listMacs([{ id: 'mini', name: 'Mini' }, { id: 'studio', name: 'Studio' }])
+        await view.page.locator('[data-notice-new]').click()
+        await view.page.locator('[data-notice-text]').fill('Lunch')
+        await expect(mac('all')).toHaveAttribute('aria-pressed', 'true')
+        for (const id of chosen) await mac(id).click()
+        await front(false)
+        await listMacs([])
+        await front(true)
+        await expect(mac('mini')).toHaveCount(0)
+        // a choice stays where the person can see and change it
+        await expect(mac('this')).toHaveCount(chosen.length ? 1 : 0)
+        await view.page.locator('[data-notice-post]').click()
+        await expect(view.page.locator('[data-notice-form]')).toHaveCount(0)
+        expect(await view.page.evaluate(() => (window as unknown as Probe).posted)).toEqual([posted])
+    }
+    await listMacs([{ id: 'mini', name: 'Mini' }])
+    await view.page.locator('[data-notice-edit]').click()
+    await view.page.locator('[data-notice-text]').fill(WORDS)
+    await expect(mac('this')).toHaveCount(0)
+    await expectSaved({ text: WORDS })
 })

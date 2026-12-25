@@ -106,8 +106,9 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
     const daysValid = days >= 1 && days <= MAX_DAYS
     const until = lastDay !== undefined && chosenLength === null ? lastDay : length === 'released' ? null : length === 'today' ? todayKey() : daysValid ? untilForDays(days) : null
 
-    // chosen sessions already say which Macs; session folders exist on this one only
-    const asksMacs = !editing && macs.length > 0 && who !== 'folders' && who !== 'sessions'
+    // chosen sessions already say which Macs; session folders exist on this one only. A choice made here stays, on screen
+    // and in what is posted, when no other Mac is listed any more: without one the notice is for every Mac
+    const asksMacs = !editing && (macs.length > 0 || onMacs !== 'all') && who !== 'folders' && who !== 'sessions'
     const chosenMacs = Array.isArray(onMacs) ? onMacs : []
     const toggleMac = (id: string): void => {
         const next = chosenMacs.includes(id) ? chosenMacs.filter((mac) => mac !== id) : [...chosenMacs, id]
