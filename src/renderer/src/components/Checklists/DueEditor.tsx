@@ -76,7 +76,10 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     const change = (value: string): void => {
         setDraft(value)
         if (timerRef.current) clearTimeout(timerRef.current)
-        timerRef.current = isSettledDue(value) ? setTimeout(() => save(value), DUE_SAVE_DELAY_MS) : null
+        timerRef.current = isSettledDue(value) ? setTimeout(() => {
+            timerRef.current = null
+            save(value)
+        }, DUE_SAVE_DELAY_MS) : null
     }
 
     // Blur and Enter save at once; Esc drops what is waiting.

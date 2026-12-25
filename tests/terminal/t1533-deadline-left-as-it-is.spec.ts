@@ -117,6 +117,18 @@ for (const list of LISTS) {
         expect((await world()).sent).toEqual([MINE])
     })
 
+    test(`T1533 ${list.where}: a day picked that was the deadline already is not saved over a later one when the panel closes`, async () => {
+        await openField(list)
+        await someoneSets(list.id, MINE)
+        await field().fill(MINE)
+        await view.page.waitForTimeout(SAVED_BY_MS)
+        await someoneSets(list.id, THEIRS)
+        await by('elsewhere').click()
+        await expect(by('checklist-title')).toHaveCount(0)
+        await view.page.waitForTimeout(SAVED_BY_MS)
+        expect(await world()).toMatchObject({ due: { [list.id]: THEIRS }, sent: [] })
+    })
+
     test(`T1533 ${list.where}: a day taken back with Esc is not saved when the panel closes`, async () => {
         await openField(list)
         await field().fill(MINE)
