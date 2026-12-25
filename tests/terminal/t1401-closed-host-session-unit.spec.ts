@@ -136,6 +136,7 @@ function twoNames() {
         },
         listed: () => (w.lists ? new Set(w.lists) : null),
         namesOf: (target) => w.namesOf(target),
+        lastNamesOf: (target) => w.namesOf(target) ?? [target],
         open: async (info, host) => {
             setSessions([...sessions(), { id: info.id, name: info.id, remote: { host: host.target, via: 'daemon', hostOwned: true } } as TerminalSession])
             w.whileOpening()
@@ -356,7 +357,8 @@ test.describe('T1401 the names that lead to one Mac', () => {
         net.exchange = (from, host, request) => exchange(from, { ...host, target: { alias: 'M', address: 'M', other: 'N' }[host.target] ?? host.target }, request)
         const list = (...targets: string[]): void => void (a.hosts = targets.map((target) => ({ target, hostId: target, name: target })))
         list('alias')
-        return { net, a, m, list, names: (target: string) => (a.catalog as unknown as HostCatalog).namesOf(target), look: () => a.catalog.tick(true) }
+        const catalog = (): HostCatalog => a.catalog as unknown as HostCatalog
+        return { net, a, m, list, names: (target: string) => catalog().namesOf(target), last: (target: string) => catalog().lastNamesOf(target), look: () => a.catalog.tick(true) }
     }
 
     test('each name once it was asked; a name just added is not known until it is', async () => {
@@ -372,21 +374,28 @@ test.describe('T1401 the names that lead to one Mac', () => {
         n.close()
     })
 
-    test('known at once when the app is started again, before that Mac is asked', async () => {
-        const { net: n, look, list, names } = net()
+    test('the app is started again: what they were last, and which answer now once that Mac is asked', async () => {
+        const { net: n, look, list, names, last } = net()
         list('alias', 'address')
         await look()
         n.restart('A')
+        expect([last('address'), names('address')]).toEqual([['alias', 'address'], null])
+        await look()
         expect(names('address')).toEqual(['alias', 'address'])
         n.close()
     })
 
-    test('a Mac whose app does not answer: that name alone', async () => {
-        const { net: n, m, look, list, names } = net()
+    test('a Mac whose app does not answer: that name alone, and what they were last', async () => {
+        const { net: n, m, look, list, names, last } = net()
         list('alias', 'address')
         m.down = true
         await look()
-        expect([names('alias'), names('address')]).toEqual([['alias'], ['address']])
+        expect([names('alias'), names('address'), last('alias')]).toEqual([['alias'], ['address'], ['alias']])
+        m.down = false
+        await look()
+        m.down = true
+        await look()
+        expect([names('alias'), names('address'), last('alias')]).toEqual([['alias'], ['address'], ['alias', 'address']])
         n.close()
     })
 
@@ -399,6 +408,121 @@ test.describe('T1401 the names that lead to one Mac', () => {
         await look()
         expect([names('alias'), names('other')]).toEqual([['alias'], ['other']])
         n.close()
+    })
+})
+
+test.describe('T1401 closed here, as that Mac and its app come and go', () => {
+    /** One app's catalog and its sessions of other Macs. Each Mac has a terminal daemon, which can answer while its app does not. */
+    function app() {
+        const net = new CatalogNet()
+        const a = net.add('A', { rows: sessionRows('A', 1) })
+        const running: Record<string, string[]> = { M: ['a', 'b'], N: ['n'] }
+        const rows = sessionRows('X', 2)
+        net.add('M', { rows: running.M.map((id, i) => ({ ...rows[i], id })) })
+        net.add('N', { rows: running.N.map((id, i) => ({ ...rows[i], id })) })
+        const data: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: '/', sessions: [] }] }
+        const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = JSON.parse(JSON.stringify(value))) }
+        const sessions = (): TerminalSession[] => (data.workspaces as Workspace[])[0].sessions
+        const setSessions = (next: TerminalSession[]): void => void (data.workspaces = [{ ...(data.workspaces as Workspace[])[0], sessions: next }])
+        const w = {
+            leads: { alias: 'M', address: 'M' } as Record<string, string>,
+            appOff: new Set<string>(),
+            off: new Set<string>(),
+            looker: null as unknown as HostSessions,
+            here: () => sessions().map((session) => session.id).sort(),
+            close: (id: string) => {
+                w.looker.noteForgotten(sessions().find((session) => session.id === id))
+                setSessions(sessions().filter((session) => session.id !== id))
+            },
+            look: async (times = 1) => {
+                for (let i = 0; i < times; i++) {
+                    net.now += 10_000
+                    await a.catalog.tick(true)
+                    await w.looker.tick()
+                }
+            },
+            restart: () => {
+                net.restart('A')
+                make()
+            },
+            end: () => net.close()
+        }
+        a.hosts = Object.keys(w.leads).map((target) => ({ target, hostId: target, name: target }))
+        const exchange = net.exchange.bind(net)
+        net.exchange = async (from, host, request) => {
+            const mac = w.leads[host.target]
+            if (w.appOff.has(mac) || w.off.has(mac)) throw new Error('no answer')
+            return exchange(from, { ...host, target: mac }, request)
+        }
+        const catalog = (): HostCatalog => a.catalog as unknown as HostCatalog
+        const make = (): void => {
+            w.looker = new HostSessions({
+                store,
+                hosts: () => a.hosts,
+                list: async (target) => {
+                    if (w.off.has(w.leads[target])) throw new Error('no answer')
+                    return running[w.leads[target]].map(pty)
+                },
+                listed: (host) => catalog().listedIds(host.hostId),
+                namesOf: (target) => catalog().namesOf(target),
+                lastNamesOf: (target) => catalog().lastNamesOf(target),
+                open: async (info, host) => setSessions([...sessions(), { id: info.id, name: info.id, remote: { host: host.target, via: 'daemon', hostOwned: true } } as TerminalSession]),
+                close: (id) => setSessions(sessions().filter((session) => session.id !== id))
+            } as ConstructorParameters<typeof HostSessions>[0])
+        }
+        make()
+        return w
+    }
+
+    for (const isRestarted of [false, true]) {
+        test(`that Mac is off${isRestarted ? ' and the app was started again' : ''}: closed then, it is not back, whoever answers first`, async () => {
+            const w = app()
+            await w.look(2)
+            w.off.add('M')
+            await w.look(2)
+            if (isRestarted) w.restart()
+            w.close('a')
+            await w.look()
+            w.off.clear()
+            // its daemon before its app
+            await w.looker.tick()
+            expect(w.here()).toEqual(['b'])
+            await w.look(3)
+            expect(w.here()).toEqual(['b'])
+            w.end()
+        })
+
+        test(`an address leads to another Mac now, whose app does not answer${isRestarted ? ', and the app was started again' : ''}: what is closed of either stays closed`, async () => {
+            const w = app()
+            await w.look(2)
+            w.leads.address = 'N'
+            w.appOff.add('N')
+            if (isRestarted) w.restart()
+            await w.look(2)
+            expect(w.here()).toEqual(['a', 'b', 'n'])
+            w.close('a')
+            w.close('n')
+            await w.look(4)
+            expect(w.here()).toEqual(['b'])
+            w.appOff.clear()
+            await w.look(3)
+            expect(w.here()).toEqual(['b'])
+            w.end()
+        })
+    }
+
+    test('its app is closed while its terminals run: closed then, it does not come over to the other name', async () => {
+        const w = app()
+        await w.look(2)
+        w.appOff.add('M')
+        await w.look(2)
+        w.close('a')
+        await w.look(3)
+        expect(w.here()).toEqual(['b'])
+        w.appOff.clear()
+        await w.look(3)
+        expect(w.here()).toEqual(['b'])
+        w.end()
     })
 })
 

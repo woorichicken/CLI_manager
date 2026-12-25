@@ -424,8 +424,9 @@ export class HostCatalog {
     }
 
     /**
-     * The destinations of the listed entries that lead to the Mac at `target`, itself among them; `target` alone when that
-     * Mac gives no id (an older app, its Control API off). Null before it was asked at that address.
+     * The destinations of the listed entries at which the Mac at `target` answers now, itself among them; `target` alone
+     * while that Mac gives no id (an older app, its Control API off, no answer): an id it gave before may be another Mac's,
+     * as an address can lead elsewhere since. Null before it was asked at that address.
      */
     namesOf(target: string): string[] | null {
         const hosts = this.deps.hosts()
@@ -433,12 +434,18 @@ export class HostCatalog {
         if (!host) return [target]
         const macAt = (at: HostSessionsHost): string | null => {
             const entry = this.entries.get(at.hostId)
-            return entry && (entry.macTarget === null || entry.macTarget === at.target) ? entry.macId : null
+            return entry?.catalog === 'ok' && !entry.legacy && entry.macTarget === at.target ? entry.macId : null
         }
         const macId = macAt(host)
         if (macId) return hosts.filter((entry) => macAt(entry) === macId).map((entry) => entry.target)
         const entry = this.entries.get(host.hostId)
         return !entry || entry.catalog === 'unknown' || (entry.catalog === 'ok' && !entry.legacy) ? null : [target]
+    }
+
+    /** Those destinations by the id each last gave, whether it answers now or not. */
+    lastNamesOf(target: string): string[] {
+        const macId = this.deps.hosts().some((host) => host.target === target) ? this.macRunning({ host: target }) : undefined
+        return macId ? this.hostsOf(macId).map((host) => host.target) : [target]
     }
 
     /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */

@@ -148,10 +148,15 @@ export interface HostSessionsDeps {
     /** The ids that Mac's app lists, as last read; null when it did not answer the last look. */
     listed?(host: HostSessionsHost): ReadonlySet<string> | null
     /**
-     * The listed names that lead to the Mac `target` does, itself among them; `target` alone when that is not known (an
-     * older app there, its Control API off). Null before its app was asked who it is: that comes with the next look.
+     * The listed names at which the Mac at `target` answers now, itself among them; `target` alone when its app does not
+     * say who it is. Null before it was asked: that comes with the next look.
      */
     namesOf?(target: string): string[] | null
+    /**
+     * The same as far as it was known last. An address can lead to another Mac since: enough to note a session as closed
+     * (that Mac does not run it), not to take what one of the names shows for what the others would.
+     */
+    lastNamesOf?(target: string): string[]
     open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
@@ -179,8 +184,8 @@ export class HostSessions {
     private again = false
     private readonly dropping = new Set<string>()
     private readonly related = new Set<string>()
-    /** How the last look at each host went. */
-    private readonly looks = new Map<string, 'ok' | 'down' | 'unsupported'>()
+    /** The host's own sessions that ran at the last look at each host; null when it did not answer. */
+    private readonly ran = new Map<string, ReadonlySet<string> | null>()
 
     constructor(private readonly deps: HostSessionsDeps) {}
 
@@ -203,9 +208,9 @@ export class HostSessions {
     noteForgotten(session: TerminalSession | undefined): void {
         const host = session?.remote?.hostOwned ? session.remote.host : undefined
         if (!session || !host || this.dropping.has(session.id)) return
-        const names = this.namesOf(host) ?? [host]
-        // its name does not answer and another one of that Mac does: closing it is the only way it comes over to that one
-        if (this.looks.get(host) === 'down' && names.some((name) => this.looks.get(name) === 'ok')) return
+        const names = this.lastNamesOf(host)
+        // its name does not answer and another one has it running: closing it is the only way it comes over to that one
+        if (this.ran.get(host) === null && names.some((name) => this.ran.get(name)?.has(session.id))) return
         let { dismissed, ended } = this.settings()
         for (const name of names) {
             const ids = dismissed[name] ?? []
@@ -233,7 +238,7 @@ export class HostSessions {
      */
     reveal(target: string, sessionId: string): void {
         const { dismissed, ended } = this.settings()
-        const names = this.namesOf(target) ?? this.deps.hosts().map((host) => host.target)
+        const names = this.namesOf(target) === null ? this.deps.hosts().map((host) => host.target) : this.lastNamesOf(target)
         if (idsUnder(dismissed, names).includes(sessionId) || idsUnder(ended, names).includes(sessionId)) {
             this.save({ dismissed: without(dismissed, names, sessionId), ended: without(ended, names, sessionId) })
         }
@@ -257,9 +262,9 @@ export class HostSessions {
                 // taken out of the list while it was asked: nothing would close here again what is shown now
                 const isListed = (): boolean => this.deps.hosts().some((entry) => entry.target === host.target)
                 if (!isListed()) continue
-                const look = down ? 'down' : live === null ? 'unsupported' : 'ok'
-                this.looks.set(host.target, look)
-                this.deps.noteLook?.(host, look)
+                this.deps.noteLook?.(host, down ? 'down' : live === null ? 'unsupported' : 'ok')
+                if (down) this.ran.set(host.target, null)
+                else this.ran.set(host.target, new Set((live ?? []).filter(isHostsOwn).map((t) => t.id)))
                 if (live === null) continue
                 const plan = planHostSessions({ target: host.target, live, sessions: this.sessions(), dismissed: this.noteClosed(host, live) })
                 for (const id of plan.drop) this.letGo(id)
@@ -291,6 +296,10 @@ export class HostSessions {
 
     private namesOf(target: string): string[] | null {
         return this.deps.namesOf ? this.deps.namesOf(target) : [target]
+    }
+
+    private lastNamesOf(target: string): string[] {
+        return this.deps.lastNamesOf ? this.deps.lastNamesOf(target) : [target]
     }
 
     /** Closed here under a name of that Mac's — or, while it is not known which Mac answers there, under any listed name. */
