@@ -125,10 +125,14 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     // The checklist can change under someone typing an item (it was deleted, the panel follows a session): the rest of
     // the line is not the next one's. The keyboard stays in the panel, in nothing that takes words.
     const shownBefore = useRef(shownKey)
+    /** The keyboard is on the items because it was moved there, not by a press: arrows are still the line's. */
+    const keysMoved = useRef(false)
     useLayoutEffect(() => {
         if (shownBefore.current === shownKey) return
         shownBefore.current = shownKey
-        if (document.activeElement === document.body) (itemsRef.current ?? ref.current)?.focus({ preventScroll: true })
+        if (document.activeElement !== document.body) return
+        ;(itemsRef.current ?? ref.current)?.focus({ preventScroll: true })
+        keysMoved.current = true
     }, [shownKey])
 
     useEffect(() => {
@@ -341,7 +345,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                     <div className="h-[3px] mx-3 mb-1 rounded bg-white/10" title={`${done} of ${total} checked`}>
                         <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
                     </div>
-                    <ul ref={itemsRef} tabIndex={-1} onKeyDown={(e) => e.target === e.currentTarget && keepArrows(e)} data-testid="checklist-items" className="flex-1 min-h-0 overflow-y-auto py-1 outline-none">
+                    <ul ref={itemsRef} tabIndex={-1} onKeyDown={(e) => keysMoved.current && e.target === e.currentTarget && keepArrows(e)} onPointerDown={() => { keysMoved.current = false }} onBlur={() => { keysMoved.current = false }} data-testid="checklist-items" className="flex-1 min-h-0 overflow-y-auto py-1 outline-none">
                         {current.items.length === 0 && (
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}

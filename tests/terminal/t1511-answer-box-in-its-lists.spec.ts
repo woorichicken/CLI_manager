@@ -220,6 +220,26 @@ test.describe('an item being added on another Mac', () => {
         })
     }
 
+    test('arrows turn the page after a press on the items, also when the checklist had changed under a line', async () => {
+        const item = (): Locator => view.page.getByTestId('checklist-items').getByText('Build', { exact: true })
+        await show('other')
+        await item().click()
+        await view.page.keyboard.press('ArrowRight')
+        await expect(title()).toHaveText('Second')
+
+        await show('other')
+        await add().click()
+        await view.page.keyboard.type('draft the ')
+        await call('follow')
+        await expect(title()).toHaveText('Second')
+        await view.page.keyboard.press('ArrowRight')
+        await view.page.waitForTimeout(100)
+        await expect(title()).toHaveText('Second')
+        await view.page.getByTestId('checklist-items').click()
+        await view.page.keyboard.press('ArrowRight')
+        await expect(title()).toHaveText('Release')
+    })
+
     test('it changes in the middle of a Korean syllable: none of it is in the next checklist', async () => {
         await show('other')
         await add().click()
