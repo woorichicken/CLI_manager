@@ -1,7 +1,7 @@
 import { execFile } from 'child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import path from 'path'
-import { classifyAgentProcess } from './CodexSessionLocator'
+import { classifyAgentProcess, PS_ENV } from './CodexSessionLocator'
 
 /**
  * Keeps each terminal's remembered Claude conversation id in step with the
@@ -39,6 +39,17 @@ interface RegistryEntry {
 interface Placement {
     terminalId: string
     depth: number
+    argv: string
+}
+
+/** The Claude a conversation was found in. */
+export interface FoundClaude {
+    /** 0: not known. */
+    startedAt: number
+    /** As `ps` prints it, without quotes. A Claude run by Node shows only `claude`: it renames itself. */
+    argv: string
+    /** The last conversation told of in this terminal was in this process too: it was changed inside Claude. */
+    sameProcess: boolean
 }
 
 /** What a session has saved of its agent conversation (config.json). */
@@ -53,7 +64,7 @@ export interface ClaudeSessionSyncDeps {
     /** Pid of each terminal's shell → terminal id. */
     ptyPids: () => Map<number, string>
     /** The conversation running in `terminalId` is `sessionId`. Called only on change. */
-    onConversation: (terminalId: string, sessionId: string) => void
+    onConversation: (terminalId: string, sessionId: string, found: FoundClaude) => void
     /**
      * The link each terminal's session has saved (`cliToolName` · `cliSessionId`), read at most once a pass.
      * The same conversation found again is told again when the saved link no longer names it and either the link
@@ -148,13 +159,13 @@ export class ClaudeSessionSync {
         }
 
         const terminals = new Set(ptyPids.values())
-        const best = new Map<string, { entry: RegistryEntry; sessionId: string; depth: number; tied: boolean; process: string }>()
+        const best = new Map<string, { entry: RegistryEntry; sessionId: string; depth: number; tied: boolean; process: string; startedAt: number; argv: string }>()
         for (const entry of live) {
             const placement = this.placements.get(placementKey(entry))
             if (!placement || !terminals.has(placement.terminalId)) continue
             const current = best.get(placement.terminalId)
             if (!current || placement.depth < current.depth) {
-                best.set(placement.terminalId, { entry, sessionId: entry.sessionId, depth: placement.depth, tied: false, process: placementKey(entry) })
+                best.set(placement.terminalId, { entry, sessionId: entry.sessionId, depth: placement.depth, tied: false, process: placementKey(entry), startedAt: entry.startedAt, argv: placement.argv })
             } else if (placement.depth === current.depth && entry.sessionId !== current.sessionId) {
                 current.tied = true
             }
@@ -179,9 +190,10 @@ export class ClaudeSessionSync {
             // Two Claude processes side by side in one shell: no way to tell which is "the" session.
             if (choice.tied) continue
             if (repeat(terminalId, choice.sessionId, choice.process)) continue
+            const sameProcess = this.reportedFrom.get(terminalId) === choice.process
             this.reported.set(terminalId, choice.sessionId)
             this.reportedFrom.set(terminalId, choice.process)
-            this.deps.onConversation(terminalId, choice.sessionId)
+            this.deps.onConversation(terminalId, choice.sessionId, { startedAt: choice.startedAt, argv: choice.argv, sameProcess })
         }
     }
 
@@ -260,7 +272,7 @@ function place(pid: number, processes: Map<number, ProcessRow>, ptyPids: Map<num
         const parent = processes.get(current)?.ppid
         if (parent === undefined || parent <= 1) return null
         const terminalId = ptyPids.get(parent)
-        if (terminalId) return { terminalId, depth }
+        if (terminalId) return { terminalId, depth, argv: processes.get(pid)!.argv }
         if (isOtherAgent(processes.get(parent))) return null
         current = parent
     }
@@ -278,7 +290,7 @@ function isOtherAgent(row: ProcessRow | undefined): boolean {
 
 function readProcesses(): Promise<Map<number, ProcessRow>> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 32 * 1024 * 1024, env: PS_ENV }, (error, stdout) => {
             const processes = new Map<number, ProcessRow>()
             if (error) {
                 resolve(processes)

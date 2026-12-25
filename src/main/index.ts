@@ -3710,14 +3710,14 @@ app.whenReady().then(async () => {
         configDir: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
         ptyPids: () => terminalManager.listPtyPids(),
         intervalMs: Number(process.env.CLIMANAGER_CLAUDE_SYNC_MS) || undefined,
-        onConversation: (terminalId, cliSessionId) => {
+        onConversation: (terminalId, cliSessionId, found) => {
             const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
             const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
             if (!session || session.cliSessionId === cliSessionId) return
             console.log(`[claude-session] ${terminalId} → ${cliSessionId} (was ${session.cliSessionId ?? 'none'})`)
             const initial = session.initialCommand ? decideAgentCommand(session.initialCommand, 'claude', (name) => cliSessionTracker.resolveAlias(name)) : undefined
-            const baseCommand = session.cliToolName === 'claude' && session.cliCommand
-                ? session.cliCommand : initial?.recognized ? session.initialCommand! : 'claude'
+            const saved = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand : initial?.recognized ? session.initialCommand : undefined
+            const baseCommand = cliSessionTracker.commandOfFoundClaude(terminalId, found, saved)
             persistDetectedSession({
                 terminalId,
                 cliSessionId,

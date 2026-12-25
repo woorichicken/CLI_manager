@@ -263,7 +263,7 @@ test.describe('T25 Codex session locator', () => {
         const resumed: unknown[] = []
         tracker.onCodexResumed = (...args) => resumed.push(args)
         const writes: string[] = []
-        for (const character of `cx resume ${IDS[0]}\r`) tracker.processInput('term', character, (data) => writes.push(data))
+        for (const character of `cx resume ${IDS[0]}\r`) tracker.processInput('term', character, (start) => writes.push(start.typed))
         expect(resumed).toEqual([['term', IDS[0], 'cx']])
         expect(writes).toEqual([])
         expect(tracker.codexResume(`codex -m gpt-5 resume ${IDS[0]}`)).toEqual({ id: IDS[0], baseCommand: 'codex -m gpt-5' })
@@ -551,7 +551,7 @@ test.describe('T25 Codex session locator', () => {
             const seen: unknown[] = []
             const writes: string[] = []
             tracker.onCodexResumed = (...args) => seen.push(args)
-            for (const chunk of chunks) expect(tracker.processInput('t', chunk, (value) => writes.push(value))).toBe(false)
+            for (const chunk of chunks) expect(tracker.processInput('t', chunk, (start) => writes.push(start.typed))).toBe(false)
             expect(seen).toEqual([['t', IDS[0], 'codex']])
             expect(writes).toEqual([])
         }
