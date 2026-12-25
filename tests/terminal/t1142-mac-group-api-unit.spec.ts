@@ -3,6 +3,7 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { handleMcpBody } from '../../src/main/controlApiMcp'
+import { GroupNet } from './fixtures/group-net'
 import { GroupSshNet } from './fixtures/group-ssh-net'
 
 /** T1142 — the Control API makes the Mac group and takes a Mac out (decision 0035, amended 2026-12-25). Real MacGroups over real ssh to throwaway sshds; no Electron. */
@@ -221,6 +222,23 @@ test('a call adds nobody while a Mac of the group is too old for it or does not 
     await net.round(3)
     for (const name of all) expect(net.macs.get(name)!.group.members(), name).toHaveLength(3)
     expect(all.map(lines)).toEqual([0, 0, 0])
+})
+
+test('an app that makes no logins shows none, and takes the yes for what it showed', async () => {
+    const plain = new GroupNet()
+    try {
+        for (const name of ['Book', 'Mini']) plain.add(name)
+        // Mini does not have Book in its own Remote hosts
+        plain.link('Book', 'Mini')
+        await plain.round(3)
+        const { group } = plain.macs.get('Book')!
+        const { candidates } = group.view()
+        expect(candidates.map((mac) => [mac.name, mac.needs])).toEqual([['Mini', []]])
+        expect(group.needs([plain.id('Mini')]), 'a login is missing all the same').not.toEqual([])
+        expect(await group.confirm([plain.id('Mini')], undefined, { shown: { members: [], logins: [] } })).toEqual({ ok: true })
+    } finally {
+        plain.close()
+    }
 })
 
 test('a Mac that has another name here than its own is the same Mac: what was shown is what is made', async () => {

@@ -414,7 +414,8 @@ export class MacGroup {
                 return { ok: false, update: old.map(nameOf), silent: silent.map(nameOf), message: `${said.join(' ')} The person can still add Macs in Settings › Remote hosts › My Macs. Nothing was changed.` }
             }
             if (needs.length) return { ok: false, needs, message: `${needs.map(({ from, to }) => `${from} cannot open ${to}`).join(', ')}. Nothing was changed.` }
-        } else if (agreed.shown && needs.some((login) => !agreed.shown!.logins.some(({ from, to }) => from === login.fromId && to === login.toId))) return no(CHANGED_SINCE_SHOWN)
+        // where the app makes no logins, none were shown and none will be made
+        } else if (this.deps.logins && agreed.shown && needs.some((login) => !agreed.shown!.logins.some(({ from, to }) => from === login.fromId && to === login.toId))) return no(CHANGED_SINCE_SHOWN)
         const at = this.now()
         const isFirst = !this.kept.group
         const group: GroupData = this.kept.group ?? { id: this.deps.newGroupId?.() ?? randomUUID(), rows: [] }
