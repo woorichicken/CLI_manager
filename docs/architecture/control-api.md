@@ -759,6 +759,8 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 for 1.5s, the terminal's shell is in front and has no child. Only in the session list, one session and MCP `list_sessions`;
 otherwise the field is absent, as it is for a session on another machine, a shell that is `idle`, and when `ps` cannot answer.
 A hint to read the screen by, up to 1.5s old: `state`, `/wait`, closes and events do not look at it, and neither should a close.
+It can be on a session whose agent still lives: when only the script that wrapped the agent was killed, the agent runs on
+outside the terminal and `ps` no longer shows it under the shell. Read the screen before giving the same work out again.
 
 Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
 Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`

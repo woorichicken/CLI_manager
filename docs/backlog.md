@@ -89,6 +89,14 @@ Any session may append to `## Open` without running a curation skill.
 - **폴더가 바뀐 뒤에도 앞 폴더의 것이 남는 곳 셋** (2026-12-25 Source Control PR 리뷰, ①② 는 전부터 · ③ 은 폴더마다 패널을 따로 두면서) — ① `src/renderer/src/components/DiffModal/index.tsx` 는 코멘트를 받을 세션(`targetSessionId`)을 열 때 한 번만 정해, 창을 연 채 다른 프로젝트로 가면 앞 프로젝트의 세션이 그대로 골라져 있다(부품으로 재현). `App.tsx` 에서 워크스페이스마다 새로 그리면 되지만 쓰던 코멘트도 비워지니 함께 정한다 ② `src/renderer/src/components/FileSearch.tsx` 는 새 답이 올 때까지 앞 폴더의 결과를 보이고 Enter 로 열린다(코드로 확인) ③ Source Control 의 GitHub 로그인을 한 폴더에서 누르고 다른 폴더를 연 채 끝나면, 그 폴더는 다시 열 때까지 「로그인 필요」로 보인다(코드로 확인). 트리거: 코멘트나 파일이 다른 프로젝트의 것이었다는 제보, 또는 세 파일을 다시 만질 때.
 - **Source Control 의 버튼이 실제 git 상태와 어긋나는 곳 둘** (2026-12-25 같은 리뷰, 전부터) — ① `src/main/index.ts` 의 git 상태는 병합 중인지를 `<폴더>/.git/MERGE_HEAD` 로 봐서, `.git` 이 파일인 워크트리와 하위 폴더에서는 늘 아니라고 나온다. 스테이지할 것이 없는 병합은 거기서 커밋 버튼이 꺼진 채이고 ⌘Enter 로만 된다(코드로 확인). 방향: `git rev-parse --git-path MERGE_HEAD` ② push · pull 이 도는 중에 패널을 닫았다 열면 그 버튼이 다시 눌린다(`src/renderer/src/components/GitPanel.tsx` `loading` 하나를 상태 읽기와 같이 쓴다, 부품으로 재현). 트리거: 워크트리에서 병합을 버튼으로 못 끝낸다는 제보, 또는 push 가 두 번 나갔다는 제보.
 
+### 프로세스 목록이 2MB 를 넘으면 에이전트를 알아보는 판단이 모두 「모름」이 된다
+- Discovered: 2026-12-25 #620(`agentGone`) 둘째 읽기. 상한은 그 전부터 있던 값이다.
+- Evidence: `src/main/CodexSessionLocator.ts:147` `readAgentProcesses` 는 `ps -axo …,args=` 를 `maxBuffer` 2MB 로 읽고, 넘치면 오류를 삼켜 `null`(모름)을 준다. 로그도 없다. 이것을 쓰는 곳이 함께 멈춘다: Codex 대화 찾기, 글을 치기 전 셸인지 보기, `agentGone`. 2026-12-25 june 에서 이 명령의 출력이 1.08MB 였다(다시 재기: `ps -axo pid=,ppid=,pgid=,tpgid=,lstart=,args= | wc -c`). 넘친 맥은 아직 못 봤다.
+- Why deferred: 여유가 두 배쯤 남아 있고, #620 은 표시 하나를 더하는 일이다.
+- Trigger: 이 출력이 1.5MB 를 넘는 맥이 나오거나, 에이전트가 떠 있는데 앱이 못 알아본다는 제보.
+- Fix direction: 상한을 올리거나, `args` 는 우리 터미널 아래 프로세스만 읽는다.
+- Owner: 없음
+
 ### 폰에서 스레드를 세션으로 열면 갈라진 뒤만 — 만들어 두고 미룸 (2026-12-22 사람 결정: 백로그)
 
 제보 회차 12-22 에 만들어 둔 다섯 가운데 남은 하나다. 넷(4e0e385f · 6781dcc3 · 516830ad · 70031d35)은 2026-12-23 사람 결정으로 들어갔다(T974–T979).
