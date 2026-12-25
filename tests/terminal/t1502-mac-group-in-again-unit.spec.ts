@@ -446,6 +446,50 @@ for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) 
         })
     }
 
+    for (const order of [['group-aaaa', 'group-bbbb'], ['group-bbbb', 'group-aaaa']]) {
+        test(`two groups that the person took apart stay apart, though one still names a Mac that left it (${order[0] < order[1] ? 'the old id is lower' : 'the new id is lower'})`, async () => {
+            const names = ['Book', 'Studio', 'Office', 'Mini']
+            for (const name of names) add(name)
+            ids(order)
+            const off = (name: string, isOff: boolean): void => { sim.macs.get(name)!.sim.down = isOff }
+            const relink = (): void => { for (const a of names) for (const b of names) if (a < b) both(a, b) }
+            relink()
+            await sim.round(3)
+            expect(await sim.confirm('Office', 'Book', 'Mini')).toEqual({ ok: true })
+            await sim.round(4)
+            await away('Mini', true)
+            g('Office').remove(sim.id('Book'))
+            await sim.round(4)
+            g('Office').remove(sim.id('Mini'))
+            await sim.round(2)
+            relink()
+            await sim.round(2)
+            expect(await sim.confirm('Book', 'Studio', 'Office')).toEqual({ ok: true })
+            await sim.round(4)
+            await away('Book', true)
+            g('Office').remove(sim.id('Studio'))
+            await sim.round(4)
+            relink()
+            await sim.round(2)
+            off('Office', true)
+            off('Mini', false)
+            await sim.round(3)
+            expect(await sim.confirm('Mini', 'Studio')).toEqual({ ok: true })
+            await sim.round(4)
+            expect(sim.members('Studio'), 'the old group of Mini, with Book in it').toEqual(names.slice().sort())
+            expect(sim.members('Book'), 'it has not heard that Studio is out').toEqual(['Book', 'Office', 'Studio'])
+
+            off('Book', false)
+            await sim.round(20)
+            expect(sim.members('Book')).toEqual(['Book', 'Office'])
+            for (const name of names) off(name, false)
+            relink()
+            await sim.round(80)
+            for (const name of ['Book', 'Office']) expect(sim.members(name), name).toEqual(['Book', 'Office'])
+            for (const name of ['Mini', 'Studio']) expect(sim.members(name) ?? [], name).not.toContain('Book')
+        })
+    }
+
     for (const gap of ['this one slept before it asked', 'its app was closed for an hour']) {
         test(`two Macs that were taken out make a group of their own: nobody is waited for any more (${gap})`, async () => {
             await group('Book', 'Studio', 'Office')

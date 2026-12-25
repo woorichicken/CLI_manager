@@ -114,7 +114,8 @@ merged under the lower id. So the row of **every** member is written above what 
 one's: a member left at its version would be thrown out by the older word. Each Mac keeps every id its
 group went by (`aliases`): a member that was off through the merge still has the other one. A Mac that is taken out is told
 again under the id it says. One that says it left under any of them is out, unless the group it says it is in now holds
-this Mac too: it was added again since, under an id not heard here yet. «Done» is said only when it is out, also when it is
+this Mac too, by a row from after this Mac last left one: it was added again since, under an id not heard here yet. An
+older row is of a group this Mac is out of, and does not bring the two together. «Done» is said only when it is out, also when it is
 in a group of its own with others that were taken out.
 An entry whose address the person changed leads to nobody known until somebody answers there: it stays when the old Mac is
 taken out, whoever answers there is first asked as a Mac never seen, and what waits for it (requests read here) is kept.

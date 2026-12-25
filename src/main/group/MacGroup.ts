@@ -754,9 +754,12 @@ export class MacGroup {
         if (!group || !row || info.group?.id === group.id) return false
         const ids = this.idsOf(group)
         // it may have left it under an id it went by there. One that is in a group with this Mac now, or in this one under
-        // such an id, left before that: leaving a group ends it there
-        const theirs = liveRows(info.group).map((entry) => entry.id)
-        if (info.group && theirs.includes(macId) && (theirs.includes(this.deps.me().id) || ids.includes(info.group.id))) return false
+        // such an id, left before that: leaving a group ends it there. A row of this Mac's that is not above every version it
+        // left at itself is an old word of a group it is out of: whoever adds a Mac writes it above them all
+        const theirs = liveRows(info.group)
+        const mine = theirs.find((entry) => entry.id === this.deps.me().id)
+        const isWithMe = !!mine && mine.version > Math.max(0, ...Object.values(this.kept.left))
+        if (info.group && theirs.some((entry) => entry.id === macId) && (isWithMe || ids.includes(info.group.id))) return false
         const version = Math.max(-1, ...ids.map((id) => info.left?.[id] ?? -1))
         if (version < row.version) return false
         return this.mergeWith({ ...group, rows: group.rows.map((entry) => (entry.id === macId ? { ...entry, version, removed: true as const, at: this.now(), by: macId } : entry)) }, macId)
