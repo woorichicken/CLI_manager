@@ -16,7 +16,7 @@ const session = (id, more = {}) => ({ id, name: id, cwd: '/w', type: 'regular', 
 const settings = { hasCompletedOnboarding: true, showSessionTabs: true, previewSessionTabs: false }
 const query = new URLSearchParams(location.search)
 const active = query.get('on') ?? 'other'
-const world = { asked: [], ended: [], answer: Number(query.get('answer')) }
+const world = { shown: null, asked: [], ended: [], answer: Number(query.get('answer')) }
 const api = {
     getSettings: async () => settings,
     getWorkspaces: async () => [{ id: 'w', name: 'Work', path: '/w', createdAt: 1, sessions: [
@@ -25,7 +25,9 @@ const api = {
     ] }],
     getFolders: async () => [],
     getTemplates: async () => [],
-    getSessionTabs: async () => ({ ids: [active], activeId: active, previewIds: [] }),
+    // the tab comes back once the relations are in
+    getSessionTabs: async () => { await window.api.getSessionRelations(); return { ids: [active], activeId: active, previewIds: [] } },
+    pushRecentSession: async (id) => { world.shown = id },
     getSessionRelations: async () => [['lead', 'hidden-one'], ['hidden-one', 'hidden-two'], ['chief', 'worker'], ['worker', 'hidden-three']].map(([from, to]) => ({ from, to, kind: 'opened', at: 1 })),
     getRecentSessions: async () => [],
     syncWorktreeWorkspaces: async () => ({ success: true }),
@@ -48,7 +50,7 @@ Object.assign(window, { api: rest(api), world })
 createRoot(document.getElementById('root')).render(<App />)
 `
 
-interface World { asked: Array<{ message: string; detail?: string; buttons: string[] }>; ended: string[] }
+interface World { shown: string | null; asked: Array<{ message: string; detail?: string; buttons: string[] }>; ended: string[] }
 const [CANCEL, THIS, ALL] = [0, 1, 2]
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
 let view: ComponentPage
@@ -63,7 +65,9 @@ const endWithKeys = async (on: string, answer: number): Promise<void> => {
     const url = new URL(view.page.url())
     url.search = `?on=${on}&answer=${answer}`
     await view.page.goto(url.href)
-    await expect.poll(() => view.page.evaluate(() => document.querySelector('[data-session-tab][data-active="true"]')?.getAttribute('data-session-tab') ?? null)).toBe(on)
+    await expect(view.page.locator(`[data-session-tab="${on}"][data-active="true"]`)).toBeVisible()
+    // the tab is drawn a moment before ⌘W is about it: App tells main which session is shown in the same pass that puts its keys on
+    await expect.poll(async () => (await world()).shown).toBe(on)
     await view.page.keyboard.press(`${MOD}+w`)
 }
 
