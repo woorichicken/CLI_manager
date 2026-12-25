@@ -1,7 +1,9 @@
+import childProcess from 'child_process'
 import { EventEmitter } from 'events'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import type { Readable } from 'stream'
 import { test, expect } from '@playwright/test'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CHECK_SENTINEL, checkRemoteHost } from '../../src/main/RemoteHostCheck'
@@ -10,23 +12,55 @@ import type { RemoteHostCheckResult } from '../../src/shared/remoteHosts'
 /**
  * T1537 (unit) — a Check of a remote host that is not through in time keeps what the host has answered, and says that the
  * rest was not asked. Only Settings asks for that: the Control API's answer, a public contract, is what it was. `ssh` is a
- * script that prints the host's lines; nothing is connected to.
+ * script that prints the host's lines; nothing is connected to. Its time is up when the check has read all of them, not after a
+ * second: how fast the machine starts a script does not count.
  */
 
 const TIMEOUT_MS = 1_000
+const HANGS = 'exec sleep 20'
 let dir: string
 test.beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 't1537-')) })
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-/** `answer` is what the host prints, then `end` is what the script does. */
+/** The check with its time in the test's hands. It has to be put back before anything else runs, so nothing here awaits. */
+const startCheck = (options: Parameters<typeof checkRemoteHost>[1]): { result: Promise<RemoteHostCheckResult>; stdout: Readable; timeIsUp: () => void } => {
+    const { spawn } = childProcess
+    const { setTimeout } = globalThis
+    let stdout: Readable | undefined
+    let timeIsUp: (() => void) | undefined
+    try {
+        childProcess.spawn = ((...given: Parameters<typeof spawn>) => {
+            const child = spawn(...given)
+            stdout = child.stdout!
+            return child
+        }) as typeof spawn
+        globalThis.setTimeout = ((run: () => void, ms?: number) => {
+            if (ms !== TIMEOUT_MS) return setTimeout(run, ms)
+            timeIsUp = run
+        }) as typeof setTimeout
+        const result = checkRemoteHost('studio', { ...options, timeoutMs: TIMEOUT_MS })
+        if (!stdout || !timeIsUp) throw new Error('the check runs ssh without a limit of time')
+        return { result, stdout, timeIsUp }
+    } finally {
+        childProcess.spawn = spawn
+        globalThis.setTimeout = setTimeout
+    }
+}
+
+/** `answer` is what the host prints, then `end` is what the script does. Only one that hangs runs out of time. */
 const check = (name: string, answer: string, end: string, keepPartial = true): Promise<RemoteHostCheckResult> => {
     const ssh = path.join(dir, name)
     fs.writeFileSync(`${ssh}.txt`, answer)
     fs.writeFileSync(ssh, `#!/bin/sh\ncat "$0.txt"\n${end}\n`, { mode: 0o755 })
-    return checkRemoteHost('studio', { sshBinary: ssh, timeoutMs: TIMEOUT_MS, ...(keepPartial ? { keepPartial } : {}) })
+    const { result, stdout, timeIsUp } = startCheck({ sshBinary: ssh, ...(keepPartial ? { keepPartial } : {}) })
+    if (end === HANGS) {
+        let unread = Buffer.byteLength(answer)
+        if (unread === 0) timeIsUp()
+        stdout.on('data', (chunk: Buffer) => { if ((unread -= chunk.length) === 0) timeIsUp() })
+    }
+    return result
 }
 const lines = (...rows: string[]): string => ['Welcome', CHECK_SENTINEL, ...rows, ''].join('\n')
-const HANGS = 'exec sleep 20'
 const FIRST = ['cliManager=1.62.0', 'cliManagerSessions=ok', 'tmux=tmux 3.8', 'claude=2.1.356 (Claude Code)']
 
 test('T1537 out of time: connected, with what was answered, and nothing said of the rest', async () => {
