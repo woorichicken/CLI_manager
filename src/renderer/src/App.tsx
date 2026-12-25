@@ -107,6 +107,7 @@ import { zoomFocusedMap } from './utils/mapZoom'
 import { zoomFocusedChat } from './components/ChatView/chatZoom'
 import { zoomFocusedBrowser } from './components/Browser/browserZoom'
 import { useDocPanes } from './hooks/useDocPanes'
+import { useSplitPanePress } from './hooks/useSplitPanePress'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitAfterSwap, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { builtinTemplateOf } from '../../shared/gettingStarted'
@@ -926,6 +927,7 @@ function App() {
         noteScreenChoice()
         setActiveSplitIndex(index)
     }, [])
+    useSplitPanePress(splitLayout?.sessionIds, activeSplitIndex, chooseSplitPane)
 
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
         noteScreenChoice()
@@ -3232,7 +3234,7 @@ function App() {
                                     key={session.id}
                                     style={getSplitStyle()}
                                 >
-                                    <div className="h-full w-full relative" data-session-id={session.id}>
+                                    <div className="h-full w-full relative" data-session-id={session.id} data-session-pane={session.id}>
                                         {/* Show overlay when session is in grid view */}
                                         {isInGridView && isVisible && (
                                             <div className="absolute inset-0 z-50 bg-black flex flex-col items-center justify-center gap-4">
