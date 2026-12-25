@@ -37,6 +37,8 @@ the agent's turn would be lost, and a plain shell has no conversation to resume.
   When its workspace went meanwhile, it goes into another one: the parent of a worktree, else Home or the first project folder.
 - **What could not be ended is not called ended.** When the settings cannot be read or written as the time is up, nothing is
   ended: the band says that the session goes on, Undo keeps it, and its end is tried again every fifteen seconds.
+  When only the second save failed, the session is listed again meanwhile: what is written into it then stays, and one that is
+  ended elsewhere then (on a phone) is gone for Undo too.
 - **One conversation, one process.** Opening or waking a bot, or opening a starred conversation again, first ends the waiting
   session that holds it.
 - **Another Mac's own session** (0024, slice 3b) is let go of after the wait, as before; it runs on there either way.
