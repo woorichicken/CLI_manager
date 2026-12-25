@@ -457,6 +457,8 @@ export class TerminalMirror {
     async startOver(id: string): Promise<boolean> {
         const mirror = this.mirrors.get(id)
         if (!mirror) return false
+        // the shell waits for this: nothing left to draw and nothing lost is the rule
+        if (!mirror.seeding && mirror.parsedCount === mirror.outputCount && !mirror.copy.damage()) return false
         await this.flush(id)
         return new Promise((resolve) => {
             // a disposed mirror never calls back, and the new shell waits for this
