@@ -27,14 +27,17 @@ const DARK: Record<string, number> = {
     'View on': 13.98, 'Type off': 7.32, 'Zoom in pressed': 5.7, 'size': 3.33, 'line above the screen': 14.5,
     'Type on': 13.98, 'View off': 7.32, 'placeholder': 7.8, 'typed words': 15, 'caret': 15, 'Send': 5.17, 'key pressed': 8.55, 'Ctrl held': 7.41,
     'Wrap on': 13.98, 'wrapped words': 14.5, 'wrapped faint words': 4.31, 'wrapped cursor': 19.14,
+    'faint words on a ground of their own': 3.52, 'faint letter under the cursor': 19.14,
     'password prompt': 7.31, 'password placeholder': 7.8, 'password caret': 15, 'password error': 6.91,
     'reconnecting': 15.62, 'Send without a connection': 2.43
 }
 const KEY_IN_DARK = 11.97
 const CARETS = ['caret', 'password caret', 'wrapped cursor']
-const SAME_IN_BOTH = ['View on', 'Type off', 'Type on', 'View off', 'Wrap on', 'Zoom in pressed', 'size', 'line above the screen']
+const SAME_IN_BOTH = [
+    'View on', 'Type off', 'Type on', 'View off', 'Wrap on', 'Zoom in pressed', 'size', 'line above the screen', 'faint words on a ground of their own'
+]
 /** Under 4.5 in the dark theme too. */
-const AS_IN_DARK = ['size']
+const AS_IN_DARK = ['size', 'faint words on a ground of their own']
 
 interface Seen {
     colour: string
@@ -176,8 +179,15 @@ async function look(result: LaunchResult, theme: Theme): Promise<Record<string, 
     seen['Wrap on'] = await measure(at('phone-terminal-wrap'))
     seen['wrapped words'] = await measure(fold.locator('.phone-fold-line', { hasText: 'plain words of the checkout' }).last())
     seen['wrapped faint words'] = await measure(fold.locator('span', { hasText: 'faint words from an earlier step' }).last())
-    seen['wrapped cursor'] = await measure(fold.locator('.phone-fold-cursor'), 'block')
+    seen['faint words on a ground of their own'] = await measure(fold.locator('span', { hasText: 'faint words of a message' }).last())
+    const cursor = fold.locator('.phone-fold-cursor')
+    seen['wrapped cursor'] = await measure(cursor, 'block')
     await shot('3-wrap')
+    await writeToTerminal(page, SHELL, 'sh back.sh\r')
+    await expect(cursor).toHaveText('t')
+    seen['faint letter under the cursor'] = await measure(cursor)
+    await writeToTerminal(page, SHELL, '\r')
+    await expect(cursor).not.toHaveText('t')
 
     await tap(cdp, at('phone-terminal-type'))
     await writeToTerminal(page, SHELL, 'sh ask.sh\r')
@@ -215,10 +225,13 @@ test.beforeAll(async () => {
     fs.writeFileSync(path.join(home, '.zshrc'), "PROMPT='shop %# '\nRPROMPT=''\nunsetopt PROMPT_SP\n")
     fs.writeFileSync(path.join(project, 'lines.sh'), [
         "i=1; while [ $i -le 90 ]; do echo \"earlier line $i of the checkout\"; i=$((i+1)); done",
+        "printf '\\033[2;48;2;55;55;55mfaint words of a message\\033[0m\\n'",
         "printf '\\033[2mfaint words from an earlier step\\033[0m\\n'",
         "printf 'plain words of the checkout\\n'",
         ''
     ].join('\n'))
+    // leaves the cursor on the t of «typed»
+    fs.writeFileSync(path.join(project, 'back.sh'), "printf '\\033[2mhalf typed\\033[0m\\033[5D'\nread word\n")
     fs.writeFileSync(path.join(project, 'ask.sh'), "printf 'Password: '\nstty -echo\nread word\nstty echo\necho\necho thanks\n")
     const statusFile = path.join(home, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))

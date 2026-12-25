@@ -269,7 +269,7 @@ html[data-phone-theme='light'] .phone-line input::placeholder {
 html[data-phone-theme='light'] .phone-line button:disabled {
     color: var(--text-secondary);
 }
-html[data-phone-theme='light'] .phone-fold-line [style*='color-mix(in srgb, #e0e0e0 50%'] {
+html[data-phone-theme='light'] .phone-fold-line [style*='color-mix(in srgb, #e0e0e0 50%']:not([style*='background']) {
     color: var(--text-secondary) !important;
 }
 html[data-phone-theme='light'] .phone-fold-cursor {
