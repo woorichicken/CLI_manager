@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDownToLine, ChevronsDown, ChevronsUp, Eye, Keyboard, Maximize2, Minus, Plus, Send, WrapText } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import type { PhoneRole } from '../../../shared/phone'
-import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, type KeyBarItem } from './keyBar'
+import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, maybeTyped, typedCharacter, type KeyBarItem, type LineSelection } from './keyBar'
 import { PhoneSecretInput } from './PhoneSecretInput'
 import { PhoneTerminalFold } from './PhoneTerminalFold'
 import { PhoneTerminalHistory } from './PhoneTerminalHistory'
@@ -192,15 +192,29 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
         setLine('')
     }, [line, term, setLine])
 
-    const onLineChange = (next: string): void => {
+    const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })
+    const lineField = useRef<HTMLInputElement>(null)
+    const readLineSelection = useCallback((): void => {
+        const field = lineField.current
+        if (field) lineSelection.current = { from: field.selectionStart ?? 0, to: field.selectionEnd ?? 0 }
+    }, [])
+    // not onSelect: Chrome tells of it at the field, and React 19.2 hears it at the document only
+    useEffect(() => {
+        document.addEventListener('selectionchange', readLineSelection)
+        return () => document.removeEventListener('selectionchange', readLineSelection)
+    }, [readLineSelection])
+    useLayoutEffect(readLineSelection, [readLineSelection, line, typing, secret])
+    const onLineChange = ({ target: field, nativeEvent }: ChangeEvent<HTMLInputElement>): void => {
+        const next = field.value
         // Ctrl held + one typed character = that control key (Ctrl+R, Ctrl+D …), sent at once
-        if (ctrl && next.length === line.length + 1 && next.startsWith(line)) {
-            const control = controlCharacter(next.slice(-1))
-            if (control) {
-                term.send(control)
-                setCtrl(false)
-                return
-            }
+        const typed = ctrl && maybeTyped(nativeEvent as InputEvent) ? typedCharacter(line, next, lineSelection.current, field.selectionStart) : null
+        const control = typed && controlCharacter(typed)
+        if (control) {
+            term.send(control)
+            setCtrl(false)
+            // the field gets its line back, which puts the caret at its end
+            lineSelection.current = { from: line.length, to: line.length }
+            return
         }
         setLine(next)
     }
@@ -307,7 +321,8 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                 <div className="phone-term-sizer" style={natural ? { width: natural.width * scale, height: natural.height * scale } : undefined}>
                     <div ref={host} className="phone-term-host" style={{ transform: `scale(${scale})` }} data-testid="phone-terminal-host" />
                 </div>
-                {wrap && term.status !== 'connecting' && <PhoneTerminalFold term={term} />}
+                {/* once drawn it stays while a new connection is made: taken away, it would come back at its end */}
+                {wrap && (term.size !== null || term.status !== 'connecting') && <PhoneTerminalFold term={term} />}
                 {statusText && <div className="phone-term-status">{statusText}</div>}
             </div>
             {term.notice && <div className="phone-toast" role="status" data-testid="phone-terminal-notice">{term.notice}</div>}
@@ -331,7 +346,9 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         <input
                             data-testid="phone-terminal-line"
                             value={line}
-                            onChange={(event) => onLineChange(event.target.value)}
+                            ref={lineField}
+                            onKeyDown={readLineSelection}
+                            onChange={onLineChange}
                             placeholder={ctrl ? 'Ctrl + a letter…' : 'Type, then send (adds Enter)'}
                             autoCapitalize="off"
                             autoCorrect="off"
