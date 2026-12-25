@@ -75,7 +75,9 @@ const BUTTON = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-wh
 /** A job of another Mac: its copy at once, the whole of it when that Mac answers; every change is asked of that Mac. */
 export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; saved: { detail: OwnerCronDetail; problem?: string } | null; onEdit: (detail: OwnerCronDetail) => void }): React.ReactElement {
     const { mac, copy } = cron
-    const { detail, problem, settle } = useOwnerCron(cron, saved?.detail)
+    // this view stays drawn behind the Loops tab: there it is not what the person looks at
+    const inFront = useLoopPageActive()
+    const { detail, problem, settle } = useOwnerCron(cron, inFront, saved?.detail)
     const [busy, setBusy] = useState<string | null>(null)
     const [message, setMessage] = useState<string | null>(saved?.problem ?? null)
     const readOnly = whyReadOnly(mac)
@@ -92,8 +94,6 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
         setBusy(null)
     }, [mac.id, copy.id, rev, settle])
 
-    // this view stays drawn behind the Loops tab: there it is not what the person looks at
-    const inFront = useLoopPageActive()
     const shown = useRef(false)
     useLayoutEffect(() => {
         shown.current = inFront

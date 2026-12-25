@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1531 — What was asked for on Autocron is answered while the person is on the Loops tab: a run of another Mac's job
- * that opens takes neither the screen nor the keyboard, and why one did not is there to read on Autocron.
+ * that opens takes neither the screen nor the keyboard, and why one did not is there to read on Autocron. A job that
+ * could not be read is read again when Autocron is looked at again.
  */
 
 const ENTRY = `
@@ -12,16 +13,18 @@ import { createRoot } from 'react-dom/client'
 const did: string[] = []
 let answer = (_: unknown) => {}
 const late = () => new Promise<any>((resolve) => { answer = resolve })
+let readable = true
+let jobReads = 0
 const off = () => () => {}
 const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
 const run = { id: 'run-1', cronId: 'job', plannedAt: 1, at: 1, status: 'started', trigger: 'schedule', missedCount: 0, sessionId: 'there', note: null }
 const theirs = { id: 'job', name: 'Night build', enabled: true, mode: 'new', agent: 'claude', cwd: '/mini/work', prompt: 'build', schedule: '0 8 * * *', missed: { policy: 'once', withinMinutes: 360 }, createdBy: 'app', nextRunAt: null, lastRun: run }
 const copy = { kind: 'cron', id: 'job', rev: 'r1', name: 'Night build', enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude', folder: 'work', tidy: false, prompt: 'build', createdBy: 'app', nextRunAt: null, lastRun: run, problem: null }
-Object.assign(window, { did, answer: (value: unknown) => answer(value), api: {
+Object.assign(window, { did, answer: (value: unknown) => answer(value), setReadable: (value: boolean) => { readable = value }, jobReads: () => jobReads, api: {
     listLoops: async () => ({ success: true, data: { projects: [], sessions: [] } }), onLoopUpdate: off,
     listCrons: async () => ({ success: true, data: { crons: [], runs: [] } }), onCronState: off,
     getSharedWork: async (kind: string) => ({ macs: [mini], items: kind === 'cron' ? [{ owner: 'mini', item: copy }] : [] }), onSharedWork: off, onHostCatalog: off,
-    getOwnerCron: async () => ({ ok: true, value: { cron: theirs, runs: [run], rev: 'r1' } }),
+    getOwnerCron: async () => { jobReads++; return readable ? { ok: true, value: { cron: theirs, runs: [run], rev: 'r1' } } : { ok: false, message: 'Mini did not answer.' } },
     getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: [], loops: [] } }),
     openOwnerCronRun: late,
     // the app puts the session in front, with the keyboard in it
@@ -49,7 +52,7 @@ test.beforeEach(async () => {
 })
 test.afterAll(async () => view.close())
 
-interface Asked { did: string[]; answer: (value: unknown) => void }
+interface Asked { did: string[]; answer: (value: unknown) => void; setReadable: (value: boolean) => void; jobReads: () => number }
 const did = (): Promise<string[]> => view.page.evaluate(() => [...(window as unknown as Asked).did])
 const answer = (value: unknown): Promise<void> => view.page.evaluate((v) => (window as unknown as Asked).answer(v), value)
 const keyboardIn = (): Promise<string | undefined> => view.page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid)
@@ -103,4 +106,34 @@ test('why a run did not open is there to read back on Autocron', async () => {
     await view.page.getByTestId('loop-tab-autocron').click()
     await expect(view.page.getByTestId('autocron-owner-message')).toHaveText('That session is closed on Mini.')
     expect(await did()).toEqual([])
+})
+
+test('a job that could not be read is read once more each time Autocron is looked at again, never behind', async () => {
+    const { page } = view
+    const setReadable = (value: boolean): Promise<void> => page.evaluate((v) => (window as unknown as Asked).setReadable(v), value)
+    const reads = (): Promise<number> => page.evaluate(() => (window as unknown as Asked).jobReads())
+    const lookAtLoops = async (): Promise<void> => {
+        await page.getByTestId('loop-tab-loops').click()
+        await settled()
+    }
+    await setReadable(false)
+    await page.getByTestId('autocron-new').click()
+    await page.getByTestId('autocron-owner-item').click()
+    await expect(page.getByTestId('autocron-owner-message')).toHaveText('Mini did not answer.')
+    const before = await reads()
+    await lookAtLoops()
+    expect(await reads()).toBe(before)
+    await page.getByTestId('loop-tab-autocron').click()
+    await settled()
+    expect(await reads()).toBe(before + 1)
+    await setReadable(true)
+    await lookAtLoops()
+    await page.getByTestId('loop-tab-autocron').click()
+    await expect(page.getByTestId('autocron-owner-message')).toHaveCount(0)
+    await expect(page.getByTestId('autocron-owner-edit')).toBeEnabled()
+    // one that was read is not read again for being looked at
+    await lookAtLoops()
+    await page.getByTestId('loop-tab-autocron').click()
+    await settled()
+    expect(await reads()).toBe(before + 2)
 })
