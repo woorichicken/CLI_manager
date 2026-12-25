@@ -18,6 +18,20 @@ test('OpenCode keeps its options', () => {
     expect(opencodeCommand("opencode --log-level DEBUG --prompt=it's {broken}")).toBe('opencode --log-level DEBUG')
 })
 
+test('OpenCode keeps the agent that may not edit also when it stands after the first prompt', () => {
+    expect(opencodeCommand('opencode --prompt fix it --agent plan -m a/b')).toBe('opencode --agent plan')
+    expect(opencodeCommand('opencode --prompt fix it --agent=plan')).toBe('opencode --agent plan')
+    expect(opencodeCommand('opencode --agent build --prompt fix it --agent plan')).toBe('opencode --agent build')
+    expect(opencodeCommand('opencode --prompt fix it --agent build')).toBe('opencode')
+    expect(opencodeStartCommand('opencode --prompt "fix it" --agent plan -m a/b')).toBe('opencode --agent plan')
+    expect(opencodeStartCommand('opencode --prompt "use --agent plan"')).toBe('opencode')
+})
+
+test('a one-shot run of agy is not started again', () => {
+    for (const stored of ['agy -p "fix it"', 'agy --print="fix"', 'agy --print=fix', 'agy --sandbox --prompt "fix it"', 'agy -p fix']) expect(agyStartCommand(stored), stored).toBe('agy')
+    expect(agyStartCommand('agy --hub-port 4500 --sandbox "fix it"')).toBe('agy --hub-port 4500 --sandbox')
+})
+
 test('an option that cannot be handed back word for word still gives the plain command', () => {
     for (const args of ['agy --settings {"a":1} hello', "agy --add-dir /it's/here --sandbox", 'agy --model $M', '/it\'s/bin/agy --model m']) expect(agyCommand(args), args).toBe('agy')
     for (const args of ["opencode --agent it's -m a/b", 'opencode -m $M --prompt hello', "/it's/bin/opencode -m a/b"]) expect(opencodeCommand(args), args).toBe('opencode')

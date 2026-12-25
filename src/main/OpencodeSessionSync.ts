@@ -299,7 +299,7 @@ export function namedSession(args: string): string | null {
 /**
  * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
  * can be added. It ends where the prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told
- * from an option after it. Options `ps` cannot hand back word for word (quotes, braces) reduce it to `opencode`;
+ * from an option after it: only the agent that may not edit is kept there. Options `ps` cannot hand back word for word (quotes, braces) reduce it to `opencode`;
  * a project folder argument is dropped (the restart runs in the session's folder) unless `keepFolder`.
  */
 export function resumableCommand(args: string, keepFolder = false): string {
@@ -322,7 +322,12 @@ export function resumableCommand(args: string, keepFolder = false): string {
     }
     const all = words(args)
     const beforeThePrompt = all.slice(0, all.length - rest.length + i)
-    return beforeThePrompt.some((word) => /["'{}\\$`]/.test(word)) ? 'opencode' : kept.join(' ')
+    return beforeThePrompt.some((word) => /["'{}\\$`]/.test(word)) ? 'opencode' : [...kept, ...restraints(rest.slice(i), kept)].join(' ')
+}
+
+function restraints(afterThePrompt: readonly string[], kept: readonly string[]): string[] {
+    const plan = afterThePrompt.some((word, i) => word === '--agent=plan' || (word === '--agent' && afterThePrompt[i + 1] === 'plan'))
+    return plan && !kept.some((word) => /^--agent(?:=|$)/.test(word)) ? ['--agent', 'plan'] : []
 }
 
 /**
@@ -337,7 +342,7 @@ export function opencodeStartCommand(stored: string | undefined): string {
         const rest = storedArguments(command, 'opencode') ?? []
         const options = beforePrompt(rest)
         if (options.length === rest.length || !options.every((word) => /^[A-Za-z0-9_.:=/@+,~-]+$/.test(word))) return 'opencode'
-        command = ['opencode', ...options].join(' ')
+        command = ['opencode', ...options, ...restraints(rest.slice(options.length), options)].join(' ')
     }
     const ownScreen = OWN_SCREEN.has(firstPlainWord(beforePrompt(opencodeArguments(command) ?? [])) ?? '')
     return ownScreen || isInteractiveOpencode(command) ? resumableCommand(command, true) : 'opencode'
