@@ -85,12 +85,19 @@ export function remoteStartCommand(remote: RemoteTarget, hasTranscript: boolean,
 function resumableCommand(command: string, agent: 'claude' | 'codex', resolveAlias?: AliasResolver): string {
     const decision = decideAgentCommand(command, agent, resolveAlias)
     if (decision.confident) return decision.inputCommand
+    // The host has aliases of its own: a name goes there as a name, never as what it stands for on this Mac
+    const named = decideAgentCommand(command, agent, (name) => {
+        const alias = decideAgentCommand(name, agent, resolveAlias)
+        return alias.confident && !alias.stripped ? agent : undefined
+    }).inputCommand
+    if (named.split(' ')[0] !== agent) return named
+    const options = decision.inputCommand.slice(agent.length)
     const read = readAgentCommand(command)
-    if (!read) return agent
-    if (commandAgent(read.program) === agent) return read.environment + read.program
+    if (!read) return decision.inputCommand
+    if (commandAgent(read.program) === agent) return read.environment + read.program + options
     // An alias of the host's is unknown here, but the conversation was found under it: it does start this agent.
     const hostAlias = !decision.recognized && !read.hasArguments && ONE_PROGRAM.test(read.program)
-    return read.environment + (hostAlias ? read.program : agent)
+    return read.environment + (hostAlias ? read.program : decision.inputCommand)
 }
 
 /**

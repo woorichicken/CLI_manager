@@ -40,8 +40,8 @@ export function forkSessionName(name: string, maxLength = 80): string {
 
 /**
  * The person's own start command for `agent`, as the agentCommand.ts rules keep it: an alias, its
- * options and a preparation before it survive, an old resume target (or a prompt) does not — on any
- * doubt, the agent's name alone. `stored` is what the new session keeps for its own restart.
+ * options and a preparation before it survive, an old resume target (or a prompt) does not. `stored` is
+ * what the new session keeps for its own restart.
  */
 export function forkBaseCommand(agent: ConversationAgent, savedCommand: string | undefined, resolveAlias?: AliasResolver): { input: string; stored: string } {
     const decision = decideAgentCommand(savedCommand, agent, resolveAlias)

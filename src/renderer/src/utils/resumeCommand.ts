@@ -3,7 +3,7 @@ import { decideAgentCommand, opencodeStartCommand, type AliasResolver } from '..
 
 /**
  * A read-only restart command: known options and aliases survive, a definite
- * prompt is removed, and uncertain syntax falls back to the agent name. Main
+ * prompt is removed, and of uncertain syntax only what agentCommand.ts could read is kept. Main
  * applies the same policy immediately before input, with its loaded aliases.
  */
 export function resumeCommandFor(
