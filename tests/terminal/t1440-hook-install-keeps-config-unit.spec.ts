@@ -301,7 +301,7 @@ function expectToldAndLeft(installer: HookInstaller): void {
     expect(error).toContain('~/.climanager/hook-state.json')
     expect(error).toContain('~/.climanager/backups/codex-config.toml.original')
     expect(error).not.toMatch(/some-tool|afplay|echo/)
-    expect(error).toMatch(/Write it on the notify line that is not in the text, then turn this on and off once\.$/)
+    expect(error).toMatch(/Write it on one line, as the notify that is not in the text, then turn this on and off once\.$/)
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(file)
     expect(remembered()).toEqual(notes)
 }

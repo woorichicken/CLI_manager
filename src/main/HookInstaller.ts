@@ -346,7 +346,7 @@ export class HookInstaller {
         return (
             "CLI Manager's line is in config.toml twice, as the notifier and in a longer text, so where your command goes back to is not known. " +
             `It may be in ${shown(this.statePath)}, or in ${shown(join(this.backupsDir, 'codex-config.toml.original'))}, the file from before this was first turned on. ` +
-            'Write it on the notify line that is not in the text, then turn this on and off once.'
+            'Write it on one line, as the notify that is not in the text, then turn this on and off once.'
         )
     }
 
