@@ -1788,7 +1788,7 @@ export class ConversationService {
                 } catch (error) {
                     if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code
-                    if (code === 'awaiting_input') return wait('awaiting_input')
+                    if (code === 'awaiting_input' || code === 'input_busy') return wait(code)
                     if (code === 'exited') return wait('exited')
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')
                     if (code === 'no_foreground') return wait('no_agent')
@@ -2144,14 +2144,14 @@ export class ConversationService {
                 if (!(await this.typeChat(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
                 else this.noteTerminalCommand(sessionId, entry, message)
             } catch (error) {
-                // A question appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
+                // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
-                if (code === 'awaiting_input' || code === AGENT_STARTING_CODE || (code === SCREEN_BEHIND_CODE && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
+                if (code === 'awaiting_input' || code === 'input_busy' || code === AGENT_STARTING_CODE || (code === SCREEN_BEHIND_CODE && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
                 else if (code === 'revoked') console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
                 else if (wasTyped(error) && unsentAfterTyping(code)) this.markUnsent(sessionId, message, unsentAfterTyping(code)!)
                 else {
                     console.error('[conversation] queued send failed', sessionId, error)
-                    this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
+                    this.markUnsent(sessionId, message, code === 'no_foreground' ? 'no_agent' : 'failed', error instanceof Error ? error.message : String(error))
                 }
             } finally {
                 entry.sending = false
@@ -2277,7 +2277,8 @@ function rejection(error: unknown): ChatSendResult {
     const code = (error as { code?: string }).code
     if (code === SCREEN_BEHIND_CODE) return wasTyped(error) ? NOT_SUBMITTED : SCREEN_BEHIND
     const message = error instanceof Error ? error.message : String(error)
-    if (code === 'awaiting_input') return { status: 'rejected', reason: 'awaiting_input', message }
+    if (code === 'awaiting_input' || code === 'input_busy') return { status: 'rejected', reason: code, message }
+    if (code === 'no_foreground') return { status: 'rejected', reason: 'no_agent', message }
     if (code === 'revoked') return REVOKED
     if (code === 'exited') return { status: 'rejected', reason: 'exited', message }
     if (code === 'not_found') return { status: 'rejected', reason: 'unknown_session', message }

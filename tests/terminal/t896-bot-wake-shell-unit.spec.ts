@@ -1,25 +1,13 @@
 import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'node:events'
-import Module from 'node:module'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { isShellInput } from '../../src/main/shellPrompt'
 
 /**
  * T896 — a bot whose agent ended leaves its shell in front: a line typed there runs as a command. Every wake now asks
  * the check webhooks already used. A webhook needs the bot confirmed in front; any other wake is refused only when
  * the shell certainly is.
  */
-type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
-const loader = Module as unknown as { _load: Loader }
-const load = loader._load
-loader._load = function (request, parent, isMain) {
-    if (request === 'node-pty') return {}
-    if (request === 'electron') return { ipcMain: { handle: () => {}, on: () => {} }, BrowserWindow: { getAllWindows: () => [] } }
-    return load.call(this, request, parent, isMain)
-}
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { isShellInput } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
-loader._load = load
-
 const LONG_AGO = { shellSince: 0 }
 type Front = string | { shellSince: number } | null
 

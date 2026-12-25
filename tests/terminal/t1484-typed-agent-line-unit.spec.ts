@@ -393,7 +393,10 @@ for (const { argv, reader } of [
     ...['/bin/sh /w/launcher.sh', '/bin/bash --norc /w/run.sh', '/bin/bash --rcfile /w/rc /w/run.sh', '/bin/zsh -o extendedglob /w/run.sh', '/bin/bash -lic claude', '/bin/zsh -c claude', 'fish --command claude', 'bash -o vi -c claude', 'vim notes'].map((argv) => ({ argv, reader: 'program' }))
 ]) {
     test(`a shell is told by its options, a script or a command given to it is not one: ${argv}`, async () => {
-        const run = async (file: string): Promise<string> => (file === '/bin/ps' ? ` 4242 ttys001 ${argv}\n` : 'lflags: -icanon isig iexten -echo')
+        const run = async (_file: string, [, script]: string[]): Promise<string> => {
+            const mark = /echo "(\S+) modes"/.exec(script)![1]
+            return `${mark} 4242 zsh\n 4242 1 4242 4242 Thu Dec 25 10:00:00 2026 ${argv}\n${mark} modes\nlflags: -icanon isig iexten -echo\n${mark} end\n`
+        }
         expect(await terminalReader(4242, run)).toBe(reader)
     })
 }

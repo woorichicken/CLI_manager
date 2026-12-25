@@ -605,7 +605,7 @@ export class ControlApiServer {
                     controlledOnly: body.controlledOnly,
                     refuseDraft: optionalBoolean(body, 'refuseDraft'),
                     mayStartShell: true,
-                    ...(optionalBoolean(body, 'requireAgent') ? { requireForeground: 'not-shell' as const } : {}),
+                    ...(optionalBoolean(body, 'requireAgent') ? { requireForeground: 'not-shell' as const, holdFromShell: 'known' as const } : {}),
                     client,
                     caller
                 })
