@@ -23,6 +23,15 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 훅 연동 — 1.62.0 이 가져간 긴 글의 말이 진짜 알림이 될 수 있다
+- Date: 2026-12-25
+- Where: `src/main/HookInstaller.ts` `uninstall` · `installCodexNotify` 의 Codex 칸.
+- What: 1.62.0 은 `config.toml` 의 긴 글 속 `notify = …` 를 앱의 줄로 바꾸고 그 글의 말을 기억한다. 사람이 앱의 줄을 손댄 두 꼴에서 그 말이 말없이 진짜 `notify` 가 된다. 1.62.0 끼리는 안 생긴다. 알고 받아들였다.
+  - 끌 때: 앱이 시작할 때 앱의 줄이 `notify` 와 긴 글 **두 곳에** 있었고, 앱이 열린 채 글의 말을 되돌려 적으면서 앱의 다른 줄은 주석이나 `[표]` 안에만 남긴 뒤, 다시 시작하지 않고 끔. 시작을 한 번 더 거치면 안 생긴다. 앱의 줄이 글에만 있던 파일은 시작할 때 고쳐지므로 여기 안 닿는다. 다만 그 시작이 실패했으면(`~/.climanager` 에 못 씀, `config.toml` 을 못 읽음) 닿는다.
+  - 시작할 때: 1.62.0 으로 켠 채 **글 속의 앱의 줄만** 다른 명령으로 바꾸거나, `notify` 예시가 더 있는 글에서 그 줄을 지우거나 주석으로 만든 뒤 이 판을 시작함. 끄면 글의 옛 말이 `notify` 로 남는다.
+- Surfaced by: Codex 알림 고침의 리뷰, 임시 HOME 에서 두 꼴 모두 재현.
+- Fix direction: [`backlog.md`](backlog.md) 「기억해 둔 알림이 긴 글의 말인지, 끌 때에도 …」 는 앞의 꼴만 푼다. 뒤의 꼴은 기억이 누구의 말인지 따로 적어 두어야 풀린다(같은 문서 「1.62.0 이 이미 잃은 것과 …」 의 새 칸).
+
 ### 🐛 분할 — 문서·플러그인 칸의 × 를 누르면 활성이 쓰던 칸이 아닌 칸으로 간다
 - Date: 2026-12-25
 - Where: `src/renderer/src/components/HtmlDoc/DocSplitPane.tsx` · `Plugins/PluginSplitPane.tsx` 의 `onMouseDown={onActivate}`.
