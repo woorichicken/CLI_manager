@@ -85,7 +85,6 @@ function silentWav() {
     return buffer
 }
 
-emit({ type: 'listening', locale: effectiveLocale })
 let heard = 0
 /** in `pause` mode the recognizer's result restarts after this many words */
 const PAUSE_AFTER = 2
@@ -120,3 +119,5 @@ process.on('SIGTERM', () => {
     log('killed')
     process.exit(143)
 })
+// last: a test ends the run as soon as it hears this, and a signal before the handler above leaves no «killed» line
+emit({ type: 'listening', locale: effectiveLocale })
