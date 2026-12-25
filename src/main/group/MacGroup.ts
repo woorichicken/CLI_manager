@@ -425,7 +425,11 @@ export class MacGroup {
     private opens(from: string, to: string): boolean | null {
         if (from === this.deps.me().id) return this.deps.reached().includes(to)
         const said = this.kept.seen[from]?.info
-        return said ? said.reaches.includes(to) : null
+        if (!said) return null
+        // a login of the app's goes with the group it was made for: a Mac that has not heard that it is out still counts it
+        const isApps = (group: GroupData | null): boolean => !!group && appLogin(group, from, to)
+        if (isApps(said.group) && !isApps(this.kept.group)) return false
+        return said.reaches.includes(to)
     }
 
     /**
