@@ -359,3 +359,30 @@ test('T951 a memo typed right before ⌘W is there after Undo, and with the clos
     await expect(band(page)).toHaveCount(0, { timeout: 12_000 })
     await expect.poll(kept).toEqual([[B, '쇼핑몰', ['kept for later']]])
 })
+
+test('T951 after a crash the next start cannot save: the window opens and the band says that the session goes on; it is ended once it can be', async () => {
+    test.setTimeout(150_000)
+    const { c, env } = await start({ wait: LONG_WAIT, env: { CLIMANAGER_TEST_PTY_DAEMON: '1' } })
+    for (const id of [A, B]) await show(c.page, id)
+    pids.push(Number(fs.readFileSync(path.join(c.userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8').split('\n')[0]))
+    await endWithKeyboard(c.page, B)
+    await expect(bandRow(c.page, B)).toBeVisible()
+    await expect.poll(() => config(c).endedSessions?.length).toBe(1)
+    const died = c.app.waitForEvent('close')
+    process.kill(c.app.process().pid!, 'SIGKILL')
+    await died
+
+    const full = path.join(c.userDataDir, 'disk-is-full')
+    fs.writeFileSync(full, '')
+    relaunched = await electron.launch({
+        args: ['-r', path.join(__dirname, 'fixtures/full-disk.cjs'), path.join(APP_ROOT, 'out/main/index.js')],
+        env: { ...process.env, ...env, CLIMANAGER_TEST_UNDO_END_MS: '3000', FULL_DISK_WHILE: full, CLIMANGER_TEST_USERDATA: c.userDataDir, CLIMANGER_TERM_DEBUG: '1', CLIMANGER_TEST_HEADLESS: '1' } as Record<string, string>
+    })
+    const page = await relaunched.firstWindow({ timeout: 30_000 })
+    await expect(page.locator(`[data-session-item="${A}"]`).first()).toBeVisible({ timeout: 30_000 })
+    await expect(bandRow(page, B).locator('[data-end-failed]')).toBeVisible()
+    expect(config(c).endedSessions).toHaveLength(1)
+    fs.rmSync(full)
+    await expect(band(page)).toHaveCount(0, { timeout: 15_000 })
+    expect([savedIds(c), config(c).endedSessions]).toEqual([[A, C, D], []])
+})

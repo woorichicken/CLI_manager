@@ -6472,7 +6472,7 @@ app.whenReady().then(async () => {
     // Before the window loads, so the sidebar never shows a leftover scratch registration.
     controlApiService.pruneSpentEphemeral()
     const existingSessionIds = new Set(
-        ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id))
+        ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)).concat(endedSessions.ids())
     )
     sessionRelations.prune(existingSessionIds)
     recentSessions.prune(existingSessionIds)

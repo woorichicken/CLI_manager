@@ -1,5 +1,12 @@
 import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import path from 'path'
 import { ENDED_SESSIONS_KEY, EndedSessions } from '../../src/main/EndedSessions'
+import { InboxStore, INBOX_KEY } from '../../src/main/InboxStore'
+import { RecentSessions, RECENT_SESSIONS_KEY } from '../../src/main/RecentSessions'
+import { SessionRelations, SESSION_RELATIONS_KEY } from '../../src/main/SessionRelations'
+import { SessionTabs } from '../../src/main/SessionTabs'
+import { SESSION_TABS_KEY } from '../../src/shared/sessionTabs'
 import type { EndedSessionRow, RestoredSession } from '../../src/shared/endedSessions'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
@@ -17,6 +24,7 @@ const TROUBLES: Trouble[] = ['full', 'second write', 'missing', 'broken']
 
 interface World {
     data: Record<string, unknown>
+    store: { get(key: string): unknown; set(key: string, value: unknown): void }
     ended: EndedSessions
     trouble?: Trouble
     closed: string[]
@@ -47,7 +55,7 @@ function world(data = seed()): World {
         }
     }
     const w: World = {
-        data, closed: [], closedAs: [], restored: [], rows: [],
+        data, store, closed: [], closedAs: [], restored: [], rows: [],
         ids: () => workspaces().flatMap((x) => x.sessions.map((s) => s.id)),
         ended: new EndedSessions({
             store,
@@ -289,6 +297,46 @@ test('T1526 the next start cannot write either: the app starts, the band says so
     after.trouble = undefined
     await rounds(2)
     expect([after.closed.sort(), after.ids(), after.data[ENDED_SESSIONS_KEY]]).toEqual([['a', 'b'], ['c', 'd'], []])
+})
+
+/** The ids main keeps things for at a start, as src/main/index.ts puts them together. */
+function idsAtStart(w: World): Set<string> {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8')
+    const expression = /const existingSessionIds = (new Set\([\s\S]*?\n {4}\))/.exec(source)![1].replace(' as Workspace[] | undefined', '')
+    return new Function('store', 'endedSessions', `return ${expression}`)(w.store, w.ended) as Set<string>
+}
+/** What a start does before there is a window. */
+function starts(w: World): void {
+    w.ended.recover()
+    const ids = idsAtStart(w)
+    for (const kept of [new SessionRelations(w.store), new RecentSessions(w.store), new SessionTabs(w.store), new InboxStore(w.store)]) kept.prune(ids)
+}
+
+test('T1526 the next start cannot write: nothing it tidies up before there is a window throws; a start that can write tidies up', async () => {
+    const before = world({
+        ...seed(),
+        [RECENT_SESSIONS_KEY]: ['b', 'a'],
+        [SESSION_TABS_KEY]: { ids: ['a', 'b'], activeId: 'a', previewIds: [] },
+        [SESSION_RELATIONS_KEY]: [{ from: 'a', to: 'b', kind: 'opened', at: 1 }],
+        [INBOX_KEY]: [{ id: 'i', sessionId: 'b', kind: 'question', text: 'which one?', at: Date.now(), client: 'cli' }]
+    })
+    before.ended.end('w', 'b')
+    const saved = JSON.parse(JSON.stringify(before.data))
+    before.ended.finishAll()
+
+    const full = world(JSON.parse(JSON.stringify(saved)))
+    full.trouble = 'full'
+    expect(() => starts(full)).not.toThrow()
+    expect(full.data).toEqual(saved)
+
+    for (const data of [full.data, saved]) {
+        const next = world(JSON.parse(JSON.stringify(data)))
+        starts(next)
+        expect([next.closed, next.ids(), next.data[ENDED_SESSIONS_KEY]]).toEqual([['b'], ['a', 'c', 'd'], []])
+        expect([next.data[RECENT_SESSIONS_KEY], (next.data[SESSION_TABS_KEY] as { ids: string[] }).ids, next.data[SESSION_RELATIONS_KEY], next.data[INBOX_KEY]]).toEqual([['a'], ['a'], [], []])
+    }
+    full.trouble = undefined
+    full.ended.finishAll()
 })
 
 test('T1526 quitting while it cannot be ended: nothing throws, the others end, and the next start ends it', async () => {
