@@ -11,7 +11,8 @@ import { shQuote } from '../../../src/shared/remoteSession'
  *
  * `-W host:port` (stdio forwarding) connects stdin and stdout to that port on this machine, and ssh's own words when
  * nothing listens there. `apiForward` also logs every ssh's whole argv (`ssh-argv …`) and runs the host's side
- * without this machine's CLIMANAGER_HOME — a real ssh does not pass it on.
+ * without this machine's CLIMANAGER_HOME — a real ssh does not pass it on. `keptConnection`: ssh's words then are those
+ * of a forwarding asked of a connection that is kept open (ControlMaster), as the app's are.
  */
 export interface Sandbox {
     root: string
@@ -21,7 +22,7 @@ export interface Sandbox {
 }
 
 /** A fake host: HOME, a bin folder with a fake ssh (and tmux unless left out), and a log both write to. */
-export function sandbox(options: { tmux?: boolean; sshFailures?: number; apiForward?: boolean } = {}): Sandbox {
+export function sandbox(options: { tmux?: boolean; sshFailures?: number; apiForward?: boolean; keptConnection?: boolean } = {}): Sandbox {
     const root = mkdtempSync(join(tmpdir(), 't236-'))
     const home = join(root, 'home')
     const bin = join(root, 'bin')
@@ -83,6 +84,7 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number; apiForw
         "  })",
         "  process.stdin.pipe(socket); socket.pipe(process.stdout)",
         "})",
+        ...(options.keptConnection ? ["socket.on('error', () => { process.stderr.write('Stdio forwarding request failed: Session open refused by peer\\n'); process.exit(255) })"] : []),
         "socket.on('error', (e) => { process.stderr.write(`channel 0: open failed: connect failed: ${e.code === 'ECONNREFUSED' ? 'Connection refused' : e.message}\\nstdio forwarding failed\\n`); process.exit(255) })",
         "socket.on('end', () => process.stdout.end(() => process.exit(0)))",
         "process.stdin.on('end', () => socket.end())",

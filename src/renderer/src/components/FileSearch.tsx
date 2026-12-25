@@ -50,20 +50,24 @@ export function FileSearch({ isOpen, onClose, workspacePath, onFileSelect, initi
         if (!workspacePath || !searchQuery.trim()) {
             setFileResults([])
             setContentResults([])
+            setIsSearching(false)
             return
         }
 
+        let stale = false
         const performSearch = async () => {
             setIsSearching(true)
             try {
                 if (searchMode === 'files') {
                     const result = await window.api.searchFiles(workspacePath, searchQuery)
+                    if (stale) return
                     if (result.success) {
                         setFileResults(result.files)
                         setSelectedIndex(0)
                     }
                 } else {
                     const result = await window.api.searchContent(workspacePath, searchQuery)
+                    if (stale) return
                     if (result.success) {
                         setContentResults(result.results)
                         setSearchMethod(result.method || '')
@@ -73,12 +77,15 @@ export function FileSearch({ isOpen, onClose, workspacePath, onFileSelect, initi
             } catch (error) {
                 console.error('Search error:', error)
             } finally {
-                setIsSearching(false)
+                if (!stale) setIsSearching(false)
             }
         }
 
         const debounce = setTimeout(performSearch, 200)
-        return () => clearTimeout(debounce)
+        return () => {
+            stale = true
+            clearTimeout(debounce)
+        }
     }, [searchQuery, searchMode, workspacePath])
 
     // Scroll selected item into view

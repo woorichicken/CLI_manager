@@ -5,6 +5,27 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import { REPO_ROOT, SEEN_ALL_WHATS_NEW } from './helpers'
 
+const REMOVE_FOLDER_TIMEOUT_MS = 15_000
+const REMOVE_FOLDER_RETRY_MS = 200
+
+/**
+ * The app's shells outlive `app.close()` for a moment and zsh writes `.zsh_history` as it exits. A file written while
+ * the folder is being removed leaves ENOTEMPTY, and rmSync's own `maxRetries` tries only the rmdir again, never the
+ * new file. So the whole removal starts over until the last shell is gone.
+ */
+async function removeFolder(folder: string): Promise<void> {
+    const deadline = Date.now() + REMOVE_FOLDER_TIMEOUT_MS
+    for (;;) {
+        try {
+            fs.rmSync(folder, { recursive: true, force: true })
+            return
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY' || Date.now() >= deadline) throw error
+            await new Promise((resolve) => setTimeout(resolve, REMOVE_FOLDER_RETRY_MS))
+        }
+    }
+}
+
 /**
  * T11 — The integration driven the way a user drives it.
  *
@@ -156,8 +177,6 @@ test('enabling and disabling the integration through the UI leaves config as fou
     await page.screenshot({ path: '/tmp/ho-4-port.png' })
 
     await app.close()
-    // The app's shells can still be writing into the fake $HOME (history files) right
-    // after close; under full-suite load that raced rmdir with ENOTEMPTY. Retry instead.
-    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    await removeFolder(home)
+    await removeFolder(repo)
 })

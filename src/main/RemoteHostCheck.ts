@@ -70,8 +70,8 @@ function cleanValue(value: string): string {
     return value.replace(/[^\x20-\x7e]/g, '').trim().slice(0, MAX_VALUE)
 }
 
-/** Reads the host's answer (stdout) into the result's fields. Exported for the unit tests. */
-export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult, 'connected' | 'tookMs' | 'error'> | null {
+/** Reads the host's answer (stdout) into the result's fields. In one that broke off, a line that is missing says nothing. Exported for the unit tests. */
+export function parseRemoteHostCheck(stdout: string, brokeOff = false): Omit<RemoteHostCheckResult, 'connected' | 'tookMs' | 'error'> | null {
     const lines = stdout.split(/\r?\n/)
     const start = lines.findIndex((line) => line.trim() === CHECK_SENTINEL)
     if (start < 0) return null
@@ -100,7 +100,7 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
     const auth = values.get('claudeAuth')
     return {
         ...(values.has('cliManager') ? { cliManager: program('cliManager') } : {}),
-        ...(values.has('cliManager') && program('cliManager')
+        ...(values.has('cliManager') && program('cliManager') && !(brokeOff && probed === undefined)
             ? { cliManagerSessions: sessions && CLI_MANAGER_SESSIONS.has(sessions) ? (sessions as CliManagerSessions) : 'unknown' }
             : {}),
         tmux: program('tmux'),
@@ -130,6 +130,8 @@ export interface RemoteHostCheckOptions {
     timeoutMs?: number
     /** The app looked for on the host (tests: a fake one under the fake host's ~/Applications). */
     productName?: string
+    /** An answer that broke off (out of time, or the connection dropped) gives what came, marked `incomplete`. Settings asks for this; the Control API's answer is a public contract and stays without it. */
+    keepPartial?: boolean
 }
 
 /**
@@ -151,6 +153,12 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
             clearTimeout(timer)
             resolve({ ...result, tookMs: Date.now() - started })
         }
+        /** False when the host's shell had not begun to answer. An answer that broke off is read up to its last whole line. */
+        const finishWithAnswer = (incomplete: boolean): boolean => {
+            const parsed = parseRemoteHostCheck(incomplete ? stdout.slice(0, stdout.lastIndexOf('\n') + 1) : stdout, incomplete)
+            if (parsed) finish({ connected: true, ...(incomplete ? { incomplete } : {}), ...parsed })
+            return parsed !== null
+        }
         const child = spawn(options.sshBinary ?? 'ssh', [
             ...groupSshArgs(destination),
             '-o', 'BatchMode=yes',
@@ -165,17 +173,14 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
         })
         const timer = setTimeout(() => {
             endGroup(child.pid)
-            finish({ connected: false, error: `No answer within ${Math.round((options.timeoutMs ?? CHECK_TIMEOUT_MS) / 1000)} s.` })
+            if (!(options.keepPartial && finishWithAnswer(true))) finish({ connected: false, error: `No answer within ${Math.round((options.timeoutMs ?? CHECK_TIMEOUT_MS) / 1000)} s.` })
         }, options.timeoutMs ?? CHECK_TIMEOUT_MS)
         child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 64_000) stdout += chunk.toString('utf8') })
         child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 64_000) stderr += chunk.toString('utf8') })
         child.on('error', (error) => finish({ connected: false, error: `Could not run ssh: ${cleanValue(error.message)}` }))
         child.on('close', (code) => {
-            const parsed = parseRemoteHostCheck(stdout)
-            if (parsed) {
-                finish({ connected: true, ...parsed })
-                return
-            }
+            // the script itself always ends with 0
+            if (finishWithAnswer(options.keepPartial === true && code !== 0)) return
             const last = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop()
             const reason = last ? cleanValue(maskSshLine(last)) : code === 255 ? 'ssh could not connect.' : `The host's shell did not run the check (exit ${code ?? 'signal'}).`
             finish({ connected: false, error: reason })

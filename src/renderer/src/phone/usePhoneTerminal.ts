@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import type { PhoneRole, PhoneTerminalClientMessage, PhoneTerminalServerMessage } from '../../../shared/phone'
-import { PHONE_API } from '../../../shared/phone'
+import { PHONE_API, PHONE_MAX_INPUT_LENGTH } from '../../../shared/phone'
 import { socketUrl } from './api'
 import { keepViewportInSync } from './xtermViewportSync'
 
@@ -27,6 +27,8 @@ export const TERMINAL_THEME = { background: '#0f0f12', foreground: '#e0e0e0', cu
 const RECONNECT_BASE_MS = 250
 const RECONNECT_MAX_MS = 5000
 const STABLE_MS = 10_000
+/** Away from the page this long, the socket is not trusted on return — the chat's rule (phoneChatTransport.ts). */
+const STALE_AFTER_MS = 5_000
 export const FONT_SIZE = 13
 /** before the bundled font has loaded, and for what it does not hold (box drawing, symbols) */
 const FALLBACK_FONT = 'Menlo, "SF Mono", Monaco, "Courier New", monospace'
@@ -60,7 +62,7 @@ export interface PhoneTerminalHandle {
     /**
      * Types a line, then its Enter after `gapMs` — both on the same connection: when the socket
      * closed in between, the Enter is dropped rather than sent alone on the next one. False when
-     * the text could not go (not connected), so the caller keeps it.
+     * the text could not go (not connected, or longer than the Mac takes — `notice` says so), so the caller keeps it.
      */
     sendLine(text: string, gapMs: number): boolean
     applicationCursorKeys(): boolean
@@ -81,6 +83,12 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     const [size, setSize] = useState<{ cols: number; rows: number } | null>(null)
     const [role, setRole] = useState<PhoneRole | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
+    const noticeTimer = useRef<number | null>(null)
+    const showNotice = useCallback((message: string): void => {
+        setNotice(message)
+        if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
+        noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
+    }, [])
     const [fontVersion, setFontVersion] = useState(0)
 
     useEffect(() => {
@@ -111,10 +119,13 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 .catch(() => undefined) // not loaded: the fallback stays
         }
         let frame = 0
+        // a snapshot is on its way into the emptied grid: what it shows until then is not the Mac's screen
+        let filling = false
         const changed = (): void => {
-            if (frame || listeners.current.size === 0) return
+            if (frame || filling || listeners.current.size === 0) return
             frame = window.requestAnimationFrame(() => {
                 frame = 0
+                if (filling) return
                 for (const listener of listeners.current) listener()
             })
         }
@@ -125,7 +136,6 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
         let retry: number | null = null
         let retries = 0
         let liveSince = 0
-        let noticeTimer: number | null = null
         const open = (): void => {
             setStatus('connecting')
             const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}`))
@@ -138,15 +148,24 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                     return
                 }
                 switch (message.type) {
-                    case 'snapshot':
+                    case 'snapshot': {
+                        // read further up: as far from the end after the new history as before it, as the chat keeps its place
+                        const above = term.buffer.active.baseY - term.buffer.active.viewportY
+                        filling = true
                         term.reset()
                         term.resize(message.cols, message.rows)
-                        term.write(message.data)
+                        term.write(message.data, () => {
+                            if (termRef.current !== term) return
+                            filling = false
+                            if (above > 0) term.scrollLines(-above)
+                            changed()
+                        })
                         setSize({ cols: message.cols, rows: message.rows })
                         setRole(message.role)
                         setStatus('live')
                         liveSince = Date.now()
                         break
+                    }
                     case 'output':
                         term.write(message.data)
                         break
@@ -158,9 +177,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                         setStatus('exited')
                         break
                     case 'error':
-                        setNotice(message.message)
-                        if (noticeTimer !== null) window.clearTimeout(noticeTimer)
-                        noticeTimer = window.setTimeout(() => setNotice(null), 4000)
+                        showNotice(message.message)
                         break
                 }
             }
@@ -177,12 +194,31 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             }
         }
         open()
-        // back on the page or the network: a waiting retry goes now
-        const now = (): void => {
-            if (stopped || retry === null || document.visibilityState !== 'visible') return
-            window.clearTimeout(retry)
-            retry = null
-            open()
+        // Back on the page or the network: a waiting retry goes now. Back after a while away, the socket may look open and
+        // be dead (Android froze the page): a line typed into it was cleared from the box and never reached the Mac.
+        let hiddenAt: number | null = null
+        const now = (event: Event): void => {
+            if (document.visibilityState !== 'visible') {
+                hiddenAt ??= Date.now()
+                return
+            }
+            const away = (hiddenAt !== null && Date.now() - hiddenAt >= STALE_AFTER_MS) || (event as PageTransitionEvent).persisted === true
+            hiddenAt = null
+            if (stopped) return
+            if (retry !== null) {
+                window.clearTimeout(retry)
+                retry = null
+                open()
+            } else if (away) {
+                const old = socketRef.current
+                if (old) {
+                    old.onclose = null
+                    old.onmessage = null
+                    old.close()
+                }
+                liveSince = 0
+                open()
+            }
         }
         document.addEventListener('visibilitychange', now)
         window.addEventListener('online', now)
@@ -194,7 +230,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             window.removeEventListener('online', now)
             window.removeEventListener('pageshow', now)
             if (retry !== null) window.clearTimeout(retry)
-            if (noticeTimer !== null) window.clearTimeout(noticeTimer)
+            if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
             if (frame) window.cancelAnimationFrame(frame)
             for (const watcher of watchers) watcher.dispose()
             socketRef.current?.close()
@@ -202,7 +238,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             term.dispose()
             termRef.current = null
         }
-    }, [sessionId, host])
+    }, [sessionId, host, showNotice])
 
     const send = useCallback((data: string): boolean => {
         const socket = socketRef.current
@@ -215,6 +251,11 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     const sendLine = useCallback((text: string, gapMs: number): boolean => {
         const socket = socketRef.current
         if (!socket || socket.readyState !== WebSocket.OPEN) return false
+        // the Mac would refuse the text and still take the Enter after it
+        if (text.length > PHONE_MAX_INPUT_LENGTH) {
+            showNotice(`Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.`)
+            return false
+        }
         const input = (data: string): void => {
             const message: PhoneTerminalClientMessage = { type: 'input', data }
             socket.send(JSON.stringify(message))
@@ -229,7 +270,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             if (socketRef.current === socket && socket.readyState === WebSocket.OPEN) input('\r')
         }, gapMs)
         return true
-    }, [])
+    }, [showNotice])
 
     const subscribe = useCallback((listener: () => void) => {
         listeners.current.add(listener)

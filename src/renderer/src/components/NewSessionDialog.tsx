@@ -8,6 +8,7 @@ import { requestSettingsTab } from '../utils/openSettings'
 import { builtinTemplatesFor, type AgentCli } from '../../../shared/gettingStarted'
 import { useAgentCliStatus } from '../hooks/useAgentCliStatus'
 import { useMainAgent } from '../hooks/useMainAgent'
+import { noteScreenChoice } from '../utils/screenChoice'
 import { ProjectPicker } from './ProjectPicker'
 
 /** What the sidebar's "New Terminal" menu calls a shell with nothing started in it. */
@@ -85,6 +86,8 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
         return notes.length ? `${base} (${notes.join(', ')})` : base
     }
     const template = choices.find(choice => choice.id === templateId) ?? PLAIN_TERMINAL
+
+    useEffect(noteScreenChoice, [])
 
     // a host turned off or deleted while the dialog is open is no longer offered
     useEffect(() => {

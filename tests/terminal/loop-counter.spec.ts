@@ -138,6 +138,23 @@ test.describe('LoopCounter', () => {
         expect(c.getCount('t')).toBe(2)
     })
 
+    test('customPattern: the \\r of a line end and colours are no part of the line', () => {
+        const count = (customPattern: string, output: string): number => {
+            const c = new LoopCounter({ countMode: 'settle', debounceMs: 0, customPattern })
+            c.registerSession('t')
+            c.recordOutput('t', output, 10)
+            return c.getCount('t')
+        }
+        expect(count('DONE$', 'iteration DONE\r\n')).toBe(1)
+        expect(count('^DONE$', '\x1b[32mDONE\x1b[0m\r\n')).toBe(1)
+        // «#1», a cursor move, «0 errors» is not «#10»
+        expect(count('#10', '#1\x1b[4G0 errors\r\n')).toBe(0)
+        expect(count('DONE$', 'iteration DONE, almost\r\n')).toBe(0)
+        // a pattern written against the raw line still finds it, once
+        expect(count('\\x1b\\[32mDONE', '\x1b[32mDONE\x1b[0m\r\n')).toBe(1)
+        expect(count('DONE', 'DONE\r\n')).toBe(1)
+    })
+
     test("'stopped' status never counts", () => {
         const c = new LoopCounter({ countMode: 'settle', debounceMs: 0 })
         c.registerSession('t')

@@ -296,7 +296,7 @@ test.describe("parseClaudeTranscript", () => {
   test("keeps bash output tags literal in queued human prompts", () => {
     const text = "<bash-stdout>err</bash-stdout>";
     const record = JSON.stringify({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: text } });
-    expect(parseClaudeTranscript(record)).toEqual([{ role: "user", ts: null, parts: [{ kind: "text", text }] }]);
+    expect(parseClaudeTranscript(record)).toEqual([{ role: "user", ts: null, queued: true, parts: [{ kind: "text", text }] }]);
   });
 
   test("preserves literal stream tags inside bash stdout without fabricating stderr", () => {

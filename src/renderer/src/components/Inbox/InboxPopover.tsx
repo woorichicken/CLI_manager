@@ -7,7 +7,7 @@ import type { InboxRow } from '../../../../shared/sharedInbox'
 import { isLinkAllowed } from '../../utils/terminalLinks'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { formatInboxAge, INBOX_KIND_META, shortLink } from './inboxFormat'
-import { InboxReplyBox, InboxReplyToggle } from './InboxReply'
+import { InboxKeptReply, InboxReplyBox, InboxReplyToggle, replyDrafts, replyNeedsLook } from './InboxReply'
 import { isAgentSession, useAgentPendingVersion } from '../../utils/agentSession'
 
 const POPOVER_WIDTH = 360
@@ -86,7 +86,8 @@ export function InboxPopover({
     const unreadRequests = requests.filter((r) => !r.readAt)
     const readRequests = requests.filter((r) => r.readAt)
     const unread = unreadRequests.length
-    const [readOpen, setReadOpen] = useState(false)
+    // open when the bell's mark is about one of them
+    const [readOpen, setReadOpen] = useState(() => readRequests.some((r) => replyNeedsLook(replyDrafts.get(r.id))))
     const now = Date.now()
 
     useEffect(() => {
@@ -167,9 +168,9 @@ export function InboxPopover({
                     </div>
                 </div>
                 {/* Beside the row, not in it: the row's click and Enter open the session */}
-                {replyingId === request.id && !where.replyBlocked && (
-                    <InboxReplyBox sessionId={request.sessionId} onClose={() => closeReply(request.id)} />
-                )}
+                {replyingId === request.id && !where.replyBlocked
+                    ? <InboxReplyBox requestId={request.id} sessionId={request.sessionId} onClose={() => closeReply(request.id)} />
+                    : <InboxKeptReply requestId={request.id} onOpen={where.replyBlocked ? null : () => setReplyingId(request.id)} />}
             </li>
         )
     }

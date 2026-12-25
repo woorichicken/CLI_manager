@@ -15,7 +15,8 @@ const SESSION_INPUT = '.xterm-helper-textarea, .chat-view textarea[data-app-shor
  * Inputs on a page tab — a Board or Map session's side pane, the Loop tab's Chat and terminals, a plugin's page: not where
  * the keyboard goes back to. They leave with the page, and a record of them hid the session's own input (review #303).
  */
-const PAGE_AREA = '[data-board-page], [data-map-page], [data-loop-page], [data-plugins-page], [data-plugin-tab-page], [data-system-monitor-page], [data-session-peek]'
+export const PAGE_AREA = '[data-board-page], [data-map-page], [data-loop-page], [data-plugins-page], [data-plugin-tab-page], [data-system-monitor-page], [data-session-peek]'
+const THREAD_CARD = '[data-testid="chat-thread-panel"]'
 const RETRY_MS = 50
 const TRIES = 20
 
@@ -56,7 +57,7 @@ export function trackSessionInputFocus(): () => void {
     }
 }
 
-function onScreen(element: Element | null): element is HTMLElement {
+export function onScreen(element: Element | null): element is HTMLElement {
     if (!(element instanceof HTMLElement) || !element.isConnected) return false
     // hidden sessions are `visibility: hidden` (rendering invariant 2), which a size check does not see
     if (typeof element.checkVisibility === 'function') return element.checkVisibility({ visibilityProperty: true })
@@ -72,35 +73,51 @@ export function keyboardIsLost(): boolean {
 /**
  * A session input on screen: the one that had the keyboard last, else — only when the caller names one — that session's
  * (its Chat box first). Never just «a session on screen»: a session the Control API showed must not get the keyboard
- * nobody gave it (`apiFocusSessionIds` in App keeps it off on purpose).
+ * nobody gave it (`apiShowing` in App keeps it off on purpose).
  */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) {
         // split view: the pane the person made active since (its header, a tab) — not the one typed in before; a pane
         // the Control API made active gets nothing (as in single view)
-        if (activeSplitSession && activeSplitSession !== apiShownSession && sessionOf(lastInput) !== activeSplitSession) {
-            return inputOf(activeSplitSession) ?? lastInput
+        if (activeSplitSession && activeSplitSession !== apiShownSession && (sessionPaneOf(lastInput) ?? sessionOf(lastInput)) !== activeSplitSession) {
+            return inputOf(activeSplitSession)
         }
-        return lastInput
+        return inSight(lastInput)
     }
     if (!sessionId) return null
     return inputOf(sessionId)
+}
+
+/** The session whose pane this is in. App marks the element that holds all of a pane: its terminal, its Chat with any thread's card, its memo. */
+export function sessionPaneOf(target: EventTarget | null): string | null {
+    return target instanceof Element ? target.closest('[data-session-pane]')?.getAttribute('data-session-pane') ?? null : null
 }
 
 function sessionOf(input: HTMLElement): string | null {
     return input.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null
 }
 
-/** A session's input on screen, its Chat box first — never one on a page tab. */
-function inputOf(sessionId: string): HTMLElement | null {
+/** A terminal with its session's Chat over it: drawn, but out of sight — what is typed there would not be seen. */
+function underChat(input: HTMLElement): boolean {
+    return input.classList.contains('xterm-helper-textarea') && onScreen(input.closest('[data-session-id]')?.querySelector('.chat-view') ?? null)
+}
+
+/** Where the keyboard goes back to for an element that had it: itself, or — a terminal its Chat has come over since — that Chat's box, if it has one. */
+export function inSight(input: HTMLElement): HTMLElement | null {
+    const session = sessionOf(input)
+    return session && underChat(input) ? inputOf(session) : input
+}
+
+/** A session's input on screen, its Chat box first; none while its Chat has no box (its shell ended) — never one on a page tab, nor in the card its thread has in another session's Chat. */
+export function inputOf(sessionId: string): HTMLElement | null {
     const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
-        .filter((input) => !input.closest(PAGE_AREA) && sessionOf(input) === sessionId)
+        .filter((input) => !underChat(input) && !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
     return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
 }
 
-/** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. */
-function dialogInFront(): boolean {
-    return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
+/** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. One kept in a page tab that is behind does not count. */
+export function dialogInFront(): boolean {
+    return Array.from(document.querySelectorAll('[data-file-preview], [aria-modal="true"]')).some(onScreen)
 }
 
 /** A page tab (Map, Board, Loop…) covers the sessions: their inputs are under it, out of sight. */
@@ -124,5 +141,17 @@ export function returnFocusToSession(sessionId?: string | null, triesLeft = TRIE
         // nothing to give it to, nor anything coming: done
         if (!input && !lastInput?.isConnected) return
         returnFocusToSession(sessionId, triesLeft - 1)
+    }, RETRY_MS)
+}
+
+/**
+ * The person asked for this session from outside the window's lists (an alert, the Loop tab): the keyboard goes there
+ * also from another input still on screen, a split pane's. Tried until the session is on screen, never under a dialog.
+ */
+export function focusSessionInput(sessionId: string, triesLeft = TRIES): void {
+    window.setTimeout(() => {
+        const input = pageTabInFront() || dialogInFront() ? null : inputOf(sessionId)
+        input?.focus()
+        if ((!input || document.activeElement !== input) && triesLeft > 1) focusSessionInput(sessionId, triesLeft - 1)
     }, RETRY_MS)
 }

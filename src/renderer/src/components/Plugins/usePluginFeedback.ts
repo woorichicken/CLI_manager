@@ -79,7 +79,8 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
     }, [resetKey, reset])
     useEffect(() => {
         if (!active) {
-            reset()
+            // a line being written waits behind the page: only its Save or Cancel ends it
+            if (modeRef.current !== 'sheet') reset()
             setListOpen(false)
         }
     }, [active, reset])

@@ -18,6 +18,7 @@ import {
 import { isMac } from '../utils/platform'
 import { CHORD_TIMEOUT_MS, keyFromCode, shortcutMatches } from '../../../shared/shortcutKeys'
 import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
+import { dialogInFront, inputOf, onScreen, PAGE_AREA } from '../utils/sessionInputFocus'
 
 interface UseKeyboardShortcutsConfig {
     settings: UserSettings
@@ -122,9 +123,30 @@ function findInChatBlocked(): boolean {
     return dialogInFront()
 }
 
-/** A dialog covers the app: a file preview or anything aria-modal (New session, a confirm). */
-function dialogInFront(): boolean {
-    return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
+/** Windows over the app: a file preview, anything aria-modal, or a layer over the whole window (Role and tags, the diff). */
+const WINDOWS_OVER_THE_APP = '[data-file-preview], [aria-modal="true"], .fixed.inset-0'
+/** The narrow Loop tab's list, marked aria-modal for Esc: a part of its page, not a window over it. */
+const PAGE_DRAWERS = '[data-loop-list-drawer], [data-autocron-list-drawer]'
+
+/**
+ * A window drawn inside one Chat (Reply in thread) covers that session alone; any other covers them all. With a page tab
+ * in front (`sessionId` null) the sessions, and such a window with them, are under the page: only one in the page counts.
+ * A window that holds the keyboard counts whatever pane is marked active — a Chat that takes the keyboard by itself does not mark its pane.
+ */
+function covers(element: HTMLElement, sessionId: string | null): boolean {
+    const sessions: Array<string | undefined> = []
+    for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+        if (getComputedStyle(at).position === 'fixed') return true
+        if (at.dataset.sessionId) sessions.push(at.dataset.sessionId)
+    }
+    if (sessions.length === 0) return true
+    if (sessionId === null) return element.closest(PAGE_AREA) !== null
+    return element.contains(document.activeElement) || sessions.includes(sessionId)
+}
+
+/** The session a shortcut acts on (null: a page tab is in front) is out of sight behind a window that is on screen. */
+function sessionCovered(sessionId: string | null): boolean {
+    return Array.from(document.querySelectorAll(WINDOWS_OVER_THE_APP)).filter((element) => !element.matches(PAGE_DRAWERS)).filter(onScreen).some((element) => covers(element, sessionId))
 }
 
 /** A real text field has the caret — not xterm's hidden textarea, nor the chat's message box for a key it does not edit with. */
@@ -195,10 +217,12 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         // The highlight alone would leave the caret in the old pane, so the next
         // keystrokes would go to a terminal the user just moved away from.
         const target = splitLayout.sessionIds[nextIndex]
-        const textarea = document.querySelector<HTMLElement>(`[data-session-id="${target}"] .xterm-helper-textarea`)
+        const textarea = inputOf(target)
             // a document pane (`doc:`): its page, or the pane itself while the page loads
             ?? document.querySelector<HTMLElement>(`[data-doc-pane="${target}"] iframe, [data-doc-pane="${target}"]`)
-        textarea?.focus()
+        if (textarea) textarea.focus()
+        // nothing to type into there (a Chat whose shell ended): not into the pane just left either
+        else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     }, [splitLayout, activeSplitIndex, onSetActiveSplitIndex])
 
     const navigateSession = useCallback((direction: 1 | -1) => {
@@ -286,6 +310,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         chordModeRef.current = { active: false, workspaceId: null, timer: null }
     }, [])
 
+    const addSession = useRef(onAddSession)
+    addSession.current = onAddSession
+    useEffect(() => cancelChordMode, [cancelChordMode])
+
     // Helper to create session with template by index
     const createSessionWithTemplateIndex = useCallback((workspaceId: string, index: number) => {
         if (index === 0) {
@@ -332,6 +360,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             }
             return activeSession?.id ?? null
         }
+        /** Asked by the keys that end a session or a tab, or clear a terminal; the others work behind a window. */
+        const behindWindow = (): boolean => sessionCovered(pageTabInFront ? null : activeSessionId())
 
         const handleKeyDown = (e: KeyboardEvent) => {
             // Handle chord mode: waiting for number key after Cmd+T
@@ -344,6 +374,11 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
 
                 // Pressing Cmd again on its way to the digit is not a choice yet.
                 if (MODIFIER_KEYS.has(e.key)) return
+                if (e.repeat && matchShortcut(e, shortcuts.newSession)) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    return
+                }
 
                 // Check if it's a number key (0-9)
                 const numMatch = e.key.match(/^[0-9]$/)
@@ -454,7 +489,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 e.preventDefault()
                 e.stopPropagation()
                 // A modal is in front: the tab behind it is not what the user is looking at.
-                if (settingsOpen || fileSearchOpen) return
+                if (settingsOpen || fileSearchOpen || behindWindow()) return
                 // A held ⌘W does one press, never its repeats (fb-1204b 63e93f3f · PR #291 review 2): the first ends a
                 // page panel's session or closes the page tab, and the repeats — read with this render's state — would go
                 // on to close the tab and end the session under it, or end session after session in a row.
@@ -471,7 +506,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 if (!matchShortcut(e, shortcuts[action])) continue
                 e.preventDefault()
                 e.stopPropagation()
-                if (e.repeat || settingsOpen || fileSearchOpen) return
+                if (e.repeat || settingsOpen || fileSearchOpen || (action !== 'toggleTabPin' && behindWindow())) return
                 // Close Tab works from a text field as ⌘W does; the others are left to the field
                 if (action !== 'closeTab' && typingInField(e)) return
                 console.log(`[Shortcuts] matched: ${action}`)
@@ -492,6 +527,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 if (activeWorkspace) {
                     e.preventDefault()
                     e.stopPropagation()
+                    if (e.repeat) return
                     console.log('[Shortcuts] Cmd+T pressed, entering chord mode')
 
                     // Enter chord mode
@@ -504,7 +540,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                             const wsId = chordModeRef.current.workspaceId
                             cancelChordMode()
                             if (wsId) {
-                                onAddSession(wsId, undefined)
+                                addSession.current(wsId, undefined)
                             }
                         }, CHORD_TIMEOUT_MS)
                     }
@@ -540,6 +576,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     }
                 },
                 clearSession: () => {
+                    if (behindWindow()) return
                     // Clear the currently active session
                     if (splitLayout && splitLayout.sessionIds.length > 0) {
                         // In split view, clear the active pane's session
@@ -605,10 +642,6 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         return () => {
             window.removeEventListener('keydown', handleKeyDown, true)
             stopFrameShortcuts()
-            // Cleanup chord mode timer on unmount
-            if (chordModeRef.current.timer) {
-                clearTimeout(chordModeRef.current.timer)
-            }
         }
     }, [
         settings,

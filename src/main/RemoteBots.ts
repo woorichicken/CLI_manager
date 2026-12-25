@@ -20,8 +20,11 @@ const COUNT_MAX = 9_999
 export const REMOTE_BOT_LOOK_AGAIN_MS = 2_000
 /** A send whose answer was lost: it may have been typed there — the Chat says so and keeps no draft to send twice. */
 export const OUTCOME_UNKNOWN_CODE = 'outcome_unknown'
-/** RemoteControlApi failures after the request may have reached the host. */
-const SENT_MAYBE_CODES: ReadonlySet<string> = new Set(['remote_timeout', 'remote_too_large'])
+/**
+ * A RemoteControlApi failure after the request may have reached the host. Its code does not tell: a timeout can also be
+ * the token read's, before anything was sent.
+ */
+const mayHaveReached = (error: unknown): boolean => error instanceof RemoteApiError && error.mayHaveReached
 /** The name the host sees in `X-Client-Name` (`bots@<this Mac>`). */
 export const REMOTE_BOTS_CLIENT = 'bots'
 
@@ -386,11 +389,11 @@ export class RemoteBots {
                 body: { text: text.trim(), itemId, ...(typeof askId === 'string' ? { askId } : {}) }
             })
         } catch (error) {
-            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) return unknown()
+            if (mayHaveReached(error)) return unknown()
             return { ok: false, message: errorText(error) }
         }
         if (answer.status >= 500) return unknown()
-        if (answer.status !== 200) return { ok: false, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
+        if (answer.status !== 200) return { ok: false, refused: true, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
         return { ok: true }
     }
 
@@ -496,7 +499,7 @@ export class RemoteBots {
             const { code, message } = remoteAnswerError(answer.body, answer.status)
             return { ok: false, code, message: `${host.name}: ${message}` }
         } catch (error) {
-            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) {
+            if (mayHaveReached(error)) {
                 return { ok: false, message: `No answer came back from ${host.name} — it may or may not have happened there. Look there before trying again.` }
             }
             return { ok: false, message: errorText(error) }
@@ -619,7 +622,7 @@ export class RemoteBots {
             answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text, byPerson: true } })
         } catch (error) {
             // a call that timed out or whose answer was lost may have typed it there
-            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) throw unknown()
+            if (mayHaveReached(error)) throw unknown()
             throw error
         }
         if (answer.status >= 500) throw unknown()

@@ -50,6 +50,10 @@ local file — before rewriting the website. An upload API call returning succes
 fact as a working download, and the website is what users click. If R2 verification fails the site
 is left pointing at the previous release, which is the safe state.
 
+If only the website push failed, run `post-release.cjs` again: it publishes the link commit that is waiting. If it stops
+because the website repository holds something else — another commit, an edit someone is making, more than the version in
+the link commit — do not push by hand to get past it. That work belongs to another session; tell the person.
+
 ## Credentials
 
 | Secret | Where it lives |

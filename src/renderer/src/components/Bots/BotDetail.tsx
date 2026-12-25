@@ -8,6 +8,7 @@ import type { RemoteConnectionState } from '../../../../shared/remoteSession'
 import type { BotItemView } from '../../../../shared/botItems'
 import { botItemSections } from '../../../../shared/botItems'
 import { tidiedWords, wakePromptProblem } from '../../utils/bots'
+import { sayOfBot, sendWake, typeWake, useWakeDraft } from '../../utils/wakeDrafts'
 import type { BotsPageSection } from '../../utils/botsPageRequest'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { RemoteHostMark, type RemoteMarkConnection } from '../RemoteHostMark'
@@ -107,9 +108,10 @@ function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: s
  */
 export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null; cronMessage?: { cronId: string; message: string } | null }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
-    const [prompt, setPrompt] = useState('')
-    const [busy, setBusy] = useState<'talk' | 'wake' | 'undo' | null>(null)
-    const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null)
+    const { text: prompt, status } = useWakeDraft(bot.key)
+    const { message } = status
+    const [doing, setDoing] = useState<'talk' | 'undo' | null>(null)
+    const busy = status.waking ? 'wake' : doing
     const connection = useRemoteBotConnection(bot.host ?? NO_PROBLEM, bot.sessionId)
     const openFile = actions.onOpenFile
     const editorWhy = bot.host ? `The file is on ${bot.host.hostName} — open it there, or use Edit here.` : undefined
@@ -121,9 +123,11 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
     const where = bot.host ? ` on ${bot.host.hostName}` : ''
     const memory = bot.memory
 
-    useEffect(() => {
-        setPrompt('')
-        setMessage(null)
+    // what went well was read here; what did not stays said until something is done about it
+    const said = useRef(message)
+    said.current = message
+    useEffect(() => () => {
+        if (said.current && !said.current.bad) sayOfBot(bot.key, null)
     }, [bot.key])
     useEffect(() => {
         if (!section || section.name === 'overview') return
@@ -131,27 +135,16 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
     }, [section])
 
     const talk = async (): Promise<void> => {
-        setBusy('talk')
+        setDoing('talk')
+        sayOfBot(bot.key, null)
         const failed = await actions.onTalk()
-        setBusy(null)
-        if (failed) setMessage({ text: failed, bad: true })
-    }
-    const wake = async (): Promise<void> => {
-        const why = wakePromptProblem(prompt)
-        if (why) {
-            setMessage({ text: why, bad: true })
-            return
-        }
-        setBusy('wake')
-        const result = await actions.onWake(prompt.trim())
-        setBusy(null)
-        setMessage({ text: result.message, bad: !result.ok })
-        if (result.ok) setPrompt('')
+        setDoing(null)
+        if (failed) sayOfBot(bot.key, { text: failed, bad: true })
     }
     const undo = async (): Promise<void> => {
-        setBusy('undo')
-        setMessage({ text: await actions.onUndo(), bad: false })
-        setBusy(null)
+        setDoing('undo')
+        sayOfBot(bot.key, { text: await actions.onUndo(), bad: false })
+        setDoing(null)
     }
     const undoWhy = !memory
         ? bot.memoryProblem ?? 'MEMORY.md could not be read.'
@@ -197,12 +190,12 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                     data-bot-wake-form
                     onSubmit={(event) => {
                         event.preventDefault()
-                        void wake()
+                        void sendWake(bot.key, actions.onWake)
                     }}
                 >
                     <input
                         value={prompt}
-                        onChange={(event) => setPrompt(event.target.value)}
+                        onChange={(event) => typeWake(bot.key, event.target.value)}
                         placeholder={`One line of work for ${bot.name}${where}`}
                         aria-label={`Wake ${bot.name}`}
                         data-bot-wake-input

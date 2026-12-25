@@ -211,7 +211,7 @@ test.describe('T790 bot screen (unit)', () => {
             if (route.endsWith('/wake')) return json(409, { error: { code: 'awaiting_input', message: 'A question is on screen.' } })
             if (route.endsWith('/undo')) return json(200, { lines: 12 })
             if (route === '/v1/crons/c1/pause') return json(200, { cron: {} })
-            if (route === '/v1/crons/c1/run') throw new RemoteApiError(504, 'remote_timeout', 'timed out')
+            if (route === '/v1/crons/c1/run') throw new RemoteApiError(504, 'remote_timeout', 'timed out', undefined, true)
             return json(500, {})
         })
         expect(await remote.wake('h-mini', 'event', '  look at the queue  ')).toEqual({ ok: false, message: 'Mac mini: A question is on screen.' })

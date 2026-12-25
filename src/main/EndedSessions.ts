@@ -1,4 +1,5 @@
 import type { TerminalSession, Workspace } from '../shared/types'
+import { isProjectFolder } from '../shared/gettingStarted'
 import { indexAfter, placeInList, type EndedSessionRow, type PlaceInList, type RestoredSession } from '../shared/endedSessions'
 
 /** The sessions whose end waits: kept on disk, so an app that dies meanwhile ends them at its next start. */
@@ -6,8 +7,14 @@ export const ENDED_SESSIONS_KEY = 'endedSessions'
 
 interface WaitingEnd extends PlaceInList {
     workspaceId: string
+    /** That workspace's parent, when it is a worktree's. */
+    parentWorkspaceId?: string
     session: TerminalSession
+    /** The workspace it was listed in again, by an end or an Undo that was then not written in full. */
+    listedIn?: string
     endsAt: number
+    undoFailed?: true
+    endFailed?: true
 }
 
 export interface EndedSessionsDeps {
@@ -35,11 +42,13 @@ export class EndedSessions {
     constructor(private readonly deps: EndedSessionsDeps) {}
 
     rows(): EndedSessionRow[] {
-        return [...this.waiting.values()].map(({ session, endsAt }) => ({
+        return [...this.waiting.values()].map(({ session, endsAt, undoFailed, endFailed }) => ({
             sessionId: session.id,
             name: session.name,
             endsAt,
-            ...(session.fromOtherMac || session.remote?.hostOwned ? { runsOn: true as const } : {})
+            ...(session.fromOtherMac || session.remote?.hostOwned ? { runsOn: true as const } : {}),
+            ...(undoFailed ? { undoFailed } : {}),
+            ...(endFailed ? { endFailed } : {})
         }))
     }
 
@@ -65,6 +74,7 @@ export class EndedSessions {
         const waitingHere = [...this.waiting].filter(([, entry]) => entry.workspaceId === workspaceId)
         const entry: WaitingEnd = {
             workspaceId,
+            parentWorkspaceId: workspace.parentWorkspaceId,
             session: workspace.sessions[at],
             endsAt: Date.now() + this.deps.waitMs,
             ...placeInList(workspace.sessions.map((s) => s.id), sessionId, waitingHere)
@@ -80,12 +90,12 @@ export class EndedSessions {
             this.takeBack(entry)
             throw error
         }
-        this.timers.set(sessionId, setTimeout(() => this.finish(sessionId), this.deps.waitMs))
+        this.startTimer(sessionId)
         this.deps.changed(this.rows())
         return true
     }
 
-    /** The disk did not take the end: the session is still listed, and must not be ended when the app quits. */
+    /** The session is listed and goes on — the disk did not take its end, or Undo put it back: it must not be ended when the app quits. */
     private takeBack(entry: WaitingEnd): void {
         this.waiting.delete(entry.session.id)
         try {
@@ -105,24 +115,89 @@ export class EndedSessions {
         return true
     }
 
-    undo(sessionId: string): boolean {
+    /** `later`: not pressed now, but once more after an Undo that failed. */
+    undo(sessionId: string, later = false): boolean {
         const entry = this.waiting.get(sessionId)
-        if (!entry || !this.workspaces().some((w) => w.id === entry.workspaceId)) return false
-        const order = this.putBack(entry)
-        this.drop(sessionId)
-        this.deps.bringRelationsBack(entry.session)
-        this.deps.restored({ workspaceId: entry.workspaceId, session: entry.session, order })
+        if (!entry) return false
+        let place: Pick<RestoredSession, 'workspaceId' | 'order'> | null
+        try {
+            const workspaces = this.readWorkspaces()
+            // the workspace went while it waited: the wait ends the session, unless the person was told that it goes on
+            if (!entry.undoFailed && !entry.endFailed && !workspaces.some((w) => w.id === entry.workspaceId)) return false
+            if (workspaces.length === 0) {
+                if (!later) this.endWithoutPlace(sessionId)
+                return false
+            }
+            place = this.putBack(entry)
+        } catch (error) {
+            console.error('[ended-sessions] could not put back', sessionId, error)
+            entry.undoFailed = true
+            delete entry.endFailed
+            this.deps.changed(this.rows())
+            return false
+        }
+        if (!place) {
+            this.drop(sessionId)
+            return false
+        }
+        this.stopTimer(sessionId)
+        this.takeBack(entry)
+        this.deps.restored({ ...place, session: entry.session, ...(later ? { later } : {}) })
         this.deps.changed(this.rows())
         return true
     }
 
-    /** The wait is over: the session is stored again for as long as the ordinary close takes to end it. */
+    /** No workspace is left to put it back in. */
+    private endWithoutPlace(sessionId: string): void {
+        try {
+            this.finish(sessionId)
+        } catch (error) {
+            console.error('[ended-sessions] could not end', sessionId, 'with no workspace left:', error)
+            this.deps.changed(this.rows())
+        }
+    }
+
+    /** The time is up: the session is ended, or put back after an Undo that failed. What the settings do not take now is tried again after as long. */
+    private timeUp(sessionId: string): void {
+        const entry = this.waiting.get(sessionId)
+        if (!entry) return
+        try {
+            if (entry.undoFailed) this.undo(sessionId, true)
+            else this.finish(sessionId)
+        } catch (error) {
+            console.error('[ended-sessions] could not end', sessionId, 'yet:', error)
+        }
+        this.tryLater(entry)
+    }
+
+    /** Nothing for a session that does not wait any more. */
+    private tryLater(entry: WaitingEnd): void {
+        if (!this.waiting.has(entry.session.id)) return
+        this.startTimer(entry.session.id)
+        if (entry.undoFailed || entry.endFailed) return
+        entry.endFailed = true
+        this.deps.changed(this.rows())
+    }
+
+    /**
+     * The wait is over: the session is stored again for as long as the ordinary close takes to end it. Throws when the
+     * settings cannot be read or written: then nothing was ended, and the session still waits.
+     */
     finish(sessionId: string): void {
         const entry = this.waiting.get(sessionId)
         if (!entry) return
-        this.putBack(entry)
-        this.drop(sessionId)
-        this.deps.bringRelationsBack(entry.session)
+        if (!this.putBack(entry)) {
+            this.drop(sessionId)
+            return
+        }
+        this.save(entry)
+        this.stopTimer(sessionId)
+        this.waiting.delete(sessionId)
+        try {
+            this.deps.bringRelationsBack(entry.session)
+        } catch (error) {
+            console.error('[ended-sessions] could not bring back the relations of', sessionId, error)
+        }
         try {
             this.deps.close(sessionId)
         } catch (error) {
@@ -131,12 +206,32 @@ export class EndedSessions {
         this.deps.changed(this.rows())
     }
 
+    /** It was ended elsewhere while it was listed again: nothing is left to end or to put back. */
+    private drop(sessionId: string): void {
+        this.stopTimer(sessionId)
+        this.waiting.delete(sessionId)
+        try {
+            this.save()
+        } catch (error) {
+            console.error('[ended-sessions] could not write down that', sessionId, 'does not wait any more:', error)
+        }
+        this.deps.changed(this.rows())
+    }
+
     finishWhere(matches: (session: TerminalSession, workspaceId: string) => boolean): void {
         for (const { session, workspaceId } of [...this.waiting.values()]) if (matches(session, workspaceId)) this.finish(session.id)
     }
 
+    /** The app quits: what waits is ended, except what the person took back — that is put back now, if it can be. Never throws: the app has to be able to quit. */
     finishAll(): void {
-        this.finishWhere(() => true)
+        for (const { session, undoFailed } of [...this.waiting.values()]) {
+            try {
+                if (undoFailed) this.undo(session.id)
+                else this.finish(session.id)
+            } catch (error) {
+                console.error('[ended-sessions] could not end', session.id, 'now:', error)
+            }
+        }
     }
 
     /** At startup: what waited when the last run died is ended now. */
@@ -149,30 +244,59 @@ export class EndedSessions {
             if (typeof entry?.session?.id === 'string' && !here.has(entry.session.id)) this.waiting.set(entry.session.id, entry)
         }
         this.finishAll()
-        this.save()
+        for (const entry of [...this.waiting.values()]) this.tryLater(entry)
+        try {
+            this.save()
+        } catch (error) {
+            console.error('[ended-sessions] could not write down what still waits:', error)
+        }
     }
 
-    private putBack(entry: WaitingEnd): string[] {
-        const workspaces = this.workspaces()
-        // its workspace went while it waited: any other holds it for the moment its close needs
-        const workspace = workspaces.find((w) => w.id === entry.workspaceId) ?? workspaces[0]
-        if (!workspace) return []
-        const sessions = (workspace.sessions ?? []).filter((s) => s.id !== entry.session.id)
+    /**
+     * Into its workspace, or when that went: its parent, else the first one the sidebar always shows, else the first. One
+     * that is listed already stays as it is, with what was written into it since. Null: it was listed again, and is gone.
+     */
+    private putBack(entry: WaitingEnd): Pick<RestoredSession, 'workspaceId' | 'order'> | null {
+        const workspaces = this.readWorkspaces()
+        for (const { id, sessions = [] } of workspaces) {
+            const listed = sessions.find((s) => s.id === entry.session.id)
+            if (!listed) continue
+            entry.session = listed
+            return { workspaceId: id, order: sessions.map((s) => s.id) }
+        }
+        if (workspaces.some((w) => w.id === entry.listedIn)) return null
+        const workspace = workspaces.find((w) => w.id === entry.workspaceId)
+            ?? workspaces.find((w) => w.id === entry.parentWorkspaceId)
+            ?? workspaces.find((w) => w.isHome || isProjectFolder(w))
+            ?? workspaces[0]
+        if (!workspace) return { workspaceId: entry.workspaceId, order: [] }
+        const sessions = workspace.sessions ?? []
         sessions.splice(indexAfter(sessions.map((s) => s.id), entry.before), 0, entry.session)
         workspace.sessions = sessions
         this.deps.store.set('workspaces', workspaces)
-        return sessions.map((s) => s.id)
+        entry.listedIn = workspace.id
+        return { workspaceId: workspace.id, order: sessions.map((s) => s.id) }
     }
 
-    private drop(sessionId: string): void {
+    private startTimer(sessionId: string): void {
+        this.stopTimer(sessionId)
+        this.timers.set(sessionId, setTimeout(() => this.timeUp(sessionId), this.deps.waitMs))
+    }
+
+    private stopTimer(sessionId: string): void {
         clearTimeout(this.timers.get(sessionId))
         this.timers.delete(sessionId)
-        this.waiting.delete(sessionId)
-        this.save()
     }
 
-    private save(): void {
-        this.deps.store.set(ENDED_SESSIONS_KEY, [...this.waiting.values()])
+    private save(without?: WaitingEnd): void {
+        this.deps.store.set(ENDED_SESSIONS_KEY, [...this.waiting.values()].filter((entry) => entry !== without))
+    }
+
+    /** Throws when there is no list at all: the settings file is not there just now, which says nothing of the workspaces. */
+    private readWorkspaces(): Workspace[] {
+        const workspaces = this.deps.store.get('workspaces') as Workspace[] | undefined
+        if (!workspaces) throw new Error('the list of workspaces could not be read')
+        return workspaces
     }
 
     private workspaces(): Workspace[] {

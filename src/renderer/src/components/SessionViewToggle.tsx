@@ -23,10 +23,7 @@ export function SessionViewToggle({ sessionId, compact = false, labels = false }
                 aria-pressed={active}
                 aria-label={label}
                 title={hint(label, 'toggleChatView', false)}
-                onClick={(event) => {
-                    event.stopPropagation()
-                    switchSessionView(sessionId, value)
-                }}
+                onClick={() => switchSessionView(sessionId, value)}
                 className={`flex items-center gap-1 rounded ${compact ? 'px-1 py-0.5' : 'px-1.5 self-stretch'} transition-colors ${
                     active ? 'bg-white/15 text-gray-100' : 'text-gray-400 hover:text-gray-200 hover:bg-white/5'
                 }`}

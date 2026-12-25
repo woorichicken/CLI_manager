@@ -35,14 +35,14 @@ function text(value: unknown, field: string, max: number, required: boolean): Ch
     return { ok: true, value: trimmed }
 }
 
-function checkMissed(value: unknown): Checked<{ missed: CronMissed }> {
+function checkMissed(value: unknown, base: CronMissed): Checked<{ missed: CronMissed }> {
     if (typeof value !== 'object' || value === null) return { ok: false, message: 'missed must be { policy, withinMinutes }' }
     const raw = value as { policy?: unknown; withinMinutes?: unknown }
-    const policy = raw.policy ?? DEFAULT_MISSED.policy
+    const policy = raw.policy ?? base.policy
     if (typeof policy !== 'string' || !(MISSED_POLICIES as readonly string[]).includes(policy)) {
         return { ok: false, message: `missed.policy must be one of ${MISSED_POLICIES.join(', ')}` }
     }
-    const within = raw.withinMinutes ?? DEFAULT_MISSED.withinMinutes
+    const within = raw.withinMinutes ?? base.withinMinutes
     if (typeof within !== 'number' || !Number.isInteger(within) || within < 1 || within > WITHIN_MINUTES_MAX) {
         return { ok: false, message: `missed.withinMinutes must be a whole number 1-${WITHIN_MINUTES_MAX}` }
     }
@@ -114,7 +114,7 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
 
     let missed = base?.missed ?? { ...DEFAULT_MISSED }
     if (input.missed !== undefined) {
-        const checked = checkMissed(input.missed)
+        const checked = checkMissed(input.missed, missed)
         if (!checked.ok) return checked
         missed = checked.missed
     }

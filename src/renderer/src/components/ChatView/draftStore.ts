@@ -60,6 +60,11 @@ export function onDraftReplaced(sessionId: string, listener: Listener): () => vo
     }
 }
 
+/** Words already in the box stay first, these go under them — in the box on screen too, if there is one. */
+export function addToDraft(sessionId: string, text: string): void {
+    replaceDraft(sessionId, joinMessages(readDraft(sessionId), text))
+}
+
 /** Words that did not leave go back, before what was written meanwhile — into the box on screen too, if there is one. */
 export function returnToDraft(sessionId: string, text: string): void {
     replaceDraft(sessionId, joinMessages(text, readDraft(sessionId)))

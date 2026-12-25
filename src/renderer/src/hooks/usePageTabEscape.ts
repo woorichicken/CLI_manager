@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
+import { onScreen } from '../utils/sessionInputFocus'
 
 /** Layers that take Esc themselves — a dialog, a menu, a preview, a popover (the Map's list, kept in step). */
 const ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], [data-testid="inbox-popover"], [data-testid="checklist-panel"], .fixed.inset-0'
@@ -12,7 +13,8 @@ function holdsText(target: Node | null): boolean {
  * Esc on a page tab in front (the System Monitor, Plugins — fb-1203 review of #261; the Loop tab — fb-1204): back to the session tab, as the
  * Map does. Only while in front — a tab behind leaves Esc to the terminal (an agent's Stop). A layer that is open when
  * the key goes down (an install dialog in the page, a popover elsewhere) keeps that Esc; so does a handler that
- * already took it, and a field that still holds words (it clears them first).
+ * already took it, and a field that still holds words (it clears them first). A layer kept in a page tab that is
+ * behind does not count: it is not on screen.
  */
 export function usePageTabEscape(root: RefObject<HTMLElement | null>, active: boolean, onBack: () => void): void {
     const back = useRef(onBack)
@@ -23,7 +25,7 @@ export function usePageTabEscape(root: RefObject<HTMLElement | null>, active: bo
         const beforeAnyone = (event: KeyboardEvent): void => {
             const page = root.current
             layerOpenAtKeyDown = event.key === 'Escape' && page !== null
-                && Array.from(document.querySelectorAll<HTMLElement>(ESCAPE_LAYERS)).some((layer) => !layer.contains(page))
+                && Array.from(document.querySelectorAll<HTMLElement>(ESCAPE_LAYERS)).some((layer) => !layer.contains(page) && onScreen(layer))
         }
         const onKeyDown = (event: KeyboardEvent): void => {
             if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || layerOpenAtKeyDown) return

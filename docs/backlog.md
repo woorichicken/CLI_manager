@@ -15,27 +15,54 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **고른 받아쓰기 언어가 이 맥에 없으면 Chat 의 마이크 단추가 까닭 없이 사라짐** (2026-12-25 PR 리뷰에서 코드로 확인) — `src/renderer/src/components/ChatView/useDictation.ts` 는 main 이 「못 한다」고 답하면 단추를 그리지 않는다. 저장값은 그대로 남고 Settings › Chat 「Dictation language」에는 「(not on this Mac)」이 보이지만, Chat 에서는 이유를 알 수 없다. 트리거: 같은 제보, 또는 설정이 맥 사이에 옮겨지게 될 때. 방향: 단추를 남기고, 누르면 까닭을 말한다.
+- **Autocron 폼에서 쓰던 글이나 남이 고친 것을 잃는 길 셋** (2026-12-25 PR 리뷰, 전부터) — ① 이 맥 예약의 Save 는 그사이 폰·에이전트·다른 창이 고친 것을 말없이 덮는다(`src/renderer/src/components/LoopDashboard/AutocronPanel.tsx`, 재현). 다른 맥 예약은 판을 견줘 막는다 ② 폼을 쓰다 목록의 다른 줄이나 다른 봇을 누르면 묻지 않고 글이 사라진다(두 리뷰어가 따로 봄) ③ 이 맥의 폴더 고르개를 연 채 맥을 바꾸고 고르면 이 맥의 폴더가 다른 맥 예약에 들어간다(드묾, 칸에는 보임). 트리거: 예약이 옛 내용으로 돌아갔거나 쓰던 폼이 사라졌다는 제보, 또는 이 폼을 다시 만질 때. 방향: 이 맥 것도 연 때의 판과 견주고, 고친 폼은 다른 줄을 누를 때 남겨 둔다.
+- **닫힌 세션의 메모에서 글을 잃을 수 있는 드문 길 둘** (2026-12-25 PR 리뷰에서 실제 화면 부품과 저장 모듈로 재현, 전부터) — ① Memos 카드를 고치는 채로 두고 세션이 50개 더 닫히면, 그 뒤 친 글이 말없이 저장되지 않는다: `src/main/ClosedMemos.ts` 는 최근에 닫힌 50개만 기억하고, `MemoCard.tsx` 는 거절을 읽지 않는다 ② 다른 맥 세션의 카드에 치는 0.5초 사이에 그 맥의 새 글이 오고 세션이 닫혔다 돌아오면 그 맥의 글이 없어진다: `src/main/index.ts` 의 `update-session-memo` 가 `lateSave` 에 보고 있던 글(`seen`)을 넘기지 않는다. 트리거: 메모가 옛 글로 돌아갔다는 제보, 또는 `ClosedMemos` 를 다시 만질 때(「다른 맥이 안 닿을 때 지운 메모」 항목과 함께). 방향: 남아 있는 닫힌 메모에는 늦은 저장도 받되 지운 메모는 되살리지 않는다. `seen` 을 넘겨 다르면 둘 다 남긴다.
+- **터미널 기록이 사라질 수 있는 좁은 길 둘** (2026-12-25 #579 리뷰에서 두 리뷰어가 유닛으로 재현, 전부터 — 실제로 겪은 사람은 없음) — `src/main/ScrollbackStore.ts` ① `load()` 가 읽기 오류도 「기록 없음」으로 돌려준다. 시작할 때 한 번 못 읽으면 다음 저장이 옛 기록을 덮는다 ② `run()` 의 `mirror.snapshot()` 이 `try` 밖이라 한 터미널의 읽기가 던지면(해석 안 된 출력이 50MB 넘게 밀릴 때) 같은 회차의 다른 세션 글도 저장되지 않는다. 트리거: 다시 켠 뒤 터미널 기록이 비었다는 제보, 또는 이 파일을 다시 만질 때. 방향: 못 읽은 것과 없는 것을 가르고, 못 읽었으면 그 세션은 덮어쓰지 않는다. 읽기는 세션마다 따로 잡는다.
+- **설정을 못 읽은 채 바로 적용되는 스위치를 누르면 기본값이 저장된 값을 덮음** (2026-12-25 #572 리뷰에서 재현, 전부터) — `src/renderer/src/components/ControlApiSettings.tsx` `apply`(포트와 폴더 이름이 기본값으로 바뀜), `AgentIntegrationSettings.tsx` `apply` 도 같은 모양(코드로만). 화면은 「Save is off」라고 하는데 이 스위치들은 Save 를 거치지 않는다. 트리거: AI Control API 의 포트나 훅 설정이 처음 값으로 돌아갔다는 제보, 또는 이 두 화면을 다시 만질 때. 방향: 설정을 못 읽었으면 이 스위치들도 끈다.
+- **Settings 의 Save 가 실패하면 아무 말이 없음** (2026-12-25 같은 리뷰, 전부터) — `src/renderer/src/components/Settings.tsx` 의 저장. 창과 편집은 남아 잃는 것은 없지만 저장됐는지 알 수 없다. 트리거: Settings 를 다시 만질 때. 방향: 실패를 받아 Save 옆에 한 줄로 말한다.
+- **폰 Chat 에서 답을 잃으면 이미 간 말이 입력칸에 돌아오고 「Failed to fetch」만 보임** (2026-12-25 #578 리뷰에서 두 리뷰어가 확인, 전부터) — `src/renderer/src/phone/phoneChatTransport.ts` `send`·`sendQueuedNow`. 말이 이미 갔을 수 있는데 그렇게 말하지 않아 두 번 보내기 쉽다. 문서에서 보내는 코멘트는 #578 이 고쳤다(`docMessages.ts`). 봇 질문 답(`PhoneBotQuestionsSheet.tsx`)은 「Couldn't send it」이라고 단정한다. 트리거: 다음에 폰 Chat 을 만질 때 먼저 — 코멘트보다 훨씬 자주 쓰는 길이다. 방향: 답이 없거나 502·503·504 면 「갔을 수 있음, 대화를 보고 보내라」고 말한다.
+- **폰의 문서 코멘트 시트 — 닫았다 열면 「갔을 수 있음」 경고가 사라지고, 답이 안 오면 「Sending…」에서 Cancel 도 못 누름** (2026-12-25 #578 리뷰, 전부터) — `src/renderer/src/phone/DocSendSheet.tsx`. 요청에 시간 제한이 없다. 트리거: 이 시트를 다시 만질 때.
+- **Source Control 에서 Commit 을 누른 바로 그때 폴더가 바뀌면 이어 친 글이 새 폴더의 Chat 으로 감** (2026-12-25 #568 리뷰에서 부품으로 재현, 드묾, 전부터) — 단추가 꺼지며 키보드가 빠지고 폴더가 바뀌면 패널이 쥐고 있었는지 모른다. 새 폴더의 세션에 스레드 카드가 열려 있을 때(`ThreadPanel.tsx`)도 같다. 트리거: 커밋 패널의 키보드를 다시 만질 때. 방향: 「지금 패널에 있나」 대신 「방금까지 패널이었나」로 본다.
+- **줄 선 말 둘을 Stop 으로 멈추면 답을 받은 말이 Chat 에서 숨는 순서가 남음** (2026-12-25 #573 리뷰에서 합성 기록으로 재현, 화면뿐) — `src/main/claudeTranscript.ts` 가 「꺼냄」을 세는데 중단 표지도 하나를 쓴다. 다른 세션이 보낸 말·작업 알림·줄 선 명령은 셈을 줄이지 않아 멈춘 말이 다시 보일 수도 있다. 그림이 든 줄 선 말은 아직 안 나온다. 실제 Claude Code 가 그 순서로 적는지는 확인하지 못했다. 트리거: Chat 에 말이 안 보인다는 제보, 또는 이 셈을 다시 만질 때. 방향: 중단 표지는 셈을 쓰지 않고, 위 기록들은 하나를 줄인다.
+- **OpenCode 2.x 를 `-p` 로 연 세션은 다시 열 때 대화를 잇지 못할 수 있음** (2026-12-25 회사 맥의 2.5.1 도움말로 확인, 재현 안 함) — 2.x 에서 `-p` 는 `--prompt` 의 짧은 꼴인데 `src/main/OpencodeSessionSync.ts` 는 모른다. 되살리는 명령에 `-p` 가 남으면 뒤의 `--session` 을 제 값으로 먹는다. 1.x 의 `attach` 에서는 `-p` 가 비밀번호라 그냥 더하면 안 된다. 2.5.1 의 `opencode --help` 에는 `--agent`·`--model` 도 없다. 트리거: OpenCode 되살리기를 다시 만질 때, 또는 다시 켠 뒤 새 대화로 열렸다는 제보.
 - **받아쓰는 중에 거절된 글이 입력칸으로 돌아오면 그 글이 사라짐** (2026-12-25 PR 리뷰에서 함수로 재현, 전부터) — `src/renderer/src/components/ChatView/useDictation.ts` 는 받아쓰기를 시작할 때의 칸을 기억해 두고, 조각이 올 때마다 칸을 통째로 다시 쓴다. 그 사이 돌아온 글(보내기 거절 · 대기 글 Edit)이 다음 조각에 덮인다. 트리거: 말하거나 쓴 글이 사라졌다는 제보, 또는 받아쓰기를 다시 만질 때. 방향: 쓰기 직전에 저장된 초안(`readDraft`)이 지난번에 쓴 글과 다르면 새로 들어온 글을 앞뒤에 남기고 자리를 다시 잡는다. 화면의 글로 견주면 안 된다 — 다시 그리기 전에 조각이 둘 오면 말이 두 번 적힌다.
 - **다른 맥의 백그라운드 예약 세션에 Mac 앱에서 글을 써도 그 맥이 10분 뒤 닫을 수 있음** (2026-12-24 폰 쪽을 고치며 코드로 확인, 재현 안 함) — 사이드바 검색이나 인박스 요청으로 연 경우다. `src/main/index.ts` 의 `push-recent-session` 은 이 맥의 숨김만 풀고, `shared-inbox-open` 은 이미 목록에 있는 세션이면 그 맥에 부탁하지 않는다. Loop 탭의 「Open session」은 부탁한다. 트리거: 다른 맥 세션에서 이야기하던 중 세션이 사라졌다는 제보, 또는 그 두 IPC 를 다시 만질 때. 방향: 폰이 쓰는 `src/main/HostSessionKeeper.ts` `written()` 을 Mac Chat 보내기에서도 부른다.
+- **폰 Usage 화면이 글 없이 빈 채로 열릴 수 있음** (2026-12-25 PR 리뷰에서 코드로 확인, 재현 안 함) — `src/renderer/src/phone/PhoneUsagePanel.tsx` 의 `nothing` 은 Claude 값이 있기만 하면 「있음」으로 본다. 5시간·주간 창이 모두 끝나 빠졌거나 API 키를 써서 처음부터 없으면 막대도 안내 글도 안 나온다. Codex 와 agent-swap 의 값도 없을 때다. 트리거: Usage 가 비어 있다는 제보, 또는 그 화면을 다시 만질 때. 방향: 그릴 창이 하나도 없으면 「No usage yet」 안내를 보인다.
 - **폰에서 닫힌 예약 세션을 다시 열 수 없음** (2026-12-24) — Autocron 실행 줄에 「Closed」만 보인다. Mac 은 대화를 이어 새 세션으로 연다. 폰이 세션을 새로 여는 일이라 결정 0009 를 먼저 고쳐야 한다. 트리거: 밖에서 지난 실행의 대화를 잇고 싶다는 요청.
 - **다른 맥이 안 닿을 때 지운 메모가 되살아날 수 있음** (2026-12-24 PR 리뷰에서 재현, 전부터) — 그 맥에 못 전한 지우기는 이 맥의 세션 기록(`hostMemo.unsent`)에만 있는데, `src/main/ClosedMemos.ts` `keep` 은 빈 메모를 보관하지 않는다. 그 세션이 목록에서 빠졌다가 다시 보이면 지웠다는 것을 잊고 그 맥의 옛 글을 받는다. Memos 카드에 휴지통이 생겨(ad465d91) 만나기 쉬워졌다. 트리거: 지운 메모가 돌아왔다는 제보, 또는 `ClosedMemos`·`HostMemos` 를 다시 만질 때. 방향: 못 전한 지우기면 빈 메모도 `base` 와 함께 남겼다가 다시 보일 때 먼저 보낸다.
 - **낮은 창에서 위로 밀린 메뉴도 창 끌기 영역에 걸려 안 눌릴 수 있음** (2026-12-24 6e36cb4e 를 고치며 코드로 확인, 재현 안 함) — 세션 우클릭 메뉴와 봇 메뉴는 창 위쪽 y 8 까지 올라가고 헤더의 끌기 영역은 y 9~49 다: `Sidebar/ContextMenus.tsx`, `SidebarBotMenu.tsx`, `SidebarRemoteBotMenu.tsx`, `PageSessionMenu.tsx`. 트리거: 메뉴 위쪽 줄이 안 눌린다는 제보. 방향: 봇 일감 목록에 한 것처럼 그 메뉴들을 끌기 영역에서 뺀다.
 - **영어 화면에 맥 언어를 따라간 날짜·시각이 섞임** (2026-12-24 42203123 을 고치며 셈, 고친 것은 daemon 날짜뿐) — 한국어 맥에서: Git 패널 커밋 시각(`GitPanel.tsx` 는 `ko-KR` 고정이라 영어 맥에서도 한국어) · Autocron 「Today 오후 03:04」(`AutocronPanel.tsx`) · 다른 맥 「as of 오후 9:04」(`shared/hostCatalog.ts`) · 대화 연결 창 · Settings › Phone 기기와 연결 · Settings 포트 기록 · 플러그인 찾기 · 툴팁(별표·스레드·옆 칸·인박스) · 맥 알림(사용량·놓친 Autocron·승인). Chat 답 아래 시각은 일부러 그렇다(T122). 트리거: 같은 제보가 한 번 더. 방향: 날짜 만드는 곳을 하나로 두고 영어로 — 여러 곳을 묶는 일이라 먼저 컨펌.
 - **맥에서 `build:win`·`build:linux`·`publish:all` 을 돌리면 Windows·Linux 앱에 macOS 용 node-pty 가 실린다** (2026-12-24 Intel 앱 고침의 리뷰에서 코드로 확인, 전부터 — 묶어 보지는 않음) — `electron-builder.yml` 이 `npmRebuild: false` 라 `node_modules` 의 것을 그대로 담고, `scripts/after-pack.cjs` 는 macOS 앱만 본다. 트리거: Windows 나 Linux 판을 낼 때. 방향: 그 OS 에서 묶거나, 훅이 다른 OS 의 앱에 macOS 용이 들었으면 멈추게 한다.
+- **늦게 뜬 봇이 말없이 안 보이거나, 그사이 고른 화면을 가져가는 남은 길** (2026-12-25 PR 리뷰) — ① 봇이 뜨기를 기다리는 사이 Control API 의 `focus` 가 다른 세션을 띄우면 봇이 안 보이고 아무 말도 없다(재현). 봇은 깨어 있고 다시 누르면 보인다. Settings 나 New session 창을 열었다 닫은 때(그대로 두기로 함)와 새 세션이 못 뜬 때도 같다. 인박스의 다른 맥 요청(재현)과 다른 맥 예약의 「Open session」(코드로 확인)도 새 세션이 못 뜬 때 말없이 안 열린다. ② 탭 메뉴의 Side by Side · Close Others / to the Right / All, 탭을 끌어 놓기, 세션을 끝내고 옆 세션으로 가기는 「사람이 고름」(`src/renderer/src/utils/screenChoice.ts`)으로 세지 않아, 늦게 뜬 봇이 화면을 가져간다(코드로 확인). ③ 분할 화면에서 시작한 새 세션은 칸에 안 나타난다(재현, 전부터). 봇을 누르고 이어서 새 세션을 시작했으면 둘 다 안 보이고 사이드바에만 있다. ④ 거꾸로, 느리게 뜬 새 세션은 나중에 눌러 이미 보이는 봇의 화면을 가져간다(재현, 전부터). 트리거: 봇을 눌렀는데 안 뜬다거나 화면을 뺏겼다는 제보, 또는 `screenChoice` 를 다시 만질 때. 방향: ①은 봇 줄과 봇 화면에 「떠 있음 — 누르면 보임」 한 줄, ②는 그 동작들에서도 세기, ③은 새 세션을 지금 칸에 띄우기, ④는 새 세션도 시작할 때의 수와 견주기(`App.tsx` `handleAddSession`).
+- **새 세션을 연 뒤 봇이 거절되면 봇 줄 아래에 까닭이 안 뜸** (2026-12-25 PR 리뷰, 코드로 확인) — 사이드바에서 봇 줄을 누르고 새 세션을 열거나 New session 창을 연 뒤 그 봇이 못 떴다는 답이 오면, `src/renderer/src/components/Sidebar/SidebarBots.tsx` 는 사람이 다른 것을 골랐다고 보고 까닭까지 버린다. 봇 화면의 Talk 는 그때도 까닭을 보인다. 트리거: 봇을 눌렀는데 아무 일도 없다는 제보, 또는 봇 줄의 열기를 다시 만질 때. 방향: 화면은 그대로 두고 거절은 줄 아래에 늘 보이기.
 - **자원 기록 — 헬퍼가 멈추거나 파일 가운데가 깨진 때** (2026-12-24 #543 리뷰, 코드와 유닛으로 확인 — 실제로 겪은 사람은 없음) — ① 헬퍼가 죽지 않고 멈추면 `ResourceHistory` 가 모르고 마지막 숫자를 「지금」으로 준다 ② `history.sqlite` 의 가운데가 깨지면 `open()` 은 성공하고 `tidy()` 가 계속 던져 60MB 상한과 7일 삭제가 안 돈다(`ResourceLog.open` 은 여는 순간의 손상만 치운다) ③ 시계가 7일 넘게 앞으로 튀었다 돌아오면 기록이 다 지워진다 ④ 창을 최소화해도 모니터 탭이 앞이면 다른 맥을 1분마다 묻는다. 트리거: 자원 기록이 멈춰 있거나 60MB 를 넘었다는 제보, 또는 이 파일을 다시 고칠 때. 방향: ①은 마지막 읽기가 세 번 넘게 늦으면 `now` 를 비우고 헬퍼를 다시 띄움, ②는 `tidy` 의 손상 오류도 파일을 옆으로 치움, ④는 창이 보일 때만. 함께 볼 것(2026-12-25 코드 확인): 다른 맥을 거쳐서만 아는 맥은 묻지 않고 「no answer」로 보인다 — `resources-macs` 가 `hostCatalog.otherMacs()` 를 그대로 준다.
+- **잠깐 못 뜬 플러그인 서버가 다음 실행에도 꺼져 있고 까닭이 안 보임** (2026-12-25 PR 리뷰에서 코드로 확인, 드묾) — 서버가 1.5초쯤 네 번 이어 못 뜨면 `src/main/plugins/PluginManager.ts` `onServerExit` 가 플러그인을 끄고 그것을 저장한다(`docs/architecture/plugins.md` 가 정한 대로). 까닭(`live.problem`)은 메모리에만 있어 앱을 다시 켜면 그냥 Off 다. 트리거: 끄지 않은 플러그인이 꺼져 있다는 제보, 또는 `onServerExit` 를 다시 만질 때. 방향: 앱이 끈 까닭도 함께 저장해 Settings 에 보인다.
+- **디스크가 찬 채 켜면 창이 안 뜨는 드문 길 넷** (2026-12-25 창 앞의 저장을 코드로 훑음, 재현 안 함) — 창 앞의 정리는 하나씩 따로 실패한다(`src/main/tidyAtStart.ts`). 남은 것은 그 밖의 저장이다: ① 저장된 대화 파일이 사라진 세션이 있을 때 그 연결을 지우는 `validateCliSessionIds`(`src/main/index.ts`) — 넷 가운데 가장 흔하다 ② 앱이 꺼진 사이 온 맥 그룹 소식(`group/toldFolder.ts` → `MacGroup.take`) — 파일을 먼저 지우고 저장하므로 그 소식도 잃는다 ③ 마법사 전부터 쓰던 사람의 표시(`Onboarding.ts` `noteExistingUser`, 한 번만) ④ 설정 파일이 없거나 기본 항목이 빠진 첫 시작(electron-store). ③④는 앱이 준비되기 전이라 macOS 오류 창만 뜬다. 트리거: 앱이 안 켜진다는 제보, 또는 시작 순서를 다시 만질 때. 방향: ①②는 `tidyAtStart` 로 감싸고 ②는 저장한 뒤에 파일을 지운다. ②는 감싸기만 하면 모자라다: `ToldFolder.start` 는 먼저 읽고 나서 2초 타이머를 걸어, 그 첫 읽기가 던지면 앱이 도는 내내 그룹 소식을 안 읽는다. 타이머를 먼저 건다.
+- **디스크가 찬 동안 전한 공지와 「끝난 세션」 알림이 다시 켠 뒤 한 번 더 감** (2026-12-25 PR 리뷰에서 재현, 전부터) — 보냈다는 표시가 메모리에만 있고 저장되지 않는다(`src/main/NoticeStore.ts` 의 `sentAt` · `src/main/FinishedSessions.ts` 의 `save`). 그 뒤 다른 저장이 되기 전에 앱을 다시 켜면 같은 줄을 또 친다. 자리가 먼저 나면 한 번만 간다. 트리거: 같은 공지나 알림이 두 번 왔다는 제보, 또는 두 저장을 다시 만질 때.
+- **한 번도 안 뜬 플러그인 서버에도 「its server stopped 4 times」라고 말함** (2026-12-25 같은 리뷰, 문구만) — `src/main/plugins/PluginManager.ts` `onServerExit` 의 문장이 떴다가 끝난 것과 아예 못 뜬 것을 가르지 않는다. 뒤의 `last:` 까닭은 맞다. 트리거: 위 항목을 고칠 때 함께.
+- **다른 맥 봇에게 보낸 답이 갔는지 모를 때, 이어 누른 빠른 답이 새 질문에 갈 수 있음** (2026-12-25 PR 리뷰, 코드로 확인, 전부터) — 답을 잃으면 `src/renderer/src/components/Sidebar/SidebarBots.tsx` `answerItem` 이 목록을 바로 다시 읽는다. 그사이 그 맥에서 질문이 바뀌었으면 새 질문이 뜨는데, 칸에는 「Check whether this answer went」 만 있고 질문이 바뀌었다는 말은 없다. 그 맥이 답을 거절한 뒤와 그 맥에 닿지 못한 뒤 20초마다의 읽기가 새 질문을 가져온 때도 같다: 같은 이름의 빠른 답이 같은 자리에 있어, 잠깐 뒤 다시 누르면 새 질문에 간다(거절된 때는 0.7초쯤 뒤로 재현, 닿지 못한 때는 코드로만). 거절된 때는 까닭과 새 질문이 이미 보인다. 더블클릭과 누르고 있기는 막혀 있다. 트리거: 읽지 않은 질문에 답이 갔다는 제보, 또는 `answerItem` 을 다시 만질 때. 방향: 새 질문이 떴으면 그 까닭을 칸에 말하거나, 쓴 답처럼 한 번 더 누르게 한다.
+- **마감의 한 부분만 지운 뒤 고르개의 Clear 를 누르고 패널 밖을 눌러 닫으면 마감이 안 지워짐** (2026-12-25 PR 리뷰에서 실제 고르개로 확인, 드묾) — `src/renderer/src/components/Checklists/DueEditor.tsx`. 날짜의 한 부분이 빈 채 Clear 를 누르면 Chromium 이 변경 신호를 안 주고, 패널이 사라질 때는 기다리던 저장만 한다. Enter 나 패널 안을 누르면 지워진다. 마감이 남는 쪽이고 다시 열면 그대로 보인다. 트리거: 지운 마감이 돌아왔다는 제보, 또는 이 칸을 다시 만질 때.
+- **앱을 띄우는 시험이 그 기기의 진짜 봇 폴더를 읽는다** (2026-12-25, T131 이 다른 기기에서만 떨어져 찾음) — `CLIMANAGER_HOME` 을 안 주면 앱은 `~/.climanager/bots` 를 읽는다(`src/main/botHomes.ts`). T131 의 폰 목록 시험(길게 눌러 이름 바꾸기)은 봇이 여덟인 기기에서 누르려는 줄이 화면 밖으로 밀려 main 에서도 떨어지고, 빈 폴더를 주면 통과한다(6건씩 재 봄). 소스에서 센 같은 꼴: 앱을 띄우는 시험 파일 437 가운데 147 이 `CLIMANAGER_HOME` 도 `HOME` 도 안 준다(`test(` 줄 467). 그 가운데 폰 목록을 여는 것이 15 파일이다: T76 · T78 · T81 · T85 · T90 · T92 · T93 · T95 · T96 · T98 · T100 · T102 · T105 · T131 · T518. 사이드바의 Bots 구역도 같은 폴더를 읽는다. 트리거: 봇이 있는 기기에서만 떨어지는 시험, 또는 `tests/terminal/helpers.ts` 의 `launchAppWithWorkspaces` 를 만질 때. 방향: 그 도우미가 `CLIMANAGER_HOME` 을 늘 임시 폴더로 준다(시험이 준 값이 이김). 이 값이 있으면 시험 모드에서 막아 둔 것(Control API 서버, 그룹 폴더 읽기 · 쓰기)이 풀리므로, 그것이 꺼져 있다고 믿는 시험을 먼저 본다(안 돌려 봄).
+- **훅 연동 — 기억 파일이 없거나 깨졌으면 끌 때 사람의 상태 줄과 Codex 알림이 안 돌아오는데, 됐다고 말함** (2026-12-25 PR 리뷰, 임시 HOME 에서 재현, 전부터) — `src/main/HookInstaller.ts` `readState` 는 못 읽은 것도 「기억 없음」으로 돌려준다. 그 파일과 두 설정 파일(`~/.claude/settings.json` · `~/.codex/config.toml`)은 임시 파일 없이 바로 덮어써서, 쓰는 도중 앱이 죽으면 깨질 수 있다(코드로만). 켜기 전의 파일은 `~/.climanager/backups` 에 있다. 트리거: 끈 뒤 상태 줄이나 알림이 없어졌다는 제보, 또는 이 파일을 다시 만질 때. 방향: 옆에 쓴 뒤 이름을 바꾸고(심링크와 권한은 지킴), 앱의 줄이 있는데 기억이 없으면 그렇게 말한다.
+- **훅 연동 — 드문 꼴의 설정 파일에서 남는 것 셋** (2026-12-25 같은 리뷰, 임시 HOME 에서 재현, 전부터) — `src/main/HookInstaller.ts` ① 앱의 상태 줄 스크립트를 이어 부르는 사람의 명령은 앱의 줄로 여겨 덮이고, 꺼도 안 돌아온다(`isOurScriptPath`) ② 맨 앞에 BOM 이 있고 `notify` 가 없는 `config.toml` 은 켜면 그 앞에 줄이 들어가 틀린 파일이 된다. 끄면 원래대로다 ③ 한 줄에 여닫는 여러 줄 글이 따옴표 넷으로 끝나면 대괄호를 잘못 세어, 그 아래의 `notify` 를 못 찾고 하나 더 쓸 수 있다. 트리거: 이 셋 가운데 하나의 제보, 또는 `config.toml` 을 읽는 법을 다시 만질 때.
+- **훅 연동 — 1.62.0 이 이미 잃은 것과 켜기 전 사본의 한계** (2026-12-25 같은 리뷰) — 1.62.0 이 여러 줄 글 속의 `notify = …` 를 바꾸면서 못 읽은 것(홑따옴표 등)은 기억에 없어, 꺼도 그 글이 원래대로 안 된다. 원래 글은 `~/.climanager/backups` 의 사본에만 있다. 그 사본은 처음 켤 때 한 번만 남아(`backupOnce`) 그 뒤에 사람이 바꾼 것은 담지 않는다. 앱의 줄이 알림과 긴 글에 둘 다 남은 파일은 되돌리지 않고 그렇게 말하는데, 1.62.0 이 알림의 기억을 글의 말로 덮어쓴 뒤라면 사람의 알림은 기억에 없고 사본에만 있을 수 있다. 새 판에서 1.62.0 으로 갔다가 다시 온 사람은 사본에도 없을 수 있어, 자기 알림을 다시 적어야 한다. 전에는 남던 것이다. 글 속에 앱의 줄을 그대로 인용해 두면 그 글이 옛 알림의 말로 바뀔 수 있다(인용과 1.62.0 이 쓴 줄은 글자가 같다). 트리거: 켜기 전으로 되돌려 달라는 제보, 또는 그 말을 봤다는 제보. 방향: `notify` 의 진짜 자리에서 읽은 알림을 상태 줄의 `claudeStatusLineWhole` 처럼 새 칸에 따로 적어 두면, 기억이 누구의 말인지 짐작할 필요가 없어진다.
+- **훅 연동 — 켜고 끄기의 작은 것 셋** (2026-12-25 같은 리뷰, 임시 HOME 에서 재현하거나 코드로 확인) — ① 켜 둔 동안 앱의 상태 줄에서 `padding` 을 지우면 끈 뒤 예전 값이 돌아온다. 바꾼 값은 지킨다. 켜 둔 동안 바꾼 `refreshInterval` · `hideVimModeIndicator` 는 앱을 한 번 더 시작한 뒤 끄면 사라지거나 옛 값이 된다(`src/main/HookInstaller.ts` `theirStatusLine` · `statusLineWith`). 시작할 때 지금 줄의 칸을 `claudeStatusLineWhole` 에 합치면 풀릴 것이다(안 돌려 봄) ② 사람이 앱의 `notify` 줄을 지우고 앱을 다시 시작한 뒤 끄면 켜기 전의 알림이 돌아온다. 글이 있든 없든 같다. 지운 것이 앱의 줄이라 그대로 두기로 했다. 긴 글에 자기 알림과 똑같은 예시 줄이 있는 사람은 반대다: 앱의 줄을 지우거나 주석으로 바꾸거나 `[표]` 아래로 가게 하고 앱을 시작한 뒤 끄면 앞서의 알림이 돌아오지 않는다. 표로 간 꼴 가운데 알림이 글보다 위에 있었거나 표를 파일 맨 위에 넣은 차례에는 1.62.0 이 돌려주던 것이 있다(알고 받아들임) ③ `notify` 가 두 줄이고 하나가 사람의 줄이며 기억해 둔 알림이 있으면 둘 다 남긴다. 1.62.0 이 만든 파일도, 사람이 앱의 줄 위에 새 줄을 더 적은 파일도 그렇다. 한 줄을 손으로 지울 때까지 Codex 가 설정을 못 읽고, 앱은 그렇다고 말하지 않는다. 사람의 줄이 위에 있을 때 끄면 앱의 줄이 남고 기억은 지워진다. 한 번 더 켰다 끄면 사람의 줄만 남는다(`src/main/HookInstaller.ts` `withoutSecondNotify` · `uninstall`). 트리거: 그 화면이나 상태 줄·알림 되돌리기를 다시 만질 때.
+- **훅 연동 — 기억해 둔 알림이 긴 글의 말인지, 끌 때에도 시작할 때와 같은 판단을 한다** (2026-12-25 같은 리뷰, 임시 HOME 에서 재현) — 글의 말이면 기억을 지우는 판단이 `src/main/HookInstaller.ts` `installCodexNotify` 에만 있고 `uninstall` 에는 없다. 그래서 앱이 열린 채 `config.toml` 을 고치고 다시 시작하지 않고 끄면 [`found-defects.md`](found-defects.md) 「훅 연동」의 첫째 꼴이 남는다. 시작을 한 번 더 거치면 같은 파일이 맞게 끝난다. 둘째 꼴은 이것으로 안 풀린다. 트리거: 끈 뒤 없던 알림이 생겼다는 제보, 또는 알림 되돌리기를 다시 만질 때. 방향: 그 판단을 함수 하나로 떼어 두 곳에서 쓴다(안 돌려 봄). 「앱의 스크립트를 가리키는 줄이 파일 어디에도 없을 때만 지운다」 로 바꾸는 것은 재 보니 시작한 뒤에 맞던 꼴까지 틀려졌다. 재지 않은 생각 하나: 기억한 말이 처음 켜기 전 사본(`~/.climanager/backups/codex-config.toml.original`)에서 글 속에만 있었는지로 글의 말과 사람의 알림을 가를 수 있을지 모른다(안 돌려 봄). 사본은 처음 켤 때 한 번만 남아 그 뒤에 적은 글이나 알림은 모른다. 기억을 사본의 알림과 견주던 앞 판은 사본이 오래됐거나 없을 때 사람의 알림을 잃었다. 위 항목의 새 칸을 두면 이 판단이 필요 없어진다.
 - **시험들이 이 맥의 시스템 클립보드를 같이 써서 서로의 글을 읽음** (2026-12-24 resource-history-1224 작업 중 재현) — T1101 이 Copy 뒤 `clipboard.readText()` 로 다른 세션 시험의 글(「It is a single pixel…」)을 받았다. `heavy-run` 이 둘을 동시에 돌리면 T28·T72·T292·T349·T352 처럼 클립보드를 읽는 시험이 가끔 실패할 수 있다. T1101 은 페이지 안에서 `navigator.clipboard.writeText` 를 받아 피했다. 트리거: 클립보드를 읽는 시험이 단독으로는 통과하는데 가끔 실패할 때. 방향: 같은 방법을 `helpers.ts` 에 두고 옮긴다.
 - **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
+- **맥 그룹 — 한 번 나갔다 온 맥이 있으면, 사람이 넣은 맥이 드물게 도로 빠지고 양쪽의 Remote hosts 항목이 지워짐** (2026-12-25 148ffd6f 리뷰에서 가짜 망으로 재현, 1.62.0 에서도 같음 — 실제로 겪은 사람은 없음) — `src/main/group/MacGroup.ts` `saysItLeft` 는 상대 그룹에 있는 이 맥의 줄이 이 맥이 적어 둔 「나간」 버전(`kept.left`)보다 높을 때만 지금 함께 있는 것으로 본다. 그런데 넣는 쪽이 그보다 낮게 적는 길이 둘 있다: 1.62.0 인 맥이 넣을 때(제 그룹의 줄만 봄), 그리고 꺼진 맥을 옛 소식으로 넣을 때(`confirm` 은 답하는 맥만 다시 묻는다). 그래서 그 함수의 주석과 결정 0035 의 「나온 뒤의 줄」은 이 두 길에서는 맞지 않는다. 항목을 다시 등록하고 넣으면 풀린다. 트리거: 넣은 맥이 저절로 빠졌거나 등록 항목이 사라졌다는 제보, 또는 다음에 그룹을 고칠 때. 방향: 상대 그룹의 이 맥 줄이 지금 제 그룹의 바로 그 줄(버전·시각·쓴 맥이 같음)이면 버전과 상관없이 함께 있는 것으로 본다 — 리뷰어가 돌려 보아 재현이 모두 풀렸고 갈라 둔 그룹도 그대로였다(시안 `~/Downloads/_batches/pr-review/repro-group/patch-3.py`, june). 남는 틈: 그사이 그 줄이 또 낮은 버전으로 고쳐 쓰인 때. 이 함수는 고칠 때마다 다른 드문 순서가 나왔으니, 나감·합쳐짐·꺼짐의 순서표를 먼저 만들고 T1502 에 옮긴 뒤 고친다.
 - **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
 - **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
+- **Loop 화면이 막 띄우는 셸에 시작을 부르면 셸 설정이 다 안 읽힐 수 있음** (2026-12-25 PR 리뷰에서 함수와 zsh 로 확인, 전부터 — 앱으로는 안 봄) — 화면이 셸을 띄우는 중이면 `src/main/LoopLauncher.ts` `freeShell` 은 있던 셸로 보고 Ctrl-C 를 먼저 친다. zsh 는 `.zshrc` 를 읽던 자리에서 멈춘다. 트리거: Loop 를 막 연 뒤 다른 맥이나 API 로 시작했을 때 `claude` 를 못 찾는다는 제보, 또는 `LoopLauncher` 를 다시 만질 때. 방향: 부른 때 셸이 없었으면 첫 프롬프트를 본 뒤에 Ctrl-C 를 친다. 데몬이 살려 둔 셸은 프롬프트를 새로 안 찍으니 따로 갈라야 한다.
 - **눈(`/snow`)이 오면 Loop 의 Claude 가 「ready」가 안 됨** (2026-12-23 시작 판정 고침에서 코드로 확인, 실제로 본 적 없음) — `src/main/LoopManager.ts` `handleOutput` 은 화면이 아니라 출력만 보고 1.5초(`QUIET_READY_MS`) 조용해야 ready 로 바꾼다. 160ms 마다 눈을 그리면 계속 running 이고 `LoopCounter` 도 회차를 못 센다. 미러를 모르는 모듈이라 이번엔 안 고쳤다. 트리거: Loop 의 활동 판정을 다시 만질 때 — `TerminalMirror.lastScreenChangeAt` 으로 잰다.
 - **눈이 오는 화면의 「마지막 줄」·재시도 이유가 눈송이로 읽힐 수 있음** (2026-12-23 같은 고침, 코드로만 확인) — `src/main/screenLines.ts` `lastMeaningfulLine`(`NOTHING_TO_READ` 에 점자·`*`·`✻` 없음)·`screenRetry`(상자 바로 위 줄만 봄). 표시만 틀리고 입력·닫기 판정에는 안 쓴다. 트리거: 목록에 점자 한 줄이 보인다는 제보.
 - **맥북의 세션이 june 세션에 보낸 말은 june 쪽 Chat 에서 사람 말로 보인다** (2026-12-23 chat-senders-1223 작업 중 확인, 코드로만) — 보낸 쪽 맥의 `ApiInputLog` 에만 남고 `src/main/HostApiInputs.ts` 는 보는 맥이 세션이 도는 맥에게 묻는 한 방향이다. 트리거: june 화면이나 june 에 붙은 폰에서 맥북 세션이 보낸 말이 「Mine」에 섞인다는 제보. 방향: 다른 맥 세션에 칠 때 해시·시각·보낸 이를 그 맥 API 로 함께 넘긴다.
 - **앱이 넣은 재개 명령도 `personTypedSince` 의 시각을 바꾼다** (2026-12-22 #462 병합 검수, 6db7221b) — `src/main/TerminalManager.ts` `writeInput` 은 출처가 `control` 일 때만 `personTypedAt` 을 그대로 둬서, `startup`(앱이 스스로 친 시작·재개 명령)도 사람이 친 것으로 남는다. 지금은 영향이 없다 — 이 시각을 읽는 조건부 Autocron 은 원격 터미널이면 앞 프로그램 확인(`foregroundBotProcess` 가 null)에서 먼저 거절한다. 트리거: 이 시각을 읽는 곳이 늘거나 조건부 Autocron 이 원격 세션을 받을 때. 방향: `startup` 도 뺀다.
 - **앱을 켠 뒤 처음 붙기 전에 남이 셸을 바꾸면 구별하지 못함** (2026-12-22 입력을 붙은 터미널에 묶는 고침에서 재현, 고치지 않기로 함) — `src/main/TerminalManager.ts` `attachedPtys` 는 이번 실행에서 붙은 PTY 만 안다. 앱을 켠 뒤 첫 부착 전에 다른 클라이언트가 같은 ID 의 셸 A 를 B 로 바꾸면 A 앞으로 받은 글이나 일반 닫기가 B 에 닿는다. 순서를 끼워 넣은 시험이고 실제로 본 적은 없다. 마지막 gen 을 저장해 비교하면 이 맥·상대 맥의 재시작, 끝난 셸 재개, 봇 깨우기처럼 이 앱이 새 셸을 띄우는 정상 경우까지 거절된다(경우 18가지를 나눠 확인). 트리거: 실제 사례가 나오거나 세션 기록에 셸 식별값을 둘 다른 이유가 생길 때.
 - **다른 맥의 앱만 꺼지고 터미널 데몬은 도는 동안, 그 맥의 목록 줄에 언제 것인지가 안 보임** (2026-12-25 리뷰 뒤 확인, 결정 0030 이 정한 동작이라 바꾸지 않음) — `src/shared/hostCatalog.ts` `hostUnreachable` 은 데몬이 답하면 닿는 맥으로 봐서, 앱이 주던 목록 사본을 흐림·「as of」 없이 그린다(T803). 트리거: 다른 맥 목록이 낡아 보인다는 제보.
-- **같은 맥이 Remote hosts 에 두 이름으로 있으면, 여기서 한 번 닫은 그 맥의 세션이 다른 이름 아래 다시 뜸** (2026-12-25 리뷰어가 재현, 전부터) — `src/main/HostSessions.ts` 의 닫은 기억(`dismissed`·`ended`)이 ssh 목적지별이다. 트리거: 닫은 세션이 다시 보인다는 제보, 또는 두 이름의 맥을 하나로 묶는 일을 할 때. 방향: 목적지가 아니라 맥 번호로 기억한다.
-- **같은 맥의 두 이름 가운데 하나를 지우면, 여기서 닫은 줄이 목록에 한 번 돌아올 수 있음** (2026-12-25 리뷰에서 코드로 확인, 드묾) — `src/main/HostCatalog.ts` `listedIds` 가 그 맥의 목록을 통째로 다시 받는 중(`needFull`)인지 안 봐서, 덜 온 목록에 없는 id 의 닫은 기억을 지운다. 트리거: 맥 이름을 정리한 뒤 닫은 세션이 다시 보인다는 제보. 방향: 통째로 받은 뒤에만 지운다.
+- **맥 번호를 모르는 맥이 Remote hosts 에 두 이름으로 있으면, 닫은 세션이 다른 이름 아래 다시 뜸** (2026-12-25, 번호를 아는 맥은 고침) — 닫은 기록은 `src/main/HostCatalog.ts` `namesOf` 가 같은 맥이라고 아는 이름들에만 함께 적는다. 상대 앱이 번호를 말하지 않으면(이 맥이나 그 맥의 Control API 가 꺼짐, 1.58 이하) 이름마다 따로다. 항목의 주소를 고친 뒤에 전에 닫은 세션이 다시 뜨는 것도 같은 까닭이다(기록이 옛 주소에 남음). 드물게 더 있다: 두 이름이 막 안 닿게 된 때 한 이름만 확인된 틈에 닫음 · 꺼 둔 이름을 다시 켰는데 거기 옛 「끝남」이 남아 있음 · 별칭이 다른 맥으로 바뀐 직후의 첫 확인(다시 닫으면 닫힌다). 트리거: 닫은 세션이 다시 보인다는 제보. 방향: 데몬의 hello 가 맥 번호를 말하게 한다.
 - **화면에서 세션을 닫는 두 요청 사이에 새 셸이 붙으면 그 셸도 끝남** (2026-12-22 같은 고침의 검수에서 재현, 전부터) — `src/renderer/src/App.tsx` 가 `terminal-kill` 뒤에 `remove-session` 을 따로 보내고, 뒤 요청은 지금 붙은 PTY 를 끝낸다. 트리거: 화면의 닫기를 다시 만질 때 — 두 요청을 하나로 합치거나 첫 요청의 gen 을 끝까지 넘긴다.
 - **다른 맥 세션을 처음 넘겨받는 중에 끊기면 그동안의 출력이 미러에서 빠짐** (2026-12-22 #461 작업 중 재현) — `src/main/TerminalManager.ts` `openRemotePty` 가 첫 `attach` 의 화면을 까는(`history.adopt`) 동안은 아직 `registerPty` 전이라 `onReattached` 가 없다. 그 사이 다시 붙으면 새 화면을 버리고 `attached` 만 보낸다. 뒤 출력은 정상이다. 트리거: 처음 넘겨받기·재연결을 다시 만질 때 — 화면을 깐 뒤 연결이 바뀌었으면 최신 연결로 한 번 더 붙는다.
 - **새 셸을 띄우는 도중 닫은 ID 의 취소 표시가 남을 수 있음** (2026-12-22, 코드로만 확인) — `src/main/TerminalManager.ts` `restartAfterHostLoss` 는 `cancelledStarts` 를 지우지 않는다. 같은 ID 를 다시 열면 첫 부착이 취소될 수 있다. 트리거: 같은 ID 로 세션을 되살리는 길을 만질 때 — 먼저 재현한다.
@@ -45,6 +72,9 @@ Any session may append to `## Open` without running a curation skill.
 - **앞 글이 앞 프로그램 확인에서 늦으면 뒤에 보낸 Chat 글이 먼저 나감** (2026-12-22 같은 검수에서 재현, 전부터) — `src/main/ConversationService.ts` `send` 는 `agentInFront` 를 기다린 뒤에야 줄에 선다. 재현: 앞 글의 그 확인만 늦추고 뒤 글을 보내면 셸이 그대로여도 뒤 글 → 앞 글 순서로 들어간다. 그 사이 셸까지 바뀌면 먼저 줄에 섰던 뒤 글을 `waitForNewTerminal` 이 대기열 맨 앞에 되돌려, 이미 대기열에 든 앞 글보다 먼저 나간다(이 경우는 그 고침 전에는 우연히 순서가 맞았다). 앞 글의 확인이 더 늦어야 해서 드물다고 보고, 실제 빈도는 재지 않았다. 트리거: Chat 대기열을 다시 만지거나 글 순서가 바뀌었다는 제보가 올 때 — 번호 `q<n>` 은 이미 보낼 때 매기므로 맨 앞이나 끝이 아니라 번호 순서로 끼워 넣는다.
 - **셸이 바뀌어 기다린다는 문구가 Chat 입력칸에서 바로 지워짐** (2026-12-22 같은 검수에서 재현) — `src/renderer/src/components/ChatView/Composer.tsx` 는 `queued` 알림을 에이전트가 일하는 중이 아니면 지우는데, 셸이 바뀐 때는 일하는 중이 아니다. 재현: Composer 만 브라우저에 올려 `working: false` 로 `{ status: 'queued', notice }` 를 돌려주면 문구가 뜨자마자 사라진다(일하는 중 문구는 0.6초 뒤에도 남음). 글은 대기열에 남고 그 아래 「Waiting — the agent's input line is not on screen.」이 이유를 말한다. 트리거: 입력칸 알림을 다시 만질 때 — `notice` 가 있는 알림은 일하는 중인지로 지우지 않고 대기열이 비면 지운다.
 - **공지의 「Left in its input box」가 셸이 바뀐 뒤에는 사실이 아님** (2026-12-22 같은 고침, 코드로만 확인) — 본문이 앞 셸에 들어가고 Enter 전에 다른 셸이 붙으면 공지는 `left` 로 남는데, 글은 새 셸의 입력창에 없다. 맞는 문구가 아직 없다. 다시 자동으로 쓰지는 않는다. 트리거: 공지 결과 문구를 만질 때.
+- **고치던 공지가 그사이 끝나면 쓰던 글이 말없이 사라짐** (2026-12-25 PR 리뷰에서 재현, 전부터) — 기간이 지나거나 다른 데서 해제되면 `src/renderer/src/components/Notices/NoticesPage.tsx` 가 그 카드를 Ended 칸에 새로 그려, 열려 있던 고치기 폼이 없어진다. 트리거: 공지 폼을 다시 만지거나 쓰던 글이 없어졌다는 제보. 방향: 폼이 열린 카드는 닫을 때까지 자리에 두고, 끝났다고 알린다.
+- **공지 둘을 거의 함께 좁히면 뒤의 것이 다른 맥의 세션을 잊을 수 있음** (2026-12-25 PR 리뷰, 드묾) — `src/main/NoticeShare.ts` `bring` 은 그 맥에서 뺄 공지의 세션을 `readLeaving` 으로 한 번 더 묻고, 답을 기다린 뒤에 남길 목록을 다시 센다. 그 사이에 좁혀진 공지는 묻지 않은 채 빠져서, 막 받은 세션이 목록에 없고 공지가 끝난 것도 못 듣는다. 전에는 하나만 좁혀도 그랬다. 트리거: 공지 나르기를 다시 만질 때. 방향: 이번에 물은 뒤 새로 빠지는 것이 있으면 `keep` 을 보내기 전에 그것도 묻는다.
+- **답을 잃은 메모 저장 뒤 못 닿은 저장이 열 번 이어지면 가장 오래된 것을 잊음** (2026-12-25 PR 리뷰에서 재현, 전부터) — `src/main/HostMemos.ts` `UNANSWERED_MAX`. 그 맥에 실제로 닿았던 저장을 제 글로 못 알아본다. 보통은 옛 글이 한 쪽 더 붙는 데 그치지만, 메모를 비웠다가 원래 글로 되돌리는 순서에서는 빈 메모가 이긴다. 트리거: 다른 맥의 메모가 비거나 두 벌이 됐다는 제보. 방향: 답을 못 들은 것이 확실한 첫 저장은 수에 상관없이 남긴다.
 - **봇 웹훅은 본문이 들어간 뒤의 거절도 409 로 답함** (2026-12-22 같은 고침, 코드로만 확인) — `src/main/BotWebhooks.ts` 는 거절을 숫자로만 답해, 409 를 다시 보내는 발신자라면 같은 일이 두 번 들어갈 수 있다. 이제 거절된 Enter 도 409 라 이 경우가 늘었다. 트리거: 웹훅 응답을 다시 만지거나 재시도하는 발신자를 붙일 때 — 본문이 들어간 거절을 다른 코드로 답할지 정한다.
 - **셸 내장 명령으로 조용히 오래 걸리는 시작 파일이면 다른 맥의 「AI 시작 중」 거절이 일찍 풀림** (2026-12-22 다른 맥의 새 셸 입력 고침에서 재현, 고치지 않기로 함) — `src/main/remoteResume.ts` `typeRemoteStart` 는 명령을 친 뒤 셸만 앞에 두 번 보이면 명령이 끝난 것으로 읽는다. 시작 파일이 외부 프로그램 없이 2초 도는 셸(`zselect -t 200`)에서 2.08초에 풀려, 연 직후 보낸 글이 AI 입력칸에 제출되지 않은 채 남았다(격리 앱 1회). 고치기 전에는 같은 글이 200 을 받고 사라졌다. `sleep 2` 는 정상이다. 트리거: 실제 사례가 나오거나 명령이 끝난 것을 아는 방법을 바꿀 때.
 - **이 맥이 모르는 별칭으로 연 다른 맥의 새 세션은 AI 가 뜨기 전 입력을 거절하지 않음** (2026-12-22 같은 고침, 코드로 확인, 전부터) — `src/main/remoteResume.ts` `startsAgent` 는 이 맥의 별칭만 풀어, 상대 맥에만 있는 별칭을 AI 명령으로 못 알아본다. 그 세션에 AI 가 뜨기 전 보낸 글은 전처럼 셸에 닿을 수 있다(알려진 `opencode` 명령으로 연 직후 0.45초에 보낸 글이 고치기 전 셸에서 실행됐다). 대화가 한 번 저장되면 별칭이어도 거절한다. 트리거: 상대 맥의 별칭을 읽어 오게 되거나 실제 사례가 나올 때.
@@ -52,10 +82,22 @@ Any session may append to `## Open` without running a curation skill.
 - **시작 명령에 리다이렉션이나 닫히지 않은 따옴표가 있으면 다른 맥의 「AI 시작 중」 거절이 일찍 풀릴 수 있음** (2026-12-23 같은 고침의 재검수에서 모의 셸로 재현) — `src/shared/agentCommand.ts` `commandWords` 가 리다이렉션(`2>/tmp/log`) 뒤의 인수와 닫히지 않은 따옴표를 비교에 넣지 않는다. 그래서 시작 파일이 돌린 같은 AI 가 다른 인수로 앞에 있어도 우리가 친 명령으로 볼 수 있고, 그때 보낸 글은 셸에 닿을 수 있다. 이 고침 전의 main 에는 AI 가 뜨기 전 거절이 아예 없었다. 트리거: 그런 시작 명령을 쓰는 실제 사례가 나오거나 명령을 나누는 함수를 다시 만질 때.
 - **시작 파일이 우리가 칠 것과 똑같은 명령을 돌리면 다른 맥의 「AI 시작 중」 거절이 일찍 풀릴 수 있음** (2026-12-23 같은 고침의 재검수에서 모의 셸로 재현) — `src/main/index.ts` `onAgent` 는 조회의 답이 온 때에 친 명령과 견준다. 시작 파일의 그 프로그램을 본 답이 우리가 명령을 친 뒤에 늦게 오면 우리 AI 로 읽는다. 이 고침 전의 main 에는 AI 가 뜨기 전 거절이 아예 없었다. 트리거: 시작 파일에서 AI 를 돌리는 실제 사례가 나오거나 조회에 물은 때를 실을 때.
 - **다른 맥의 봇에게 보낸 폰 글이 거절되는 사이 폰을 끄면, 다시 켤 때 저절로 나갈 수 있음** (2026-12-23 폰 글 취소 고침 중 모의 시험으로 재현, 전부터) — `src/main/index.ts` 의 Chat `type` 은 첫 글을 `remoteBots.sendOwed` 로 넘기기 전에만 폰 권한을 본다. 답을 기다리는 동안 폰이 꺼지고 그 맥이 `awaiting_input` 으로 거절하면 `src/main/ConversationService.ts` `drainQueue` 가 취소된 글을 대기열에 되돌린다. 이 맥에서 바로 치는 길은 고쳤다(T805). 트리거: `sendOwed` 나 대기 글 되돌리기를 다시 만질 때 — 거절을 받은 뒤 권한을 한 번 더 보되, 들어갔는지 모르는 답(`outcome_unknown`)은 다시 치지 않게 둔다.
+- **폰의 봇 질문 시트에서 답을 쓰는 동안 질문이 바뀌면 쓴 글이 안 보임** (2026-12-25 체크리스트 PR 리뷰, 코드로 확인, 전부터) — `src/renderer/src/phone/PhoneBotQuestionsSheet.tsx` 는 쓰던 글을 질문마다(`questionKey` 에 `askId`) 따로 둔다. 목록을 다시 읽어 새 질문이 오면 그 질문의 빈 칸이 뜨고, 앞 글은 보여 줄 곳이 없다. 엉뚱한 질문의 답으로 가지는 않는다. 트리거: 폰에서 쓰던 답이 사라졌다는 제보, 또는 그 시트를 다시 만질 때. 방향: Mac 의 `ItemAskBox` 처럼 글을 새 질문의 칸에 옮기고, 질문이 바뀌었다고 말한 뒤 한 번 더 눌러야 보낸다.
 - **글이 가는 사이 폰 연결을 껐다가 바로 다시 켜면 그 글이 취소되지 않고 들어감** (2026-12-23 폰 글 취소 고침의 재검수에서 모의 데몬으로 재현, 전부터) — 폰을 끌 때 `src/main/phone/phoneQueue.ts` 는 대기열에 있는 글만 지운다. 가는 중인 글은 터미널을 기다린 뒤 `src/main/phone/PhoneServer.ts` `stillAllowed` 로 권한을 다시 보는데, 이 함수는 그때의 상태만 봐서 껐던 것을 모른다. 재현에서 대기 중이던 글은 지워지고 가는 중이던 글은 새 셸에 한 번 들어갔다. 끈 채로 두거나, 거절된 뒤에 켜면 들어가지 않는다(T805). 트리거: 껐다 켠 뒤 글이 나갔다는 제보가 있거나 폰 권한 확인을 다시 만질 때 — 끌 때마다 올라가는 번호를 글에 실어 비교한다.
 - `src/main/TerminalManager.ts`의 `foregroundBotProcess`는 웹훅에서 `other-bot` 앞에 뜬 Claude·Codex도 허용한다. npx·셸 함수·실행 스크립트로 시작한 정상 봇을 구별할 수 있을 때 웹훅의 명령 일치 검사를 강화한다.
 - **시작 실패 정리·「Open session」이 같은 ID 의 다른 등록을 고를 수 있음** (2026-12-22 스택 재검수, #449) — 세션 ID 만 넘기고 어느 등록인지는 안 본다: `src/main/BotService.ts` 가 터미널이 안 뜬 봇 세션을 `deps.close(opened.sessionId)` 로 닫고, 실패한 실행 기록(`src/main/CronService.ts` `addRun` 의 `sessionId`)의 「Open session」(`AutocronPanel.tsx` `open`)이 그 ID 의 지금 등록을 연다. 새 봇은 새 UUID 라 ID 가 겹치는 생성 경로는 못 찾았다. 트리거: 봇 세션이 `fixedId` 로 열리거나 다른 맥의 등록과 ID 가 겹치는 경로가 생길 때 — 등록마다 다른 값(열 때의 제어 세대 등)을 함께 넘겨 비교한다.
+- **워크스페이스가 하나도 안 남은 때 끝낸 세션의 프로세스가 남음** (2026-12-25 #567 리뷰, 코드로 확인, 전부터) — `src/main/EndedSessions.ts` `finish` 는 되돌려 둘 워크스페이스가 없으면 그대로 닫기를 부르고, `src/main/ControlApiService.ts` `closeSession` 은 저장된 세션이 없어 404 로 던진다. 그 오류는 기록만 되고 띠에서는 사라져 터미널이 남는다. Home 은 지울 수 없어 보통은 생기지 않는다. T1506 의 그 경우는 가짜 `close` 라 통과한다. 트리거: `closeSession` 을 다시 만질 때. 방향: 저장된 기록 없이도 터미널을 끝내는 닫기를 `finish` 에 준다. 같은 자리에서 볼 것 둘(#588 리뷰, 실제 두 클래스를 실패하는 저장소로 돌림, 전부터): ① `closeSession` 은 터미널을 먼저 끝내고 목록을 나중에 써서, 그 저장이 실패하면 셸은 없는데 줄이 저장된 목록에 남아 다음 시작에 돌아온다. ② Undo 나 끝내기의 둘째 저장이 실패한 뒤 그 세션이 다른 데서 끝나고 기다리는 목록이 다시 저장되기 전에 앱이 꺼지면, 다음 시작이 옛 기록으로 한 번 더 끝낸다(닫은 세션의 메모가 옛 것이 될 수 있다).
 - **웹훅 본문 뒤 키가 회전하면 Enter 한 번이 나갈 수 있음** (2026-12-22 스택 재검수, `f729c7f4` 부터) — `src/main/ControlApiService.ts` `typeAndSubmitNow` 의 `checkBot` 이 키(`stillWanted`)를 보고 돌아온 뒤 `pressEnter` 가 `stillAllowed`(해제)만 다시 보고 Enter 를 쓴다. 본문 쓰기 직전 검사는 #440 이 넣었다. 트리거: 웹훅 키 회전·입력 순서를 다시 만질 때 — Enter 를 쓰는 같은 실행 흐름에서 `stillWanted` 를 한 번 더 보고, 본문이 이미 입력된 409 를 호출자에게 어떻게 알릴지 함께 정한다.
+- **폴더가 바뀐 뒤에도 앞 폴더의 것이 남는 곳 셋** (2026-12-25 Source Control PR 리뷰, ①② 는 전부터 · ③ 은 폴더마다 패널을 따로 두면서) — ① `src/renderer/src/components/DiffModal/index.tsx` 는 코멘트를 받을 세션(`targetSessionId`)을 열 때 한 번만 정해, 창을 연 채 다른 프로젝트로 가면 앞 프로젝트의 세션이 그대로 골라져 있다(부품으로 재현). `App.tsx` 에서 워크스페이스마다 새로 그리면 되지만 쓰던 코멘트도 비워지니 함께 정한다 ② `src/renderer/src/components/FileSearch.tsx` 는 새 답이 올 때까지 앞 폴더의 결과를 보이고 Enter 로 열린다(코드로 확인) ③ Source Control 의 GitHub 로그인을 한 폴더에서 누르고 다른 폴더를 연 채 끝나면, 그 폴더는 다시 열 때까지 「로그인 필요」로 보인다(코드로 확인). 트리거: 코멘트나 파일이 다른 프로젝트의 것이었다는 제보, 또는 세 파일을 다시 만질 때.
+- **Source Control 의 버튼이 실제 git 상태와 어긋나는 곳 둘** (2026-12-25 같은 리뷰, 전부터) — ① `src/main/index.ts` 의 git 상태는 병합 중인지를 `<폴더>/.git/MERGE_HEAD` 로 봐서, `.git` 이 파일인 워크트리와 하위 폴더에서는 늘 아니라고 나온다. 스테이지할 것이 없는 병합은 거기서 커밋 버튼이 꺼진 채이고 ⌘Enter 로만 된다(코드로 확인). 방향: `git rev-parse --git-path MERGE_HEAD` ② push · pull 이 도는 중에 패널을 닫았다 열면 그 버튼이 다시 눌린다(`src/renderer/src/components/GitPanel.tsx` `loading` 하나를 상태 읽기와 같이 쓴다, 부품으로 재현). 트리거: 워크트리에서 병합을 버튼으로 못 끝낸다는 제보, 또는 push 가 두 번 나갔다는 제보.
+
+### 프로세스 목록이 2MB 를 넘으면 에이전트를 알아보는 판단이 모두 「모름」이 된다
+- Discovered: 2026-12-25 #620(`agentGone`) 둘째 읽기. 상한은 그 전부터 있던 값이다.
+- Evidence: `src/main/CodexSessionLocator.ts:147` `readAgentProcesses` 는 `ps -axo …,args=` 를 `maxBuffer` 2MB 로 읽고, 넘치면 오류를 삼켜 `null`(모름)을 준다. 로그도 없다. 이것을 쓰는 곳이 함께 멈춘다: Codex 대화 찾기, 글을 치기 전 셸인지 보기, `agentGone`. 2026-12-25 june 에서 이 명령의 출력이 1.08MB 였다(다시 재기: `ps -axo pid=,ppid=,pgid=,tpgid=,lstart=,args= | wc -c`). 넘친 맥은 아직 못 봤다.
+- Why deferred: 여유가 두 배쯤 남아 있고, #620 은 표시 하나를 더하는 일이다.
+- Trigger: 이 출력이 1.5MB 를 넘는 맥이 나오거나, 에이전트가 떠 있는데 앱이 못 알아본다는 제보.
+- Fix direction: 상한을 올리거나, `args` 는 우리 터미널 아래 프로세스만 읽는다.
+- Owner: 없음
 
 ### 폰에서 스레드를 세션으로 열면 갈라진 뒤만 — 만들어 두고 미룸 (2026-12-22 사람 결정: 백로그)
 
@@ -134,6 +176,18 @@ Any session may append to `## Open` without running a curation skill.
 - 트리거 — (1) 맥이 전부 꺼진 상태에서 폰으로 세션 목록·마지막 화면을 봐야 할 때 · (2) Tailscale 이 없는 사람이 붙어야 할 때.
 - 방향 — 각 맥이 목록 사본(0030 `host-catalog`)을 릴레이에 암호화해 올리고 폰은 릴레이에서 읽기만. 입력·끝내기는 여전히 그 세션을 가진 맥만.
 
+### 꺼진 맥에 보낸 글을 맡아 두었다가 켜지면 전하기 (2026-12-25 사람 결정: 보류)
+
+- 지금 — 닿지 않는 맥의 세션에 글을 보내면 그 자리에서 거절하고(`remote_disconnected`) 맡아 두지 않는다. 늦게라도 전하는 것은 공지와 인박스 읽음뿐이다(결정 0034).
+- 근거 — `src/main/HostCatalog.ts` `inputRefusal` · `src/main/ControlApiService.ts` 의 `inputStopped(… 'remote_disconnected' …)`.
+- 트리거 — 꺼진 맥에 글을 보내려다 막히는 일이 실제로 생길 때. 방향: 늘 켜 둔 맥 하나가 맡았다가 그 맥이 켜지면 전한다. 그 전에는 시작하지 않는다.
+
+### 다른 맥에 「Save & run now」 뒤 바로 닫으면 저장만 되고 안 돈다 (2026-12-25 검토, 코드로만 읽음)
+
+- 관찰 — Autocron 폼에서 다른 맥을 골라 「Save & run now」를 누르고, 저장 답이 오기 전에 Cancel 이나 탭 닫기로 폼을 닫으면 작업은 그 맥에 저장되지만 돌지 않고, 안 돌았다는 말도 없다.
+- 근거 — `src/renderer/src/components/LoopDashboard/AutocronPanel.tsx` `save` 의 `saveOwnerCron` 바로 뒤 `if (closed.current) return`.
+- 트리거 — 「저장했는데 안 돌았다」는 제보. 방향: 닫혔어도 사람이 누른 실행은 끝까지 하고, 실패하면 알림으로.
+
 ### 옆 칸 한 줄 입력 · `&Mac` — 머지 전 검토에서 남긴 것 넷 (2026-12-24 decided3 검토, 코드로만 읽음)
 
 - 관찰
@@ -169,12 +223,10 @@ Any session may append to `## Open` without running a curation skill.
 ### 맥끼리 같이 쓰기 — 머지 전 검토에서 남긴 것 일곱 (2026-12-23 결정 0034, #486·#489·#492·#493)
 
 - 관찰(독립 검토자 셋이 코드로 읽음 — 앱에서 재현하지는 않았다)
-  - 다른 맥이 한 번 답을 못 하면 체크리스트가 읽기 전용으로 바뀌며 쓰던 답이 사라진다(`ChecklistItemRow.tsx` `ItemAskBox`). 409 로 거절된 항목·제목의 고친 글도 버려진다 — 0034 는 다시 저장할 수 있다고 적었다.
+  - 다른 맥이 409 로 거절한 항목·제목의 고친 글이 버려진다 — 0034 는 다시 저장할 수 있다고 적었다.
   - 공지 `macs: "this"` 에 다른 맥 세션을 이름으로 주면 만들었다고 답하고 아무 데도 안 간다(`ControlApiService.ts` `checkMacs`). 방향: 빠진 세션을 답에 적거나 거절.
   - userData 를 복제한 맥이 `noticeOriginIds` 를 물려받아, 원래 맥이 새로 만든 공지를 셋째 맥에서 지우게 할 수 있다(`NoticeStore.ts` `originIds`·`keepCopies`).
-  - Loop 의 셸이 끝난 뒤 다시 켤 때 옛 `lastOutputAt` 이 남아 셸 준비 확인이 바로 통과한다(`LoopLauncher.ts`). T898 의 틀이 이 값을 비워서 안 보인다.
   - Loop 의 `problem` 이 그 Loop 를 가진 맥의 Loop 화면에는 안 보이고, 다음 회차가 돌면 사라진다.
-  - Loop 를 지우는 동안 시작이 줄에서 기다리면 새 셸이 남을 수 있다(`LoopLauncher.ts`).
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
@@ -253,6 +305,12 @@ Any session may append to `## Open` without running a curation skill.
 
 - 관찰 (2026-12-20, content 7eb39243) — `tidied: 13 → 16 lines (kept 1 · merged 0 · retired 0 · added 3)`. 빼거나 합친 것 없이 새 교훈 셋만 더했다. 실패가 아니라 실행 기록만 보면 정리가 된 줄 안다.
 - 트리거 — 늘기만 한 정리가 한 봇에서 사흘 넘게 이어지면. 후보: 기록 줄에 「grew」 표시, 날짜 줄이 한도를 넘지 않을 때 add 만 있는 초안은 `nothing_to_tidy` 로 돌려보내기. 매일 아침 보고(june `~/.climanager/bin/bot-tidy-report.mjs`)가 이 경우를 `늘기만` 으로 센다.
+
+### 봇 기억 — 정리할 수 없는 MEMORY.md 여도 밤마다 봇을 깨운다
+
+- 관찰 (2026-12-25, 임시 폴더의 봇 집과 진짜 `CronService` 로 열두 밤을 돌림) — 정리는 봇을 깨워 초안을 받은 **뒤에** `MEMORY.md` 를 검사한다(`src/main/CronService.ts` `runBot` → `tidyOutcome`). 그래서 어떤 초안도 통과할 수 없는 파일이면 열 밤을 깨워 쓸 수 없는 초안을 쓰게 하고, 열 번 이어 실패한 뒤에야 작업이 꺼진다(`BOT_TIDY_FAILURE_LIMIT`). 그런 파일 셋: ① 줄 끝이 섞임(`mixed_eol`) ② 봇의 날짜 줄이 비밀값처럼 보임 — 초안에 넣으면 `secret`, 빼면 `unhandled` ③ 봇의 날짜 줄이 1,000자를 넘음 — 넣으면 `bad_draft`, 빼면 `unhandled`. 파일은 바뀌지 않고, 까닭은 실행 기록 · Bots 화면 · 봇 메뉴에 보인다.
+- 이것과 다른 것 — 주인 줄을 건드린 초안(`person_line`)도 봇이 같은 초안을 되풀이하면 열 밤을 간다. 다만 다음 부탁에 그 까닭이 실려 봇이 고칠 수 있다. 60줄을 넘은 것은 거절이 아니라 알림이다.
+- 트리거 — 같은 까닭의 거절이 이틀 넘게 이어졌다는 제보, 또는 `runBot` 의 깨우기를 다시 만질 때. 방향: 깨우기 전에 파일만 보고 알 수 있는 것을 먼저 검사해, 걸리면 봇을 깨우지 않고 그 까닭으로 실패를 적는다(안 해 봄).
 
 ### T234 「a Map tab in front keeps the Chat keys」가 origin/main 에서도 흔들린다
 
@@ -569,18 +627,6 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 켠 뒤 첫 재시작에 셸이 끊긴다는 제보.
 - Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다(Stage 2 와 한 번에).
 
-### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
-- PR 2026-12-12 night-1212: #355 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
-- Evidence:
-  1. `src/main/plugins/PluginServer.ts:200-204` — 서버 로그가 `PluginServer.logLines` 와 `PluginManager` 의 `Live.log` 두 곳에 200줄씩 이중 저장된다. `PluginServer.log` getter 는 앱 코드에서 더 이상 읽지 않는다(직접 `PluginServer` 유닛 시험 T218 만 사용 — 플러그인당 최대 ~200KB 중복).
-  2. `src/main/plugins/PluginManager.ts:42` (`PANEL_TOKEN_URL`) · `src/main/plugins/pluginPanel.ts:150-152` (`cleanUrl`) — `climanager-plugin://plugin/[^/\s)]+/` 패턴이 토큰 뒤 `/` 를 요구한다. `climanager-plugin://plugin/<token>` 처럼 `/` 없이 적은 개발자 로그에는 토큰이 남는다(`docs/decisions/0016`·`docs/architecture/plugins.md` 의 "never enters the log" / "never leaks" 표현이 과장).
-  3. `src/renderer/src/components/Plugins/PluginPanelView.tsx:51` — `data.text` 를 길이 자름 없이 `window.api.logPluginPanelError` IPC 로 넘긴다. 브리지(1,000자 상한)를 우회한 raw `postMessage` 가 거대 문자열을 보내면 main `recordPanelLog` 가 `appendLog` 의 500자 절단 전에 정규식 2번을 전체 문자열에 돌린다.
-- Why deferred: 세 건 모두 차단 결함이 아닌 MINOR 라 #318(GO) 머지 뒤 후속 정리로 분리했다.
-- Trigger: 플러그인 개발 ②(패널 피드백) 구현이나 `src/main/plugins/` (`PluginServer`·`PluginManager`·`pluginPanel`·`PluginPanelView`) 를 다시 만질 때 함께 정리한다.
-- Fix direction: (1) `PluginServer` 에 `onLog` 가 주어지면 내부 `logLines` 저장을 생략하거나 로그 버퍼를 한 곳으로 통합(T218 의 `PluginServer` 단독 시험 유지). (2) `PANEL_TOKEN_URL`·`cleanUrl` 의 뒤 `/` 를 선택(`/?`)으로 바꾸고 토큰 없는 꼬리 처리 + 단위 시험 추가. (3) `PluginPanelView.tsx:51` 과 `PluginManager.recordPanelLog` 입구에서 문자열을 먼저 상한(예: 1,000자)으로 자른 뒤 정규식을 적용.
-- Owner: 없음
-
 ### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
 - Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
 - Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림). 12-05 갈래 3: 진짜 claude 2.1.337 수동 `/compact` 가 `ESC[H`+줄마다 `ESC[2K` 로 화면 줄을 지움을 녹화로 확정(T368). 갈래 4(PR #312, 838affe — 제보 셋에 코멘트, 보류 유지): 그 지우기 앞에 `ESC[2J` 를 넣어 화면을 스크롤백으로 올림 — 렌더링 불변식 8, T369·T370. **idle 자동 압축이 같은 지우기인지는 아직 미재현**이라 「Compacted while idle」 제보가 고쳐졌다고는 못 한다. #312 에 남은 한계(독립 리뷰 `~/Downloads/_batches/term-loss-1205/reports/review-a11.md`): F1 T369 녹화 재생이 50ms 보류 내보내기를 흉내 내지 않는다(지우기가 50ms 넘게 끊긴 녹화면 앱과 셈이 다르다) · F3 Enter 뒤 1초 안에 끝난 `/compact` 는 키 창에 걸려 안 올라간다(실측 5.7초) · 실제 Codex 오탐 0 은 사용량 한도로 답이 안 흐른 시작·끝 화면뿐인 녹화에서 잰 것 — 답이 흐르는 Codex 녹화로 다시 잴 것.
@@ -629,15 +675,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: Settings › Phone 에 포트 칸(1024–65535, 바꾸면 서버 재시작) + 문구를 「change it in Settings › Phone」로.
 - Owner: 없음
 
-### T307 분할 칸 단언이 main 에서 실패한다
-- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-05 fb-1205b 갈래 C(겹치는 스펙으로 돌림).
-- Evidence: `t307-chat-find-button.spec.ts` 「split 1280px」 — 찾기 버튼과 메모 토글 y 차이 2.34px(origin/main af23a47 빌드) · 2.84px(이 브랜치) > 허용 2px. 분할 칸 머리 높이(h-7) 뒤 메모 자리가 소수점만큼 다르다.
-- Why deferred: 이번 변경 밖(옛 빌드에서 이미 실패).
-- Trigger: 다음에 T307·분할 칸 머리를 만질 때.
-- Fix direction: 메모 토글과 찾기 버튼의 top 기준을 같은 상자로 맞추거나, 시험 허용을 3px 로(원인부터 확인).
-- Owner: 없음
-
 ### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋
 - Discovered: 2026-12-05 verify-system 적용(`docs/verification/README.md` 손 등급표).
 - Evidence: P1 여덟 중 지도는 넷(control-api · chat-send · phone-access · agent-hooks). 터미널 히스토리 · 원격 세션 · 플러그인 · Autocron 은 지도가 없다. 지도 넷 중 하네스로 끝까지 몬 것은 control-api 하나(`verify-climanager` 증명 기록) — chat-send · phone-access · agent-hooks 는 증명 스펙 이름만 있고 이 회차에 돌리지 않았다.
@@ -652,15 +689,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: CI 시간(이미 25분 상한 근처)과 macOS 러너 비용을 사람이 정해야 한다. CI 는 T3 경로다.
 - Trigger: P1 회귀가 로컬 `e2e-changed` 를 건너뛰고 머지된 일이 한 번이라도 생기면.
 - Fix direction: 단위(app 안 띄우는) 스펙 t75 · t79 부터 ci.yml 에 더하고 시간을 잰다. 앱을 띄우는 t15 · t74 · t76 은 따로 판단.
-- Owner: 없음
-
-### Control API 의 deprecated `orchestrator` 필드를 뺀다(결정 0020)
-- PR 2026-12-12 night-1212: #346 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-04 release-todos 처리(v1.45.0 설치 뒤 `climanager-session` 스킬에 `clim relate`·`unrelate`·`hosts` 를 넣음).
-- Evidence: `climanager-session` 스킬(clim.mjs·watch-sessions.sh·orch-board 등)은 `orchestrator` 를 읽지 않는다 — `grep -rn orchestrator` 에 걸리는 것은 옛 시범 기록 파일 이름뿐. 연 세션 수는 `openedBy` 와 Related `opened` 짝으로 센다. `docs/architecture/control-api.md` 70줄은 「kept one release for the skill」.
-- Why deferred: 앱 코드 변경이라 문서 PR 과 따로 간다(제품 코드는 그 PR 의 승인으로).
-- Trigger: 다음 앱 PR 이 `ControlApiService.describe`·`ApiSession` 을 만질 때, 또는 v1.46 준비.
-- Fix direction: `ControlApiService.describe`·`ApiSession` 의 `orchestrator` 와 `ORCHESTRATOR_IDLE_MS` 추적을 빼고, `control-api.md` 의 그 줄·T22·T290 의 `orchestrator` 단언을 고친다.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
@@ -717,15 +745,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: muse 를 에이전트로 볼지(로고·Chat·상태 점까지 갈지) 사람 결정.
 - Trigger: 96bf17be 처리 때 · muse 를 Agent ▾ 로 거르고 싶다는 제보.
 - Fix direction: 거르기만이면 `agentOfCommand` 에 muse 를 더하고 Agent ▾ 에 「Muse」 줄 — Chat·상태 점은 따로.
-- Owner: 없음
-
-### T150 「sessions show working and waiting」 — 3회 중 1회 working 0
-- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-03 작업 세션 e2b3bf58 보고.
-- Evidence: `t150-system-monitor.spec.ts:60` — 3번 돌려 1번 working 0. WORK 모의 에이전트가 뜨기 전에 시험이 「go」를 보내는 경쟁으로 추정(확인 안 함).
-- Why deferred: 그 회차 범위 밖.
-- Trigger: T150 이 한 번 더 떨어질 때 · System Monitor 세션 수가 틀렸다는 제보.
-- Fix direction: 모의 에이전트의 시작 표식(`waitForBufferText`)을 기다린 뒤 go — 제품 쪽 경쟁이 아닌지 먼저 화면으로 확인.
 - Owner: 없음
 
 ### Board·Map 세션 칸 — #262 리뷰 nit 셋(N2~N4)
@@ -1002,14 +1021,12 @@ Any session may append to `## Open` without running a curation skill.
 - **근거**: 2026-12-06 harsh-critic 독립 검토(GO, BLOCKER·MAJOR 0) · `pluginPanel.ts` 다리 mousemove · `PluginFeedbackStore.ts` `CAPTURE_MAX_BYTES`·`remove`.
 - **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
 
-### 플러그인 개발 — 에이전트가 Restart 를 부를 길이 없다 (로그·피드백은 닫음)
-- PR 2026-12-12 night-1212: #354 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-06 talk-plugin-dev-feedback-1206 사람 고민 「플러그인을 만들 때 피드백을 어떻게 전달하고, 에이전트와 어떻게 주고받으며 진행해야 하는지 모르겠다」.
-- 닫은 것: ① 로그 API — #318(`8f7154a`, `GET /v1/plugins` · `GET /v1/plugins/:id/log` · 패널 오류 `[panel]`, T371). ② 패널 피드백 — feat/plugin-feedback-1206(탭·분할 칸 머리 버튼 → 지목 → 한 줄 → `userData/plugin-feedback/<id>/` 0600 · `GET /v1/plugins/:id/feedback?open=1` · `POST …/:fid/working` · `POST …/:fid/done` · MCP 셋 · `window.climanager.feedback.open()`, 0016 고침 2026-12-06, T372·T373). 폴더 플러그인은 기본 켬, GitHub 고정은 매니페스트 `"feedback": true` 일 때만(사람 결정 12-06).
-- Evidence(남은 것): 에이전트 혼자 할 수 있는 검증은 `climanager-plugin` 스킬의 `check-plugin.mjs --run` 까지 — 고친 뒤 서버를 다시 띄우는 Restart 와 그려진 패널 보기는 여전히 사람이 탭 머리에서 누른다. 피드백 처리 순서(목록 → 고침 → Restart → done)의 Restart 칸이 사람 손이다.
-- Why deferred: 로그 API(#318)·피드백(위)에서 범위를 나눴다 — Restart 는 「같이 넣을지 따로 정한다」로 남겼다.
-- Trigger: 에이전트가 피드백을 처리하다 Restart 를 사람에게 부탁하는 일이 되풀이될 때.
-- Fix direction: `POST /v1/plugins/:id/restart`(Settings·탭의 Restart 와 같은 `PluginManager.restart`) + MCP `restart_plugin`. 결과는 상태·이유만.
+### 플러그인을 API 로 다시 시작하면 열린 화면은 옛것이고, 꺼진 플러그인도 됐다고 답한다
+- Discovered: 2026-12-25 #354 를 지금 main 과 견주며. 다시 시작하는 길 자체(`POST /v1/plugins/:id/restart` · MCP `plugin_restart`)는 #428 로 들어갔고, #354 의 이 두 가지만 남았다.
+- Evidence(코드로 확인, 앱에서 재현 안 함): ① 페이지를 새로 읽는 것은 화면의 Restart 버튼뿐이다 — `PluginTabPage.tsx`·`PluginSplitPane.tsx` 의 `restartPlugin` 이 답을 받고 제 `reloadKey` 를 올린다. API 는 `ControlApiService.restartPlugin` → `PluginManager.restart` 로 가고 창에 「다시 시작했다」고 알리는 것이 없어, 열린 탭과 분할 칸은 고치기 전 HTML 을 보인다(#354 의 T440 이 옛 코드에서 그렇게 실패했다) ② `PluginManager.restart` 는 플러그인이나 전역 스위치가 꺼져 있으면 아무것도 안 띄우고 `ok` 를 돌려준다.
+- Why deferred: #354 는 일곱 파일이 부딪히고 대부분이 이미 들어온 내용이다.
+- Trigger: 에이전트가 플러그인을 고친 뒤 화면이 그대로라는 제보, 또는 `PluginManager.restart`·`PluginPanelView` 를 다시 만질 때.
+- Fix direction: `restart` 가 성공하면 창에 알리고 탭·분할 칸이 그 알림 하나로 다시 읽는다(버튼도 같은 길). 꺼진 플러그인은 켜지 않고 409 로 거절한다. #354 의 T436·T440 을 가져다 쓴다.
 - Owner: 없음
 
 ### 플러그인 설치할 때 그룹의 어느 기기까지 같이 할지 고르기 (2026-12-23 사람 요청: 백로그)
@@ -1047,14 +1064,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 이번 회차 범위(S 크기 먼저) 밖. 키 순서·서명은 Chat 카드 경로를 그대로 써야 해서 T73·T112 수준의 시험이 같이 필요하다.
 - Trigger: AI 가 질문 메뉴에 잘못 답한 사례가 나오거나, 팀장 세션이 질문 대기 세션에 자동으로 답해야 할 때.
 - Fix direction: `GET /v1/sessions/:id/prompt` → `ConversationService` 의 카드(보기·강조·서명) · `POST /v1/sessions/:id/prompt` `{ signature, choice | text }` → `prompt-answer` 와 같은 서명 확인(바뀌었으면 409 `prompt_changed`). MCP 도구 둘 · `clim prompt` · 폰 아님(0009).
-- Owner: 없음
-
-### `check:publish` 의 「unpushed release commit」이 `docs(release-todos)` 커밋을 릴리즈로 읽는다
-- PR 2026-12-12 night-1212: #342 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-28 fb-1128 팀장 — `git switch -c <브랜치> origin/main` 으로 딴 브랜치(upstream = origin/main)에서 ship-bar `check:publish` 가 exit 1.
-- Evidence: `scripts/prepublish-check.cjs:194-205` — `@{upstream}..HEAD` 커밋 제목을 `/릴리즈|release|chore: v\d/i` 로 보고, `docs(release-todos): …` 한 줄이 걸려 FAIL. upstream 을 제 원격 브랜치로 바꾸자(`git branch -u origin/<브랜치>`) 통과. 같은 회차 sidebar 브랜치는 처음부터 제 원격을 추적해 통과했다.
-- Why deferred: 이번 범위(제보) 밖이고, 우회(upstream 바로잡기)가 한 줄이다.
-- Trigger: 다음에 이 FAIL 을 또 보거나 prepublish-check 를 만질 때 → 정규식을 버전 꼴(`release v\d`·`chore: v\d`·`릴리즈 \d`)로 좁히고, upstream 이 기본 브랜치면 그 검사를 건너뛴다. 시험: `release-todos` 제목 커밋은 통과 · `chore: v1.39.0` 은 FAIL.
 - Owner: 없음
 
 ### Grok CLI(`grok`, xAI Grok Build) 붙이기 — 설치·실제 화면 녹화가 먼저
@@ -1187,14 +1196,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 제보는 Claude 세션이었다.
 - Trigger: Codex 스레드에서 권한이 풀린다는 제보가 오면 — 실제 codex 로 fork 해 자식 화면의 승인 모드를 잰다.
 - 같이 볼 것(#158 diff 리뷰 minor): Claude `don't ask` 모드의 화면 문구가 미실측이라 그 모드는 fork 에 안 붙고 예전 동작으로 떨어진다 · 구분자가 있는 별칭(`prepare && claude --dangerously-skip-permissions`) 안의 skip 플래그는 빼지 못해 그 플래그가 이긴다.
-- Owner: 없음
-
-### T58 「a folder made from the All view menu…」 실제 마우스 끌기 — 묶음 실행에서 간헐 실패
-- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-17 fb-1117 작업 세션 C.
-- Evidence: 묶음 첫 실행에서 1회 `data-drop-state` idle 로 실패, 단독 3회 반복 3/3 통과, 옛 코드 실행에서도 통과.
-- Why deferred: 코드 변경과 무관한 부하 간헐로 판단.
-- Trigger: 같은 시험이 다시 떨어질 때 — `--repeat-each=10` 으로 부하 아래 재현해 끌기 사이 대기를 상태 기반으로 바꾼다.
 - Owner: 없음
 
 ### 시험 하네스 `launchAppWithWorkspaces` 기본 경로가 저장소 루트 — 이 머신의 워크트리를 세션으로 붙인다
@@ -1363,15 +1364,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction(미정): Hark형 — 질문 대기가 뜨면 TTS 로 읽고, 받아쓰기 헬퍼로 답을 듣고, 질문 카드 경로로 보낸다. herdr형 — 실시간 음성 클라이언트가 Control API MCP 를 도구로 쓴다.
 - Owner: 없음
 
-### 받아쓰기 — 듣는 언어를 고르는 설정
-- PR 2026-12-12 night-1212: #359 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-08 Chat 받아쓰기 시범.
-- Evidence: 헬퍼는 Mac 의 언어로 듣는다(`SFSpeechRecognizer()`, `native/dictation/main.swift`). `--locale` 은 받지만 앱이 넘기지 않는다.
-- Why deferred: 시범이라 가장 좁게 시작했다. 한국어 Mac 에서 영어로 말하면 한국어로 받아 적힌다.
-- Trigger: 시스템 언어와 다른 언어로 받아 적고 싶다는 말이 나올 때.
-- Fix direction: Settings › Terminal(Chat) 에 언어 선택, `dictation-start` 가 locale 을 넘기고 `status` 도 그 locale 로 기기 안 지원을 다시 본다.
-- Owner: 없음
-
 ### 보낸 기기에 맞춘 답변 형태(폰/컴퓨터)
 - Discovered: 2026-11-07 사람 아이디어: 「각 메세지 앞에, 컴퓨터에서 보내는지, 핸드폰에서 보내는지를 헤더처럼 달아서, 각 화면에서 보기 좋은 형태의 답변을 내게」.
 - Evidence: 폰 폭 390 에는 넓은 표가 맞지 않는다. 앱은 폰 입력을 이미 안다(`recordPhoneInput`, `src/main/phone/phoneApi.ts:64`).
@@ -1513,18 +1505,6 @@ Any session may append to `## Open` without running a curation skill.
   xterm 기본(늘 때 끌어내림) 그대로다 — 셸 프롬프트의 정석 동작이라 바꾸지 않았다. ② 크기 변경 없이 사라진 477ecebd 계열(원본 바이트 링버퍼 제안)은 그대로 열려 있다.
 - Owner: 없음
 
-### `electron-vite.config.ts` — 이 설정 파일은 읽히지 않는다
-- PR 2026-12-12 night-1212: #344 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-10-13, StrictMode 확인용 개발 번들을 만들다가.
-- Evidence: electron-vite 는 `electron.vite.config.*` 를 찾는다. 같은 내용으로 `--config` 를 주면 `Cannot find package '@vitejs/plugin-react'` 로
-  죽는다 — 그 플러그인은 설치돼 있지 않다(`ls node_modules/@vitejs` 없음). 지금 빌드는 기본 설정(esbuild JSX)으로 돌고 `@renderer` alias 도 없다.
-- Why deferred: 빌드는 정상이고, 이름을 바꾸면 플러그인 설치·alias 사용처 확인까지 따라오는 별개 변경이다.
-- Trigger: 빌드 설정(alias·React 플러그인·Fast Refresh)을 실제로 바꾸려 할 때 — 그 전에 이 파일이 읽히는지부터 고친다.
-- Trigger hit: 2026-11-03 phone-1103 — 폰 페이지(렌더러 두 번째 입구)와 main `define` 이 필요해 **`electron.vite.config.ts`(점)를 새로 만들었다**:
-  기본값 그대로(main·preload `{}`) + 렌더러 입구 둘 + `manifest: true` + main `define`(ws 스위치). 빌드 결과 main 크기 2,151.93 kB 그대로(전후 같음).
-  하이픈 파일은 손대지 않았다 — 지우거나 합치는 일(React 플러그인·`@renderer` alias 를 실제로 켤지)이 남았다.
-- Owner: 없음
-
 ### `src/renderer/src/App.tsx` — 렌더러가 새로 뜨면 보고 있던 세션이 선택돼 있지 않다
 - Discovered: 2026-10-13, 크래시 자동 복구(0008)를 캡처하다가. 새로고침 뒤 화면이 「please select a terminal」로 시작했다.
 - Evidence: 기록은 미러에서 복원되지만 활성 세션은 렌더러 상태라 사라진다. 사용자는 사이드바를 한 번 눌러야 한다.
@@ -1560,6 +1540,8 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 리소스 점검 세션(workspace-sweep) 중 발견. 앱 코드 변경은 범위 밖.
 - Trigger: 다음에 세션 복원 코드를 만지거나, 재시작 직후 부하·MCP 누락 제보가 다시 나올 때.
 - Update 2026-11-06: v1.26.1 업데이트 재시작(09:00:56)에서 다시 잼 — claude 프로세스 65개의 시작 시각이 5초 안(`ps -axo etime,comm`). 31분 뒤 15분 부하 평균이 아직 15.56. 재시작 직후 최고 부하와 MCP 누락은 안 쟀다.
+- Update 2026-12-25: #345(넷씩 되살리기)는 그대로 합치지 않는다 — 열 곳이 부딪히고, 그 뒤 들어온 `waitForReopen`(`src/main/ControlApiService.ts`)과 겹친다. 지금도 `get-session-resume-command`(`src/main/index.ts`)는 물으면 바로 답해 한꺼번에 뜬다. #345 가 잰 값: 모의 에이전트 9개가 옛 빌드에선 1.02초 안에 모두, 넷씩이면 3.9초에 걸쳐 떴다(실제 재시작의 부하는 안 쟀다). 「Keep Sessions Across Restarts」를 켜면 안 겪지만 기본은 꺼짐이다.
+- Fix direction(#345 에서 가져올 것): `restoreQueue.ts` 와 T430·T431 은 그대로 쓰고, 줄에 선 세션의 입력은 409 `restoring` 으로 거절하지 말고 `waitForReopen` 의 기다림에 잇는다. 화면에 있는 세션은 줄에 서지 않는다.
 - Fix direction: 복원을 몇 개씩 나눠 띄운다(예: 4개씩, 앞 묶음의 에이전트가 프롬프트를 띄운 뒤 다음). 오래 쉰 세션은 탭만 복원하고 프로세스는 첫 포커스 때 띄우는 선택지.
 - Owner: 없음
 
@@ -1846,15 +1828,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 사람 결정(2026-10-27 지시문 「화면의 「넘기기」 고르기는 범위 밖」).
 - Trigger: 사람이 손으로 닫은 세션의 Related 가 사라졌다는 말이 나올 때.
 - Fix direction: 닫기 확인 상자(또는 Related 창)에 「Hand relations to…」 세션 고르기 → 같은 `inherit`. 반나절.
-- Owner: 없음
-
-### 터미널 ⌘-클릭 링크는 한글 파일명·이미지 확장자·끊긴 경로를 잡지 않는다
-- PR 2026-12-12 night-1212: #360 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-10-29 fb-1028, 제보 09eff960 · 85703148 작업 세션 A(`A-30-options.md`).
-- Evidence: `src/renderer/src/utils/filePathLinkProvider.ts` 정규식은 `\w`·코드 확장자만 본다 — `/private/tmp/…/1-비교표-시안.jpg` 는 링크가 아니다. 1.22.0 은 **선택**(우클릭·⌘⇧O/E·⌘C)만 고쳤다(`terminalPathSelection.ts`).
-- Why deferred: 확장자 목록·문자 집합과 URL 오탐 가드를 같이 손봐야 해서 별도 작업.
-- Trigger: 한글 경로·사진 경로를 ⌘-클릭해도 안 열린다는 제보.
-- Fix direction: 「한글 포함 절대경로 + 이미지·문서 확장자」만 더하고, 들여쓴 이어짐은 `terminalPathSelection` 의 잇기 규칙을 같이 쓴다. T14 에 한글·jpg 경우.
 - Owner: 없음
 
 ### 앱 안 HTML 보기 — Source 는 500KB 까지만(큰 보고서는 「File too large」)

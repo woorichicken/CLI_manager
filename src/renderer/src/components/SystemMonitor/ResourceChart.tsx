@@ -70,7 +70,9 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
     const x = (at: number): number => left + ((Math.min(Math.max(at, from), to) - from) / (to - from)) * plot
     const lanes = useMemo(() => lanesOf(history), [history])
     const marks = useMemo(() => history.events.filter(markedOnChart), [history])
-    const index = moment === null ? null : pointIndexAt(history, moment)
+    /** The range moves on while the page is open: a moment picked near its start can fall out of it. */
+    const leftBehind = moment !== null && moment < from
+    const index = moment === null || leftBehind ? null : pointIndexAt(history, moment)
     const strained = points.filter((point) => point.pressure !== null && point.pressure !== 'normal')
     const pointWidth = (history.stepMs / (to - from)) * plot
 
@@ -87,7 +89,7 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
         if (event.metaKey || event.ctrlKey || event.altKey) return
         const step = event.shiftKey ? COARSE_KEY_STEPS : 1
         const last = points.length - 1
-        const current = index ?? last
+        const current = leftBehind ? 0 : index ?? last
         const next = { ArrowLeft: current - step, ArrowRight: current + step, Home: 0, End: last }[event.key]
         if (next !== undefined) {
             event.preventDefault()
@@ -99,10 +101,10 @@ export function ResourceChart({ history, moment, onChoose }: ResourceChartProps)
         }
     }
 
-    const at = moment === null ? null : x(moment)
+    const at = moment === null || leftBehind ? null : x(moment)
     const label = moment === null ? '' : momentWords(moment)
     const labelWidth = label.length * 6.4 + 14
-    const valueWords = index === null ? 'Now' : points[index].cpuPercent === null
+    const valueWords = leftBehind ? `${label}: before what is shown` : index === null ? 'Now' : points[index].cpuPercent === null
         ? `${label}: nothing recorded`
         : `${label}: CPU ${Math.round(points[index].cpuPercent!)}%, ${memoryWords(points[index].movedToDiskPeakBytes ?? 0)} moved to disk, ${diskWords(points[index].diskFreeBytes ?? 0)} free`
 

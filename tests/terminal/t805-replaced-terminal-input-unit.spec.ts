@@ -354,7 +354,7 @@ async function owned(kind: Kind) {
     const a = app(kind, host, [{ id: 'lead', name: 'lead' }, { id: SESSION, name: 'work', role: 'work', aiControl: { client: 'lead', since: 1 } }])
     await a.tm.attachView('lead', os.tmpdir(), 80, 24)
     await a.show()
-    a.service['recordOpened']('lead', SESSION, 'lead')
+    a.service['recordOpened']('lead', SESSION)
     const close = (): unknown => {
         try { return a.service.closeOwnedWork(SESSION, 'lead') } catch (error) { return error }
     }

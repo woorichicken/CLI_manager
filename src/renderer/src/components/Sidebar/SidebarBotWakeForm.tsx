@@ -1,35 +1,37 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { wakePromptProblem } from '../../utils/bots'
+import { sendWake, typeWake, useWakeDraft, wakeText } from '../../utils/wakeDrafts'
 
 export type BotWakeSent = { ok: true; note?: string } | { ok: false; message: string }
 
 interface SidebarBotWakeFormProps {
+    /** Whose line it is: `<name>`, or `<host id>/<name>`. */
+    botKey: string
     name: string
     /** «on <host>» for a bot on another Mac. */
     where?: string
     send: (prompt: string) => Promise<BotWakeSent>
-    /** Escape (null) or a wake that went (its note, if any). */
-    onClose: (note: string | null) => void
+    /** Escape, or a wake that went. */
+    onClose: () => void
 }
 
 /** Wake…'s one-line box under a bot row (this Mac's or another Mac's): Enter wakes it, Escape closes. */
-export function SidebarBotWakeForm({ name, where, send, onClose }: SidebarBotWakeFormProps): React.ReactElement {
-    const [prompt, setPrompt] = useState('')
-    const [busy, setBusy] = useState(false)
-    const [message, setMessage] = useState<string | null>(null)
+export function SidebarBotWakeForm({ botKey, name, where, send, onClose }: SidebarBotWakeFormProps): React.ReactElement {
+    const { text: prompt, status } = useWakeDraft(botKey)
+    const { waking: busy, message } = status
+    const open = useRef(true)
+    useEffect(() => {
+        open.current = true
+        return () => { open.current = false }
+    }, [])
     const question = `What should ${name} do${where ? ` ${where}` : ''}?`
     const wake = async (): Promise<void> => {
-        const why = wakePromptProblem(prompt)
-        if (why || busy) {
-            setMessage(why)
-            return
-        }
-        setBusy(true)
-        setMessage(null)
-        const result = await send(prompt.trim())
-        setBusy(false)
-        if (result.ok) onClose(result.note ?? null)
-        else setMessage(result.message)
+        const end = await sendWake(botKey, async (line) => {
+            const result = await send(line)
+            return { ok: result.ok, message: result.ok ? null : result.message }
+        })
+        // the next line may be in it by now, and another bot's box may be the one open
+        if (end?.ok && open.current && !wakeText(botKey)) onClose()
     }
     return (
         <>
@@ -40,14 +42,14 @@ export function SidebarBotWakeForm({ name, where, send, onClose }: SidebarBotWak
                     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
                     event.preventDefault()
                     event.stopPropagation()
-                    onClose(null)
+                    onClose()
                 }}
             >
                 <input
                     autoFocus
                     data-sidebar-bot-wake-input
                     value={prompt}
-                    onChange={(event) => { setPrompt(event.target.value); setMessage(null) }}
+                    onChange={(event) => typeWake(botKey, event.target.value)}
                     onKeyDown={(event) => {
                         if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                             event.preventDefault()
@@ -68,7 +70,7 @@ export function SidebarBotWakeForm({ name, where, send, onClose }: SidebarBotWak
                     {busy ? 'Waking…' : 'Wake'}
                 </button>
             </div>
-            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
+            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
         </>
     )
 }

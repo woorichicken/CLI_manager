@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, LaunchResult, REPO_ROOT } from './helpers'
 
@@ -26,10 +27,12 @@ const LOGS = 's150-logs'
 const DATA_VOLUME = '/System/Volumes/Data'
 
 let ctx: LaunchResult | null = null
+const dirs: string[] = []
 
 test.afterEach(async () => {
     if (ctx) await closeApp(ctx)
     ctx = null
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
 const shotsDir = (): string | undefined => {
@@ -58,10 +61,13 @@ const popover = (page: Page) => page.locator('[data-system-monitor-panel]')
 
 test.describe('T150 system monitor', () => {
     test('disk is the data volume in Finder units; sessions show working and waiting right now', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t150-'))
+        dirs.push(dir)
         ctx = await launchAppWithWorkspaces(
             [{
                 id: 'w-t150',
                 name: 'T150 monitor',
+                path: dir,
                 sessions: [
                     { id: HOME, name: 'T150 home' },
                     { id: WORK, name: 'T150 working', initialCommand: `${AGENT} --work-ms 600000` },
@@ -78,11 +84,14 @@ test.describe('T150 system monitor', () => {
         await resizeMainWindow(app, 1280, 800)
         await page.locator(`[data-session-item="${HOME}"]`).click()
 
-        await expect.poll(async () => page.evaluate((id) => (window as unknown as { __termDebug: { text: (id: string) => string } }).__termDebug.text(id), ASK), { timeout: 20_000 }).toContain('❯')
+        const screen = (id: string): Promise<string> => page.evaluate((x) => (window as unknown as { __termDebug: { text: (id: string) => string } }).__termDebug.text(x), id)
+        // Every mock draws its box before anything is typed: typed into a shell still starting node, `go` stays
+        // in the tty's line buffer and reaches the mock as text without its Enter.
+        for (const id of [WORK, ASK, IDLE]) await expect.poll(() => screen(id), { timeout: 20_000 }).toContain('❯')
         await writeToTerminal(page, WORK, 'go\r')
         await writeToTerminal(page, ASK, 'ASK\r')
-        // Let the mocks draw their turn / question.
-        await page.waitForTimeout(2500)
+        await expect.poll(() => screen(WORK), { timeout: 10_000 }).toContain('esc to interrupt')
+        await expect.poll(() => screen(ASK), { timeout: 10_000 }).toContain('Do you want to proceed?')
 
         const button = page.locator('button[title="System Monitor"]')
         await button.click()
@@ -99,7 +108,8 @@ test.describe('T150 system monitor', () => {
 
         const sessions = page.locator('[data-system-monitor="sessions"]')
         // Sessions — the saved total, and right now one working and one waiting (the idle agent and the shell are neither).
-        // (The repo-root workspace also picks up its git worktrees, so the total is read from the saved config.)
+        // The workspace is a temp folder: at the repo root the app would also attach this Mac's git worktrees as live
+        // shells, and what their real zsh prints while starting was counted too (2 of 10 runs off by one).
         const saved = JSON.parse(fs.readFileSync(path.join(ctx.userDataDir, 'config.json'), 'utf8')) as { workspaces: Array<{ sessions?: unknown[] }> }
         const total = saved.workspaces.reduce((sum, w) => sum + (w.sessions?.length ?? 0), 0)
         expect(total).toBeGreaterThanOrEqual(5)
@@ -115,7 +125,7 @@ test.describe('T150 system monitor', () => {
 
         // Answer the question, refresh: waiting goes to 0.
         await writeToTerminal(page, ASK, '1')
-        await page.waitForTimeout(2000)
+        await expect.poll(() => screen(ASK), { timeout: 10_000 }).toContain('APPROVED')
         await page.locator('button[title="Refresh"]').click()
         await expect(activity.locator('[data-system-monitor-waiting]')).toHaveAttribute('data-system-monitor-waiting', '0', { timeout: 10_000 })
         await expect(activity.locator('[data-system-monitor-working]')).toHaveAttribute('data-system-monitor-working', '1')

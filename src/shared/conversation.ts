@@ -100,6 +100,10 @@ export interface ConversationTurn {
      * name, `client` the API client. Absent: the person's — or one the app could not match.
      */
     via?: { kind: 'api'; from?: string; client?: string }
+    /** Claude took this message in while it worked (`queued_command`): it is in the turn that ran, and starts none. */
+    queued?: true
+    /** Claude sent this message out of its queue once a turn was over: it waited there, and nobody stopped the one before it to send it. */
+    dequeued?: true
     /**
      * A thread's first message went with the work-session brief in front (threadBrief.ts, fb-1204 a71d6af7): the
      * parts hold the person's words only, this is the note, and the bubble says a note went with them.
@@ -573,6 +577,8 @@ export interface ChatPreferences {
     dictationLog?: boolean
     /** With the log on, also keep each run's sound (7 days). Default off. */
     dictationLogAudio?: boolean
+    /** Language locale for Chat dictation (e.g. "en_US", "ko_KR"). Absent/empty: follow Mac language. */
+    dictationLocale?: string
     /**
      * Every work block starts folded, the running one too — only one that waits on the person opens
      * (fb 4c6ea086). Off: the running block opens, as in ovis by default. Default on.

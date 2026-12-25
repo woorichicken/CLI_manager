@@ -449,7 +449,7 @@ test.describe('T1100 the recording', () => {
         const run = (n: number, mine: OwnProcess[], paths = {}): void => history.take(tick(n, { own: mine, others: n % 4 === 0 ? [other(1, 0, 1)] : null, paths }))
         for (let n = 0; n <= 80; n++) run(n, [own(20, 5, 10), own(30, 1, 10_000)], n === 0 ? chrome : {})
         shells.set(10, VIDEO)
-        for (let n = 81; n <= 160; n++) run(n, [own(20, 5, 10), own(30, 1, 10_100), own(10, 5, 5), own(12, 10, 40 * (n - 80))], n === 81 ? { 10: '/bin/zsh', 12: '/opt/homebrew/bin/node' } : {})
+        for (let n = 81; n <= 160; n++) run(n, [own(20, 5, 10), own(30, 1, 10_100), own(10, 5, 5, 0, 0, T0 + 81 * TICK - 1_000), own(12, 10, 40 * (n - 80))], n === 81 ? { 10: '/bin/zsh', 12: '/opt/homebrew/bin/node' } : {})
         shells.delete(10)
         for (let n = 161; n <= 172; n++) run(n, [own(20, 5, 10), own(30, 1, 10_100)])
 
@@ -554,7 +554,7 @@ test.describe('T1100 the recording', () => {
             feed(history, 92, 100)
             const view = history.history({ from: T0, to: T0 + 100 * TICK })
             expect.soft(view.gaps.map((g) => g.why)).toEqual(['recorder-failed'])
-            expect.soft(view.events.map((e) => e.kind)).toEqual(['recording-resumed', 'recording-stopped', 'sessions-opened', 'app-started'])
+            expect.soft(view.events.map((e) => e.kind)).toEqual(['recording-resumed', 'recording-stopped', 'app-started'])
             history.stop()
         } finally {
             globalThis.setTimeout = realTimeout

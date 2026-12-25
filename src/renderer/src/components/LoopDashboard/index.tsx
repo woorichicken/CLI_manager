@@ -97,6 +97,10 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
         setTabState(next)
     }, [])
 
+    // kept once it was shown, as behind another page tab: a job half written there stays while the person looks at a loop
+    const autocronOpened = useRef(false)
+    if (tab === 'autocron') autocronOpened.current = true
+
     // Which project is currently selected in the list
     const [selectedProjectId, setSelectedState] = useState<string | null>(remembered.projectId)
     const setSelectedProjectId = useCallback((id: string | null) => {
@@ -296,15 +300,19 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                 </div>
             </div>
 
-            {tab === 'autocron' && (
-                <AutocronPanel
-                    layout={layout}
-                    loopProjects={projects}
-                    onShowLoop={(loopProjectId) => {
-                        void handleSelectProject(loopProjectId)
-                        setTab('loops')
-                    }}
-                />
+            {autocronOpened.current && (
+                <LoopPageActiveContext.Provider value={active && tab === 'autocron'}>
+                    <div className="flex flex-1 min-h-0 min-w-0" style={{ display: tab === 'autocron' ? 'flex' : 'none' }}>
+                        <AutocronPanel
+                            layout={layout}
+                            loopProjects={projects}
+                            onShowLoop={(loopProjectId) => {
+                                void handleSelectProject(loopProjectId)
+                                setTab('loops')
+                            }}
+                        />
+                    </div>
+                </LoopPageActiveContext.Provider>
             )}
 
             {/* Body */}

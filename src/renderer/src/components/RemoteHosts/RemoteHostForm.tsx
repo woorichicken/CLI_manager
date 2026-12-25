@@ -36,13 +36,30 @@ export function RemoteHostForm({ host, initialTarget, member, onSave, onDone }: 
     // an entry the group made: its address is the app's to keep
     const made = !!host && aliasMac(host.target) !== null
 
+    // as the entry was when the form opened: an edit sends what differs from this, so a folder or an account that the
+    // Control API or the group changed meanwhile stays (main keeps the fields left out)
+    const [opened] = useState({ name, target, defaultCwd: cwd, accountMode, accountName, runsCliManager, agent })
+
+    const changes = (): RemoteHostInput => {
+        const claudeAccount = accountMode === 'fixed' ? { mode: 'fixed', name: accountName.trim() } : { mode: accountMode }
+        if (!host) return { name, target, defaultCwd: cwd, claudeAccount, runsCliManager, agent }
+        const accountChanged = accountMode !== opened.accountMode || (accountMode === 'fixed' && accountName !== opened.accountName)
+        return {
+            ...(name !== opened.name ? { name } : {}),
+            ...(target !== opened.target ? { target } : {}),
+            ...(cwd !== opened.defaultCwd ? { defaultCwd: cwd } : {}),
+            ...(accountChanged ? { claudeAccount } : {}),
+            ...(runsCliManager !== opened.runsCliManager ? { runsCliManager } : {}),
+            ...(agent !== opened.agent ? { agent } : {})
+        }
+    }
+
     const save = async (): Promise<void> => {
         if (saving) return
         setSaving(true)
         setError(null)
         try {
-            const claudeAccount = accountMode === 'fixed' ? { mode: 'fixed', name: accountName.trim() } : { mode: accountMode }
-            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount, runsCliManager, agent })
+            const result = await onSave(changes())
             if (result.ok) onDone()
             else setError(result.message)
         } catch {

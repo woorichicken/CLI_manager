@@ -195,7 +195,7 @@ function stepParts(message: OpencodeMessage): ConversationPart[] {
     const name = text(error.name) ?? text(error.type) ?? ''
     const said = text(record(error.data).message) ?? text(error.message)
     // Esc ends a step as `MessageAbortedError`: the TUI says it was interrupted, not that anything failed
-    if (!/abort|interrupt/i.test(name) && said !== null) parts.push({ kind: 'text', text: `Error: ${said}` })
+    if (!/abort|interrupt/i.test(name) && said !== null) parts.push({ kind: 'text', text: `Error: ${said}`, error: true })
     return parts
 }
 
@@ -249,23 +249,26 @@ export function opencodeTurns(messages: readonly OpencodeMessage[], end = messag
     return turns.filter((turn) => turn.parts.length > 0)
 }
 
-/** The model the newest step names, and its usage as the context filled (OpenCode records no window, no effort). */
+/** What a step filled the context with. A step stopped with Esc counted nothing: all zero. */
+function contextUsed(tokens: unknown): number {
+    const usage = record(tokens)
+    const cache = record(usage.cache)
+    return count(usage.input) + count(usage.output) + count(usage.reasoning) + count(cache.read) + count(cache.write)
+}
+
+/** The model the newest step names, and the usage of the newest that counted any as the context filled (OpenCode records no window, no effort). */
 export function opencodeMeta(messages: readonly OpencodeMessage[], end = messages.length): ConversationMeta | null {
     let model: string | null = null
-    let usage: Row | null = null
+    let used = 0
     for (let index = end - 1; index >= 0; index--) {
         const data = messages[index].data
         if (data.role !== 'assistant' || data.summary === true) continue
         if (model === null) model = text(data.modelID)
-        if (usage === null && data.tokens !== undefined) usage = record(data.tokens)
-        if (model !== null && usage !== null) break
+        if (used === 0) used = contextUsed(data.tokens)
+        if (model !== null && used > 0) break
     }
-    if (model === null && usage === null) return null
+    if (model === null && used === 0) return null
     const meta: ConversationMeta = { model, effort: null }
-    if (usage !== null) {
-        const cache = record(usage.cache)
-        const used = count(usage.input) + count(usage.output) + count(usage.reasoning) + count(cache.read) + count(cache.write)
-        if (used > 0) meta.context = { used, window: null }
-    }
+    if (used > 0) meta.context = { used, window: null }
     return meta
 }

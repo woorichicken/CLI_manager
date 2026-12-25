@@ -10,6 +10,9 @@ import { resizeMainWindow } from './helpers'
  * T921_SHOTS · T921_LABEL save captures; T921_BEFORE=1 only those.
  */
 
+/** Many looks at the Mini's daemon under each of its names. */
+const STAYS_CLOSED_MS = 5_000
+
 async function shot(page: Page, name: string): Promise<void> {
     if (!process.env.T921_SHOTS) return
     fs.mkdirSync(process.env.T921_SHOTS, { recursive: true })
@@ -50,6 +53,10 @@ test('T921 the Mini\'s requests in the MacBook\'s bell', async () => {
         // let go here: it is not in this Mac's list, and comes back for the request
         expect((await macCall('DELETE', `/v1/sessions/${miniSession}`)).status).toBe(200)
         await expect(page.locator(`[data-session-id="${miniSession}"]`)).toHaveCount(0, { timeout: 15_000 })
+        // the Mini is listed under two names, each looked at twice a second: neither brings it back by itself
+        for (const until = Date.now() + STAYS_CLOSED_MS; Date.now() < until; await page.waitForTimeout(250)) {
+            expect((await macCall('GET', '/v1/sessions?scope=all')).json.map((s: { id: string }) => s.id), 'let go here, it stays gone').not.toContain(miniSession)
+        }
         await row.click()
         await expect(popover).toHaveCount(0, { timeout: 30_000 })
         await expect(page.getByText('Session not found')).toHaveCount(0)

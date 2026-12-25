@@ -3,7 +3,7 @@ description: When touching an area that misbehaves, or when triaging a report ag
 authority: Defects observed in this repository and deliberately not fixed yet
 status: active
 owner: maintainer
-last-reviewed: 2026-08-18
+last-reviewed: 2026-12-25
 ---
 
 # Found Defects
@@ -22,6 +22,36 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 | ❓ | Correct behavior was never decided |
 
 ---
+
+### 🐛 훅 연동 — 1.62.0 이 가져간 긴 글의 말이 진짜 알림이 될 수 있다
+- Date: 2026-12-25
+- Where: `src/main/HookInstaller.ts` `uninstall` · `installCodexNotify` 의 Codex 칸.
+- What: 1.62.0 은 `config.toml` 의 긴 글 속 `notify = …` 를 앱의 줄로 바꾸고 그 글의 말을 기억한다. 사람이 앱의 줄을 손댄 두 꼴에서 그 말이 말없이 진짜 `notify` 가 된다. 1.62.0 끼리는 안 생긴다. 알고 받아들였다.
+  - 끌 때: 앱이 시작할 때 앱의 줄이 `notify` 와 긴 글 **두 곳에** 있었고, 앱이 열린 채 글의 말을 되돌려 적으면서 앱의 다른 줄은 주석이나 `[표]` 안에만 남긴 뒤, 다시 시작하지 않고 끔. 시작을 한 번 더 거치면 안 생긴다. 앱의 줄이 글에만 있던 파일은 시작할 때 고쳐지므로 여기 안 닿는다. 다만 그 시작이 실패했으면(`~/.climanager` 에 못 씀, `config.toml` 을 못 읽음) 닿는다.
+  - 시작할 때: 1.62.0 으로 켠 채 **글 속의 앱의 줄만** 다른 명령으로 바꾸거나, `notify` 예시가 더 있는 글에서 그 줄을 지우거나 주석으로 만든 뒤 이 판을 시작함. 끄면 글의 옛 말이 `notify` 로 남는다.
+- Surfaced by: Codex 알림 고침의 리뷰, 임시 HOME 에서 두 꼴 모두 재현.
+- Fix direction: [`backlog.md`](backlog.md) 「기억해 둔 알림이 긴 글의 말인지, 끌 때에도 …」 는 앞의 꼴만 푼다. 뒤의 꼴은 기억이 누구의 말인지 따로 적어 두어야 풀린다(같은 문서 「1.62.0 이 이미 잃은 것과 …」 의 새 칸).
+
+### 🐛 분할 — 문서·플러그인 칸의 × 를 누르면 활성이 쓰던 칸이 아닌 칸으로 간다
+- Date: 2026-12-25
+- Where: `src/renderer/src/components/HtmlDoc/DocSplitPane.tsx` · `Plugins/PluginSplitPane.tsx` 의 `onMouseDown={onActivate}`.
+- What: 누르는 순간 그 칸이 활성이 되고 나서 빠진다. [A 쓰는 중 · B · 문서]에서 문서를 닫으면 B 가 활성이라 다음 ⌘W 가 B 를 끝낸다. 세션 칸의 × 는 쓰던 칸을 지킨다(T1504).
+- Surfaced by: 분할의 활성 칸 고침(T1504)의 리뷰, 칸을 빼는 함수로 확인.
+- Fix direction: × 에서 누름이 칸까지 가지 않게 한다.
+
+### 🐛 분할 — Chat 답 안에 펼친 HTML 문서를 눌러도 그 칸이 활성이 안 된다
+- Date: 2026-12-25
+- Where: `src/renderer/src/components/ChatView/InlineDocuments.tsx` 의 `HtmlDocView`(기본 꺼짐인 「Show documents in the chat」).
+- What: iframe 안의 누름은 앱에 안 올라온다. 문서 칸은 `onFrameFocus` 로 받는데 여기는 넘기지 않는다.
+- Surfaced by: 같은 리뷰, 코드로 확인.
+- Fix direction: `onFrameFocus` 로 그 칸을 활성으로 한다.
+
+### ❓ 끝낸 세션 되돌리기 — 다른 맥에서 이미 끝난 세션이 여기 목록에 10초쯤 다시 보일 수 있다
+- Date: 2026-12-25
+- Where: `src/main/EndedSessions.ts` `timeUp`(실패한 Undo 를 시간이 되면 저절로 되돌림) · `src/main/HostSessions.ts`·`src/main/ForeignSessions.ts`(10초마다 살펴봄).
+- What: 여기서 끝낸 다른 맥의 세션(그 맥 자기 세션, 또는 그 맥이 여기서 연 세션)을 Undo 했는데 설정을 못 써 실패하고, 그사이 그 맥에서 그 세션을 끝낸 때만이다. 설정을 다시 쓸 수 있게 되면 줄이 저절로 돌아왔다가, 다음 살펴보기(10초마다, 그 맥이나 데몬이 답할 때)에 다시 빠진다. 잃는 것은 없다. 두 클래스를 이어 불러 확인했고 앱으로는 안 봤다.
+- Why not fixed: 세션 종류마다 갈래를 두기보다 Undo 의 규칙을 어디서나 같게 둔다(결정 0036).
+- Surfaced by: 결정 0036 의 저절로 되돌리기를 넣으며 끝내는 길을 하나씩 대 본 것.
 
 ### 🐛 4줄 이상인 `/스킬` 메시지는 진짜 Claude Code 가 명령으로 읽지 않는다 — Send to agent 는 늘 그렇다
 - Date: 2026-12-24
@@ -191,6 +221,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: Mac 메모에 글자 그대로 `k=[REDACTED]` 인 쪽 P0 와, `k=sk-…` 가 가려져 같은 모양이 된 쪽 P1 이 있을 때 폰에서 P0 를 지우면 제출본이 P0 의 모양과 먼저 맞아 P0 가 남고 P1(비밀 원문)이 빠진다. 서버는 가린 모양이 같은 두 쪽을 가를 수 없다. 마스크 글자를 그대로 적은 쪽이 있어야 하는 좁은 경우.
 - Surfaced by: PR #248 독립 검토(코드 추적, 실행 안 함).
 - Fix direction: GET 이 쪽마다 짧은 id(쪽 원문의 keyed hash)를 싣고 POST 가 그 id 로 쪽을 가리키게 한다 — 모양 대신 id 로 맞춘다. T255 에 이 경우를 단언한다.
+
+### 🐛 폰 메모 쓰기 — 다른 세션으로 옮긴 뒤 앞 세션의 저장이 실패하면 친 글이 말없이 사라진다
+- Date: 2026-12-25
+- Where: `src/renderer/src/phone/PhoneMemoPanel.tsx` — 옮긴 뒤에도 앞 세션의 패드가 남은 글을 보내는데, 그 답이 실패나 「Changed on the Mac」 이면 화면에 없는 패드의 상태만 바뀐다.
+- What: 저장이 가는 중에 더 치고 다른 세션으로 옮겼을 때만이다. 폰은 아무 말도 안 하고, 돌아와도 그 글은 없다. 성공하면 저장된다(#581 이 고친 것). 첫 저장의 답이 늦는 사이 돌아와 또 치고, 충돌 띠를 못 본 채 다시 떠나도 새 글을 잃는다.
+- Surfaced by: #581 의 PR 리뷰, 두 리뷰어가 따로 가짜 Mac 으로 재현.
+- Fix direction: 못 보낸 글을 세션마다 폰에 남겨 두고, 그 세션을 다시 열면 충돌 띠와 함께 보인다.
 
 ### 🐛 폰 메모 쓰기 — Mac 메모에 타자 중(0.5초 안)이면 폰의 저장이 「Saved」 뒤 사라진다
 - Date: 2026-12-02

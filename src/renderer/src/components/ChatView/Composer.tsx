@@ -141,8 +141,8 @@ export interface ComposerProps {
     preferences: ChatPreferences
     /** a touch screen: Return is a new line (Send sends) and opening the chat leaves the keyboard down */
     touch?: boolean
-    /** Embedded thread views leave initial focus to their enclosing panel. */
-    autoFocus?: boolean
+    /** Embedded thread views leave initial focus to their enclosing panel. `from-terminal`: only the keyboard of the terminal under it. */
+    autoFocus?: boolean | 'from-terminal'
     /**
      * Esc while the agent works stops it (default). Off in the panel beside the Board or the Map: there Esc closes the
      * panel and Stop is its button only — a glance at another session must not interrupt it (#262 review 2).
@@ -253,14 +253,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         // Take focus only from it (or from nothing), never from another input.
         // A touch screen: focus raises the soft keyboard over the chat the user came to read — leave it.
         if (touch || !autoFocus) return
+        const field = box.current
+        let hadKeyboard = false
+        const onFocus = (): void => {
+            hadKeyboard = true
+        }
+        field?.addEventListener('focus', onFocus, { once: true })
         const timer = window.setTimeout(() => {
             const active = document.activeElement
             const selection = document.getSelection()
             if (selection && !selection.isCollapsed && box.current?.closest('.chat-view')?.contains(selection.anchorNode)) return
             const terminal = active?.closest?.(`[data-session-id="${CSS.escape(sessionId)}"]`)
-            if (!active || active === document.body || (terminal && active.closest('.xterm'))) box.current?.focus()
+            const lost = !active || active === document.body
+            // given it already and gone from here since: moved on, not left over
+            if ((lost && autoFocus === true && !hadKeyboard) || (terminal && active?.closest('.xterm'))) box.current?.focus()
         }, FOCUS_DELAY_MS)
-        return () => window.clearTimeout(timer)
+        return () => {
+            window.clearTimeout(timer)
+            field?.removeEventListener('focus', onFocus)
+        }
     }, [sessionId])
 
     // The view switch moved text in or out while this box was there (4b9cb0c2), or the same session's other box (the
@@ -333,6 +344,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         dictation: transport.dictation,
         sessionId,
         agent: codex ? 'codex' : 'claude',
+        locale: preferences?.dictationLocale,
         readBox,
         write: setDraft,
         onError: (message) => setNotice({ tone: 'error', text: message })
