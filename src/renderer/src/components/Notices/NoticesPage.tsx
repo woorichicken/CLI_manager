@@ -130,6 +130,7 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
                     }}
                 />
             )}
+            onForm={onForm}
             onShowSession={onShowSession}
             onRelease={async (ids, text) => {
                 const result = await window.api.releaseNotice(notice.id, ids, text.trim() || undefined)

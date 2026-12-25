@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
- * T1354 — A notice being written, or changed, is still there after the person looked at a session and came back to the
+ * T1354 — A notice being written, or changed, or what is written under its Release…, is still there after the person looked at a session and came back to the
  * Notices tab. A tab behind with nothing written reads nothing. How long a changed notice lasts is sent only when it was
  * chosen in the form, however late it is saved. The Macs chosen for a new one stay chosen when none is listed any more.
  */
@@ -20,18 +20,22 @@ globalThis.Date = class extends RealDate {
     static now(): number { return noon }
 } as DateConstructor
 let notice = { id: 'n1', text: 'Use the work account', status: 'active', target: { all: true }, targetLabel: 'All sessions', until: null as string | null, createdAt: 1, client: 'app', sessions: [], macs: [] }
+let more: unknown[] = []
 let macs: unknown[] = []
 let reads = 0
 const posted: unknown[] = []
 const saved: unknown[] = []
+const released: unknown[] = []
 let changed = () => {}
 Object.assign(window, {
-    reads: () => reads, posted, saved,
+    reads: () => reads, posted, saved, released,
     day: (day: number) => { noon = new RealDate(2026, 11, day, 12).getTime() },
-    lasts: (until: string | null) => { notice = { ...notice, until }; changed() }, listMacs: (now: unknown[]) => { macs = now },
+    lasts: (until: string | null) => { notice = { ...notice, until }; changed() }, becomes: (now: object, others = more) => { notice = { ...notice, ...now }; more = others; changed() },
+    listMacs: (now: unknown[]) => { macs = now },
     api: {
-        getNotices: async () => { reads++; return [notice] }, onNoticesChanged: (listener: () => void) => { changed = listener; return () => { changed = () => {} } }, getNoticeMacs: async () => macs, getMacGroup: async () => ({ macs: null }),
+        getNotices: async () => { reads++; return [notice, ...more] }, onNoticesChanged: (listener: () => void) => { changed = listener; return () => { changed = () => {} } }, getNoticeMacs: async () => macs, getMacGroup: async () => ({ macs: null }),
         getSessionFolders: async () => [], onSessionFolders: () => () => {}, createNotice: async (draft: unknown) => { posted.push(draft); return { ok: true } },
+        releaseNotice: async (id: string, sessions: string[], text?: string) => { released.push([id, sessions, text]); notice = { ...notice, status: 'released' }; changed(); return { ok: true } },
         updateNotice: async (_id: string, changes: unknown) => { saved.push(changes); return { ok: true } }
     }
 })
@@ -44,7 +48,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
-type Probe = { front: (on: boolean) => void; change: () => void; reads: () => number; posted: Array<{ text: string; until: string | null }>; saved: unknown[]; day: (day: number) => void; lasts: (until: string | null) => void; listMacs: (now: { id: string; name: string }[]) => void }
+type Probe = { front: (on: boolean) => void; change: () => void; reads: () => number; posted: Array<{ text: string; until: string | null }>; saved: unknown[]; released: unknown[]; becomes: (now: object, others?: object[]) => void; day: (day: number) => void; lasts: (until: string | null) => void; listMacs: (now: { id: string; name: string }[]) => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -217,3 +221,63 @@ test('the Macs chosen for a new notice are what is posted when no other Mac is l
     await expect(mac('this')).toHaveCount(0)
     await expectSaved({ text: WORDS })
 })
+
+const row = (id: string) => ({ sessionId: id, name: id, workspaceName: 'Work', state: 'sent' })
+const under = (id: string, what: string) => view.page.locator(`[data-notice="${id}"]`).locator(`[data-notice-release${what}]`)
+const becomes = (now: object, others?: object[]): Promise<void> => view.page.evaluate(([given, rest]) => (window as unknown as Probe).becomes(given!, rest as object[] | undefined), [now, others] as const)
+const released = (): Promise<unknown[]> => view.page.evaluate(() => (window as unknown as Probe).released)
+/** Of two notices, the first is about to be released: words for `s1` and `s2`. */
+async function releaseWritten(): Promise<void> {
+    const other = { id: 'n2', text: 'Another', status: 'active', target: { all: true }, targetLabel: 'All sessions', until: null, createdAt: 2, client: 'app', sessions: [row('s1')], macs: [] }
+    await becomes({ sessions: [row('s1'), row('s2'), row('s3')] }, [other])
+    await under('n1', '-open').click()
+    for (const id of ['s1', 's2']) await under('n1', `-choice="${id}"`).locator('input').click()
+    await under('n1', '-text').fill('Use your own again')
+}
+
+test('the words and the sessions chosen under Release… are kept, for that notice only', async () => {
+    await releaseWritten()
+    await front(false)
+    await front(true)
+    await expect(under('n1', '-text')).toHaveValue('Use your own again')
+    await expect(under('n1', '-confirm')).toHaveText('Release and tell 2')
+    await expect(under('n2', '-text')).toHaveCount(0)
+    await under('n2', '-open').click()
+    await expect(under('n2', '-text')).toHaveValue('')
+    await expect(under('n2', '-confirm')).toHaveText('Release')
+    await under('n1', '-confirm').click()
+    await expect(view.page.locator('[data-notices-ended] [data-notice="n1"]')).toHaveCount(1)
+    expect(await released()).toEqual([['n1', ['s1', 's2'], 'Use your own again']])
+    await becomes({ status: 'active' })
+    await expect(view.page.locator('[data-notices-active] [data-notice="n1"]')).toHaveCount(1)
+    await under('n1', '-open').click()
+    await expect(under('n1', '-text')).toHaveValue('')
+    await expect(under('n1', '-confirm')).toHaveText('Release')
+})
+
+test('a session closed since it was chosen under Release… is not told', async () => {
+    await releaseWritten()
+    await front(false)
+    await becomes({ sessions: [row('s2'), row('s3')] })
+    await front(true)
+    await expect(under('n1', '-confirm')).toHaveText('Release and tell 1')
+    await under('n1', '-confirm').click()
+    await expect.poll(async () => JSON.stringify(await released())).toBe('[["n1",["s2"],"Use your own again"]]')
+})
+
+for (const { how, end } of [
+    { how: 'cancelled', end: () => under('n1', '').getByRole('button', { name: 'Cancel' }).click() },
+    { how: 'whose notice ended', end: () => becomes({ status: 'released' }) },
+    { how: 'whose notice was deleted', end: () => becomes({ id: 'n3', sessions: [] }) }
+]) {
+    test(`a Release… ${how} leaves nothing behind: the page behind is empty again`, async () => {
+        await releaseWritten()
+        await front(false)
+        await expect(view.page.locator('[data-notice]')).toHaveCount(2)
+        await front(true)
+        await end()
+        await expect(under('n1', '-text')).toHaveCount(0)
+        await front(false)
+        await expect(view.page.locator('[data-notice]')).toHaveCount(0)
+    })
+}

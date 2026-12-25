@@ -23,6 +23,8 @@ interface NoticeCardProps {
     notice: NoticeView
     /** The form that changes it, drawn in the card's place. */
     editForm: (close: () => void) => React.ReactElement
+    /** Release… is open (1) or not any more (-1): the page stays mounted behind the sessions for what is written there. */
+    onForm: (by: 1 | -1) => void
     onShowSession: (sessionId: string) => void
     onRelease: (sessionIds: string[], text: string) => Promise<string | null>
     onStopHere: () => Promise<string | null>
@@ -30,7 +32,7 @@ interface NoticeCardProps {
 }
 
 /** One notice: what it says, how long, and every target session's state — and its Release and Delete. */
-export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopHere, onRemove }: NoticeCardProps): React.ReactElement {
+export function NoticeCard({ notice, editForm, onForm, onShowSession, onRelease, onStopHere, onRemove }: NoticeCardProps): React.ReactElement {
     const [releasing, setReleasing] = useState(false)
     const [releaseTo, setReleaseTo] = useState<Set<string>>(new Set())
     const [releaseText, setReleaseText] = useState('')
@@ -46,6 +48,14 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
     const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read' || s.state === 'left').length
     const readCount = notice.sessions.filter((s) => s.state === 'read').length
     const targets = notice.sessions.filter((s) => s.state !== 'skipped')
+    const releaseOpen = active && releasing
+    useEffect(() => {
+        if (!releaseOpen) return undefined
+        onForm(1)
+        return () => onForm(-1)
+    }, [releaseOpen, onForm])
+    // one closed since it was picked is not on the list any more, and main refuses a release that names it
+    const tell = targets.filter((row) => releaseTo.has(row.sessionId)).map((row) => row.sessionId)
     const [foldChosen, setFoldChosen] = useState<boolean | null>(null)
     const listOpen = foldChosen ?? notice.sessions.length <= OPEN_SESSIONS_MAX
     const waitingCount = notice.sessions.filter((s) => s.state === 'pending' || s.state === 'left').length
@@ -60,7 +70,7 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
     }
 
     const release = async (): Promise<void> => {
-        setError(await onRelease([...releaseTo], releaseText))
+        setError(await onRelease(tell, releaseText))
         setReleasing(false)
     }
 
@@ -148,7 +158,7 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
                 </div>
             </header>
 
-            {active && releasing && (
+            {releaseOpen && (
                 <div data-notice-release className="mx-3 mt-2 rounded border border-white/10 bg-black/20 p-2 space-y-2">
                     <p className="text-xs text-gray-300">
                         Releasing ends it now{notice.from ? ` on every Mac — ${notice.from}, where it was made, is asked to` : ''}. Pick the sessions that should be told — none is fine; then nothing is typed anywhere.
@@ -184,7 +194,7 @@ export function NoticeCard({ notice, editForm, onShowSession, onRelease, onStopH
                         )}
                         <button type="button" onClick={() => setReleasing(false)} className="h-7 px-3 rounded text-xs text-gray-300 hover:bg-white/10">Cancel</button>
                         <button type="button" data-notice-release-confirm onClick={() => void release()} className="h-7 px-3 rounded text-xs bg-blue-500/80 text-white hover:bg-blue-500">
-                            {releaseTo.size > 0 ? `Release and tell ${releaseTo.size}` : 'Release'}
+                            {tell.length > 0 ? `Release and tell ${tell.length}` : 'Release'}
                         </button>
                     </div>
                 </div>
