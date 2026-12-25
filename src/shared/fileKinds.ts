@@ -25,3 +25,12 @@ export function fileExtension(path: string): string {
     const dot = name.lastIndexOf('.')
     return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
+
+/** Pictures and rich text the app's own previews do not draw, and a code editor shows as bytes. */
+const OWN_APP_EXTRA: ReadonlySet<string> = new Set(['avif', 'heic', 'heif', 'tif', 'tiff', 'rtf'])
+
+/** A file named in the terminal that opens in the Mac's own app; everything else opens in the code editor. */
+export function opensInOwnApp(path: string): boolean {
+    const extension = fileExtension(path)
+    return IMAGE_EXTENSIONS.includes(extension) || SYSTEM_TYPES.has(extension) || OWN_APP_EXTRA.has(extension)
+}

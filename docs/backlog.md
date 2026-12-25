@@ -1839,15 +1839,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 닫기 확인 상자(또는 Related 창)에 「Hand relations to…」 세션 고르기 → 같은 `inherit`. 반나절.
 - Owner: 없음
 
-### 터미널 ⌘-클릭 링크는 한글 파일명·이미지 확장자·끊긴 경로를 잡지 않는다
-- PR 2026-12-12 night-1212: #360 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-10-29 fb-1028, 제보 09eff960 · 85703148 작업 세션 A(`A-30-options.md`).
-- Evidence: `src/renderer/src/utils/filePathLinkProvider.ts` 정규식은 `\w`·코드 확장자만 본다 — `/private/tmp/…/1-비교표-시안.jpg` 는 링크가 아니다. 1.22.0 은 **선택**(우클릭·⌘⇧O/E·⌘C)만 고쳤다(`terminalPathSelection.ts`).
-- Why deferred: 확장자 목록·문자 집합과 URL 오탐 가드를 같이 손봐야 해서 별도 작업.
-- Trigger: 한글 경로·사진 경로를 ⌘-클릭해도 안 열린다는 제보.
-- Fix direction: 「한글 포함 절대경로 + 이미지·문서 확장자」만 더하고, 들여쓴 이어짐은 `terminalPathSelection` 의 잇기 규칙을 같이 쓴다. T14 에 한글·jpg 경우.
-- Owner: 없음
-
 ### 앱 안 HTML 보기 — Source 는 500KB 까지만(큰 보고서는 「File too large」)
 - Discovered: 2026-11-16 impl-1116 htmlpreview(`feat/html-preview-1116`).
 - Evidence: 그리기는 64MB(`src/main/docPreview.ts` `DOC_PREVIEW_MAX_BYTES`)지만 Source 보기(`components/HtmlDoc/HtmlDocView.tsx` `HtmlSource`)는 글 미리보기 `read-file-content` 의 기본 한도 500KB(`src/main/index.ts` `maxSize = 500000`)를 그대로 써서, T147 의 925KB 보고서는 미리보기 창·분할 칸 둘 다 Source 에서 `File too large (925KB)` 가 뜬다. 큰 글을 `react-syntax-highlighter`(Prism)로 한 번에 색칠하는 비용은 재지 않았다.
