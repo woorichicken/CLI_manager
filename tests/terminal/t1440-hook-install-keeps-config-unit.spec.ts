@@ -417,6 +417,34 @@ test('T1440 a file that 1.62.0 left with two notifiers is mended when the app st
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
 })
 
+for (const starts of [1, 2, 3]) test(`T1440 the upper of two notifiers that 1.62.0 left, written over by the person, is there after ${starts} start(s) and turning off`, () => {
+    const mine = 'notify = ["my-new-notifier"]'
+    const before = `developer_instructions = """\n[Style]\nShort answers.\n"""\n${PERSONS}\n`
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), before)
+    start1620(installer)
+    edit((file) => file.replace(OURS(installer), mine))
+    for (let i = 0; i < starts; i++) installer.install(ALL)
+    expect.soft(notifies()).toEqual([OURS(installer), PERSONS])
+    expect.soft(remembered().codexNotifyOriginal).toEqual(['my-new-notifier'])
+    installer.uninstall()
+    // which of the two is meant is the person's to say: both are left, as 1.62.0 leaves them
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${mine}\n${before}`)
+})
+
+for (const starts of [0, 1]) test(`T1440 the person's own notifier with its key in quotes, below the line that 1.62.0 added, is left too, after ${starts} start(s)`, () => {
+    const quoted = '"notify" = ["my-new-notifier"]'
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), `model = "m"\n${PERSONS}\n`)
+    installer.install(ALL)
+    edit((file) => file.replace(OURS(installer), quoted))
+    start1620(installer)
+    for (let i = 0; i < starts; i++) installer.install(ALL)
+    installer.uninstall()
+    // the remembered one comes back above it: 1.62.0 leaves the same two
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${PERSONS}\nmodel = "m"\n${quoted}\n`)
+})
+
 test('T1440 turning off while the settings file cannot be read does not forget the status line', () => {
     fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: '/usr/local/bin/my-hud' } }))
     const installer = new HookInstaller()

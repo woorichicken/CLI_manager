@@ -359,9 +359,11 @@ export class HookInstaller {
     }
 
     /** The lines without the `notify` of ours that is one too many: beside the person's own, or beside another of ours. */
-    private withoutSecondNotify(lines: string[]): string[] {
+    private withoutSecondNotify(lines: string[], remembered: string[] | undefined): string[] {
+        // the line of ours stands for a command of the person's: taking it out would lose that one
         const { all } = this.findCodexNotify(lines)
         const ours = all.filter((at) => this.isOurNotify(lines, at))
+        if (remembered && ours.length < all.length) return lines
         const extra = ours.length === all.length ? ours.slice(0, -1) : ours
         const wholeOnItsLine = extra.every((at) => lines[at].split('[').length === lines[at].split(']').length)
         return wholeOnItsLine ? lines.filter((_, i) => !extra.includes(i)) : lines
@@ -434,7 +436,7 @@ export class HookInstaller {
                 this.writeState(state)
             }
 
-            const { lines: nextLines, previous } = this.setCodexNotify(this.withoutSecondNotify(mended ?? written), this.ourNotify)
+            const { lines: nextLines, previous } = this.setCodexNotify(this.withoutSecondNotify(mended ?? written, state.codexNotifyOriginal), this.ourNotify)
 
             // Same self-chaining guard as the status line.
             if (previous && !previous.some((part) => part.includes(HOOK_MARKER) || part === this.codexNotifyScriptPath)) {
@@ -550,7 +552,8 @@ export class HookInstaller {
                 const isOurs = notifyAt !== -1 && this.isOurNotify(written, notifyAt)
                 const mended = this.withTextPutBack(written, state.codexNotifyOriginal)
                 if (isOurs && mended) throw new Error(this.whoseCommandIsUnknown())
-                const lines = this.withoutSecondNotify(mended ?? written)
+                const owedToNotify = mended ? undefined : state.codexNotifyOriginal
+                const lines = this.withoutSecondNotify(mended ?? written, owedToNotify)
                 const { existingIndex } = this.findCodexNotify(lines)
                 const now = lines.join('\n')
                 const namesOurs = now.includes(this.codexNotifyScriptPath) || now.includes(HOOK_MARKER)
@@ -561,8 +564,7 @@ export class HookInstaller {
                 // switching the integration on destroyed their notify program.
                 // With no `notify` left (ours was commented out by hand) the one we displaced still goes back.
                 if (existingIndex === -1 ? namesOurs : this.isOurNotify(lines, existingIndex)) {
-                    const restore = (mended ? null : state.codexNotifyOriginal) ?? null
-                    const { lines: nextLines } = this.setCodexNotify(lines, restore)
+                    const { lines: nextLines } = this.setCodexNotify(lines, owedToNotify ?? null)
                     writeFileSync(this.codexConfigPath, nextLines.join('\n'), 'utf-8')
                 } else if (now !== raw) {
                     writeFileSync(this.codexConfigPath, now, 'utf-8')
