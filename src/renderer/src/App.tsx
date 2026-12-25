@@ -47,7 +47,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
-import { noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
+import { focusSessionInput, noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
@@ -645,7 +645,7 @@ function App() {
     // AI Control API: sessions an AI opened, closed or handed back. Store is
     // already updated by the main process; this mirrors it into React state.
     // Sidebar ordering appends ids it has not seen, so orders need no update.
-    const [pendingFocusSessionId, setPendingFocusSessionId] = useState<string | null>(null)
+    const [pendingFocus, setPendingFocus] = useState<{ sessionId: string; byPerson: boolean } | null>(null)
     /**
      * The session the AI put on screen, while it stays there and until the person picks it. Its terminal and its Chat
      * do not take the keyboard: the user may be typing elsewhere, and the next keys would go to the agent.
@@ -675,8 +675,8 @@ function App() {
                             : w)
                     })
                     if (event.focus && isMainWindow) {
-                        noteApiShownSession(session.id)
-                        setPendingFocusSessionId(session.id)
+                        if (!event.byPerson) noteApiShownSession(session.id)
+                        setPendingFocus({ sessionId: session.id, byPerson: event.byPerson === true })
                     }
                     return
                 }
@@ -704,8 +704,8 @@ function App() {
                             if (event.terminal.command) setSessionPeek(event.sessionId, event.terminal.command)
                             focusTerminalInput(event.sessionId)
                         }
-                        noteApiShownSession(event.sessionId)
-                        setPendingFocusSessionId(event.sessionId)
+                        if (!event.byPerson) noteApiShownSession(event.sessionId)
+                        setPendingFocus({ sessionId: event.sessionId, byPerson: event.byPerson === true })
                     }
                     return
                 case 'workspaceRemoved': {
@@ -932,9 +932,9 @@ function App() {
     }, [])
     useSplitPanePress(splitLayout?.sessionIds, activeSplitIndex, chooseSplitPane)
 
-    /** The person's pick: the keyboard goes along, also to a session the AI had put on screen already. */
+    /** The person's pick: the keyboard goes along, also to a session that is on screen already. */
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
-        if (apiShowing.current === session.id) returnFocusToSession(session.id)
+        returnFocusToSession(session.id)
         apiShowing.current = null
         showSession(workspace, session)
     }
@@ -1228,14 +1228,19 @@ function App() {
         [sessionRelations, activeSession, workspaces]
     )
 
-    // Select a session the AI asked to show, once it exists in state. Deferred
+    // Select a session main asked to show (for an AI, or for the person), once it exists in state. Deferred
     // through state because the 'opened' event and the select must not race.
     useEffect(() => {
-        if (!pendingFocusSessionId) return
+        if (!pendingFocus) return
         for (const workspace of workspaces) {
-            const session = workspace.sessions.find(s => s.id === pendingFocusSessionId)
+            const session = workspace.sessions.find(s => s.id === pendingFocus.sessionId)
             if (session) {
-                setPendingFocusSessionId(null)
+                setPendingFocus(null)
+                if (pendingFocus.byPerson) {
+                    handleSelect(workspace, session)
+                    focusSessionInput(session.id)
+                    return
+                }
                 if (!onScreenSessionKey.split(',').includes(session.id)) apiShowing.current = session.id
                 apiSentPageBack.current = Boolean(pluginTabs.activeId)
                 showSession(workspace, session)
@@ -1243,7 +1248,7 @@ function App() {
             }
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pendingFocusSessionId, workspaces])
+    }, [pendingFocus, workspaces])
 
     // Handle session status change from Claude Code hooks
     const handleSessionStatusChange = (sessionId: string, status: SessionStatus, isClaudeCode: boolean) => {

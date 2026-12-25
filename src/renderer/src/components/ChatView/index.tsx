@@ -85,7 +85,7 @@ export interface ChatViewProps {
      * conversation, so the thread-only empty states and «Show earlier replies» stay off.
      */
     inPanel?: boolean
-    /** The message box takes the keyboard when the chat appears (default true). */
+    /** The message box takes a keyboard nobody has when the chat appears (default true); its own terminal's it always takes. */
     focusOnShow?: boolean
     placeholder?: string
     onOpenSessionTerminal?: (sessionId: string, command?: string) => void
@@ -1232,7 +1232,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             onCancelPick={() => setPicked(null)}
                             preferences={preferences}
                             touch={touch}
-                            autoFocus={!panelLike && focusOnShow}
+                            autoFocus={panelLike ? false : focusOnShow || 'from-terminal'}
                             escapeStops={!inPanel}
                             placeholder={placeholder}
                             onSend={sendText}

@@ -73,7 +73,7 @@ export function keyboardIsLost(): boolean {
 /**
  * A session input on screen: the one that had the keyboard last, else — only when the caller names one — that session's
  * (its Chat box first). Never just «a session on screen»: a session the Control API showed must not get the keyboard
- * nobody gave it (`apiFocusSessionIds` in App keeps it off on purpose).
+ * nobody gave it (`apiShowing` in App keeps it off on purpose).
  */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) {
@@ -130,5 +130,17 @@ export function returnFocusToSession(sessionId?: string | null, triesLeft = TRIE
         // nothing to give it to, nor anything coming: done
         if (!input && !lastInput?.isConnected) return
         returnFocusToSession(sessionId, triesLeft - 1)
+    }, RETRY_MS)
+}
+
+/**
+ * The person asked for this session from outside the window's lists (an alert, the Loop tab): the keyboard goes there
+ * also from another input still on screen, a split pane's. Tried until the session is on screen, never under a dialog.
+ */
+export function focusSessionInput(sessionId: string, triesLeft = TRIES): void {
+    window.setTimeout(() => {
+        const input = pageTabInFront() || dialogInFront() ? null : inputOf(sessionId)
+        input?.focus()
+        if ((!input || document.activeElement !== input) && triesLeft > 1) focusSessionInput(sessionId, triesLeft - 1)
     }, RETRY_MS)
 }

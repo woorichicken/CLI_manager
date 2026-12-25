@@ -1940,6 +1940,7 @@ const cronService: CronService = new CronService({
                 command: await agentResumeCommand(conversation.agent, conversation.id, conversation.command),
                 name: conversation.name,
                 focus: !quiet,
+                focusByPerson: true,
                 client: 'autocron'
             })
             if (!quiet) bringMainWindowForward()
@@ -1989,7 +1990,7 @@ const cronService: CronService = new CronService({
             return showLoopPage(sessionId)
         }
         try {
-            controlApiService.focusSession(sessionId, 'autocron', undefined, terminal)
+            controlApiService.focusSession(sessionId, 'autocron', undefined, { byPerson: true, ...(terminal ? { terminal } : {}) })
             bringMainWindowForward()
             return true
         } catch {
@@ -2480,7 +2481,7 @@ function showSessionForPerson(sessionId: string): void {
         showLoopPage(sessionId)
     } else if (workspace) {
         controlApiService.revealSession(sessionId)
-        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId } satisfies ControlApiSessionEvent)
+        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId, byPerson: true } satisfies ControlApiSessionEvent)
     }
     if (isBackgroundMode) showFromBackground()
     else bringMainWindowForward()

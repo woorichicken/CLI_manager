@@ -2,15 +2,17 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { chooseSidebarView, closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow } from './helpers'
+import { chooseSidebarView, closeApp, fakeAgentShell, launchAppWithWorkspaces, LaunchResult, openLoopTab, REPO_ROOT, resizeMainWindow, setMainWindowSeen } from './helpers'
 
 /**
  * T1516 — a session on Chat that the Control API shows does not get the keyboard, as a terminal does not (T16, T335):
  * from a terminal, another Chat, a memo, and a page over that very session. A person who opens it gets it, also later
- * and also when it is on screen already. T1516_SHOTS=<folder> keeps `<T1516_LABEL or after>-*.png`.
+ * and also when it is on screen already: by its row, by its alert, by Open session in the Loop tab. T1516_SHOTS=<folder> keeps `<T1516_LABEL or after>-*.png`.
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
+/** Asks for an approval that blocks itself: main raises an alert for it while nobody looks. */
+const APPROVAL = `node ${path.join(REPO_ROOT, 'tests/terminal/fixtures/timed-approval-mock.cjs')}`
 const SHELL = 's-t1516-shell'
 const A = 's-t1516-chat-a'
 const B = 's-t1516-chat-b'
@@ -26,7 +28,7 @@ test.afterEach(async () => {
 })
 
 /** The app with a shell and two agent sessions on Chat; `show` asks the Control API for a session. */
-async function launch(): Promise<{ page: Page; show: (id: string) => Promise<void> }> {
+async function launch(options: { approvals?: true; slowShell?: true; config?: (project: string) => Record<string, unknown> } = {}): Promise<{ page: Page; show: (id: string) => Promise<void>; project: string; api: { url: string; headers: Record<string, string> } }> {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1516-'))
     const project = path.join(home, 'project')
     const claudeDir = path.join(home, 'claude')
@@ -36,18 +38,23 @@ async function launch(): Promise<{ page: Page; show: (id: string) => Promise<voi
         const conversation = `00000000-0000-4000-8000-00000015160${n}`
         const transcript = path.join(folder, `${conversation}.jsonl`)
         fs.writeFileSync(transcript, '')
+        if (options.approvals) return { id, name, memo: `memo of ${name}`, cliToolName: 'claude', initialCommand: APPROVAL }
         return { id, name, memo: `memo of ${name}`, cliSessionId: conversation, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 200` }
     }
+    const { env, bin } = fakeAgentShell(home)
+    fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(folder, 'new.jsonl')} --work-ms 200\n`, { mode: 0o755 })
+    if (options.slowShell) fs.appendFileSync(path.join(env.ZDOTDIR, '.zshrc'), 'sleep 4\n')
     ctx = await launchAppWithWorkspaces(
         [{ id: 'w-t1516', name: 'T1516', path: project, sessions: [{ id: SHELL, name: 'plain shell' }, agent(A, 'agent a', 1), agent(B, 'agent b', 2)] }],
-        { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
+        { settings: { showHomeWorkspace: false, newSessionView: 'chat', controlApi: { enabled: true, port: 0 } }, config: options.config?.(project), env: { ...env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
     )
     const { app, page } = ctx
     await resizeMainWindow(app, 1200, 800)
     await chooseSidebarView(page, 'list')
     const discoveryFile = path.join(home, 'clim', 'control-api.json')
     await expect.poll(() => fs.existsSync(discoveryFile), { timeout: 15_000 }).toBe(true)
-    const api = JSON.parse(fs.readFileSync(discoveryFile, 'utf8')) as { url: string; token: string }
+    const { url, token } = JSON.parse(fs.readFileSync(discoveryFile, 'utf8')) as { url: string; token: string }
+    const headers = { Authorization: `Bearer ${token}`, 'X-Client-Name': 't1516', 'Content-Type': 'application/json' }
     for (const id of [A, B]) {
         await row(page, id).click()
         if ((await page.getByTestId('view-toggle').getAttribute('data-mode')) !== 'chat') await page.getByTestId('view-toggle-chat').click()
@@ -55,8 +62,10 @@ async function launch(): Promise<{ page: Page; show: (id: string) => Promise<voi
     }
     return {
         page,
+        project,
+        api: { url, headers },
         show: async (id) => {
-            const res = await fetch(`${api.url}/v1/sessions/${id}/focus`, { method: 'POST', headers: { Authorization: `Bearer ${api.token}`, 'X-Client-Name': 't1516' } })
+            const res = await fetch(`${url}/v1/sessions/${id}/focus`, { method: 'POST', headers })
             expect(res.status).toBe(200)
             await expect(page.locator('[data-page-tab][data-active="true"]')).toHaveCount(0)
             if (id !== SHELL) await expect(page.locator(`[data-session-id="${id}"]`).getByTestId('chat-composer')).toBeVisible({ timeout: 10_000 })
@@ -74,6 +83,18 @@ const keyboardAt = (page: Page): Promise<string> => page.evaluate(() => {
     return `other:${el.tagName.toLowerCase()}`
 })
 const wordsIn = (page: Page, id: string): Promise<string> => page.locator(`[data-session-id="${id}"]`).getByTestId('chat-composer').inputValue()
+
+/** The Memos tab, with that session's card being written on. */
+async function openMemo(page: Page, id: string): Promise<void> {
+    await ctx!.app.evaluate(({ BrowserWindow }) => {
+        const contents = BrowserWindow.getAllWindows()[0].webContents
+        for (const type of ['keyDown', 'keyUp'] as const) contents.sendInputEvent({ type, keyCode: '6', modifiers: ['meta'] })
+    })
+    const card = page.locator(`[data-memo-card="${id}"]`)
+    await card.hover()
+    await card.getByRole('button', { name: 'Edit memo' }).click()
+    await expect(card.locator('[data-memo-box]')).toBeFocused()
+}
 
 /** Shown by the API while the person types: the words that follow are not in that Chat. Soft, so one run says it of every place. */
 async function shownWhileTyping(page: Page, show: (id: string) => Promise<void>, id: string, from: string): Promise<void> {
@@ -103,31 +124,21 @@ test('T1516 shown by the Control API: what is being typed elsewhere does not go 
     await expect.poll(() => keyboardAt(page)).toBe(`chat:${B}`)
     await shownWhileTyping(page, show, A, 'another Chat')
 
-    const memo = async (): Promise<void> => {
-        await ctx!.app.evaluate(({ BrowserWindow }) => {
-            const contents = BrowserWindow.getAllWindows()[0].webContents
-            for (const type of ['keyDown', 'keyUp'] as const) contents.sendInputEvent({ type, keyCode: '6', modifiers: ['meta'] })
-        })
-        const card = page.locator(`[data-memo-card="${B}"]`)
-        await card.hover()
-        await card.getByRole('button', { name: 'Edit memo' }).click()
-        await expect(card.locator('[data-memo-box]')).toBeFocused()
-    }
     await row(page, SHELL).click()
-    await memo()
+    await openMemo(page, B)
     await shownWhileTyping(page, show, A, 'a memo')
 
     // the page covers the very session that is shown, whose Chat had the keyboard before the page
     await row(page, B).click()
     await row(page, A).click()
     await expect.poll(() => keyboardAt(page)).toBe(`chat:${A}`)
-    await memo()
+    await openMemo(page, B)
     await shownWhileTyping(page, show, A, 'a memo over that Chat')
 
     // …and the same page over a terminal
     await row(page, SHELL).click()
     await expect.poll(() => keyboardAt(page)).toBe(`terminal:${SHELL}`)
-    await memo()
+    await openMemo(page, B)
     await show(SHELL)
     await page.waitForTimeout(800)
     expect.soft(await keyboardAt(page), 'keyboard, a terminal shown while typing in a memo over it').not.toBe(`terminal:${SHELL}`)
@@ -160,5 +171,94 @@ test('T1516 a person who opens it gets the keyboard, also after the Control API 
     await expect.poll(() => keyboardAt(page)).toBe(`terminal:${SHELL}`)
     await row(page, A).click()
     await expect.poll(() => keyboardAt(page), { message: 'its row, after a request that changed nothing' }).toBe(`chat:${A}`)
+    expect(ctx!.pageErrors).toEqual([])
+})
+
+test('T1516 an alert the person pressed brings the keyboard to its session: a Chat, a terminal, a split pane', async () => {
+    test.setTimeout(150_000)
+    const { page, show } = await launch({ approvals: true })
+    const { app } = ctx!
+    await setMainWindowSeen(ctx!, true)
+    await row(page, SHELL).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${SHELL}`)
+    const raised = (): Promise<string[]> => app.evaluate(() => [...new Set((globalThis as unknown as { __approvalAlerts: Array<{ sessionId: string }> }).__approvalAlerts.map((alert) => alert.sessionId))].sort())
+    await expect.poll(raised, { timeout: 30_000 }).toEqual([A, B])
+    const pressAlert = (id: string): Promise<void> => app.evaluate((_electron, sessionId) =>
+        (globalThis as unknown as { __approvalAlerts: Array<{ sessionId: string; click(): void }> }).__approvalAlerts.find((alert) => alert.sessionId === sessionId)!.click(), id)
+
+    await pressAlert(A)
+    await expect.poll(() => keyboardAt(page), { message: 'a Chat, from a terminal' }).toBe(`chat:${A}`)
+    await page.keyboard.type('wait')
+    expect(await wordsIn(page, A)).toBe('wait')
+    await page.locator(`[data-session-id="${A}"]`).getByTestId('chat-composer').fill('')
+
+    // on screen already, under a page
+    await openMemo(page, B)
+    await pressAlert(A)
+    await expect.poll(() => keyboardAt(page), { message: 'a Chat under a page' }).toBe(`chat:${A}`)
+
+    // the other pane of a split, while the first has the keyboard
+    for (const name of ['agent a', 'agent b']) await page.getByLabel(`Select ${name}`).click({ force: true })
+    await page.getByTestId('session-selection-split').click()
+    await page.locator(`[data-session-id="${A}"]`).getByTestId('chat-composer').click()
+    await expect.poll(() => keyboardAt(page)).toBe(`chat:${A}`)
+    await pressAlert(B)
+    await expect.poll(() => keyboardAt(page), { message: 'the other pane of a split' }).toBe(`chat:${B}`)
+    await show(A)
+    await page.waitForTimeout(800)
+    expect(await keyboardAt(page), 'the API asking for a pane moves no keyboard').toBe(`chat:${B}`)
+    expect(ctx!.pageErrors).toEqual([])
+})
+
+test('T1516 Open session and Resume in the Loop tab bring the keyboard to that session', async () => {
+    test.setTimeout(150_000)
+    const now = Date.now()
+    const run = (id: string, minutesAgo: number, sessionId: string) => ({ id, cronId: 'job', plannedAt: now - minutesAgo * 60_000, at: now - minutesAgo * 60_000, trigger: 'manual', status: 'started', missedCount: 0, sessionId })
+    const { page } = await launch({
+        config: (project) => ({
+            autocrons: [{ id: 'job', name: 'T1516 job', enabled: true, schedule: '0 8 * * 0', mode: 'new', template: 'chat', cwd: project, prompt: 'p', missed: { policy: 'once', withinMinutes: 360 }, createdAt: now - 3600_000, updatedAt: now - 3600_000, createdBy: 'app' }],
+            autocronRuns: [
+                run('run-chat', 2, A), run('run-shell', 5, SHELL),
+                { ...run('run-closed', 9, 's-t1516-gone'), closedAt: now - 60_000, conversation: { agent: 'claude', id: '00000000-0000-4000-8000-000000015169', cwd: project, name: 'resumed run' } }
+            ],
+            autocronCheckedAt: { job: now }
+        })
+    })
+    const pressRun = async (index: number): Promise<void> => {
+        await openLoopTab(page)
+        await page.getByTestId('loop-tab-autocron').click()
+        await page.getByTestId('autocron-open-session').nth(index).click()
+        await expect(page.locator('[data-page-tab][data-active="true"]')).toHaveCount(0, { timeout: 15_000 })
+    }
+    await row(page, B).click()
+    await pressRun(0)
+    await expect.poll(() => keyboardAt(page), { message: 'a Chat' }).toBe(`chat:${A}`)
+    await pressRun(0)
+    await expect.poll(() => keyboardAt(page), { message: 'a Chat under the Loop tab already' }).toBe(`chat:${A}`)
+    await pressRun(1)
+    await expect.poll(() => keyboardAt(page), { message: 'a terminal' }).toBe(`terminal:${SHELL}`)
+    await pressRun(1)
+    await expect.poll(() => keyboardAt(page), { message: 'a terminal under the Loop tab already' }).toBe(`terminal:${SHELL}`)
+    await pressRun(2)
+    await expect(page.locator('[data-session-item]', { hasText: 'resumed run' }).first()).toBeVisible({ timeout: 20_000 })
+    const resumed = await page.locator('[data-session-item]', { hasText: 'resumed run' }).first().getAttribute('data-session-item')
+    await expect.poll(() => keyboardAt(page), { message: 'a run opened again', timeout: 20_000 }).toMatch(new RegExp(`^(chat|terminal):${resumed}$`))
+    expect(ctx!.pageErrors).toEqual([])
+})
+
+test('T1516 a Chat that comes over the terminal the person is typing in takes that keyboard along', async () => {
+    test.setTimeout(150_000)
+    const { page, project, api } = await launch({ slowShell: true })
+    await row(page, SHELL).click()
+    const opening = fetch(`${api.url}/v1/sessions`, { method: 'POST', headers: api.headers, body: JSON.stringify({ path: project, command: 'claude', name: 'opened by the api', focus: true }) })
+    const opened = page.locator('[data-session-item]', { hasText: 'opened by the api' }).first()
+    await expect(opened).toBeVisible({ timeout: 10_000 })
+    const id = await opened.getAttribute('data-session-item')
+    const box = page.locator(`[data-session-id="${id}"]`)
+    await box.locator('.xterm-screen').click({ timeout: 10_000 })
+    expect(await keyboardAt(page), 'the Chat is not there yet').toBe(`terminal:${id}`)
+    await expect(box.getByTestId('chat-composer')).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => keyboardAt(page), { timeout: 3_000 }).toBe(`chat:${id}`)
+    expect((await opening).ok).toBe(true)
     expect(ctx!.pageErrors).toEqual([])
 })
